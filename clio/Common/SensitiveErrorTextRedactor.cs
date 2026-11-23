@@ -33,6 +33,13 @@ internal static partial class SensitiveErrorTextRedactor {
 	private const string RedactedPath = "[redacted-path]";
 	private const string RedactedValue = "[redacted]";
 
+	// The literal every match of a rule that reads master's pair placeholder contains (see AfterMasterPlaceholders).
+	private const string PairPlaceholder = "=" + RedactedValue;
+
+	// The capture groups the edit functions read by name.
+	private const string ValueGroup = "value";
+	private const string ParamsGroup = "params";
+
 	/// <summary>What an entry point returns when it fails closed - a regex timeout or a call past its budget - so a reader
 	/// can tell "the redaction gave up" from "a value was redacted". <c>PlaceholderPieceRegex</c> reads it as a
 	/// placeholder, so every later pass keeps it.</summary>
@@ -1181,17 +1188,17 @@ internal static partial class SensitiveErrorTextRedactor {
 
 	// The rules that read master's own placeholders (see the three regexes below).
 	private static string AfterMasterPlaceholders(string text) {
-		string result = ApplyRule(text, "=[redacted]", QuotedValueAfterPairPlaceholderRegex(), match => Part(match.Groups["value"], RedactedValue),
+		string result = ApplyRule(text, PairPlaceholder, QuotedValueAfterPairPlaceholderRegex(), match => Part(match.Groups[ValueGroup], RedactedValue),
 			StringComparison.OrdinalIgnoreCase);
-		result = ApplyRule(result, "=[redacted]", UnclosedValueAfterPairPlaceholderRegex(), match => Part(match.Groups["value"], RedactedValue),
+		result = ApplyRule(result, PairPlaceholder, UnclosedValueAfterPairPlaceholderRegex(), match => Part(match.Groups[ValueGroup], RedactedValue),
 			StringComparison.OrdinalIgnoreCase);
-		result = ApplyRule(result, ":", UnclosedJsonCredentialValueRegex(), match => Part(match.Groups["value"], RedactedValue));
+		result = ApplyRule(result, ":", UnclosedJsonCredentialValueRegex(), match => Part(match.Groups[ValueGroup], RedactedValue));
 		result = ApplyRule(result, "[redacted", DigestListAfterPlaceholderRegex(),
-			match => Bounded(DigestClientParameterRegex(), 0).IsMatch(match.Groups["params"].Value) ? Part(match.Groups["params"], RedactedValue) : NoEdit,
+			match => Bounded(DigestClientParameterRegex(), 0).IsMatch(match.Groups[ParamsGroup].Value) ? Part(match.Groups[ParamsGroup], RedactedValue) : NoEdit,
 			StringComparison.OrdinalIgnoreCase);
-		result = ApplyRule(result, "=[redacted]", CredentialRunAfterPairPlaceholderRegex(), RunAfterPairPlaceholderEdits,
+		result = ApplyRule(result, PairPlaceholder, CredentialRunAfterPairPlaceholderRegex(), RunAfterPairPlaceholderEdits,
 			StringComparison.OrdinalIgnoreCase);
-		result = ApplyRule(result, "=", ConnectionPartAfterPlaceholderRegex(), match => Part(match.Groups["value"], RedactedValue));
+		result = ApplyRule(result, "=", ConnectionPartAfterPlaceholderRegex(), match => Part(match.Groups[ValueGroup], RedactedValue));
 		result = ApplyRule(result, "[redacted-path]", TokenRunAfterPathPlaceholderRegex(), match =>
 			match.Groups["token"].Length >= 12 && !Bounded(VersionRunRegex(), 0).IsMatch(match.Groups["token"].Value)
 				&& !Bounded(DottedTypeNameRegex(), 0).IsMatch(match.Groups["token"].Value)
@@ -1199,7 +1206,7 @@ internal static partial class SensitiveErrorTextRedactor {
 				: NoEdit);
 		result = ApplyRule(result, "[redacted-path]:", DrivePlaceholderTailRegex(), match => Whole(match, RedactedPath));
 		result = ApplyRule(result, "[redacted-path]", ServerGluedToPathPlaceholderRegex(), match => Whole(match, RedactedValue));
-		return ApplyRule(result, "=[redacted]", HostLabelBeforePairPlaceholderRegex(), match => Whole(match, RedactedUri));
+		return ApplyRule(result, PairPlaceholder, HostLabelBeforePairPlaceholderRegex(), match => Whole(match, RedactedUri));
 	}
 
 	// AFTER MASTER'S PAIR RULE. Master's pair rule takes only the first word after a credential key, so when that word
@@ -1435,7 +1442,7 @@ internal static partial class SensitiveErrorTextRedactor {
 	}
 
 	private static IEnumerable<SpanEdit> DigestEdits(Match match) =>
-		Bounded(DigestClientParameterRegex(), 0).IsMatch(match.Groups["params"].Value) ? Part(match.Groups["params"], RedactedValue) : NoEdit;
+		Bounded(DigestClientParameterRegex(), 0).IsMatch(match.Groups[ParamsGroup].Value) ? Part(match.Groups[ParamsGroup], RedactedValue) : NoEdit;
 
 	// A digit is required so that two hex WORDS around "::" ("Bad::Cafe") are not read as an address (see Extra).
 
@@ -1488,7 +1495,7 @@ internal static partial class SensitiveErrorTextRedactor {
 			built = true;
 			int start = 0;
 			foreach (Match lineBreak in BoundedMatches(LineBreakRegex(), text)) {
-				Work++;
+				AddWork(1);
 				CheckBudget();
 				Add(text, start, lineBreak.Index);
 				start = lineBreak.Index + lineBreak.Length;
@@ -1498,7 +1505,7 @@ internal static partial class SensitiveErrorTextRedactor {
 
 		// The search stays inside the line, so a text of many lines is scanned once.
 		private void Add(string text, int start, int end) {
-			Work += end - start;
+			AddWork(end - start);
 			// The line on its own, as Match(text, start, length) read it: a second search on it is bounded like the first.
 			string line = text[start..end];
 			Match first = Bounded(CountWordRegex(), line.Length).Match(line);
@@ -1554,25 +1561,32 @@ internal static partial class SensitiveErrorTextRedactor {
 	// placeholder never splits one run into two words of which only one stood in the input. Never into an escape: the
 	// letter of "\n" or "\u0027" before the word stays.
 	private static IEnumerable<SpanEdit> GluedWordEdits(string text, Match match, string placeholder) {
-		int start = match.Index;
+		int start = IsRightAfterEscape(text, match.Index) ? match.Index : GluedWordStart(text, match.Index);
 		int end = match.Index + match.Length;
-		bool afterEscape = (start >= 6 && text[start - 6] == '\\' && text[start - 5] == 'u'
-				&& text.AsSpan(start - 4, 4).ToString().All(char.IsAsciiHexDigit))
-			|| (start >= 2 && text[start - 2] == '\\' && text[start - 1] is 'n' or 'r' or 't');
-		if (!afterEscape) {
-			while (start > 0 && (char.IsAsciiLetter(text[start - 1]) || text[start - 1] == '_')) {
-				start--;
-			}
-			if (start > 0 && text[start - 1] == '\\') {
-				start = text[start] == 'u' && start + 5 <= match.Index && text.AsSpan(start + 1, 4).ToString().All(char.IsAsciiHexDigit)
-					? start + 5
-					: start + 1;
-			}
-		}
 		while (end < text.Length && (char.IsAsciiLetterOrDigit(text[end]) || text[end] == '_')) {
 			end++;
 		}
 		return [new SpanEdit(start, end - start, placeholder)];
+	}
+
+	// Whether START follows a written escape: "\uXXXX", "\n", "\r" or "\t".
+	private static bool IsRightAfterEscape(string text, int start) =>
+		(start >= 6 && text[start - 6] == '\\' && text[start - 5] == 'u' && text.AsSpan(start - 4, 4).ToString().All(char.IsAsciiHexDigit))
+		|| (start >= 2 && text[start - 2] == '\\' && text[start - 1] is 'n' or 'r' or 't');
+
+	// Where the letters glued before MATCH_INDEX begin. After a backslash, the escape's own letters stay: "\u0027" all
+	// five, any other escape its one letter.
+	private static int GluedWordStart(string text, int matchIndex) {
+		int start = matchIndex;
+		while (start > 0 && (char.IsAsciiLetter(text[start - 1]) || text[start - 1] == '_')) {
+			start--;
+		}
+		if (start > 0 && text[start - 1] == '\\') {
+			start = text[start] == 'u' && start + 5 <= matchIndex && text.AsSpan(start + 1, 4).ToString().All(char.IsAsciiHexDigit)
+				? start + 5
+				: start + 1;
+		}
+		return start;
 	}
 
 	private static bool IsVersionContext(string text, Match match) {
@@ -1590,7 +1604,7 @@ internal static partial class SensitiveErrorTextRedactor {
 	private static IEnumerable<SpanEdit> ListPairEdits(string text, Match match) {
 		bool afterSeparator = text.AsSpan(0, match.Index).TrimEnd(" \t").EndsWith(";");
 		bool listFollows = !afterSeparator && Bounded(ListContinuationRegex(), 0).IsMatch(text, match.Index + match.Length);
-		return afterSeparator || listFollows ? Part(match.Groups["value"], RedactedValue) : NoEdit;
+		return afterSeparator || listFollows ? Part(match.Groups[ValueGroup], RedactedValue) : NoEdit;
 	}
 
 	private static IEnumerable<SpanEdit> PairEdits(string text, Match match) {
@@ -1600,7 +1614,7 @@ internal static partial class SensitiveErrorTextRedactor {
 		string key = match.Groups["key"].Value;
 		bool colon = match.Groups["sep"].Value.Contains(':');
 		if (colon && Bounded(IdentifierValuedKeyRegex(), 0).IsMatch(key)
-			&& Bounded(IdentifierPairValueRegex(), 0).IsMatch(match.Groups["value"].Value)) {
+			&& Bounded(IdentifierPairValueRegex(), 0).IsMatch(match.Groups[ValueGroup].Value)) {
 			return NoEdit;
 		}
 		// "key" or "auth" with a colon in a sentence, followed by a scheme word and a word the scheme rules keep there
@@ -1614,14 +1628,14 @@ internal static partial class SensitiveErrorTextRedactor {
 		int keyAt = match.Groups["key"].Index;
 		bool joined = keyAt > 0 && text[keyAt - 1] is '-' or '_';
 		if (colon && !match.Groups["kq"].Success && !joined && Bounded(ProseKeyRegex(), 0).IsMatch(key)
-			&& Bounded(SchemeWordAndKeptWordRegex(), 0).Match(match.Groups["value"].Value) is { Success: true } schemed
+			&& Bounded(SchemeWordAndKeptWordRegex(), 0).Match(match.Groups[ValueGroup].Value) is { Success: true } schemed
 			&& (schemed.Groups["scheme"].Value.Equals("Bearer", StringComparison.OrdinalIgnoreCase)
 				? Bounded(BearerTradeRegex(), 0).IsMatch(SplitTrailingPunctuation(schemed.Groups["word"].Value).Credential)
 				: Bounded(ProseAfterSchemeWordRegex(), 0).IsMatch(SplitTrailingPunctuation(schemed.Groups["word"].Value).Credential))) {
 			return NoEdit;
 		}
 		// Only the value goes: the key, its quotes and its separator stay as the text wrote them.
-		return Part(match.Groups["value"], RedactedValue);
+		return Part(match.Groups[ValueGroup], RedactedValue);
 	}
 
 	// The site keys "user", "username", "user name", "login" and the address keys take "=" only; with ":" the
@@ -1637,7 +1651,7 @@ internal static partial class SensitiveErrorTextRedactor {
 			&& !key.EndsWith("uid", StringComparison.OrdinalIgnoreCase)) {
 			return NoEdit;
 		}
-		return Part(match.Groups["value"], RedactedValue);
+		return Part(match.Groups[ValueGroup], RedactedValue);
 	}
 
 
@@ -1847,7 +1861,7 @@ internal static partial class SensitiveErrorTextRedactor {
 	// a literal whole. A literal becomes the bare placeholder, so such a property is no JSON value any more; master's own
 	// keys never reach this rule.
 	private static IEnumerable<SpanEdit> JsonValueEdits(Match match) =>
-		match.Groups["literal"].Success ? Part(match.Groups["literal"], RedactedValue) : Part(match.Groups["value"], RedactedValue);
+		match.Groups["literal"].Success ? Part(match.Groups["literal"], RedactedValue) : Part(match.Groups[ValueGroup], RedactedValue);
 
 	#region The one edit function
 
@@ -1993,6 +2007,14 @@ internal static partial class SensitiveErrorTextRedactor {
 		return all.Count == 0 ? text : ApplyEdits(text, all);
 	}
 
+	// A rule that can match only where the text holds NEED, skipped where it does not. Exact: every match of the rule
+	// contains NEED (an IgnoreCase rule takes an OrdinalIgnoreCase need), so the output is the same; only a long text
+	// without it takes less time. Every prefiltered call is recorded in Prefiltered, and RedactorOptionBTests proves, over
+	// the corpus and its upper-case spellings, that a match of the rule implies its need.
+	private static string ApplyRule(string text, string need, Regex rule, Func<Match, IEnumerable<SpanEdit>> edits,
+			StringComparison comparison = StringComparison.Ordinal) =>
+		ApplyRuleWhen(text, $"contains \"{need}\" ({comparison})", value => value.Contains(need, comparison), rule, edits);
+
 	/// <summary>
 	/// The matches of <paramref name="rule"/> over <paramref name="text"/>, in order, each found by its own run under the
 	/// per-call deadline (<see cref="Bounded"/> before every match). The same matches as <c>rule.Matches(text)</c> for a
@@ -2033,14 +2055,6 @@ internal static partial class SensitiveErrorTextRedactor {
 		return output is null ? text : output.Append(text, position, text.Length - position).ToString();
 	}
 
-	// A rule that can match only where the text holds NEED, skipped where it does not. Exact: every match of the rule
-	// contains NEED (an IgnoreCase rule takes an OrdinalIgnoreCase need), so the output is the same; only a long text
-	// without it takes less time. Every prefiltered call is recorded in Prefiltered, and RedactorOptionBTests proves, over
-	// the corpus and its upper-case spellings, that a match of the rule implies its need.
-	private static string ApplyRule(string text, string need, Regex rule, Func<Match, IEnumerable<SpanEdit>> edits,
-			StringComparison comparison = StringComparison.Ordinal) =>
-		ApplyRuleWhen(text, $"contains \"{need}\" ({comparison})", value => value.Contains(need, comparison), rule, edits);
-
 	// A rule that can match only where MAY_MATCH holds (a cheap test of a literal every match contains).
 	private static string ApplyRuleWhen(string text, string condition, Func<string, bool> mayMatch, Regex rule,
 			Func<Match, IEnumerable<SpanEdit>> edits) {
@@ -2079,6 +2093,9 @@ internal static partial class SensitiveErrorTextRedactor {
 	[ThreadStatic]
 	internal static long Work;
 
+	// Counts work on this thread from an instance member (a static member adds to Work directly).
+	private static void AddWork(long units) => Work += units;
+
 	/// <summary>How many entry-point calls on this thread failed closed, to <see cref="RedactedTimeout"/>.</summary>
 	[ThreadStatic]
 	internal static long FailedClosed;
@@ -2104,11 +2121,12 @@ internal static partial class SensitiveErrorTextRedactor {
 	/// <summary>Test seam: the next entry-point calls on this thread get <paramref name="backstop"/> as their clock backstop.</summary>
 	internal static IDisposable InjectBackstopForTests(TimeSpan backstop) {
 		injectedBackstop = backstop;
-		return new InjectedBackstopScope();
+		return new ResetScope(static () => injectedBackstop = null);
 	}
 
-	private sealed class InjectedBackstopScope : IDisposable {
-		public void Dispose() => injectedBackstop = null;
+	// A test seam's scope: Dispose runs the reset it was given, on the disposing thread (the seams are per thread).
+	private sealed class ResetScope(Action reset) : IDisposable {
+		public void Dispose() => reset();
 	}
 
 	/// <summary>
@@ -2145,14 +2163,16 @@ internal static partial class SensitiveErrorTextRedactor {
 
 	// "\G" as an escape: a backslash and a "G", the backslash not itself escaped.
 	private static bool HasStartAnchor(string pattern) {
-		for (int index = 0; index < pattern.Length - 1; index++) {
+		int index = 0;
+		while (index < pattern.Length - 1) {
 			if (pattern[index] != '\\') {
-				continue;
-			}
-			if (pattern[index + 1] == 'G') {
+				index++;
+			} else if (pattern[index + 1] == 'G') {
 				return true;
+			} else {
+				// An escape: its escaped character cannot start another one.
+				index += 2;
 			}
-			index++;
 		}
 		return false;
 	}
@@ -2173,39 +2193,60 @@ internal static partial class SensitiveErrorTextRedactor {
 		RuleSteps steps = StepsOf(rule);
 		// An infinite timeout never runs unbounded: it is read as master's 1 s, scaled and under the deadline like it.
 		bool infinite = rule.MatchTimeout == Regex.InfiniteMatchTimeout;
-		int scaled = infinite ? RegexTimeoutMilliseconds : (int)rule.MatchTimeout.TotalMilliseconds;
-		if (!infinite && scaled < TimeoutStepsMilliseconds[0]) {
+		int own = infinite ? RegexTimeoutMilliseconds : (int)rule.MatchTimeout.TotalMilliseconds;
+		if (!infinite && own < TimeoutStepsMilliseconds[0]) {
 			// A rule whose own timeout is under the smallest step (a test's) keeps it while that much time is left.
-			if (wallDeadline != 0 && (wallDeadline - System.Diagnostics.Stopwatch.GetTimestamp()) * 1_000 / System.Diagnostics.Stopwatch.Frequency < scaled) {
+			if (wallDeadline != 0 && MillisecondsLeft() < own) {
 				throw new RedactionBudgetExceededException("clock backstop");
 			}
 			return rule;
 		}
-		if (length > CharactersPerTimeoutSecond) {
-			int seconds = 1;
-			while (seconds * (long)CharactersPerTimeoutSecond < length && seconds * 1_000 < TimeoutStepsMilliseconds[^1]) {
-				seconds *= 2;
-			}
-			scaled = Math.Max(scaled, seconds * 1_000);
-		}
-		long limit = scaled;
+		long limit = ScaledTimeout(own, length);
 		if (wallDeadline != 0) {
-			long remaining = (wallDeadline - System.Diagnostics.Stopwatch.GetTimestamp()) * 1_000 / System.Diagnostics.Stopwatch.Frequency;
-			limit = Math.Min(limit, remaining);
+			limit = Math.Min(limit, MillisecondsLeft());
 		}
 		if (limit < TimeoutStepsMilliseconds[0]) {
 			throw new RedactionBudgetExceededException("clock backstop");
 		}
+		int stepIndex = StepIndexAtMost(limit);
+		if (!infinite && TimeoutStepsMilliseconds[stepIndex] == (int)rule.MatchTimeout.TotalMilliseconds) {
+			return rule;
+		}
+		return RebuiltAt(steps, rule, stepIndex);
+	}
+
+	// The milliseconds left before this call's clock backstop; read only while a deadline is set.
+	private static long MillisecondsLeft() =>
+		(wallDeadline - System.Diagnostics.Stopwatch.GetTimestamp()) * 1_000 / System.Diagnostics.Stopwatch.Frequency;
+
+	// A rule's timeout for an input of LENGTH characters: its own up to CharactersPerTimeoutSecond, above it one second
+	// per that many characters in power-of-two steps up to the largest step, never under its own.
+	private static int ScaledTimeout(int own, int length) {
+		if (length <= CharactersPerTimeoutSecond) {
+			return own;
+		}
+		int seconds = 1;
+		while (seconds * (long)CharactersPerTimeoutSecond < length && seconds * 1_000 < TimeoutStepsMilliseconds[^1]) {
+			seconds *= 2;
+		}
+		return Math.Max(own, seconds * 1_000);
+	}
+
+	// The index of the largest step of at most LIMIT milliseconds; LIMIT is at least the smallest step.
+	private static int StepIndexAtMost(long limit) {
 		int stepIndex = TimeoutStepsMilliseconds.Length - 1;
 		while (TimeoutStepsMilliseconds[stepIndex] > limit) {
 			stepIndex--;
 		}
-		int step = TimeoutStepsMilliseconds[stepIndex];
-		if (!infinite && step == (int)rule.MatchTimeout.TotalMilliseconds) {
-			return rule;
-		}
+		return stepIndex;
+	}
+
+	// The rule rebuilt with the step's match timeout, its pattern and options (compiled from 2 s up, unless
+	// NonBacktracking), cached per rule instance and step.
+	private static Regex RebuiltAt(RuleSteps steps, Regex rule, int stepIndex) {
 		Regex? rebuilt = steps.ByStep[stepIndex];
 		if (rebuilt is null) {
+			int step = TimeoutStepsMilliseconds[stepIndex];
 			rebuilt = new Regex(rule.ToString(),
 				step >= 2_000 && (rule.Options & RegexOptions.NonBacktracking) == 0 ? rule.Options | RegexOptions.Compiled : rule.Options,
 				TimeSpan.FromMilliseconds(step));
@@ -2228,7 +2269,7 @@ internal static partial class SensitiveErrorTextRedactor {
 
 	/// <summary>Raised when a call runs past its work budget or the clock backstop; the outermost guard turns it into
 	/// <see cref="RedactedTimeout"/>.</summary>
-	internal sealed class RedactionBudgetExceededException(string budget) : Exception(budget);
+	public sealed class RedactionBudgetExceededException(string budget) : Exception(budget);
 
 	/// <summary>Throws <see cref="RedactionBudgetExceededException"/> when the current call is past its budget.</summary>
 	internal static void CheckBudget() {
@@ -2243,11 +2284,7 @@ internal static partial class SensitiveErrorTextRedactor {
 	/// <summary>Test seam: the next entry-point calls on this thread get <paramref name="units"/> of work each.</summary>
 	internal static IDisposable InjectWorkBudgetForTests(long units) {
 		injectedWorkBudget = units;
-		return new InjectedBudgetScope();
-	}
-
-	private sealed class InjectedBudgetScope : IDisposable {
-		public void Dispose() => injectedWorkBudget = null;
+		return new ResetScope(static () => injectedWorkBudget = null);
 	}
 
 	/// <summary>Where a fail-closed result is logged: once, with the entry point and the input length, never the text.</summary>
@@ -2259,11 +2296,7 @@ internal static partial class SensitiveErrorTextRedactor {
 	/// <summary>Test seam, per thread: where this thread's fail-closed results are logged while the scope lasts.</summary>
 	internal static IDisposable InjectFailedClosedLogForTests(Action<string> log) {
 		failedClosedLogForTests = log;
-		return new InjectedLogScope();
-	}
-
-	private sealed class InjectedLogScope : IDisposable {
-		public void Dispose() => failedClosedLogForTests = null;
+		return new ResetScope(static () => failedClosedLogForTests = null);
 	}
 
 	private static string FailClosed(string entryPoint, int inputLength, string reason) {
