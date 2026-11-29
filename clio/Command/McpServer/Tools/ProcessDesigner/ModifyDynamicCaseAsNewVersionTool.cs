@@ -44,6 +44,15 @@ public class ModifyDynamicCaseAsNewVersionTool(
 	/// </summary>
 	internal const string StageShape = ModifyDynamicCaseTool.StageShape;
 
+	/// <summary>The description's sentences on the steps a version takes, kept apart for the description's length.</summary>
+	internal const string StepsOnAVersion =
+		"A stage's steps (the WHOLE step list of that stage) and transitionType work as on modify-dynamic-case and act "
+		+ "once the version is active; for a stage sent without steps the version copies the active case's steps as "
+		+ "they are, with their conditions. An access-rights step with no filter needs confirm-all-records, a separate "
+		+ "yes. steps-not-supported means package-name names another package than the case's own while the active "
+		+ "case has steps or the call sends a non-empty steps list (save the version in the case's own package, or "
+		+ "without the steps).";
+
 	/// <summary>
 	/// Saves the change as a new version of the case, or plans it on a dry run, on the specified environment.
 	/// </summary>
@@ -71,13 +80,8 @@ public class ModifyDynamicCaseAsNewVersionTool(
 		 + "case-uid, or by entity-schema-name when the object has one case. package-name: where the version is saved; "
 		 + "left out, the active case's package, refused package-name-required when that package does not accept "
 		 + "changes. stages, caption, filter and remove-filter work as on modify-dynamic-case, for the version only; "
-		 + "setting the object's first filter column is refused (not-in-version). A stage's steps (the WHOLE step "
-		 + "list of that stage) and transitionType work as on modify-dynamic-case and act once the version is "
-		 + "active; for a stage sent without steps the version copies the active case's steps as they are, with "
-		 + "their conditions. An access-rights step with no filter needs confirm-all-records, a separate yes. "
-		 + "steps-not-supported means package-name names another package than the case's own while the active case "
-		 + "has steps or the call sends a non-empty steps list (save the version in the case's own package, or "
-		 + "without the steps). A stage caption renames the stage's lookup value AT ONCE, for the active case and "
+		 + "setting the object's first filter column is refused (not-in-version). " + StepsOnAVersion
+		 + " A stage caption renames the stage's lookup value AT ONCE, for the active case and "
 		 + "every record too, not at activation (confirm-value-rename). Removing a stage that records hold needs "
 		 + "confirm-stage-records. Never activates: after the user has checked the version and said yes, activate it with set-active-dynamic-case-version. Not idempotent: each "
 		 + "write makes one more version; no case tool or Case-library action deletes one (an inactive version goes "
