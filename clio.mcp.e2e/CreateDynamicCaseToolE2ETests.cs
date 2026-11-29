@@ -44,7 +44,10 @@ namespace Clio.Mcp.E2E;
 /// registered in its RelatedPage add-on, and no case on the object. The case itself is written to
 /// <see cref="Package"/>. Without the object the tests ignore themselves on a developer stand and fail on the lane
 /// (<c>McpE2E:RequireProcessBuilder</c>), where a missing seed means the stand content is broken, not that the
-/// tests should be skipped. Locally it needs <c>McpE2E__Sandbox__EnvironmentName</c>,
+/// tests should be skipped. The same holds for fewer than two Contact records and for a record whose case never
+/// starts running. The read-only-package test reads the environment's installed cases and ignores itself, on the lane
+/// too, when none is an active case without steps in a package that does not accept changes: the suite cannot make
+/// a package read-only. Locally it needs <c>McpE2E__Sandbox__EnvironmentName</c>,
 /// <c>McpE2E__AllowDestructiveMcpTests=true</c>, a CrtProcessBuilder that carries BuildCase and the seed.</para>
 /// <para>Cleanup follows the undo order the result enables, strictly in sequence: the link-row binding, the
 /// settings-row binding only when this run CREATED the settings row (a reused row may hold other cases' link rows,
@@ -86,7 +89,11 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	private const string FilterColumn = "CreatedBy";
 
 	/// <summary>How long a record inserted next to an enabled case is given to show its running case.</summary>
-	private static readonly TimeSpan RunningCaseWait = TimeSpan.FromSeconds(30);
+	/// <summary>How often describe is read while the platform starts a new record's case in the background.</summary>
+	private static readonly TimeSpan RunningCasePollInterval = TimeSpan.FromSeconds(2);
+
+	/// <summary>Reads of describe before a case that never starts running gives up: about 30 seconds.</summary>
+	private const int RunningCaseAttempts = 15;
 
 	/// <summary>How many cases of other packages the read-only case search describes before it gives up.</summary>
 	private const int VendorCaseCandidates = 25;
@@ -1120,7 +1127,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	[Test]
-	[Description("A version whose filter shares a value with another enabled case of the object is saved inactive, and its activation is refused filter-overlap naming that case; nothing is written: the version stays inactive with its one link row, its root stays active, and the other case stays enabled and active.")]
+	[Description("A version whose filter shares a value with another enabled case of the object is saved inactive, and its activation is refused filter-overlap naming that case; nothing is written: the version stays inactive and gets no further link row, its root stays active, and the other case stays enabled and active.")]
 	[AllureName("set-active-dynamic-case-version refuses a filter that overlaps another enabled case")]
 	public async Task SetActiveDynamicCaseVersion_ShouldRefuseAFilterThatOverlapsAnotherEnabledCase() {
 		// Arrange
@@ -1132,7 +1139,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			List<string> contacts = await ContactIdsAsync(context);
 			if (contacts.Count < 2) {
 				IgnoreOrFailOnTheLane($"The filter-overlap case splits two cases by '{FilterColumn}', which needs two "
-					+ $"Contact records on '{context.EnvironmentName}'; it has {contacts.Count}.");
+					+ $"Contact records on '{context.EnvironmentName}'; it has {contacts.Count}.",
+					"A deployed Creatio has more than two contacts, so the lane's stand is broken.");
 			}
 			CallToolResult firstCall = await CallAsync(context, new Dictionary<string, object?> {
 				["add-progress-bar"] = false,
@@ -1196,8 +1204,11 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		JsonObject? noPackage = null;
 		JsonObject? unrelated = null;
 		JsonObject? version = null;
+		List<string>? membersBefore = null;
 		string? unrelatedPackage = null;
-		string requestedPackage = "ClioE2EDcm" + Guid.NewGuid().ToString("N")[..8];
+		// Already carrying the stock prefix, which create-package keeps as it is; a stand with another prefix answers
+		// the name it made, which the cleanup then uses.
+		string requestedPackage = "UsrClioE2EDcm" + Guid.NewGuid().ToString("N")[..8];
 		try {
 			JsonObject? vendor = await FindReadOnlyCaseAsync(context);
 			if (vendor is null) {
@@ -1207,17 +1218,17 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			}
 			string vendorName = Text(vendor!, "schemaName")!;
 			root = new JsonObject { ["case"] = new JsonObject { ["schemaName"] = vendorName } };
-			List<string> membersBefore = MembersOf(vendor!);
+			membersBefore = MembersOf(vendor!);
 			// Named before the call, so a package whose create answer is lost still reaches the cleanup.
 			unrelatedPackage = requestedPackage;
 			CreatePackageResponse packageCreated = await CreateUnrelatedPackageAsync(context, requestedPackage);
-			// create-package prepends the environment's SchemaNamePrefix when the name lacks it ("Usr" on a stock
-			// stand), so the package is named by what the answer says it made, for the version call and the cleanup.
+			// create-package prepends the environment's SchemaNamePrefix when the name lacks it, so the package is named
+			// by what the answer says it made, for the version call and the cleanup.
 			if (!string.IsNullOrWhiteSpace(packageCreated.PackageName)) {
 				unrelatedPackage = packageCreated.PackageName;
 			}
-			packageCreated.Success.Should().BeTrue(because: "a package that depends only on CrtBase is an arrange step: "
-				+ (packageCreated.Error ?? "create-package reported no error"));
+			packageCreated.Success.Should().BeTrue(because: "a package that declares no dependency is an arrange step; "
+				+ "create-package answered: {0}", packageCreated.Error ?? "no error");
 			packageCreated.PackageName.Should().NotBeNullOrWhiteSpace(
 				because: "create-package names the package it made, which may carry the environment's prefix");
 
@@ -1242,7 +1253,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 				because: "the version needs a package the user names");
 			ShouldBeRefusedOnce(unrelatedCall, "the version's package must see the case's object and first version");
 			Text(unrelated, "errorCode").Should().Be("dependencies-missing",
-				because: "a package that depends only on CrtBase does not depend on the case's package");
+				because: "a package that declares no dependency does not depend on the case's package");
 			MembersOf(afterRefusals).Should().BeEquivalentTo(membersBefore, because: "a refused call writes no version");
 			ShouldHaveLanded(customCall, $"{Package} depends on every installed package");
 			Text(version, "outcome").Should().Be("version-created", because: "the version was saved");
@@ -1256,11 +1267,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			await CleanUpVersionAsync(context, root, noPackage);
 			await CleanUpVersionAsync(context, root, unrelated);
 			await CleanUpVersionAsync(context, root, version);
+			await DeleteVersionsOutsideTheCleanupAsync(context, root, membersBefore,
+				[noPackage, unrelated, version]);
 			await DeletePackageAsync(context, unrelatedPackage);
-			if (unrelatedPackage == requestedPackage) {
-				// The create answer named no package: it may have been made with the stock prefix.
-				await DeletePackageAsync(context, "Usr" + requestedPackage);
-			}
 		}
 	}
 
@@ -1305,8 +1314,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		string minimumPackageVersion = MinimumPackageVersion) {
 		McpE2ESettings settings = TestConfiguration.Load();
 		if (!settings.AllowDestructiveMcpTests) {
-			Assert.Ignore("Opt in with McpE2E__AllowDestructiveMcpTests: this fixture writes a case, settings rows, "
-				+ "package bindings and a record page.");
+			Assert.Ignore("Opt in with McpE2E__AllowDestructiveMcpTests: this fixture writes cases and their versions, "
+				+ "settings rows, package bindings, a record page and records of the seeded object, a throwaway package, "
+				+ "and an inactive version of an installed read-only case in Custom, each removed afterwards.");
 		}
 		// The lifecycle test makes about ten calls, a build among them, and its cleanup restores the page through the
 		// same session: the three-minute default ran out before the restore ("A task was canceled").
@@ -1323,7 +1333,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			await context.DisposeAsync();
 			string reason = $"The seeded object {Entity} is not on '{context.EnvironmentName}'. It ships in the "
 				+ "AutoTestClioMcp 7.8.0 test package; install it, or create the object as the fixture remarks describe.";
-			IgnoreOrFailOnTheLane(reason);
+			IgnoreOrFailOnTheLane(reason, "This lane installs AutoTestClioMcp, so a missing seed fails the run instead "
+				+ "of skipping it.");
 		}
 		return context;
 	}
@@ -1333,10 +1344,11 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// (<c>McpE2E:RequireProcessBuilder</c>), whose stand is built for this fixture, so missing content there is a
 	/// broken stand, not a reason to skip.
 	/// </summary>
-	private static void IgnoreOrFailOnTheLane(string reason) {
+	/// <param name="reason">What the environment lacks.</param>
+	/// <param name="laneNote">Why the lane's stand should have it, appended when the test fails there.</param>
+	private static void IgnoreOrFailOnTheLane(string reason, string laneNote) {
 		if (TestConfiguration.Load().RequireProcessBuilder) {
-			Assert.Fail(reason + " This lane installs AutoTestClioMcp, so a missing seed fails the run instead of "
-				+ "skipping it.");
+			Assert.Fail(reason + " " + laneNote);
 		}
 		Assert.Ignore(reason);
 	}
@@ -1604,28 +1616,27 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 	/// <summary>
 	/// The case as describe reads it once a stage holds a record with a running case. The platform starts a case for a
-	/// new record in the background, so the read is repeated for <see cref="RunningCaseWait"/>; a case that never shows
+	/// new record in the background, so the read is repeated <see cref="RunningCaseAttempts"/> times; a case that never shows
 	/// one ignores the test on a developer stand and fails it on the lane, since without it there is nothing for
 	/// confirm-stage-records to guard.
 	/// </summary>
 	private static async Task<JsonObject> WaitForRunningCaseAsync(ProcessDesignerArrangeContext context,
 		JsonObject created) {
-		DateTime deadline = DateTime.UtcNow + RunningCaseWait;
-		while (true) {
-			JsonObject described = await DescribeCaseAsync(context, created);
-			if (described["stages"]!.AsArray().Select(stage => stage!.AsObject())
-				.Any(stage => CountOf(stage, "runningInstances") > 0 && CountOf(stage, "records") > 0)) {
-				return described;
-			}
-			if (DateTime.UtcNow >= deadline) {
-				break;
-			}
-			await Task.Delay(TimeSpan.FromSeconds(2), context.CancellationTokenSource.Token);
+		JsonObject described = await BoundedPollGate.PollUntilAsync(_ => DescribeCaseAsync(context, created),
+			HasARunningCase, RunningCaseAttempts, RunningCasePollInterval, context.CancellationTokenSource.Token);
+		if (!HasARunningCase(described)) {
+			IgnoreOrFailOnTheLane($"A record of {Entity} inserted next to the enabled case showed no running case in "
+				+ $"a stage within {RunningCaseAttempts * RunningCasePollInterval.TotalSeconds:0}s on "
+				+ $"'{context.EnvironmentName}'; this case needs one.",
+				"The lane's stand runs cases, so a case that never starts there is a failure, not a missing seed.");
 		}
-		IgnoreOrFailOnTheLane($"A record of {Entity} inserted next to the enabled case showed no running case in a "
-			+ $"stage within {RunningCaseWait.TotalSeconds:0}s on '{context.EnvironmentName}'; this case needs one.");
-		return null!;
+		return described;
 	}
+
+	/// <summary>Whether a stage of the described case holds a record with a running case.</summary>
+	private static bool HasARunningCase(JsonObject described) =>
+		described["stages"]!.AsArray().Select(stage => stage!.AsObject())
+			.Any(stage => CountOf(stage, "runningInstances") > 0 && CountOf(stage, "records") > 0);
 
 	/// <summary>
 	/// An active case of another package whose package does not accept changes and whose stages hold no steps, as
@@ -1689,15 +1700,17 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		return null;
 	}
 
-	/// <summary>An editable package that depends on CrtBase only, so on no package a vendor case lives in.</summary>
+	/// <summary>
+	/// An editable package that declares no dependency, so it depends on none of the packages a vendor case, its object
+	/// or its settings row live in, whichever the case is (a dependency on CrtBase would reach some of them).
+	/// </summary>
 	private static async Task<CreatePackageResponse> CreateUnrelatedPackageAsync(ProcessDesignerArrangeContext context,
 		string packageName) {
 		CallToolResult result = await context.Session.CallDestructiveAsync(CreatePackageTool.CreatePackageToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["package-name"] = packageName,
-				["description"] = "clio MCP e2e: a package that depends only on CrtBase",
-				["dependencies"] = new[] { "CrtBase" }
+				["description"] = "clio MCP e2e: a package that declares no dependency"
 			}, context.CancellationTokenSource.Token);
 		return EntitySchemaStructuredResultParser.Extract<CreatePackageResponse>(result);
 	}
@@ -1838,7 +1851,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 	// A version goes before its root: the root is made active again first when it is not the active member (a version
 	// may be the active one when an assertion failed half-way; a case nobody switched, a vendor case among them, is
-	// not written), then the version's own link-row binding, then the version schema. Deleting a case
+	// not written, and should describe fail, set-active answers unchanged for a root that is still active), then the
+	// version's own link-row binding, then the version schema. Deleting a case
 	// schema removes its link row but leaves that row's package binding behind, so the binding goes first.
 	private static async Task CleanUpVersionAsync(ProcessDesignerArrangeContext context, JsonObject? created,
 		JsonObject? version) {
@@ -1872,6 +1886,39 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		string? versionName = version["version"] is JsonObject block ? Text(block, "name") : null;
 		if (!string.IsNullOrWhiteSpace(versionName)) {
 			await DeleteProcessAsync(context.EnvironmentName, versionName);
+		}
+	}
+
+	/// <summary>
+	/// Deletes every member of <paramref name="root"/>'s family saved in <see cref="Package"/> that was not there before
+	/// the test and that none of <paramref name="cleaned"/> names: a version whose answer was lost (a timeout, or no
+	/// result document) and so never reached <see cref="CleanUpVersionAsync"/>. Best-effort like the rest of the
+	/// cleanup: a failure is reported, never thrown.
+	/// </summary>
+	private static async Task DeleteVersionsOutsideTheCleanupAsync(ProcessDesignerArrangeContext context,
+		JsonObject? root, List<string>? membersBefore, JsonObject?[] cleaned) {
+		if (root is null || membersBefore is null) {
+			return;
+		}
+		try {
+			JsonObject? now = DescribedCaseOrNull(await DescribeAsync(context, new Dictionary<string, object?> {
+				["case-name"] = CaseNameOf(root)
+			}), out _);
+			HashSet<string> known = [.. membersBefore, .. cleaned
+				.Select(result => result?["version"] is JsonObject block ? Text(block, "name") : null)
+				.OfType<string>()];
+			IEnumerable<string> strays = (now?["versions"]?.AsArray() ?? []).Select(member => member!.AsObject())
+				.Where(member => Text(member, "packageName") == Package)
+				.Select(member => Text(member, "name"))
+				.OfType<string>()
+				.Where(name => !known.Contains(name));
+			foreach (string stray in strays) {
+				await TestContext.Error.WriteLineAsync($"Deleting the version {stray}, whose answer never arrived.");
+				await DeleteProcessAsync(context.EnvironmentName, stray);
+			}
+		} catch (Exception exception) {
+			PayloadDumpReader.DeleteIfPresent(exception.Message);
+			await TestContext.Error.WriteLineAsync($"Looking for versions the cleanup missed failed: {exception.Message}");
 		}
 	}
 
