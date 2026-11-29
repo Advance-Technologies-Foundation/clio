@@ -121,6 +121,13 @@ public sealed record ModifyCaseAsNewVersionRequest {
 	[JsonPropertyName("confirmValueRename")]
 	public bool? ConfirmValueRename { get; init; }
 
+	/// <summary>
+	/// The user's separate yes to an access-rights step without a filter; null when not given, so the key travels only
+	/// with the yes. A package that does not declare it refuses the call unknown-keys naming it.
+	/// </summary>
+	[JsonPropertyName("confirmAllRecords")]
+	public bool? ConfirmAllRecords { get; init; }
+
 	/// <summary>True to run every check and answer the planned version without writing anything.</summary>
 	[JsonPropertyName("validateOnly")]
 	public bool ValidateOnly { get; init; }
