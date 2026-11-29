@@ -1060,6 +1060,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync(CaseChangePackageVersion);
 		JsonObject? created = null;
+		JsonObject? unconfirmed = null;
 		JsonObject? version = null;
 		string? recordId = null;
 		try {
@@ -1073,6 +1074,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			JsonObject before = await WaitForRunningCaseAsync(context, created);
 			string removed = Text(before["stages"]!.AsArray().Select(stage => stage!.AsObject())
 				.First(stage => CountOf(stage, "runningInstances") > 0), "value")!;
+			before["runningInstances"].Should().NotBeNull(because: "describe counts the case's running instances");
 			int runningBefore = CountOf(before, "runningInstances");
 			Dictionary<string, object?> change = new() {
 				["stages"] = stored.Where(value => value != removed).ToArray()
@@ -1081,6 +1083,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			// Act
 			CallToolResult unconfirmedCall = await NewVersionAsync(context, created, change, dryRun: false);
 			IgnoreWhenProcessBuilderIsBehind(ToolText(unconfirmedCall), CaseChangePackageVersion);
+			// Kept for the cleanup: should the refusal regress, this call's version is on the shared seeded object.
+			unconfirmed = ResultOf(unconfirmedCall);
 			JsonObject afterRefusal = await DescribeCaseAsync(context, created);
 			CallToolResult confirmedCall = await NewVersionAsync(context, created,
 				new Dictionary<string, object?>(change) { ["confirm-stage-records"] = true }, dryRun: false);
@@ -1090,7 +1094,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 			// Assert
 			ShouldBeRefusedOnce(unconfirmedCall, "a stage a record holds is dropped only with the user's yes");
-			Text(ResultOf(unconfirmedCall), "errorCode").Should().Be("stage-records-confirmation-required",
+			Text(unconfirmed, "errorCode").Should().Be("stage-records-confirmation-required",
 				because: "the code names the confirmation the version needs");
 			afterRefusal["versions"].Should().BeNull(because: "a refused call writes no version");
 			ShouldHaveLanded(confirmedCall, "with the user's yes the version without the stage is saved");
@@ -1107,6 +1111,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			CountOf(after, "runningInstances").Should().Be(runningBefore,
 				because: "a running case keeps its version, so saving a version cancels or moves none");
 		} finally {
+			await CleanUpVersionAsync(context, created, unconfirmed);
 			await CleanUpVersionAsync(context, created, version);
 			// Deleting the case schema cancels and removes its running cases, so the record goes after it.
 			await CleanUpAsync(context, created, null, null, string.Empty);
@@ -1126,8 +1131,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		try {
 			List<string> contacts = await ContactIdsAsync(context);
 			if (contacts.Count < 2) {
-				Assert.Ignore($"The filter-overlap case splits two cases by '{FilterColumn}', which needs two Contact "
-					+ $"records on '{context.EnvironmentName}'; it has {contacts.Count}.");
+				IgnoreOrFailOnTheLane($"The filter-overlap case splits two cases by '{FilterColumn}', which needs two "
+					+ $"Contact records on '{context.EnvironmentName}'; it has {contacts.Count}.");
 			}
 			CallToolResult firstCall = await CallAsync(context, new Dictionary<string, object?> {
 				["add-progress-bar"] = false,
@@ -1165,7 +1170,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			ShouldBeRefusedOnce(activateCall, "a record that fits both filters would start two cases");
 			Text(ResultOf(activateCall), "errorCode").Should().Be("filter-overlap",
 				because: "the code names the overlap with the other enabled case");
-			Text(ResultOf(activateCall), "errorMessage").Should().Contain(CaseNameOf(first),
+			// The first case's name is a prefix of the second case's and of the version's, which the message names too.
+			Text(ResultOf(activateCall), "errorMessage").Should().Contain($"Case '{CaseNameOf(first)}' already starts",
 				because: "the refusal names the case the version would overlap");
 			ActiveMemberOf(secondAfter).Should().Be(secondName, because: "a refused activation switches nothing");
 			versionAfter["activeVersion"]!.GetValue<bool>().Should().BeFalse(because: "the refused version stays inactive");
@@ -1187,6 +1193,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync(CaseChangePackageVersion);
 		JsonObject? root = null;
+		JsonObject? noPackage = null;
+		JsonObject? unrelated = null;
 		JsonObject? version = null;
 		string? unrelatedPackage = null;
 		try {
@@ -1199,17 +1207,20 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			string vendorName = Text(vendor!, "schemaName")!;
 			root = new JsonObject { ["case"] = new JsonObject { ["schemaName"] = vendorName } };
 			List<string> membersBefore = MembersOf(vendor!);
-			CreatePackageResponse packageCreated = await CreateUnrelatedPackageAsync(context);
-			// Assigned before the assertion, so a package created with a failed step still reaches the cleanup.
-			unrelatedPackage = packageCreated.PackageName;
+			// Named before the call, so a package whose create answer is lost still reaches the cleanup.
+			unrelatedPackage = "ClioE2EDcm" + Guid.NewGuid().ToString("N")[..8];
+			CreatePackageResponse packageCreated = await CreateUnrelatedPackageAsync(context, unrelatedPackage);
 			packageCreated.Success.Should().BeTrue(because: "a package that depends only on CrtBase is an arrange step: "
 				+ (packageCreated.Error ?? "create-package reported no error"));
 
 			// Act
 			CallToolResult noPackageCall = await NewVersionAsync(context, root, [], dryRun: false);
 			IgnoreWhenProcessBuilderIsBehind(ToolText(noPackageCall), CaseChangePackageVersion);
+			// Both refusals are kept for the cleanup: should one regress, its version sits next to a vendor case.
+			noPackage = ResultOf(noPackageCall);
 			CallToolResult unrelatedCall = await NewVersionAsync(context, root,
 				new Dictionary<string, object?> { ["package-name"] = unrelatedPackage }, dryRun: false);
+			unrelated = ResultOf(unrelatedCall);
 			JsonObject afterRefusals = await DescribeCaseAsync(context, root);
 			CallToolResult customCall = await NewVersionAsync(context, root,
 				new Dictionary<string, object?> { ["package-name"] = Package }, dryRun: false);
@@ -1219,10 +1230,10 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 			// Assert
 			ShouldBeRefusedOnce(noPackageCall, "a version cannot be saved into a package that does not accept changes");
-			Text(ResultOf(noPackageCall), "errorCode").Should().Be("package-name-required",
+			Text(noPackage, "errorCode").Should().Be("package-name-required",
 				because: "the version needs a package the user names");
 			ShouldBeRefusedOnce(unrelatedCall, "the version's package must see the case's object and first version");
-			Text(ResultOf(unrelatedCall), "errorCode").Should().Be("dependencies-missing",
+			Text(unrelated, "errorCode").Should().Be("dependencies-missing",
 				because: "a package that depends only on CrtBase does not depend on the case's package");
 			MembersOf(afterRefusals).Should().BeEquivalentTo(membersBefore, because: "a refused call writes no version");
 			ShouldHaveLanded(customCall, $"{Package} depends on every installed package");
@@ -1234,6 +1245,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			after["activeVersion"]!.GetValue<bool>().Should().BeTrue(
 				because: "the read-only case stays active until the separate activation");
 		} finally {
+			await CleanUpVersionAsync(context, root, noPackage);
+			await CleanUpVersionAsync(context, root, unrelated);
 			await CleanUpVersionAsync(context, root, version);
 			await DeletePackageAsync(context, unrelatedPackage);
 		}
@@ -1298,13 +1311,22 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			await context.DisposeAsync();
 			string reason = $"The seeded object {Entity} is not on '{context.EnvironmentName}'. It ships in the "
 				+ "AutoTestClioMcp 7.8.0 test package; install it, or create the object as the fixture remarks describe.";
-			if (settings.RequireProcessBuilder) {
-				Assert.Fail(reason + " This lane installs AutoTestClioMcp, so a missing seed fails the run instead of "
-					+ "skipping it.");
-			}
-			Assert.Ignore(reason);
+			IgnoreOrFailOnTheLane(reason);
 		}
 		return context;
+	}
+
+	/// <summary>
+	/// Ignores the test on a developer stand and fails it on the ProcessDesigner lane
+	/// (<c>McpE2E:RequireProcessBuilder</c>), whose stand is built for this fixture, so missing content there is a
+	/// broken stand, not a reason to skip.
+	/// </summary>
+	private static void IgnoreOrFailOnTheLane(string reason) {
+		if (TestConfiguration.Load().RequireProcessBuilder) {
+			Assert.Fail(reason + " This lane installs AutoTestClioMcp, so a missing seed fails the run instead of "
+				+ "skipping it.");
+		}
+		Assert.Ignore(reason);
 	}
 
 	private static async Task<CallToolResult> CallAsync(ProcessDesignerArrangeContext context,
@@ -1571,7 +1593,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// <summary>
 	/// The case as describe reads it once a stage holds a record with a running case. The platform starts a case for a
 	/// new record in the background, so the read is repeated for <see cref="RunningCaseWait"/>; a case that never shows
-	/// one ignores the test, since without it there is nothing for confirm-stage-records to guard.
+	/// one ignores the test on a developer stand and fails it on the lane, since without it there is nothing for
+	/// confirm-stage-records to guard.
 	/// </summary>
 	private static async Task<JsonObject> WaitForRunningCaseAsync(ProcessDesignerArrangeContext context,
 		JsonObject created) {
@@ -1587,15 +1610,16 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			}
 			await Task.Delay(TimeSpan.FromSeconds(2), context.CancellationTokenSource.Token);
 		}
-		Assert.Ignore($"A record of {Entity} inserted next to the enabled case showed no running case in a stage within "
-			+ $"{RunningCaseWait.TotalSeconds:0}s on '{context.EnvironmentName}'; this case needs one.");
+		IgnoreOrFailOnTheLane($"A record of {Entity} inserted next to the enabled case showed no running case in a "
+			+ $"stage within {RunningCaseWait.TotalSeconds:0}s on '{context.EnvironmentName}'; this case needs one.");
 		return null!;
 	}
 
 	/// <summary>
 	/// An active case of another package whose package does not accept changes and whose stages hold no steps, as
 	/// describe reads it; <see langword="null"/> when none of the first <see cref="VendorCaseCandidates"/> fits. A case
-	/// with steps is passed over: a version of it in another package is refused steps-not-supported first.
+	/// with steps is passed over: a version of it in another package is refused steps-not-supported first. So is a case
+	/// whose object has other than one settings row: a version of it is refused settings-conflict first.
 	/// </summary>
 	private static async Task<JsonObject?> FindReadOnlyCaseAsync(ProcessDesignerArrangeContext context) {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysSchema",
@@ -1615,8 +1639,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 				["case-name"] = name
 			});
 			IgnoreWhenProcessBuilderIsBehind(ToolText(described), CaseChangePackageVersion);
-			JsonObject? caseBlock = DescribedCaseOrNull(described);
-			if (caseBlock is null || !IsTrue(caseBlock["packageReadOnly"]) || !IsTrue(caseBlock["activeVersion"])) {
+			JsonObject? caseBlock = DescribedCaseOrNull(described, out int settingsRows);
+			if (caseBlock is null || settingsRows != 1 || !IsTrue(caseBlock["packageReadOnly"]) || !IsTrue(caseBlock["activeVersion"])) {
 				continue;
 			}
 			bool hasSteps = caseBlock["stages"] is not JsonArray stages
@@ -1628,8 +1652,12 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		return null;
 	}
 
-	/// <summary>The one case a describe call read, or <see langword="null"/> when it was refused or read none.</summary>
-	private static JsonObject? DescribedCaseOrNull(CallToolResult result) {
+	/// <summary>
+	/// The one case a describe call read, or <see langword="null"/> when it was refused or read none; also the number
+	/// of settings rows of the case's object.
+	/// </summary>
+	private static JsonObject? DescribedCaseOrNull(CallToolResult result, out int settingsRows) {
+		settingsRows = 0;
 		if (McpCommandExecutionParser.Extract(result).ExitCode != 0) {
 			return null;
 		}
@@ -1639,6 +1667,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			}
 			try {
 				if (JsonNode.Parse(line) is JsonObject document && document[DescribeMarker] is JsonArray { Count: 1 } cases) {
+					settingsRows = document["settings"] is JsonArray rows ? rows.Count : 0;
 					return cases[0] as JsonObject;
 				}
 			} catch (JsonException) {
@@ -1649,11 +1678,12 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	/// <summary>An editable package that depends on CrtBase only, so on no package a vendor case lives in.</summary>
-	private static async Task<CreatePackageResponse> CreateUnrelatedPackageAsync(ProcessDesignerArrangeContext context) {
+	private static async Task<CreatePackageResponse> CreateUnrelatedPackageAsync(ProcessDesignerArrangeContext context,
+		string packageName) {
 		CallToolResult result = await context.Session.CallDestructiveAsync(CreatePackageTool.CreatePackageToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
-				["package-name"] = "ClioE2EDcm" + Guid.NewGuid().ToString("N")[..8],
+				["package-name"] = packageName,
 				["description"] = "clio MCP e2e: a package that depends only on CrtBase",
 				["dependencies"] = new[] { "CrtBase" }
 			}, context.CancellationTokenSource.Token);
@@ -1794,8 +1824,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		await RestorePageAsync(context, pageBefore, bodyBefore, directory);
 	}
 
-	// A version goes before its root: the root is made active again first (a version may be the active one when an
-	// assertion failed half-way), then the version's own link-row binding, then the version schema. Deleting a case
+	// A version goes before its root: the root is made active again first when it is not the active member (a version
+	// may be the active one when an assertion failed half-way; a case nobody switched, a vendor case among them, is
+	// not written), then the version's own link-row binding, then the version schema. Deleting a case
 	// schema removes its link row but leaves that row's package binding behind, so the binding goes first.
 	private static async Task CleanUpVersionAsync(ProcessDesignerArrangeContext context, JsonObject? created,
 		JsonObject? version) {
@@ -1807,9 +1838,15 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			return;
 		}
 		try {
-			CallToolResult back = await SetActiveAsync(context, CaseNameOf(created), dryRun: false);
-			if (McpCommandExecutionParser.Extract(back).ExitCode != 0) {
-				await TestContext.Error.WriteLineAsync($"Could not activate the root again: {LogText(back)}");
+			string rootName = CaseNameOf(created);
+			JsonObject? rootNow = DescribedCaseOrNull(await DescribeAsync(context, new Dictionary<string, object?> {
+				["case-name"] = rootName
+			}), out _);
+			if (rootNow is null || ActiveMemberOf(rootNow) != rootName) {
+				CallToolResult back = await SetActiveAsync(context, rootName, dryRun: false);
+				if (McpCommandExecutionParser.Extract(back).ExitCode != 0) {
+					await TestContext.Error.WriteLineAsync($"Could not activate the root again: {LogText(back)}");
+				}
 			}
 		} catch (Exception exception) {
 			PayloadDumpReader.DeleteIfPresent(exception.Message);
@@ -1864,8 +1901,10 @@ public sealed class CreateDynamicCaseToolE2ETests {
 						["confirm"] = true
 					}
 				}, context.CancellationTokenSource.Token);
-			if (deleted.IsError == true) {
-				await TestContext.Error.WriteLineAsync($"Could not delete the {Entity} record {recordId}.");
+			ODataWriteResponse response = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(deleted);
+			if (!response.Success) {
+				await TestContext.Error.WriteLineAsync(
+					$"Could not delete the {Entity} record {recordId}: {response.Error}");
 			}
 		} catch (Exception exception) {
 			PayloadDumpReader.DeleteIfPresent(exception.Message);
