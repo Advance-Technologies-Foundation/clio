@@ -1197,6 +1197,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		JsonObject? unrelated = null;
 		JsonObject? version = null;
 		string? unrelatedPackage = null;
+		string requestedPackage = "ClioE2EDcm" + Guid.NewGuid().ToString("N")[..8];
 		try {
 			JsonObject? vendor = await FindReadOnlyCaseAsync(context);
 			if (vendor is null) {
@@ -1208,10 +1209,17 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			root = new JsonObject { ["case"] = new JsonObject { ["schemaName"] = vendorName } };
 			List<string> membersBefore = MembersOf(vendor!);
 			// Named before the call, so a package whose create answer is lost still reaches the cleanup.
-			unrelatedPackage = "ClioE2EDcm" + Guid.NewGuid().ToString("N")[..8];
-			CreatePackageResponse packageCreated = await CreateUnrelatedPackageAsync(context, unrelatedPackage);
+			unrelatedPackage = requestedPackage;
+			CreatePackageResponse packageCreated = await CreateUnrelatedPackageAsync(context, requestedPackage);
+			// create-package prepends the environment's SchemaNamePrefix when the name lacks it ("Usr" on a stock
+			// stand), so the package is named by what the answer says it made, for the version call and the cleanup.
+			if (!string.IsNullOrWhiteSpace(packageCreated.PackageName)) {
+				unrelatedPackage = packageCreated.PackageName;
+			}
 			packageCreated.Success.Should().BeTrue(because: "a package that depends only on CrtBase is an arrange step: "
 				+ (packageCreated.Error ?? "create-package reported no error"));
+			packageCreated.PackageName.Should().NotBeNullOrWhiteSpace(
+				because: "create-package names the package it made, which may carry the environment's prefix");
 
 			// Act
 			CallToolResult noPackageCall = await NewVersionAsync(context, root, [], dryRun: false);
@@ -1249,6 +1257,10 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			await CleanUpVersionAsync(context, root, unrelated);
 			await CleanUpVersionAsync(context, root, version);
 			await DeletePackageAsync(context, unrelatedPackage);
+			if (unrelatedPackage == requestedPackage) {
+				// The create answer named no package: it may have been made with the stock prefix.
+				await DeletePackageAsync(context, "Usr" + requestedPackage);
+			}
 		}
 	}
 
