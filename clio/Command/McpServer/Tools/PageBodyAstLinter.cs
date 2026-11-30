@@ -1386,7 +1386,7 @@ internal static partial class PageBodyAstLinter {
 	// fires on EVERY attribute change, so an unscoped handler that writes an attribute re-enters on its
 	// OWN write — with a value that is no longer the one it expected — and typically clears the field it
 	// just set (or loops). The canonical scope is an early attributeName guard that returns through next
-	// when the changed attribute is not the target (page-schema-handlers guidance). requestArgumentPropertyName
+	// when the changed attribute is not the target (page-schema-handlers-context guidance). requestArgumentPropertyName
 	// does NOT scope this handler — it is silently ignored, which is exactly the trap this rule surfaces. No
 	// regex counterpart in SchemaValidationService / SchemaHandlerValidationService — the self-retrigger
 	// footgun is a data-flow shape, not a token match. Warning severity — the page still saves and renders,
