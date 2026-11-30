@@ -17,7 +17,8 @@ BLOCKING `--verify` gate on the pages the migration builds; here they are save-t
 Both sides also lint the client modules a page imports (`TryLintClientModule`, reached through
 `validate-page` with a module body and on every `update-client-unit-schema` save, which returns the
 findings as `warnings`) with the single-node and per-function rules: function length,
-log-only catches, bare numeric `comparisonType`, sequential independent loads and record ids. A record id
+log-only catches, catches that drop the error, bare numeric `comparisonType`, sequential independent loads,
+rights read in more than one server call, and record ids. A record id
 held by a module's `const` data declaration (a literal, an object or array literal, `Object.freeze` of one)
 is the named constant the rule asks for and is not reported; one used in module code is. The toolkit
 reports module record ids too, blocking on one the project's constants module already holds. The three
@@ -41,9 +42,10 @@ named for showing or reporting it (`showMessage`, `notifyUser`, `logError`, `con
 sends a dialog or notification request (`crt.ShowDialogRequest`); a catch that only logs stays
 `catch-log-only`. `designer-readonly-binding` reports each `readonly` bound to an attribute in the view config:
 here a warning, in the toolkit a manual check after a Designer edit that does not block.
-`rights-read-not-batched` reports operation rights read at more than one place of one source (a page section or
-a module), directly or through a helper called from several places; a helper in a module called from page
-handlers counts as one read in the module.
+`rights-read-not-batched` counts the server requests for rights one source (a page section or a module) makes:
+a direct call is one, a call of a helper of the source as many as the helper makes, and a request in a loop or
+an iteration callback twice; it reports two or more. A helper in a module called from page handlers counts
+as one read in the module.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 
