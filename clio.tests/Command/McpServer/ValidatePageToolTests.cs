@@ -991,6 +991,23 @@ public sealed class ValidatePageToolTests {
 			because: "a caller must be able to tell a module result from a page result");
 	}
 
+	[Test]
+	[Description("validate-page returns the designer-readonly-binding warnings of a page with bound read-only rules, and the page stays valid.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReturnDesignerReadonlyWarnings_WithoutRejectingThePage() {
+		// Arrange
+		string body = PageBodyAstLinterQualityTests.Fixture("UsrDemoLine_FormPage.js", "PageLintPoRetest");
+
+		// Act
+		PageValidateResponse response = await CreateTool().ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Validation.MarkersOk.Should().BeTrue(because: "the fixture is a complete page body");
+		(response.Validation.Errors ?? []).Should().NotContain(e => e.Contains(PageBodyAstLinter.RuleDesignerReadonlyBinding),
+			because: "a bound read-only rule is a warning, never an error");
+		response.Validation.Warnings.Count(w => w.Contains(PageBodyAstLinter.RuleDesignerReadonlyBinding)).Should().Be(3,
+			because: "UsrAmount, UsrStatus and UsrComment bind readonly to an attribute");
+	}
+
 	[TestCase("const a = 1;")]
 	[TestCase("define(\"UsrX\", []);")]
 	[TestCase("define(\"UsrX_FormPage\", [], function() { return { viewConfigDiff: [], handlers: [], converters: {}, validators: {} }; });")]

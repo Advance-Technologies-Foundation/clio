@@ -1609,7 +1609,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		response.Success.Should().BeFalse(
 			because: "update-page should reject handlers that invent request.viewModel accessors");
 		response.Error.Should().Contain("request.viewModel")
-			.And.Contain("page-schema-handlers")
+			.And.Contain("page-schema-handlers-context")
 			.And.Contain("canonical clio handler examples")
 			.And.Contain("request.value")
 			.And.Contain("request.$context",

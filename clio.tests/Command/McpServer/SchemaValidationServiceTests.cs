@@ -618,7 +618,7 @@ public sealed class SchemaValidationServiceTests
 			because: "invented request.viewModel accessors are not part of the canonical page-body handler API");
 		result.Errors.Should().ContainSingle(error =>
 				error.Contains("request.viewModel", StringComparison.Ordinal) &&
-				error.Contains("page-schema-handlers", StringComparison.Ordinal) &&
+				error.Contains("page-schema-handlers-context", StringComparison.Ordinal) &&
 				error.Contains("canonical clio handler examples", StringComparison.Ordinal),
 			because: "the validation error should both reject the API and tell the caller to reread the handler guidance and examples");
 	}
@@ -652,7 +652,7 @@ public sealed class SchemaValidationServiceTests
 			because: "request.$context.get is not part of the canonical page-body handler API");
 		result.Errors.Should().ContainSingle(error =>
 				error.Contains("request.$context.get", StringComparison.Ordinal) &&
-				error.Contains("page-schema-handlers", StringComparison.Ordinal) &&
+				error.Contains("page-schema-handlers-context", StringComparison.Ordinal) &&
 				error.Contains("canonical clio handler examples", StringComparison.Ordinal),
 			because: "the validation error should reject the unsupported getter and point the caller back to handler guidance and examples");
 	}
@@ -686,7 +686,7 @@ public sealed class SchemaValidationServiceTests
 			because: "request.sender is not part of the supported deployed page-body handler contract");
 		result.Errors.Should().ContainSingle(error =>
 				error.Contains("request.sender", StringComparison.Ordinal) &&
-				error.Contains("page-schema-handlers", StringComparison.Ordinal) &&
+				error.Contains("page-schema-handlers-context", StringComparison.Ordinal) &&
 				error.Contains("canonical clio handler examples", StringComparison.Ordinal),
 			because: "the validation error should reject request.sender and point the caller back to handler guidance and examples");
 	}
@@ -720,7 +720,7 @@ public sealed class SchemaValidationServiceTests
 			because: ".$get is not part of the canonical deployed page-body handler API");
 		result.Errors.Should().ContainSingle(error =>
 				error.Contains(".$get", StringComparison.Ordinal) &&
-				error.Contains("page-schema-handlers", StringComparison.Ordinal) &&
+				error.Contains("page-schema-handlers-context", StringComparison.Ordinal) &&
 				error.Contains("canonical clio handler examples", StringComparison.Ordinal),
 			because: "the validation error should reject .$get and point the caller back to handler guidance and examples");
 	}
@@ -754,7 +754,7 @@ public sealed class SchemaValidationServiceTests
 			because: ".$set is not part of the canonical deployed page-body handler API");
 		result.Errors.Should().ContainSingle(error =>
 				error.Contains(".$set", StringComparison.Ordinal) &&
-				error.Contains("page-schema-handlers", StringComparison.Ordinal) &&
+				error.Contains("page-schema-handlers-context", StringComparison.Ordinal) &&
 				error.Contains("canonical clio handler examples", StringComparison.Ordinal),
 			because: "the validation error should reject .$set and point the caller back to handler guidance and examples");
 	}
