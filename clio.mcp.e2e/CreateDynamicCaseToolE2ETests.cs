@@ -1682,7 +1682,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// An active case of another package whose package does not accept changes and whose stages hold no steps, as
 	/// describe reads it; <see langword="null"/> when none of the first <see cref="VendorCaseCandidates"/> fits. A case
 	/// with steps is passed over: a version of it in another package is refused steps-not-supported first. So is a case
-	/// whose object has other than one settings row: a version of it is refused settings-conflict first.
+	/// whose object has other than one settings row: a version of it is refused settings-conflict when the family is
+	/// linked to none or to more than one of them, so the test keeps to objects with one row.
 	/// </summary>
 	private static async Task<JsonObject?> FindReadOnlyCaseAsync(ProcessDesignerArrangeContext context) {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysSchema",
