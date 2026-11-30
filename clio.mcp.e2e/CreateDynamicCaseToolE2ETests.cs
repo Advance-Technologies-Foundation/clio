@@ -721,8 +721,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 				because: "an access-rights step without a filter and without the user's separate yes is not written");
 			Text(ResultOf(everyRecord), "errorCode").Should().Be("step-acts-on-all-records",
 				because: "without a filter the step changes the rights on every record of the object");
-			ResultOf(everyRecord)["diff"].Should().NotBeNull(
-				because: "a refusal that follows the plan carries the planned diff, so the user sees what the yes covers");
+			(ResultOf(everyRecord)["diff"]?["steps"] as JsonArray ?? []).Select(change => change!.AsObject())
+				.Should().Contain(change => Text(change, "step") == "Lock the creator's contact" && Text(change, "change") == "added",
+					because: "a refusal that follows the plan carries the planned diff, so the user sees what the yes covers");
 			ShouldHaveLanded(dryRun, "an approval and a filtered access-rights step are valid steps");
 			Text(ResultOf(dryRun), "outcome").Should().Be("planned",
 				because: "a dry run with valid steps runs every check and only plans the change");

@@ -66,7 +66,8 @@ public static class DynamicCaseChangeRequirement {
 	/// notes that the column must be filled on every record entering the stage. 1.6.6.223 was a cut of the first of
 	/// those fixes and reached no release. 1.6.6.225 adds the gaps its review found: a step sent back as describe
 	/// returns it keeps waiting for its earlier step when the same change renames that step; a [[...]] placeholder in an
-	/// email subject, a macro or a placeholder in a recipient's 'value' and a macro in the approval author's address are
+	/// email subject, a macro other than one column of the case's record, or a placeholder, in a recipient's 'value' and a
+	/// macro in the approval author's address are
 	/// refused in the case's words; the 'leave conditions out' hint comes only when the old conditions are carried over;
 	/// and <c>stage-is-condition-target</c> words its remedies for one step as for several. 1.6.6.224 reached no release.
 	/// 1.6.6.226 ignores quietly only what DescribeCase itself reports on a step, so a key only a process read-back reports
