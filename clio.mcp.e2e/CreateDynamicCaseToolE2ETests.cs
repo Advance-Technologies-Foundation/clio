@@ -520,9 +520,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 				&& Text(created["settings"]!.AsObject(), "status") != "created") {
 				await DeleteCasePackageBindingAsync(context, settingsBinding);
 			}
-			if (created is not null) {
-				await TestContext.Error.WriteLineAsync($"The settings row of {Entity} keeps the filter column this run "
-					+ "set; the next filtered case on it sets its own.");
+			if (created is not null && Text(created["settings"]!.AsObject(), "status") != "created") {
+				await TestContext.Error.WriteLineAsync($"The reused settings row of {Entity} keeps the filter column this "
+					+ "run set; the next filtered case on it sets its own.");
 			}
 		}
 	}
