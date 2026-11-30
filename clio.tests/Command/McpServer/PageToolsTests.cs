@@ -3789,7 +3789,7 @@ public class PageToolsTests
 		response.Pages[0].Success.Should().BeFalse(
 			because: "the invalid handler API should fail client-side validation");
 		response.Pages[0].Error.Should().Contain("request.viewModel")
-			.And.Contain("page-schema-handlers")
+			.And.Contain("page-schema-handlers-context")
 			.And.Contain("canonical clio handler examples")
 			.And.Contain("request.value")
 			.And.Contain("request.$context",

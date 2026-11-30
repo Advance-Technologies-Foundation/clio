@@ -252,6 +252,153 @@ internal class PageBodyAstLinterQualityTests {
 
 	#endregion
 
+	#region catch-discards-error
+
+	[TestCase("catch (e) { return { success: false }; }")]
+	[TestCase("catch (e) { return null; }")]
+	[TestCase("catch { return false; }")]
+	[TestCase("catch (e) { state = { success: false }; }")]
+	[TestCase("catch (e) { await retry(); }")]
+	[TestCase("catch (e) { await session.logout(); }")]
+	[TestCase("catch (e) { return { e: false }; }")]
+	[TestCase("catch (e) { return cfg.e; }")]
+	[TestCase("catch (e) { items.forEach((e) => use(e)); return null; }")]
+	[Description("A catch block that drops the error - not rethrown, logged, shown or passed on - raises a catch-discards-error warning")]
+	public void Lint_ShouldWarnCatchDiscardsError_WhenTheErrorIsDropped(string catchClause) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", "let state; try { await load(); } " + catchClause) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleCatchDiscardsError);
+
+		// Assert
+		findings.Should().ContainSingle(because: "nobody can tell why the operation failed");
+		findings[0].Severity.Should().Be(LintSeverity.Warning, because: "code-quality rules never block a save");
+	}
+
+	[TestCase("catch (e) { console.error(e); return null; }")]
+	[TestCase("catch (e) { throw e; }")]
+	[TestCase("catch (e) { return { success: false, error: e }; }")]
+	[TestCase("catch (e) { showMessage(request, \"Load failed\"); }")]
+	[TestCase("catch (e) { helper.showInformationDialog({ message: \"x\" }); }")]
+	[TestCase("catch (e) { logger.warn(\"load failed\"); return null; }")]
+	[TestCase("catch (e) { throw new Error(\"load failed\"); }")]
+	[TestCase("catch (e) { console.error(e); }")]
+	[TestCase("catch { await request.$context.executeRequest({ type: \"crt.ShowDialogRequest\", $context: request.$context }); }")]
+	[TestCase("catch ({ message }) { return { success: false, error: message }; }")]
+	[TestCase("catch (e) { await new sdk.DialogService().open({ message: \"Load failed\", actions: [] }); }")]
+	[Description("A catch block that logs, rethrows, shows a message or passes the error on raises no catch-discards-error warning; a log-only one stays catch-log-only")]
+	public void Lint_ShouldNotWarnCatchDiscardsError_WhenTheErrorIsKept(string catchClause) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", "try { await load(); } " + catchClause) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleCatchDiscardsError);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the error reaches the log, the user or the caller");
+	}
+
+	#endregion
+
+	#region rights-read-not-batched
+
+	private const string RightsWrapper = "async function readRights(codes) { return new sdk.RightsService().getCanExecuteOperations(codes); } ";
+
+	[TestCase(RightsWrapper + "async function a() { return readRights([\"A\"]); } async function b() { return readRights([\"B\"]); }")]
+	[TestCase("const s = new sdk.RightsService(); async function a() { return s.getCanExecuteOperation(\"A\"); } "
+		+ "async function b() { return s.getCanExecuteOperation(\"B\"); }")]
+	[Description("Rights read at two places of a module - a wrapper called twice, or two direct calls - raise one rights-read-not-batched warning")]
+	public void LintClientModule_ShouldWarnRightsReadNotBatched_WhenRightsAreReadTwice(string code) {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Module(code));
+
+		// Assert
+		findings.Should().ContainSingle(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "each read is a server request; one batched call answers them all")
+			.Which.Message.Should().Contain("2 separate server calls");
+	}
+
+	[TestCase(RightsWrapper + "async function a() { return readRights([\"A\", \"B\"]); }")]
+	[TestCase("async function applyRights() { const read = () => new sdk.RightsService().getCanExecuteOperations([\"A\", \"B\"]); return read(); } async function init() { return applyRights(); }")]
+	[TestCase("const s = new sdk.RightsService(); async function readRights(codes, n) { try { return await s.getCanExecuteOperations(codes); } catch (e) { if (n < 2) { return readRights(codes, n + 1); } throw e; } } async function init() { return readRights([\"A\"], 0); }")]
+	[TestCase("const s = new sdk.RightsService(); async function load() { return s.getCanExecuteOperations([\"A\", \"B\"]); } async function a() { await model.load(); await model.load(); return load(); }")]
+	[TestCase("const s = new sdk.RightsService(); async function read(c) { return s.getCanExecuteOperations(c); } async function readAll() { return read([\"A\", \"B\"]); } async function a() { return readAll(); }")]
+	[TestCase("async function a() { return new sdk.RightsService().getCanExecuteOperations([\"A\", \"B\"]); }")]
+	[Description("One server request for rights - direct, through a wrapper called once, a nested helper, a recursive retry, a helper sharing a member's name or a chain of helpers - raises no warning")]
+	public void LintClientModule_ShouldNotWarnRightsReadNotBatched_WhenReadOnce(string code) {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Module(code));
+
+		// Assert
+		findings.Should().NotContain(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "the page asks the server once");
+	}
+
+	[TestCase("const s = new sdk.RightsService(); async function read(c) { return s.getCanExecuteOperations(c); } async function readAll() { return read([\"A\"]); } async function a() { await readAll(); return readAll(); }")]
+	[TestCase("const s = new sdk.RightsService(); async function readBoth() { await s.getCanExecuteOperation(\"A\"); return s.getCanExecuteOperation(\"B\"); } async function a() { return readBoth(); }")]
+	[TestCase("const s = new sdk.RightsService(); async function a(codes) { for (const code of codes) { await s.getCanExecuteOperation(code); } }")]
+	[TestCase("const s = new sdk.RightsService(); async function readRight(code) { return s.getCanExecuteOperation(code); } async function a(codes) { return Promise.all(codes.map(readRight)); }")]
+	[Description("rights-read-not-batched counts server requests: a chain called twice, two reads in one helper, a read per item in a loop or through map")]
+	public void LintClientModule_ShouldCountRightsServerRequests(string code) {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Module(code));
+
+		// Assert
+		findings.Should().ContainSingle(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "the module asks the server twice").Which.Message.Should().Contain("2 separate server calls");
+	}
+
+	[Test]
+	[Description("Rights read in two handlers of a page section raise one rights-read-not-batched warning")]
+	public void Lint_ShouldWarnRightsReadNotBatched_InAPageSection() {
+		// Arrange
+		string body = Page("[" + Handler("usr.A", "await new sdk.RightsService().getCanExecuteOperation(\"A\");") + ","
+			+ Handler("usr.B", "await new sdk.RightsService().getCanExecuteOperation(\"B\");") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleRightsReadNotBatched);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the two handlers ask the server twice");
+	}
+
+	#endregion
+
+	#region designer-readonly-binding
+
+	[Test]
+	[Description("A readonly bound to an attribute is reported once per element, naming it; a literal readonly is not")]
+	public void Lint_ShouldWarnDesignerReadonlyBinding_ForEachBoundReadonly() {
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Fixture("UsrDemoLine_FormPage.js", "PageLintPoRetest"),
+			PageBodyAstLinter.RuleDesignerReadonlyBinding);
+
+		// Assert
+		findings.Should().HaveCount(3, because: "UsrAmount, UsrStatus and UsrComment bind readonly to an attribute");
+		findings.Select(f => f.Message).Should().SatisfyRespectively(
+			m => m.Should().Contain("`UsrAmount`").And.Contain("$CanEditAmount | crt.InvertBooleanValue"),
+			m => m.Should().Contain("`UsrStatus`"),
+			m => m.Should().Contain("`UsrComment`"));
+		findings.Should().OnlyContain(f => f.Severity == LintSeverity.Warning, because: "it is a check after a Designer save, not a defect");
+	}
+
+	[Test]
+	[Description("A readonly bound to an attribute in a page's diff raises a warning; one in a handler's data does not")]
+	public void Lint_ShouldWarnDesignerReadonlyBinding_OnlyInTheViewConfig() {
+		// Arrange
+		string body = Page(handlers: "[" + Handler("usr.Load", "const x = { readonly: \"$Flag\" };") + "]",
+			viewConfigDiff: "[{ \"operation\": \"insert\", \"name\": \"UsrField\", \"values\": { \"readonly\": \"$IsLocked\" } }]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleDesignerReadonlyBinding);
+
+		// Assert
+		findings.Should().ContainSingle(because: "only the view config is saved by the Designer").Which.Message.Should().Contain("`UsrField`");
+	}
+
+	#endregion
+
 	#region numeric-comparison-type
 
 	[Test]
@@ -668,6 +815,21 @@ internal class PageBodyAstLinterQualityTests {
 
 	internal static string Fixture(string name, string set = "PageLintV2") =>
 		System.IO.File.ReadAllText(System.IO.Path.Combine(TestContext.CurrentContext.TestDirectory, "Examples", set, name));
+
+	[Test]
+	[Description("The code-standard fixture module: 3 catch blocks that drop the error, none that only logs")]
+	public void LintClientModule_ShouldReportCodeStandardFixtureFindings() {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Fixture("UsrDemoLine_FormPageModule.js", "PageLintPoRetest"));
+
+		// Assert
+		findings.Count(f => f.Rule == PageBodyAstLinter.RuleCatchDiscardsError).Should().Be(3,
+			because: "readOperationRights, readFeatureState and loadLine return a fallback and drop the error");
+		findings.Should().NotContain(f => f.Rule == PageBodyAstLinter.RuleCatchLogOnly,
+			because: "the logging catch also returns its fallback, and the last one shows a message");
+		findings.Should().ContainSingle(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "readOperationRights is called from three places").Which.Message.Should().Contain("3 separate server calls");
+	}
 
 	[TestCase("UsrDemoV2App_FormPageModule.js", 3, 1)]
 	[TestCase("UsrDemoV2App_ListPageModule.js", 1, 0)]
