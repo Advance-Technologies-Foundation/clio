@@ -596,15 +596,20 @@ public sealed class SendChatMessageElementToolE2ETests {
 			? name.GetString()!
 			: string.Empty;
 
-	/// <summary>Switches the fixture's own, deactivated channel back on instead of creating a second one.</summary>
+	/// <summary>
+	/// Switches the fixture's own, deactivated channel back on instead of creating a second one. The queue is set too:
+	/// a channel kept from an older build may have none, and the Channel business rule that requires it is enforced on
+	/// inserts on trunk 10.3 (an update was not measured, so the queue is sent defensively).
+	/// </summary>
 	private static async Task<(string Id, string Name)> ReactivateChannelAsync(ProcessDesignerArrangeContext context,
 			string id) {
+		string queueId = await ChatQueueIdAsync(context);
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, ODataUpdateTool.ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["entity"] = "Channel",
 				["id"] = id,
-				["data"] = new Dictionary<string, object?> { ["IsActive"] = true },
+				["data"] = new Dictionary<string, object?> { ["IsActive"] = true, ["ChatQueueId"] = queueId },
 				["confirm"] = true
 			});
 		ToolText(result).Should().Contain("\"success\":true",
@@ -614,19 +619,23 @@ public sealed class SendChatMessageElementToolE2ETests {
 
 	/// <summary>
 	/// Creates an active SMS channel without messenger settings - enough for every build, describe and failure-path
-	/// case, and unable to send anything (the provider client fails before any message leaves).
+	/// case, and unable to send anything (the provider client fails before any message leaves). It is put in a chat
+	/// queue: on trunk 10.3 (first seen on 10.3.1265) the server enforces the Channel business rule "Queue: Make
+	/// element required" on an OData insert and refuses a channel without a queue with HTTP 500 (see the knowledge
+	/// record a-chat-channel-insert-needs-a-chat-queue-on-10-3-trunk).
 	/// </summary>
 	private static async Task<(string Id, string Name)> CreateChannelAsync(ProcessDesignerArrangeContext context) {
 		string id = Guid.NewGuid().ToString();
 		string name = FixtureChannelName;
+		string queueId = await ChatQueueIdAsync(context);
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, ODataCreateTool.ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["entity"] = "Channel",
 				["rows"] = new[] {
 					new Dictionary<string, object?> {
-						["Id"] = id, ["Name"] = name, ["ProviderId"] = SmsProviderId, ["IsActive"] = true,
-						["Source"] = "clio-mcp-e2e"
+						["Id"] = id, ["Name"] = name, ["ProviderId"] = SmsProviderId, ["ChatQueueId"] = queueId,
+						["IsActive"] = true, ["Source"] = "clio-mcp-e2e"
 					}
 				}
 			});
@@ -634,6 +643,26 @@ public sealed class SendChatMessageElementToolE2ETests {
 			because: "the stand has no active channel, so the fixture creates one; the reply was: {0}",
 			ToolText(result));
 		return (id, name);
+	}
+
+	/// <summary>
+	/// The id of a chat queue for the fixture's channel. OmnichannelMessaging seeds one ("All agents"); a stand without
+	/// any fails the arrange loudly rather than skipping, so a lost seed does not turn the chat cases silently green.
+	/// </summary>
+	private static async Task<string> ChatQueueIdAsync(ProcessDesignerArrangeContext context) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("ChatQueue",
+			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
+				new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")
+			], [], rowCount: 50), "the chat queues");
+		string? id = rows.EnumerateArray()
+			.OrderBy(NameOf, StringComparer.Ordinal)
+			.Select(row => row.GetProperty("Id").GetString())
+			.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+		id.Should().NotBeNull(
+			because: "a Channel write needs a ChatQueue and OmnichannelMessaging seeds one ('All agents') on '{0}'",
+			context.EnvironmentName);
+		return id!;
 	}
 
 	/// <summary>The name of a message template of the given type; ignores the test when the stand has none.</summary>

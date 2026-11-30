@@ -16,7 +16,8 @@ OmnichannelMessaging. `SendChatMessageElementToolE2ETests` reads the task's `Sys
 every case without it ("install OmnichannelMessaging"); the template cases also skip without a message template of
 type "Chat template". Current Studio builds ship OmnichannelMessaging 7.8.0 and its three stock chat templates (checked
 on two stands on 2026-11-14) but no `Channel` row. On a stand with no ACTIVE channel the fixture creates one SMS channel
-without messenger settings, "Clio e2e chat channel", under `McpE2E:AllowDestructiveMcpTests` (without it the cases
+without messenger settings in the seeded "All agents" chat queue (trunk 10.3 refuses a channel without a queue - see
+`a-chat-channel-insert-needs-a-chat-queue-on-10-3-trunk.md`), "Clio e2e chat channel", under `McpE2E:AllowDestructiveMcpTests` (without it the cases
 that need a channel are Ignored); it keeps that channel, switches it back on if it was deactivated, and never deletes
 it, because a Channel row cannot be deleted through the data services - see
 `a-chat-channel-row-cannot-be-deleted-through-the-data-services.md`.
