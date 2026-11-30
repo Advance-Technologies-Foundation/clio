@@ -378,9 +378,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
 		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
 			// Assert
 			callResult.IsError.Should().NotBeTrue(
 				because: "a valid Contact entity rule should return the structured batch-create response, not an MCP error");
@@ -401,7 +403,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				"Name",
 				arrangeContext.CancellationTokenSource.Token);
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, batchResponse);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
 		}
 	}
 
@@ -455,10 +457,12 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 
 		// Act
 		CallToolResult callResult = await CallAsync(ToolName, StaticFilterRule(null));
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
-		string? ruleName = batchResponse.Results.FirstOrDefault()?.RuleName;
+		BusinessRuleBatchResponse? batchResponse = null;
+		string? ruleName = null;
 
 		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+			ruleName = batchResponse.Results.FirstOrDefault()?.RuleName;
 			CallToolResult updateResult = ruleName is null
 				? callResult
 				: await CallAsync(UpdateEntityBusinessRuleTool.ToolName, StaticFilterRule(ruleName));
@@ -481,7 +485,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				.Which.FilterMatchCount.Should().NotBeNull(
 					because: "update-entity-business-rules runs the same check and must report its count, not a silent success");
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, batchResponse, ruleName);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse, ruleName);
 		}
 
 		Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?> rule) =>
@@ -529,9 +533,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
 		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
 			// Assert
 			callResult.IsError.Should().NotBeTrue(
 				because: "a valid Contact system-variable rule should return the structured batch-create response, not an MCP error");
@@ -553,7 +559,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				"Contact",
 				arrangeContext.CancellationTokenSource.Token);
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, batchResponse);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
 		}
 	}
 
@@ -588,9 +594,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
 		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
 			// Assert
 			callResult.IsError.Should().NotBeTrue(
 				because: "a valid Contact role-gate rule should return the structured batch-create response, not an MCP error");
@@ -612,7 +620,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				"SysAdminUnit",
 				arrangeContext.CancellationTokenSource.Token);
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, batchResponse);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
 		}
 	}
 
@@ -647,9 +655,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
 		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
 			// Assert
 			callResult.IsError.Should().NotBeTrue(
 				because: "a valid Contact apply-filter rule should return the structured batch-create response, not an MCP error");
@@ -673,7 +683,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				expectPopulateChild: true,
 				arrangeContext.CancellationTokenSource.Token);
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, batchResponse);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
 		}
 	}
 
@@ -1464,7 +1474,8 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 			// Delete even when an assertion failed: a leftover apply-filter rule on Contact is enforced on
 			// every later Contact save of the shared stand.
 			if (!deleted) {
-				await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, createResponse, ruleName);
+				await DeleteContactRulesAsync(arrangeContext, environmentName, packageName,
+					$"MCP E2E filter diag {suffix}", createResponse, ruleName);
 			}
 		}
 	}
@@ -1477,23 +1488,36 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 	/// (core ENG-106108), so a rule left on the shared out-of-the-box Contact entity refuses later Contact
 	/// writes of other fixtures - for example a "Name read-only" rule fails every odata-create that sets Name.
 	/// Cleanup is best effort: a failure is reported on the progress channel and never masks the test result.
+	/// When the create response could not be read, the rule name is unknown, so the rules are found by their
+	/// caption, which every test makes unique with a GUID.
 	/// </remarks>
 	private static async Task DeleteContactRulesAsync(ArrangeContext arrangeContext, string environmentName,
-			string packageName, BusinessRuleBatchResponse? createResponse, params string?[] knownRuleNames) {
-		string[] ruleNames = (createResponse?.Results ?? [])
-			.Select(result => result.RuleName)
-			.Concat(knownRuleNames)
-			.Where(ruleName => !string.IsNullOrWhiteSpace(ruleName))
-			.Select(ruleName => ruleName!)
-			.Distinct(StringComparer.OrdinalIgnoreCase)
-			.ToArray();
-		if (ruleNames.Length == 0) {
-			return;
-		}
+			string packageName, string caption, BusinessRuleBatchResponse? createResponse,
+			params string?[] knownRuleNames) {
 		// Own budget: the test's token may already be cancelled by its timeout, which is exactly when
 		// the rule most needs deleting.
 		using CancellationTokenSource cleanupTimeout = new(TimeSpan.FromMinutes(2));
+		string[] ruleNames = [];
 		try {
+			ruleNames = (createResponse?.Results ?? [])
+				.Select(result => result.RuleName)
+				.Concat(knownRuleNames)
+				.Where(ruleName => !string.IsNullOrWhiteSpace(ruleName))
+				.Select(ruleName => ruleName!)
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToArray();
+			if (ruleNames.Length == 0) {
+				BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
+					arrangeContext.Session, environmentName, packageName, "Contact", cleanupTimeout.Token);
+				ruleNames = readResponse.Rules
+					.Where(rule => string.Equals(rule.Caption, caption, StringComparison.Ordinal)
+						&& !string.IsNullOrWhiteSpace(rule.Name))
+					.Select(rule => rule.Name!)
+					.ToArray();
+			}
+			if (ruleNames.Length == 0) {
+				return;
+			}
 			CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
 				DeleteEntityBusinessRuleTool.ToolName,
 				new Dictionary<string, object?> {
