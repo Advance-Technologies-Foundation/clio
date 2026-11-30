@@ -69,8 +69,12 @@ public static class DynamicCaseChangeRequirement {
 	/// email subject, a macro or a placeholder in a recipient's 'value' and a macro in the approval author's address are
 	/// refused in the case's words; the 'leave conditions out' hint comes only when the old conditions are carried over;
 	/// and <c>stage-is-condition-target</c> words its remedies for one step as for several. 1.6.6.224 reached no release.
+	/// 1.6.6.226 ignores quietly only what DescribeCase itself reports on a step, so a key only a process read-back reports
+	/// on a block a step shares with a process element (<c>subProcess.multiInstance</c>) is named in a warning again with
+	/// the key that changes it, and notes that every stage of the final group, not only the last stage, ends the case and
+	/// does not move on by itself. 1.6.6.225 reached no release.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.225";
+	public const string MinimumProcessBuilderVersion = "1.6.6.226";
 }
 
 /// <summary>
