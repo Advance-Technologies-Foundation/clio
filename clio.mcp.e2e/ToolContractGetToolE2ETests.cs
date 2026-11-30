@@ -290,6 +290,66 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("Over the real stdio server, tools/list and get-tool-contract describe list-pages items, and the pages fields of create-app and get-app-info, as client-unit schemas of several kinds with the kind confirmed by get-page (ENG-108051 AC-1, AC-2).")]
+	[AllureTag(ToolContractGetTool.ToolName)]
+	[AllureTag(PageListTool.ToolName)]
+	[AllureName("list-pages and app pages fields describe client-unit schema kinds")]
+	[AllureDescription("Reads tools/list and the full contracts over stdio; no environment and no Creatio call.")]
+	public async Task ListPages_Descriptions_Should_Describe_Client_Unit_Schema_Kinds_As_Agent_Sees_Them() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		IList<McpClientTool> tools = await context.Session.ListToolsAsync(context.CancellationTokenSource.Token);
+		ToolContractGetResponse response = await CallAsync(
+			context.Session,
+			context.CancellationTokenSource.Token,
+			new Dictionary<string, object?> {
+				["detail"] = ToolContractShortForm.FullDetail,
+				["tool-names"] = new[] {
+					PageListTool.ToolName,
+					ApplicationGetInfoTool.ApplicationGetInfoToolName,
+					ApplicationCreateTool.ApplicationCreateToolName
+				}
+			});
+
+		// Assert
+		McpClientTool listPagesTool = tools.Single(tool => tool.Name == PageListTool.ToolName);
+		AllureApi.Step("Assert tools/list describes the item kinds", () =>
+			AssertDescribesClientUnitSchemaKinds(listPagesTool.Description ?? string.Empty,"the tools/list description of list-pages"));
+		response.Success.Should().BeTrue(because: "the list-pages, get-app-info and create-app contracts are served");
+		ToolContractDefinition listPagesContract = response.Tools!.Single(tool => tool.Name == PageListTool.ToolName);
+		AllureApi.Step("Assert the list-pages contract describes the item kinds", () =>
+			AssertDescribesClientUnitSchemaKinds(listPagesContract.Description, "the list-pages contract summary"));
+		foreach (string toolName in new[] {
+			ApplicationGetInfoTool.ApplicationGetInfoToolName,
+			ApplicationCreateTool.ApplicationCreateToolName
+		}) {
+			string pagesDescription = response.Tools!.Single(tool => tool.Name == toolName)
+				.OutputContract.Fields.Single(field => field.Name == "pages").Description;
+			AllureApi.Step($"Assert the {toolName} pages field describes the item kinds", () =>
+				AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field"));
+		}
+	}
+
+	private static void AssertDescribesClientUnitSchemaKinds(string text, string surface) {
+		text.Should().NotContain("Lists Freedom UI pages",
+			because: $"{surface} must no longer claim every item is a Freedom UI page");
+		text.Should().Contain("Freedom UI web and mobile pages",
+			because: $"{surface} must name both Freedom UI page kinds");
+		text.Should().Contain("Classic modules and details",
+			because: $"{surface} must say Classic schemas come back too");
+		text.Should().Contain("No item carries a type field",
+			because: $"{surface} must say the kind cannot be read from the item");
+		text.Should().Contain("page.schema-type",
+			because: $"{surface} must point at get-page as the source of the page kind");
+		text.Should().Contain("leaves the type unconfirmed",
+			because: $"{surface} must say an unknown or failed read confirms nothing");
+		text.Should().Contain("get-client-unit-schema",
+			because: $"{surface} must say how to inspect a Classic schema");
+	}
+
+	[Test]
 	[AllureTag(ToolContractGetTool.ToolName)]
 	[AllureName("get-tool-contract tool is advertised by the MCP server")]
 	public async Task ToolContractGet_Should_Be_Listed_By_Mcp_Server() {

@@ -2790,6 +2790,77 @@ public sealed class ToolContractGetToolTests {
 			because: "remove-data-binding-row-db should continue advertising the canonical key-value parameter name");
 	}
 
+	private static void AssertDescribesClientUnitSchemaKinds(string text, string surface) {
+		text.Should().Contain("client-unit (JavaScript) schemas",
+			because: $"{surface} must say the items are client-unit schemas, not only Freedom UI pages (ENG-108051)");
+		text.Should().Contain("Freedom UI web and mobile pages",
+			because: $"{surface} must name both Freedom UI page kinds the query returns");
+		text.Should().Contain("Classic modules and details",
+			because: $"{surface} must say Classic schemas come back too, as the SR-01570906 Classic detail did");
+		text.Should().Contain("No item carries a type field",
+			because: $"{surface} must say an agent cannot read the kind from the item");
+		text.Should().Contain("get-page",
+			because: $"{surface} must name get-page as the authoritative source of the page kind");
+		text.Should().Contain("page.schema-type",
+			because: $"{surface} must name the get-page field that carries the page kind");
+		text.Should().Contain("unknown",
+			because: $"{surface} must name the unknown schema-type case");
+		text.Should().Contain("a failed read leaves the type unconfirmed",
+			because: $"{surface} must say an unknown or failed get-page read does not confirm a Freedom UI page");
+		text.Should().Contain("get-client-unit-schema with the item",
+			because: $"{surface} must say how to inspect a Classic schema from the listed item");
+		text.Should().Contain("uId as schema-uid",
+			because: $"{surface} must say which item field feeds get-client-unit-schema");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The list-pages description served by tools/list and its get-tool-contract summary describe the results as client-unit schemas of several kinds and name where the kind is confirmed (ENG-108051 AC-1).")]
+	public void ListPages_Description_And_Contract_Should_Describe_Client_Unit_Schema_Kinds() {
+		// Arrange
+		ToolContractGetTool tool = new();
+		string residentDescription = typeof(PageListTool)
+			.GetMethod(nameof(PageListTool.ListPages))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!
+			.Description;
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([PageListTool.ToolName]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the list-pages contract is registered by clio MCP");
+		ToolContractDefinition contract = result.Tools!.Single();
+		residentDescription.Should().NotContain("Lists Freedom UI pages",
+			because: "tools/list must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(residentDescription, "the resident list-pages description");
+		contract.Description.Should().NotContain("Lists Freedom UI pages",
+			because: "the curated contract must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(contract.Description, "the list-pages contract summary");
+		AssertDescribesClientUnitSchemaKinds(
+			contract.OutputContract.Fields.Single(field => field.Name == "pages").Description,
+			"the list-pages pages field");
+	}
+
+	[TestCase(ApplicationCreateTool.ApplicationCreateToolName)]
+	[TestCase(ApplicationGetInfoTool.ApplicationGetInfoToolName)]
+	[Category("Unit")]
+	[Description("The pages field of the create-app and get-app-info contracts, read through the same query as list-pages, describes the items the same way (ENG-108051 AC-2).")]
+	public void Application_Contract_Pages_Field_Should_Describe_Client_Unit_Schema_Kinds(string toolName) {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([toolName]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: $"the {toolName} contract is registered by clio MCP");
+		string pagesDescription = result.Tools!.Single().OutputContract.Fields
+			.Single(field => field.Name == "pages").Description;
+		pagesDescription.Should().NotContain("Freedom UI pages using",
+			because: $"the {toolName} pages field must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Advertises enriched get-app-info output fields for installed application identity.")]
