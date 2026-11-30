@@ -20,7 +20,7 @@ DESCRIPTION
     'unknown' or a failed read leaves the type unconfirmed. To inspect a Classic
     schema, call get-client-unit-schema with the item's uId as --schema-uid.
 
-    The response always reports count (pages returned), total (known match
+    The response always reports count (items returned), total (known match
     count before the requested limit), and truncated (true when the result is
     incomplete or completeness cannot be proved) so a capped result is
     observable. Omit --limit or pass 0 to use the default of 50; a negative

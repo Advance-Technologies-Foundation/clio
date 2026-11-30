@@ -25,7 +25,7 @@ and no item carries a type field. To confirm a Freedom UI page, call
 schema, call `get-client-unit-schema` with the item's `uId` as `--schema-uid`.
 
 Results are capped by `--limit` (default 50). The response always reports
-`count` (pages returned), `total` (known number of matching pages before the
+`count` (items returned), `total` (known number of matching items before the
 requested limit), and `truncated` (true when the result is incomplete or
 completeness cannot be proved), so a capped result is observable. Omit
 `--limit` or pass `0` to use the default of 50; a negative limit is rejected

@@ -315,38 +315,38 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		McpClientTool listPagesTool = tools.Single(tool => tool.Name == PageListTool.ToolName);
-		AllureApi.Step("Assert tools/list describes the item kinds", () =>
-			AssertDescribesClientUnitSchemaKinds(listPagesTool.Description ?? string.Empty,"the tools/list description of list-pages"));
-		response.Success.Should().BeTrue(because: "the list-pages, get-app-info and create-app contracts are served");
+		AssertDescribesClientUnitSchemaKinds(listPagesTool.Description ?? string.Empty, "the tools/list description of list-pages");
+		AllureApi.Step("Assert the contracts are served", () =>
+			response.Success.Should().BeTrue(because: "the list-pages, get-app-info and create-app contracts are served"));
 		ToolContractDefinition listPagesContract = response.Tools!.Single(tool => tool.Name == PageListTool.ToolName);
-		AllureApi.Step("Assert the list-pages contract describes the item kinds", () =>
-			AssertDescribesClientUnitSchemaKinds(listPagesContract.Description, "the list-pages contract summary"));
+		AssertDescribesClientUnitSchemaKinds(listPagesContract.Description, "the list-pages contract summary");
 		foreach (string toolName in new[] {
 			ApplicationGetInfoTool.ApplicationGetInfoToolName,
 			ApplicationCreateTool.ApplicationCreateToolName
 		}) {
 			string pagesDescription = response.Tools!.Single(tool => tool.Name == toolName)
 				.OutputContract.Fields.Single(field => field.Name == "pages").Description;
-			AllureApi.Step($"Assert the {toolName} pages field describes the item kinds", () =>
-				AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field"));
+			AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field");
 		}
 	}
 
+	// One Allure step per requirement, so the report names the requirement that failed.
 	private static void AssertDescribesClientUnitSchemaKinds(string text, string surface) {
-		text.Should().NotContain("Lists Freedom UI pages",
-			because: $"{surface} must no longer claim every item is a Freedom UI page");
-		text.Should().Contain("Freedom UI web and mobile pages",
-			because: $"{surface} must name both Freedom UI page kinds");
-		text.Should().Contain("Classic modules and details",
-			because: $"{surface} must say Classic schemas come back too");
-		text.Should().Contain("No item carries a type field",
-			because: $"{surface} must say the kind cannot be read from the item");
-		text.Should().Contain("page.schema-type",
-			because: $"{surface} must point at get-page as the source of the page kind");
-		text.Should().Contain("leaves the type unconfirmed",
-			because: $"{surface} must say an unknown or failed read confirms nothing");
-		text.Should().Contain("get-client-unit-schema",
-			because: $"{surface} must say how to inspect a Classic schema");
+		(string Phrase, string Requirement)[] required = [
+			("Freedom UI web and mobile pages", "names both Freedom UI page kinds"),
+			("Classic modules and details", "says Classic schemas come back too"),
+			("No item carries a type field", "says the kind cannot be read from the item"),
+			("page.schema-type", "points at get-page as the source of the page kind"),
+			("leaves the type unconfirmed", "says an unknown or failed read confirms nothing"),
+			("get-client-unit-schema", "says how to inspect a Classic schema")
+		];
+		AllureApi.Step($"Assert {surface} no longer says every item is a Freedom UI page", () =>
+			text.Should().NotContain("Lists Freedom UI pages",
+				because: $"{surface} must no longer claim every item is a Freedom UI page"));
+		foreach ((string phrase, string requirement) in required) {
+			AllureApi.Step($"Assert {surface} {requirement}", () =>
+				text.Should().Contain(phrase, because: $"{surface} must say this: {requirement}"));
+		}
 	}
 
 	[Test]
