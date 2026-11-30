@@ -12,8 +12,8 @@ of a Channel with only `Name`, `ProviderId`, `IsActive` and `Source` answers HTT
 `Terrasoft.Core.BusinessRules.Enforcement.ObjectBusinessRuleViolationException`. Measured in the TeamCity
 process-designer e2e lane: build 16373541 on 10.3.1258 created the channel and ran the chat cases green; every build
 from 16375780 (10.3.1265) to 16383847 (10.3.1280) was refused, and 16383847's `ODataErrorLog.log` holds ten identical
-violations. Only inserts were observed; an update of a Channel row that has no queue is expected to fail the same way
-but was not measured. OmnichannelMessaging seeds one `ChatQueue` row, "All agents" (seen on a 10.2.1119 Sales
+violations. Only inserts were measured; whether an update of a Channel row without a queue is refused was not, so the
+fixture also sends the queue when it re-activates its kept channel. OmnichannelMessaging seeds one `ChatQueue` row, "All agents" (seen on a 10.2.1119 Sales
 Enterprise stand); a channel created in it on Studio 10.3.1280 ran the ten chat cases green (TeamCity build 16384799).
 
 **Why it is this way** — not verified: the evidence fits both a platform change (object business rules enforced on

@@ -85,6 +85,9 @@ public sealed class SendChatMessageElementToolE2ETests {
 	/// </summary>
 	private const string FixtureChannelName = "Clio e2e chat channel";
 
+	/// <summary>The chat queue OmnichannelMessaging seeds; the fixture puts its channel there when the stand has it.</summary>
+	private const string SeededChatQueueName = "All agents";
+
 	#region Methods: Tests - create and describe
 
 	[Test]
@@ -646,8 +649,9 @@ public sealed class SendChatMessageElementToolE2ETests {
 	}
 
 	/// <summary>
-	/// The id of a chat queue for the fixture's channel. OmnichannelMessaging seeds one ("All agents"); a stand without
-	/// any fails the arrange loudly rather than skipping, so a lost seed does not turn the chat cases silently green.
+	/// The id of a chat queue for the fixture's channel: the queue OmnichannelMessaging seeds ("All agents"), or the
+	/// first queue by name when a stand renamed or removed it. A stand without any queue fails the arrange loudly rather
+	/// than skipping, so a lost seed does not turn the chat cases silently green.
 	/// </summary>
 	private static async Task<string> ChatQueueIdAsync(ProcessDesignerArrangeContext context) {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("ChatQueue",
@@ -656,7 +660,8 @@ public sealed class SendChatMessageElementToolE2ETests {
 				new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")
 			], [], rowCount: 50), "the chat queues");
 		string? id = rows.EnumerateArray()
-			.OrderBy(NameOf, StringComparer.Ordinal)
+			.OrderBy(row => NameOf(row) == SeededChatQueueName ? 0 : 1)
+			.ThenBy(NameOf, StringComparer.Ordinal)
 			.Select(row => row.GetProperty("Id").GetString())
 			.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 		id.Should().NotBeNull(
