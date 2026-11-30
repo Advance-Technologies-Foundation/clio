@@ -1512,6 +1512,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 					$"Contact rule cleanup deleted {deleteResponse.Succeeded} of {ruleNames.Length}: {string.Join(", ", ruleNames)}");
 			}
 		} catch (Exception exception) {
+			PayloadDumpReader.DeleteIfPresent(exception.Message);
 			await TestContext.Progress.WriteLineAsync(
 				$"Contact rule cleanup failed for {string.Join(", ", ruleNames)}: {exception.Message}");
 		}
