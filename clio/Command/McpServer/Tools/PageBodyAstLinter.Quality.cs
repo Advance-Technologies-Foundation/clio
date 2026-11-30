@@ -25,6 +25,9 @@ internal static partial class PageBodyAstLinter {
 	internal const string RuleHandlerTooManyNestedFunctions = "handler-too-many-nested-functions";
 	internal const string RuleDuplicateFunctionInPage = "duplicate-function-in-page";
 	internal const string RuleCatchLogOnly = "catch-log-only";
+	internal const string RuleCatchDiscardsError = "catch-discards-error";
+	internal const string RuleDesignerReadonlyBinding = "designer-readonly-binding";
+	internal const string RuleRightsReadNotBatched = "rights-read-not-batched";
 	internal const string RuleNumericComparisonType = "numeric-comparison-type";
 	internal const string RuleSequentialIndependentAwaits = "sequential-independent-awaits";
 	internal const string RuleGuidLiteralDataReference = "guid-literal-data-reference";
@@ -57,6 +60,7 @@ internal static partial class PageBodyAstLinter {
 		Dictionary<string, List<NamedFunction>> helpersByShape = new(StringComparer.Ordinal);
 		foreach (Property section in sections.OfType<Property>()) {
 			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false), depth: 0, budget);
+			CheckRightsReads(section.Value, budget);
 			if (TryGetStaticPropertyName(section) == "handlers" && section.Value is ArrayExpression handlers) {
 				foreach (Node entry in handlers.Elements) {
 					if (entry is ObjectExpression handlerEntry && TryGetHandlerFunction(handlerEntry, out IFunction handler)) {
@@ -104,6 +108,7 @@ internal static partial class PageBodyAstLinter {
 		LintFindingBudget budget = new();
 		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false), depth: 0, budget);
 		CheckSequentialAwaits(factory.Body, depth: 0, budget);
+		CheckRightsReads((Node)factory.Body, budget);
 		budget.AppendSummaries();
 		return budget.Findings;
 	}
@@ -190,7 +195,7 @@ internal static partial class PageBodyAstLinter {
 				CheckFunctionLength(node, function, budget);
 				break;
 			case CatchClause catchClause:
-				CheckCatchLogOnly(catchClause, budget);
+				CheckCatch(catchClause, budget);
 				break;
 			case Property {Value: Literal {Value: double}} prop when TryGetStaticPropertyName(prop) == "comparisonType":
 				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
@@ -249,15 +254,274 @@ internal static partial class PageBodyAstLinter {
 
 	// A catch block that is empty or only writes to the console swallows the error: the caller carries on as if
 	// the operation had worked.
-	private static void CheckCatchLogOnly(CatchClause catchClause, LintFindingBudget budget) {
-		if (!catchClause.Body.Body.All(IsConsoleCall)) {
+	// A catch that only logs is one finding; one that drops the error is another: the error is not rethrown, logged,
+	// shown to the user or passed on (its name never read). A fallback value alone (`catch (e) { return { success:
+	// false }; }`) leaves the user and the log with nothing to tell why.
+	private static void CheckCatch(CatchClause catchClause, LintFindingBudget budget) {
+		if (catchClause.Body.Body.All(IsConsoleCall)) {
+			budget.TryAdd(RuleCatchLogOnly, LintSeverity.Warning,
+				catchClause.Location.Start.Line, catchClause.Location.Start.Column + 1,
+				() => "This catch block only logs (or ignores) the error, so the page carries on as if the operation "
+					+ "had worked. Show the user a message, stop the action, or let the error reach the platform.");
 			return;
 		}
-		budget.TryAdd(RuleCatchLogOnly, LintSeverity.Warning,
+		if (!DropsError(catchClause)) {
+			return;
+		}
+		budget.TryAdd(RuleCatchDiscardsError, LintSeverity.Warning,
 			catchClause.Location.Start.Line, catchClause.Location.Start.Column + 1,
-			() => "This catch block only logs (or ignores) the error, so the page carries on as if the operation "
-				+ "had worked. Show the user a message, stop the action, or let the error reach the platform.");
+			() => "This catch block drops the error: it is not rethrown, logged, shown to the user or passed on, so "
+				+ "nobody can tell why the operation failed. Log it with the fallback value, show it, or rethrow it.");
 	}
+
+	// What reports a failure: `console.*`, a function or method named for showing, logging or notifying (`showMessage`,
+	// `logError`; not `logout`), or a dialog or notification request (`{ type: "crt.ShowDialogRequest" }`). The toolkit's
+	// `reportsFailure` holds the same list.
+	private static readonly string[] IterationMethods = ["map", "forEach", "flatMap", "filter", "reduce", "some", "every", "find"];
+
+	private static readonly System.Text.RegularExpressions.Regex ReportingCall = new(
+		"^(show|notify|report|log|warn|error|alert|toast)($|[A-Z_])", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		TimeSpan.FromMilliseconds(100));
+
+	private static readonly System.Text.RegularExpressions.Regex ReportingRequest = new(
+		@"^crt\.(Show\w*|\w*Notification\w*)Request$", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		TimeSpan.FromMilliseconds(100));
+
+	private static bool DropsError(CatchClause catchClause) {
+		HashSet<string> names = new(StringComparer.Ordinal);
+		if (catchClause.Param is not null) {
+			CollectBindingNames(catchClause.Param, names);
+		}
+		bool reported = AnyNode(catchClause.Body, node => node is ThrowStatement
+			|| (node is CallExpression {Callee: var callee} && ReportsFailure(callee))
+			|| (node is Literal {Value: string text} && ReportingRequest.IsMatch(text)), depth: 0);
+		return !reported && !ReadsAny(catchClause.Body, names, depth: 0);
+	}
+
+	// `console.*`, a call named for showing or logging, or a dialog service's `open` (`new sdk.DialogService().open(...)`).
+	private static bool ReportsFailure(Node callee) {
+		if (callee is MemberExpression {Computed: false, Object: Identifier {Name: "console"}}) {
+			return true;
+		}
+		if (callee is MemberExpression {Computed: false, Property: Identifier {Name: "open"}, Object: var target}) {
+			string owner = target is NewExpression {Callee: var created} ? CalleeName(created) : CalleeName(target);
+			if (owner is not null && owner.Contains("dialog", StringComparison.OrdinalIgnoreCase)) {
+				return true;
+			}
+		}
+		return CalleeName(callee) is { } name && ReportingCall.IsMatch(name);
+	}
+
+	// True when the code reads one of the names: a property key or a member's property named like it is not a read, and
+	// a nested function that binds the same name reads its own variable.
+	private static bool ReadsAny(Node node, HashSet<string> names, int depth) {
+		if (node is null || names.Count == 0 || depth > MaxAstDepth) {
+			return false;
+		}
+		switch (node) {
+			case Identifier {Name: var name}:
+				return names.Contains(name);
+			case IFunction function when function.Params.Any(p => BindsAny(p, names)):
+				return false;
+			case MemberExpression {Computed: false} member:
+				return ReadsAny(member.Object, names, depth + 1);
+			case Property {Computed: false} property:
+				return ReadsAny(property.Value, names, depth + 1);
+			default:
+				return node.ChildNodes.Any(child => ReadsAny(child, names, depth + 1));
+		}
+	}
+
+	private static bool BindsAny(Node pattern, HashSet<string> names) {
+		HashSet<string> bound = new(StringComparer.Ordinal);
+		CollectBindingNames(pattern, bound);
+		return bound.Overlaps(names);
+	}
+
+	// `name` of `name(...)` or `x.name(...)`; null for any other callee.
+	private static string CalleeName(Node callee) =>
+		callee switch {
+			Identifier {Name: var name} => name,
+			MemberExpression {Computed: false, Property: Identifier {Name: var member}} => member,
+			_ => null
+		};
+
+	// True as soon as one node of the subtree (nested functions included) matches.
+	private static bool AnyNode(Node node, Func<Node, bool> match, int depth) =>
+		node is not null && depth <= MaxAstDepth
+		&& (match(node) || node.ChildNodes.Any(child => AnyNode(child, match, depth + 1)));
+
+	// The calls that read operation rights. `getCanExecuteOperations` and `getOperationsAndFeaturesStateRequest` take a
+	// list; reading the codes a page needs in more than one of them, or in a helper called from more than one place,
+	// asks the server once per call. The toolkit's RIGHTS_READS holds the same names.
+	private static readonly HashSet<string> RightsReads = new(StringComparer.Ordinal) {
+		"getCanExecuteOperation", "getCanExecuteOperations", "getOperationsAndFeaturesStateRequest", "canExecuteOperation"
+	};
+
+	// One finding per source (a page section or a module) whose code asks the server for rights more than once. It counts
+	// server requests, not call sites: a direct rights call is one; a call of a wrapper (a named function of the source,
+	// called by its bare name, that reads rights itself or through another wrapper) is as many as the wrapper makes; a
+	// request inside a loop or an iteration callback (`codes.map(read)`) is made once per item, so it counts twice.
+	// Recursion inside a wrapper is not counted again. The toolkit's `checkRightsReads` counts the same way.
+	private static void CheckRightsReads(Node source, LintFindingBudget budget) {
+		RightsFacts facts = new(source);
+		List<(Node Node, int Requests)> top = facts.SitesOf(null);
+		int total = top.Sum(s => s.Requests);
+		if (total < 2) {
+			return;
+		}
+		List<int> lines = top.Select(s => s.Node.Location.Start.Line).Distinct().Order().ToList();
+		Node first = top.MinBy(s => s.Node.Start).Node;
+		budget.TryAdd(RuleRightsReadNotBatched, LintSeverity.Warning,
+			first.Location.Start.Line, first.Location.Start.Column + 1,
+			() => $"Operation rights are read in {total} separate server calls (lines {string.Join(", ", lines)}). Read "
+				+ "every code the page needs in one batched call (`getCanExecuteOperations`) and reuse the answer.");
+	}
+
+	private sealed class RightsFacts {
+		private readonly List<CallExpression> _calls = new();
+		private readonly List<Identifier> _references = new();
+		private readonly Dictionary<string, Node> _functions = new(StringComparer.Ordinal);
+		private readonly List<Node> _repeated = new();
+		private readonly HashSet<string> _wrappers = new(StringComparer.Ordinal);
+		private readonly Dictionary<string, int> _requests = new(StringComparer.Ordinal);
+
+		internal RightsFacts(Node source) {
+			List<Node> nodes = new();
+			CollectOwnNodes(source, nodes, depth: 0, intoFunctions: true);
+			foreach (Node node in nodes) {
+				Collect(node);
+			}
+			HashSet<string> used = _calls.Select(BareName).Concat(_references.Select(r => r.Name))
+				.Where(n => n is not null).ToHashSet(StringComparer.Ordinal);
+			for (bool grew = true; grew;) {
+				grew = false;
+				foreach ((string name, Node fn) in _functions) {
+					if (!_wrappers.Contains(name) && used.Contains(name) && _calls.Any(c => Within(c, fn)
+						&& (IsRights(c) || (BareName(c) is { } callee && callee != name && _wrappers.Contains(callee))))) {
+						_wrappers.Add(name);
+						grew = true;
+					}
+				}
+			}
+		}
+
+		private void Collect(Node node) {
+			if (NamedFunctionOf(node) is ({ } name, { } fn)) {
+				_functions[name] = fn;
+			}
+			if (LoopBodyOf(node) is { } body) {
+				_repeated.Add(body);
+			}
+			if (node is not CallExpression call) {
+				return;
+			}
+			_calls.Add(call);
+			if (call.Callee is not MemberExpression || Array.IndexOf(IterationMethods, CalleeName(call.Callee)) < 0) {
+				return;
+			}
+			foreach (Node argument in call.Arguments) {
+				if (argument is IFunction) {
+					_repeated.Add(argument);
+				} else if (argument is Identifier reference) {
+					_references.Add(reference);
+				}
+			}
+		}
+
+		// The requests one scope (a wrapper, or null for the source's own code) makes itself.
+		internal List<(Node Node, int Requests)> SitesOf(string scope) {
+			List<(Node, int)> sites = new();
+			foreach (CallExpression call in _calls.Where(c => OwnerOf(c) == scope)) {
+				if (IsRights(call)) {
+					sites.Add((call, Times(call)));
+				} else if (BareName(call) is { } name && name != scope && _wrappers.Contains(name)) {
+					sites.Add((call, RequestsOf(name) * Times(call)));
+				}
+			}
+			foreach (Identifier reference in _references.Where(r => OwnerOf(r) == scope
+				&& r.Name != scope && _wrappers.Contains(r.Name))) {
+				sites.Add((reference, RequestsOf(reference.Name) * 2));
+			}
+			return sites;
+		}
+
+		private int RequestsOf(string name) {
+			if (!_requests.TryGetValue(name, out int requests)) {
+				_requests[name] = 0;
+				requests = SitesOf(name).Sum(s => s.Requests);
+				_requests[name] = requests;
+			}
+			return requests;
+		}
+
+		// The innermost wrapper a node sits in, or null.
+		private string OwnerOf(Node node) =>
+			_wrappers.Select(name => (Name: name, Fn: _functions[name])).Where(w => Within(node, w.Fn))
+				.OrderBy(w => w.Fn.End - w.Fn.Start).Select(w => w.Name).FirstOrDefault();
+
+		private int Times(Node node) => _repeated.Any(range => Within(node, range)) ? 2 : 1;
+
+		private static bool IsRights(CallExpression call) => CalleeName(call.Callee) is { } name && RightsReads.Contains(name);
+
+		private static string BareName(CallExpression call) => call.Callee is Identifier {Name: var name} ? name : null;
+
+		private static Node LoopBodyOf(Node node) =>
+			node switch {
+				ForStatement f => f.Body,
+				ForInStatement f => f.Body,
+				ForOfStatement f => f.Body,
+				WhileStatement w => w.Body,
+				DoWhileStatement d => d.Body,
+				_ => null
+			};
+	}
+
+	private static bool Within(Node inner, Node outer) => inner.Start >= outer.Start && inner.End <= outer.End;
+
+	private static (string Name, Node Fn) NamedFunctionOf(Node node) =>
+		node switch {
+			FunctionDeclaration {Id: { } id} declaration => (id.Name, declaration),
+			VariableDeclarator {Id: Identifier name, Init: IFunction init} => (name.Name, (Node)init),
+			_ => (null, null)
+		};
+
+	// Every `readonly` bound to an attribute (`"$CanEdit | crt.InvertBooleanValue"`) in the view config a page factory
+	// returns. An edit of an element's Read-only setting in the Freedom Designer writes a literal over every binding to
+	// the same attribute, so the read-only rule is lost without a warning (MCP guide: page-modification-overview).
+	private static void CheckDesignerReadonlyBindings(HashSet<Node> factories, LintFindingBudget budget) {
+		IEnumerable<Property> viewConfigs = factories.OfType<IFunction>().SelectMany(ReturnedObjectLiterals)
+			.SelectMany(returned => returned.Properties.OfType<Property>())
+			.Where(section => TryGetStaticPropertyName(section) is "viewConfigDiff" or "viewConfig");
+		foreach (Property section in viewConfigs) {
+			CheckReadonlyBindings(section.Value, elementName: null, depth: 0, budget);
+		}
+	}
+
+	private static void CheckReadonlyBindings(Node node, string elementName, int depth, LintFindingBudget budget) {
+		if (node is null || depth > MaxAstDepth) {
+			return;
+		}
+		string name = node is ObjectExpression element ? NameOf(element) ?? elementName : elementName;
+		if (node is Property {Value: Literal {Value: string binding}} property && TryGetStaticPropertyName(property) == "readonly"
+			&& binding.TrimStart().StartsWith('$')) {
+			string field = name ?? "an element";
+			budget.TryAdd(RuleDesignerReadonlyBinding, LintSeverity.Warning,
+				property.Location.Start.Line, property.Location.Start.Column + 1,
+				() => $"`{field}` is read-only through a binding (`readonly: \"{binding.Trim()}\"`). Editing an element's "
+					+ "Read-only setting in the Freedom Designer writes a fixed value over every binding to the same attribute "
+					+ "(MCP guide: page-modification-overview, \"What survives an Interface Designer save\"). Keep read-only "
+					+ "that page logic decides out of such a binding (MCP guide: business-rules, \"Conditions a page rule "
+					+ "cannot express\"), or check the field after any Designer edit.");
+		}
+		foreach (Node child in node.ChildNodes) {
+			CheckReadonlyBindings(child, node is ArrayExpression ? null : name, depth + 1, budget);
+		}
+	}
+
+	private static string NameOf(ObjectExpression element) =>
+		element.Properties.OfType<Property>().Where(p => TryGetStaticPropertyName(p) == "name")
+			.Select(p => (p.Value as Literal)?.Value as string).FirstOrDefault(name => name is not null);
 
 	private static bool IsConsoleCall(Statement statement) =>
 		statement is ExpressionStatement {
@@ -576,13 +840,13 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// The nodes of a function body that run as part of it: a nested function is a callback with its own flow.
-	private static void CollectOwnNodes(Node node, List<Node> into, int depth) {
+	private static void CollectOwnNodes(Node node, List<Node> into, int depth, bool intoFunctions = false) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
 		into.Add(node);
-		foreach (Node child in node.ChildNodes.Where(child => child is not IFunction)) {
-			CollectOwnNodes(child, into, depth + 1);
+		foreach (Node child in node.ChildNodes.Where(child => intoFunctions || child is not IFunction)) {
+			CollectOwnNodes(child, into, depth + 1, intoFunctions);
 		}
 	}
 
