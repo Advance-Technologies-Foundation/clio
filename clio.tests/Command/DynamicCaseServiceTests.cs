@@ -1326,6 +1326,7 @@ public sealed class DynamicCaseServiceTests {
 		];
 		options.ConfirmStageRecords = true;
 		options.ConfirmValueRename = true;
+		options.ConfirmAllRecords = true;
 
 		// Act
 		_service.ModifyAsNewVersion(options);
@@ -1335,6 +1336,7 @@ public sealed class DynamicCaseServiceTests {
 			request.CaseName == "UsrOrderCase" && request.CaseUId == null && request.EntitySchemaName == "UsrOrder"
 			&& request.PackageName == "UsrOrdersV2" && request.Caption == "Orders v2"
 			&& request.ValidateOnly && request.ConfirmStageRecords == true && request.ConfirmValueRename == true
+			&& request.ConfirmAllRecords == true
 			&& request.Filter == null
 			&& request.Stages.Count == 2
 			&& request.Stages[0].Value == "New" && request.Stages[0].GroupSent && request.Stages[0].Group == null
@@ -1386,7 +1388,8 @@ public sealed class DynamicCaseServiceTests {
 		_session.Received(1).ModifyAsNewVersion(Arg.Is<ModifyCaseAsNewVersionRequest>(request =>
 			request.CaseName == "UsrOrderCase" && request.PackageName == null && request.Stages == null
 			&& request.Caption == null && request.Filter == null
-			&& request.ConfirmStageRecords == null && request.ConfirmValueRename == null && !request.ValidateOnly));
+			&& request.ConfirmStageRecords == null && request.ConfirmValueRename == null
+			&& request.ConfirmAllRecords == null && !request.ValidateOnly));
 	}
 
 	[TestCase(true, false)]

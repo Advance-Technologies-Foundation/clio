@@ -147,12 +147,13 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		options.RemoveFilter.Should().BeFalse(because: "the filter is removed only when asked");
 		options.ConfirmStageRecords.Should().BeFalse(because: "the user's yes is never assumed");
 		options.ConfirmValueRename.Should().BeFalse(because: "the user's yes is never assumed");
+		options.ConfirmAllRecords.Should().BeFalse(because: "the user's yes is never assumed");
 		options.DryRun.Should().BeFalse(because: "a call writes unless it asks for a dry run");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("Every identity, package-name, caption, both confirmations and dry-run map onto the options trimmed.")]
+	[Description("Every identity, package-name, caption, the three confirmations and dry-run map onto the options trimmed.")]
 	public void ModifyDynamicCaseAsNewVersion_ShouldMapEveryArgument() {
 		// Arrange
 		ModifyDynamicCaseAsNewVersionArgs byUId = Args("{\"environment-name\":\"dev\","
@@ -160,7 +161,8 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		ModifyDynamicCaseAsNewVersionArgs args = Args("{\"environment-name\":\"dev\",\"case-name\":\" UsrOrderCase \","
 			+ "\"entity-schema-name\":\" UsrOrder \","
 			+ "\"package-name\":\" UsrOrdersV2 \",\"caption\":\" Orders v2 \",\"confirm-stage-records\":true,"
-			+ "\"confirm-value-rename\":true,\"dry-run\":true,\"stages\":[\"New\",{\"value\":\"Done\",\"caption\":\"Closed\"}]}");
+			+ "\"confirm-value-rename\":true,\"confirm-all-records\":true,\"dry-run\":true,"
+			+ "\"stages\":[\"New\",{\"value\":\"Done\",\"caption\":\"Closed\"}]}");
 
 		// Act
 		_tool.ModifyDynamicCaseAsNewVersion(byUId);
@@ -177,6 +179,7 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		options.Caption.Should().Be("Orders v2", because: "the caption is forwarded trimmed");
 		options.ConfirmStageRecords.Should().BeTrue(because: "the user's yes is passed through");
 		options.ConfirmValueRename.Should().BeTrue(because: "the user's yes is passed through");
+		options.ConfirmAllRecords.Should().BeTrue(because: "the user's separate yes is passed through");
 		options.DryRun.Should().BeTrue(because: "dry-run asks for the planned version only");
 		options.Stages.Select(stage => stage.Value).Should().Equal(["New", "Done"],
 			because: "the stage list keeps its order and shape");
@@ -270,7 +273,7 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("A stage's steps and transitionType are the stage keys of modify-dynamic-case: they reach the command as sent, so the package answers them with its own steps-not-supported refusal instead of clio calling them unknown keys.")]
+	[Description("A stage's steps and transitionType are the stage keys of modify-dynamic-case: they reach the command as sent, for the package to take them as it does on modify-dynamic-case, instead of clio calling them unknown keys.")]
 	public void ModifyDynamicCaseAsNewVersion_ShouldForwardStepsAndTransitionType_ToThePackage() {
 		// Arrange
 		ModifyDynamicCaseAsNewVersionArgs args = Args("{" + Identity + ",\"stages\":[{\"value\":\"New\","
@@ -282,7 +285,7 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		// Assert
 		result.ExitCode.Should().Be(0, because: "steps and transitionType are declared stage keys, not unknown ones");
 		TextOf(result).Should().NotContain("[unknown-keys]",
-			because: "the package's steps-not-supported refusal is the answer the agent must see");
+			because: "a version takes steps and transitionType, so clio must not refuse them");
 		DynamicCaseStageItem stage = _resolved.Captured!.Stages![0];
 		stage.Steps.Should().Contain("\"caption\":\"Call\"", because: "the step list travels to the package as sent");
 		stage.TransitionType.Should().Be("afterAll", because: "the transition type travels to the package as sent");
@@ -290,7 +293,7 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("An unknown stage key on a version names the version's own stage shape, which offers no steps or transitionType, and gives no add-steps hint: steps is a declared key there, even when the item carries it.")]
+	[Description("An unknown stage key on a version names modify-dynamic-case's stage shape, steps and transitionType included, and gives no add-steps hint: steps is a declared key there, even when the item carries it.")]
 	public void ModifyDynamicCaseAsNewVersion_ShouldNameTheVersionStageShape_WhenAStageKeyIsUnknown() {
 		// Arrange
 		ModifyDynamicCaseAsNewVersionArgs args = Args("{" + Identity + ",\"stages\":[{\"value\":\"New\","
@@ -305,8 +308,8 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		text.Should().Contain("[unknown-keys]").And.Contain("next", because: "the unknown key is named");
 		text.Should().Contain(ModifyDynamicCaseAsNewVersionTool.StageShape,
 			because: "the refusal echoes the shape a version stage takes");
-		ModifyDynamicCaseAsNewVersionTool.StageShape.Should().NotContain("steps").And.NotContain("transitionType",
-			because: "the package refuses both on a version, so the shape must not offer them");
+		ModifyDynamicCaseAsNewVersionTool.StageShape.Should().Be(ModifyDynamicCaseTool.StageShape,
+			because: "a version takes steps and transitionType as modify-dynamic-case does, so it offers the same shape");
 		text.Should().NotContain("Add steps with modify-dynamic-case once the case exists",
 			because: "the hint is for a tool that does not declare steps, and steps is not an unknown key here");
 		ShouldNotHaveRun();
@@ -314,8 +317,8 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The description names both causes of steps-not-supported: steps or transitionType sent with a stage, and an active case with steps whose version package-name puts in another package; package-name says the same.")]
-	public void Description_ShouldNameBothCausesOfStepsNotSupported() {
+	[Description("The description names the one cause of steps-not-supported on a version: package-name names another package than the case's own while the active case has steps or the call sends steps; package-name says the same, and steps sent with a stage are no longer named as a cause.")]
+	public void Description_ShouldNameTheOneCauseOfStepsNotSupported() {
 		// Arrange
 		string description = Description();
 		string packageName = ParameterDescription("package-name");
@@ -324,39 +327,49 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		string normalized = string.Join(" ", description.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
 		// Assert
-		normalized.Should().Contain("steps-not-supported means steps or transitionType were sent with a stage",
-			because: "the first cause is the stage keys a version copies instead of taking");
-		normalized.Should().Contain("or the active case has steps and package-name names another package",
-			because: "the second cause is a version of a case with steps saved outside the case's own package");
+		normalized.Should().Contain("steps-not-supported means package-name names another package than the case's "
+			+ "own while the active case has steps or the call sends a non-empty steps list",
+			because: "a version with steps saved outside the case's own package is the one cause left");
 		normalized.Should().Contain("save the version in the case's own package",
-			because: "the description says how to avoid the second cause");
-		packageName.Should().Contain("When the active case has steps, only its own package")
+			because: "the description says how to avoid it");
+		normalized.Should().NotContain("steps or transitionType were sent with a stage",
+			because: "a version takes steps and transitionType sent with a stage");
+		string.Join(' ', packageName.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
+			"When the active case has steps or the call sends a non-empty steps list, only its own package")
 			.And.Contain("steps-not-supported", because: "the argument itself warns where it is used");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("The description and the stages argument say that a version copies the active case's steps and that steps or transitionType sent with it are refused steps-not-supported.")]
-	public void Description_ShouldSayAVersionCopiesTheSteps() {
+	[Description("The description and the stages argument say that steps and transitionType sent with a stage are taken as on modify-dynamic-case, the step list being the whole list of that stage, and the description says they act once the version is active and that an access-rights step with no filter needs confirm-all-records.")]
+	public void Description_ShouldSayAVersionTakesSteps_AsOnModify() {
 		// Arrange
 		string description = Description();
 		string stages = ParameterDescription("stages");
 
 		// Act
-		string[] texts = [description, stages];
+		string normalizedDescription = string.Join(' ',
+			description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+		string normalizedStages = string.Join(' ', stages.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
 
 		// Assert
-		foreach (string text in texts) {
-			text.Should().Contain("steps-not-supported",
-				because: "the agent learns before the call that the package refuses steps sent with a version");
-		}
-		description.Should().Contain("change them on the version afterwards with modify-dynamic-case",
-			because: "the description names where the version's steps are changed");
+		normalizedDescription.Should().Contain("A stage's steps (the WHOLE step list of that stage) and transitionType "
+			+ "work as on modify-dynamic-case and act once the version is active",
+			because: "the steps go with the version call and run only after the separate activation");
+		normalizedDescription.Should().Contain("An access-rights step with no filter needs confirm-all-records, a separate yes",
+			because: "the widest consent applies to a version's steps as to a case's");
+		normalizedDescription.Should().NotContain("afterwards with modify-dynamic-case",
+			because: "changing the steps after the version is saved is no longer the only route");
+		normalizedStages.Should().Contain("steps (the WHOLE step list of that stage) and transitionType are taken as on "
+			+ "modify-dynamic-case",
+			because: "the stages argument is where an agent decides what to send with a stage");
+		normalizedStages.Should().NotContain("refused steps-not-supported",
+			because: "steps sent with a stage are not refused on a version");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("The description and the stages argument say that a version copies the active case's steps together with their conditions, so an agent does not resend conditions it believes a version loses.")]
+	[Description("The description and the stages argument say that for a stage sent without steps a version copies the active case's steps together with their conditions, so an agent does not resend conditions it believes a version loses.")]
 	public void Description_ShouldSayAVersionCopiesTheStepsWithTheirConditions() {
 		// Arrange
 		string description = Description();
@@ -366,9 +379,11 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		string normalized = string.Join(' ', description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
 
 		// Assert
-		normalized.Should().Contain("The version copies the active case's steps as they are, with their conditions",
+		normalized.Should().Contain("for a stage sent without steps the version copies the active case's steps as "
+			+ "they are, with their conditions",
 			because: "a version copies the steps with the conditions that move a case to another stage");
-		stages.Should().Contain("the version copies the active case's steps with their conditions",
+		string.Join(' ', stages.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
+			"for a stage sent without steps the version copies the active case's steps with their conditions",
 			because: "the stages argument is where an agent decides what to send with a stage");
 	}
 
@@ -555,6 +570,20 @@ public sealed class ModifyDynamicCaseAsNewVersionToolTests {
 		description.Should().StartWith($"LEAVE IT OUT unless the user said yes to {subject}",
 			because: "the flag stands for the user's consent, not the agent's");
 		description.Should().Contain("never set it on your own", because: "an agent must not consent for the user");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("confirm-all-records, the widest of the consents (rights on every record of an object), tells the agent to leave it out unless the user said yes separately, as on modify-dynamic-case, and names the refusal without it.")]
+	public void ConfirmAllRecords_ShouldBeDescribedAsTheUsersSeparateYesOnly() {
+		// Arrange & Act
+		string description = ParameterDescription("confirm-all-records");
+
+		// Assert
+		description.Should().StartWith("LEAVE IT OUT unless the user said yes, SEPARATELY, to an access-rights step "
+			+ "with no filter", because: "the flag stands for the user's own separate consent");
+		description.Should().Contain("never set it on your own", because: "an agent must not consent for the user");
+		description.Should().Contain("step-acts-on-all-records", because: "the agent learns the refusal it meets without it");
 	}
 
 	[Test]

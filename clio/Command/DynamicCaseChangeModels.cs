@@ -56,9 +56,13 @@ public static class DynamicCaseChangeRequirement {
 	/// a column path through the record's lookups, an activity's time from a column, a Perform task's subject apart
 	/// from its caption and a step's other connections; 1.6.6.222 checks a value taken from a column in every step
 	/// field (a role's column, text around a macro, a recipient's column, a page's record) and bounds a path's depth.
-	/// 1.6.6.218 to 1.6.6.221 reached no release.
+	/// 1.6.6.218 to 1.6.6.221 reached no release. 1.6.6.226 (ENG-108121) carries the ENG-106637 dev-testing fixes of the
+	/// step types. 1.6.6.227 adds two things on top of it: a new version takes a stage's <c>steps</c> and
+	/// <c>transitionType</c> as a change in place does (an older package refuses them <c>steps-not-supported</c>), and
+	/// several settings rows of one object no longer refuse a version or its activation when the family is linked to one
+	/// of them.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.222";
+	public const string MinimumProcessBuilderVersion = "1.6.6.227";
 }
 
 /// <summary>
