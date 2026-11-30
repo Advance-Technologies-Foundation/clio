@@ -14,7 +14,7 @@ process-designer e2e lane: build 16373541 on 10.3.1258 created the channel and r
 from 16375780 (10.3.1265) to 16383847 (10.3.1280) was refused, and 16383847's `ODataErrorLog.log` holds ten identical
 violations. Only inserts were observed; an update of a Channel row that has no queue is expected to fail the same way
 but was not measured. OmnichannelMessaging seeds one `ChatQueue` row, "All agents" (seen on a 10.2.1119 Sales
-Enterprise stand; not yet checked on a Studio 10.3 stand at the time of writing).
+Enterprise stand); a channel created in it on Studio 10.3.1280 ran the ten chat cases green (TeamCity build 16384799).
 
 **Why it is this way** — not verified: the evidence fits both a platform change (object business rules enforced on
 data-service writes) and a rule newly added to the Channel object in the package; the change was not traced to a commit.
