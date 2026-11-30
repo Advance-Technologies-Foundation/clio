@@ -50,6 +50,9 @@ public sealed class ModifyDynamicCaseAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>The user's yes to renaming a stage's lookup value, which acts at once for every record.</summary>
 	public bool ConfirmValueRename { get; set; }
 
+	/// <summary>The user's separate yes to an access-rights step without a filter, which changes every record of its object.</summary>
+	public bool ConfirmAllRecords { get; set; }
+
 	/// <summary>Run every check and return the planned version without writing anything.</summary>
 	public bool DryRun { get; set; }
 }

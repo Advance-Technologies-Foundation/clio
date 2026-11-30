@@ -287,6 +287,7 @@ public sealed class DynamicCaseService(
 			// Sent only when given, as on modify: the user's yes is the only reason for the key to travel.
 			ConfirmStageRecords = options.ConfirmStageRecords ? true : null,
 			ConfirmValueRename = options.ConfirmValueRename ? true : null,
+			ConfirmAllRecords = options.ConfirmAllRecords ? true : null,
 			ValidateOnly = options.DryRun,
 			Filter = FilterPatch(options.RemoveFilter, options.Filter)
 		};
