@@ -79,9 +79,12 @@ public static class DynamicCaseChangeRequirement {
 	/// email step's performer.roleDisplay warns again) and puts the case designer outside "in the same change" in the
 	/// condition-target remedies. 1.6.6.226 reached no release; 1.6.6.227 is another branch's cut. 1.6.6.229 takes a lone
 	/// '[#' as text in a Perform task's subject and hint and an Open edit page step's recommendation and hint too, and
-	/// names the stage to remove in a new version's designer remedy. 1.6.6.228 reached no release.
+	/// names the stage to remove in a new version's designer remedy. 1.6.6.228 reached no release. 1.6.6.230 is that
+	/// package cut again with main's 1.6.6.227 (the case versioning of the steps) merged in, which drops the separate
+	/// new-version remedy: a new version takes steps, so the in-place remedy holds for it too. 1.6.6.229 reached no
+	/// release.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.229";
+	public const string MinimumProcessBuilderVersion = "1.6.6.230";
 }
 
 /// <summary>
