@@ -177,33 +177,7 @@ public sealed class DeletePkgRemoteTool(
 			stillExists = null;
 		}
 
-		bool deleteCallSucceeded = execution.ExitCode == 0;
-		string status;
-		bool? deleted;
-		string error = null;
-		if (deleteCallSucceeded && stillExists == false) {
-			status = StatusDeleted;
-			deleted = true;
-		} else if (deleteCallSucceeded && stillExists == null) {
-			status = StatusDeleteUnverified;
-			deleted = null;
-			error = "The delete call completed but the read-back could not confirm the package is gone; check "
-				+ "list-packages before retrying.";
-		} else if (deleteCallSucceeded) {
-			status = StatusDeleteFailed;
-			deleted = false;
-			error = "The environment still lists the package after the delete call; nothing was confirmed "
-				+ "deleted.";
-		} else {
-			status = StatusDeleteFailed;
-			deleted = false;
-			error = stillExists == true
-				? "The environment refused the delete; the package is still installed."
-				: stillExists == false
-					? "The delete call failed, but the read-back found the package gone; check list-packages "
-					  + "before retrying."
-					: "The delete call failed and the read-back could not run; nothing was confirmed deleted.";
-		}
+		(string status, bool? deleted, string error) = ClassifyOutcome(execution.ExitCode == 0, stillExists);
 
 		return new DeletePkgRemoteResponse {
 			Success = status == StatusDeleted,
@@ -217,6 +191,30 @@ public sealed class DeletePkgRemoteTool(
 			SiteResponse = execution.SiteResponse,
 			Diagnostic = execution.Diagnostic
 		};
+	}
+
+	/// <summary>
+	/// Classifies the outcome from whether the delete call reported success and what the read-back found.
+	/// </summary>
+	private static (string Status, bool? Deleted, string Error) ClassifyOutcome(bool deleteCallSucceeded,
+		bool? stillExists) {
+		if (deleteCallSucceeded) {
+			return stillExists switch {
+				false => (StatusDeleted, true, null),
+				null => (StatusDeleteUnverified, null,
+					"The delete call completed but the read-back could not confirm the package is gone; check "
+					+ "list-packages before retrying."),
+				true => (StatusDeleteFailed, false,
+					"The environment still lists the package after the delete call; nothing was confirmed deleted.")
+			};
+		}
+		string error = stillExists switch {
+			true => "The environment refused the delete; the package is still installed.",
+			false => "The delete call failed, but the read-back found the package gone; check list-packages "
+				+ "before retrying.",
+			null => "The delete call failed and the read-back could not run; nothing was confirmed deleted."
+		};
+		return (StatusDeleteFailed, false, error);
 	}
 
 	private static DeletePkgRemoteResponse Failure(string packageName, string error, string status = null) => new() {
