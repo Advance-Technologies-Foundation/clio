@@ -72,11 +72,12 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>7ceb42d5</c>, the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8ab67c02</c>, the
 	/// compile-marker restamp on the branch <c>fix/ENG-108121-review-follow-ups</c>, tagged
-	/// <c>crtprocessbuilder-1.6.6.228</c>; the stamp is its child <c>70bd5e03</c>). That branch starts at <c>main</c>'s
+	/// <c>crtprocessbuilder-1.6.6.229</c>; the stamp is its child). That branch starts at <c>main</c>'s
 	/// <c>5dee03fe</c>, the squash merge of the 1.6.6.226 branch described next, and adds the fixes of its post-merge review
-	/// (<c>f6f73787</c>, <c>9f69bb76</c>, <c>1ccc5805</c>). The 1.6.6.226 branch started at <c>main</c>'s
+	/// (<c>f6f73787</c>, <c>9f69bb76</c>, <c>1ccc5805</c>; cut 1.6.6.228 on <c>7ceb42d5</c>, no release) and of its own
+	/// review (<c>07465939</c>). The 1.6.6.226 branch started at <c>main</c>'s
 	/// 1.6.6.222 release and merges the three held dev-testing fixes of the steps inside stages (ENG-106637): a step sent
 	/// back as describe returns it outlives the step it waited for, and describe-only step keys are ignored without a
 	/// warning (ENG-107646, <c>8f233993</c>); <c>stage-is-condition-target</c> names every blocking step in one refusal, a
@@ -90,8 +91,8 @@ public class BundledProcessBuilderPackageTests {
 	/// own step keys are quiet, so a process read-back key in a step warns again (<c>2988f106</c>), and every stage of the
 	/// final group gets the "does not move on by itself" note (<c>a7dd8e97</c>).
 	/// This cut is a SCRIPT cut (<c>rebundle-process-builder.ps1</c>): the producing commit carries the restamped compile
-	/// marker, the script stamped the package descriptor to 1.6.6.228 and packed that commit with it overlaid, and the
-	/// stamp was committed after it as the child commit <c>70bd5e03</c>. 1.6.6.227 is another branch's cut (ENG-106400);
+	/// marker, the script stamped the package descriptor to 1.6.6.229 and packed that commit with it overlaid, and the
+	/// stamp was committed after it as the child commit. 1.6.6.227 is another branch's cut (ENG-106400);
 	/// 1.6.6.226 (<c>568a177d</c>), 1.6.6.224 (<c>76b5e458</c>) and 1.6.6.225 (<c>8fd1fa87</c>) were earlier cuts of this
 	/// work and reached no release; 1.6.6.223 is burned: a cut of the first
 	/// fix alone (<c>aec91bc2</c>) reached test stands. 1.6.6.222 (<c>f422ee5b</c>) is the cut the previous release shipped.
@@ -209,7 +210,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"05595B9B56F8CFAD9A19AB95344C56C71BBB1C0D2F785B1AB3351C300317B24A";
+		"8B87AF2911CBD624AD75A45FF64F0E6F1887F656C79D96F29016D2642D93CD68";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -237,7 +238,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.228";
+	private const string ExpectedArchiveVersion = "1.6.6.229";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -261,7 +262,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "7ceb42d5e437183a3818bc0e0aa8d66fd984b35f";
+	private const string ExpectedProducingCommit = "8ab67c02c851710072aceaa95becd47a8deb89e0";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -287,7 +288,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796041435000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796046556000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -302,7 +303,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796041360000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796046476000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1003,7 +1004,8 @@ public class BundledProcessBuilderPackageTests {
 		bool gatesCategoryHint = archive.Contains("public bool CarriesStoredConditions { get; set; }", StringComparison.Ordinal);
 		bool quietsOnlyCaseKeys = archive.Contains("public static bool IsQuietKey(Type readBack, Type writeContract, string key)",
 			StringComparison.Ordinal);
-		bool takesLoneMacroOpening = archive.Contains("public static CaseRefusal RefuseTextFormula(", StringComparison.Ordinal);
+		bool takesLoneMacroOpening = archive.Contains("public static CaseRefusal RefuseTextFormula(", StringComparison.Ordinal)
+			&& archive.Contains("StepBlocks.RefuseTextFormula(request.Hint, context, \"hint\")", StringComparison.Ordinal);
 
 		// Assert
 		if (bundledVersion >= floor) {

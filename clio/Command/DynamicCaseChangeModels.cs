@@ -77,9 +77,11 @@ public static class DynamicCaseChangeRequirement {
 	/// purpose or an address as text, as a process does (only '[#...#]' is a formula), refuses the designer's stored
 	/// column macro there in the case's words, keeps quiet only what DescribeCase reports at that place of a step (an
 	/// email step's performer.roleDisplay warns again) and puts the case designer outside "in the same change" in the
-	/// condition-target remedies. 1.6.6.226 reached no release; 1.6.6.227 is another branch's cut.
+	/// condition-target remedies. 1.6.6.226 reached no release; 1.6.6.227 is another branch's cut. 1.6.6.229 takes a lone
+	/// '[#' as text in a Perform task's subject and hint and an Open edit page step's recommendation and hint too, and
+	/// names the stage to remove in a new version's designer remedy. 1.6.6.228 reached no release.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.228";
+	public const string MinimumProcessBuilderVersion = "1.6.6.229";
 }
 
 /// <summary>
