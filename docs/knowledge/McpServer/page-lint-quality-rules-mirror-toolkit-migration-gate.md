@@ -6,10 +6,11 @@ ticket: ENG-107270
 date: 2026-11-25
 ---
 
-**What is true** — the ten code-quality rules of `PageBodyAstLinter.Quality.cs`
+**What is true** — the eleven code-quality rules of `PageBodyAstLinter.Quality.cs`
 (`function-too-long`, `handler-too-many-nested-functions`, `duplicate-function-in-page`,
 `catch-log-only`, `catch-discards-error`, `numeric-comparison-type`, `sequential-independent-awaits`,
-`guid-literal-data-reference`, `handler-without-next`, `designer-readonly-binding`) and their thresholds (60 lines, 3 nested
+`guid-literal-data-reference`, `handler-without-next`, `designer-readonly-binding`,
+`rights-read-not-batched`) and their thresholds (60 lines, 3 nested
 functions, 2 sequential independent awaits) also exist, under the same ids and with the same numbers, in
 the `classic-to-freedom-migration` engine of `creatio-ai-app-development-toolkit`. There they are a
 BLOCKING `--verify` gate on the pages the migration builds; here they are save-time warnings only.
@@ -35,12 +36,14 @@ a loop body is judged from the loop's entry and again from "the call has run" wh
 and go round, and an endless `while (true)` / `for (;;)` goes on past itself only through `break`. Both sides word the findings the same: no
 `return` gives the result, a `return` reached after the call does not give it, and the body can reach its
 end without a `return` (before or after the call).
-`catch-discards-error` reports a catch that neither rethrows the error, names it, logs it nor calls a
-function named for showing or reporting it (`show…`, `notify…`, `log…`, `console.*`); a catch that only logs
-stays `catch-log-only`. `designer-readonly-binding` reports each `readonly` bound to an attribute in the view
-config: here a warning, in the toolkit a manual check after a Designer edit that does not block. The toolkit
-also checks `rights-read-not-batched` (operation rights read at more than one place of a source), which needs
-the whole source and has no clio counterpart.
+`catch-discards-error` reports a catch that neither rethrows the error, names it, logs it, calls a function
+named for showing or reporting it (`showMessage`, `notifyUser`, `logError`, `console.*`; not `logout`) nor
+sends a dialog or notification request (`crt.ShowDialogRequest`); a catch that only logs stays
+`catch-log-only`. `designer-readonly-binding` reports each `readonly` bound to an attribute in the view config:
+here a warning, in the toolkit a manual check after a Designer edit that does not block.
+`rights-read-not-batched` reports operation rights read at more than one place of one source (a page section or
+a module), directly or through a helper called from several places; a helper in a module called from page
+handlers counts as one read in the module.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 

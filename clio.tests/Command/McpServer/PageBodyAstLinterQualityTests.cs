@@ -259,6 +259,7 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("catch { return false; }")]
 	[TestCase("catch (e) { state = { success: false }; }")]
 	[TestCase("catch (e) { await retry(); }")]
+	[TestCase("catch (e) { await session.logout(); }")]
 	[Description("A catch block that drops the error - not rethrown, logged, shown or passed on - raises a catch-discards-error warning")]
 	public void Lint_ShouldWarnCatchDiscardsError_WhenTheErrorIsDropped(string catchClause) {
 		// Arrange
@@ -280,6 +281,7 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("catch (e) { logger.warn(\"load failed\"); return null; }")]
 	[TestCase("catch (e) { throw new Error(\"load failed\"); }")]
 	[TestCase("catch (e) { console.error(e); }")]
+	[TestCase("catch { await request.$context.executeRequest({ type: \"crt.ShowDialogRequest\", $context: request.$context }); }")]
 	[Description("A catch block that logs, rethrows, shows a message or passes the error on raises no catch-discards-error warning; a log-only one stays catch-log-only")]
 	public void Lint_ShouldNotWarnCatchDiscardsError_WhenTheErrorIsKept(string catchClause) {
 		// Arrange
@@ -290,6 +292,52 @@ internal class PageBodyAstLinterQualityTests {
 
 		// Assert
 		findings.Should().BeEmpty(because: "the error reaches the log, the user or the caller");
+	}
+
+	#endregion
+
+	#region rights-read-not-batched
+
+	private const string RightsWrapper = "async function readRights(codes) { return new sdk.RightsService().getCanExecuteOperations(codes); } ";
+
+	[TestCase(RightsWrapper + "async function a() { return readRights([\"A\"]); } async function b() { return readRights([\"B\"]); }")]
+	[TestCase("const s = new sdk.RightsService(); async function a() { return s.getCanExecuteOperation(\"A\"); } "
+		+ "async function b() { return s.getCanExecuteOperation(\"B\"); }")]
+	[Description("Rights read at two places of a module - a wrapper called twice, or two direct calls - raise one rights-read-not-batched warning")]
+	public void LintClientModule_ShouldWarnRightsReadNotBatched_WhenRightsAreReadTwice(string code) {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Module(code));
+
+		// Assert
+		findings.Should().ContainSingle(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "each read is a server request; one batched call answers them all")
+			.Which.Message.Should().Contain("2 separate calls");
+	}
+
+	[TestCase(RightsWrapper + "async function a() { return readRights([\"A\", \"B\"]); }")]
+	[TestCase("async function a() { return new sdk.RightsService().getCanExecuteOperations([\"A\", \"B\"]); }")]
+	[Description("Every right read in one batched call - direct, or through a wrapper called once - raises no warning")]
+	public void LintClientModule_ShouldNotWarnRightsReadNotBatched_WhenReadOnce(string code) {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Module(code));
+
+		// Assert
+		findings.Should().NotContain(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "the page asks the server once");
+	}
+
+	[Test]
+	[Description("Rights read in two handlers of a page section raise one rights-read-not-batched warning")]
+	public void Lint_ShouldWarnRightsReadNotBatched_InAPageSection() {
+		// Arrange
+		string body = Page("[" + Handler("usr.A", "await new sdk.RightsService().getCanExecuteOperation(\"A\");") + ","
+			+ Handler("usr.B", "await new sdk.RightsService().getCanExecuteOperation(\"B\");") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleRightsReadNotBatched);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the two handlers ask the server twice");
 	}
 
 	#endregion
@@ -756,6 +804,8 @@ internal class PageBodyAstLinterQualityTests {
 			because: "readOperationRights, readFeatureState and loadLine return a fallback and drop the error");
 		findings.Should().NotContain(f => f.Rule == PageBodyAstLinter.RuleCatchLogOnly,
 			because: "the logging catch also returns its fallback, and the last one shows a message");
+		findings.Should().ContainSingle(f => f.Rule == PageBodyAstLinter.RuleRightsReadNotBatched,
+			because: "readOperationRights is called from three places").Which.Message.Should().Contain("3 separate calls");
 	}
 
 	[TestCase("UsrDemoV2App_FormPageModule.js", 3, 1)]

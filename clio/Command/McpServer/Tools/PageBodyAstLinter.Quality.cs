@@ -27,6 +27,7 @@ internal static partial class PageBodyAstLinter {
 	internal const string RuleCatchLogOnly = "catch-log-only";
 	internal const string RuleCatchDiscardsError = "catch-discards-error";
 	internal const string RuleDesignerReadonlyBinding = "designer-readonly-binding";
+	internal const string RuleRightsReadNotBatched = "rights-read-not-batched";
 	internal const string RuleNumericComparisonType = "numeric-comparison-type";
 	internal const string RuleSequentialIndependentAwaits = "sequential-independent-awaits";
 	internal const string RuleGuidLiteralDataReference = "guid-literal-data-reference";
@@ -59,6 +60,7 @@ internal static partial class PageBodyAstLinter {
 		Dictionary<string, List<NamedFunction>> helpersByShape = new(StringComparer.Ordinal);
 		foreach (Property section in sections.OfType<Property>()) {
 			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false), depth: 0, budget);
+			CheckRightsReads(section.Value, budget);
 			if (TryGetStaticPropertyName(section) == "handlers" && section.Value is ArrayExpression handlers) {
 				foreach (Node entry in handlers.Elements) {
 					if (entry is ObjectExpression handlerEntry && TryGetHandlerFunction(handlerEntry, out IFunction handler)) {
@@ -106,6 +108,7 @@ internal static partial class PageBodyAstLinter {
 		LintFindingBudget budget = new();
 		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false), depth: 0, budget);
 		CheckSequentialAwaits(factory.Body, depth: 0, budget);
+		CheckRightsReads((Node)factory.Body, budget);
 		budget.AppendSummaries();
 		return budget.Findings;
 	}
@@ -271,50 +274,90 @@ internal static partial class PageBodyAstLinter {
 				+ "nobody can tell why the operation failed. Log it with the fallback value, show it, or rethrow it.");
 	}
 
-	// A call that reports a failure: `console.*`, or a function or method named for showing, logging or notifying.
+	// What reports a failure: `console.*`, a function or method named for showing, logging or notifying (`showMessage`,
+	// `logError`; not `logout`), or a dialog or notification request (`{ type: "crt.ShowDialogRequest" }`). The toolkit's
+	// `reportsFailure` holds the same list.
 	private static readonly System.Text.RegularExpressions.Regex ReportingCall = new(
-		"^(show|notify|report|log|warn|error|alert|toast)",
-		System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		"^(show|notify|report|log|warn|error|alert|toast)($|[A-Z_])", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+	private static readonly System.Text.RegularExpressions.Regex ReportingRequest = new(
+		@"^crt\.(Show\w*|\w*Notification\w*)Request$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
 	private static bool DropsError(CatchClause catchClause) {
 		string name = catchClause.Param is Identifier {Name: var param} ? param : null;
-		List<Node> nodes = new();
-		CollectAllNodes(catchClause.Body, nodes, depth: 0);
-		return !nodes.Any(node => node is ThrowStatement
+		return !AnyNode(catchClause.Body, node => node is ThrowStatement
 			|| (name is not null && node is Identifier {Name: var used} && used == name)
-			|| (node is CallExpression {Callee: var callee} && ReportsFailure(callee)));
+			|| (node is CallExpression {Callee: var callee} && ReportsFailure(callee))
+			|| (node is Literal {Value: string text} && ReportingRequest.IsMatch(text)), depth: 0);
 	}
 
 	private static bool ReportsFailure(Node callee) =>
+		callee is MemberExpression {Computed: false, Object: Identifier {Name: "console"}}
+		|| (CalleeName(callee) is { } name && ReportingCall.IsMatch(name));
+
+	// `name` of `name(...)` or `x.name(...)`; null for any other callee.
+	private static string CalleeName(Node callee) =>
 		callee switch {
-			Identifier {Name: var name} => ReportingCall.IsMatch(name),
-			MemberExpression {Computed: false, Object: Identifier {Name: "console"}} => true,
-			MemberExpression {Computed: false, Property: Identifier {Name: var method}} => ReportingCall.IsMatch(method),
-			_ => false
+			Identifier {Name: var name} => name,
+			MemberExpression {Computed: false, Property: Identifier {Name: var member}} => member,
+			_ => null
 		};
 
-	private static void CollectAllNodes(Node node, List<Node> into, int depth) {
-		if (node is null || depth > MaxAstDepth) {
+	// True as soon as one node of the subtree (nested functions included) matches.
+	private static bool AnyNode(Node node, Func<Node, bool> match, int depth) =>
+		node is not null && depth <= MaxAstDepth
+		&& (match(node) || node.ChildNodes.Any(child => AnyNode(child, match, depth + 1)));
+
+	// The calls that read operation rights. `getCanExecuteOperations` and `getOperationsAndFeaturesStateRequest` take a
+	// list; reading the codes a page needs in more than one of them, or in a helper called from more than one place,
+	// asks the server once per call. The toolkit's RIGHTS_READS holds the same names.
+	private static readonly HashSet<string> RightsReads = new(StringComparer.Ordinal) {
+		"getCanExecuteOperation", "getCanExecuteOperations", "getOperationsAndFeaturesStateRequest", "canExecuteOperation"
+	};
+
+	// One finding per source (a page section or a module) that reads rights at more than one place: a direct rights call,
+	// or a call of a named function of the same source that reads them and is called (the wrapper's own call is then
+	// counted at its callers instead).
+	private static void CheckRightsReads(Node source, LintFindingBudget budget) {
+		List<Node> nodes = new();
+		CollectOwnNodes(source, nodes, depth: 0, intoFunctions: true);
+		List<CallExpression> calls = nodes.OfType<CallExpression>().ToList();
+		HashSet<string> called = calls.Select(c => CalleeName(c.Callee)).Where(n => n is not null).ToHashSet(StringComparer.Ordinal);
+		List<CallExpression> rightsCalls = calls.Where(c => CalleeName(c.Callee) is { } n && RightsReads.Contains(n)).ToList();
+		List<(string Name, Node Fn)> wrappers = nodes.Select(NamedFunctionOf).Where(f => f.Name is not null && called.Contains(f.Name)
+			&& rightsCalls.Any(c => Within(c, f.Fn))).ToList();
+		HashSet<string> readers = wrappers.Select(w => w.Name).ToHashSet(StringComparer.Ordinal);
+		List<CallExpression> sites = calls.Where(c => CalleeName(c.Callee) is { } n
+			&& (readers.Contains(n) || (RightsReads.Contains(n) && !wrappers.Any(w => Within(c, w.Fn))))).ToList();
+		if (sites.Count < 2) {
 			return;
 		}
-		into.Add(node);
-		foreach (Node child in node.ChildNodes) {
-			CollectAllNodes(child, into, depth + 1);
-		}
+		List<int> lines = sites.Select(c => c.Location.Start.Line).Distinct().Order().ToList();
+		budget.TryAdd(RuleRightsReadNotBatched, LintSeverity.Warning,
+			sites[0].Location.Start.Line, sites[0].Location.Start.Column + 1,
+			() => $"Operation rights are read in {sites.Count} separate calls (lines {string.Join(", ", lines)}), one "
+				+ "server request each. Read every code the page needs in one batched call (`getCanExecuteOperations`) "
+				+ "and reuse the answer.");
 	}
+
+	private static bool Within(Node inner, Node outer) => inner.Start >= outer.Start && inner.End <= outer.End;
+
+	private static (string Name, Node Fn) NamedFunctionOf(Node node) =>
+		node switch {
+			FunctionDeclaration {Id: { } id} declaration => (id.Name, declaration),
+			VariableDeclarator {Id: Identifier name, Init: IFunction init} => (name.Name, (Node)init),
+			_ => (null, null)
+		};
 
 	// Every `readonly` bound to an attribute (`"$CanEdit | crt.InvertBooleanValue"`) in the view config a page factory
 	// returns. An edit of an element's Read-only setting in the Freedom Designer writes a literal over every binding to
 	// the same attribute, so the read-only rule is lost without a warning (MCP guide: page-modification-overview).
 	private static void CheckDesignerReadonlyBindings(HashSet<Node> factories, LintFindingBudget budget) {
-		foreach (IFunction factory in factories.OfType<IFunction>()) {
-			foreach (ObjectExpression returned in ReturnedObjectLiterals(factory)) {
-				foreach (Property section in returned.Properties.OfType<Property>()) {
-					if (TryGetStaticPropertyName(section) is "viewConfigDiff" or "viewConfig") {
-						CheckReadonlyBindings(section.Value, elementName: null, depth: 0, budget);
-					}
-				}
-			}
+		IEnumerable<Property> viewConfigs = factories.OfType<IFunction>().SelectMany(ReturnedObjectLiterals)
+			.SelectMany(returned => returned.Properties.OfType<Property>())
+			.Where(section => TryGetStaticPropertyName(section) is "viewConfigDiff" or "viewConfig");
+		foreach (Property section in viewConfigs) {
+			CheckReadonlyBindings(section.Value, elementName: null, depth: 0, budget);
 		}
 	}
 
@@ -339,9 +382,8 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	private static string NameOf(ObjectExpression element) =>
-		element.Properties.OfType<Property>()
-			.FirstOrDefault(p => TryGetStaticPropertyName(p) == "name" && p.Value is Literal {Value: string})
-			?.Value is Literal {Value: string name} ? name : null;
+		element.Properties.OfType<Property>().Where(p => TryGetStaticPropertyName(p) == "name")
+			.Select(p => (p.Value as Literal)?.Value as string).FirstOrDefault(name => name is not null);
 
 	private static bool IsConsoleCall(Statement statement) =>
 		statement is ExpressionStatement {
@@ -660,13 +702,13 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// The nodes of a function body that run as part of it: a nested function is a callback with its own flow.
-	private static void CollectOwnNodes(Node node, List<Node> into, int depth) {
+	private static void CollectOwnNodes(Node node, List<Node> into, int depth, bool intoFunctions = false) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
 		into.Add(node);
-		foreach (Node child in node.ChildNodes.Where(child => child is not IFunction)) {
-			CollectOwnNodes(child, into, depth + 1);
+		foreach (Node child in node.ChildNodes.Where(child => intoFunctions || child is not IFunction)) {
+			CollectOwnNodes(child, into, depth + 1, intoFunctions);
 		}
 	}
 
