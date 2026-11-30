@@ -67,6 +67,13 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// <summary>The first CrtProcessBuilder that carries DescribeCase, ModifyCase and the case version operations.</summary>
 	private const string CaseChangePackageVersion = DynamicCaseChangeRequirement.MinimumProcessBuilderVersion;
 
+	/// <summary>
+	/// The first CrtProcessBuilder that binds a renamed stage value and a settings row whose filter column it wrote into
+	/// the case's package (ENG-106719). Not a clio floor: the case tools keep theirs, and an older package is refused by
+	/// convergence with this clio's bundle.
+	/// </summary>
+	private const string StageValueBindingPackageVersion = "1.6.6.232";
+
 	/// <summary>The member only a describe result document carries; it has no outcome.</summary>
 	private const string DescribeMarker = "cases";
 
@@ -75,6 +82,10 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	private const string Entity = "UsrDcmTOrder";
 	private const string StageColumn = "UsrStatus";
 	private const string StageLookup = "UsrDcmTStatus";
+
+	/// <summary>The binding the case designer, and a stage rename since CrtProcessBuilder 1.6.6.232, binds renamed
+	/// stage values into.</summary>
+	private const string DcmDataBinding = StageLookup + "_Dcm_Data";
 
 	/// <summary>The lookup's integer position column, passed explicitly: only unprefixed names (Position,
 	/// StageOrder, Number, StageNumber) are detected without it, and a custom column carries the Usr prefix.</summary>
@@ -360,6 +371,159 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			Text(StageOf(after, first), "caption").Should().Be(firstCaption, because: "a refusal writes nothing");
 		} finally {
 			await CleanUpAsync(context, created, null, null, string.Empty);
+		}
+	}
+
+	[Test]
+	[Description("A confirmed stage rename carries the renamed lookup value with the case's package, as the case designer does: the value's row is bound into Custom (as UsrDcmTStatus_Dcm_Data when Custom has no binding of the lookup), the binding ships the new name, only the display column Name is updated on install and Id stays the key; a second rename adds its row to the same binding and keeps the first.")]
+	[AllureName("modify-dynamic-case binds a renamed stage value into the case's package")]
+	public async Task ModifyDynamicCase_ShouldBindARenamedStageValue_IntoTheCasesPackage() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync(StageValueBindingPackageVersion);
+		JsonObject? created = null;
+		Dictionary<string, string> originalCaptions = [];
+		List<string> carriersBefore = [];
+		try {
+			CallToolResult createCall = await CallAsync(context, WithoutBar());
+			IgnoreWhenProcessBuilderIsBehind(ToolText(createCall), StageValueBindingPackageVersion);
+			created = ResultOf(createCall);
+			ShouldHaveLanded(createCall, "the seeded object takes a case");
+			JsonObject caseBlock = created["case"]!.AsObject();
+			List<string> stored = StageValues(caseBlock);
+			string first = stored[0];
+			string second = stored[1];
+			// The names are read, not assumed, and a suffix an earlier run's failed revert left is dropped, so the revert
+			// below heals the shared seed instead of stacking suffixes.
+			originalCaptions[first] = WithoutRunSuffix(Text(StageOf(caseBlock, first), "caption")!);
+			originalCaptions[second] = WithoutRunSuffix(Text(StageOf(caseBlock, second), "caption")!);
+			string suffix = Guid.NewGuid().ToString("N")[..6];
+			string firstRenamed = $"{originalCaptions[first]} {suffix}";
+			string secondRenamed = $"{originalCaptions[second]} {suffix}";
+			carriersBefore = await StageLookupCarriersAsync(context);
+			if (carriersBefore.Count > 0 && !carriersBefore.Contains(DcmDataBinding)) {
+				// The package routes each renamed row to the binding that already carries it, so with another binding of
+				// the lookup in the case's package this test cannot tell which binding a row lands in.
+				Assert.Ignore($"{Package} on '{context.EnvironmentName}' already binds {StageLookup} as "
+					+ $"{string.Join(", ", carriersBefore)}; this test needs no binding of it, or only {DcmDataBinding}.");
+			}
+
+			// Act
+			CallToolResult firstCall = await ModifyAsync(context, created, new Dictionary<string, object?> {
+				["stages"] = WithCaptions(stored, new Dictionary<string, string> { [first] = firstRenamed }),
+				["confirm-value-rename"] = true
+			});
+			IgnoreWhenProcessBuilderIsBehind(ToolText(firstCall), StageValueBindingPackageVersion);
+			CallToolResult secondCall = await ModifyAsync(context, created, new Dictionary<string, object?> {
+				["stages"] = WithCaptions(stored, new Dictionary<string, string> { [second] = secondRenamed }),
+				["confirm-value-rename"] = true
+			});
+
+			// Assert
+			ShouldHaveLanded(firstCall, "a confirmed rename to a free name is a valid change");
+			Text(ResultOf(firstCall), "outcome").Should().Be("modified", because: "the value was renamed");
+			(ResultOf(firstCall)["warnings"] as JsonArray ?? []).Should().BeEmpty(
+				because: "a bind that fails keeps the rename and answers a warning; this one must not have failed");
+			(await StageLookupCarriersAsync(context)).Should().Equal([DcmDataBinding],
+				because: "with no other binding of the lookup in the case's package, the rename is bound under the designer's name");
+			string.Join("\n", ResultOf(firstCall)["notes"]!.AsArray().Select(note => note!.GetValue<string>()))
+				.Should().Contain($"'{DcmDataBinding}'", because: "the note names the binding that carries the new name");
+			ShouldHaveLanded(secondCall, "a second confirmed rename is a valid change");
+			string shipped = await ReadBindingTextAsync(context, DcmDataBinding);
+			shipped.Should().ContainEquivalentOf($"Id={first}", because: "the first renamed value stays in the binding");
+			shipped.Should().ContainEquivalentOf($"Id={second}",
+				because: "a later rename adds its row to the binding and keeps the earlier one");
+			shipped.Should().Contain($"Name={firstRenamed}", because: "the binding ships the first value's new name");
+			shipped.Should().Contain($"Name={secondRenamed}", because: "the binding ships the second value's new name");
+			Dictionary<string, (bool Force, bool Key)> columns = await BindingColumnsAsync(context, DcmDataBinding, Package);
+			columns.Should().ContainKeys(["Id", "Name"], because: "the binding ships the row's key and its display column");
+			columns["Name"].Force.Should().BeTrue(because: "installing the package elsewhere must bring the new name");
+			columns["Id"].Key.Should().BeTrue(because: "the row is matched by its Id, so every record keeps its value");
+			if (!carriersBefore.Contains(DcmDataBinding)) {
+				columns.Where(column => column.Value.Force).Select(column => column.Key).Should().Equal(["Name"],
+					because: "only the display column is forced: an install must not overwrite the target's other columns");
+			}
+		} finally {
+			await RevertStageRenamesAsync(context, created, originalCaptions, carriersBefore);
+			await CleanUpAsync(context, created, null, null, string.Empty);
+		}
+	}
+
+	[Test]
+	[Description("A filter written on a case's settings row re-binds the row so the filter column reaches another environment: settings.bindings names every binding the re-bind saved, each ships Filters updated on install with Id as the key; SysDcmSettings_<id>, refreshed, keeps every other column's flags, and when the re-bind created it, forces Filters only.")]
+	[AllureName("modify-dynamic-case re-binds the settings row after a filter column write")]
+	public async Task ModifyDynamicCase_ShouldRebindTheSettingsRow_WhenAFilterSetsItsColumn() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync(StageValueBindingPackageVersion);
+		JsonObject? created = null;
+		string? settingsBinding = null;
+		bool boundBefore = true;
+		try {
+			List<string> contacts = await ContactIdsAsync(context);
+			if (contacts.Count < 1) {
+				IgnoreOrFailOnTheLane($"A filtered case needs a Contact record on '{context.EnvironmentName}'; it has none.",
+					"A deployed Creatio has contacts, so the lane's stand is broken.");
+			}
+			CallToolResult createCall = await CallAsync(context, WithoutBar());
+			IgnoreWhenProcessBuilderIsBehind(ToolText(createCall), StageValueBindingPackageVersion);
+			created = ResultOf(createCall);
+			ShouldHaveLanded(createCall, "the seeded object takes a case");
+			JsonObject settings = created["settings"]!.AsObject();
+			string settingsId = Text(settings, "sysDcmSettingsId")!;
+			settingsBinding = $"SysDcmSettings_{Guid.Parse(settingsId):N}";
+			// The settings row outlives the cases on it, so an earlier run may have set its filter column already; the
+			// other Contact lookup of every object makes this call set the column whichever one is stored.
+			string filterColumn = Text(settings, "filterColumnName") == FilterColumn ? "ModifiedBy" : FilterColumn;
+			Dictionary<string, (bool Force, bool Key)> before = await BindingColumnsAsync(context, settingsBinding, null);
+			boundBefore = before.Count > 0;
+
+			// Act
+			CallToolResult filterCall = await ModifyAsync(context, created, new Dictionary<string, object?> {
+				["filter"] = new Dictionary<string, object?> { ["column"] = filterColumn, ["values"] = new[] { contacts[0] } }
+			});
+			IgnoreWhenProcessBuilderIsBehind(ToolText(filterCall), StageValueBindingPackageVersion);
+
+			// Assert
+			ShouldHaveLanded(filterCall, $"a lookup of Contact is a valid filter column of {Entity}");
+			JsonObject result = ResultOf(filterCall);
+			Text(result, "outcome").Should().Be("modified", because: "the filter is new");
+			(result["warnings"] as JsonArray ?? []).Should().BeEmpty(
+				because: "a re-bind that fails keeps the filter and answers a warning; this one must not have failed");
+			Text(result["settings"]!.AsObject(), "filterColumnName").Should().Be(filterColumn,
+				because: "the settings row now names the filter column");
+			List<string> saved = [.. result["settings"]!["bindings"]!.AsArray().Select(binding => binding!.GetValue<string>())];
+			saved.Should().NotBeEmpty(because: "settings.bindings names the bindings the re-bind saved");
+			if (boundBefore) {
+				saved.Should().Contain(settingsBinding, because: "the re-bind refreshes every editable carrier of the row");
+			}
+			foreach (string binding in saved) {
+				Dictionary<string, (bool Force, bool Key)> columns = await BindingColumnsAsync(context, binding, null);
+				columns.Should().ContainKeys(["Id", "Filters"], because: $"{binding} ships the row's key and its filter column");
+				columns["Filters"].Force.Should().BeTrue(
+					because: $"installing {binding}'s package elsewhere must bring the filter column");
+				columns["Id"].Key.Should().BeTrue(because: "the settings row is matched by its Id");
+			}
+			Dictionary<string, (bool Force, bool Key)> after = await BindingColumnsAsync(context, settingsBinding, null);
+			if (boundBefore) {
+				after.Where(column => column.Key != "Filters").Should().BeEquivalentTo(
+					before.Where(column => column.Key != "Filters"),
+					because: "a refresh forces Filters and keeps every other column's flags");
+			} else if (saved.Contains(settingsBinding)) {
+				after.Where(column => column.Value.Force).Select(column => column.Key).Should().Equal(["Filters"],
+					because: "a binding the re-bind creates forces Filters only, so it never overwrites the stage column");
+			}
+		} finally {
+			// The case, its link row and (when this run created the settings row) the row's binding first, in the fixture's
+			// undo order; then a SysDcmSettings_ binding the re-bind added to a reused row is deleted as a binding only, so
+			// the shared settings row and the other cases' link rows on it stay.
+			await CleanUpAsync(context, created, null, null, string.Empty);
+			if (!boundBefore && created is not null && settingsBinding is not null
+				&& Text(created["settings"]!.AsObject(), "status") != "created") {
+				await DeleteCasePackageBindingAsync(context, settingsBinding);
+			}
+			if (created is not null) {
+				await TestContext.Error.WriteLineAsync($"The settings row of {Entity} keeps the filter column this run "
+					+ "set; the next filtered case on it sets its own.");
+			}
 		}
 	}
 
@@ -1520,7 +1684,14 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 	/// <summary>The stored stages in order, the one named carrying a caption.</summary>
 	private static object[] WithCaption(List<string> values, string value, string caption) =>
-		[.. values.Select<string, object>(stored => stored == value
+		WithCaptions(values, new Dictionary<string, string> { [value] = caption });
+
+	/// <summary>A caption without the <c>" xxxxxx"</c> suffix a stage-rename run appends, which a failed revert leaves.</summary>
+	private static string WithoutRunSuffix(string caption) => Regex.Replace(caption, " [0-9a-f]{6}$", string.Empty);
+
+	/// <summary>The stored stages in order, each one named in <paramref name="captions"/> carrying its caption.</summary>
+	private static object[] WithCaptions(List<string> values, IReadOnlyDictionary<string, string> captions) =>
+		[.. values.Select<string, object>(stored => captions.TryGetValue(stored, out string? caption)
 			? new Dictionary<string, object?> { ["value"] = stored, ["caption"] = caption }
 			: stored)];
 
@@ -1821,6 +1992,60 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysDcmSchemaInSettings",
 			[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")], [], rowCount: 5000), "the link rows");
 
+	/// <summary>The names of the bindings of <see cref="StageLookup"/> in <see cref="Package"/>.</summary>
+	private static async Task<List<string>> StageLookupCarriersAsync(ProcessDesignerArrangeContext context) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
+			[new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")],
+			[
+				new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", StageLookup,
+					SelectQueryHelper.TextDataValueType),
+				new SelectQueryHelper.SelectQueryFilterDefinition("SysPackage.Name", Package,
+					SelectQueryHelper.TextDataValueType)
+			], rowCount: 50), "the stage lookup's bindings in the case's package");
+		return [.. rows.EnumerateArray().Select(row => TextOf(row, "Name")).Where(name => !string.IsNullOrWhiteSpace(name))
+			.Distinct(StringComparer.Ordinal)];
+	}
+
+	/// <summary>
+	/// The column flags of a binding, by column name: whether an install updates the column and whether it is a key.
+	/// Empty when no binding of that name exists.
+	/// </summary>
+	/// <param name="context">The arrange context.</param>
+	/// <param name="bindingName">The binding's name.</param>
+	/// <param name="packageName">The package to look in; <see langword="null"/> for a name that is unique on its own, as
+	/// a settings-row binding's is: it carries the row's Id.</param>
+	private static async Task<Dictionary<string, (bool Force, bool Key)>> BindingColumnsAsync(
+		ProcessDesignerArrangeContext context, string bindingName, string? packageName) {
+		List<SelectQueryHelper.SelectQueryFilterDefinition> filters = [
+			new("SysPackageSchemaData.Name", bindingName, SelectQueryHelper.TextDataValueType)
+		];
+		if (packageName is not null) {
+			filters.Add(new("SysPackageSchemaData.SysPackage.Name", packageName, SelectQueryHelper.TextDataValueType));
+		}
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery(
+			"SysPackageSchemaDataColumn",
+			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("ColumnName", "ColumnName"),
+				new SelectQueryHelper.SelectQueryColumnDefinition("IsForceUpdate", "IsForceUpdate"),
+				new SelectQueryHelper.SelectQueryColumnDefinition("IsKey", "IsKey")
+			], filters, rowCount: 200), $"the columns of binding {bindingName}");
+		return rows.EnumerateArray().ToDictionary(row => TextOf(row, "ColumnName"),
+			row => (row.GetProperty("IsForceUpdate").GetBoolean(), row.GetProperty("IsKey").GetBoolean()),
+			StringComparer.Ordinal);
+	}
+
+	/// <summary>The rows a binding of <see cref="Package"/> ships, as read-data-binding-db prints them.</summary>
+	private static async Task<string> ReadBindingTextAsync(ProcessDesignerArrangeContext context, string bindingName) {
+		CallToolResult read = await ProcessDesignerE2EArrange.CallToolAsync(context,
+			ReadDataBindingDbTool.ReadDataBindingDbToolName, new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName,
+				["package-name"] = Package,
+				["binding-name"] = bindingName
+			});
+		ShouldHaveLanded(read, $"binding {bindingName} exists in {Package}");
+		return LogText(read);
+	}
+
 	private static async Task ShouldStoreTheCaseAsync(ProcessDesignerArrangeContext context, JsonObject caseBlock,
 		JsonArray stages) {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysSchema",
@@ -1976,6 +2201,64 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		} catch (Exception exception) {
 			PayloadDumpReader.DeleteIfPresent(exception.Message);
 			await TestContext.Error.WriteLineAsync($"Looking for versions the cleanup missed failed: {exception.Message}");
+		}
+	}
+
+	/// <summary>
+	/// Renames the stage values back to <paramref name="originalCaptions"/> (which binds the old names, as any rename
+	/// does), then deletes the <see cref="DcmDataBinding"/> binding of <see cref="Package"/> when this run created it.
+	/// A binding of the lookup that was there before keeps the renamed values' rows, under their original names, and
+	/// the cleanup says so. Best-effort like the rest of the cleanup.
+	/// </summary>
+	private static async Task RevertStageRenamesAsync(ProcessDesignerArrangeContext context, JsonObject? created,
+		Dictionary<string, string> originalCaptions, List<string> carriersBefore) {
+		if (created is null || originalCaptions.Count == 0) {
+			return;
+		}
+		try {
+			CallToolResult back = await ModifyAsync(context, created, new Dictionary<string, object?> {
+				["stages"] = WithCaptions(StageValues(created["case"]!.AsObject()), originalCaptions),
+				["confirm-value-rename"] = true
+			});
+			if (McpCommandExecutionParser.Extract(back).ExitCode != 0) {
+				await TestContext.Error.WriteLineAsync($"Could not rename the stage values back: {LogText(back)}");
+			}
+			List<string> carriersNow = await StageLookupCarriersAsync(context);
+			if (!carriersBefore.Contains(DcmDataBinding) && carriersNow.Contains(DcmDataBinding)) {
+				await DeleteCasePackageBindingAsync(context, DcmDataBinding);
+			} else if (carriersBefore.Count > 0) {
+				await TestContext.Error.WriteLineAsync($"{string.Join(", ", carriersBefore)} existed in {Package} before "
+					+ $"this run; the rows of {string.Join(", ", originalCaptions.Keys)} it now carries, under their "
+					+ "original names, stay.");
+			}
+		} catch (Exception exception) {
+			PayloadDumpReader.DeleteIfPresent(exception.Message);
+			await TestContext.Error.WriteLineAsync($"Reverting the stage renames failed: {exception.Message}");
+		}
+	}
+
+	/// <summary>
+	/// Deletes a binding of <see cref="Package"/> with delete-data-binding-db, which keeps the bound records - unlike
+	/// remove-data-binding-row-db, which deletes the record too. Does nothing when the binding is not there.
+	/// Best-effort like the rest of the cleanup.
+	/// </summary>
+	private static async Task DeleteCasePackageBindingAsync(ProcessDesignerArrangeContext context, string bindingName) {
+		try {
+			if ((await BindingColumnsAsync(context, bindingName, Package)).Count == 0) {
+				return;
+			}
+			CallToolResult deleted = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				DeleteDataBindingDbTool.DeleteDataBindingDbToolName, new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["package-name"] = Package,
+					["binding-name"] = bindingName
+				});
+			if (McpCommandExecutionParser.Extract(deleted).ExitCode != 0) {
+				await TestContext.Error.WriteLineAsync($"Could not delete binding {bindingName}: {LogText(deleted)}");
+			}
+		} catch (Exception exception) {
+			PayloadDumpReader.DeleteIfPresent(exception.Message);
+			await TestContext.Error.WriteLineAsync($"Deleting binding {bindingName} failed: {exception.Message}");
 		}
 	}
 
