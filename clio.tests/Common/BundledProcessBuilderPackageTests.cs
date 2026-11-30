@@ -94,13 +94,13 @@ public class BundledProcessBuilderPackageTests {
 	/// This cut is a SCRIPT cut (<c>rebundle-process-builder.ps1</c>): the producing commit carries the restamped compile
 	/// marker, the script stamped the package descriptor to 1.6.6.230 and packed that commit with it overlaid, and the
 	/// stamp was committed after it as the child commit <c>a67d1009</c>. 1.6.6.229 (<c>8ab67c02</c>) predates that merge
-	/// and reached no release. 1.6.6.227 is another branch's cut (ENG-106400);
+	/// and reached no release. 1.6.6.227 is ENG-106400's cut (the case version family's settings row, steps taken by a new version), which this one carries;
 	/// 1.6.6.226 (<c>568a177d</c>), 1.6.6.224 (<c>76b5e458</c>) and 1.6.6.225 (<c>8fd1fa87</c>) were earlier cuts of this
 	/// work and reached no release; 1.6.6.223 is burned: a cut of the first
 	/// fix alone (<c>aec91bc2</c>) reached test stands. 1.6.6.222 (<c>f422ee5b</c>) is the cut the previous release shipped.
 	/// 1.6.6.193 is skipped: a dev build of the same branch numbered 1.6.6.193 reached a shared test stand, so that
 	/// number names other bytes there. 1.6.6.194 (<c>c2ee4c6d</c>), 1.6.6.195 (<c>b7635268</c>), 1.6.6.196 (<c>3958ae40</c>), 1.6.6.197 (<c>9d14d885</c>), 1.6.6.198 (<c>34a89779</c>), 1.6.6.199 (<c>f4015423</c>), 1.6.6.207 (<c>546ead35</c>), 1.6.6.208 (<c>39b646d3</c>), 1.6.6.209 (<c>fda07911</c>), 1.6.6.210 (<c>6c10708d</c>), 1.6.6.211 (<c>a6281ca1</c>), 1.6.6.216 (<c>803cc246</c>) and 1.6.6.217 (<c>8e865502</c>, the last one <c>master</c> shipped) are the ENG-106400 branch's cuts,
-	/// and 1.6.6.212, 1.6.6.213, 1.6.6.214, 1.6.6.215 (<c>04de52de</c>), 1.6.6.218 (<c>d05d5650</c>), 1.6.6.219 (<c>e75554cd</c>), 1.6.6.220 (<c>4dfb0e54</c>) and 1.6.6.221 (<c>2a25b352</c>) this branch's earlier ones, all superseded by this one.
+	/// and 1.6.6.212, 1.6.6.213, 1.6.6.214, 1.6.6.215 (<c>04de52de</c>), 1.6.6.218 (<c>d05d5650</c>), 1.6.6.219 (<c>e75554cd</c>), 1.6.6.220 (<c>4dfb0e54</c>) and 1.6.6.221 (<c>2a25b352</c>) the ENG-107648 branch's earlier ones before its 1.6.6.222 (<c>f422ee5b</c>), all superseded by this one.
 	/// Whichever package branch lands after this one restamps above it.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
 	/// from one monotonic sequence on the same day, most because a cut was superseded before it left the machine
@@ -253,7 +253,7 @@ public class BundledProcessBuilderPackageTests {
 	/// commit, and the version and stamp come from the descriptor restamp the script wrote, committed right after.
 	/// 1.6.6.171 is a hand cut from the stamp commit again, and 1.6.6.172, 1.6.6.173, 1.6.6.179, 1.6.6.180, 1.6.6.184,
 	/// 1.6.6.185 and 1.6.6.186 are script cuts. 1.6.6.188 (<c>7510a0dd</c>), 1.6.6.189 (<c>ddba99a8</c>) and 1.6.6.190 (<c>1f5cc5a4</c>),
-	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221 and 1.6.6.222 are script cuts naming the marker restamp; 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
+	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222 and 1.6.6.227 are script cuts naming the marker restamp; 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
 	/// number from the package's restamp <c>632e1f22</c> (after the gate-1 fixes, the noJob and misfire follow-ups,
 	/// the check of kept timers before a modify save or an activation, the gate-3 fixes and the core-reuse changes, stored dates read as the scheduler reads them and the fixes of their review, the leading-zero nW / L-nW refusal, and the second review round (the held-trigger kept-timer check, an echoed once start, the shifted year step); both <c>ModifiedOnUtc</c> values moved). The earlier cuts,
 	/// <c>50784731</c>, <c>b282c77d</c>, <c>a1b02353</c>, <c>7c14a526</c>, <c>24e2dfbb</c>, <c>4f338365</c>, <c>1313a72c</c>, <c>6ed95468</c>, <c>41aa113f</c>, <c>13ab3dc4</c> and <c>e0e6d48c</c>, reached only the author's own test stands.

@@ -1034,44 +1034,84 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	[Test]
-	[Description("A new version copies the active case's steps as they are: steps or a transitionType sent with a stage reach the package through the shared stage keys and are refused steps-not-supported, not unknown-keys, and no version is written.")]
-	[AllureName("modify-dynamic-case-as-new-version refuses steps and transitionType as steps-not-supported")]
-	public async Task DynamicCaseVersion_ShouldRefuseStepsAndTransitionType_AsStepsNotSupported() {
+	[Description("A new version takes steps and a transitionType as modify-dynamic-case does: an access-rights step with no filter is refused step-acts-on-all-records without confirm-all-records, writing nothing, and is planned with it on a dry run that answers diff.steps; a performTask step with transitionType afterAll is saved into the inactive version, which describe reads back, while the active case keeps no steps.")]
+	[AllureName("modify-dynamic-case-as-new-version takes steps, transitionType and confirm-all-records")]
+	public async Task DynamicCaseVersion_ShouldTakeStepsAndTransitionType_AsOnModify() {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync(CaseChangePackageVersion);
 		JsonObject? created = null;
+		JsonObject? refused = null;
+		JsonObject? planned = null;
+		JsonObject? version = null;
 		try {
 			CallToolResult createCall = await CallAsync(context, WithoutBar());
 			IgnoreWhenProcessBuilderIsBehind(ToolText(createCall), MinimumPackageVersion);
 			created = ResultOf(createCall);
 			ShouldHaveLanded(createCall, "the seeded object takes a case");
 			List<string> stored = StageValues(created["case"]!.AsObject());
-			Dictionary<string, object?> withSteps = new() {
-				["stages"] = WithSteps(stored, stored[0], null, Step("Call the client"))
+			// Contact, not the seeded object, for the reason the access-rights test on modify-dynamic-case gives.
+			Dictionary<string, object?> unfiltered = new() {
+				["type"] = "changeAccessRights",
+				["caption"] = "Lock the contact",
+				["accessRights"] = new Dictionary<string, object?> {
+					["object"] = "Contact",
+					["remove"] = new[] {
+						new Dictionary<string, object?> {
+							["operations"] = new[] { "delete" },
+							["grantee"] = new Dictionary<string, object?> { ["type"] = "role", ["role"] = "All employees" }
+						}
+					}
+				}
 			};
-			Dictionary<string, object?> withTransition = new() {
-				["stages"] = stored.Select<string, object>(value => value != stored[0]
-					? value
-					: new Dictionary<string, object?> { ["value"] = value, ["transitionType"] = "afterAll" }).ToArray()
+			Dictionary<string, object?> everyRecord = new() {
+				["stages"] = WithSteps(stored, stored[1], null, unfiltered)
+			};
+			Dictionary<string, object?> withSteps = new() {
+				["stages"] = WithSteps(stored, stored[0], "afterAll", Step("Call the client"))
 			};
 
 			// Act
-			CallToolResult stepsCall = await NewVersionAsync(context, created, withSteps, dryRun: false);
-			CallToolResult transitionCall = await NewVersionAsync(context, created, withTransition, dryRun: false);
-			JsonObject afterCalls = await DescribeCaseAsync(context, created);
+			CallToolResult refusedCall = await NewVersionAsync(context, created, everyRecord, dryRun: false);
+			IgnoreWhenProcessBuilderIsBehind(ToolText(refusedCall), CaseChangePackageVersion);
+			// Kept for the cleanup: should the refusal regress, this call's version is on the shared seeded object.
+			refused = ResultOf(refusedCall);
+			JsonObject afterRefusal = await DescribeCaseAsync(context, created);
+			CallToolResult plannedCall = await NewVersionAsync(context, created,
+				new Dictionary<string, object?>(everyRecord) { ["confirm-all-records"] = true }, dryRun: true);
+			planned = ResultOf(plannedCall);
+			CallToolResult versionCall = await NewVersionAsync(context, created, withSteps, dryRun: false);
+			// Assigned before the assertions, so a failed-leftover or unknown write still reaches the version cleanup.
+			version = ResultOf(versionCall);
+			JsonObject root = await DescribeCaseAsync(context, created);
+			string? versionName = version["version"] is JsonObject block ? Text(block, "name") : null;
+			JsonObject? described = string.IsNullOrWhiteSpace(versionName) ? null
+				: await DescribeCaseAsync(context, new JsonObject {
+					["case"] = new JsonObject { ["schemaName"] = versionName }
+				});
 
 			// Assert
-			IgnoreWhenProcessBuilderIsBehind(ToolText(stepsCall), CaseChangePackageVersion);
-			ShouldBeRefusedOnce(stepsCall, "a version copies the active case's steps as they are");
-			Text(ResultOf(stepsCall), "errorCode").Should().Be("steps-not-supported",
-				because: "the package's own refusal reaches the agent, not a clio unknown-keys answer");
-			Text(ResultOf(stepsCall), "errorMessage").Should().Contain("modify-dynamic-case",
-				because: "the refusal says where the version's steps are changed");
-			ShouldBeRefusedOnce(transitionCall, "a version copies the active case's transition types too");
-			Text(ResultOf(transitionCall), "errorCode").Should().Be("steps-not-supported",
-				because: "transitionType is a declared stage key the package answers for itself");
-			afterCalls["versions"].Should().BeNull(because: "a refused call writes no version");
+			ShouldBeRefusedOnce(refusedCall, "an access-rights step with no filter needs the user's separate yes");
+			Text(refused, "errorCode").Should().Be("step-acts-on-all-records",
+				because: "the step changes the rights on every record of its object");
+			afterRefusal["versions"].Should().BeNull(because: "a refused call writes no version");
+			ShouldHaveLanded(plannedCall, "with the user's separate yes the step is a valid step of the version");
+			Text(planned, "outcome").Should().Be("planned", because: "a dry run only plans the version");
+			planned["diff"]?["steps"].Should().NotBeNull(because: "a version's dry run answers the step change");
+			ShouldHaveLanded(versionCall, "a version takes steps and a transitionType as modify-dynamic-case does");
+			Text(version, "outcome").Should().Be("version-created", because: "the version with its steps was saved");
+			version["version"]!["active"]!.GetValue<bool>().Should().BeFalse(because: "creating never activates");
+			described.Should().NotBeNull(because: "a saved version names its schema");
+			JsonObject versionStage = StageOf(described!, stored[0]);
+			StepsOf(versionStage).Select(step => Text(step, "caption")).Should().Equal(["Call the client"],
+				because: "the step sent with the stage is stored in the version");
+			Text(versionStage, "transitionType").Should().Be("afterAll",
+				because: "the transition type sent with the stage is stored in the version");
+			StepsOf(StageOf(root, stored[0])).Should().BeEmpty(
+				because: "the active case keeps its own steps; the version's act once it is active");
 		} finally {
+			await CleanUpVersionAsync(context, created, refused);
+			await CleanUpVersionAsync(context, created, planned);
+			await CleanUpVersionAsync(context, created, version);
 			await CleanUpAsync(context, created, null, null, string.Empty);
 		}
 	}
@@ -1658,7 +1698,8 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// An active case of another package whose package does not accept changes and whose stages hold no steps, as
 	/// describe reads it; <see langword="null"/> when none of the first <see cref="VendorCaseCandidates"/> fits. A case
 	/// with steps is passed over: a version of it in another package is refused steps-not-supported first. So is a case
-	/// whose object has other than one settings row: a version of it is refused settings-conflict first.
+	/// whose object has other than one settings row: a version of it is refused settings-conflict when the family is
+	/// linked to none or to more than one of them, so the test keeps to objects with one row.
 	/// </summary>
 	private static async Task<JsonObject?> FindReadOnlyCaseAsync(ProcessDesignerArrangeContext context) {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysSchema",
