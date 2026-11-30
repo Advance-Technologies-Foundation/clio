@@ -252,6 +252,82 @@ internal class PageBodyAstLinterQualityTests {
 
 	#endregion
 
+	#region catch-discards-error
+
+	[TestCase("catch (e) { return { success: false }; }")]
+	[TestCase("catch (e) { return null; }")]
+	[TestCase("catch { return false; }")]
+	[TestCase("catch (e) { state = { success: false }; }")]
+	[TestCase("catch (e) { await retry(); }")]
+	[Description("A catch block that drops the error - not rethrown, logged, shown or passed on - raises a catch-discards-error warning")]
+	public void Lint_ShouldWarnCatchDiscardsError_WhenTheErrorIsDropped(string catchClause) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", "let state; try { await load(); } " + catchClause) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleCatchDiscardsError);
+
+		// Assert
+		findings.Should().ContainSingle(because: "nobody can tell why the operation failed");
+		findings[0].Severity.Should().Be(LintSeverity.Warning, because: "code-quality rules never block a save");
+	}
+
+	[TestCase("catch (e) { console.error(e); return null; }")]
+	[TestCase("catch (e) { throw e; }")]
+	[TestCase("catch (e) { return { success: false, error: e }; }")]
+	[TestCase("catch (e) { showMessage(request, \"Load failed\"); }")]
+	[TestCase("catch (e) { helper.showInformationDialog({ message: \"x\" }); }")]
+	[TestCase("catch (e) { logger.warn(\"load failed\"); return null; }")]
+	[TestCase("catch (e) { throw new Error(\"load failed\"); }")]
+	[TestCase("catch (e) { console.error(e); }")]
+	[Description("A catch block that logs, rethrows, shows a message or passes the error on raises no catch-discards-error warning; a log-only one stays catch-log-only")]
+	public void Lint_ShouldNotWarnCatchDiscardsError_WhenTheErrorIsKept(string catchClause) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", "try { await load(); } " + catchClause) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleCatchDiscardsError);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the error reaches the log, the user or the caller");
+	}
+
+	#endregion
+
+	#region designer-readonly-binding
+
+	[Test]
+	[Description("A readonly bound to an attribute is reported once per element, naming it; a literal readonly is not")]
+	public void Lint_ShouldWarnDesignerReadonlyBinding_ForEachBoundReadonly() {
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Fixture("UsrDemoLine_FormPage.js", "PageLintPoRetest"),
+			PageBodyAstLinter.RuleDesignerReadonlyBinding);
+
+		// Assert
+		findings.Should().HaveCount(3, because: "UsrAmount, UsrStatus and UsrComment bind readonly to an attribute");
+		findings.Select(f => f.Message).Should().SatisfyRespectively(
+			m => m.Should().Contain("`UsrAmount`").And.Contain("$CanEditAmount | crt.InvertBooleanValue"),
+			m => m.Should().Contain("`UsrStatus`"),
+			m => m.Should().Contain("`UsrComment`"));
+		findings.Should().OnlyContain(f => f.Severity == LintSeverity.Warning, because: "it is a check after a Designer save, not a defect");
+	}
+
+	[Test]
+	[Description("A readonly bound to an attribute in a page's diff raises a warning; one in a handler's data does not")]
+	public void Lint_ShouldWarnDesignerReadonlyBinding_OnlyInTheViewConfig() {
+		// Arrange
+		string body = Page(handlers: "[" + Handler("usr.Load", "const x = { readonly: \"$Flag\" };") + "]",
+			viewConfigDiff: "[{ \"operation\": \"insert\", \"name\": \"UsrField\", \"values\": { \"readonly\": \"$IsLocked\" } }]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleDesignerReadonlyBinding);
+
+		// Assert
+		findings.Should().ContainSingle(because: "only the view config is saved by the Designer").Which.Message.Should().Contain("`UsrField`");
+	}
+
+	#endregion
+
 	#region numeric-comparison-type
 
 	[Test]
@@ -668,6 +744,19 @@ internal class PageBodyAstLinterQualityTests {
 
 	internal static string Fixture(string name, string set = "PageLintV2") =>
 		System.IO.File.ReadAllText(System.IO.Path.Combine(TestContext.CurrentContext.TestDirectory, "Examples", set, name));
+
+	[Test]
+	[Description("The code-standard fixture module: 3 catch blocks that drop the error, none that only logs")]
+	public void LintClientModule_ShouldReportCodeStandardFixtureFindings() {
+		// Act
+		IReadOnlyList<PageBodyLintFinding> findings = LintModule(Fixture("UsrDemoLine_FormPageModule.js", "PageLintPoRetest"));
+
+		// Assert
+		findings.Count(f => f.Rule == PageBodyAstLinter.RuleCatchDiscardsError).Should().Be(3,
+			because: "readOperationRights, readFeatureState and loadLine return a fallback and drop the error");
+		findings.Should().NotContain(f => f.Rule == PageBodyAstLinter.RuleCatchLogOnly,
+			because: "the logging catch also returns its fallback, and the last one shows a message");
+	}
 
 	[TestCase("UsrDemoV2App_FormPageModule.js", 3, 1)]
 	[TestCase("UsrDemoV2App_ListPageModule.js", 1, 0)]

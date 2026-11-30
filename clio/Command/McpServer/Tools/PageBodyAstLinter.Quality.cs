@@ -25,6 +25,8 @@ internal static partial class PageBodyAstLinter {
 	internal const string RuleHandlerTooManyNestedFunctions = "handler-too-many-nested-functions";
 	internal const string RuleDuplicateFunctionInPage = "duplicate-function-in-page";
 	internal const string RuleCatchLogOnly = "catch-log-only";
+	internal const string RuleCatchDiscardsError = "catch-discards-error";
+	internal const string RuleDesignerReadonlyBinding = "designer-readonly-binding";
 	internal const string RuleNumericComparisonType = "numeric-comparison-type";
 	internal const string RuleSequentialIndependentAwaits = "sequential-independent-awaits";
 	internal const string RuleGuidLiteralDataReference = "guid-literal-data-reference";
@@ -190,7 +192,7 @@ internal static partial class PageBodyAstLinter {
 				CheckFunctionLength(node, function, budget);
 				break;
 			case CatchClause catchClause:
-				CheckCatchLogOnly(catchClause, budget);
+				CheckCatch(catchClause, budget);
 				break;
 			case Property {Value: Literal {Value: double}} prop when TryGetStaticPropertyName(prop) == "comparisonType":
 				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
@@ -249,15 +251,97 @@ internal static partial class PageBodyAstLinter {
 
 	// A catch block that is empty or only writes to the console swallows the error: the caller carries on as if
 	// the operation had worked.
-	private static void CheckCatchLogOnly(CatchClause catchClause, LintFindingBudget budget) {
-		if (!catchClause.Body.Body.All(IsConsoleCall)) {
+	// A catch that only logs is one finding; one that drops the error is another: the error is not rethrown, logged,
+	// shown to the user or passed on (its name never read). A fallback value alone (`catch (e) { return { success:
+	// false }; }`) leaves the user and the log with nothing to tell why.
+	private static void CheckCatch(CatchClause catchClause, LintFindingBudget budget) {
+		if (catchClause.Body.Body.All(IsConsoleCall)) {
+			budget.TryAdd(RuleCatchLogOnly, LintSeverity.Warning,
+				catchClause.Location.Start.Line, catchClause.Location.Start.Column + 1,
+				() => "This catch block only logs (or ignores) the error, so the page carries on as if the operation "
+					+ "had worked. Show the user a message, stop the action, or let the error reach the platform.");
 			return;
 		}
-		budget.TryAdd(RuleCatchLogOnly, LintSeverity.Warning,
+		if (!DropsError(catchClause)) {
+			return;
+		}
+		budget.TryAdd(RuleCatchDiscardsError, LintSeverity.Warning,
 			catchClause.Location.Start.Line, catchClause.Location.Start.Column + 1,
-			() => "This catch block only logs (or ignores) the error, so the page carries on as if the operation "
-				+ "had worked. Show the user a message, stop the action, or let the error reach the platform.");
+			() => "This catch block drops the error: it is not rethrown, logged, shown to the user or passed on, so "
+				+ "nobody can tell why the operation failed. Log it with the fallback value, show it, or rethrow it.");
 	}
+
+	// A call that reports a failure: `console.*`, or a function or method named for showing, logging or notifying.
+	private static readonly System.Text.RegularExpressions.Regex ReportingCall = new(
+		"^(show|notify|report|log|warn|error|alert|toast)",
+		System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+	private static bool DropsError(CatchClause catchClause) {
+		string name = catchClause.Param is Identifier {Name: var param} ? param : null;
+		List<Node> nodes = new();
+		CollectAllNodes(catchClause.Body, nodes, depth: 0);
+		return !nodes.Any(node => node is ThrowStatement
+			|| (name is not null && node is Identifier {Name: var used} && used == name)
+			|| (node is CallExpression {Callee: var callee} && ReportsFailure(callee)));
+	}
+
+	private static bool ReportsFailure(Node callee) =>
+		callee switch {
+			Identifier {Name: var name} => ReportingCall.IsMatch(name),
+			MemberExpression {Computed: false, Object: Identifier {Name: "console"}} => true,
+			MemberExpression {Computed: false, Property: Identifier {Name: var method}} => ReportingCall.IsMatch(method),
+			_ => false
+		};
+
+	private static void CollectAllNodes(Node node, List<Node> into, int depth) {
+		if (node is null || depth > MaxAstDepth) {
+			return;
+		}
+		into.Add(node);
+		foreach (Node child in node.ChildNodes) {
+			CollectAllNodes(child, into, depth + 1);
+		}
+	}
+
+	// Every `readonly` bound to an attribute (`"$CanEdit | crt.InvertBooleanValue"`) in the view config a page factory
+	// returns. An edit of an element's Read-only setting in the Freedom Designer writes a literal over every binding to
+	// the same attribute, so the read-only rule is lost without a warning (MCP guide: page-modification-overview).
+	private static void CheckDesignerReadonlyBindings(HashSet<Node> factories, LintFindingBudget budget) {
+		foreach (IFunction factory in factories.OfType<IFunction>()) {
+			foreach (ObjectExpression returned in ReturnedObjectLiterals(factory)) {
+				foreach (Property section in returned.Properties.OfType<Property>()) {
+					if (TryGetStaticPropertyName(section) is "viewConfigDiff" or "viewConfig") {
+						CheckReadonlyBindings(section.Value, elementName: null, depth: 0, budget);
+					}
+				}
+			}
+		}
+	}
+
+	private static void CheckReadonlyBindings(Node node, string elementName, int depth, LintFindingBudget budget) {
+		if (node is null || depth > MaxAstDepth) {
+			return;
+		}
+		string name = node is ObjectExpression element ? NameOf(element) ?? elementName : elementName;
+		if (node is Property {Value: Literal {Value: string binding}} property && TryGetStaticPropertyName(property) == "readonly"
+			&& binding.TrimStart().StartsWith('$')) {
+			string field = name ?? "an element";
+			budget.TryAdd(RuleDesignerReadonlyBinding, LintSeverity.Warning,
+				property.Location.Start.Line, property.Location.Start.Column + 1,
+				() => $"`{field}` is read-only through a binding (`readonly: \"{binding.Trim()}\"`). Editing an element's "
+					+ "Read-only setting in the Freedom Designer writes a fixed value over every binding to the same attribute. "
+					+ "Keep read-only that page logic decides out of a binding the Designer can reach (MCP guide: "
+					+ "business-rules, \"Conditions a page rule cannot express\"), or check the field after any Designer edit.");
+		}
+		foreach (Node child in node.ChildNodes) {
+			CheckReadonlyBindings(child, node is ArrayExpression ? null : name, depth + 1, budget);
+		}
+	}
+
+	private static string NameOf(ObjectExpression element) =>
+		element.Properties.OfType<Property>()
+			.FirstOrDefault(p => TryGetStaticPropertyName(p) == "name" && p.Value is Literal {Value: string})
+			?.Value is Literal {Value: string name} ? name : null;
 
 	private static bool IsConsoleCall(Statement statement) =>
 		statement is ExpressionStatement {

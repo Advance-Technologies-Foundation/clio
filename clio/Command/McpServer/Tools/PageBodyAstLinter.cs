@@ -99,6 +99,7 @@ internal static partial class PageBodyAstLinter {
 		CollectSectionProperties(ast, factories, sections, depth: 0);
 		CheckUndefinedSectionCalls(ast, factories, sections, budget);
 		CheckCodeQuality(sections, budget);
+		CheckDesignerReadonlyBindings(factories, budget);
 		budget.AppendSummaries();
 		return budget.Findings;
 	}
