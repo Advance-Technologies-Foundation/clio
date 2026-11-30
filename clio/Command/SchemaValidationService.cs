@@ -1841,7 +1841,7 @@ public static partial class SchemaValidationService
 					"are asynchronous and return a Promise; an un-awaited read yields a Promise object — always truthy and " +
 					"never nullish — which silently breaks '??' fallbacks, comparisons, and arguments built from it. " +
 					$"Change it to 'await $context[\"{attributeName}\"]' (e.g. 'const x = arg ?? (await $context[\"{attributeName}\"]) ?? fallback;'). " +
-					"Call get-guidance with name 'page-schema-handlers' for the read/write contract.");
+					"Call get-guidance with name 'page-schema-handlers-context' for the read/write contract.");
 			}
 		} catch (RegexMatchTimeoutException) {
 			// Advisory heuristic: a pathological body that trips the regex timeout must fail open, not
