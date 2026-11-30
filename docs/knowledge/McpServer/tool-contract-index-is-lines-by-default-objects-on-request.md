@@ -40,5 +40,6 @@ toolkit mirrors that sentence word for word in a repository released on its own 
 empties the Ring catalog silently (it shows the "incompatible clio" state, not an error) and turns every
 e2e assertion on `resident` / `destructive` into a lookup over an empty list. Reading flags out of the
 lines instead couples a program to wording meant for an agent. Raising `MaxToolIndexSerializedBytes` in
-`ToolContractPayloadBudgetTests` past 19 000 brings the read-back back; shorten the purpose cut or the
+`ToolContractPayloadBudgetTests` past `ToolContractShortForm.InlineReplyBudgetBytes` (18 432; the ceiling is
+measured as the reply is written since ENG-108230) brings the read-back back; shorten the purpose cut or the
 legend instead. Rewording the legend's resident sentence makes the mirrored core-rules line false.

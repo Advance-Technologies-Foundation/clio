@@ -214,10 +214,10 @@ public sealed class DescribeProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("ENG-103023: over the real MCP path, mode=summary, mode=versions and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, and an explicit mode=full is still the whole graph.")]
+	[Description("ENG-103023: over the real MCP path, mode=summary, mode=versions, mode=process and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, and an explicit mode=full is the whole graph while it fits the inline reply - over it, since ENG-108230, the summary flagged fullOverBudget that names the parts. No reply passes the spill line.")]
 	[AllureTag(ToolName)]
 	[AllureName("describe-business-process answers summary, versions, element and full modes")]
-	[AllureDescription("Describes the configured sandbox process four times - summary, versions, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, and full carries the element graph.")]
+	[AllureDescription("Describes the configured sandbox process five times - summary, versions, process, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, full carries the element graph or degrades to the flagged summary, and no reply passes Copilot's 20 480-byte spill line.")]
 	public async Task DescribeProcess_Should_AnswerEachMode_ForKnownProcess() {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
@@ -231,10 +231,12 @@ public sealed class DescribeProcessToolE2ETests {
 		CallToolResult summaryResult = await CallToolAsync(context, Args("mode", "summary"));
 		CallToolResult versionsResult = await CallToolAsync(context, Args("mode", "versions"));
 		CallToolResult fullResult = await CallToolAsync(context, Args("mode", "full"));
+		CallToolResult processResult = await CallToolAsync(context, Args("mode", "process"));
 		JsonObject summary = ReadDescribedGraph(summaryResult);
 		JsonObject versions = ReadDescribedGraph(versionsResult);
 		JsonObject full = ReadDescribedGraph(fullResult);
-		string firstElement = full["elements"]!.AsArray()[0]!["name"]!.GetValue<string>();
+		JsonObject process = ReadDescribedGraph(processResult);
+		string firstElement = summary["elements"]!.AsArray()[0]!["name"]!.GetValue<string>();
 		CallToolResult elementResult = await CallToolAsync(context, Args("element", firstElement));
 		JsonObject element = ReadDescribedGraph(elementResult);
 
@@ -247,11 +249,28 @@ public sealed class DescribeProcessToolE2ETests {
 		element["mode"]!.GetValue<string>().Should().Be("element", because: "the reply names its mode");
 		element["element"]!["name"]!.GetValue<string>().Should().Be(firstElement,
 			because: "the element view returns the element that was asked for");
-		full["elements"]!.AsArray()[0]!["buildType"].Should().NotBeNull(
-			because: "an explicit full is the whole graph, as before ENG-103023");
+		if (full["mode"]?.GetValue<string>() == "summary") {
+			full["fullOverBudget"]!.GetValue<bool>().Should().BeTrue(
+				because: "an explicit full over the inline line says it was withheld (ENG-108230)");
+			full["more"]!.GetValue<string>().Should().Contain("element=<name>").And.Contain("mode=process",
+				because: "the withheld graph is named with the parts that read it whole");
+		} else {
+			full["elements"]!.AsArray()[0]!["buildType"].Should().NotBeNull(
+				because: "an explicit full that fits is the whole graph, as before ENG-103023");
+		}
+		process["mode"]!.GetValue<string>().Should().Be("process", because: "the reply names its mode");
+		process["elements"].Should().BeNull(because: "the process view leaves the elements to element=<name>");
+		process["elementCount"]!.GetValue<int>().Should().Be(summary["elements"]!.AsArray().Count
+				+ (summary["omitted"]?["elements"]?.GetValue<int>() ?? 0),
+			because: "the process view counts the elements the summary lists");
 		foreach (CallToolResult compact in new[] { summaryResult, versionsResult }) {
 			JsonSerializer.Serialize(compact).Length.Should().BeLessThan(8_192,
 				because: "the compact views exist to stay far below the spill line");
+		}
+		foreach (CallToolResult reply in new[] { summaryResult, versionsResult, fullResult, processResult, elementResult }) {
+			System.Text.Encoding.UTF8.GetByteCount(string.Concat((reply.Content ?? []).OfType<TextContentBlock>()
+				.Select(block => block.Text))).Should().BeLessThanOrEqualTo(20_480,
+					because: "Copilot CLI writes a reply over 20 480 bytes to a file and pages it back (ENG-108230)");
 		}
 	}
 

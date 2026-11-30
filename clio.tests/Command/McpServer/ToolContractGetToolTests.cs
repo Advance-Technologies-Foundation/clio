@@ -812,8 +812,8 @@ public sealed class ToolContractGetToolTests {
 		ToolContractGetTool tool = new();
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(
-			new ToolContractGetArgs([CreatePageBusinessRuleTool.BusinessRuleCreateToolName], ToolContractShortForm.FullDetail));
+		ToolContractGetResponse result = tool.GetCompleteContracts(
+			[CreatePageBusinessRuleTool.BusinessRuleCreateToolName]);
 
 		// Assert
 		result.Success.Should().BeTrue(because: "create-page-business-rules must resolve to a curated contract");
@@ -1568,9 +1568,9 @@ public sealed class ToolContractGetToolTests {
 		ToolContractGetTool tool = new();
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+		ToolContractGetResponse result = tool.GetCompleteContracts([
 			CreateEntityBusinessRuleTool.BusinessRuleCreateToolName
-		], ToolContractShortForm.FullDetail));
+		]);
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -1801,9 +1801,9 @@ public sealed class ToolContractGetToolTests {
 		ToolContractGetTool tool = new();
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+		ToolContractGetResponse result = tool.GetCompleteContracts([
 			CreatePageBusinessRuleTool.BusinessRuleCreateToolName
-		], ToolContractShortForm.FullDetail));
+		]);
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -2188,14 +2188,14 @@ public sealed class ToolContractGetToolTests {
 		ToolContractGetTool tool = new();
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+		ToolContractGetResponse result = tool.GetCompleteContracts([
 			ApplicationGetListTool.ApplicationGetListToolName,
 			PageListTool.ToolName,
 			PageGetTool.ToolName,
 			PageSyncTool.ToolName,
 			PageUpdateTool.ToolName,
 			ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName
-		], ToolContractShortForm.FullDetail));
+		]);
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -2505,7 +2505,7 @@ public sealed class ToolContractGetToolTests {
 		];
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs(requestedTools, ToolContractShortForm.FullDetail));
+		ToolContractGetResponse result = tool.GetCompleteContracts(requestedTools);
 
 		// Assert
 		result.Success.Should().BeTrue(because: "all three schema contracts should be served");
@@ -2540,7 +2540,7 @@ public sealed class ToolContractGetToolTests {
 		];
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs(requestedTools, ToolContractShortForm.FullDetail));
+		ToolContractGetResponse result = tool.GetCompleteContracts(requestedTools);
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -3164,6 +3164,90 @@ public sealed class ToolContractGetToolTests {
 			because: "unknown args should be quoted back so the caller sees what was rejected");
 		result.Error.Message.Should().Contain("tool-names",
 			because: "the error should point to the canonical valid args");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: part pages ONE tool's detail=full contract - page k of N for a contract over the inline budget, the contract itself as page 1 of 1 for one that fits - and refuses, with invalid-part, a page past N, several tools, or a detail other than full.")]
+	public void ToolContractGet_Should_Serve_A_Contract_Page_By_Page_And_Refuse_A_Bad_Part() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+
+		// Act
+		ToolContractGetResponse first = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.FullDetail, 1));
+		string parts = first.Tools!.Single().Part!.Split('/')[1];
+		ToolContractGetResponse pastLast = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.FullDetail, int.Parse(parts) + 1));
+		ToolContractGetResponse twoTools = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process", "list-apps"], ToolContractShortForm.FullDetail, 1));
+		ToolContractGetResponse shortDetail = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.ShortDetail, 1));
+		ToolContractGetResponse smallPage = tool.GetToolContracts(new ToolContractGetArgs(["list-apps"], Part: 1));
+		ToolContractGetResponse smallFull = tool.GetToolContracts(
+			new ToolContractGetArgs(["list-apps"], ToolContractShortForm.FullDetail));
+
+		// Assert
+		first.Success.Should().BeTrue(because: "page 1 of a contract too large for one reply exists");
+		first.Tools!.Single().Part.Should().StartWith("1/", because: "a page says which of how many it is");
+		ToolContractShortForm.MeasureBytes(first).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "each page is one inline reply");
+		pastLast.Error!.Code.Should().Be(ToolContractCatalog.InvalidPartCode, because: "there is no page past the last");
+		pastLast.Error.Message.Should().Contain($"from 1 to {parts}", because: "the refusal names the valid range");
+		twoTools.Error!.Code.Should().Be(ToolContractCatalog.InvalidPartCode,
+			because: "a page number belongs to one contract, so several tools are refused rather than guessed");
+		shortDetail.Error!.Code.Should().Be(ToolContractCatalog.InvalidPartCode,
+			because: "part pages the FULL contract; asking for a short page is a contradiction");
+		smallPage.Tools!.Single().Part.Should().BeNull(because: "a contract that fits one reply is its own single page");
+		JsonSerializer.Serialize(smallPage).Should().Be(JsonSerializer.Serialize(smallFull),
+			because: "page 1 of a contract that fits is exactly what detail=full returns");
+	}
+
+	[TestCase("2")]
+	[TestCase("\"2\"")]
+	[Category("Unit")]
+	[Description("ENG-108230: a flat 'part' - a number, or a string holding one as some clients send it - sent beside flat 'tool-names' and 'detail' (no nested 'args' wrapper) is recovered like 'detail', not reported as an unknown argument.")]
+	public void ToolContractGet_Should_Recover_A_Flat_Part(string partJson) {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+		ToolContractGetArgs args = new() {
+			ExtensionData = new Dictionary<string, JsonElement> {
+				["tool-names"] = JsonDocument.Parse("[\"create-business-process\"]").RootElement,
+				["detail"] = JsonDocument.Parse("\"full\"").RootElement,
+				["part"] = JsonDocument.Parse(partJson).RootElement
+			}
+		};
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "every flat key is a real argument of get-tool-contract");
+		result.Tools!.Single().Part.Should().StartWith("2/", because: "the flat part selects the page");
+	}
+
+	[TestCase("\"two\"")]
+	[TestCase("2.5")]
+	[Category("Unit")]
+	[Description("ENG-108230: a flat 'part' that is not a whole number is refused with invalid-part, never ignored - ignoring it would answer a page request with the short form and send the caller round the same loop.")]
+	public void ToolContractGet_Should_Refuse_A_Flat_Part_That_Is_Not_A_Whole_Number(string partJson) {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+		ToolContractGetArgs args = new() {
+			ExtensionData = new Dictionary<string, JsonElement> {
+				["tool-names"] = JsonDocument.Parse("[\"create-business-process\"]").RootElement,
+				["detail"] = JsonDocument.Parse("\"full\"").RootElement,
+				["part"] = JsonDocument.Parse(partJson).RootElement
+			}
+		};
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a page that is not a whole number names no page");
+		result.Error!.Code.Should().Be(ToolContractCatalog.InvalidPartCode,
+			because: "the refusal names the argument's problem and the valid range");
 	}
 
 	[Test]

@@ -38,14 +38,18 @@ namespace Clio.Command.McpServer.Tools;
 /// input field gets one short example of its value back in their place (<see cref="TrimInputFields"/>). A rule worded with no
 /// marker ("do NOT run compile-creatio") is left out too - the markers are what fits the budget, see
 /// <see cref="ClauseStart"/> - and the note says "safety-marked sentences", not "all rules". It says so in
-/// the description, with how to get the rest (<c>detail="full"</c>). It does NOT keep everything a caller
+/// the description, with how to get the rest (<c>detail="full"</c>, page by page with <c>part</c> for a contract too
+/// large for one reply - ENG-108230). It does NOT keep everything a caller
 /// could want at call time - nested-shape reference text is the price of fitting - which is why the full
 /// form stays one argument away.
 /// </para>
 /// </remarks>
 internal static class ToolContractShortForm {
 
-	/// <summary>The <c>detail</c> value that returns every named contract in full, however large.</summary>
+	/// <summary>
+	/// The <c>detail</c> value that returns every named contract in full while the reply fits the inline budget, and
+	/// with <c>part</c> one page of a contract too large for one reply (ENG-108230).
+	/// </summary>
 	internal const string FullDetail = "full";
 
 	/// <summary>The <c>detail</c> value that returns every named contract in its short form.</summary>
@@ -167,14 +171,14 @@ internal static class ToolContractShortForm {
 	/// <see cref="CreateElementShape"/>).
 	/// </para>
 	/// <para>
-	/// The trade this makes, accepted on purpose: with both shapes the seven-contract bundle no longer fits
-	/// <see cref="InlineReplyBudgetBytes"/> as <see cref="Fit"/> measures it even with every contract short, so Fit
-	/// runs out of contracts to shorten and returns all seven short, about 1.2 KB over its own budget. All seven
-	/// came back short before the shapes as well - Fit reached its budget only with the last of them - so no
-	/// contract loses text it used to keep, and every short form keeps its safety duties; what the shapes spend
-	/// is Fit's margin over the wire size, which stays under 19 000 bytes. They are worth it because they cut the
-	/// <c>detail=full</c> fetch of the 33-134 KB full contracts, which always spills to a file (ENG-99970 A/B on
-	/// creatio_3: requested in 5 of 6 runs without the shapes, 7 of 14 with them).
+	/// With both shapes the seven-contract bundle fits <see cref="InlineReplyBudgetBytes"/> only with every contract
+	/// short and the lossless steps of a reply over the budget - error codes and output contracts carried once, empty
+	/// lists left out of short contracts (ENG-108230) - with about 230 bytes to spare under <c>detail=full</c>. Until
+	/// ENG-108230 it was accepted about 1.2 KB over Fit's budget and held to 19 000 bytes on the wire instead; that
+	/// allowance is gone, and a shape entry that does not pay for itself makes the bundle omit its last contract,
+	/// which <c>ToolContractPayloadBudgetTests</c> reports. The shapes are worth their bytes because they cut the
+	/// <c>detail=full</c> read of the ~35 KB full contracts (ENG-99970 A/B on creatio_3: requested in 5 of 6 runs
+	/// without the shapes, 7 of 14 with them).
 	/// </para>
 	/// <para>
 	/// A hand-written digest of the server's contract, so it can drift: <c>ToolContractShortFormTests</c> holds
@@ -203,7 +207,7 @@ internal static class ToolContractShortForm {
 		};
 
 	/// <summary>
-	/// Serialized size a default named lookup is fitted under, in UTF-8 bytes of the reply.
+	/// Serialized size every named lookup is fitted under, in UTF-8 bytes of the reply.
 	/// </summary>
 	/// <remarks>
 	/// Below the Copilot CLI inline limit with room for the MCP envelope, and far below Claude Code's token-based
@@ -211,9 +215,9 @@ internal static class ToolContractShortForm {
 	/// the runs it read, and release build 16156272 with the ENG-99970 A/B on creatio_3 (October 2026) narrowed it
 	/// to results of up to ~19.8 KB returned inline and ~20.7 KB and over spilled to a file. Measured with the
 	/// default JSON encoder, which escapes non-ASCII and writes every null, and so over-counts the real wire size
-	/// - the safe direction for a ceiling. The seven process-designer contracts - the largest request measured in
-	/// those transcripts - do NOT fit it since ENG-102797, even all short: <see cref="CallShapes"/> says why that
-	/// is accepted, and <c>ToolContractPayloadBudgetTests</c> holds that bundle to 19 000 bytes on the wire.
+	/// - the safe direction for a ceiling. Since ENG-108230 it holds EVERY named lookup, whatever the detail and however
+	/// many tools are named (<see cref="Apply"/>), and every page of a paged contract (<see cref="Paginate"/>);
+	/// <c>ToolContractPayloadBudgetTests</c> measures those replies with this measure and as written on the wire.
 	/// </remarks>
 	internal const int InlineReplyBudgetBytes = 18 * 1024;
 
@@ -325,28 +329,133 @@ internal static class ToolContractShortForm {
 		RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
 	/// <summary>
-	/// Applies the requested <paramref name="detail"/> to a named lookup's resolved contracts.
+	/// The contracts a named lookup returns once fitted, with what the fitting left out.
 	/// </summary>
+	/// <param name="Tools">The contracts to return, in request order: full, short, or a mix.</param>
+	/// <param name="Omitted">
+	/// Names of requested contracts left out of the reply because even short they did not fit beside the others;
+	/// <see langword="null"/> when none was.
+	/// </param>
+	/// <param name="Notice">
+	/// ENG-108230: what the reply holds back and how to read it - set whenever an explicit <c>detail=full</c> came back
+	/// with a contract short, or a contract was omitted; <see langword="null"/> otherwise.
+	/// </param>
+	internal sealed record FittedContracts(
+		IReadOnlyList<ToolContractDefinition> Tools,
+		IReadOnlyList<string>? Omitted = null,
+		string? Notice = null);
+
+	/// <summary>
+	/// Applies the requested <paramref name="detail"/> to a named lookup's resolved contracts and keeps the reply within
+	/// <see cref="InlineReplyBudgetBytes"/>, whatever the detail and however many contracts were named (ENG-108230).
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <c>full</c> returns every contract complete while that fits. Over it - Copilot CLI asks for <c>detail=full</c> on
+	/// every contract read, and wrote 20-97 KB replies to a file that the agent then paged back one request per slice -
+	/// it is fitted the way the default is (the largest contracts short first), and the reply's
+	/// <see cref="FittedContracts.Notice"/> names the short ones and how to read each complete: alone with
+	/// <c>detail=full</c>, or, for a contract too large even alone, page by page with <c>part</c>
+	/// (<see cref="Paginate"/>; the short contract's own note says how many pages).
+	/// </para>
+	/// <para>
+	/// Every detail then ends the same way: while the reply is still over the budget with more than one contract, the
+	/// LAST requested contract is left out and named in <see cref="FittedContracts.Omitted"/> - request order is the
+	/// caller's priority, and an omitted contract is one more call away, never silently gone. A single contract is never
+	/// omitted: every short form fits alone (<c>ToolContractPayloadBudgetTests</c> holds the whole catalog to it).
+	/// </para>
+	/// </remarks>
 	/// <param name="contracts">The resolved full contracts, in request order.</param>
 	/// <param name="detail"><c>full</c>, <c>short</c>, or anything else (including null) for the default fit.</param>
-	/// <param name="measureReply">Serialized size of the whole reply that would carry the given contracts.</param>
+	/// <param name="measureReply">Serialized size of the whole reply that would carry the given fitted contracts.</param>
 	/// <param name="isDestructive">
 	/// Whether a tool is destructive; with a description that opens with a safety warning, decides that the
 	/// whole warning block is kept. Answer <see langword="true"/> when unknown - keeping more is the safe mistake.
 	/// </param>
-	/// <returns>The contracts to return, in the same order.</returns>
-	internal static IReadOnlyList<ToolContractDefinition> Apply(
+	/// <returns>The contracts to return, in the same order, and what was left out.</returns>
+	internal static FittedContracts Apply(
 		IReadOnlyList<ToolContractDefinition> contracts,
 		string? detail,
-		Func<IReadOnlyList<ToolContractDefinition>, int> measureReply,
+		Func<FittedContracts, int> measureReply,
 		Func<string, bool> isDestructive) {
-		if (IsDetail(detail, FullDetail)) {
-			return contracts;
+		bool full = IsDetail(detail, FullDetail);
+		int MeasureTools(IReadOnlyList<ToolContractDefinition> tools) => measureReply(new FittedContracts(tools));
+		IReadOnlyList<ToolContractDefinition> fitted;
+		if (full) {
+			if (MeasureTools(contracts) <= InlineReplyBudgetBytes) {
+				return new FittedContracts(contracts);
+			}
+			fitted = ShareRepeatedOutputContracts(
+				Fit(contracts, MeasureTools, isDestructive, LongestReplyNoticeBytes(contracts)), MeasureTools);
+		} else if (IsDetail(detail, ShortDetail)) {
+			ToolContractDefinition[] allShort = [.. contracts.Select(contract => Shorten(contract, isDestructive(contract.Name)))];
+			if (MeasureTools(allShort) > InlineReplyBudgetBytes) {
+				ShareRepeatedErrorContracts(allShort);
+			}
+			fitted = ShareRepeatedOutputContracts(allShort, MeasureTools);
+		} else {
+			fitted = ShareRepeatedOutputContracts(Fit(contracts, MeasureTools, isDestructive), MeasureTools);
 		}
-		if (IsDetail(detail, ShortDetail)) {
-			return contracts.Select(contract => Shorten(contract, isDestructive(contract.Name))).ToArray();
+		return OmitUntilWithinBudget(fitted, full, measureReply);
+	}
+
+	/// <summary>
+	/// The bytes the longest notice a degraded <c>detail=full</c> reply of <paramref name="contracts"/> can carry adds to
+	/// it, its member name included: the three longest names, or the wording used for more than three.
+	/// </summary>
+	private static int LongestReplyNoticeBytes(IReadOnlyList<ToolContractDefinition> contracts) {
+		string[] longest = [.. contracts.Select(contract => contract.Name).OrderByDescending(name => name.Length)
+			.Take(MaxNamedShortContracts)];
+		string[] more = [.. Enumerable.Repeat(string.Empty, MaxNamedShortContracts + 1)];
+		return Math.Max(MeasureBytes(BuildReplyNotice(longest, [])), MeasureBytes(BuildReplyNotice(more, [])))
+			+ MeasureBytes(new { notice = string.Empty }) - MeasureBytes(new { });
+	}
+
+	/// <summary>
+	/// Leaves out the last requested contract while the reply is over the budget and more than one is left, and adds the
+	/// notice that names what a full request came back without.
+	/// </summary>
+	private static FittedContracts OmitUntilWithinBudget(IReadOnlyList<ToolContractDefinition> fitted, bool fullRequested,
+		Func<FittedContracts, int> measureReply) {
+		List<ToolContractDefinition> kept = [.. fitted];
+		List<string> omitted = [];
+		FittedContracts Build() => new(kept, omitted.Count > 0 ? [.. omitted] : null,
+			BuildReplyNotice(fullRequested ? kept.Where(IsShort).Select(contract => contract.Name).ToList() : [], omitted));
+		FittedContracts reply = Build();
+		// Omitted from the END: an error-contract same-as always names an EARLIER contract, so it never dangles.
+		while (kept.Count > 1 && measureReply(reply) > InlineReplyBudgetBytes) {
+			omitted.Insert(0, kept[^1].Name);
+			kept.RemoveAt(kept.Count - 1);
+			reply = Build();
 		}
-		return Fit(contracts, measureReply, isDestructive);
+		return reply;
+	}
+
+	/// <summary>
+	/// The reply-level notice: which requested contracts a <c>detail=full</c> reply holds short, which were left out, and
+	/// how to read each complete. <see langword="null"/> when nothing was held back.
+	/// </summary>
+	private const int MaxNamedShortContracts = 3;
+
+	internal static string? BuildReplyNotice(IReadOnlyList<string> shortInFullReply, IReadOnlyList<string> omitted) {
+		if (shortInFullReply.Count == 0 && omitted.Count == 0) {
+			return null;
+		}
+		List<string> parts = [];
+		if (shortInFullReply.Count > 0) {
+			// The short ones are marked detail="short" in the reply; named here only when few, since every name costs
+			// bytes of the reply it is fitting.
+			string which = shortInFullReply.Count <= MaxNamedShortContracts
+				? string.Join(", ", shortInFullReply)
+				: "the ones marked detail=short";
+			parts.Add($"Over the {InlineReplyBudgetBytes}-byte inline reply: {which} came back short.");
+		}
+		if (omitted.Count > 0) {
+			parts.Add($"Omitted to stay inline: {string.Join(", ", omitted)}; request them separately.");
+		}
+		parts.Add("Complete form: a tool alone with detail=full; one too large even alone, page by page with part=1..N "
+			+ "as its note says.");
+		return string.Join(" ", parts);
 	}
 
 	/// <summary>
@@ -357,10 +466,18 @@ internal static class ToolContractShortForm {
 	/// Each contract is measured once and the reply size is kept as a running total, so a request naming the
 	/// whole catalog costs one serialization per contract rather than one per contract per step.
 	/// </remarks>
+	/// <param name="contracts">The resolved full contracts, in request order.</param>
+	/// <param name="measureReply">Serialized size of the whole reply that would carry the given contracts.</param>
+	/// <param name="isDestructive">Whether a tool is destructive; see <see cref="Apply"/>.</param>
+	/// <param name="reservedBytes">
+	/// Bytes the fitted contracts leave free for what the reply adds once they are chosen - the notice of a degraded
+	/// <c>detail=full</c> reply - so that text does not push a fitted reply over and cost it its last contract.
+	/// </param>
 	internal static IReadOnlyList<ToolContractDefinition> Fit(
 		IReadOnlyList<ToolContractDefinition> contracts,
 		Func<IReadOnlyList<ToolContractDefinition>, int> measureReply,
-		Func<string, bool> isDestructive) {
+		Func<string, bool> isDestructive,
+		int reservedBytes = 0) {
 		ToolContractDefinition[] fitted = [.. contracts];
 		int total = measureReply(fitted);
 		if (total <= InlineReplyBudgetBytes) {
@@ -369,9 +486,10 @@ internal static class ToolContractShortForm {
 		// Lossless before lossy: identical error codes are carried once before any text is cut.
 		ShareRepeatedErrorContracts(fitted);
 		total = measureReply(fitted);
-		int[] sizes = [.. fitted.Select(MeasureBytes)];
+		// Measured without empty lists, as a short form writes them, so leaving those out is never mistaken for a cut.
+		int[] sizes = [.. fitted.Select(contract => MeasureBytes(WithoutEmptyLists(contract)))];
 		bool[] done = new bool[fitted.Length];
-		while (total > InlineReplyBudgetBytes) {
+		while (total > InlineReplyBudgetBytes - reservedBytes) {
 			int largest = -1;
 			for (int index = 0; index < fitted.Length; index++) {
 				if (!done[index] && (largest < 0 || sizes[index] > sizes[largest])) {
@@ -384,15 +502,20 @@ internal static class ToolContractShortForm {
 				break;
 			}
 			done[largest] = true;
-			ToolContractDefinition shortened = Shorten(fitted[largest], isDestructive(fitted[largest].Name));
+			// Shortened from the contract as resolved, so full-contract-bytes and the page count in its note describe
+			// what detail=full returns; the error codes it shares with an earlier contract stay shared.
+			ToolContractDefinition shortened = Shorten(contracts[largest], isDestructive(contracts[largest].Name)) with {
+				ErrorContract = fitted[largest].ErrorContract
+			};
 			int shortSize = MeasureBytes(shortened);
 			// A contract with nothing to cut only gains the short-form markers, and a "short" label on a complete
 			// contract invites a needless detail=full call.
 			if (shortSize >= sizes[largest]) {
 				continue;
 			}
+			int fullSize = MeasureBytes(fitted[largest]);
 			fitted[largest] = shortened;
-			total += shortSize - sizes[largest];
+			total += shortSize - fullSize;
 			sizes[largest] = shortSize;
 		}
 		return fitted;
@@ -421,6 +544,217 @@ internal static class ToolContractShortForm {
 				firstByCodes[key] = contracts[index].Name;
 			}
 		}
+	}
+
+	/// <summary>
+	/// Longest run of description characters one page piece carries. Small enough that a page packs its pieces
+	/// tightly, large enough that a 32 000-character description is a handful of pieces.
+	/// </summary>
+	internal const int MaxDescriptionPieceChars = 2000;
+
+	/// <summary>
+	/// The pages <c>detail=full</c> with <c>part</c> serves for one contract (ENG-108230): the contract itself when its
+	/// reply fits <see cref="InlineReplyBudgetBytes"/>; otherwise the same contract split over as many replies as it
+	/// takes, each within the budget and marked <c>part: "k/N"</c>.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Page 1 carries everything that is not a list of pieces - the input schema's required list, any-of and validators,
+	/// the output kind and failure signals, the error codes, aliases, defaults, flows, deprecations, anti-patterns and
+	/// preconditions. The pieces follow in contract order and fill the pages greedily: the description, cut at sentence
+	/// ends into runs of at most <see cref="MaxDescriptionPieceChars"/> characters (a longer sentence at word
+	/// boundaries), then each input field, each output field and each example. Nothing is rewritten: the descriptions of
+	/// the pages concatenated are the description, and their fields and examples together are the contract's, in order.
+	/// </para>
+	/// <para>
+	/// Why pages and not a shorter contract: the process-designer contracts are ~33 KB, almost all of it one
+	/// description that the process guides cite rule by rule, and some other contracts are mostly input schema and
+	/// examples. Every one of them must stay reachable complete, and a page read in one request costs less than the
+	/// spilled file Copilot CLI paged back in 2-4 KB slices (24 requests for create-business-process in ENG-106667).
+	/// </para>
+	/// </remarks>
+	/// <param name="contract">The full contract.</param>
+	/// <returns>The pages, at least one.</returns>
+	internal static IReadOnlyList<ToolContractDefinition> Paginate(ToolContractDefinition contract) {
+		if (MeasureAlone(contract) <= InlineReplyBudgetBytes) {
+			return [contract];
+		}
+		List<PageBuilder> pages = PackWithStableMarker(contract);
+		return [.. pages.Select((page, index) => page.Build(PartMarker(index + 1, pages.Count)))];
+	}
+
+	/// <summary>How many pages <see cref="Paginate"/> splits a contract into: 1 when its reply fits alone.</summary>
+	internal static int CountParts(ToolContractDefinition contract) =>
+		MeasureAlone(contract) <= InlineReplyBudgetBytes ? 1 : PackWithStableMarker(contract).Count;
+
+	/// <summary>
+	/// Packs with the widest marker the page count can need - "99/99" first, and wider again while the count has more
+	/// digits - so stamping the real marker, which is never wider, cannot push a packed page over the budget.
+	/// </summary>
+	private static List<PageBuilder> PackWithStableMarker(ToolContractDefinition contract) {
+		int widest = 99;
+		while (true) {
+			List<PageBuilder> pages = Pack(contract, PartMarker(widest, widest));
+			if (pages.Count <= widest) {
+				return pages;
+			}
+			widest = (widest * 10) + 9;
+		}
+	}
+
+	/// <summary>The size of the reply that carries <paramref name="contract"/> alone.</summary>
+	internal static int MeasureAlone(ToolContractDefinition contract) =>
+		MeasureBytes(new ToolContractGetResponse(true, Tools: [contract]));
+
+	private static string PartMarker(int part, int parts) => $"{part}/{parts}";
+
+	private static List<PageBuilder> Pack(ToolContractDefinition contract, string marker) {
+		List<PageBuilder> pages = [new PageBuilder(contract, head: true)];
+		foreach (Action<PageBuilder> piece in Pieces(contract)) {
+			PageBuilder page = pages[^1];
+			PageBuilder candidate = page.With(piece);
+			// Every candidate is measured, page 1's unsplit members included. A piece that does not fit beside what a
+			// page holds opens the next page; on an empty later page it has nowhere smaller to go, and the catalog test
+			// (ToolContractPayloadBudgetTests) reports such a page.
+			if (MeasureAlone(candidate.Build(marker)) > InlineReplyBudgetBytes && (page.PieceCount > 0 || page.IsHead)) {
+				pages.Add(new PageBuilder(contract, head: false).With(piece));
+				continue;
+			}
+			pages[^1] = candidate;
+		}
+		return pages;
+	}
+
+	private static IEnumerable<Action<PageBuilder>> Pieces(ToolContractDefinition contract) {
+		foreach (string run in DescriptionRuns(contract.Description ?? string.Empty)) {
+			yield return page => page.Description.Append(run);
+		}
+		foreach (ToolContractField field in contract.InputSchema?.Properties ?? []) {
+			yield return page => page.Inputs.Add(field);
+		}
+		foreach (ToolContractField field in contract.OutputContract?.Fields ?? []) {
+			yield return page => page.Outputs.Add(field);
+		}
+		foreach (ToolContractExample example in contract.Examples ?? []) {
+			yield return page => page.Examples.Add(example);
+		}
+	}
+
+	/// <summary>
+	/// The description cut into consecutive runs of at most <see cref="MaxDescriptionPieceChars"/> characters, at
+	/// sentence ends where one falls inside the bound and at a word boundary otherwise. The runs concatenated are the
+	/// description.
+	/// </summary>
+	internal static IReadOnlyList<string> DescriptionRuns(string description) {
+		List<string> runs = [];
+		int start = 0;
+		while (start < description.Length) {
+			if (description.Length - start <= MaxDescriptionPieceChars) {
+				runs.Add(description[start..]);
+				break;
+			}
+			int cut = -1;
+			int searchFrom = start;
+			while (true) {
+				int sentenceEnd = ToolContractCatalog.FindSentenceEnd(description, searchFrom);
+				if (sentenceEnd < 0 || sentenceEnd + 1 - start > MaxDescriptionPieceChars) {
+					break;
+				}
+				cut = sentenceEnd + 1;
+				searchFrom = cut;
+			}
+			if (cut <= start) {
+				int space = description.LastIndexOf(' ', start + MaxDescriptionPieceChars - 1, MaxDescriptionPieceChars);
+				cut = space > start ? space : start + MaxDescriptionPieceChars;
+			}
+			runs.Add(description[start..cut]);
+			start = cut;
+		}
+		return runs;
+	}
+
+	/// <summary>One page of a paginated contract while it is packed: the pieces it carries so far.</summary>
+	private sealed class PageBuilder(ToolContractDefinition contract, bool head) {
+
+		internal System.Text.StringBuilder Description { get; } = new();
+
+		internal List<ToolContractField> Inputs { get; } = [];
+
+		internal List<ToolContractField> Outputs { get; } = [];
+
+		internal List<ToolContractExample> Examples { get; } = [];
+
+		internal int PieceCount { get; private set; }
+
+		internal bool IsHead => head;
+
+		/// <summary>A copy of this page with one more piece.</summary>
+		internal PageBuilder With(Action<PageBuilder> piece) {
+			PageBuilder copy = new(contract, head);
+			copy.Description.Append(Description);
+			copy.Inputs.AddRange(Inputs);
+			copy.Outputs.AddRange(Outputs);
+			copy.Examples.AddRange(Examples);
+			piece(copy);
+			copy.PieceCount = PieceCount + 1;
+			return copy;
+		}
+
+		/// <summary>The page as a contract. Page 1 keeps every member that is not split; a later page only its pieces.</summary>
+		internal ToolContractDefinition Build(string part) {
+			ToolInputSchemaContract? input = contract.InputSchema is null
+				? null
+				: head
+					? contract.InputSchema with { Properties = [.. Inputs] }
+					: Inputs.Count > 0 ? new ToolInputSchemaContract([], [.. Inputs]) : null;
+			ToolOutputContract? output = contract.OutputContract is null
+				? null
+				: head
+					? contract.OutputContract with { Fields = [.. Outputs] }
+					: Outputs.Count > 0 ? contract.OutputContract with { FailureSignals = [], Fields = [.. Outputs] } : null;
+			return head
+				? contract with {
+					Description = Description.ToString(), InputSchema = input!, OutputContract = output!,
+					Examples = [.. Examples], Part = part
+				}
+				: new ToolContractDefinition(contract.Name, Description.ToString(), input!, output!, null!, [], [],
+					[.. Examples], null!, [], []) { Part = part };
+		}
+	}
+
+	/// <summary>
+	/// ENG-108230: replaces every repeated output contract in a reply that is still over the budget with
+	/// <see cref="ToolOutputContract.SameAs"/> naming the first contract that carries it - the same lossless step
+	/// <see cref="ShareRepeatedErrorContracts"/> takes for error codes.
+	/// </summary>
+	/// <remarks>
+	/// Runs AFTER the contracts are shortened, on the output contracts as they will be returned, so a same-as never
+	/// points at an output that shortening later trimmed. Most registry-derived contracts share one command-result
+	/// envelope: the seven process-designer contracts carried it six times over, about 0.9 KB of a reply that has to
+	/// fit 18 KB with all seven in it.
+	/// </remarks>
+	/// <returns><paramref name="contracts"/> itself when the reply fits; otherwise a copy with the outputs shared.</returns>
+	internal static IReadOnlyList<ToolContractDefinition> ShareRepeatedOutputContracts(
+		IReadOnlyList<ToolContractDefinition> contracts,
+		Func<IReadOnlyList<ToolContractDefinition>, int> measureReply) {
+		if (measureReply(contracts) <= InlineReplyBudgetBytes) {
+			return contracts;
+		}
+		ToolContractDefinition[] shared = [.. contracts];
+		Dictionary<string, string> firstByOutput = new(StringComparer.Ordinal);
+		for (int index = 0; index < shared.Length; index++) {
+			ToolOutputContract? output = shared[index].OutputContract;
+			if (output is null || output.SameAs is not null) {
+				continue;
+			}
+			string key = JsonSerializer.Serialize(output);
+			if (firstByOutput.TryGetValue(key, out string? first)) {
+				shared[index] = shared[index] with { OutputContract = ToolOutputContract.SameAsContract(first) };
+			} else {
+				firstByOutput[key] = shared[index].Name;
+			}
+		}
+		return shared;
 	}
 
 	/// <summary>
@@ -454,14 +788,20 @@ internal static class ToolContractShortForm {
 			|| !SameDescriptions(outputFields, contract.OutputContract?.Fields);
 		int keptOfDescription = lead.Length + safety.Sum(sentence => sentence.Length);
 		string note = BuildNote(description.Length, Math.Min(keptOfDescription, description.Length),
-			contract.Examples?.Count ?? 0, fieldsTrimmed);
+			contract.Examples?.Count ?? 0, fieldsTrimmed, CountParts(contract));
 		return contract with {
 			Description = note.Length == 0 ? kept : (kept.TrimEnd() + " " + note),
 			InputSchema = contract.InputSchema is null ? null : contract.InputSchema with { Properties = inputFields },
-			OutputContract = contract.OutputContract is null
-				? null
+			OutputContract = contract.OutputContract is null || contract.OutputContract.SameAs is not null
+				? contract.OutputContract
 				: contract.OutputContract with { Fields = outputFields },
-			Examples = [],
+			// Left out rather than written empty: a short contract's examples are always cut (the note says so), and an
+			// empty list says nothing a missing member does not.
+			Examples = null!,
+			Aliases = NullIfEmpty(contract.Aliases),
+			Defaults = NullIfEmpty(contract.Defaults),
+			FallbackFlow = NullIfEmpty(contract.FallbackFlow),
+			Deprecations = NullIfEmpty(contract.Deprecations),
 			Detail = ShortDetail,
 			FullContractBytes = fullBytes
 		};
@@ -546,6 +886,16 @@ internal static class ToolContractShortForm {
 	/// <summary>Whether <paramref name="detail"/> names <paramref name="expected"/>, ignoring case and padding.</summary>
 	internal static bool IsDetail(string? detail, string expected) =>
 		string.Equals(detail?.Trim(), expected, StringComparison.OrdinalIgnoreCase);
+
+	private static ToolContractDefinition WithoutEmptyLists(ToolContractDefinition contract) => contract with {
+		Examples = NullIfEmpty(contract.Examples),
+		Aliases = NullIfEmpty(contract.Aliases),
+		Defaults = NullIfEmpty(contract.Defaults),
+		FallbackFlow = NullIfEmpty(contract.FallbackFlow),
+		Deprecations = NullIfEmpty(contract.Deprecations)
+	};
+
+	private static IReadOnlyList<T> NullIfEmpty<T>(IReadOnlyList<T>? list) => list is { Count: > 0 } ? list : null!;
 
 	private static bool IsShort(ToolContractDefinition contract) =>
 		string.Equals(contract.Detail, ShortDetail, StringComparison.Ordinal);
@@ -700,7 +1050,8 @@ internal static class ToolContractShortForm {
 		original is null || trimmed.Select(field => field.Description)
 			.SequenceEqual(original.Select(field => field.Description ?? string.Empty));
 
-	private static string BuildNote(int descriptionChars, int keptChars, int omittedExamples, bool fieldsTrimmed) {
+	private static string BuildNote(int descriptionChars, int keptChars, int omittedExamples, bool fieldsTrimmed,
+		int fullParts) {
 		List<string> omitted = [];
 		if (keptChars < descriptionChars) {
 			omitted.Add($"{descriptionChars - keptChars} description chars");
@@ -716,6 +1067,9 @@ internal static class ToolContractShortForm {
 		}
 		// Every byte here is paid once per short contract in a fitted reply, and the contract's own detail="short"
 		// already says it is short; a quoted value also costs twelve bytes more under the escaping encoder.
-		return $"[Marked sentences kept; cut {string.Join(", ", omitted)}; detail=full has all.]";
+		// ENG-108230: a contract too large for one reply even alone comes back short from detail=full as well, so its
+		// note names the pages that do carry all of it instead of sending the caller round that loop.
+		string whole = fullParts > 1 ? $"detail=full part=1..{fullParts}" : "detail=full";
+		return $"[Marked sentences kept; cut {string.Join(", ", omitted)}; {whole} has all.]";
 	}
 }

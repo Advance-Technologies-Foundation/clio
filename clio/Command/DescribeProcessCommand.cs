@@ -35,9 +35,10 @@ public class DescribeProcessOptions : EnvironmentOptions {
 	public string Culture { get; set; } = "en-US";
 
 	/// <summary>
-	/// Reply shape: <c>summary</c>, <c>full</c>, <c>versions</c> or <c>element</c> (with <see cref="Element"/>). Empty picks <c>full</c> when the whole graph
-	/// fits <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as a serialized MCP reply and <c>summary</c> when it
-	/// does not (ENG-103023).
+	/// Reply shape: <c>summary</c>, <c>full</c>, <c>process</c>, <c>versions</c> or <c>element</c> (with <see cref="Element"/>).
+	/// Empty - and, since ENG-108230, <c>full</c> - returns the whole graph when it fits
+	/// <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as a serialized MCP reply and <c>summary</c> when it does
+	/// not (ENG-103023).
 	/// </summary>
 	public string Mode { get; set; }
 
@@ -114,8 +115,10 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 	}
 
 	/// <summary>The reply modes the <c>mode</c> argument accepts.</summary>
-	internal static readonly string[] Modes =
-		[ProcessDigest.SummaryMode, ProcessDigest.FullMode, ProcessDigest.VersionsMode, ProcessDigest.ElementMode];
+	internal static readonly string[] Modes = [
+		ProcessDigest.SummaryMode, ProcessDigest.FullMode, ProcessDigest.VersionsMode, ProcessDigest.ElementMode,
+		ProcessDigest.ProcessMode
+	];
 
 	/// <summary>
 	/// Validates the mode/element pair before anything is read, so a malformed request costs no round trip.
@@ -139,11 +142,18 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 	}
 
 	/// <summary>
-	/// Builds the reply for the requested mode (ENG-103023). An explicit <c>full</c> is the whole graph with no
-	/// envelope, as before modes existed - plus the members added since (<c>versions[].modifiedOn</c>), an additive
-	/// change; a default that picks full says so in a leading <c>mode</c> member; every other reply is a
-	/// <see cref="ProcessDigest"/> view that names its mode and how to get more.
+	/// Builds the reply for the requested mode (ENG-103023). An explicit <c>full</c> that fits the inline reply is the
+	/// whole graph with no envelope, as before modes existed - plus the members added since
+	/// (<c>versions[].modifiedOn</c>), an additive change; a default that picks full says so in a leading <c>mode</c>
+	/// member; every other reply is a <see cref="ProcessDigest"/> view that names its mode and how to get more.
 	/// </summary>
+	/// <remarks>
+	/// ENG-108230: an explicit <c>full</c> is held to the same <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as
+	/// the default. Copilot CLI asks for mode=full and writes a reply over ~20 KB to a file that the agent pages back one
+	/// model request per slice (25 KB measured on a CAADT release build), so a graph over the line answers with the
+	/// summary instead, flagged <c>fullOverBudget</c>, and its <c>more</c> names the parts that read it whole:
+	/// element=&lt;name&gt;, mode=process and mode=versions.
+	/// </remarks>
 	/// <param name="process">The described process, raw filters already folded.</param>
 	/// <param name="mode">The requested mode, or empty for the size-based default.</param>
 	/// <param name="element">The element to return in full, or empty.</param>
@@ -167,26 +177,39 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 		if (normalized == ProcessDigest.VersionsMode) {
 			return ProcessDigest.Write(ProcessDigest.BuildVersions(process, ProcessDigest.Checksum(process)));
 		}
+		if (normalized == ProcessDigest.ProcessMode) {
+			return ProcessDigest.Write(ProcessDigest.BuildProcess(process, ProcessDigest.Checksum(process)));
+		}
 		string full = JsonSerializer.Serialize(process, OutputOptions);
-		if (normalized == ProcessDigest.FullMode) {
+		bool fullRequested = normalized == ProcessDigest.FullMode;
+		bool fullFits = FitsInline(full);
+		if (fullRequested && fullFits) {
 			return full;
 		}
-		if (normalized != ProcessDigest.SummaryMode) {
+		if (!fullRequested && normalized != ProcessDigest.SummaryMode) {
 			// Spliced rather than re-serialized so the default full reply stays the explicit one plus one member.
 			string labelled = full.Length > 2 ? "{\"mode\":\"full\"," + full[1..] : full;
-			// Measured as the tool reply the agent reads, in bytes, not as graph characters: the graph is an escaped
-			// string in that reply, so each of its quotes costs two bytes. The reply is never shorter than the text
-			// it carries, so a text already over the line skips the serialization.
-			if (labelled.Length <= ProcessDigest.AutoSummaryThresholdBytes
-				&& McpServer.McpResultSize.OfCommandReply(labelled) <= ProcessDigest.AutoSummaryThresholdBytes) {
+			if (FitsInline(labelled)) {
 				return labelled;
 			}
+			// A graph the label tipped over the line by a few bytes still fits as an explicit mode=full, which the
+			// summary's more then offers (fullFits stays true).
 		}
 		// The checksum is computed only for the replies that carry it: a full reply would serialize the largest
 		// graphs a second time for a value it then discards.
 		return ProcessDigest.Write(ProcessDigest.BuildSummaryReply(process, ProcessDigest.Checksum(process),
-			full.Length));
+			full.Length, fullFits, fullRequested));
 	}
+
+	/// <summary>
+	/// Whether <paramref name="reply"/> fits <see cref="ProcessDigest.AutoSummaryThresholdBytes"/>, measured as the tool
+	/// reply the agent reads, in bytes, not as graph characters: the graph is an escaped string in that reply, so each of
+	/// its quotes costs two bytes. The reply is never shorter than the text it carries, so a text already over the line
+	/// skips the serialization.
+	/// </summary>
+	private static bool FitsInline(string reply) =>
+		reply.Length <= ProcessDigest.AutoSummaryThresholdBytes
+		&& McpServer.McpResultSize.OfCommandReply(reply) <= ProcessDigest.AutoSummaryThresholdBytes;
 
 	private static string ElementNotFound(DescribeProcessResult process, string element) {
 		List<string> names = (process.Elements ?? []).Select(candidate => candidate?.Name)
@@ -194,7 +217,7 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 		string listed = string.Join(", ", names.Take(ProcessDigest.MaxListedElementNames));
 		string more = names.Count > ProcessDigest.MaxListedElementNames
 			? $" and {names.Count - ProcessDigest.MaxListedElementNames} more (mode=summary lists them unless it "
-				+ "reports omitted elements; mode=full always does)"
+				+ "reports omitted elements; mode=full does while the graph fits one reply)"
 			: string.Empty;
 		return $"process '{process.Name}' has no element named '{element.Trim()}'. Elements: {listed}{more}.";
 	}

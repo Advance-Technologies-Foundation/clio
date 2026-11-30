@@ -142,7 +142,7 @@ public sealed class DeleteDataElementContractToolE2ETests : McpContractFixtureBa
 		string description = await AdvertisedDescriptionAsync(context, toolName, detail: null);
 
 		// Assert
-		description.Should().Contain("detail=full has all.]",
+		description.Should().MatchRegex(@"detail=full( part=1\.\.\d+)? has all\.\]",
 			because: "the default read of this contract is its short form, or this test exercises nothing");
 		description.Should().Contain(countClause,
 			because: "the count is the part of the duty that turns an approval into an informed one");
@@ -181,6 +181,12 @@ public sealed class DeleteDataElementContractToolE2ETests : McpContractFixtureBa
 		ToolContractGetResponse contracts =
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
 		ToolContractDefinition contract = contracts.Tools!.Single(definition => definition.Name == toolName);
+		// detail=full of a contract larger than one inline reply is its short form since ENG-108230; the full text is
+		// read page by page, as an agent reads it.
+		if (detail == ToolContractShortForm.FullDetail && contract.Detail == ToolContractShortForm.ShortDetail) {
+			contract = await ToolContractPages.ReadCompleteAsync(context.Session, toolName,
+				context.CancellationTokenSource.Token);
+		}
 		contract.Description.Should().NotBeNullOrWhiteSpace(
 			because: $"the advertised contract for {toolName} must carry the description agents read");
 		return contract.Description;

@@ -12,8 +12,8 @@ date: 2026-11-23
 ---
 
 **What is true** — `McpResultSize.InlineReplyBudgetBytes` = 18,000 UTF-8 bytes, measured as the agent receives the
-result text (`McpResultSize.Of`), is the one number behind `ProcessDigest.AutoSummaryThresholdBytes` and the
-web-service reply narrowing (`WebServiceReplyBudget`, `WsdlReader`). `ToolContractShortForm.InlineReplyBudgetBytes`
+result text (`McpResultSize.Of`), is the one number behind `ProcessDigest.AutoSummaryThresholdBytes` - which since ENG-108230 holds an
+explicit `mode=full` too, not only the default - and the web-service reply narrowing (`WebServiceReplyBudget`, `WsdlReader`). `ToolContractShortForm.InlineReplyBudgetBytes`
 (18 * 1024, measured with the default encoder) is a separate, older budget for get-tool-contract and is not tied to it. clio-knowledge holds every guidance article to
 19,000 bytes in `GuidanceInlineReplyBudgetTests`, an article plus a 1,300-byte envelope ESTIMATE, in another repository.
 The service, test-call and list narrowing runs in the MCP tools (`WebServiceToolRunner.Run`, `TestWebServiceMethodTool`,

@@ -64,6 +64,14 @@ internal static class ProcessDigest {
 	/// <inheritdoc cref="SummaryMode"/>
 	internal const string ElementMode = "element";
 
+	/// <inheritdoc cref="SummaryMode"/>
+	/// <remarks>
+	/// ENG-108230: the process-level part of the graph - everything but the elements and flows. With
+	/// <see cref="ElementMode"/> (each element in full with its flows) and <see cref="VersionsMode"/> it is how a graph
+	/// too large for one inline reply is read whole, part by part.
+	/// </remarks>
+	internal const string ProcessMode = "process";
+
 	private const string SchemaUIdMember = "schemaUId";
 
 	/// <summary>The graph and summary member that lists the process elements.</summary>
@@ -162,13 +170,100 @@ internal static class ProcessDigest {
 	/// <param name="checksum">Its <see cref="Checksum"/>.</param>
 	/// <param name="fullChars">Length of the full graph, reported so the caller sees what mode=full costs.</param>
 	/// <returns>The reply object.</returns>
-	internal static JsonObject BuildSummaryReply(DescribeProcessResult result, string checksum, int fullChars) {
-		JsonObject envelope = new() {
-			["fullChars"] = fullChars,
-			["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
-				+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list."
-		};
+	/// <param name="fullFits">
+	/// Whether the whole graph fits <see cref="AutoSummaryThresholdBytes"/> as a reply. When it does not, <c>more</c>
+	/// does not offer mode=full - that would return this summary again - and names the parts that read it whole.
+	/// </param>
+	/// <param name="fullRequested">
+	/// ENG-108230: whether the caller asked for mode=full explicitly; the reply then says so in <c>fullOverBudget</c>.
+	/// </param>
+	internal static JsonObject BuildSummaryReply(DescribeProcessResult result, string checksum, int fullChars,
+		bool fullFits = true, bool fullRequested = false) {
+		JsonObject envelope = new() { ["fullChars"] = fullChars };
+		if (fullFits) {
+			envelope["more"] = $"mode=full returns the whole graph ({fullChars} chars); element=<name> returns one element "
+				+ "in full (mappings, filters, formulas, its flows); mode=versions returns the version list.";
+		} else {
+			if (fullRequested) {
+				envelope["fullOverBudget"] = true;
+			}
+			envelope["more"] = $"The whole graph ({fullChars} chars) is over the {AutoSummaryThresholdBytes}-byte inline "
+				+ "reply, so mode=full answers with this summary. Read it in parts: element=<name> returns one element in "
+				+ "full (mappings, filters, formulas, its flows); mode=process returns everything but the elements and "
+				+ "flows (parameters in full, usings, methods, tracing); mode=versions returns the version list.";
+		}
 		return FitSummary(result, checksum, envelope);
+	}
+
+	/// <summary>
+	/// The process-level view (<see cref="ProcessMode"/>): the graph without its elements and flows, with the element and
+	/// flow counts and the checksum, plus every flow no element view carries - one whose source and target name no
+	/// element - so the parts together cover the whole graph.
+	/// </summary>
+	/// <remarks>
+	/// Held to <see cref="AutoSummaryThresholdBytes"/> like every describe reply: over it the version list goes first
+	/// (mode=versions returns it), then the method source, then the tail of the parameters, each named in
+	/// <c>omitted</c> with how to read it, so nothing leaves the view silently.
+	/// </remarks>
+	/// <param name="result">The described process.</param>
+	/// <param name="checksum">Its <see cref="Checksum"/>.</param>
+	/// <returns>The process view.</returns>
+	internal static JsonObject BuildProcess(DescribeProcessResult result, string checksum) {
+		JsonObject graph = ToNode(result);
+		graph.Remove(ElementsMember);
+		graph.Remove("flows");
+		HashSet<string> elementNames = new((result.Elements ?? []).Where(element => element?.Name is not null)
+			.Select(element => element.Name), StringComparer.OrdinalIgnoreCase);
+		List<DescribedFlow> unattached = (result.Flows ?? []).Where(flow => flow is not null
+			&& !elementNames.Contains(flow.Source ?? string.Empty)
+			&& !elementNames.Contains(flow.Target ?? string.Empty)).ToList();
+		JsonObject view = new() {
+			["mode"] = ProcessMode,
+			["checksum"] = checksum,
+			["elementCount"] = result.Elements?.Count(element => element is not null) ?? 0,
+			["flowCount"] = result.Flows?.Count(flow => flow is not null) ?? 0
+		};
+		foreach (KeyValuePair<string, JsonNode> member in graph.ToList()) {
+			graph.Remove(member.Key);
+			view[member.Key] = member.Value;
+		}
+		if (unattached.Count > 0) {
+			view["unattachedFlows"] = ToArray(unattached);
+		}
+		return FitProcessView(view);
+	}
+
+	private static bool FitsInline(JsonObject view) =>
+		Clio.Command.McpServer.McpResultSize.OfCommandReply(Write(view)) <= AutoSummaryThresholdBytes;
+
+	private static JsonObject FitProcessView(JsonObject view) {
+		if (FitsInline(view)) {
+			return view;
+		}
+		JsonObject omitted = new();
+		view["omitted"] = omitted;
+		if (view["versions"] is JsonArray versions) {
+			view.Remove("versions");
+			omitted["versions"] = $"{versions.Count} family members; mode=versions returns them";
+		}
+		foreach (string source in new[] { "methods", "compiledMethods" }) {
+			if (!FitsInline(view) && view[source] is JsonValue text) {
+				view.Remove(source);
+				omitted[source] = $"{text.ToString().Length} chars of C# source, too large for one inline reply "
+					+ "beside the parameters; the process designer shows it";
+			}
+		}
+		if (!FitsInline(view) && view["parameters"] is JsonArray parameters) {
+			JsonNode[] all = [.. parameters.Select(parameter => parameter?.DeepClone())];
+			int kept = all.Length;
+			while (kept > 0 && !FitsInline(view)) {
+				kept--;
+				view["parameters"] = new JsonArray([.. all.Take(kept).Select(parameter => parameter?.DeepClone())]);
+				omitted["parameters"] = $"the last {all.Length - kept} of {all.Length}, past the inline reply; "
+					+ "element=<name> shows the ones an element maps";
+			}
+		}
+		return view;
 	}
 
 	private static JsonObject FitSummary(DescribeProcessResult result, string checksum, JsonObject envelope) {
@@ -189,8 +284,9 @@ internal static class ProcessDigest {
 		}
 		// Still over: keep the same leading share of every list - elements, flows and parameters alike, so no
 		// one list is emptied to save the others - and say how much was left out. The share is found by
-		// bisection, a dozen rebuilds whatever the process size. The graph stays one call away (mode=full,
-		// element=<name>), so a long process loses detail here, never the way to reach it. When even an empty
+		// bisection, a dozen rebuilds whatever the process size. The graph stays reachable (mode=full while it fits
+		// one reply, element=<name> and mode=process in parts), so a long process loses detail here, never the way to
+		// reach it. When even an empty
 		// share is over (a long caption or version warning), the header's free text is shortened too.
 		bool compact = false;
 		JsonObject Cut(double share) {

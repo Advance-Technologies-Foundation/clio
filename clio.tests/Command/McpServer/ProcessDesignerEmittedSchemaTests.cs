@@ -321,11 +321,9 @@ public sealed class ProcessDesignerEmittedSchemaTests {
 		// Arrange
 		ToolContractGetTool tool = new(BuildProductionRegistry());
 
-		// Act - detail "full": the contract under test is the complete one. Today detail is ignored for a named
-		// lookup; once ENG-100154 lands, a default named lookup is fitted to one inline reply and shortens long
-		// field descriptions, and "full" keeps this test reading the whole field.
-		ToolContractDefinition contract = tool.GetToolContracts(
-			new ToolContractGetArgs([toolName], "full")).Tools!.Single();
+		// Act - the complete contract: a named lookup is fitted to one inline reply (ENG-100154), detail=full included
+		// since ENG-108230, so the test reads it whole page by page (detail=full with part), as an agent does.
+		ToolContractDefinition contract = tool.ReadComplete(toolName);
 		ToolContractField field = contract.InputSchema.Properties.Single(property => property.Name == wireName);
 
 		// Assert
@@ -346,8 +344,7 @@ public sealed class ProcessDesignerEmittedSchemaTests {
 		ToolContractGetTool tool = new();
 
 		// Act
-		ToolContractDefinition contract = tool.GetToolContracts(
-			new ToolContractGetArgs([toolName], "full")).Tools!.Single();
+		ToolContractDefinition contract = tool.ReadComplete(toolName);
 		ToolContractField field = contract.InputSchema.Properties.Single(property => property.Name == wireName);
 
 		// Assert

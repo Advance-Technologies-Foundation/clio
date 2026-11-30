@@ -79,6 +79,12 @@ public sealed class SchemaReferenceLookupContractToolE2ETests : McpContractFixtu
 		ToolContractGetResponse contracts =
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
 		ToolContractDefinition contract = contracts.Tools!.Single(definition => definition.Name == toolName);
+		// detail=full of a contract larger than one inline reply is its short form since ENG-108230; the description
+		// is read whole page by page, as an agent reads it.
+		if (contract.Detail == ToolContractShortForm.ShortDetail) {
+			contract = await ToolContractPages.ReadCompleteAsync(context.Session, toolName,
+				context.CancellationTokenSource.Token);
+		}
 		contract.Description.Should().NotBeNullOrWhiteSpace(
 			because: $"the advertised contract for {toolName} must carry the description agents read");
 		return contract.Description;

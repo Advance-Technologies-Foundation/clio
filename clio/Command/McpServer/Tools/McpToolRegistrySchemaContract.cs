@@ -83,7 +83,7 @@ internal static class McpToolRegistrySchemaContract {
 			Examples: [],
 			PreferredFlow: new ToolFlowHint(
 				[ClioRunTool.ToolName, toolName],
-				"Registry-derived contract for a hidden tool: dispatch by name through clio-run for both reads and writes."),
+				"Call by name through clio-run (reads and writes)."),
 			FallbackFlow: [],
 			Deprecations: []);
 		return true;

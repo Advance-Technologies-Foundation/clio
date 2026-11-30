@@ -106,7 +106,7 @@ public sealed class ToolContractShortFormTests {
 			because: "a precondition is exactly what must not be dropped to save space");
 		shortForm.PreferredFlow.Should().BeEquivalentTo(full.PreferredFlow,
 			because: "the flow says how to dispatch the tool at all");
-		shortForm.Examples.Should().BeEmpty(because: "examples are the bulk the short form trades away");
+		shortForm.Examples.Should().BeNullOrEmpty(because: "examples are the bulk the short form trades away");
 		shortForm.Description.Should().Contain("3 examples",
 			because: "the description names what was left out");
 		shortForm.Description.Should().Contain("detail=full",
@@ -181,7 +181,7 @@ public sealed class ToolContractShortFormTests {
 
 		// Act
 		IReadOnlyList<ToolContractDefinition> result =
-			ToolContractShortForm.Apply(contracts, detail: null, MeasureReply, NothingDestructive);
+			ToolContractShortForm.Apply(contracts, detail: null, MeasureFitted, NothingDestructive).Tools;
 
 		// Assert
 		result.Should().OnlyContain(contract => contract.Detail == null,
@@ -200,7 +200,7 @@ public sealed class ToolContractShortFormTests {
 
 		// Act
 		IReadOnlyList<ToolContractDefinition> result =
-			ToolContractShortForm.Apply([small, large], detail: null, MeasureReply, NothingDestructive);
+			ToolContractShortForm.Apply([small, large], detail: null, MeasureFitted, NothingDestructive).Tools;
 
 		// Assert
 		result.Select(contract => contract.Name).Should().Equal(["small", "large"],
@@ -215,23 +215,107 @@ public sealed class ToolContractShortFormTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("detail=full returns every named contract complete however large, and detail=short returns every one short however small.")]
-	public void Apply_Should_HonourAnExplicitDetail() {
+	[Description("detail=full returns every named contract complete while the reply fits the inline budget, and detail=short returns every one short however small.")]
+	public void Apply_Should_HonourAnExplicitDetail_WhenTheReplyFits() {
+		// Arrange
+		ToolContractDefinition medium = BuildContract("medium", descriptionSentences: 60, examples: 3);
+		ToolContractDefinition small = BuildContract("small", descriptionSentences: 5, examples: 1);
+
+		// Act
+		ToolContractShortForm.FittedContracts full =
+			ToolContractShortForm.Apply([medium, small], "FULL", MeasureFitted, EverythingDestructive);
+		ToolContractShortForm.FittedContracts allShort =
+			ToolContractShortForm.Apply([medium, small], "short", MeasureFitted, EverythingDestructive);
+
+		// Assert
+		full.Tools.Should().Equal([medium, small],
+			because: "an explicit full request whose reply fits is returned exactly as resolved");
+		full.Notice.Should().BeNull(because: "nothing was held back, so there is nothing to explain");
+		allShort.Tools.Should().OnlyContain(contract => contract.Detail == ToolContractShortForm.ShortDetail,
+			because: "an explicit short request shortens every contract, fitting or not");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: detail=full over the inline budget is fitted like the default - the largest contract short, the small one still complete - and the notice names the short one and how to read it complete, so nothing is cut silently.")]
+	public void Apply_Should_FitAnExplicitFull_WhenTheReplyIsOverTheBudget() {
 		// Arrange
 		ToolContractDefinition large = BuildContract("large", descriptionSentences: 900, examples: 5);
 		ToolContractDefinition small = BuildContract("small", descriptionSentences: 5, examples: 1);
 
 		// Act
-		IReadOnlyList<ToolContractDefinition> full =
-			ToolContractShortForm.Apply([large, small], "FULL", MeasureReply, EverythingDestructive);
-		IReadOnlyList<ToolContractDefinition> allShort =
-			ToolContractShortForm.Apply([large, small], "short", MeasureReply, EverythingDestructive);
+		ToolContractShortForm.FittedContracts result =
+			ToolContractShortForm.Apply([large, small], ToolContractShortForm.FullDetail, MeasureFitted, EverythingDestructive);
 
 		// Assert
-		full.Should().OnlyContain(contract => contract.Detail == null,
-			because: "an explicit full request is the escape hatch and must never be shortened");
-		allShort.Should().OnlyContain(contract => contract.Detail == ToolContractShortForm.ShortDetail,
-			because: "an explicit short request shortens every contract, fitting or not");
+		MeasureFitted(result).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "no detail may push a reply past the size Copilot CLI writes to a file instead of passing inline");
+		result.Tools.Select(contract => contract.Name).Should().Equal(["large", "small"],
+			because: "both contracts fit once the large one is short, so neither is left out");
+		result.Tools[0].Detail.Should().Be(ToolContractShortForm.ShortDetail,
+			because: "the largest contract is the one that costs the reply its inline delivery");
+		result.Tools[1].Detail.Should().BeNull(because: "a contract that fits beside the others stays complete");
+		result.Notice.Should().Contain("large came back short").And.Contain("part=1..N",
+			because: "the notice names what was held back and how to read it complete");
+		result.Tools[0].Description.Should().MatchRegex(@"detail=full part=1\.\.\d+ has all",
+			because: "a contract too large even alone names the pages that carry all of it, not a detail=full call "
+				+ "that would only return the short form again");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: when even every contract short does not fit, the LAST requested contracts are left out and named in omitted and the notice, never dropped silently, and the reply fits.")]
+	public void Apply_Should_OmitTheLastContracts_WhenEvenAllShortDoNotFit() {
+		// Arrange
+		ToolContractDefinition[] contracts = [.. Enumerable.Range(1, 40)
+			.Select(index => BuildContract($"tool-{index:00}", descriptionSentences: 40, examples: 3))];
+
+		// Act
+		ToolContractShortForm.FittedContracts result =
+			ToolContractShortForm.Apply(contracts, detail: null, MeasureFitted, NothingDestructive);
+
+		// Assert
+		MeasureFitted(result).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "the reply must fit whatever was asked for");
+		result.Omitted.Should().NotBeNullOrEmpty(because: "forty contracts do not fit one reply even short");
+		result.Tools.Select(contract => contract.Name).Concat(result.Omitted!).Should()
+			.Equal(contracts.Select(contract => contract.Name),
+				because: "the reply keeps the requested order and omits from the end, so every name is either returned "
+					+ "or listed as omitted");
+		result.Notice.Should().Contain(result.Omitted![0],
+			because: "an omitted contract is named with how to get it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: a contract too large for one reply is paged - every page fits, carries part k/N, and the pages together are the contract: its description, fields and examples in order, with the unsplit members on page 1.")]
+	public void Paginate_Should_SplitAContractIntoPagesThatFitAndReassembleIt() {
+		// Arrange
+		ToolContractDefinition large = BuildContract("large", descriptionSentences: 900, examples: 30);
+		ToolContractDefinition small = BuildContract("small", descriptionSentences: 5, examples: 1);
+
+		// Act
+		IReadOnlyList<ToolContractDefinition> pages = ToolContractShortForm.Paginate(large);
+		IReadOnlyList<ToolContractDefinition> single = ToolContractShortForm.Paginate(small);
+
+		// Assert
+		pages.Count.Should().BeGreaterThan(1, because: "a 60 000-character contract does not fit one reply");
+		pages.Count.Should().Be(ToolContractShortForm.CountParts(large),
+			because: "the short form's note names the same page count the pages have");
+		pages.Select(page => ToolContractShortForm.MeasureAlone(page)).Should()
+			.OnlyContain(bytes => bytes <= ToolContractShortForm.InlineReplyBudgetBytes,
+				because: "each page is one inline reply");
+		pages.Select(page => page.Part).Should().Equal(
+			Enumerable.Range(1, pages.Count).Select(index => $"{index}/{pages.Count}"),
+			because: "every page says which of how many it is");
+		string.Concat(pages.Select(page => page.Description)).Should().Be(large.Description,
+			because: "the descriptions of the pages concatenated are the description, nothing rewritten or lost");
+		pages.SelectMany(page => page.Examples).Should().Equal(large.Examples,
+			because: "every example is on exactly one page, in order");
+		pages[0].ErrorContract.Should().Be(large.ErrorContract, because: "page 1 carries the members that are not split");
+		pages[0].Preconditions.Should().Equal(large.Preconditions!, because: "page 1 carries the members that are not split");
+		single.Should().Equal([small],
+			because: "a contract that fits one reply has one page: itself, unmarked");
 	}
 
 	[Test]
@@ -699,24 +783,33 @@ public sealed class ToolContractShortFormTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Over the real catalog, detail=full still returns the complete create-business-process contract, marked as neither short nor sized.")]
-	public void FullLookup_Should_ReturnTheCompleteContract() {
+	[Description("ENG-108230: over the real catalog, detail=full of create-business-process alone - a contract larger than one inline reply - returns its short form with a notice, and the pages its note names (detail=full with part) join into the complete contract, whose size is the full-contract-bytes the short form advertises.")]
+	public void FullLookup_Should_ReturnTheCompleteContract_PageByPage() {
 		// Arrange
 		ToolContractGetTool tool = BuildToolWithRegistry();
 
 		// Act
-		ToolContractDefinition shortForm = tool.GetToolContracts(
-			new ToolContractGetArgs(["create-business-process"])).Tools!.Single();
-		ToolContractDefinition full = tool.GetToolContracts(
-			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.FullDetail)).Tools!.Single();
+		ToolContractGetResponse fullReply = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.FullDetail));
+		ToolContractDefinition shortForm = fullReply.Tools!.Single();
+		ToolContractDefinition full = tool.ReadComplete("create-business-process");
 
 		// Assert
-		full.Detail.Should().BeNull(because: "a full contract carries no short-form marker, as before ENG-100154");
+		ToolContractShortForm.MeasureBytes(fullReply).Should().BeLessThanOrEqualTo(
+			ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "detail=full is held to the inline budget too, so Copilot CLI never writes it to a file");
+		shortForm.Detail.Should().Be(ToolContractShortForm.ShortDetail,
+			because: "anti-vacuity: the full contract is larger than one reply, so detail=full degrades to the short form");
+		fullReply.Notice.Should().Contain("create-business-process came back short",
+			because: "the degraded reply names what it holds back");
+		shortForm.Description.Should().MatchRegex(@"detail=full part=1\.\.\d+ has all",
+			because: "the short form names the pages that carry the whole contract");
+		full.Detail.Should().BeNull(because: "the joined pages are the full contract, with no short-form marker");
 		full.FullContractBytes.Should().BeNull(because: "a full contract carries no size note either");
 		full.Description.Length.Should().BeGreaterThan(shortForm.Description.Length * 5,
 			because: "the full description is the one the short form stands in for");
 		ToolContractShortForm.MeasureBytes(full).Should().Be(shortForm.FullContractBytes,
-			because: "the size the short form advertises is the size detail=full actually returns");
+			because: "the size the short form advertises is the size of the contract its pages carry");
 	}
 
 	[Test]
@@ -873,7 +966,7 @@ public sealed class ToolContractShortFormTests {
 	[TestCase(7)]
 	[TestCase(12)]
 	[Category("Unit")]
-	[Description("Over the real catalog, a default lookup of seven or twelve process tools - the bundle sizes agents request - returns create- and modify-business-process short and each carries its call shape whole: fitting shortens a contract once and never cuts what it kept. Which of the OTHER contracts come back short is pinned by ToolContractPayloadBudgetTests (ENG-102797).")]
+	[Description("Over the real catalog, a default lookup of seven or twelve process tools - the bundle sizes agents request - returns create- and modify-business-process short and each carries its call shape whole: fitting shortens a contract once and never cuts what it kept; what does not fit even short is named in omitted (ENG-108230). Which of the OTHER contracts come back short is pinned by ToolContractPayloadBudgetTests (ENG-102797).")]
 	public void DefaultBundleLookup_Should_KeepBothCallShapesWhole(int bundleSize) {
 		// Arrange
 		ToolContractGetTool tool = BuildToolWithRegistry();
@@ -883,7 +976,11 @@ public sealed class ToolContractShortFormTests {
 		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(processTools));
 
 		// Assert
-		reply.Tools.Should().HaveCount(bundleSize, because: "fitting shortens contracts, it never drops one");
+		reply.Tools!.Select(contract => contract.Name).Concat(reply.Omitted ?? []).Should().Equal(processTools,
+			because: "fitting shortens contracts and, when even short they do not fit, names the last ones in omitted - "
+				+ "it never drops one silently (ENG-108230)");
+		ToolContractShortForm.MeasureBytes(reply).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "a bundle of any size stays one inline reply");
 		foreach (string toolName in ToolContractShortForm.CallShapes.Keys) {
 			ToolContractDefinition contract = reply.Tools!.Single(candidate => candidate.Name == toolName);
 			contract.Detail.Should().Be(ToolContractShortForm.ShortDetail,
@@ -936,6 +1033,10 @@ public sealed class ToolContractShortFormTests {
 
 	private static int MeasureReply(IReadOnlyList<ToolContractDefinition> contracts) =>
 		ToolContractShortForm.MeasureBytes(new ToolContractGetResponse(true, Tools: contracts));
+
+	private static int MeasureFitted(ToolContractShortForm.FittedContracts fitted) =>
+		ToolContractShortForm.MeasureBytes(new ToolContractGetResponse(true, Tools: fitted.Tools,
+			Omitted: fitted.Omitted, Notice: fitted.Notice));
 
 	private static ToolContractDefinition BuildContract(string name, int descriptionSentences, int examples) {
 		string description = string.Join(" ", Enumerable.Range(1, descriptionSentences)

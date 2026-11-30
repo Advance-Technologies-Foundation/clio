@@ -864,8 +864,10 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		ToolContractGetResponse contracts =
-			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
+		// Each contract read whole (ENG-108230): the three together do not fit one inline reply in full, so the reply
+		// above is fitted, and this test pins their complete field text.
+		ToolContractGetResponse contracts = await ToolContractPages.GetCompleteContractsAsync(arrangeContext.Session,
+			[ReadEntityBusinessRuleTool.ToolName, UpdateEntityBusinessRuleTool.ToolName, DeleteEntityBusinessRuleTool.ToolName], arrangeContext.CancellationTokenSource.Token);
 
 		// Assert
 		contractResult.IsError.Should().NotBeTrue(

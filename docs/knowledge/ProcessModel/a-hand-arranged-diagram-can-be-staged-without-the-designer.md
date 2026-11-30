@@ -18,7 +18,8 @@ element's `"x;y"` position inside `SysSchema.MetaData`, and run `restart-web-app
 metadata JSON as plain ASCII bytes, so
 `CAST(REPLACE(CAST(MetaData AS varchar(max)), '"420;314"', '"700;360"') AS varbinary(max))` round-trips;
 check `CAST(CAST(MetaData AS varchar(max)) AS varbinary(max)) = MetaData` and that the old value occurs
-once first. `describe-business-process mode=full` then reports the moved position, and a structural
+once first. `describe-business-process mode=full` (or `element=<name>` when the graph is over the inline reply
+and full answers with the summary) then reports the moved position, and a structural
 `modify-business-process` is refused as `diagramWasArrangedByHand`. Measured on 2026-10-27 on a .NET
 Framework stand with MSSQL and Creatio 10.1.37.
 

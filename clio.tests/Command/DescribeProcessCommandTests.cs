@@ -746,7 +746,7 @@ public sealed class DescribeProcessCommandTests {
 		DescribeProcessResult process = Clio.Tests.Command.ProcessModel.ProcessDigestTests.LoadFixture(
 			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture);
 		DescribeProcessCommand.OmitDecodedFilterPayloads(process);
-		string full = DescribeProcessCommand.BuildReply(process, "full", null, out _);
+		string full = System.Text.Json.JsonSerializer.Serialize(process, DescribeProcessCommand.OutputOptions);
 
 		// Act
 		string reply = DescribeProcessCommand.BuildReply(process, null, null, out string refusal);
@@ -763,8 +763,10 @@ public sealed class DescribeProcessCommandTests {
 			because: "anti-vacuity: the fixture must be over the threshold for this test to mean anything");
 		JsonNode summary = JsonNode.Parse(reply)!;
 		summary["mode"]!.GetValue<string>().Should().Be("summary", because: "the reply must say which mode was used");
-		summary["more"]!.GetValue<string>().Should().Contain("mode=full").And.Contain("element=<name>",
-			because: "the reply must say how to get more");
+		summary["more"]!.GetValue<string>().Should().Contain("element=<name>").And.Contain("mode=process",
+			because: "the reply must say how to get more - in parts, since mode=full of this graph is over the line too "
+				+ "(ENG-108230)");
+		summary["fullOverBudget"].Should().BeNull(because: "the caller did not ask for mode=full");
 		summary["fullChars"]!.GetValue<int>().Should().Be(full.Length, because: "the caller can see what full costs");
 		wireAfter.Should().BeLessThan(4_096, because: "the summary reply must stay far below the spill line");
 		wireBefore.Should().BeGreaterThan(19_000, because: "anti-vacuity: the full reply of this capture spilled");
@@ -798,6 +800,88 @@ public sealed class DescribeProcessCommandTests {
 			because: "a graph under the threshold is returned whole, labelled with the mode that was chosen");
 		JsonNode.Parse(explicitSummary)!["mode"]!.GetValue<string>().Should().Be("summary",
 			because: "an explicit summary is honoured whatever the size");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: an EXPLICIT mode=full of a graph whose reply is over the inline line answers with the summary, flagged fullOverBudget, naming the parts that read it whole (element=<name>, mode=process, mode=versions) and never offering mode=full again - Copilot CLI asks for full and spilled a 25 KB describe to a file.")]
+	public void BuildReply_ShouldDegradeAnExplicitFullToTheSummary_WhenTheGraphIsOverTheThreshold() {
+		// Arrange
+		DescribeProcessResult process = Clio.Tests.Command.ProcessModel.ProcessDigestTests.LoadFixture(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture);
+		DescribeProcessCommand.OmitDecodedFilterPayloads(process);
+		string graph = System.Text.Json.JsonSerializer.Serialize(process, DescribeProcessCommand.OutputOptions);
+
+		// Act
+		string reply = DescribeProcessCommand.BuildReply(process, "full", null, out string refusal);
+
+		// Assert
+		refusal.Should().BeNull(because: "an explicit full is always answerable");
+		Clio.Command.McpServer.McpResultSize.OfCommandReply(graph).Should().BeGreaterThan(
+			Clio.Command.ProcessModel.ProcessDigest.AutoSummaryThresholdBytes,
+			because: "anti-vacuity: the whole graph of this capture is over the line");
+		Clio.Command.McpServer.McpResultSize.OfCommandReply(reply).Should().BeLessThanOrEqualTo(
+			Clio.Command.ProcessModel.ProcessDigest.AutoSummaryThresholdBytes,
+			because: "no describe-business-process reply may exceed the inline budget, an explicit full included");
+		JsonNode summary = JsonNode.Parse(reply)!;
+		summary["mode"]!.GetValue<string>().Should().Be("summary", because: "the reply names the mode it answers with");
+		summary["fullOverBudget"]!.GetValue<bool>().Should().BeTrue(
+			because: "the caller asked for full and must see that it was withheld, not silently replaced");
+		string more = summary["more"]!.GetValue<string>();
+		more.Should().Contain("element=<name>").And.Contain("mode=process").And.Contain("mode=versions",
+			because: "the reply names every part that reads the graph whole");
+		more.Should().NotContain("mode=full returns",
+			because: "mode=full would only return this summary again");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: mode=process returns the process-level part of the graph - parameters in full, version facts - without the elements and flows, which element=<name> reads one at a time.")]
+	public void BuildReply_ShouldReturnTheProcessLevelGraph_WhenModeIsProcess() {
+		// Arrange
+		DescribeProcessResult process = Clio.Tests.Command.ProcessModel.ProcessDigestTests.LoadFixture(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture);
+		JsonNode graph = System.Text.Json.JsonSerializer.SerializeToNode(process, DescribeProcessCommand.OutputOptions)!;
+
+		// Act
+		JsonNode reply = JsonNode.Parse(DescribeProcessCommand.BuildReply(process, "process", null, out string refusal))!;
+
+		// Assert
+		refusal.Should().BeNull(because: "process is a supported mode");
+		reply["mode"]!.GetValue<string>().Should().Be("process", because: "the reply names its mode");
+		reply["elements"].Should().BeNull(because: "the elements are read one at a time with element=<name>");
+		reply["flows"].Should().BeNull(because: "each element's flows come with it in element=<name>");
+		reply["elementCount"]!.GetValue<int>().Should().Be(process.Elements.Count,
+			because: "the view says how many elements there are to read");
+		JsonNode.DeepEquals(reply["parameters"], graph["parameters"]).Should().BeTrue(
+			because: "the process parameters come back in full, as mode=full would carry them");
+		reply["checksum"].Should().NotBeNull(because: "the view carries the read schema's checksum");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: mode=process stays within the inline reply budget too - over it, the version list and then the C# method source leave the view, each named in omitted with where to read it - and it carries a flow that no element names, so the parts together cover the whole graph.")]
+	public void BuildReply_ShouldFitTheProcessView_AndKeepUnattachedFlows() {
+		// Arrange
+		DescribeProcessResult process = Clio.Tests.Command.ProcessModel.ProcessDigestTests.LoadFixture(
+			Clio.Tests.Command.ProcessModel.ProcessDigestTests.LargeFixture);
+		process.Methods = new string('x', 30_000);
+		process.Flows.Add(new DescribedFlow { Source = "NoSuchElementA", Target = "NoSuchElementB" });
+
+		// Act
+		string reply = DescribeProcessCommand.BuildReply(process, "process", null, out string refusal);
+
+		// Assert
+		refusal.Should().BeNull(because: "process is a supported mode");
+		Clio.Command.McpServer.McpResultSize.OfCommandReply(reply).Should().BeLessThanOrEqualTo(
+			Clio.Command.ProcessModel.ProcessDigest.AutoSummaryThresholdBytes,
+			because: "no describe-business-process reply may exceed the inline budget");
+		JsonNode view = JsonNode.Parse(reply)!;
+		view["methods"].Should().BeNull(because: "30 000 characters of source do not fit one reply beside the rest");
+		view["omitted"]!["methods"]!.GetValue<string>().Should().Contain("30000 chars",
+			because: "what leaves the view is named, never dropped silently");
+		view["unattachedFlows"]!.AsArray().Should().ContainSingle(
+			because: "a flow whose endpoints name no element appears in no element view, so the process view carries it");
 	}
 
 	[Test]

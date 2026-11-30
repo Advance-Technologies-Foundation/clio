@@ -532,7 +532,7 @@ public class ModifyBusinessProcessCommand(
 					out saved);
 			} catch (Exception verification) {
 				logger.WriteWarning(
-					$"The edit was applied, but verifying its configuration failed: {verification.Message}. Re-read the process with describe-business-process mode=full before reporting a grant or revoke as applied.");
+					$"The edit was applied, but verifying its configuration failed: {verification.Message}. Re-read each Change access rights element with describe-business-process element=<name> before reporting a grant or revoke as applied.");
 			}
 			WarnOnParameterBindings(options, before, saved);
 			// The digest rides the SAME read-back as the guards (ENG-103023).

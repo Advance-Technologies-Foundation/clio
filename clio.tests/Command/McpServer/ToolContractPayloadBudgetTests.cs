@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
@@ -120,7 +121,7 @@ public sealed class ToolContractPayloadBudgetTests {
 	// "name (R)(D) [aka ...]: purpose" with the purpose cut to 48 characters, plus a legend - because the object
 	// index above is ~47 KB and Copilot CLI spills any tool result past ~20 KB to a file the agent then reads
 	// back in pieces, which it did 15 times in one CAADT release build. Unlike the object index, this ceiling
-	// has a hard upper bound: MaxInlineWireReplyBytes, the inline limit below. It follows the next-256 convention rather than the object index's
+	// has a hard upper bound: the inline reply budget (ToolContractShortForm.InlineReplyBudgetBytes). It follows the next-256 convention rather than the object index's
 	// three-tools-of-slack deviation: a new tool already re-pins that ceiling, so this one moving with it adds no
 	// review, and every re-pin is then a moment to read the distance left to that limit. Measured 17636
 	// bytes for 228 tools on the default surface (about 75 bytes a line; 216 of the 228 purposes are cut); next
@@ -189,351 +190,27 @@ public sealed class ToolContractPayloadBudgetTests {
 	// create-dynamic-case, describe-dynamic-case, describe-business-process, list-user-tasks,
 	// modify-business-process-as-new-version, set-active-business-process-version and validate-process-graph.
 	// Measured 18685, 3 under; the object index above measured 49998, under its ceiling without a re-pin.
-	private const int MaxToolIndexSerializedBytes = 73 * 256;
+	// ENG-108230: that ceiling, 73 * 256 = 18 688 with the default encoder, sat above the inline reply budget it is
+	// bounded by, so it is now measured as the reply is written (McpResultSize, the size the agent receives): 17 948
+	// bytes, re-pinned per the next-256 convention to 71 * 256 = 18 176 - under the 18 432-byte budget.
+	private const int MaxToolIndexSerializedBytes = 71 * 256;
 
-	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
-	// — the same quantity the index ratchet above measures, and what the agent actually receives.
-	// Measuring `description` alone would leave an escape hatch open: argument descriptions are free-form
-	// multi-line prose copied into the contract by McpToolRegistrySchemaContract.BuildInputSchema, so the
-	// cheapest way to pass a description-only ceiling after the next element block is to move the text
-	// into an argument description or an example. The per-fetch cost would be unchanged, the ratchet
-	// green, and the budget decision this test exists to force skipped (ENG-96389 review).
+	// ENG-108230 retired two ceilings that sat ABOVE the inline reply budget and let a reply through that Copilot CLI
+	// writes to a file: MaxToolContractSerializedBytes (137 * 256 = 35 072 bytes for ONE detail=full contract, which the
+	// three process-designer contracts filled to within 30 bytes) and MaxInlineWireReplyBytes (19 000 bytes on the wire
+	// for the seven-process-contract bundle, the ENG-102797 trade that let Fit stop ~1.2 KB over its own budget). Their
+	// histories - which text each ticket swapped out to pay for its own - are in git (ToolContractPayloadBudgetTests.cs
+	// before ENG-108230) and in the knowledge record about fitting. Every get-tool-contract named lookup is now held to
+	// ToolContractShortForm.InlineReplyBudgetBytes, measured both the way Fit measures it (default encoder) and as it is
+	// written on the wire (McpResultSize), whatever the detail and however many tools are named.
 	//
-	// This is the number ENG-96389 watched double: create-business-process answers a single
-	// get-tool-contract call with more than the ENTIRE tools/list budget, for one tool. Pinning the
-	// MAXIMUM rather than the sum keeps the guard on what ONE fetch costs, which is what an agent pays.
-	// Measured 34748 bytes (create-business-process) after ENG-99856 named subProcess.multiInstanceOptions
-	// inline, with modify-business-process at 34712 and create-entity-business-rules third at 32010;
-	// 136 * 256 = 34816 per the next-256 convention, re-pinned from 134 when CrtProcessBuilder 1.6.2.18
-	// added the activity-result selection: modify-business-process gained the setFlowResults operation and
-	// create-business-process the flows[].results field, and the Approval paragraph in the latter had to be
-	// rewritten because it instructed the dialect that produces an unmaintainable branch.
-	//
-	// The failure message asks whether the text belongs in a [Description] at all, and that question was
-	// answered rather than waved past: the first cut measured 35674, and roughly a kilobyte of it - the
-	// designer mechanics, why a formula there is invisible, what a human sees - moved to the guidance,
-	// where it now lives in process-activity-result-branches: that article was split out of
-	// process-branch-conditions later, and the text followed the rule rather than the file. What stayed inline is what a caller
-	// must decide at CALL time: which of the two predicate slots this connector takes, that they are
-	// mutually exclusive, and what each refusal is. That is the split ENG-96389 section 5 identified as the
-	// one that pays - cutting depth WITHIN a block, not relocating the block.
-	//
-	// ENG-99856 spent its 68 bytes on a SWAP rather than an addition, which is the shape that fits here: the
-	// version appositive said which archive the floor names - pure provenance, nothing a caller decides at
-	// call time - and it was replaced by the member they must actually write,
-	// subProcess.multiInstanceOptions {enabled, executionMode, ignoreErrors}. A manual run on a live stand
-	// is why: an agent reached for `subProcess.multiInstance`, one word off, because this contract named no
-	// member and the guidance that does is published on a separate train. Net +3 bytes on create, -2 on
-	// modify.
-	//
-	// Be honest about what 68 bytes of headroom means rather than claiming a wording fix passes: the
-	// default JSON encoder escapes every non-ASCII character and apostrophe as a six-byte unicode
-	// escape, and these descriptions are dense with both, so the room is roughly THREE escaped
-	// characters — not a clause, not a word. Adding anything at all to create-business-process trips
-	// this, and modify-business-process is 10 bytes behind it, so the same is true of both.
-	// These numbers are re-measured on every cut that touches either description, by lowering the
-	// ceiling and reading the failure message, because a stale figure here overstates the slack and the
-	// next author finds a red ratchet where the comment promised room. The ENG-92707 round-3 numbers
-	// replaced 34165 / 139 / 33334, which were three cuts old. That tightness is
-	// deliberate on the two tools this ticket is about, and the failure message names the largest three
-	// so an author who edited a different one is not sent to the wrong file. If it starts firing on
-	// edits that are NOT budget decisions, re-pin it deliberately and say so here — never widen it in
-	// passing.
-	//
-	// ENG-92711 (the Script task element) paid for its text the same way, by SWAP: create-business-process
-	// dropped the floor-history paragraph about 1.4.0.58/.60 and the 88%/65% condition statistics - provenance,
-	// nothing decided at call time - and spent the room on the scriptTask block, usings[], and the compile
-	// signal becoming conditional; modify-business-process shortened the same history and lost a
-	// parenthetical. The process methods (`methods`, `setMethods`) followed the same way. Re-measured by
-	// lowering the ceiling: modify-business-process 34765, create-business-process 34731,
-	// describe-business-process 32900 (which gained the scriptTask block, usings[] and methods). Both write
-	// tools are within 90 bytes of the ceiling, so the warning above holds for both.
-	//
-	// Re-pinned DELIBERATELY to 137 * 256 = 35072 when ENG-92711 met ENG-91844 on master (2026-09-30). Each
-	// had paid for its text by swap and fit alone; together they measured modify-business-process 34883,
-	// create-business-process 34863 and describe-business-process 33148 - up to 67 bytes over. What the two
-	// added is what a caller writes (sourceColumn / elementParameter.column, the scriptTask block, usings[],
-	// methods, the operations that edit them), and the provenance around them was already swapped out, so the
-	// cut would have been a caller-facing fact. 189 bytes of headroom is about thirty escaped characters.
-	//
-	// Re-measured by lowering the ceiling after ENG-102113 (2026-10-05): modify-business-process 35053,
-	// create-business-process 34863, describe-business-process 33148. modify paid for the schema-registry
-	// clause - which value a Lookup on Add/Modify/Delete data's object holds, and that only setElement sets or
-	// changes the object - by tightening its own wording, not by raising the ceiling; that leaves it 19 bytes,
-	// about three escaped characters.
-	//
-	// ENG-102114 (2026-10-06) changed what a modify condition accepts - [#Name#] forms are expanded as on
-	// create, and a hand-written meta path must have every segment dot-separated - and paid for the
-	// setFlowCondition rewrite by dropping the refusal-message detail process-formulas already owns:
-	// modify-business-process 35047, create-business-process 34656.
-	//
-	// ENG-102112 (2026-10-08) added the preconfiguredPage and openEditPage blocks to modify's addElement list
-	// and the generic-route refusal to both descriptions. Modify paid by merging its four per-block entries,
-	// which each repeated "same block as create-business-process" behind an escaped em dash, into one:
-	// modify-business-process 35016, create-business-process 34854, describe-business-process 33367.
-	//
-	// ENG-99970 (the get-target-package routing sentence, "Take packageName from get-target-package.",
-	// placed second so a shortened contract keeps it) adds about 42 bytes to create-business-process; under
-	// the 137 * 256 ceiling that leaves it well inside, so the sentence needs no swap.
-	//
-	// ENG-102111 (2026-10-09, process tracing) added the setTracing operation to modify-business-process,
-	// isTracing to create-business-process and the tracing block to describe-business-process, each naming
-	// get-guidance name=process-tracing for the costs rather than carrying them. Modify paid by SWAP: the
-	// sentence saying removeFlow's refusal ships from CrtProcessBuilder 1.6.0.10 and what happens below it was
-	// dead once the floor reached 1.6.6.92, since clio refuses such an environment up front. Re-measured by
-	// lowering the ceiling: modify-business-process 35048, create-business-process 35027,
-	// describe-business-process 33463 - 24 and 45 bytes of headroom.
-	//
-	// ENG-103081 (2026-10-13, a targetProcessParameter mapping is a binding, not a flow-time assignment) added
-	// one sentence to each process-write contract and paid by SWAP again, with version text the 1.6.6.92 floor made
-	// dead: create's "From 1.6.6.40 a condition can also name a read record's COLUMN" (the flows[] paragraph
-	// already names the column form) and "from 1.6.2.23", modify's "from 1.6.0.11", "from 1.6.2.23" and the
-	// "older-than-required environment is refused" clause. Re-measured by lowering the ceiling: modify-business-
-	// process 35070, create-business-process 35061 - 2 and 11 bytes of headroom. The next sentence on either
-	// contract needs a swap or a move into the process guides.
-	//
-	// ENG-95984 (2026-10-14, the File and FileCollection process parameter types) named the two types in each
-	// write contract's type list, "or File" in its constant clause and "a FileCollection to Variable" beside the
-	// Collection direction default, gave describe's rebuild rule its FileCollection exception and widened its
-	// decoded-source clause to a whole element output, and moved the floor literal to 1.6.6.99 (same length). It
-	// paid by SWAP, per owner decision Q20 (trim, no ceiling raise): both write contracts dropped the mirror
-	// refusal's rationale "the mirror would be a bound, tagged, unbindable empty shape", which the package's refusal
-	// states itself, and create dropped the member list "{enabled, executionMode, ignoreErrors}" from its floor
-	// clause, as modify had already done. Re-measured by lowering the ceiling: modify-business-process 35053,
-	// create-business-process 35007, describe-business-process 34195 - 19 and 65 bytes of headroom.
-	//
-	// ENG-96505 (2026-10-15, the fileProcessing element, Object attachments variant) named the fileProcessing type
-	// and the fileProcessing block (routed to process-files) in create's element list, the block in modify's addElement
-	// and setElement lists, describe's read-back clause with the describe-only members, and moved the floor literal to
-	// 1.6.6.103 - one byte longer in each write contract. It paid by SWAP, per owner decision Q20 (a reviewer-approved
-	// trim, no ceiling raise), and the first swap cut RULES, not redundancy: create's "A branch on an activity RESULT is
-	// built here too, with flows[].results" (the flows[] clause lists results? but says a conditional flow REQUIRES a
-	// condition) and modify's "the two configurations that build green and change nothing" (the hazard
-	// docs/knowledge/ProcessModel/change-access-rights-runs-green-and-changes-nothing.md requires every description to
-	// keep). The gate review restored both, compactly, and both are now pinned by a unit test. Create paid with
-	// redundancy: "The MODIFY path expands names in a condition too." (modify's own contract states its rule), a second
-	// "because on create the UIds do not exist yet" in the formula paragraph (the flows[].condition clause it points
-	// to gives the same reason) and "accessRights by name=process-access-rights;" in the closing guide list (the
-	// accessRights? clause already routes there). Modify paid with headroom, also for naming ObjectFileProcessingUserTask
-	// among the tasks a generic userTask is refused for; describe gained "(sent back, they are ignored with a warning)".
-	// Re-measured by lowering the ceiling: create-business-process 35051, modify-business-process 35045,
-	// describe-business-process 34647 - 21, 27 and 425 bytes of headroom (create leaves its never-emitted processFile
-	// alias out). The next sentence on either write contract needs a swap.
-	//
-	// Owner decisions 2026-10-19 (ENG-96505): create's resultsByColumn clause dropped the retired duty "TELL THE USER
-	// before building one: the CONDITIONAL flows that route those results are not buildable here..." for "branch on
-	// its results with flows[].results", and modify and describe now say "the configuration that builds green and
-	// changes nothing" (through the builder only add and remove both empty builds green). Re-measured by lowering the
-	// ceiling: create-business-process 34917, modify-business-process 35042, describe-business-process 34644 - 155, 30
-	// and 428 bytes of headroom.
-	//
-	// ENG-96506 (2026-10-19, the Generated report and Process parameter variants) named the three groups
-	// "attachments | report | files" in create's block clause, ReportFileProcessingUserTask and
-	// ProcessFileProcessingUserTask among modify's generic-route refusals, describe's three groups with report.recordId
-	// and the describe-only report.caption, report.convertToPdf and bindingLevels, the two variants in
-	// validate-process-graph's buildable list and list-user-tasks' exceptions, and moved the floor literal to 1.6.6.105
-	// (same length; later cuts moved it on to 1.6.6.109, still the same length). Modify went 31 bytes over; it paid by SWAP, owner-approved trim T1 (Q20 = A, no ceiling raise):
-	// setFlowCondition dropped "; the character index comes only with the 'Formula value error:' PARSE family" (87
-	// bytes), a rule the expression paragraph keeps and process-formulas owns. Re-measured by lowering the ceiling:
-	// modify-business-process 35016, create-business-process 34973, describe-business-process 34769 - 56, 99 and 303
-	// bytes of headroom.
-	//
-	// ENG-103162 (2026-10-21, the declared item shape) rewrote the same clause in create's parameters[] and modify's
-	// addParameter: "; mirror an output the platform shaped, or declare a bare Collection on purpose; a bare type
-	// Collection is an opaque list with no shape" became "or itemProperties [{name, type, direction?, caption?,
-	// referenceSchema?, itemProperties?}] to declare the columns of a Collection (each Variable unless set; one nested
-	// Collection level)" (+51 bytes each, no apostrophe so no ' escape). Modify went to 35067, 5 bytes of headroom,
-	// and paid by SWAP: setParameter's re-mirror clause dropped ", both sides must be collections, and a shapeless
-	// source is refused here too" (76 bytes), two refusals the server words loudly and process-parameters states.
-	// Re-measured by lowering the ceiling: create-business-process 35024, modify-business-process 34991,
-	// describe-business-process 34769 - 48, 81 and 303 bytes of headroom. Gate-1 fixes then moved the create and
-	// modify clause inside its parentheses (byte-neutral) and rewrote describe's replay rule by the parameter's own
-	// tag (+114 bytes): create 35024, modify 34991, describe 34883 - 48, 81 and 189 bytes of headroom. The cut
-	// 1.6.6.117 (then 1.6.6.118 and 1.6.6.119) moved the floor literal (same length) and named itemProperties in create's and modify's floor
-	// reasons (+16 bytes each): create 35040, modify 35007, describe 34883 - 32, 65 and 189 bytes of headroom.
-	// Gate-3 fixes named the item's description? in both clauses (+14 bytes each) and made describe's replay rule an
-	// instruction that also drops a mirror's itemProperties (+35 bytes): create 35054, modify 35021, describe 34918 -
-	// 18, 51 and 154 bytes of headroom. The 1.6.6.118 re-cut said that a FileCollection re-sent with its itemProperties keeps
-	// its item (describe +56 bytes): create 35054, modify 35021, describe 34974 - 18, 51 and 98 bytes of headroom.
-	//
-	// ENG-95985 (2026-10-29, Send email attachments) re-measured first by lowering the ceiling: later commits had moved
-	// the three to create 35070, modify 35069, describe 34917 - 2, 3 and 155 bytes of headroom. The feature adds
-	// email.attachments to create's email shape with its guide (+210 bytes at the final guide name), the replace rule
-	// to modify's email clause (+157), the read-back line to describe (+112), and email.attachments to create's and
-	// modify's floor reasons (+19 each). Paid by SWAP, no ceiling raise: create dropped the body's whole-parameter
-	// rule (a process parameter is inserted WHOLE, no column drill on a bare parameter), restated from
-	// process-send-email; modify dropped the switching detail that process-send-email-template "owns in full". The
-	// {{...}} caveat came back in a short form, because it fails SILENTLY (the literal text is emailed), paid for by
-	// two clauses that fail loudly or carry nothing for an agent: "column names are matched case-sensitively" (an
-	// unknown column is REJECTED, naming it) and "verified on a stand". Re-measured by lowering the ceiling with the
-	// interim guide name process-send-email: create 35003 before that swap and 34997 after it, modify 34997,
-	// describe 35029 - 75, 75 and 43 bytes of headroom. Review fixes then made both pointers an instruction to read
-	// the guide rather than a claim that it owns the member (create -3 bytes, modify +5), re-measured by lowering the
-	// ceiling: create 34994, modify 35002, describe 35029 - 78, 70 and 43 bytes of headroom. The final review restored
-	// two data-loss caveats in a short form: modify's "to template it clears Body and a constant Subject not re-sent"
-	// (+55) and create's "a process parameter, inserted WHOLE: no column drill" (+27). Re-measured by lowering the
-	// ceiling: create 35021, modify 35057, describe 35029 - 51, 15 and 43 bytes of headroom. Both pointers then moved
-	// from process-send-email to the attachments guide, process-send-email-attachments (guidance 1.15.176, +12 bytes
-	// each). Re-measured by lowering the ceiling: create 35033, modify 35069, describe 35029 - 39, 3 and 43 bytes of
-	// headroom, so anything added to modify-business-process now has to be paid for by a trim.
-	//
-	// ENG-105549 (2026-11-04) paid by SWAP, no ceiling raise. Modify's recipient clause stopped saying a recipient
-	// cannot be replaced - addMapping onto its slot does, which a package test pins - and lost "genuinely" to fit
-	// (-8 bytes). Create's email.performer contact names the by-name forms the server
-	// now expands and drops "'s contact" (an apostrophe the serializer escapes to six bytes), +23 bytes. The attachments
-	// list order rule (kept rows stay, new rows go last) did not fit create's 16 bytes and stays in the guide. Re-measured
-	// by lowering the ceiling: modify 35061, create 35056, describe 35029 - 11, 16 and 43 bytes of headroom.
-	// Review fixes then made modify's replacement route say the mapping keeps the recipient's kind ("same-kind", +10
-	// bytes); the fixed-contact Lookup-expression advice did not fit and is carried by the prompt. Re-measured
-	// by lowering the ceiling: modify 35071, create 35056, describe 35029 - 1, 16 and 43 bytes of headroom.
-	// PR review then replaced "same-kind" with the record route (a record id or one [#Lookup#] macro makes the
-	// recipient Lookup, which is how a designer-retyped recipient is repaired; +46 bytes), paid by turning eleven
-	// em dashes of modify's email, approval and performer clauses into ':', ';' or ',' (each escapes to six bytes).
-	// Re-measured by lowering the ceiling: modify 35051, create 35056, describe 35029 - 21, 16 and 43 bytes of headroom.
-	//
-	// ENG-92710 (2026-11-04, the Call web service element) named the webService type and the webService block in
-	// create's element list, the block in modify's addElement and setElement lists with WebServiceUserTask among the
-	// generic-route refusals, describe's read-back clause, and the element in validate-process-graph's buildable list.
-	// Paid by SWAP, per owner decision Q15 (no ceiling raise): create dropped provenance - ", and .44 is simply the
-	// first archive carrying that AND the ENG-96325 lookup-constant contract" and "(Shared with
-	// modify-business-process.)"; modify dropped the specifics of how a quoted expression differs from what was
-	// written (a parameter reference by NAME, an 'm' suffix, a ((decimal)...) wrapper), which process-formulas owns
-	// verbatim; describe dropped the parenthesis about an older CrtProcessBuilder reporting ignoreEmailErrors: true on
-	// an unconfigured Approval, normally dead since clio refuses a package older than the one it ships. Re-measured by lowering
-	// the ceiling: before the change create 35033, modify 35069, describe 35029; as committed create 34999, modify
-	// 34979, describe 35006 - 73, 93 and 66 bytes of headroom. Each contract's pointer to process-web-service waits for
-	// the knowledge generation that publishes it (curated-knowledge-names.json); with the three pointers in place,
-	// measured on the branch, create 35053, modify 35026, describe 35060 - 19, 46 and 12 bytes of headroom.
-	// After merging master (ENG-105549 above) and raising the floor to 1.6.6.149 (later 1.6.6.150, the same length) - each of create's and modify's
-	// 'this clio requires' clauses now starts its list with 'webService, ' (+12 bytes) - re-measured by lowering the
-	// ceiling: create 35034, modify 34973, describe 35006 - 38, 99 and 66 bytes of headroom. With the three pointers
-	// applied on top, create 35088, modify 35020, describe 35060: create's pointer no longer fits by 16 bytes, so it has
-	// to be paid by a trim when it lands. The pointers landed with clio-knowledge 1.15.189, which publishes
-	// process-web-service; create paid by dropping 'usings[], methods' from its floor clause (they shipped with
-	// scriptTask, which the clause still names; -19 bytes). Re-measured by lowering the ceiling: create 35069, modify
-	// 35020, describe 35060 - 3, 52 and 12 bytes of headroom.
-	//
-	// ENG-103990 (2026-11-06, mergeFrom; the figures up to the rebase below predate ENG-92710) re-measured first by
-	// lowering the ceiling: create 35067, modify 35063, describe
-	// 35056 - 5, 9 and 16 bytes of headroom after the first cut named mergeFrom in both write contracts. Review fixes then
-	// stated the decision on both (signal starts on one object use mergeFrom, other branches a formulaTask each) and the
-	// direction hint (omit direction: a merged parameter is always Internal), and paid by SWAP, no ceiling raise: create
-	// dropped "Below .41 a refused formula still fails, with the package's own wording." and modify "(from CrtProcessBuilder
-	// 1.3.1.1)" - provenance for servers the 1.6.6.153 floor refuses up front - and modify turned ten em dashes of its
-	// parameter, filter and retarget clauses into ' - ' (five bytes each). Re-measured by lowering the ceiling: create
-	// 35062, describe 35056, modify 35054 - 10, 16 and 18 bytes of headroom. Rebased onto ENG-92710 (2026-11-10), the two
-	// features together measured create 35075, modify 35037 and describe 35087, so create was 3 bytes and describe 15
-	// bytes over. Paid by SWAP again, no ceiling raise: two em dashes of create's parameter clauses and four of
-	// describe's became ' - ' (five bytes each). Re-measured by lowering the ceiling: create 35065, modify 35037,
-	// describe 35067 - 7, 35 and 5 bytes of headroom. Rebased again onto ENG-92710's 1.6.6.152 follow-up (2026-11-11)
-	// and moved to the 1.6.6.153 floor (same length): re-measured by lowering the ceiling, create 35065, modify 35037,
-	// describe 35069 - 7, 35 and 3 bytes of headroom.
-	//
-	// ENG-105557 (2026-11-11, filter-condition values; the 1.6.6.162 floor is the same length) named `values` in all three:
-	// create's and modify's floor clauses ('values, ', +8 each), create's signal-start right side and one rule line
-	// ('any of several lookup records is ONE condition with values'), modify's setFilter condition sources and its
-	// signal-start right side, and describe's raw-filter clause ('a lookup value list reads back as values'). Paid by
-	// SWAP, no ceiling raise: em dashes became ' - ' (five bytes each) - fourteen in create's approval and openEditPage
-	// clauses, six in modify's flow and formula clauses, nine in describe's element clause. Re-measured by lowering the
-	// ceiling: describe 35066, create 35065, modify 35062 - 6, 7 and 10 bytes of headroom. Rebased (2026-11-12) onto
-	// ENG-106247's approval outcome codes, whose wording added 5 bytes to create and 18 to modify: modify measured 35080,
-	// 8 bytes over. Paid by SWAP again: four em dashes in modify's formula and page clauses became ' - '. Re-measured by
-	// lowering the ceiling: create 35070, describe 35066, modify 35060 - 2, 6 and 12 bytes of headroom.
-	//
-	// ENG-96034 (2026-11-13, the Send chat message element) named, per owner decision Q10, only the type, the block and
-	// the guide pointer: create's type list ('|sendChatMessage'), its chatMessage? clause with the
-	// process-send-chat-message pointer and 'chatMessage, ' in its floor clause; modify's addElement and setElement
-	// lists, SendChatMessageUserTask among the generic-route refusals, the floor clause and the setElement pointer;
-	// describe's read-back clause with its pointer. Measured before paying: create 35225, describe 35211, modify 35197
-	// - 153, 139 and 125 bytes over. Paid by SWAP, no ceiling raise: thirty em dashes each in create and describe and
-	// twelve in modify became ' - ' (five bytes each); modify also lost the quotes of 'true' (three times, the
-	// literal a cleared condition is stored as) and of the setFlow field list (source, target, kind, condition,
-	// label), and create's clause its 'Send chat message; ' gloss. Re-measured by lowering the ceiling: create 35056,
-	// describe 35061, modify 35041 - 16, 11 and 31 bytes of headroom.
-	//
-	// ENG-91849 (2026-11-18, the Timer start element) named, per owner decision Q10, only the type, the block and
-	// setTimer - the guide pointer waits for the clio-knowledge release that publishes process-timer-start (a merge
-	// gate of the PR, not a follow-up): create's
-	// type list ('|timerStart'), 'timer?' among its element fields and 'timer, ' in its floor clause; modify's 'timer?'
-	// on addElement, the setTimer clause with the setElement refusal and 'timer, setTimer, ' in its floor clause;
-	// describe's read-back clause (storedCron, designerKind, scheduled). Measured before paying: create 35082, modify
-	// 35169, describe 35168 - 10, 97 and 96 bytes over. Paid by SWAP, no ceiling raise: five em dashes in create, nine in
-	// modify and five in describe became '-' (five bytes each); the ellipses of modify (six) and describe (three) became
-	// '...' (three bytes each); modify lost the quotes of 'op', 'element', 'filter', 'signal' and 'elementUpdate' (twelve
-	// bytes a pair), and describe those of 'modified', 'unversioned', 'Sequential', 'Parallel', 'X;Y', 'W;H' and
-	// 'expression'. A backtick is no cheaper than a quote: the default encoder escapes it too. Re-measured by lowering
-	// the ceiling: create 35057, describe 35050, modify 35046 - 15, 22 and 26 bytes of headroom.
-	// Gate 1 (same day) added to create and modify one confirm-before-save sentence, "A timerStart runs unattended: ask
-	// the user to confirm its schedule first." (74 bytes each, a safety marker so the short form keeps it), and to
-	// modify-business-process-as-new-version the failed-save timer clause. Paid by SWAP, no ceiling raise: create's
-	// last sixteen em dashes became '-' and its five ellipses '...', and it lost the quotes of 'object' (twice),
-	// 'expression' (twice), 'value' (twice), 'target', 'elementName', 'elementParameter' and 'targetProcessParameter';
-	// modify lost the quotes of every op-level key in its operation list (elementName, source, target, kind, condition,
-	// label, results, parameter, mapping, parameterName, parameterUpdate, connections, column, ...) - which also makes
-	// the list's notation consistent - and spells addElement and setTimer as shapes (element:{...}, timer:{...}).
-	// Re-measured by lowering the ceiling: describe 35050, create 34916, modify 34704 - 22, 156 and 368 bytes of
-	// headroom. RESERVED for the process-timer-start pointer: create's 'timer?' becomes 'timer? (timerStart elements
-	// only - get-guidance name=process-timer-start owns the block)', +82 bytes, leaving 74; modify's the same, leaving
-	// 286. Describe's pointer (about 35 bytes, 'name=process-timer-start owns it' in its read-back clause) does NOT fit
-	// its 22 bytes: it needs a swap of its own when it lands.
-	private const int MaxToolContractSerializedBytes = 137 * 256;
-
-	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
-	// options (McpResultSize: McpResultJsonEncoder, nulls omitted) - against 19 000 bytes, the inline limit the
-	// CAADT release gate is budgeted against. Copilot CLI returned results of up to ~19.8 KB inline and spilled
-	// ~20.7 KB and over to a file in release build 16156272 and the ENG-99970 A/B on creatio_3 (October 2026); the
-	// 21.3 KB that InlineReplyBudgetBytes cites is the smallest spill the earlier ENG-100154 transcripts happened
-	// to contain, inside the same bracket. The bundle is NOT held to InlineReplyBudgetBytes: Fit measures with the
-	// default encoder, which escapes for HTML and writes every null, so it overstates the wire size - by about
-	// 1 KB here - and keeps fitting conservative. ENG-102797 spends that difference: the short create- and
-	// modify-business-process contracts carry their call shapes, so Fit's measure of this bundle stays over
-	// 18 432 even all short (pinned below) while the reply the agent receives stays inline.
-	//
-	// ENG-96505 added "fileProcessing" to the create call shape's block list, which is never cut: 17 bytes, taking
-	// the bundle from 18986 to 19003 on the wire. Paid by a reviewer-approved trim of kept short-form text (Q20):
-	// modify-business-process-as-new-version's permanence sentence, kept by its safety marker, lost its opening
-	// "Note that " (10 bytes). The gate-review follow-ups (the activity-result sentence, the access-rights hazard, the
-	// fileProcessing entry in validate-process-graph's buildable list, describe's warn-and-ignore clause) carry no
-	// safety marker, so no short form keeps them and the bundle did not move. Re-measured by lowering this guard: 18993
-	// bytes on the wire at the time - 7 bytes under it. That figure went stale when a later commit retired a marked
-	// sentence: re-measured on 2026-10-19 (ENG-96506, whose additions carry no safety marker and leave the bundle
-	// where it was), the bundle is 18815 bytes on the wire - 185 bytes under this guard. Re-measured on 2026-10-29
-	// (ENG-95985) by lowering this guard: 18832 bytes before the Send email attachments text and 18832 after it - the
-	// additions carry no safety marker, so no short form keeps them - 168 bytes under this guard.
-	//
-	// ENG-92710 (2026-11-04) re-measured by lowering this guard: 18832 bytes with its description text, which carries no
-	// safety marker; "webService" in the create call shape's block list landed with the rebundle that declares
-	// the block: re-measured then, 18845 bytes - 155 under this guard.
-	//
-	// ENG-103990 (2026-11-10, rebased onto ENG-92710) re-measured by lowering this guard: "mergeFrom?" in the create
-	// call shape's parameter shape, which is never cut, brings the bundle to 18855 bytes - 145 under this guard. Its
-	// description text carries no safety marker, so no short form keeps it. Unchanged on the 1.6.6.152 base (2026-11-11).
-	//
-	// ENG-105557 follow-up (2026-11-16) re-measured by lowering this guard: the gloss on "filter?" in the create call
-	// shape's element shape, which is never cut, is the sentence the process-data-source-filters guide's gate quotes
-	// ("any of several lookup records is ONE condition with values"). It adds 61 bytes and brings the bundle to 18914
-	// bytes - 86 under this guard.
-	//
-	// ENG-96034 (2026-11-13) re-measured by lowering this guard: "chatMessage (sendChatMessage)" in the create call
-	// shape's block list, which is never cut, brings the bundle to 18881 bytes - 119 under this guard. Its description
-	// text carries no safety marker, so no short form keeps it. Merged with the ENG-105557 follow-up above
-	// (2026-11-17) and re-measured the same way: 18942 bytes - 58 under this guard.
-	//
-	// ENG-91849 (2026-11-18) re-measured by lowering this guard: "timer (timerStart)" in the create call shape's block
-	// list and "setTimer {elementName, timer}" in the modify operation list, both never cut and both required by the
-	// short-form drift test, brought the bundle to 18994 bytes; the description swaps above that fall in kept short-form
-	// text took it to 18990 - 10 under this guard. The next call-shape entry has to pay for itself here.
-	// Gate 1 (same day): the confirm-before-save sentence carries a safety marker, so create's and modify's short forms
-	// keep it - 19137 bytes as first worded, 137 over. Paid by SWAP: the sentence was shortened to "A timerStart runs
-	// unattended: ask the user to confirm its schedule first."; modify's "Name the OUTCOME ..., never repeat the
-	// condition" became "..., not the condition" (a naming hint the 'never' marker kept by accident, not a duty);
-	// modify's "Identify the process by name (schema code) or uid." was joined to the next sentence, so it no longer
-	// fills the lead (the call shape already names process-name | process-uid); and the em dashes of
-	// modify-business-process-as-new-version and set-active-business-process-version became '-' (two bytes each on the
-	// wire) - except the one in set-active's FIRST sentence, the compact-index purpose ClioRing reads. Re-measured by
-	// lowering this guard: 18996 bytes - 4 under it. The later process-timer-start pointer sits in
-	// field text no short form keeps, so it does not move this figure.
-	private const int MaxInlineWireReplyBytes = 19_000;
+	// What still ratchets the size of a FULL contract is its page count: a contract over the budget is served by
+	// detail=full with part, page by page (ToolContractShortForm.Paginate), and no contract may need more than this many
+	// pages. Measured on 2026-11-30: create-, modify- and describe-business-process and create-entity-, create-page- and
+	// update-entity-business-rules take 2 pages each; the largest, create-business-process, has about 1.5 KB of room on
+	// its second page. A contract that grows into a third page fails here: shorten it - the order to cut in is in the
+	// knowledge record - rather than raise this.
+	private const int MaxFullContractParts = 2;
 
 	[Test]
 	[Category("Unit")]
@@ -544,15 +221,15 @@ public sealed class ToolContractPayloadBudgetTests {
 
 		// Act
 		ToolContractGetResponse response = tool.GetToolContracts();
-		int payloadBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response));
+		long payloadBytes = McpResultSize.Of(response);
 
 		// Assert
 		response.ToolIndex.Should().NotBeNullOrEmpty(
 			because: "a no-arguments call is the discovery entry point and must answer with the compact index");
 		payloadBytes.Should().BeLessThanOrEqualTo(MaxToolIndexSerializedBytes,
-			because: $"the line index is paid on every discovery call, and every session makes one; measured {payloadBytes} bytes against the {MaxToolIndexSerializedBytes}-byte ceiling. Past {MaxInlineWireReplyBytes} bytes it spills to a file in an agent CLI - shorten the purpose cut or the legend before raising this");
-		MaxToolIndexSerializedBytes.Should().BeLessThanOrEqualTo(MaxInlineWireReplyBytes,
-			because: "a ceiling raised past the spill line would let the index grow back into the read-back it was cut to remove");
+			because: $"the line index is paid on every discovery call, and every session makes one; measured {payloadBytes} bytes as written against the {MaxToolIndexSerializedBytes}-byte ceiling. Past {ToolContractShortForm.InlineReplyBudgetBytes} bytes it spills to a file in an agent CLI - shorten the purpose cut or the legend before raising this");
+		MaxToolIndexSerializedBytes.Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "a ceiling raised past the inline budget would let the index grow back into the read-back it was cut to remove");
 	}
 
 	[Test]
@@ -576,78 +253,108 @@ public sealed class ToolContractPayloadBudgetTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("No single tool's FULL contract exceeds the per-fetch byte budget, ratcheting what the complete contract costs an agent that asks for it with detail=full.")]
-	public void GetToolContracts_ShouldKeepLargestContractWithinBudget_WhenEveryIndexedToolIsNamed() {
+	[Description("ENG-108230: a detail=full lookup of EVERY indexed tool, one call each, fits the inline reply budget - as Fit measures it and as it is written - either complete or in the documented degraded shape: the short form, a notice naming it, and a note naming detail=full part=1..N, whose pages each fit, join into the complete contract, and number at most MaxFullContractParts. No tool is exempt.")]
+	public void GetToolContracts_ShouldFitEveryFullLookupInline_CompleteOrPaged_WhenEveryIndexedToolIsNamed() {
 		// Arrange
-		// Every tool is resolved BY NAME, one call each, exactly as an agent reaches a long-tail tool, and
-		// with detail=full: since ENG-100154 a default named lookup is FITTED to one inline reply, so without
-		// it the largest contracts would be measured in their short form and this ratchet would pass while
-		// measuring nothing. (A no-names detail=full is not the same request - it answers from
-		// CanonicalToolNames, the CURATED catalog only, and would drop every uncurated tool, which is where
-		// the unbounded [Description] attributes actually live.)
+		// Every tool is resolved BY NAME, one call each, exactly as an agent reaches a long-tail tool. (A no-names
+		// detail=full is not the same request - it answers from CanonicalToolNames, the curated catalog only.)
+		// get-tool-contract is absent from the index by design but has a contract of its own, so it is named too.
+		ToolContractGetTool tool = BuildToolOverDefaultSurface();
+		string[] toolNames = [.. (tool.GetToolContracts(new ToolContractGetArgs(Detail: ToolContractCatalog.IndexEntriesDetail)).Index ?? [])
+			.Select(entry => entry.Name), ToolContractGetTool.ToolName];
+
+		// Act
+		(string Name, ToolContractGetResponse Reply)[] replies = [.. toolNames.Select(name => (name,
+			tool.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.FullDetail))))];
+		string[] overBudget = [.. replies.Where(entry => !WithinBudget(entry.Reply))
+			.Select(entry => $"{entry.Name} {ToolContractShortForm.MeasureBytes(entry.Reply)}B")];
+		(string Name, ToolContractGetResponse Reply)[] degraded = [.. replies
+			.Where(entry => entry.Reply.Tools?.SingleOrDefault()?.Detail == ToolContractShortForm.ShortDetail)];
+		List<string> badPages = [];
+		foreach ((string name, ToolContractGetResponse reply) in degraded) {
+			ToolContractDefinition shortForm = reply.Tools!.Single();
+			int parts = PartsNamedBy(shortForm);
+			if (parts < 2 || parts > MaxFullContractParts) {
+				badPages.Add($"{name}: note names {parts} parts");
+				continue;
+			}
+			ToolContractGetResponse[] pages = [.. Enumerable.Range(1, parts).Select(part =>
+				tool.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.FullDetail, part)))];
+			badPages.AddRange(pages.Where(page => !WithinBudget(page))
+				.Select(page => $"{name} part {page.Tools?.SingleOrDefault()?.Part}: {ToolContractShortForm.MeasureBytes(page)}B"));
+			ToolContractDefinition joined = ToolContractCompleteReader.Join([.. pages.Select(page => page.Tools!.Single())]);
+			if (ToolContractShortForm.MeasureBytes(joined) != shortForm.FullContractBytes) {
+				badPages.Add($"{name}: pages join to {ToolContractShortForm.MeasureBytes(joined)}B, "
+					+ $"full-contract-bytes says {shortForm.FullContractBytes}B");
+			}
+			if (reply.Notice is null || !reply.Notice.Contains(name, StringComparison.Ordinal)) {
+				badPages.Add($"{name}: the degraded reply's notice does not name it");
+			}
+		}
+
+		// Assert
+		toolNames.Should().NotBeEmpty(
+			because: "the compact index enumerates every tool this guard has to cover");
+		// GetToolContracts catches every exception and answers Success:false with Tools left null, so a contract that
+		// blows up would drop out of the guard below. (get-tool-contract itself is absent from the index by design.)
+		replies.Should().OnlyContain(entry => entry.Reply.Tools != null && entry.Reply.Tools.Count == 1,
+			because: "a name the compact index advertises whose contract does not resolve would escape the guard");
+		overBudget.Should().BeEmpty(
+			because: $"no detail=full reply may exceed {ToolContractShortForm.InlineReplyBudgetBytes} bytes, the size "
+				+ "below which Copilot CLI passes a tool reply inline instead of writing it to a file");
+		badPages.Should().BeEmpty(
+			because: "a contract too large for one reply is served page by page, each page inline, the pages together "
+				+ $"the whole contract, in at most {MaxFullContractParts} pages - shorten a contract that needs more");
+		degraded.Should().NotBeEmpty(
+			because: "anti-vacuity: the process-designer contracts are ~35 KB in full, so the degraded shape is exercised");
+	}
+
+	[TestCase(null)]
+	[TestCase(ToolContractShortForm.FullDetail)]
+	[TestCase(ToolContractShortForm.ShortDetail)]
+	[Category("Unit")]
+	[Description("ENG-108230: ONE call naming every indexed tool - the largest bundle there is; Copilot asked for up to 96.5 KB of contracts in one call - fits the inline reply budget for every detail, and every name is either returned or listed in omitted, in request order, with a notice; nothing is dropped silently.")]
+	public void GetToolContracts_ShouldFitTheWholeCatalogInOneCall_ForEveryDetail(string? detail) {
+		// Arrange
 		ToolContractGetTool tool = BuildToolOverDefaultSurface();
 		string[] toolNames = (tool.GetToolContracts(new ToolContractGetArgs(Detail: ToolContractCatalog.IndexEntriesDetail)).Index ?? [])
 			.Select(entry => entry.Name)
 			.ToArray();
 
 		// Act
-		(string Name, int Bytes)[] resolved = toolNames
-			.Select(name => {
-				ToolContractDefinition? contract = tool
-					.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.FullDetail))
-					.Tools?.SingleOrDefault();
-				return (
-					Name: name,
-					Bytes: contract is null
-						? 0
-						: Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(contract)));
-			})
-			.ToArray();
-		(string Name, int Bytes) largest = resolved.MaxBy(entry => entry.Bytes);
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(toolNames, detail));
 
 		// Assert
-		toolNames.Should().NotBeEmpty(
-			because: "the compact index enumerates every tool the ratchet has to cover");
-		// GetToolContracts catches every exception and answers Success:false with Tools left null, so a
-		// contract that blows up is measured as 0 characters and silently drops out of the ceiling below.
-		// Without this guard the ratchet cannot tell "this tool's description is small" from "this tool
-		// stopped being measured", and the headline case it exists for could vanish while the test stays
-		// green. (get-tool-contract itself is absent from the index by design and so is not measured here.)
-		resolved.Should().OnlyContain(entry => entry.Bytes > 0,
-			because: "a name the compact index advertises whose contract does not resolve would be counted as zero and escape the ceiling");
-		string leaderboard = string.Join(", ", resolved
-			.OrderByDescending(entry => entry.Bytes)
-			.Take(3)
-			.Select(entry => $"{entry.Name} {entry.Bytes}B"));
-		largest.Bytes.Should().BeLessThanOrEqualTo(MaxToolContractSerializedBytes,
-			because: $"one get-tool-contract call must stay under {MaxToolContractSerializedBytes} bytes; largest three are {leaderboard}. If you did not edit the tool named first, check yours - this ceiling tracks the MAXIMUM, so any description crossing it fails here. Raising it is the moment to ask whether the text belongs in a [Description] at all");
+		WithinBudget(reply).Should().BeTrue(
+			because: $"measured {ToolContractShortForm.MeasureBytes(reply)} bytes (Fit) and {McpResultSize.Of(reply)} "
+				+ $"bytes as written against {ToolContractShortForm.InlineReplyBudgetBytes}");
+		reply.Tools!.Select(contract => contract.Name).Concat(reply.Omitted ?? []).Should().Equal(toolNames,
+			because: "a contract that does not fit is named in omitted, never dropped, and the order is kept");
+		reply.Omitted.Should().NotBeNullOrEmpty(because: "anti-vacuity: the whole catalog does not fit one reply");
+		reply.Notice.Should().Contain(reply.Omitted![0], because: "the notice names what was left out and how to get it");
 	}
 
-	[Test]
+	[TestCase(null)]
+	[TestCase(ToolContractShortForm.ShortDetail)]
 	[Category("Unit")]
-	[Description("A default named lookup of ANY single tool fits one inline reply (ENG-100154), so reading a contract is one turn and never a spill to a file that the agent then greps back in pieces.")]
-	public void GetToolContracts_ShouldFitEverySingleToolLookupInline_WhenDetailIsOmitted() {
+	[Description("A default (or detail=short) named lookup of ANY single tool fits one inline reply (ENG-100154), measured as Fit measures it and as it is written (ENG-108230), so reading a contract is one turn and never a spill to a file that the agent then greps back in pieces. No tool is exempt.")]
+	public void GetToolContracts_ShouldFitEverySingleToolLookupInline_WhenDetailIsOmittedOrShort(string? detail) {
 		// Arrange
 		ToolContractGetTool tool = BuildToolOverDefaultSurface();
 		string[] toolNames = (tool.GetToolContracts(new ToolContractGetArgs(Detail: ToolContractCatalog.IndexEntriesDetail)).Index ?? []).Select(entry => entry.Name).ToArray();
 
 		// Act
-		(string Name, int Bytes, string? Detail)[] replies = toolNames
-			.Select(name => {
-				ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs([name]));
-				return (Name: name, Bytes: Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(reply)),
-					Detail: reply.Tools?.SingleOrDefault()?.Detail);
-			})
-			.ToArray();
+		(string Name, ToolContractGetResponse Reply)[] replies = [.. toolNames
+			.Select(name => (name, tool.GetToolContracts(new ToolContractGetArgs([name], detail))))];
 
 		// Assert
 		toolNames.Should().NotBeEmpty(because: "the compact index enumerates every tool this guard has to cover");
-		replies.Where(reply => reply.Bytes > ToolContractShortForm.InlineReplyBudgetBytes)
-			.Select(reply => $"{reply.Name} {reply.Bytes}B")
+		replies.Where(entry => !WithinBudget(entry.Reply))
+			.Select(entry => $"{entry.Name} {ToolContractShortForm.MeasureBytes(entry.Reply)}B")
 			.Should().BeEmpty(
-				because: $"a single default lookup must fit {ToolContractShortForm.InlineReplyBudgetBytes} bytes; a tool "
+				because: $"a single lookup must fit {ToolContractShortForm.InlineReplyBudgetBytes} bytes; a tool "
 					+ "listed here does not fit even in its short form, so its short form keeps too much");
-		replies.Where(reply => reply.Detail is not null).Should().NotBeEmpty(
+		replies.Where(entry => entry.Reply.Tools?.SingleOrDefault()?.Detail is not null).Should().NotBeEmpty(
 			because: "anti-vacuity: at least the process-designer contracts are far over the budget in full, so a "
 				+ "run in which nothing came back short did not exercise the fitting at all");
 	}
@@ -679,58 +386,33 @@ public sealed class ToolContractPayloadBudgetTests {
 				+ "is the largest) rather than lower this margin");
 	}
 
-	[Test]
+	[TestCase(null)]
+	[TestCase(ToolContractShortForm.FullDetail)]
+	[TestCase(ToolContractShortForm.ShortDetail)]
 	[Category("Unit")]
-	[Description("The request measured in the CAADT transcripts - the seven process-designer contracts in ONE call, 34 KB for one of them in full - fits one inline reply by default, measured as it goes on the wire (ENG-100154, ENG-102797).")]
-	public void GetToolContracts_ShouldFitTheSevenProcessDesignerContractsInline_WhenRequestedTogether() {
+	[Description("The request measured in the CAADT transcripts - the seven process-designer contracts in ONE call, 34 KB for one of them in full, 96.5 KB with detail=full - returns ALL SEVEN within the inline reply budget for every detail, as Fit measures it and as it is written (ENG-100154, ENG-102797, ENG-108230), each short and carrying its safety duties; with detail=full the notice says they are short and how to read them complete.")]
+	public void GetToolContracts_ShouldFitAllSevenProcessDesignerContractsInline_WhenRequestedTogether(string? detail) {
 		// Arrange
 		ToolContractGetTool tool = BuildToolOverDefaultSurface();
-		string[] processTools = [
-			"create-business-process", "modify-business-process", "describe-business-process",
-			"validate-process-graph", "list-user-tasks", "modify-business-process-as-new-version",
-			"set-active-business-process-version"
-		];
 
 		// Act
-		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(processTools));
-		long replyBytes = McpResultSize.Of(reply);
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(SevenProcessTools, detail));
 
 		// Assert
-		reply.Tools.Should().HaveCount(processTools.Length,
-			because: "fitting shortens contracts, it never drops one the caller asked for");
-		replyBytes.Should().BeLessThanOrEqualTo(MaxInlineWireReplyBytes,
-			because: $"this exact request answered with well over 100 KB before ENG-100154 and was grepped back in "
-				+ $"pieces through the shell; measured {replyBytes} bytes on the wire");
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("The ENG-102797 trade, pinned: the default lookup of the seven process-designer contracts returns every one of them short - the floor, as it did before the call shapes - and, with both process-write shapes, Fit's own measure of that floor is over its budget, so Fit stops for want of anything left to cut rather than because the reply fits. A change that keeps one of the seven whole, or that brings the floor back under Fit's budget, fails here, so the trade is re-decided instead of drifting. The wire size of that reply is the guard above.")]
-	public void GetToolContracts_ShouldReturnEverySevenProcessDesignerContractShort_WhenTheCallShapesOutgrowFitsBudget() {
-		// Arrange
-		ToolContractGetTool tool = BuildToolOverDefaultSurface();
-		string[] processTools = [
-			"create-business-process", "modify-business-process", "describe-business-process",
-			"validate-process-graph", "list-user-tasks", "modify-business-process-as-new-version",
-			"set-active-business-process-version"
-		];
-
-		// Act
-		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(processTools));
-		string[] shortened = [.. reply.Tools!
-			.Where(contract => contract.Detail == ToolContractShortForm.ShortDetail)
-			.Select(contract => contract.Name)];
-		int fitMeasure = ToolContractShortForm.MeasureBytes(reply);
-
-		// Assert
-		shortened.Should().BeEquivalentTo(processTools,
-			because: "Fit shortens the largest contract first and needs all seven short to get as close to its "
-				+ "budget as it can; every short form keeps its safety duties, and a contract kept whole here would "
-				+ "be a change in what this bundle costs on the wire");
-		fitMeasure.Should().BeGreaterThan(ToolContractShortForm.InlineReplyBudgetBytes,
-			because: $"Fit measures the all-short reply at {fitMeasure} bytes with the default encoder: the call "
-				+ "shapes spend Fit's margin over the wire size. If this fails the bundle fits Fit's budget again, and "
-				+ "the CallShapes remarks, InlineReplyBudgetBytes and the knowledge record about fitting must say so");
+		reply.Tools!.Select(contract => contract.Name).Should().Equal(SevenProcessTools,
+			because: "the bundle agents read before a process build must arrive whole, in one call: an omitted contract "
+				+ "is a second call - shorten a process short form (its lead, a marked sentence, a call shape) instead");
+		reply.Omitted.Should().BeNull(because: "nothing is left out of this bundle");
+		reply.Tools!.Should().OnlyContain(contract => contract.Detail == ToolContractShortForm.ShortDetail,
+			because: "every one of the seven is short in this bundle - the floor; a change that keeps one whole changes "
+				+ "what the bundle costs and must be re-measured here");
+		WithinBudget(reply).Should().BeTrue(
+			because: $"this exact request answered with well over 100 KB before ENG-100154 and 96.5 KB with detail=full "
+				+ $"before ENG-108230; measured {ToolContractShortForm.MeasureBytes(reply)} bytes (Fit) and "
+				+ $"{McpResultSize.Of(reply)} bytes as written against {ToolContractShortForm.InlineReplyBudgetBytes}");
+		if (detail == ToolContractShortForm.FullDetail) {
+			reply.Notice.Should().NotBeNull(because: "a detail=full reply that holds contracts short says so");
+		}
 	}
 
 	[Test]
@@ -750,6 +432,24 @@ public sealed class ToolContractPayloadBudgetTests {
 			because: "ClioRing parses this contract and must never receive a short form of it");
 		JsonSerializer.Serialize(byDefault).Should().Be(JsonSerializer.Serialize(full),
 			because: "ClioRing compatibility rests on this contract being byte-identical with and without detail=full");
+	}
+
+	private static readonly string[] SevenProcessTools = [
+		"create-business-process", "modify-business-process", "describe-business-process",
+		"validate-process-graph", "list-user-tasks", "modify-business-process-as-new-version",
+		"set-active-business-process-version"
+	];
+
+	// Within the inline budget both as Fit measures a reply (default encoder, which over-counts) and as it is written.
+	private static bool WithinBudget(ToolContractGetResponse reply) =>
+		ToolContractShortForm.MeasureBytes(reply) <= ToolContractShortForm.InlineReplyBudgetBytes
+		&& McpResultSize.Of(reply) <= ToolContractShortForm.InlineReplyBudgetBytes;
+
+	// The page count a short contract's note names ("detail=full part=1..N has all"); 1 when it names none.
+	private static int PartsNamedBy(ToolContractDefinition shortForm) {
+		System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
+			shortForm.Description ?? string.Empty, @"detail=full part=1\.\.(\d+) has all");
+		return match.Success ? int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 1;
 	}
 
 	// Builds get-tool-contract over the REAL invoker registry so uncurated tools resolve through the same

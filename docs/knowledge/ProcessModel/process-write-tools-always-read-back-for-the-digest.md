@@ -49,7 +49,11 @@ layer `McpResultSize.Of` measures for every tool) - is at most 18000 bytes; othe
 3072 UTF-8 bytes with its `mode`/`fullChars`/`more` envelope. The graph is an escaped string inside that
 result, so each quote and backslash costs two bytes and a graph's character count understates the reply
 (the old 15000-character rule let a quote-heavy graph spill). An explicit `mode=full` is the old reply
-plus additive members; `ReviewChain.full-reply.pre-ENG-103023.json` is that old reply, committed as a baseline.
+plus additive members while it fits the same 18000 bytes; `ReviewChain.full-reply.pre-ENG-103023.json` is that
+old reply, committed as a baseline. Over the line an explicit `mode=full` answers with the summary too, flagged
+`fullOverBudget: true` (ENG-108230: Copilot CLI asks for full and paged a 25 KB describe back from a file), and its
+`more` names the parts that read the graph whole instead of offering `mode=full` again: `element=<name>`,
+`mode=process` (the graph without elements and flows) and `mode=versions`.
 
 The checksum leaves out the culture-resolved members clio reports: captions, descriptions, flow labels,
 display values, branch result captions (`results`), page and email texts (`recommendation`, `hint`,

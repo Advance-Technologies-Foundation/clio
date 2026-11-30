@@ -79,19 +79,13 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
-		// Act
-		CallToolResult result = await context.Session.CallToolAsync(
-			ToolContractGetTool.ToolName,
-			new Dictionary<string, object?> {
-				// A named lookup returns the short contract since ENG-100154, which keeps neither the apostrophe nor a
-				// quote inside a string; "full" keeps this test reading the text it was written against.
-				["args"] = new Dictionary<string, object?> {
-					["tool-names"] = new[] { CreateBusinessProcessTool.CreateBusinessProcessToolName },
-					["detail"] = "full"
-				}
-			},
-			context.CancellationTokenSource.Token);
-		string text = string.Concat((result.Content ?? []).OfType<TextContentBlock>().Select(block => block.Text));
+		// Act - the complete contract as written, page by page: a named lookup returns the short contract since
+		// ENG-100154, which keeps neither the apostrophe nor a quote inside a string, and detail=full of this contract
+		// is paged since ENG-108230 because it is larger than one inline reply.
+		IReadOnlyList<CallToolResult> pages = await ToolContractPages.ReadPagesAsync(context.Session,
+			CreateBusinessProcessTool.CreateBusinessProcessToolName, context.CancellationTokenSource.Token);
+		string text = string.Concat(pages.SelectMany(page => (page.Content ?? []).OfType<TextContentBlock>())
+			.Select(block => block.Text));
 
 		// Assert
 		AllureApi.Step("Assert the apostrophe arrives as itself", () =>
@@ -188,18 +182,15 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync(
+		ToolContractGetResponse response = await ToolContractPages.GetCompleteContractsAsync(
 			context.Session,
-			context.CancellationTokenSource.Token,
-			new Dictionary<string, object?> {
-				["detail"] = ToolContractShortForm.FullDetail,
-				["tool-names"] = new[] {
-					CreateEntitySchemaTool.CreateEntitySchemaToolName,
-					SchemaSyncTool.ToolName,
-					GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
-					ApplicationGetInfoTool.ApplicationGetInfoToolName
-				}
-			});
+			[
+				CreateEntitySchemaTool.CreateEntitySchemaToolName,
+				SchemaSyncTool.ToolName,
+				GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
+				ApplicationGetInfoTool.ApplicationGetInfoToolName
+			],
+			context.CancellationTokenSource.Token);
 
 		// Assert
 		response.Success.Should().BeTrue(
@@ -239,18 +230,15 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync(
+		ToolContractGetResponse response = await ToolContractPages.GetCompleteContractsAsync(
 			context.Session,
-			context.CancellationTokenSource.Token,
-			new Dictionary<string, object?> {
-				["detail"] = ToolContractShortForm.FullDetail,
-				["tool-names"] = new[] {
-					CreateEntitySchemaTool.CreateEntitySchemaToolName,
-					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
-					CreateLookupTool.CreateLookupToolName,
-					SchemaSyncTool.ToolName
-				}
-			});
+			[
+				CreateEntitySchemaTool.CreateEntitySchemaToolName,
+				ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
+				CreateLookupTool.CreateLookupToolName,
+				SchemaSyncTool.ToolName
+			],
+			context.CancellationTokenSource.Token);
 		IList<McpClientTool> tools = await context.Session.ListToolsAsync(context.CancellationTokenSource.Token);
 
 		// Assert
@@ -312,20 +300,17 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync(
+		ToolContractGetResponse response = await ToolContractPages.GetCompleteContractsAsync(
 			context.Session,
-			context.CancellationTokenSource.Token,
-			new Dictionary<string, object?> {
-				["detail"] = ToolContractShortForm.FullDetail,
-				["tool-names"] = new[] {
-					ApplicationGetListTool.ApplicationGetListToolName,
-					PageListTool.ToolName,
-					PageGetTool.ToolName,
-					PageSyncTool.ToolName,
-					PageUpdateTool.ToolName,
-					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName
-				}
-			});
+			[
+				ApplicationGetListTool.ApplicationGetListToolName,
+				PageListTool.ToolName,
+				PageGetTool.ToolName,
+				PageSyncTool.ToolName,
+				PageUpdateTool.ToolName,
+				ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName
+			],
+			context.CancellationTokenSource.Token);
 
 		// Assert
 		response.Success.Should().BeTrue(
@@ -512,7 +497,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 	[Test]
 	[AllureTag(ToolContractGetTool.ToolName)]
 	[AllureName("get-tool-contract answers a no-args call with one line per tool that fits one inline reply")]
-	[Description("Verifies over the real MCP transport that a no-args get-tool-contract call returns one tool-index line per tool with a legend, in the same order and over the same tools as the detail=index-entries objects, and that the reply text stays under 19,000 UTF-8 bytes.")]
+	[Description("Verifies over the real MCP transport that a no-args get-tool-contract call returns one tool-index line per tool with a legend, in the same order and over the same tools as the detail=index-entries objects, and that the reply text stays within the inline reply budget (ToolContractShortForm.InlineReplyBudgetBytes, ENG-108230).")]
 	public async Task ToolContractGet_Should_Return_Line_Index_That_Fits_Inline_By_Default() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
@@ -532,7 +517,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		AllureApi.Step("Assert the reply text fits one inline tool result", () =>
-			replyTextBytes.Should().BeInRange(1, 19_000,
+			replyTextBytes.Should().BeInRange(1, ToolContractShortForm.InlineReplyBudgetBytes,
 				because: $"past ~20 KB an agent CLI spills the result to a file and reads it back in pieces; the reply text is {replyTextBytes} bytes"));
 		AllureApi.Step("Assert the legend explains the markers", () =>
 			lines.Legend.Should().Contain("(R) = resident, resident=true in detail=index-entries",
@@ -713,20 +698,20 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync(
+		// Each contract read whole (ENG-108230): the seven do not fit one inline reply, so a single call names the last
+		// ones in omitted, and this test pins every contract's own text.
+		ToolContractGetResponse response = await ToolContractPages.GetCompleteContractsAsync(
 			context.Session,
-			context.CancellationTokenSource.Token,
-			new Dictionary<string, object?> {
-				["tool-names"] = new[] {
-					SchemaSyncTool.ToolName,
-					CreateLookupTool.CreateLookupToolName,
-					CreateEntitySchemaTool.CreateEntitySchemaToolName,
-					UpdateEntitySchemaTool.UpdateEntitySchemaToolName,
-					GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
-					GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
-					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName
-				}
-			});
+			[
+				SchemaSyncTool.ToolName,
+				CreateLookupTool.CreateLookupToolName,
+				CreateEntitySchemaTool.CreateEntitySchemaToolName,
+				UpdateEntitySchemaTool.UpdateEntitySchemaToolName,
+				GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
+				GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
+				ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName
+			],
+			context.CancellationTokenSource.Token);
 
 		// Assert
 		response.Success.Should().BeTrue(
@@ -1016,15 +1001,12 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
-		ToolContractGetResponse response = await CallAsync(
+		ToolContractGetResponse response = await ToolContractPages.GetCompleteContractsAsync(
 			context.Session,
-			context.CancellationTokenSource.Token,
-			new Dictionary<string, object?> {
-				["detail"] = ToolContractShortForm.FullDetail,
-				["tool-names"] = new[] {
-					CreateEntityBusinessRuleTool.BusinessRuleCreateToolName
-				}
-			});
+			[
+				CreateEntityBusinessRuleTool.BusinessRuleCreateToolName
+			],
+			context.CancellationTokenSource.Token);
 
 		// Assert
 		response.Success.Should().BeTrue(
@@ -1767,10 +1749,10 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Over the real stdio server, the DEFAULT lookup of create-business-process - a 34 KB contract in full - comes back in its short form, inside the inline reply budget, marked short and sized, and detail=full still returns it complete (ENG-100154).")]
+	[Description("Over the real stdio server, the DEFAULT lookup of create-business-process - a 34 KB contract in full - comes back in its short form, inside the inline reply budget, marked short and sized (ENG-100154); detail=full of it alone is held to the same budget and returns that short form with a notice, and the pages its note names (detail=full with part) each fit and join into the complete contract (ENG-108230).")]
 	[AllureTag(ToolContractGetTool.ToolName)]
-	[AllureName("get-tool-contract fits a large contract inline and keeps the full form one flag away")]
-	public async Task GetToolContracts_ShouldReturnTheShortForm_ByDefault_AndTheFullFormOnRequest() {
+	[AllureName("get-tool-contract fits a large contract inline, detail=full included, and serves it whole page by page")]
+	public async Task GetToolContracts_ShouldReturnTheShortForm_ByDefault_AndTheFullFormPageByPage() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 		const string toolName = "create-business-process";
@@ -1782,15 +1764,23 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 				["args"] = new Dictionary<string, object?> { ["tool-names"] = new[] { toolName } }
 			},
 			context.CancellationTokenSource.Token);
-		ToolContractGetResponse full = await CallAsync(context.Session, context.CancellationTokenSource.Token,
+		CallToolResult fullResult = await context.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
-				["tool-names"] = new[] { toolName },
-				["detail"] = ToolContractShortForm.FullDetail
-			});
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = new[] { toolName },
+					["detail"] = ToolContractShortForm.FullDetail
+				}
+			},
+			context.CancellationTokenSource.Token);
+		IReadOnlyList<CallToolResult> pages = await ToolContractPages.ReadPagesAsync(context.Session, toolName,
+			context.CancellationTokenSource.Token);
+		ToolContractDefinition fullContract = await ToolContractPages.ReadCompleteAsync(context.Session, toolName,
+			context.CancellationTokenSource.Token);
 		string shortText = string.Concat((shortResult.Content ?? []).OfType<TextContentBlock>().Select(block => block.Text));
 		ToolContractDefinition shortContract =
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(shortResult).Tools!.Single();
-		ToolContractDefinition fullContract = full.Tools!.Single();
+		ToolContractGetResponse full = EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(fullResult);
 
 		// Assert
 		AllureApi.Step("Assert the default reply fits inline", () =>
@@ -1803,25 +1793,41 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Assert the short form keeps the call-time contract", () =>
 			shortContract.InputSchema.Required.Should().Contain("descriptor",
 				because: "the required list survives shortening"));
-		AllureApi.Step("Assert the full form is one flag away", () =>
-			fullContract.Detail.Should().BeNull(because: "detail=full returns the complete contract, unmarked"));
-		AllureApi.Step("Assert the full description is the one the short form stands in for", () =>
+		AllureApi.Step("Assert detail=full fits inline too, as the short form with a notice", () => {
+			System.Text.Encoding.UTF8.GetByteCount(string.Concat((fullResult.Content ?? []).OfType<TextContentBlock>()
+				.Select(block => block.Text))).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+					because: "Copilot CLI asks for detail=full and wrote this 33 KB contract to a file it paged back");
+			full.Tools!.Single().Detail.Should().Be(ToolContractShortForm.ShortDetail,
+				because: "the contract is larger than one reply, so detail=full degrades to the short form");
+			full.Notice.Should().Contain(toolName, because: "the degraded reply names what it holds back");
+			full.Tools!.Single().Description.Should().MatchRegex(@"detail=full part=1\.\.\d+ has all",
+				because: "the short form names the pages that carry all of it");
+		});
+		AllureApi.Step("Assert every page fits inline", () =>
+			pages.Select(page => System.Text.Encoding.UTF8.GetByteCount(string.Concat((page.Content ?? [])
+					.OfType<TextContentBlock>().Select(block => block.Text))))
+				.Should().HaveCountGreaterThan(1).And.OnlyContain(bytes => bytes <= ToolContractShortForm.InlineReplyBudgetBytes,
+					because: "each page of the full contract is one inline reply"));
+		AllureApi.Step("Assert the joined pages are the complete contract", () => {
+			fullContract.Detail.Should().BeNull(because: "the joined pages are the complete contract, unmarked");
 			fullContract.Description.Length.Should().BeGreaterThan(shortContract.Description.Length * 5,
-				because: "the short form leaves out the reference detail of the description"));
+				because: "the short form leaves out the reference detail of the description");
+		});
 		AllureApi.Step("Assert the advertised size is the real one", () =>
 			shortContract.FullContractBytes.Should().Be(ToolContractShortForm.MeasureBytes(fullContract),
-				because: "full-contract-bytes tells the caller what detail=full will cost before it asks, so it must "
-					+ "be the size of the contract detail=full actually returns"));
+				because: "full-contract-bytes tells the caller what the complete contract costs before it asks, so it "
+					+ "must be the size of the contract its pages carry"));
 		AllureApi.Step("Assert the short form keeps the confirmation duty", () =>
 			shortContract.Description.Should().Contain("get an explicit yes",
 				because: "the short form over the wire must carry the duty the full form states"));
 	}
 
-	[Test]
-	[Description("Over the real stdio server, the request measured in the CAADT transcripts - seven process-designer contracts in one call - is answered inline, within 19 000 bytes of result text, with every requested contract present (ENG-100154, ENG-102797).")]
+	[TestCase(null)]
+	[TestCase(ToolContractShortForm.FullDetail)]
+	[Description("Over the real stdio server, the request measured in the CAADT transcripts - seven process-designer contracts in one call, 96.5 KB with detail=full before ENG-108230 - is answered inline, within the inline reply budget as the result text is written, with every requested contract present, for the default and for detail=full (ENG-100154, ENG-102797, ENG-108230).")]
 	[AllureTag(ToolContractGetTool.ToolName)]
 	[AllureName("get-tool-contract fits seven process-designer contracts in one inline reply")]
-	public async Task GetToolContracts_ShouldFitSevenProcessDesignerContracts_InOneInlineReply() {
+	public async Task GetToolContracts_ShouldFitSevenProcessDesignerContracts_InOneInlineReply(string? detail) {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
 		string[] processTools = [
@@ -1834,7 +1840,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		CallToolResult result = await context.Session.CallToolAsync(
 			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> { ["tool-names"] = processTools }
+				["args"] = new Dictionary<string, object?> { ["tool-names"] = processTools, ["detail"] = detail }
 			},
 			context.CancellationTokenSource.Token);
 		string text = string.Concat((result.Content ?? []).OfType<TextContentBlock>().Select(block => block.Text));
@@ -1842,17 +1848,66 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		AllureApi.Step("Assert every requested contract is returned", () =>
-			response.Tools!.Select(contract => contract.Name).Should().BeEquivalentTo(processTools,
-				because: "fitting shortens contracts, it never drops one"));
-		// The result TEXT as clio writes it is what an agent CLI shows inline or spills, so it is held to the
-		// 19 000-byte inline limit the CAADT release gate is budgeted against (Copilot CLI inlined up to ~19.8 KB
-		// in release build 16156272 and the ENG-99970 A/B), not to InlineReplyBudgetBytes: Fit measures with the
-		// default encoder, which overstates this text by about 1 KB and keeps fitting conservative. The short
-		// create- and modify-business-process call shapes (ENG-102797) spend that difference;
-		// ToolContractPayloadBudgetTests pins what it costs.
+			response.Tools!.Select(contract => contract.Name).Should().Equal(processTools,
+				because: "the bundle an agent reads before a process build arrives whole, none of it omitted"));
+		// The result TEXT as clio writes it is what an agent CLI shows inline or spills (Copilot CLI: over 20 480
+		// bytes), so it is held to the inline reply budget itself (ENG-108230 retired the 19 000-byte allowance).
 		AllureApi.Step("Assert the reply fits inline", () =>
-			System.Text.Encoding.UTF8.GetByteCount(text).Should().BeLessThanOrEqualTo(19_000,
-				because: "this request answered with well over 100 KB before ENG-100154"));
+			System.Text.Encoding.UTF8.GetByteCount(text).Should().BeLessThanOrEqualTo(
+				ToolContractShortForm.InlineReplyBudgetBytes,
+				because: "this request answered with well over 100 KB before ENG-100154, and 96.5 KB with detail=full "
+					+ "before ENG-108230"));
+	}
+
+	[Test]
+	[Description("Over the real stdio server, ONE detail=full call naming every tool in the index - the largest request there is; Copilot asked for up to 96.5 KB of contracts in one call - is answered within the inline reply budget as the result text is written, every name either returned or listed in omitted, in request order, with a notice naming what was left out (ENG-108230).")]
+	[AllureTag(ToolContractGetTool.ToolName)]
+	[AllureName("get-tool-contract fits a detail=full request for the whole catalog in one inline reply and names what it omits")]
+	public async Task GetToolContracts_ShouldFitTheWholeCatalogWithDetailFull_AndNameWhatItOmits() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		ToolContractGetResponse index = await CallAsync(context.Session, context.CancellationTokenSource.Token,
+			new Dictionary<string, object?> { ["detail"] = ToolContractCatalog.IndexEntriesDetail });
+		string[] toolNames = [.. index.Index!.Select(entry => entry.Name)];
+
+		// Act
+		CallToolResult result = await context.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = toolNames,
+					["detail"] = ToolContractShortForm.FullDetail
+				}
+			},
+			context.CancellationTokenSource.Token);
+		string text = string.Concat((result.Content ?? []).OfType<TextContentBlock>().Select(block => block.Text));
+		ToolContractGetResponse response = EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(result);
+		CallToolResult refused = await context.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = new[] { "create-business-process", "list-apps" },
+					["detail"] = ToolContractShortForm.FullDetail,
+					["part"] = 1
+				}
+			},
+			context.CancellationTokenSource.Token);
+
+		// Assert
+		AllureApi.Step("Assert the reply fits inline", () =>
+			System.Text.Encoding.UTF8.GetByteCount(text).Should().BeLessThanOrEqualTo(
+				ToolContractShortForm.InlineReplyBudgetBytes,
+				because: "no get-tool-contract reply may pass the size Copilot CLI writes to a file"));
+		AllureApi.Step("Assert every name is returned or omitted, in order", () =>
+			response.Tools!.Select(contract => contract.Name).Concat(response.Omitted ?? []).Should().Equal(toolNames,
+				because: "a contract that does not fit is named in omitted, never dropped silently"));
+		AllureApi.Step("Assert the notice names what was left out", () => {
+			response.Omitted.Should().NotBeNullOrEmpty(because: "anti-vacuity: the whole catalog does not fit one reply");
+			response.Notice.Should().Contain(response.Omitted![0], because: "the notice names what was held back");
+		});
+		AllureApi.Step("Assert part is refused for several tools", () =>
+			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(refused).Error!.Code.Should().Be(
+				ToolContractCatalog.InvalidPartCode, because: "a page number belongs to one contract"));
 	}
 
 	[Test]
@@ -1935,12 +1990,12 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		// Act
 		ToolContractGetResponse response = await AllureApi.Step(
 			"Request the four *-to-file contracts",
-			async () => await CallAsync(
+			// Read whole: the four contracts do not fit one reply together, so a single call names some in omitted
+			// (ENG-108230), and this test is about each contract's own fields.
+			async () => await ToolContractPages.GetCompleteContractsAsync(
 				context.Session,
-				context.CancellationTokenSource.Token,
-				new Dictionary<string, object?> {
-					["tool-names"] = toFileTools
-				}));
+				toFileTools,
+				context.CancellationTokenSource.Token));
 
 		// Assert
 		AllureApi.Step("Assert contract lookup succeeded", () => response.Success.Should().BeTrue(
@@ -1970,14 +2025,12 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		// Act
 		ToolContractGetResponse response = await AllureApi.Step(
 			"Request the update-page and get-page contracts",
-			async () => await CallAsync(
+			// Read whole, page by page if need be: update-page sits at the inline budget alone, and a fitted reply of
+			// both would cut its field text (ENG-108230).
+			async () => await ToolContractPages.GetCompleteContractsAsync(
 				context.Session,
-				context.CancellationTokenSource.Token,
-				new Dictionary<string, object?> {
-					["tool-names"] = new[] { PageUpdateTool.ToolName, PageGetTool.ToolName },
-					// update-page is over the inline budget alone, so its default read is short and cuts field text.
-					["detail"] = ToolContractShortForm.FullDetail
-				}));
+				[PageUpdateTool.ToolName, PageGetTool.ToolName],
+				context.CancellationTokenSource.Token));
 
 		// Assert
 		AllureApi.Step("Assert contract lookup succeeded", () => response.Success.Should().BeTrue(
