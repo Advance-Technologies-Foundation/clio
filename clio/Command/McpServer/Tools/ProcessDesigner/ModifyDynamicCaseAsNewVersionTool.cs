@@ -23,7 +23,8 @@ public class ModifyDynamicCaseAsNewVersionTool(
 
 	/// <summary>The canonical field list echoed back when an unknown argument key is refused.</summary>
 	internal const string ValidArgsHint = "Valid: environment-name, case-name, case-uid, entity-schema-name, "
-		+ "package-name, stages, caption, filter, remove-filter, confirm-stage-records, confirm-value-rename, dry-run.";
+		+ "package-name, stages, caption, filter, remove-filter, confirm-stage-records, confirm-value-rename, "
+		+ "confirm-all-records, dry-run.";
 
 	/// <summary>Refusal for a call whose whole argument object is absent.</summary>
 	/// <remarks>
@@ -38,13 +39,19 @@ public class ModifyDynamicCaseAsNewVersionTool(
 		+ "\"dry-run\":true}";
 
 	/// <summary>
-	/// The stage item shape named back when an item carries an undeclared key: modify-dynamic-case's without
-	/// <c>steps</c> and <c>transitionType</c>, which the package refuses on a version (the version copies the active
-	/// case's steps with their conditions). They stay in the shared key list, so the agent meets that refusal and not unknown-keys.
+	/// The stage item shape named back when an item carries an undeclared key: modify-dynamic-case's, <c>steps</c> and
+	/// <c>transitionType</c> included, since a version takes them as modify-dynamic-case does.
 	/// </summary>
-	internal const string StageShape =
-		"{\"value\": \"<lookup value Id or exact display value>\", \"caption\"?: \"...\", \"color\"?: \"#RRGGBB\", "
-		+ "\"group\"?: \"<parent stage value>\" | null, \"successful\"?: false}";
+	internal const string StageShape = ModifyDynamicCaseTool.StageShape;
+
+	/// <summary>The description's sentences on the steps a version takes, kept apart for the description's length.</summary>
+	internal const string StepsOnAVersion =
+		"A stage's steps (the WHOLE step list of that stage) and transitionType work as on modify-dynamic-case and act "
+		+ "once the version is active; for a stage sent without steps the version copies the active case's steps as "
+		+ "they are, with their conditions. An access-rights step with no filter needs confirm-all-records, a separate "
+		+ "yes. steps-not-supported means package-name names another package than the case's own while the active "
+		+ "case has steps or the call sends a non-empty steps list (save the version in the case's own package, or "
+		+ "without the steps).";
 
 	/// <summary>
 	/// Saves the change as a new version of the case, or plans it on a dry run, on the specified environment.
@@ -73,13 +80,10 @@ public class ModifyDynamicCaseAsNewVersionTool(
 		 + "case-uid, or by entity-schema-name when the object has one case. package-name: where the version is saved; "
 		 + "left out, the active case's package, refused package-name-required when that package does not accept "
 		 + "changes. stages, caption, filter and remove-filter work as on modify-dynamic-case, for the version only; "
-		 + "setting the object's first filter column is refused (not-in-version). The version copies the active "
-		 + "case's steps as they are, with their conditions; steps-not-supported means steps or transitionType were sent with a stage (change "
-		 + "them on the version afterwards with modify-dynamic-case), or the active case has steps and package-name "
-		 + "names another package (save the version in the case's own package). A stage caption renames the stage's "
-		 + "lookup value AT ONCE, for the active case and every record too, not at activation (confirm-value-rename). "
-		 + "Removing a stage that records hold needs confirm-stage-records. Never activates: after the user has "
-		 + "checked the version and said yes, activate it with set-active-dynamic-case-version. Not idempotent: each "
+		 + "setting the object's first filter column is refused (not-in-version). " + StepsOnAVersion
+		 + " A stage caption renames the stage's lookup value AT ONCE, for the active case and "
+		 + "every record too, not at activation (confirm-value-rename). Removing a stage that records hold needs "
+		 + "confirm-stage-records. Never activates: after the user has checked the version and said yes, activate it with set-active-dynamic-case-version. Not idempotent: each "
 		 + "write makes one more version; no case tool or Case-library action deletes one (an inactive version goes "
 		 + "as a case does, get-guidance name=process-dynamic-case undo steps 1-2, after the user's yes; never the "
 		 + "family root, every version's parent, or a member that runs cases); a saved "
@@ -135,8 +139,8 @@ public class ModifyDynamicCaseAsNewVersionTool(
 				"package-name cannot be empty: leave it out to save the version in the active case's package.",
 				DynamicCaseStageArguments.InvalidRequestCode);
 		}
-		// The stage keys of modify-dynamic-case: steps and transitionType travel to the package, whose own
-		// steps-not-supported refusal says what a version does with them, rather than being answered unknown-keys here.
+		// The stage keys of modify-dynamic-case: a version takes steps and transitionType as modify-dynamic-case does,
+		// and an older package answers them with its own steps-not-supported refusal rather than unknown-keys here.
 		if (!DynamicCaseStageArguments.TryRead(args.Stages ?? default, ModifyDynamicCaseTool.StageKeys,
 				StageShape,
 				out List<DynamicCaseStageItem> stages, out CommandExecutionResult stagesRefusal)) {
@@ -163,6 +167,7 @@ public class ModifyDynamicCaseAsNewVersionTool(
 			RemoveFilter = args.RemoveFilter ?? false,
 			ConfirmStageRecords = args.ConfirmStageRecords ?? false,
 			ConfirmValueRename = args.ConfirmValueRename ?? false,
+			ConfirmAllRecords = args.ConfirmAllRecords ?? false,
 			DryRun = args.DryRun ?? false
 		};
 		// A case is interpreted, so the deterministic note can never contradict the response; it rides success only,
@@ -180,7 +185,7 @@ public class ModifyDynamicCaseAsNewVersionTool(
 			"environment-name (registered environment)",
 			"case-name, case-uid or entity-schema-name (the active case, or its object when the object has one case)",
 			"optional: package-name, stages, caption, filter, remove-filter, confirm-stage-records, "
-				+ "confirm-value-rename, dry-run (see the tool description)"
+				+ "confirm-value-rename, confirm-all-records, dry-run (see the tool description)"
 		],
 		MinimalExample);
 
@@ -223,7 +228,8 @@ public sealed record ModifyDynamicCaseAsNewVersionArgs(
 	[property: JsonPropertyName("package-name")]
 	[property: Description("Optional package to save the version in; it must accept changes. Left out: the active "
 		+ "case's package, refused package-name-required when that package does not accept changes. When the active "
-		+ "case has steps, only its own package (another one is refused steps-not-supported).")]
+		+ "case has steps or the call sends a non-empty steps list, only its own package (another one is refused "
+		+ "steps-not-supported).")]
 	string PackageName = null,
 
 	// JsonElement for the reasons ModifyDynamicCaseArgs.Stages gives: several accepted shapes, undeclared item keys
@@ -231,8 +237,10 @@ public sealed record ModifyDynamicCaseAsNewVersionArgs(
 	[property: JsonPropertyName("stages")]
 	[property: Description("Optional WHOLE desired stage list of the version in order, as on modify-dynamic-case: "
 		+ "an array of {\"value\": \"<lookup value Id or exact display value>\", \"caption\"?, \"color\"?: "
-		+ "\"#RRGGBB\", \"group\"?, \"successful\"?} (a bare string is {\"value\"}). steps and transitionType "
-		+ "are refused steps-not-supported: the version copies the active case's steps with their conditions. A stage left out is not in the "
+		+ "\"#RRGGBB\", \"group\"?, \"successful\"?, \"steps\"?, \"transitionType\"?} (a bare string is "
+		+ "{\"value\"}). steps (the WHOLE step list of that stage) and transitionType are taken as on "
+		+ "modify-dynamic-case; for a stage sent without steps the version copies the active case's steps with their "
+		+ "conditions. A stage left out is not in the "
 		+ "version, its steps and their conditions with it; one a kept step's condition still moves records to is "
 		+ "refused stage-is-condition-target, as on modify-dynamic-case. A member left out keeps the active case's value. caption renames the stage's lookup value AT "
 		+ "ONCE for every record, only with confirm-value-rename. Omit to keep the stages.")]
@@ -264,6 +272,12 @@ public sealed record ModifyDynamicCaseAsNewVersionArgs(
 		+ "record shares and which takes effect NOW, for the active case too; never set it on your own. Without it a "
 		+ "stage caption change is refused (value-rename-confirmation-required).")]
 	bool? ConfirmValueRename = null,
+
+	[property: JsonPropertyName("confirm-all-records")]
+	[property: Description("LEAVE IT OUT unless the user said yes, SEPARATELY, to an access-rights step with no "
+		+ "filter, which changes the rights on EVERY record of its object each time a record enters the stage once "
+		+ "the version is active; never set it on your own. Without it such a step is refused (step-acts-on-all-records).")]
+	bool? ConfirmAllRecords = null,
 
 	[property: JsonPropertyName("dry-run")]
 	[property: Description("Run every check and return the planned version without writing anything; default "
