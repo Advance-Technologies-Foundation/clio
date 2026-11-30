@@ -336,13 +336,21 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			("Freedom UI web and mobile pages", "names both Freedom UI page kinds"),
 			("Classic modules and details", "says Classic schemas come back too"),
 			("No item carries a type field", "says the kind cannot be read from the item"),
-			("page.schema-type", "points at get-page as the source of the page kind"),
-			("leaves the type unconfirmed", "says an unknown or failed read confirms nothing"),
-			("get-client-unit-schema", "says how to inspect a Classic schema")
+			("get-page", "names get-page as the source of the page kind"),
+			("page.schema-type", "names the get-page field that carries the page kind"),
+			("unknown", "names the unknown schema-type case"),
+			("a failed read leaves the type unconfirmed", "says an unknown or failed read confirms nothing"),
+			("separate output-directory", "says to classify in a separate output-directory so get-page keeps in-place edits"),
+			("clio-run", "names clio-run as the route to get-client-unit-schema"),
+			("get-client-unit-schema", "says how to inspect a Classic schema"),
+			("uId as schema-uid", "maps the item uId to schema-uid")
 		];
 		AllureApi.Step($"Assert {surface} no longer says every item is a Freedom UI page", () =>
 			text.Should().NotContain("Lists Freedom UI pages",
 				because: $"{surface} must no longer claim every item is a Freedom UI page"));
+		AllureApi.Step($"Assert {surface} warns that get-page replaces the local page copy", () =>
+			text.Should().ContainEquivalentOf("get-page replaces .clio-pages",
+				because: $"{surface} must warn that the get-page type check can discard in-place edits"));
 		foreach ((string phrase, string requirement) in required) {
 			AllureApi.Step($"Assert {surface} {requirement}", () =>
 				text.Should().Contain(phrase, because: $"{surface} must say this: {requirement}"));

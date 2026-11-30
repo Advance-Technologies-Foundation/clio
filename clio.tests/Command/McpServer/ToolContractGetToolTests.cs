@@ -2807,8 +2807,14 @@ public sealed class ToolContractGetToolTests {
 			because: $"{surface} must name the unknown schema-type case");
 		text.Should().Contain("a failed read leaves the type unconfirmed",
 			because: $"{surface} must say an unknown or failed get-page read does not confirm a Freedom UI page");
-		text.Should().Contain("get-client-unit-schema with the item",
+		text.Should().ContainEquivalentOf("get-page replaces .clio-pages",
+			because: $"{surface} must warn that the get-page type check replaces the local page copy (review F1)");
+		text.Should().Contain("separate output-directory",
+			because: $"{surface} must say how to classify without losing in-place edits (review F1)");
+		text.Should().Contain("get-client-unit-schema",
 			because: $"{surface} must say how to inspect a Classic schema from the listed item");
+		text.Should().Contain("clio-run",
+			because: $"{surface} must give the route to get-client-unit-schema, which is not in tools/list (review F2)");
 		text.Should().Contain("uId as schema-uid",
 			because: $"{surface} must say which item field feeds get-client-unit-schema");
 	}
