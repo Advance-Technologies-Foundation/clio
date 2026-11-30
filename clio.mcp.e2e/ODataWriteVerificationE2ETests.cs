@@ -1,3 +1,4 @@
+using Allure.Net.Commons;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
@@ -32,31 +33,39 @@ public sealed class ODataWriteVerificationE2ETests {
 	[Description("odata-update reads the written field back after the PATCH and reports the replaced value in diverged.")]
 	public async Task ODataUpdate_Should_Report_A_Replaced_Value() {
 		// Arrange
-		await using ODataPreWriteStand stand = await ODataPreWriteStand.StartAsync(
-			RuntimeDetectionStubServer.ODataWriteDivergence, Entity);
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
 
 		// Act
-		CallToolResult callResult = await stand.UpdateAsync(Entity, RecordId,
-			new Dictionary<string, object?> { ["Name"] = SentName });
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-update through MCP", () =>
+			stand.UpdateAsync(Entity, RecordId, new Dictionary<string, object?> { ["Name"] = SentName }));
 		ODataWriteResponse response = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
 
 		// Assert
-		response.Success.Should().BeTrue(because: $"the PATCH was accepted: {response.Error}");
-		response.Verified.Should().BeTrue(because: "the stub answered the read-back with the record");
-		response.Diverged.Should().ContainSingle(because: "the rule replaced Name")
-			.Which.Field.Should().Be("Name", because: "the divergence names the field as sent");
-		response.Diverged![0].Sent.GetString().Should().Be(SentName, because: "the caller sees what it sent");
-		response.Diverged[0].Stored.GetString().Should().Be(RuntimeDetectionStubServer.ODataWriteDivergenceStoredName,
-			because: "the caller sees what Creatio stored");
-		response.Warnings.Should().Contain(warning => warning.Contains("'Name'", StringComparison.Ordinal),
-			because: "the divergence is called out as a warning");
-
-		IReadOnlyList<RecordedStubRequest> requests = await stand.GetRecordedRequestsAsync();
-		int patch = requests.ToList().FindIndex(request => request.Method == "PATCH");
-		int readBack = requests.ToList().FindLastIndex(request => request.Method == "GET"
-			&& request.Url.Contains($"/odata/{Entity}({RecordId})?$select=Name", StringComparison.Ordinal));
-		patch.Should().BeGreaterThanOrEqualTo(0, because: "the write was sent");
-		readBack.Should().BeGreaterThan(patch, because: "the stored value is read after the write, not before");
+		AllureApi.Step("Assert the write is reported as successful", () =>
+			response.Success.Should().BeTrue(because: $"the PATCH was accepted: {response.Error}"));
+		AllureApi.Step("Assert the read-back is reported as verified", () =>
+			response.Verified.Should().BeTrue(because: "the stub answered the read-back with the record"));
+		AllureApi.Step("Assert the replaced field is named in diverged", () =>
+			response.Diverged.Should().ContainSingle(because: "the rule replaced Name")
+				.Which.Field.Should().Be("Name", because: "the divergence names the field as sent"));
+		AllureApi.Step("Assert diverged carries the sent and the stored value", () => {
+			response.Diverged![0].Sent.GetString().Should().Be(SentName, because: "the caller sees what it sent");
+			response.Diverged[0].Stored.GetString().Should().Be(RuntimeDetectionStubServer.ODataWriteDivergenceStoredName,
+				because: "the caller sees what Creatio stored");
+		});
+		AllureApi.Step("Assert the divergence is called out as a warning", () =>
+			response.Warnings.Should().Contain(warning => warning.Contains("'Name'", StringComparison.Ordinal),
+				because: "the divergence is called out as a warning"));
+		AllureApi.Step("Assert the read-back is sent after the write", () => {
+			int patch = requests.ToList().FindIndex(request => request.Method == "PATCH");
+			int readBack = requests.ToList().FindLastIndex(request => request.Method == "GET"
+				&& request.Url.Contains($"/odata/{Entity}({RecordId})?$select=Name", StringComparison.Ordinal));
+			patch.Should().BeGreaterThanOrEqualTo(0, because: "the write was sent");
+			readBack.Should().BeGreaterThan(patch, because: "the stored value is read after the write, not before");
+		});
 	}
 
 	[Test]
@@ -66,25 +75,30 @@ public sealed class ODataWriteVerificationE2ETests {
 	[Description("odata-create reads the created row back by Id and reports the replaced value on the row and in the summary.")]
 	public async Task ODataCreate_Should_Report_A_Replaced_Value() {
 		// Arrange
-		await using ODataPreWriteStand stand = await ODataPreWriteStand.StartAsync(
-			RuntimeDetectionStubServer.ODataWriteDivergence, Entity);
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
 
 		// Act
-		CallToolResult callResult = await stand.CreateAsync(Entity, new Dictionary<string, object?> { ["Name"] = SentName });
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-create through MCP", () =>
+			stand.CreateAsync(Entity, new Dictionary<string, object?> { ["Name"] = SentName }));
 		ODataCreateBatchResponse response = EntitySchemaStructuredResultParser.Extract<ODataCreateBatchResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
 
 		// Assert
-		response.Created.Should().Be(1, because: "the row was created; a replaced value does not undo the insert");
-		response.Diverged.Should().Be(1, because: "the created row was stored differently");
-		response.Results.Should().ContainSingle(because: "one row was sent")
-			.Which.Diverged.Should().ContainSingle(because: "the rule replaced Name")
-			.Which.Stored.GetString().Should().Be(RuntimeDetectionStubServer.ODataWriteDivergenceStoredName,
-				because: "the caller sees what Creatio stored");
-
-		IReadOnlyList<RecordedStubRequest> requests = await stand.GetRecordedRequestsAsync();
-		requests.Should().Contain(request => request.Method == "GET"
-				&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
-			because: "the created row is read back by its Id");
+		AllureApi.Step("Assert the row stays created", () =>
+			response.Created.Should().Be(1, because: "the row was created; a replaced value does not undo the insert"));
+		AllureApi.Step("Assert the summary counts the diverged row", () =>
+			response.Diverged.Should().Be(1, because: "the created row was stored differently"));
+		AllureApi.Step("Assert the row carries the stored value", () =>
+			response.Results.Should().ContainSingle(because: "one row was sent")
+				.Which.Diverged.Should().ContainSingle(because: "the rule replaced Name")
+				.Which.Stored.GetString().Should().Be(RuntimeDetectionStubServer.ODataWriteDivergenceStoredName,
+					because: "the caller sees what Creatio stored"));
+		AllureApi.Step("Assert the created row is read back by its Id", () =>
+			requests.Should().Contain(request => request.Method == "GET"
+					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
+				because: "the created row is read back by its Id"));
 	}
 
 	[Test]
@@ -94,34 +108,41 @@ public sealed class ODataWriteVerificationE2ETests {
 	[Description("verify=false turns the read-back off: no GET of the record follows the PATCH.")]
 	public async Task ODataUpdate_Should_Not_Read_Back_When_Verify_Is_False() {
 		// Arrange
-		await using ODataPreWriteStand stand = await ODataPreWriteStand.StartAsync(
-			RuntimeDetectionStubServer.ODataWriteDivergence, Entity);
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
 
 		// Act
-		CallToolResult callResult = await stand.Session.CallToolAsync(
-			ODataUpdateTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = stand.EnvironmentName,
-					["entity"] = Entity,
-					["id"] = RecordId,
-					["data"] = new Dictionary<string, object?> { ["Name"] = SentName },
-					["confirm"] = true,
-					["verify"] = false
-				}
-			},
-			stand.CancellationToken);
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-update with verify=false through MCP", () =>
+			stand.Session.CallToolAsync(
+				ODataUpdateTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = stand.EnvironmentName,
+						["entity"] = Entity,
+						["id"] = RecordId,
+						["data"] = new Dictionary<string, object?> { ["Name"] = SentName },
+						["confirm"] = true,
+						["verify"] = false
+					}
+				},
+				stand.CancellationToken));
 		ODataWriteResponse response = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
 
 		// Assert
-		response.Success.Should().BeTrue(because: $"the PATCH was accepted: {response.Error}");
-		response.Verified.Should().BeNull(because: "no read-back ran");
-		response.Diverged.Should().BeNull(because: "no read-back ran");
-		IReadOnlyList<RecordedStubRequest> requests = await stand.GetRecordedRequestsAsync();
-		requests.Should().NotContain(request => request.Method == "GET"
-				&& request.Url.Contains($"/odata/{Entity}({RecordId})", StringComparison.Ordinal),
-			because: "verify=false must not read the record");
+		AllureApi.Step("Assert the write is reported as successful", () =>
+			response.Success.Should().BeTrue(because: $"the PATCH was accepted: {response.Error}"));
+		AllureApi.Step("Assert the response carries no verification members", () => {
+			response.Verified.Should().BeNull(because: "no read-back ran");
+			response.Diverged.Should().BeNull(because: "no read-back ran");
+		});
+		AllureApi.Step("Assert the record is not read after the PATCH", () =>
+			requests.Should().NotContain(request => request.Method == "GET"
+					&& request.Url.Contains($"/odata/{Entity}({RecordId})", StringComparison.Ordinal),
+				because: "verify=false must not read the record"));
 	}
+
 	[Test]
 	[AllureTag(ODataCreateTool.ToolName)]
 	[AllureName("odata-create with verify=false sends no read-back")]
@@ -129,32 +150,37 @@ public sealed class ODataWriteVerificationE2ETests {
 	[Description("verify=false turns the create read-back off: no $filter read follows the POST.")]
 	public async Task ODataCreate_Should_Not_Read_Back_When_Verify_Is_False() {
 		// Arrange
-		await using ODataPreWriteStand stand = await ODataPreWriteStand.StartAsync(
-			RuntimeDetectionStubServer.ODataWriteDivergence, Entity);
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
 
 		// Act
-		CallToolResult callResult = await stand.Session.CallToolAsync(
-			ODataCreateTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = stand.EnvironmentName,
-					["entity"] = Entity,
-					["rows"] = new List<Dictionary<string, object?>> { new() { ["Name"] = SentName } },
-					["verify"] = false
-				}
-			},
-			stand.CancellationToken);
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-create with verify=false through MCP", () =>
+			stand.Session.CallToolAsync(
+				ODataCreateTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = stand.EnvironmentName,
+						["entity"] = Entity,
+						["rows"] = new List<Dictionary<string, object?>> { new() { ["Name"] = SentName } },
+						["verify"] = false
+					}
+				},
+				stand.CancellationToken));
 		ODataCreateBatchResponse response = EntitySchemaStructuredResultParser.Extract<ODataCreateBatchResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
 
 		// Assert
-		response.Created.Should().Be(1, because: $"the row was created: {response.Error}");
-		response.Diverged.Should().BeNull(because: "no read-back ran");
-		response.Results.Should().ContainSingle(because: "one row was sent")
-			.Which.Verified.Should().BeNull(because: "no read-back ran");
-		IReadOnlyList<RecordedStubRequest> requests = await stand.GetRecordedRequestsAsync();
-		requests.Should().NotContain(request => request.Method == "GET"
-				&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
-			because: "verify=false must not read the created row");
+		AllureApi.Step("Assert the row is created", () =>
+			response.Created.Should().Be(1, because: $"the row was created: {response.Error}"));
+		AllureApi.Step("Assert the response carries no verification members", () => {
+			response.Diverged.Should().BeNull(because: "no read-back ran");
+			response.Results.Should().ContainSingle(because: "one row was sent")
+				.Which.Verified.Should().BeNull(because: "no read-back ran");
+		});
+		AllureApi.Step("Assert the created row is not read back", () =>
+			requests.Should().NotContain(request => request.Method == "GET"
+					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
+				because: "verify=false must not read the created row"));
 	}
-
 }
