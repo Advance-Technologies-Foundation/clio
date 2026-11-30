@@ -170,7 +170,7 @@ internal static class ODataStoredValueComparer {
 	/// a decimal column keeps.
 	/// </summary>
 	private static bool SameNumber(JsonElement sent, JsonElement stored, double sentDouble, double storedDouble) =>
-		sentDouble.Equals(storedDouble)
+		sentDouble.CompareTo(storedDouble) == 0
 		&& (!TryGetDecimal(sent, out decimal sentDecimal) || !TryGetDecimal(stored, out decimal storedDecimal)
 			|| sentDecimal == storedDecimal);
 
