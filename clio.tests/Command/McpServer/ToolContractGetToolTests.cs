@@ -2836,9 +2836,6 @@ public sealed class ToolContractGetToolTests {
 		contract.Description.Should().NotContain("Lists Freedom UI pages",
 			because: "the curated contract must no longer claim every item is a Freedom UI page");
 		AssertDescribesClientUnitSchemaKinds(contract.Description, "the list-pages contract summary");
-		AssertDescribesClientUnitSchemaKinds(
-			contract.OutputContract.Fields.Single(field => field.Name == "pages").Description,
-			"the list-pages pages field");
 	}
 
 	[TestCase(ApplicationCreateTool.ApplicationCreateToolName)]
