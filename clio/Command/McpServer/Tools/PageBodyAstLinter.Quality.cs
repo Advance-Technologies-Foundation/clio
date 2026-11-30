@@ -280,10 +280,12 @@ internal static partial class PageBodyAstLinter {
 	private static readonly string[] IterationMethods = ["map", "forEach", "flatMap", "filter", "reduce", "some", "every", "find"];
 
 	private static readonly System.Text.RegularExpressions.Regex ReportingCall = new(
-		"^(show|notify|report|log|warn|error|alert|toast)($|[A-Z_])", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		"^(show|notify|report|log|warn|error|alert|toast)($|[A-Z_])", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		TimeSpan.FromMilliseconds(100));
 
 	private static readonly System.Text.RegularExpressions.Regex ReportingRequest = new(
-		@"^crt\.(Show\w*|\w*Notification\w*)Request$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+		@"^crt\.(Show\w*|\w*Notification\w*)Request$", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
+		TimeSpan.FromMilliseconds(100));
 
 	private static bool DropsError(CatchClause catchClause) {
 		HashSet<string> names = new(StringComparer.Ordinal);
