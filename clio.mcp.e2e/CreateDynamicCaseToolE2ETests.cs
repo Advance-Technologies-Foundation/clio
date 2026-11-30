@@ -485,7 +485,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	[Test]
-	[Description("Steps inside a stage (ENG-107646): a dry run with a stage's steps and transitionType answers planned and writes nothing; the write stores two Perform task steps, the second after the first and with a hint, and the stage's transitionType, read back by describe-dynamic-case; the same call again, hint included, answers unchanged, and so does the stage's steps sent back as describe returns them.")]
+	[Description("Steps inside a stage: a dry run with a stage's steps and transitionType answers planned and writes nothing; the write stores two Perform task steps, the second after the first and with a hint, and the stage's transitionType, read back by describe-dynamic-case; the same call again, hint included, answers unchanged, and so does the stage's steps sent back as describe returns them, with no warning; a kept step sent back as describe returns it while the step it waited for is left out lands, the diff reports startsWithStage and removed, and describe shows the kept step starting with the stage.")]
 	[AllureName("modify-dynamic-case plans, writes and describes the steps of a stage")]
 	public async Task ModifyDynamicCase_ShouldPlanThenWriteTheStepsOfAStage() {
 		// Arrange
@@ -654,7 +654,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	[Test]
-	[Description("Step types (ENG-107648): an access-rights step without a filter is refused step-acts-on-all-records with nothing written; a dry run with an approval (a condition on Positive) and an access-rights step on the contact who created the case's record writes nothing; the write stores both, describe returns each type's block, the approval's condition and the filter as [#Record.CreatedBy#], and the described steps sent back answer unchanged. Not covered on the lane: openEditPage and subProcess with inputs, because the AutoTestClioMcp seed ships no section page of its object for an Open edit page step to open and no business process with an input parameter to call; sendEmail, because the lane's stand has no mailbox to send from.")]
+	[Description("Step types: an access-rights step without a filter is refused step-acts-on-all-records with nothing written, and the refusal carries the planned diff with that step added; a dry run with an approval (a condition on Positive) and an access-rights step on the contact who created the case's record writes nothing; the write stores both, describe returns each type's block, the approval's condition and the filter as [#Record.CreatedBy#], and the described steps sent back answer unchanged. Not covered on the lane: openEditPage and subProcess with inputs, because the AutoTestClioMcp seed ships no section page of its object for an Open edit page step to open and no business process with an input parameter to call; sendEmail, because the lane's stand has no mailbox to send from.")]
 	[AllureName("modify-dynamic-case writes and describes an approval and an access-rights step")]
 	public async Task ModifyDynamicCase_ShouldWriteAndDescribeTheApprovalAndAccessRightsSteps() {
 		// Arrange

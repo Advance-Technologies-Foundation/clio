@@ -73,9 +73,13 @@ public static class DynamicCaseChangeRequirement {
 	/// 1.6.6.226 ignores quietly only what DescribeCase itself reports on a step, so a key only a process read-back reports
 	/// on a block a step shares with a process element (<c>subProcess.multiInstance</c>) is named in a warning again with
 	/// the key that changes it, and notes that every stage of the final group, not only the last stage, ends the case and
-	/// does not move on by itself. 1.6.6.225 reached no release.
+	/// does not move on by itself. 1.6.6.225 reached no release. 1.6.6.228 takes text with a lone '[#' in a subject, a
+	/// purpose or an address as text, as a process does (only '[#...#]' is a formula), refuses the designer's stored
+	/// column macro there in the case's words, keeps quiet only what DescribeCase reports at that place of a step (an
+	/// email step's performer.roleDisplay warns again) and puts the case designer outside "in the same change" in the
+	/// condition-target remedies. 1.6.6.226 reached no release; 1.6.6.227 is another branch's cut.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.226";
+	public const string MinimumProcessBuilderVersion = "1.6.6.228";
 }
 
 /// <summary>
