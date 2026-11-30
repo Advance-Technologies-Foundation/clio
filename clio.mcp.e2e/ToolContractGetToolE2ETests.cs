@@ -1749,9 +1749,9 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("Over the real stdio server, the DEFAULT lookup of create-business-process - a 34 KB contract in full - comes back in its short form, inside the inline reply budget, marked short and sized (ENG-100154); detail=full of it alone is held to the same budget and returns that short form with a notice, and the pages its note names (detail=full with part) each fit and join into the complete contract (ENG-108230).")]
+	[Description("Over the real stdio server, the DEFAULT lookup of create-business-process - a 34 KB contract in full - comes back in its short form, inside the inline reply budget, marked short and sized (ENG-100154); detail=full of it alone is never the short form - it is held to the same budget by returning part 1/N of the full contract with a notice that spells the next call (ENG-108230), every part fits inline, and the parts joined are the complete contract whose size the short form advertises.")]
 	[AllureTag(ToolContractGetTool.ToolName)]
-	[AllureName("get-tool-contract fits a large contract inline, detail=full included, and serves it whole page by page")]
+	[AllureName("get-tool-contract fits a large contract inline: short by default, detail=full as part 1/N and the rest by part")]
 	public async Task GetToolContracts_ShouldReturnTheShortForm_ByDefault_AndTheFullFormPageByPage() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
@@ -1793,15 +1793,18 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Assert the short form keeps the call-time contract", () =>
 			shortContract.InputSchema.Required.Should().Contain("descriptor",
 				because: "the required list survives shortening"));
-		AllureApi.Step("Assert detail=full fits inline too, as the short form with a notice", () => {
+		AllureApi.Step("Assert detail=full fits inline too, as part 1 of the full contract", () => {
 			System.Text.Encoding.UTF8.GetByteCount(string.Concat((fullResult.Content ?? []).OfType<TextContentBlock>()
 				.Select(block => block.Text))).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
 					because: "Copilot CLI asks for detail=full and wrote this 33 KB contract to a file it paged back");
-			full.Tools!.Single().Detail.Should().Be(ToolContractShortForm.ShortDetail,
-				because: "the contract is larger than one reply, so detail=full degrades to the short form");
-			full.Notice.Should().Contain(toolName, because: "the degraded reply names what it holds back");
-			full.Tools!.Single().Description.Should().MatchRegex(@"detail=full part=1\.\.\d+ has all",
-				because: "the short form names the pages that carry all of it");
+			full.Tools!.Single().Detail.Should().BeNull(
+				because: "ONE tool asked for with detail=full is never answered with its short form (ENG-108230)");
+			full.Tools!.Single().Part.Should().Be($"1/{pages.Count}",
+				because: "the contract is larger than one reply, so detail=full returns its first part directly");
+			full.Notice.Should().Be(ToolContractShortForm.BuildPartNotice(toolName, 1, pages.Count),
+				because: "the reply spells the call that returns the next part");
+			shortContract.Description.Should().MatchRegex(@"detail=full part=1\.\.\d+ has all",
+				because: "the short form names the parts that carry all of it");
 		});
 		AllureApi.Step("Assert every page fits inline", () =>
 			pages.Select(page => System.Text.Encoding.UTF8.GetByteCount(string.Concat((page.Content ?? [])
@@ -1899,8 +1902,17 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 				ToolContractShortForm.InlineReplyBudgetBytes,
 				because: "no get-tool-contract reply may pass the size Copilot CLI writes to a file"));
 		AllureApi.Step("Assert every name is returned or omitted, in order", () =>
-			response.Tools!.Select(contract => contract.Name).Concat(response.Omitted ?? []).Should().Equal(toolNames,
-				because: "a contract that does not fit is named in omitted, never dropped silently"));
+			response.Tools!.Select(contract => contract.Name).Concat(response.Omitted ?? []).Should()
+				.BeEquivalentTo(toolNames,
+					because: "a contract that does not fit is named in omitted, never dropped silently; the omitted ones "
+						+ "are those that do not fit beside the others, not necessarily the last requested"));
+		AllureApi.Step("Assert the returned and the omitted names each keep the request order", () => {
+			response.Tools!.Select(contract => contract.Name).Should().Equal(
+				toolNames.Where(name => response.Tools!.Any(contract => contract.Name == name)),
+				because: "the returned contracts keep the request order, so a same-as names an earlier one");
+			response.Omitted.Should().Equal(toolNames.Where(name => response.Omitted!.Contains(name)),
+				because: "the omitted names keep the request order");
+		});
 		AllureApi.Step("Assert the notice names what was left out", () => {
 			response.Omitted.Should().NotBeNullOrEmpty(because: "anti-vacuity: the whole catalog does not fit one reply");
 			response.Notice.Should().Contain(response.Omitted![0], because: "the notice names what was held back");

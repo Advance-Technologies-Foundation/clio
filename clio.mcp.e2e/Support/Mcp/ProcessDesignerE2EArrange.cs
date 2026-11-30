@@ -214,19 +214,19 @@ internal static class ProcessDesignerE2EArrange {
 			message["value"] is JsonValue value && value.TryGetValue(out string? line) ? line : string.Empty));
 	}
 
-	/// <summary>Reads a process back by code through <c>describe-business-process</c>, in full.</summary>
+	/// <summary>
+	/// Reads a process back by code through <c>describe-business-process</c>, in full: every part of the reply when
+	/// the graph is over the inline line (ENG-108230), joined into one result.
+	/// </summary>
 	internal static async Task<CallToolResult> DescribeAsync(ProcessDesignerArrangeContext context,
 			string processCode) =>
-		await context.Session.CallToolAsync(
-			Clio.Command.McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName,
+		await DescribedProcessGraph.DescribeAllPartsAsync(context.Session,
 			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = context.EnvironmentName,
-					["process-name"] = processCode,
-					// The fixtures assert on the whole graph; without a mode a large one comes back as the
-					// summary (ENG-103023).
-					["mode"] = "full"
-				}
+				["environment-name"] = context.EnvironmentName,
+				["process-name"] = processCode,
+				// The fixtures assert on the whole graph; without a mode a large one comes back as the
+				// summary (ENG-103023).
+				["mode"] = "full"
 			},
 			context.CancellationTokenSource.Token);
 

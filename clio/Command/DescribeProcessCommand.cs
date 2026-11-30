@@ -36,14 +36,36 @@ public class DescribeProcessOptions : EnvironmentOptions {
 
 	/// <summary>
 	/// Reply shape: <c>summary</c>, <c>full</c>, <c>process</c>, <c>versions</c> or <c>element</c> (with <see cref="Element"/>).
-	/// Empty - and, since ENG-108230, <c>full</c> - returns the whole graph when it fits
-	/// <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as a serialized MCP reply and <c>summary</c> when it does
-	/// not (ENG-103023).
+	/// Empty returns the whole graph when it fits <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as a serialized
+	/// MCP reply and <c>summary</c> when it does not (ENG-103023). An explicit <c>full</c> is always the whole graph:
+	/// over the line it is served in parts (<see cref="Part"/>, ENG-108230).
 	/// </summary>
 	public string Mode { get; set; }
 
-	/// <summary>Name of the one element to return in full; selects the <c>element</c> reply.</summary>
+	/// <summary>
+	/// Name of the one element to return in full; selects the <c>element</c> reply, with or without
+	/// <c>mode=full</c> / <c>mode=element</c>.
+	/// </summary>
 	public string Element { get; set; }
+
+	/// <summary>
+	/// ENG-108230: the part of a reply that is over the inline line, from 1; empty is part 1. A reply that fits has
+	/// one part.
+	/// </summary>
+	public int? Part { get; set; }
+
+	/// <summary>
+	/// Bytes of the tool reply that messages added beside the command's own take - the argument-alias warnings - so a
+	/// paged reply is cut to fit the inline line together with them. Set by the MCP tool.
+	/// </summary>
+	internal int ReservedReplyBytes { get; set; }
+
+	/// <summary>
+	/// Whether the reply is scrubbed (<see cref="SensitiveErrorTextRedactor.Redact"/>) BEFORE it is paged: on a
+	/// credential-passthrough request the MCP boundary scrubs every message on its own, which would otherwise change
+	/// a slice after it was cut - its length, and a value lying across two parts. Set by the MCP tool.
+	/// </summary>
+	internal bool RedactReply { get; set; }
 }
 
 /// <summary>
@@ -91,7 +113,7 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 			logger.WriteError("Error: provide exactly one of --process-name, --process-uid, or --process-caption.");
 			return 1;
 		}
-		string modeRefusal = ValidateMode(options.Mode, options.Element);
+		string modeRefusal = ValidateMode(options.Mode, options.Element) ?? ValidatePart(options.Part);
 		if (modeRefusal is not null) {
 			logger.WriteError($"Error: {modeRefusal}");
 			return 1;
@@ -105,14 +127,66 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 		}
 
 		DescribeProcessResult process = OmitDecodedFilterPayloads(description.Value);
-		string reply = BuildReply(process, options.Mode, options.Element, out string refusal);
+		DescribeReply reply = BuildPagedReply(process, options.Mode, options.Element, options.Part,
+			CallSpelling(options), out string refusal, options.ReservedReplyBytes, options.RedactReply);
 		if (reply is null) {
 			logger.WriteError($"Error: {refusal}");
 			return 1;
 		}
-		logger.WriteInfo(reply);
+		// The marker travels as its own message, right before the slice, so the slice stays the exact reply text.
+		if (reply.Marker is not null) {
+			logger.WriteInfo(reply.Marker);
+		}
+		logger.WriteInfo(reply.Body);
 		return 0;
 	}
+
+	/// <summary>
+	/// One describe reply as it is written (ENG-108230): the whole reply when it fits the inline line, otherwise one
+	/// part of it with the marker that says which.
+	/// </summary>
+	/// <param name="Marker">
+	/// The message written right before the slice of a paged reply (<see cref="PartMarkerPrefix"/>): part k/N, the
+	/// size and checksum of the whole reply and the exact next call. <c>null</c> when the reply is whole.
+	/// </param>
+	/// <param name="Body">The whole reply, or the slice of it this part carries.</param>
+	/// <param name="Part">The part returned, from 1.</param>
+	/// <param name="Parts">How many parts the reply has; 1 when it is whole.</param>
+	internal sealed record DescribeReply(string Marker, string Body, int Part, int Parts);
+
+	/// <summary>What every part marker starts with, followed by <c>k/N</c>.</summary>
+	internal const string PartMarkerPrefix = "PART ";
+
+	/// <summary>
+	/// The call that returned a reply, as the marker spells the next one: the tool, the environment and the one
+	/// identity that was given. A value with whitespace is quoted.
+	/// </summary>
+	internal static string CallSpelling(DescribeProcessOptions options) {
+		List<string> call = [McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName];
+		void Add(string name, string value) {
+			if (!string.IsNullOrWhiteSpace(value)) {
+				call.Add($"{name}={Spelled(value)}");
+			}
+		}
+		Add("environment-name", options.Environment);
+		Add("process-name", options.ProcessName);
+		Add("process-uid", options.ProcessUid);
+		Add("process-caption", options.ProcessCaption);
+		if (!string.Equals(options.Culture, "en-US", StringComparison.OrdinalIgnoreCase)) {
+			Add("culture", options.Culture);
+		}
+		return string.Join(" ", call);
+	}
+
+	private static string Spelled(string value) {
+		string trimmed = value.Trim();
+		return trimmed.Any(character => char.IsWhiteSpace(character) || character == '"')
+			? $"\"{trimmed.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\""
+			: trimmed;
+	}
+
+	private static string ValidatePart(int? part) =>
+		part is < 1 ? $"part {part} is out of range: parts are numbered from 1." : null;
 
 	/// <summary>The reply modes the <c>mode</c> argument accepts.</summary>
 	internal static readonly string[] Modes = [
@@ -134,25 +208,25 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 		if (string.Equals(normalized, ProcessDigest.ElementMode, StringComparison.OrdinalIgnoreCase) && !hasElement) {
 			return "mode 'element' needs element=<name>.";
 		}
+		// element=<name> with mode=full is the element in full (ENG-108230): agents send the pair, and refusing it cost
+		// four wasted calls in a measured run.
 		if (hasElement && !string.IsNullOrEmpty(normalized)
-			&& !string.Equals(normalized, ProcessDigest.ElementMode, StringComparison.OrdinalIgnoreCase)) {
+			&& !string.Equals(normalized, ProcessDigest.ElementMode, StringComparison.OrdinalIgnoreCase)
+			&& !string.Equals(normalized, ProcessDigest.FullMode, StringComparison.OrdinalIgnoreCase)) {
 			return $"element=<name> selects the element reply; it cannot be combined with mode '{normalized}'.";
 		}
 		return null;
 	}
 
 	/// <summary>
-	/// Builds the reply for the requested mode (ENG-103023). An explicit <c>full</c> that fits the inline reply is the
-	/// whole graph with no envelope, as before modes existed - plus the members added since
+	/// Builds the WHOLE reply text for the requested mode (ENG-103023), before it is paged. An explicit <c>full</c> is
+	/// the whole graph with no envelope, whatever its size, as before modes existed - plus the members added since
 	/// (<c>versions[].modifiedOn</c>), an additive change; a default that picks full says so in a leading <c>mode</c>
 	/// member; every other reply is a <see cref="ProcessDigest"/> view that names its mode and how to get more.
 	/// </summary>
 	/// <remarks>
-	/// ENG-108230: an explicit <c>full</c> is held to the same <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as
-	/// the default. Copilot CLI asks for mode=full and writes a reply over ~20 KB to a file that the agent pages back one
-	/// model request per slice (25 KB measured on a CAADT release build), so a graph over the line answers with the
-	/// summary instead, flagged <c>fullOverBudget</c>, and its <c>more</c> names the parts that read it whole:
-	/// element=&lt;name&gt;, mode=process and mode=versions.
+	/// What is written is <see cref="BuildPagedReply"/>: this text when it fits the inline line, one part of it
+	/// otherwise. Only the DEFAULT changes shape with size - over the line it is the summary.
 	/// </remarks>
 	/// <param name="process">The described process, raw filters already folded.</param>
 	/// <param name="mode">The requested mode, or empty for the size-based default.</param>
@@ -160,7 +234,24 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 	/// <param name="refusal">Why no reply could be built.</param>
 	/// <returns>The reply text, or <c>null</c> with <paramref name="refusal"/> set.</returns>
 	internal static string BuildReply(DescribeProcessResult process, string mode, string element,
-		out string refusal) {
+		out string refusal) =>
+		BuildReply(process, mode, element,
+			new ReplyContext(McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName, 0, false), out refusal, out _);
+
+	/// <summary>What shapes a reply besides the request: how the call is spelled, and what the MCP boundary adds.</summary>
+	/// <param name="Call">The call so far, as <see cref="CallSpelling"/> writes it.</param>
+	/// <param name="ReservedBytes">See <see cref="DescribeProcessOptions.ReservedReplyBytes"/>.</param>
+	/// <param name="Redact">See <see cref="DescribeProcessOptions.RedactReply"/>.</param>
+	private sealed record ReplyContext(string Call, int ReservedBytes, bool Redact) {
+
+		/// <summary>The reply text as it will be written: scrubbed first when the boundary would scrub it anyway.</summary>
+		internal string Written(string text) => Redact ? SensitiveErrorTextRedactor.Redact(text) : text;
+	}
+
+	private static string BuildReply(DescribeProcessResult process, string mode, string element, ReplyContext context,
+		out string refusal, out string selector) {
+		string call = context.Call;
+		selector = null;
 		refusal = ValidateMode(mode, element);
 		if (refusal is not null) {
 			return null;
@@ -171,45 +262,124 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 				refusal = ElementNotFound(process, element);
 				return null;
 			}
-			return ProcessDigest.Write(view);
+			selector = $"element={Spelled(element)}";
+			return context.Written(ProcessDigest.Write(view));
 		}
 		string normalized = mode?.Trim().ToLowerInvariant();
+		selector = $"mode={normalized}";
 		if (normalized == ProcessDigest.VersionsMode) {
-			return ProcessDigest.Write(ProcessDigest.BuildVersions(process, ProcessDigest.Checksum(process)));
+			return context.Written(
+				ProcessDigest.Write(ProcessDigest.BuildVersions(process, ProcessDigest.Checksum(process))));
 		}
 		if (normalized == ProcessDigest.ProcessMode) {
-			return ProcessDigest.Write(ProcessDigest.BuildProcess(process, ProcessDigest.Checksum(process)));
+			return context.Written(
+				ProcessDigest.Write(ProcessDigest.BuildProcess(process, ProcessDigest.Checksum(process))));
 		}
-		string full = JsonSerializer.Serialize(process, OutputOptions);
-		bool fullRequested = normalized == ProcessDigest.FullMode;
-		bool fullFits = FitsInline(full);
-		if (fullRequested && fullFits) {
+		string full = context.Written(JsonSerializer.Serialize(process, OutputOptions));
+		if (normalized == ProcessDigest.FullMode) {
 			return full;
 		}
-		if (!fullRequested && normalized != ProcessDigest.SummaryMode) {
+		if (normalized != ProcessDigest.SummaryMode) {
 			// Spliced rather than re-serialized so the default full reply stays the explicit one plus one member.
 			string labelled = full.Length > 2 ? "{\"mode\":\"full\"," + full[1..] : full;
-			if (FitsInline(labelled)) {
+			// Measured as the tool reply the agent reads, in bytes, not as graph characters: the graph is an escaped
+			// string in that reply, so each of its quotes costs two bytes.
+			// The same room is kept as when the reply is paged, so a default reply never needs a second part.
+			if (ProcessReplyPager.FitsUnmarked(labelled, context.ReservedBytes)) {
+				selector = $"mode={ProcessDigest.FullMode}";
 				return labelled;
 			}
-			// A graph the label tipped over the line by a few bytes still fits as an explicit mode=full, which the
-			// summary's more then offers (fullFits stays true).
 		}
+		selector = $"mode={ProcessDigest.SummaryMode}";
 		// The checksum is computed only for the replies that carry it: a full reply would serialize the largest
 		// graphs a second time for a value it then discards.
-		return ProcessDigest.Write(ProcessDigest.BuildSummaryReply(process, ProcessDigest.Checksum(process),
-			full.Length, fullFits, fullRequested));
+		string fullSelector = $"mode={ProcessDigest.FullMode}";
+		string fullChecksum = ReplyChecksum(full);
+		int fullParts = ProcessReplyPager.Paginate(full,
+			(part, parts) => PartMarker(call, fullSelector, part, parts, full.Length, fullChecksum),
+			context.ReservedBytes).Count;
+		return context.Written(ProcessDigest.Write(
+			ProcessDigest.BuildSummaryReply(process, ProcessDigest.Checksum(process), full.Length, fullParts)));
 	}
 
 	/// <summary>
-	/// Whether <paramref name="reply"/> fits <see cref="ProcessDigest.AutoSummaryThresholdBytes"/>, measured as the tool
-	/// reply the agent reads, in bytes, not as graph characters: the graph is an escaped string in that reply, so each of
-	/// its quotes costs two bytes. The reply is never shorter than the text it carries, so a text already over the line
-	/// skips the serialization.
+	/// The checksum a part marker carries: 12 hex characters of SHA-256 over the EXACT reply text the parts are cut
+	/// from. Not <see cref="ProcessDigest.Checksum"/>, which leaves out layout, captions and identities on purpose: an
+	/// element moved between two part calls keeps that checksum while it shifts every cut, and the slices of two
+	/// different texts would then be appended as one.
 	/// </summary>
-	private static bool FitsInline(string reply) =>
-		reply.Length <= ProcessDigest.AutoSummaryThresholdBytes
-		&& McpServer.McpResultSize.OfCommandReply(reply) <= ProcessDigest.AutoSummaryThresholdBytes;
+	internal static string ReplyChecksum(string reply) =>
+		Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(reply)), 0, 6)
+			.ToLowerInvariant();
+
+	/// <summary>
+	/// Builds the reply as it is written (ENG-108230): <see cref="BuildReply(DescribeProcessResult, string, string, out string)"/>
+	/// when it fits <see cref="ProcessDigest.AutoSummaryThresholdBytes"/> as the tool reply, otherwise part
+	/// <paramref name="part"/> of it - a consecutive slice of that exact text (<see cref="ProcessReplyPager"/>) behind a
+	/// marker. Every mode goes through here, so no describe reply is over the line.
+	/// </summary>
+	/// <remarks>
+	/// Copilot CLI asks for mode=full and writes a reply over ~20 KB to a file that the agent pages back one model
+	/// request per 2-4 KB slice (25 KB measured on a CAADT release build). The first design of this ticket answered an
+	/// explicit full over the line with the summary instead; that broke every reader that asks for full because it needs
+	/// the graph (five stand e2e tests), and reading the graph element by element cost one call per element. Parts keep
+	/// "full means the whole graph" and cost one call per ~17 KB.
+	/// </remarks>
+	/// <param name="process">The described process, raw filters already folded.</param>
+	/// <param name="mode">The requested mode, or empty for the size-based default.</param>
+	/// <param name="element">The element to return in full, or empty.</param>
+	/// <param name="part">The part to return, from 1; <c>null</c> is part 1.</param>
+	/// <param name="call">The call so far, as <see cref="CallSpelling"/> writes it; the marker completes it.</param>
+	/// <param name="refusal">Why no reply could be built.</param>
+	/// <param name="reservedBytes">See <see cref="DescribeProcessOptions.ReservedReplyBytes"/>.</param>
+	/// <param name="redact">See <see cref="DescribeProcessOptions.RedactReply"/>.</param>
+	/// <returns>The reply, or <c>null</c> with <paramref name="refusal"/> set.</returns>
+	internal static DescribeReply BuildPagedReply(DescribeProcessResult process, string mode, string element,
+		int? part, string call, out string refusal, int reservedBytes = 0, bool redact = false) {
+		refusal = ValidatePart(part);
+		if (refusal is not null) {
+			return null;
+		}
+		string whole = BuildReply(process, mode, element, new ReplyContext(call, reservedBytes, redact), out refusal,
+			out string selector);
+		if (whole is null) {
+			return null;
+		}
+		// The checksum goes into the marker only: a reply that fits is not hashed for it.
+		string checksum = ProcessReplyPager.FitsUnmarked(whole, reservedBytes) ? null : ReplyChecksum(whole);
+		IReadOnlyList<string> slices = ProcessReplyPager.Paginate(whole,
+			(number, count) => PartMarker(call, selector, number, count, whole.Length, checksum), reservedBytes);
+		int wanted = part ?? 1;
+		if (wanted > slices.Count) {
+			refusal = slices.Count == 1
+				? $"part {wanted} is out of range: this reply ({selector}) fits one reply, so it has no further parts."
+				: $"part {wanted} is out of range: this reply ({selector}) has {slices.Count} parts; pass part from 1 "
+					+ $"to {slices.Count}.";
+			if (selector == $"mode={ProcessDigest.SummaryMode}") {
+				refusal += " part pages the reply of the mode it is sent with: the whole graph is mode=full part=<n>.";
+			}
+			return null;
+		}
+		return slices.Count == 1
+			? new DescribeReply(null, whole, 1, 1)
+			: new DescribeReply(PartMarker(call, selector, wanted, slices.Count, whole.Length, checksum),
+				slices[wanted - 1], wanted, slices.Count);
+	}
+
+	/// <summary>
+	/// The marker of one part: which part of how many, the size and <see cref="ReplyChecksum"/> of the whole reply it
+	/// was cut from, and either the exact next call or that this part is the last.
+	/// </summary>
+	internal static string PartMarker(string call, string selector, int part, int parts, int totalChars,
+		string checksum) {
+		string head = $"{PartMarkerPrefix}{part}/{parts} of {selector}: the next message is a slice of the reply "
+			+ $"({totalChars} chars in all, checksum {checksum}), not the whole of it and not JSON alone. Append "
+			+ $"the slices of parts 1..{parts} in order, then parse.";
+		string restart = "A different checksum in a later part means the reply changed: start again from part=1.";
+		return part < parts
+			? $"{head} Next call: {call} {selector} part={part + 1}. {restart}"
+			: $"{head} This is the last part. {restart}";
+	}
 
 	private static string ElementNotFound(DescribeProcessResult process, string element) {
 		List<string> names = (process.Elements ?? []).Select(candidate => candidate?.Name)
@@ -217,7 +387,7 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 		string listed = string.Join(", ", names.Take(ProcessDigest.MaxListedElementNames));
 		string more = names.Count > ProcessDigest.MaxListedElementNames
 			? $" and {names.Count - ProcessDigest.MaxListedElementNames} more (mode=summary lists them unless it "
-				+ "reports omitted elements; mode=full does while the graph fits one reply)"
+				+ "reports omitted elements; mode=full always does)"
 			: string.Empty;
 		return $"process '{process.Name}' has no element named '{element.Trim()}'. Elements: {listed}{more}.";
 	}

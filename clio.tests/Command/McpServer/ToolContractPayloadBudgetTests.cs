@@ -253,7 +253,7 @@ public sealed class ToolContractPayloadBudgetTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ENG-108230: a detail=full lookup of EVERY indexed tool, one call each, fits the inline reply budget - as Fit measures it and as it is written - either complete or in the documented degraded shape: the short form, a notice naming it, and a note naming detail=full part=1..N, whose pages each fit, join into the complete contract, and number at most MaxFullContractParts. No tool is exempt.")]
+	[Description("ENG-108230: a detail=full lookup of EVERY indexed tool, one call each, fits the inline reply budget - as Fit measures it and as it is written - and is never the short form: either the complete contract, or part 1/N of it with a notice spelling the next call, whose parts each fit, join into the complete contract, and number at most MaxFullContractParts. No tool is exempt.")]
 	public void GetToolContracts_ShouldFitEveryFullLookupInline_CompleteOrPaged_WhenEveryIndexedToolIsNamed() {
 		// Arrange
 		// Every tool is resolved BY NAME, one call each, exactly as an agent reaches a long-tail tool. (A no-names
@@ -268,27 +268,34 @@ public sealed class ToolContractPayloadBudgetTests {
 			tool.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.FullDetail))))];
 		string[] overBudget = [.. replies.Where(entry => !WithinBudget(entry.Reply))
 			.Select(entry => $"{entry.Name} {ToolContractShortForm.MeasureBytes(entry.Reply)}B")];
-		(string Name, ToolContractGetResponse Reply)[] degraded = [.. replies
-			.Where(entry => entry.Reply.Tools?.SingleOrDefault()?.Detail == ToolContractShortForm.ShortDetail)];
+		string[] shortened = [.. replies
+			.Where(entry => entry.Reply.Tools?.SingleOrDefault()?.Detail == ToolContractShortForm.ShortDetail)
+			.Select(entry => entry.Name)];
+		(string Name, ToolContractGetResponse Reply)[] paged = [.. replies
+			.Where(entry => entry.Reply.Tools?.SingleOrDefault()?.Part is not null)];
 		List<string> badPages = [];
-		foreach ((string name, ToolContractGetResponse reply) in degraded) {
-			ToolContractDefinition shortForm = reply.Tools!.Single();
-			int parts = PartsNamedBy(shortForm);
-			if (parts < 2 || parts > MaxFullContractParts) {
-				badPages.Add($"{name}: note names {parts} parts");
+		foreach ((string name, ToolContractGetResponse reply) in paged) {
+			string marker = reply.Tools!.Single().Part!;
+			int parts = int.Parse(marker.Split('/')[1], System.Globalization.CultureInfo.InvariantCulture);
+			if (!marker.StartsWith("1/", StringComparison.Ordinal) || parts < 2 || parts > MaxFullContractParts) {
+				badPages.Add($"{name}: detail=full answered part {marker}");
 				continue;
 			}
 			ToolContractGetResponse[] pages = [.. Enumerable.Range(1, parts).Select(part =>
 				tool.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.FullDetail, part)))];
 			badPages.AddRange(pages.Where(page => !WithinBudget(page))
 				.Select(page => $"{name} part {page.Tools?.SingleOrDefault()?.Part}: {ToolContractShortForm.MeasureBytes(page)}B"));
+			badPages.AddRange(pages.Select((page, index) => (page, part: index + 1))
+				.Where(entry => entry.page.Notice != ToolContractShortForm.BuildPartNotice(name, entry.part, parts))
+				.Select(entry => $"{name} part {entry.part}: notice is '{entry.page.Notice}'"));
 			ToolContractDefinition joined = ToolContractCompleteReader.Join([.. pages.Select(page => page.Tools!.Single())]);
+			ToolContractDefinition shortForm = tool.GetToolContracts(new ToolContractGetArgs([name])).Tools!.Single();
 			if (ToolContractShortForm.MeasureBytes(joined) != shortForm.FullContractBytes) {
-				badPages.Add($"{name}: pages join to {ToolContractShortForm.MeasureBytes(joined)}B, "
-					+ $"full-contract-bytes says {shortForm.FullContractBytes}B");
+				badPages.Add($"{name}: parts join to {ToolContractShortForm.MeasureBytes(joined)}B, "
+					+ $"the short form's full-contract-bytes says {shortForm.FullContractBytes}B");
 			}
-			if (reply.Notice is null || !reply.Notice.Contains(name, StringComparison.Ordinal)) {
-				badPages.Add($"{name}: the degraded reply's notice does not name it");
+			if (PartsNamedBy(shortForm) != parts) {
+				badPages.Add($"{name}: the short form's note names {PartsNamedBy(shortForm)} parts, detail=full serves {parts}");
 			}
 		}
 
@@ -302,11 +309,15 @@ public sealed class ToolContractPayloadBudgetTests {
 		overBudget.Should().BeEmpty(
 			because: $"no detail=full reply may exceed {ToolContractShortForm.InlineReplyBudgetBytes} bytes, the size "
 				+ "below which Copilot CLI passes a tool reply inline instead of writing it to a file");
+		shortened.Should().BeEmpty(
+			because: "an explicit detail=full of ONE tool is the full contract - whole or as part 1/N - never its short "
+				+ "form: the short form of an explicit full cost one extra request, or went unnoticed (CAADT 16385358)");
 		badPages.Should().BeEmpty(
-			because: "a contract too large for one reply is served page by page, each page inline, the pages together "
-				+ $"the whole contract, in at most {MaxFullContractParts} pages - shorten a contract that needs more");
-		degraded.Should().NotBeEmpty(
-			because: "anti-vacuity: the process-designer contracts are ~35 KB in full, so the degraded shape is exercised");
+			because: "a contract too large for one reply is served part by part, each part inline with the call that "
+				+ $"returns the next, the parts together the whole contract, in at most {MaxFullContractParts} parts - "
+				+ "shorten a contract that needs more");
+		paged.Should().NotBeEmpty(
+			because: "anti-vacuity: the process-designer contracts are ~35 KB in full, so the paged shape is exercised");
 	}
 
 	[TestCase(null)]
@@ -328,8 +339,13 @@ public sealed class ToolContractPayloadBudgetTests {
 		WithinBudget(reply).Should().BeTrue(
 			because: $"measured {ToolContractShortForm.MeasureBytes(reply)} bytes (Fit) and {McpResultSize.Of(reply)} "
 				+ $"bytes as written against {ToolContractShortForm.InlineReplyBudgetBytes}");
-		reply.Tools!.Select(contract => contract.Name).Concat(reply.Omitted ?? []).Should().Equal(toolNames,
-			because: "a contract that does not fit is named in omitted, never dropped, and the order is kept");
+		reply.Tools!.Select(contract => contract.Name).Concat(reply.Omitted ?? []).Should().BeEquivalentTo(toolNames,
+			because: "a contract that does not fit is named in omitted, never dropped");
+		reply.Tools!.Select(contract => contract.Name).Should().Equal(
+			toolNames.Where(name => reply.Tools!.Any(contract => contract.Name == name)),
+			because: "the returned contracts keep the request order");
+		reply.Omitted.Should().Equal(toolNames.Where(name => reply.Omitted!.Contains(name)),
+			because: "the omitted names keep the request order too");
 		reply.Omitted.Should().NotBeNullOrEmpty(because: "anti-vacuity: the whole catalog does not fit one reply");
 		reply.Notice.Should().Contain(reply.Omitted![0], because: "the notice names what was left out and how to get it");
 	}
@@ -414,6 +430,57 @@ public sealed class ToolContractPayloadBudgetTests {
 			reply.Notice.Should().NotBeNull(because: "a detail=full reply that holds contracts short says so");
 		}
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108230: the seven-tool detail=full request recorded in CAADT build 16385358 (phone-number-behaviors, call #40) returned ONE contract, create-app in its short form, in 8 KB of an 18 KB reply, because the large second contract evicted everything after it. It now returns more than one contract, leaves out only what does not fit, uses its budget, and holds no contract short whose full form fits.")]
+	public void GetToolContracts_ShouldPackTheRecordedSevenToolFullRequest_InsteadOfReturningOneShortContract() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolOverDefaultSurface();
+
+		// Act
+		ToolContractGetResponse reply = tool.GetToolContracts(
+			new ToolContractGetArgs(RecordedSevenToolRequest, ToolContractShortForm.FullDetail));
+		int replyBytes = ToolContractShortForm.MeasureBytes(reply);
+		Dictionary<string, ToolContractDefinition> shortAlone = RecordedSevenToolRequest.ToDictionary(name => name,
+			name => tool.GetToolContracts(new ToolContractGetArgs([name], ToolContractShortForm.ShortDetail)).Tools!.Single());
+		string[] shortThoughFullFits = [.. reply.Tools!
+			.Where(contract => contract.Detail == ToolContractShortForm.ShortDetail)
+			.Where(contract => replyBytes + contract.FullContractBytes!.Value
+				- ToolContractShortForm.MeasureBytes(shortAlone[contract.Name]) <= ToolContractShortForm.InlineReplyBudgetBytes)
+			.Select(contract => contract.Name)];
+		// The smallest an omitted contract can add: its short form with its error codes and output carried by another.
+		string[] omittedThoughItFits = [.. (reply.Omitted ?? [])
+			.Where(name => replyBytes + ToolContractShortForm.MeasureBytes(shortAlone[name])
+				<= ToolContractShortForm.InlineReplyBudgetBytes)];
+		TestContext.Out.WriteLine($"{replyBytes} bytes; returned {string.Join(", ", reply.Tools!.Select(contract => $"{contract.Name}:{contract.Detail ?? "full"}"))}; omitted {string.Join(", ", reply.Omitted ?? [])}");
+
+		// Assert
+		WithinBudget(reply).Should().BeTrue(
+			because: $"measured {replyBytes} bytes (Fit) and {McpResultSize.Of(reply)} bytes as written against "
+				+ $"{ToolContractShortForm.InlineReplyBudgetBytes}");
+		reply.Tools!.Count.Should().BeGreaterThan(1,
+			because: "the recorded reply carried one contract of seven; the agent then spent four single-tool calls and "
+				+ "never read three of the contracts");
+		reply.Tools!.Select(contract => contract.Name).Concat(reply.Omitted ?? []).Should()
+			.BeEquivalentTo(RecordedSevenToolRequest, because: "every name is returned or named in omitted");
+		reply.Tools!.Select(contract => contract.Name).Should().Contain("create-sys-setting",
+			because: "a contract requested AFTER the one that does not fit is still returned");
+		shortThoughFullFits.Should().BeEmpty(
+			because: "a contract comes back short only when its full form does not fit beside the others");
+		omittedThoughItFits.Should().BeEmpty(
+			because: "a contract is omitted only when even its short form does not fit beside the others");
+		replyBytes.Should().BeGreaterThan(ToolContractShortForm.InlineReplyBudgetBytes / 2,
+			because: "the recorded reply used 7,967 of 18,432 bytes; a packed reply uses its budget");
+		reply.Notice.Should().Contain("Omitted to stay inline").And.Contain(reply.Omitted![0],
+			because: "what was left out is named with how to read it");
+	}
+
+	// phone-number-behaviors call #40 of CAADT build 16385358, in the order the agent sent it.
+	private static readonly string[] RecordedSevenToolRequest = [
+		"create-app", "sync-schemas", "create-sys-setting", "create-page", "sync-pages", "create-page-business-rules",
+		"validate-page"
+	];
 
 	[Test]
 	[Category("Unit")]

@@ -272,6 +272,12 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 				context.CancellationTokenSource.Token);
 			ToolContractDefinition contract = EntitySchemaStructuredResultParser
 				.Extract<ToolContractGetResponse>(callResult).Tools!.Single(tool => tool.Name == toolName);
+			// detail=full of a contract larger than one inline reply is part 1/N of it (ENG-108230); the gate is on
+			// the whole description, so every part is read.
+			if (contract.Part is not null) {
+				contract = await ToolContractPages.ReadCompleteAsync(context.Session, toolName,
+					context.CancellationTokenSource.Token);
+			}
 			string description = Regex.Replace(contract.Description, @"\s+", " ", RegexOptions.None, RegexTimeout);
 			unconditional.AddRange(Regex.Matches(description, @"install-process-builder(?<after>.{0,40})",
 					RegexOptions.None, RegexTimeout)

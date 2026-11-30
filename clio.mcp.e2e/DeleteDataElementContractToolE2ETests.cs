@@ -181,9 +181,9 @@ public sealed class DeleteDataElementContractToolE2ETests : McpContractFixtureBa
 		ToolContractGetResponse contracts =
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
 		ToolContractDefinition contract = contracts.Tools!.Single(definition => definition.Name == toolName);
-		// detail=full of a contract larger than one inline reply is its short form since ENG-108230; the full text is
-		// read page by page, as an agent reads it.
-		if (detail == ToolContractShortForm.FullDetail && contract.Detail == ToolContractShortForm.ShortDetail) {
+		// detail=full of a contract larger than one inline reply is part 1/N of it since ENG-108230; the full text is
+		// read part by part, as an agent reads it.
+		if (contract.Part is not null) {
 			contract = await ToolContractPages.ReadCompleteAsync(context.Session, toolName,
 				context.CancellationTokenSource.Token);
 		}

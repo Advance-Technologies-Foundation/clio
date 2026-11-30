@@ -96,7 +96,7 @@ public sealed class ToolContractGetTool {
 	// Before ENG-95885 the flat call bound `args` to null, fell through to the no-tool-names branch, and
 	// handed the agent the entire index back as a plausible success.
 	[McpRecoversUnknownArguments]
-	[Description("Returns clio MCP tool contracts. Omit tool-names for a compact index of ALL tools (names, purpose, safety flags); pass tool-names for their contracts, fitted to one inline reply whatever the detail: what it holds back is named, with how to read it. Misses go to not-found with suggestions.")]
+	[Description("Returns clio MCP tool contracts. Omit tool-names for a compact index of ALL tools (names, purpose, safety flags); pass tool-names for their contracts, fitted to one inline reply whatever the detail: what it holds back is named, with how to read it; one tool with detail=full is its full contract, in parts if large. Misses go to not-found with suggestions.")]
 	public ToolContractGetResponse GetToolContracts(
 		[Description("Parameters: tool-names, detail and part, all optional. Omit them for the compact index of all tools.")]
 		ToolContractGetArgs? args = null,
@@ -1269,7 +1269,9 @@ internal static class ToolContractCatalog {
 			return new ToolContractGetResponse(false, Error: new ToolContractError(InvalidPartCode,
 				$"{names[0]} has {pages.Count} part(s) of its full contract: pass part from 1 to {pages.Count}."));
 		}
-		return new ToolContractGetResponse(true, Tools: [pages[part - 1]]);
+		return pages.Count == 1
+			? new ToolContractGetResponse(true, Tools: [pages[0]])
+			: ToolContractShortForm.PageReply(pages[part - 1], part, pages.Count);
 	}
 
 	/// <summary>
@@ -1524,8 +1526,19 @@ internal static class ToolContractCatalog {
 		if (results.Count == 0) {
 			return new ToolContractGetResponse(false, Error: notFound[0].Error, NotFound: misses);
 		}
-		// ENG-108230: every detail is fitted within the inline budget, explicit full included; what the fitting holds
-		// back is named in omitted and notice, measured as part of the reply it describes.
+		// ENG-108230: ONE contract asked for in full is the full contract. Too large for one reply, it arrives as part
+		// 1/N with the call that returns the next part, never in its short form: an agent that got the short form of an
+		// explicit detail=full spent a second request on part=1, or built from the short form without noticing.
+		if (results.Count == 1 && ToolContractShortForm.IsDetail(detail, ToolContractShortForm.FullDetail)) {
+			IReadOnlyList<ToolContractDefinition> pages = ToolContractShortForm.Paginate(results[0]);
+			ToolContractGetResponse firstPage = ToolContractShortForm.PageReply(pages[0], 1, pages.Count, misses);
+			// With names that did not resolve beside it the page can pass the budget; the fitted reply below then holds.
+			if (pages.Count > 1 && ToolContractShortForm.MeasureBytes(firstPage) <= ToolContractShortForm.InlineReplyBudgetBytes) {
+				return firstPage;
+			}
+		}
+		// Every detail is fitted within the inline budget, explicit full included; what the fitting holds back is named
+		// in omitted and notice, measured as part of the reply it describes.
 		ToolContractShortForm.FittedContracts fitted = ToolContractShortForm.Apply(results, detail,
 			candidate => ToolContractShortForm.MeasureBytes(ToResponse(candidate, misses)),
 			// Fails closed: a tool whose destructiveness is unknown keeps the longer lead, and its warning.
@@ -1790,17 +1803,17 @@ internal static class ToolContractCatalog {
 		return new ToolContractDefinition(
 			ToolContractGetTool.ToolName,
 			$"Returns clio MCP tool contracts. Omit tool-names for a compact index of all tools for cheap discovery - one tool-index line per tool (name, resident and destructive markers, a purpose cut to {MaxToolIndexPurposeLength} characters) explained by legend; pass detail=index-entries (with no tool-names) for the same index as objects (name, purpose, contract-available, resident, destructive); pass tool-names to expand those tools' executable contracts; pass detail=full (with no tool-names) to expand every tool's full contract. "
-			+ $"A named lookup is FITTED to one inline reply of {ToolContractShortForm.InlineReplyBudgetBytes} bytes whatever the detail: every contract comes back in full when the reply fits, and otherwise the largest are replaced by their SHORT form until it does; when even all short they do not fit, the last requested are left out and named in omitted. "
+			+ $"A named lookup is FITTED to one inline reply of {ToolContractShortForm.InlineReplyBudgetBytes} bytes whatever the detail: every contract comes back in full when the reply fits, and otherwise the largest are replaced by their SHORT form until it does; when even all short they do not fit, the ones that do not fit beside the others are left out and named in omitted, and a contract comes back short only when its full form does not fit. "
 			+ "A short contract carries detail=\"short\" and full-contract-bytes, keeps the purpose of its description and every sentence carrying a safety marker - a confirmation, an ask/tell/warn-the-user rule, a prohibition, an irreversibility warning - wherever it stands, in the description or in a field, plus the input schema with its required list and validators, the error codes, preconditions, aliases, defaults, flows, deprecations and anti-patterns, and says in its description what it left out (the rest of the description, the examples, other field descriptions past their first sentence; a cut object or array input field keeps one compact example of its value). "
 			+ "The short create-business-process and modify-business-process contracts also carry a SHAPE block: the descriptor fields and element blocks, or every operation with its fields. "
 			+ "Pass detail=full with tool-names to get every named contract complete while that fits one reply - over it the reply is fitted the same way and its notice says which came back short; detail=short returns them all short. "
-			+ "A contract too large for one reply even alone says detail=full part=1..N in its short-form note: detail=full with that one tool and part=1, then 2, up to N, returns it page by page, page 1 with every member that is not split and each page with part \"k/N\"; the pages' descriptions concatenated are the description, and their fields and examples together are the contract's.",
+			+ "ONE tool with detail=full is never answered short: a contract too large for one reply arrives as part 1/N (part \"1/N\", and a notice spelling the next call), and part=2, up to N, returns the rest - page 1 with every member that is not split; the parts' descriptions concatenated are the description, and their fields and examples together are the contract's. Its short-form note names the same parts (detail=full part=1..N).",
 			new ToolInputSchemaContract(
 				[],
 				[
 					Field("tool-names", ArrayType, "Optional array of tool names. Omit for a compact index of all tools; pass names to expand their contracts, fitted to one reply (detail=full for all in full)."),
 					Field(DetailFieldName, StringType, "Optional detail level. Without tool-names: 'index' (default) returns the compact index as tool-index lines; 'index-entries' returns it as index objects; 'full' returns every tool's full contract. With tool-names the reply always fits one inline reply: omit it to fit (the largest contracts come back short only when needed); 'full' returns every named contract complete while they fit, and otherwise the largest short, with a notice; 'short' returns every named contract in its short form. 'facts' (with or without tool-names) returns, under facts, what each tool does, for a host deciding how to treat a call."),
-					Field("part", IntegerType, "Optional page number, from 1: with detail=full (or no detail) and exactly ONE tool in tool-names, returns that page of the tool's full contract. A contract that fits one reply has one page, itself; a larger one names its page count in its short-form note (detail=full part=1..N). Any other combination, or a page past N, is refused with invalid-part.")
+					Field("part", IntegerType, "Optional part number, from 1: with detail=full (or no detail) and exactly ONE tool in tool-names, returns that part of the tool's full contract. detail=full alone returns part 1; each part's notice spells the call for the next. A contract that fits one reply has one part, itself. Any other combination, or a part past N, is refused with invalid-part.")
 				]),
 			EnvelopeOutput(
 				SuccessFieldName,
@@ -1845,7 +1858,7 @@ internal static class ToolContractCatalog {
 					["part"] = 2
 				})
 			],
-			Flow(["get-tool-contract"], "Call with no args first for the compact index of all tools, then call with specific tool-names for their contracts before execution (detail=full when a short form is not enough, with part=1..N when its note names pages)."),
+			Flow(["get-tool-contract"], "Call with no args first for the compact index of all tools, then call with specific tool-names for their contracts before execution (one tool with detail=full when a short form is not enough; a reply marked part 1/N continues with part=2..N)."),
 			[],
 			[]);
 	}

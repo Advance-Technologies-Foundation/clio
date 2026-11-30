@@ -2984,13 +2984,15 @@ public sealed class ToolContractGetToolTests {
 			because: "explicit Data Forge lookup should return the requested contracts");
 		result.Tools!.Select(contract => contract.Name).Should().Equal(requestedTools,
 			because: "the response should preserve the requested Data Forge tool order");
-		result.Tools.Should().Contain(contract =>
-				contract.Name == DataForgeTool.DataForgeInitializeToolName &&
-				contract.OutputContract.Fields.Any(field => field.Name == "status"),
+		// ENG-108230: a reply over the inline budget carries an output contract several tools share once, the later
+		// ones naming it in same-as, so the fields are read through that pointer, as an agent reads them.
+		ToolOutputContract OutputOf(string toolName) {
+			ToolOutputContract output = result.Tools!.Single(contract => contract.Name == toolName).OutputContract;
+			return output.SameAs is null ? output : OutputOf(output.SameAs);
+		}
+		OutputOf(DataForgeTool.DataForgeInitializeToolName).Fields.Should().Contain(field => field.Name == "status",
 			because: "the maintenance initialize contract should remain available through explicit lookup");
-		result.Tools.Should().Contain(contract =>
-				contract.Name == DataForgeTool.DataForgeUpdateToolName &&
-				contract.OutputContract.Fields.Any(field => field.Name == "status"),
+		OutputOf(DataForgeTool.DataForgeUpdateToolName).Fields.Should().Contain(field => field.Name == "status",
 			because: "the maintenance update contract should remain available through explicit lookup");
 		result.Tools.Should().OnlyContain(contract =>
 				contract.Description.Contains("Creatio platform version 10.0.0 or later"),

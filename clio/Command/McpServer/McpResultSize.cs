@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -44,7 +45,16 @@ internal static class McpResultSize
 	/// </summary>
 	/// <param name="reply">The reply text the command writes.</param>
 	/// <returns>The UTF-8 byte count of the serialized result.</returns>
-	internal static long OfCommandReply(string reply) =>
+	internal static long OfCommandReply(string reply) => OfCommandReply([reply]);
+
+	/// <summary>
+	/// The size of the tool reply a command produces when it logs <paramref name="replies"/> as its info lines, in
+	/// order - a paged reply's marker and its slice (ENG-108230).
+	/// </summary>
+	/// <param name="replies">The reply texts the command writes, one info line each.</param>
+	/// <returns>The UTF-8 byte count of the serialized result.</returns>
+	internal static long OfCommandReply(params string[] replies) =>
 		// A correlation id of the real length, so the measured envelope is the one that ships.
-		Of(new CommandExecutionResult(0, [new InfoMessage(reply)], CorrelationId: Guid.Empty.ToString()));
+		Of(new CommandExecutionResult(0, [.. replies.Select(reply => (LogMessage)new InfoMessage(reply))],
+			CorrelationId: Guid.Empty.ToString()));
 }

@@ -3,6 +3,8 @@ description: since ENG-103023 every successful create/modify/new-version/set-act
 applies-to:
   - clio/Command/ProcessModel/ProcessDigest.cs
   - clio/Command/ProcessModel/ProcessWriteDigest.cs
+  - clio/Command/ProcessModel/ProcessReplyPager.cs
+  - clio.mcp.e2e/Support/Mcp/DescribedProcessGraph.cs
   - clio/Command/ProcessModel/IProcessDescriber.cs
   - clio/Command/ProcessModel/IProcessVersionLibReader.cs
   - clio/Command/DescribeProcessCommand.cs
@@ -49,11 +51,28 @@ layer `McpResultSize.Of` measures for every tool) - is at most 18000 bytes; othe
 3072 UTF-8 bytes with its `mode`/`fullChars`/`more` envelope. The graph is an escaped string inside that
 result, so each quote and backslash costs two bytes and a graph's character count understates the reply
 (the old 15000-character rule let a quote-heavy graph spill). An explicit `mode=full` is the old reply
-plus additive members while it fits the same 18000 bytes; `ReviewChain.full-reply.pre-ENG-103023.json` is that
-old reply, committed as a baseline. Over the line an explicit `mode=full` answers with the summary too, flagged
-`fullOverBudget: true` (ENG-108230: Copilot CLI asks for full and paged a 25 KB describe back from a file), and its
-`more` names the parts that read the graph whole instead of offering `mode=full` again: `element=<name>`,
-`mode=process` (the graph without elements and flows) and `mode=versions`.
+plus additive members, at every size; `ReviewChain.full-reply.pre-ENG-103023.json` is that old reply,
+committed as a baseline. Since ENG-108230 no describe reply is over the 18000 bytes, in any mode: a reply
+that is - an explicit `mode=full` of a large graph, and equally `element=<name>`, `mode=process`,
+`mode=versions` - is served in PARTS (`ProcessReplyPager`, `DescribeProcessCommand.BuildPagedReply`). The
+command writes two info messages: a marker,
+`PART k/N of <mode=full|element=X|...>: the next message is a slice of the reply (<total> chars in all, checksum <c>) ... Next call: describe-business-process environment-name=<e> process-name=<p> mode=full part=<k+1>.`,
+and right after it a slice of the exact reply text. (An argument-alias warning, when there is one, comes before
+the marker, and the parts are cut with room for it.) The marker's checksum hashes the reply TEXT, not the
+process: `ProcessDigest.Checksum` ignores layout and captions by design, so an element moved between two part
+calls would keep it while shifting every cut. On a credential-passthrough request the MCP boundary scrubs each
+message separately, so the command scrubs the whole reply BEFORE cutting it (`RedactReply`); cut first, a
+redacted value would change a slice's length or lie across two parts unredacted. The slices of parts 1..N appended in order ARE the unpaged reply,
+character for character; a slice is not JSON on its own. A part ends after an array item's comma when one
+lies within the last 128 characters that fit (`ProcessReplyPager.MaxBoundarySlackChars`) and is cut hard
+(never through a surrogate pair) otherwise; the slack is that small because ending on the last whole ELEMENT
+left parts 2.5 KB short and made the 34 KB graph of the measured run three calls instead of two. Without a mode a graph over the line is still the summary, which now also carries `fullParts`.
+The summary-for-an-explicit-full design this replaced (`fullOverBudget`, 2026-11-30) broke five stand e2e
+tests that read the graph through `mode=full`, made a 4-element read cost 9 calls in CAADT build 16385358,
+and would trip the CAADT guardrail (more than 10 consecutive calls of one tool) on any 11-element process;
+its `mode=process` also dropped method source that MCP offers nowhere else. A reader that parses ONE part
+of a multi-part reply gets a JSON error or, worse, nothing it recognises: read every part
+(`DescribedProcessGraph.ReadAllPartsAsync` in clio.mcp.e2e).
 
 The checksum leaves out the culture-resolved members clio reports: captions, descriptions, flow labels,
 display values, branch result captions (`results`), page and email texts (`recommendation`, `hint`,

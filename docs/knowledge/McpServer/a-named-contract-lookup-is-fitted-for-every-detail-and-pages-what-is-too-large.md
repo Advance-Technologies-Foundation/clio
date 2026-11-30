@@ -1,5 +1,5 @@
 ---
-description: every named get-tool-contract lookup - default, detail=short AND detail=full - is FITTED to one inline reply (18 432 bytes); large contracts come back SHORT, contracts that do not fit even short are named in omitted, and a contract larger than one reply alone is read whole only page by page with detail=full + part - a test or tool that needs full text must page it, and a duty survives shortening only when its wording carries a SafetyDuty marker
+description: every named get-tool-contract lookup - default, detail=short AND detail=full - is FITTED to one inline reply (18 432 bytes); large contracts come back SHORT, contracts that do not fit beside the others even short are named in omitted (skip-and-continue, not from the end), and ONE tool with detail=full is never short - a contract larger than one reply arrives as part 1/N and is read whole with part=2..N - so a test or tool that needs full text must read every part, and a duty survives shortening only when its wording carries a SafetyDuty marker
 applies-to:
   - clio/Command/McpServer/Tools/ToolContractShortForm.cs
   - clio/Command/McpServer/Tools/ToolContractGetTool.cs
@@ -23,17 +23,30 @@ over-counts the wire), whatever the `detail` (ENG-100154 for the default, ENG-10
   one at a time, by a short form marked `detail: "short"` and `full-contract-bytes`. A `full` reply that
   had to do this carries a `notice` naming the short ones and how to read each complete. `detail=short`
   shortens everything.
-- Still over with every contract short: the LAST requested contracts are left out and named in `omitted`
-  (plus the `notice`), in request order. Omitting from the end keeps every `same-as` valid - it always names
-  an EARLIER contract. A single contract is never omitted.
+- Still over with every contract short: the reply PACKS (`ToolContractShortForm.Pack`). Contracts are taken
+  in request order; one that does not fit beside those already taken is left out and named in `omitted`
+  (plus the `notice`), and the ones requested after it are still tried. What was kept is then fitted again,
+  and each short contract is tried in full once more (`ReExpand`), so a contract is short only when its full
+  form does not fit beside the others, and one is omitted only when even its short form does not. The
+  `same-as` pointers are computed on the kept set, so none names an omitted contract. A single contract is
+  never omitted. Until 2026-11-30 the reply dropped contracts from the END instead: a seven-tool
+  `detail=full` request whose SECOND contract was the large one (`sync-schemas`, 13.4 KB short) came back
+  as one short contract in 8 KB of the 18 KB reply (CAADT build 16385358, phone-number-behaviors).
+- ONE tool asked for with `detail=full` is never answered with its short form. That first version of
+  ENG-108230 did so, and in the same CAADT build one agent spent an extra request on `part=1` and another
+  built a process from the short form without noticing.
 - A contract whose reply does not fit even alone (measured 2026-11-30: `create-`, `modify-`,
   `describe-business-process`, ~35 KB each, almost all description; `create-entity-`, `create-page-`,
-  `update-entity-business-rules`, mostly input schema and examples) is read whole with `detail=full` and
-  `part=1..N` on that one tool: `ToolContractShortForm.Paginate` packs the description (cut at sentence ends
-  into runs of at most 2 000 characters), then each input field, output field and example, into pages that
-  each fit; page 1 also carries every member that is not split; each page is marked `part: "k/N"`. Its short
-  form's note says `detail=full part=1..N has all` instead of `detail=full has all`. Every one of them takes
-  two pages; `ToolContractPayloadBudgetTests.MaxFullContractParts` fails a contract that needs a third.
+  `update-entity-business-rules`, mostly input schema and examples) answers `detail=full` on that one tool
+  with part 1 of N directly, and `part=2..N` returns the rest: `ToolContractShortForm.Paginate` packs the
+  description (cut at sentence ends into runs of at most 400 characters), then each input field, output field
+  and example, into pages that each fit; page 1 also carries every member that is not split; each page is
+  marked `part: "k/N"` and its reply carries a `notice` spelling the next call
+  (`Next call: get-tool-contract tool-names=[<tool>] detail=full part=<k+1>.`), which the page is packed with
+  room for. Its short form's note says `detail=full part=1..N has all` instead of `detail=full has all`.
+  Every one of them takes two pages; `ToolContractPayloadBudgetTests.MaxFullContractParts` fails a contract
+  that needs a third. The runs are 400 characters, not 2 000, because at 2 000 the two pages of
+  `create-` and `describe-business-process` left up to 1.9 KB unused each and the notice then cost a third.
 - Lossless before lossy: in a reply over the budget, repeated error codes and output contracts are carried
   once (`same-as` naming the first contract carrying them), and a short contract leaves out its EMPTY
   `aliases`, `defaults`, `examples`, `fallback-flow` and `deprecations` (never null in a full contract, so a
@@ -61,12 +74,14 @@ pages keep every rule and cost two inline replies instead of a spilled file.
 
 **What breaks if you ignore it** — a test that asserts a large contract's description, examples or field
 text through any named lookup asserts the SHORT form: it fails on deep text, and worse, it PASSES
-VACUOUSLY if it measures size. Read complete contracts page by page: `ToolContractCompleteReader`
-(`GetCompleteContracts` / `ReadComplete`) in clio.tests, `ToolContractPages` in clio.mcp.e2e. A test that
-asserts a multi-tool reply carries every requested contract must accept `omitted`. A new duty worded
+VACUOUSLY if it measures size; through a single-tool `detail=full` it asserts PART 1 only. Read complete
+contracts part by part: `ToolContractCompleteReader` (`GetCompleteContracts` / `ReadComplete`) in clio.tests,
+`ToolContractPages` in clio.mcp.e2e. A test that asserts a multi-tool reply carries every requested contract
+must accept `omitted`, and must not assume the omitted ones are the last requested. A new duty worded
 outside the markers is silently dropped from a short form; add it to the hand-written
 `ShortLookup_Should_KeepTheReviewedDuty` cases. Lengthening a process tool's lead, a marked sentence, a
-field description or a call shape spends the seven-contract bundle's ~230 bytes of headroom (detail=full,
+field description or a call shape spends the seven-contract bundle's headroom - 123 bytes on 2026-11-30, after
+describe-business-process gained its `part` argument (detail=full,
 whose notice costs more than the default's), and
 `GetToolContracts_ShouldFitAllSevenProcessDesignerContractsInline_WhenRequestedTogether` then reports an
 omitted contract: pay by a swap - provenance first, then text a process guide already owns - never by

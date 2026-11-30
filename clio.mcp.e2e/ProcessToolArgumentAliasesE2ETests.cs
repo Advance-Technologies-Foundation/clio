@@ -107,16 +107,15 @@ public sealed class ProcessToolArgumentAliasesE2ETests : McpContractFixtureBase 
 		await using var arrange = Arrange(TimeSpan.FromMinutes(5));
 
 		// Act
-		CallToolResult callResult = await arrange.Session.CallToolAsync(
-			DescribeProcessTool.ToolName,
+		// Every part: the known process is ~58 K characters, far over one inline reply (ENG-108230), and the alias
+		// has to be accepted on each call.
+		CallToolResult callResult = await DescribedProcessGraph.DescribeAllPartsAsync(arrange.Session,
 			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = environmentName,
-					["processName"] = processCode,
-					// Without a mode a process over the 18,000-byte reply threshold comes back as a summary, which
-					// carries no buildType (ENG-103023).
-					["mode"] = "full"
-				}
+				["environment-name"] = environmentName,
+				["processName"] = processCode,
+				// Without a mode a process over the 18,000-byte reply threshold comes back as a summary, which
+				// carries no buildType (ENG-103023).
+				["mode"] = "full"
 			},
 			arrange.CancellationTokenSource.Token);
 		string text = string.Concat(callResult.Content.OfType<TextContentBlock>().Select(block => block.Text));

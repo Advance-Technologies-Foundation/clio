@@ -214,10 +214,10 @@ public sealed class DescribeProcessToolE2ETests {
 	}
 
 	[Test]
-	[Description("ENG-103023: over the real MCP path, mode=summary, mode=versions, mode=process and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, and an explicit mode=full is the whole graph while it fits the inline reply - over it, since ENG-108230, the summary flagged fullOverBudget that names the parts. No reply passes the spill line.")]
+	[Description("ENG-103023 / ENG-108230: over the real MCP path, mode=summary, mode=versions, mode=process and element=<name> each answer with the mode they name, the summary and version views stay far below the ~20 KB spill line, an explicit mode=full is the whole graph whatever its size - read part by part when it is over the inline reply - and no single reply of any mode passes the spill line.")]
 	[AllureTag(ToolName)]
-	[AllureName("describe-business-process answers summary, versions, element and full modes")]
-	[AllureDescription("Describes the configured sandbox process five times - summary, versions, process, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, full carries the element graph or degrades to the flagged summary, and no reply passes Copilot's 20 480-byte spill line.")]
+	[AllureName("describe-business-process answers summary, versions, process, element and full modes")]
+	[AllureDescription("Describes the configured sandbox process five times - summary, versions, process, the first element by name, and full - and asserts each reply names its mode, the compact replies are under 8 KB on the wire, full carries the element graph (joined from its parts when paged), and no reply of any call passes Copilot's 20 480-byte spill line.")]
 	public async Task DescribeProcess_Should_AnswerEachMode_ForKnownProcess() {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
@@ -226,19 +226,22 @@ public sealed class DescribeProcessToolE2ETests {
 			["process-name"] = context.ProcessCode,
 			[key] = value
 		};
+		async Task<DescribedProcessGraph.AllParts> AllPartsAsync(string key, string value) =>
+			await DescribedProcessGraph.ReadAllPartsAsync(context.Session, Args(key, value),
+				context.CancellationTokenSource.Token);
 
 		// Act
-		CallToolResult summaryResult = await CallToolAsync(context, Args("mode", "summary"));
-		CallToolResult versionsResult = await CallToolAsync(context, Args("mode", "versions"));
-		CallToolResult fullResult = await CallToolAsync(context, Args("mode", "full"));
-		CallToolResult processResult = await CallToolAsync(context, Args("mode", "process"));
-		JsonObject summary = ReadDescribedGraph(summaryResult);
-		JsonObject versions = ReadDescribedGraph(versionsResult);
-		JsonObject full = ReadDescribedGraph(fullResult);
-		JsonObject process = ReadDescribedGraph(processResult);
-		string firstElement = summary["elements"]!.AsArray()[0]!["name"]!.GetValue<string>();
-		CallToolResult elementResult = await CallToolAsync(context, Args("element", firstElement));
-		JsonObject element = ReadDescribedGraph(elementResult);
+		DescribedProcessGraph.AllParts summaryParts = await AllPartsAsync("mode", "summary");
+		DescribedProcessGraph.AllParts versionsParts = await AllPartsAsync("mode", "versions");
+		DescribedProcessGraph.AllParts fullParts = await AllPartsAsync("mode", "full");
+		DescribedProcessGraph.AllParts processParts = await AllPartsAsync("mode", "process");
+		JsonObject summary = ReadDescribedGraph(summaryParts.Whole);
+		JsonObject versions = ReadDescribedGraph(versionsParts.Whole);
+		JsonObject full = ReadDescribedGraph(fullParts.Whole);
+		JsonObject process = ReadDescribedGraph(processParts.Whole);
+		string firstElement = full["elements"]!.AsArray()[0]!["name"]!.GetValue<string>();
+		DescribedProcessGraph.AllParts elementParts = await AllPartsAsync("element", firstElement);
+		JsonObject element = ReadDescribedGraph(elementParts.Whole);
 
 		// Assert
 		summary["mode"]!.GetValue<string>().Should().Be("summary", because: "the reply names its mode");
@@ -249,25 +252,20 @@ public sealed class DescribeProcessToolE2ETests {
 		element["mode"]!.GetValue<string>().Should().Be("element", because: "the reply names its mode");
 		element["element"]!["name"]!.GetValue<string>().Should().Be(firstElement,
 			because: "the element view returns the element that was asked for");
-		if (full["mode"]?.GetValue<string>() == "summary") {
-			full["fullOverBudget"]!.GetValue<bool>().Should().BeTrue(
-				because: "an explicit full over the inline line says it was withheld (ENG-108230)");
-			full["more"]!.GetValue<string>().Should().Contain("element=<name>").And.Contain("mode=process",
-				because: "the withheld graph is named with the parts that read it whole");
-		} else {
-			full["elements"]!.AsArray()[0]!["buildType"].Should().NotBeNull(
-				because: "an explicit full that fits is the whole graph, as before ENG-103023");
-		}
+		full["mode"].Should().BeNull(
+			because: "an explicit full is the graph itself, never the summary, whatever its size (ENG-108230)");
+		full["elements"]!.AsArray()[0]!["buildType"].Should().NotBeNull(
+			because: "an explicit full is the whole graph, as before ENG-103023");
 		process["mode"]!.GetValue<string>().Should().Be("process", because: "the reply names its mode");
 		process["elements"].Should().BeNull(because: "the process view leaves the elements to element=<name>");
-		process["elementCount"]!.GetValue<int>().Should().Be(summary["elements"]!.AsArray().Count
-				+ (summary["omitted"]?["elements"]?.GetValue<int>() ?? 0),
-			because: "the process view counts the elements the summary lists");
-		foreach (CallToolResult compact in new[] { summaryResult, versionsResult }) {
+		process["elementCount"]!.GetValue<int>().Should().Be(full["elements"]!.AsArray().Count,
+			because: "the process view counts the elements the graph carries");
+		foreach (CallToolResult compact in new[] { summaryParts.Whole, versionsParts.Whole }) {
 			JsonSerializer.Serialize(compact).Length.Should().BeLessThan(8_192,
 				because: "the compact views exist to stay far below the spill line");
 		}
-		foreach (CallToolResult reply in new[] { summaryResult, versionsResult, fullResult, processResult, elementResult }) {
+		foreach (CallToolResult reply in new[] { summaryParts, versionsParts, fullParts, processParts, elementParts }
+			.SelectMany(parts => parts.Parts)) {
 			System.Text.Encoding.UTF8.GetByteCount(string.Concat((reply.Content ?? []).OfType<TextContentBlock>()
 				.Select(block => block.Text))).Should().BeLessThanOrEqualTo(20_480,
 					because: "Copilot CLI writes a reply over 20 480 bytes to a file and pages it back (ENG-108230)");
@@ -277,7 +275,7 @@ public sealed class DescribeProcessToolE2ETests {
 	// One reader for all three process-designer fixtures: the escaping trap it exists for caught the two
 	// siblings that hand-rolled a substring check instead.
 	private static JsonObject ReadDescribedGraph(CallToolResult callResult) =>
-		DescribedProcessGraph.ReadAny(callResult);
+		DescribedProcessGraph.Read(callResult);
 
 	private static IEnumerable<int?> VersionNumbers(JsonObject graph) =>
 		graph["versions"]!.AsArray().Select(member => (int?)member!["version"]?.GetValue<int>());
@@ -338,7 +336,8 @@ public sealed class DescribeProcessToolE2ETests {
 	private sealed record VersionFamily(string RootName, string ActiveName);
 
 	// The fixtures above assert on the whole graph, so they ask for it: without a mode a graph whose reply would
-	// pass 18,000 bytes comes back as the summary (ENG-103023). The mode tests pass their own mode.
+	// pass 18,000 bytes comes back as the summary (ENG-103023). The mode tests pass their own mode. Every part is
+	// read and joined (ENG-108230): the known product process is ~58 K characters, several inline replies.
 	private static async Task<CallToolResult> CallToolAsync(ArrangeContext context, Dictionary<string, object?> args) {
 		if (!args.ContainsKey("mode") && !args.ContainsKey("element")) {
 			args["mode"] = "full";
@@ -347,9 +346,7 @@ public sealed class DescribeProcessToolE2ETests {
 			await context.Session.ListReachableToolNamesAsync(context.CancellationTokenSource.Token);
 		toolNames.Should().Contain(ToolName,
 			because: "the describe-business-process tool must be discoverable via the get-tool-contract compact index before the end-to-end call");
-		return await context.Session.CallToolAsync(
-			ToolName,
-			new Dictionary<string, object?> { ["args"] = args },
+		return await DescribedProcessGraph.DescribeAllPartsAsync(context.Session, args,
 			context.CancellationTokenSource.Token);
 	}
 

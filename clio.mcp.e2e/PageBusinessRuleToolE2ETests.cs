@@ -160,8 +160,12 @@ public sealed class PageBusinessRuleToolE2ETests : McpContractFixtureBase {
 			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
 
 		// Assert
-		ToolContractDefinition contract = contracts.Tools.Should().ContainSingle(tool => tool.Name == ToolName,
-			because: "get-tool-contract must expand the create-page-business-rules contract").Which;
+		contracts.Tools.Should().ContainSingle(tool => tool.Name == ToolName,
+			because: "get-tool-contract must expand the create-page-business-rules contract");
+		// This contract is larger than one inline reply, so detail=full is part 1/N of it (ENG-108230); the field is
+		// read from the contract joined from every part.
+		ToolContractDefinition contract = await ToolContractPages.ReadCompleteAsync(arrangeContext.Session, ToolName,
+			arrangeContext.CancellationTokenSource.Token);
 		string rulesDescription = contract.InputSchema.Properties.Single(field => field.Name == "rules").Description;
 		rulesDescription.Should().Contain("virtual view-model attributes").And.Contain("lookup paths or forward references")
 			.And.Contain("'PageParameters.<Name>'").And.Contain("_ActiveStep",

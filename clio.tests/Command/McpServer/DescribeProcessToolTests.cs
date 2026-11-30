@@ -70,6 +70,43 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("ENG-108230: the part argument reaches the command with mode and element, so part=2 of a paged reply is served rather than part 1 again; omitted, it stays empty; and the tool description, the part field and the prompt say that mode=full is always the whole graph, served in parts behind a PART k/N marker - none of them still says a large graph comes back as the summary for mode=full.")]
+	public void DescribeProcess_ShouldMapPart_AndDocumentPaging() {
+		// Arrange
+		FakeDescribeProcessCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<DescribeProcessCommand>(Arg.Any<EnvironmentOptions>()).Returns(resolvedCommand);
+		DescribeProcessTool tool = new(resolvedCommand, ConsoleLogger.Instance, commandResolver);
+		string description = typeof(DescribeProcessTool).GetMethod(nameof(DescribeProcessTool.DescribeProcess))!
+			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+			.Cast<System.ComponentModel.DescriptionAttribute>().Single().Description;
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Act
+		tool.DescribeProcess(new DescribeProcessArgs("dev", "UsrProcess_493d4c9", Mode: "full", Element: "Task1", Part: 2));
+		DescribeProcessOptions paged = resolvedCommand.CapturedOptions!;
+		tool.DescribeProcess(new DescribeProcessArgs("dev", "UsrProcess_493d4c9", Mode: "full"));
+		DescribeProcessOptions unpaged = resolvedCommand.CapturedOptions!;
+
+		// Assert
+		paged.Part.Should().Be(2, because: "the requested part must reach the command");
+		paged.Mode.Should().Be("full", because: "the mode travels with the part");
+		paged.Element.Should().Be("Task1", because: "element and mode=full are accepted together");
+		unpaged.Part.Should().BeNull(because: "an omitted part is left to the command, which returns part 1");
+		DescribeProcessTool.ValidArgsHint.Should().Contain("part",
+			because: "the refusal of an unknown argument lists every valid one");
+		description.Should().Contain("mode=full is ALWAYS the whole graph").And.Contain("PART k/N").And.Contain("part=2..N",
+			because: "the tool says how a graph over the inline line is read whole");
+		description.Should().NotContain("with or without mode=full",
+			because: "an explicit mode=full no longer degrades to the summary");
+		prompt.Should().Contain("`mode: full` is ALWAYS the whole graph").And.Contain("PART 1/N").And.Contain("`part: 2`",
+			because: "the prompt teaches the same paging the tool performs");
+		prompt.Should().NotContain("unless you",
+			because: "the stale sentence said mode: full returns a large graph in one reply");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Omitted optional culture falls back to the command default so MCP and CLI stay aligned.")]
 	public void DescribeProcess_ShouldUseDefaultCulture_WhenCultureOmitted() {
 		// Arrange

@@ -37,9 +37,13 @@ public static class DescribeProcessPrompt {
 		   `flows` (name, source, target, kind, `label`, `geometry`, and on a branch its `condition` plus
 		   `branchesOnActivityResult`, `results` and `resultsActivity`), and process `parameters` (a merged one
 		   reports `mergeFrom` instead of its formula, and replays as is) — not raw
-		   metadata. A graph whose reply would exceed 18000 bytes comes back as `mode: summary` (elements, flows as
-		   `from -> to`, start signals, start timers, parameters - a merged one with its `mergeFrom` - version, checksum) unless you
-		   pass `mode: full`; ask
+		   metadata. No reply exceeds 18000 bytes. Without `mode`, a graph whose reply would be larger comes back as
+		   `mode: summary` (elements, flows as `from -> to`, start signals, start timers, parameters - a merged one
+		   with its `mergeFrom` - version, checksum, and `fullParts`, the number of calls the whole graph takes).
+		   `mode: full` is ALWAYS the whole graph: when it is larger than one reply a message starting
+		   `PART 1/N of mode=full` spells the next call, and the message right after it is a slice of the graph text
+		   (not JSON on its own) - call again with `part: 2` up to `part: N`, append the slices in order, then parse.
+		   Never narrate from one part as if it were the process. Ask
 		   `element: <name>` for one element in full, which is usually what a narration step needs.
 		   Each element also carries its diagram placement as `position` (the shape's TOP-LEFT corner) and
 		   `size`; each flow carries `geometry` - `start`, `points[]`, `end`, `exitSide`, `entrySide` - which
