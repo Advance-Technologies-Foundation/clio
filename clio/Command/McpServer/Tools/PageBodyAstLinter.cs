@@ -1386,7 +1386,7 @@ internal static partial class PageBodyAstLinter {
 	// fires on EVERY attribute change, so an unscoped handler that writes an attribute re-enters on its
 	// OWN write — with a value that is no longer the one it expected — and typically clears the field it
 	// just set (or loops). The canonical scope is an early attributeName guard that returns through next
-	// when the changed attribute is not the target (page-schema-handlers guidance). requestArgumentPropertyName
+	// when the changed attribute is not the target (page-schema-handlers-context guidance). requestArgumentPropertyName
 	// does NOT scope this handler — it is silently ignored, which is exactly the trap this rule surfaces. No
 	// regex counterpart in SchemaValidationService / SchemaHandlerValidationService — the self-retrigger
 	// footgun is a data-flow shape, not a token match. Warning severity — the page still saves and renders,
@@ -1438,7 +1438,7 @@ internal static partial class PageBodyAstLinter {
 		}
 		budget.TryAdd(RuleHandlerAttributeChangeUnscopedWrite, LintSeverity.Warning,
 			requestProp.Location.Start.Line, requestProp.Location.Start.Column + 1,
-			() => "A `crt.HandleViewModelAttributeChangeRequest` handler that writes a view-model attribute via `$context.set(...)` is not scoped to the triggering attribute, so it re-fires on its own write and can clear the value or loop. Scope it with an early guard: `if (request.attributeName !== \"<Attr>\") return next?.handle(request);` (per page-schema-handlers guidance). If the write is an intentional cross-field recompute, still guard it so it does not re-enter on its own write — skip when `request.attributeName` is the attribute you are writing. Note: `requestArgumentPropertyName` does NOT scope this handler — it is silently ignored.");
+			() => "A `crt.HandleViewModelAttributeChangeRequest` handler that writes a view-model attribute via `$context.set(...)` is not scoped to the triggering attribute, so it re-fires on its own write and can clear the value or loop. Scope it with an early guard: `if (request.attributeName !== \"<Attr>\") return next?.handle(request);` (per page-schema-handlers-context guidance). If the write is an intentional cross-field recompute, still guard it so it does not re-enter on its own write — skip when `request.attributeName` is the attribute you are writing. Note: `requestArgumentPropertyName` does NOT scope this handler — it is silently ignored.");
 	}
 
 	// Like TryGetInitProperty but ALSO accepts shorthand-method properties (`handler(r, n) {}`), whose
