@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 
@@ -35,7 +37,26 @@ internal static class DescribedProcessGraph {
 	/// </summary>
 	/// <param name="callResult">The result of a describe-business-process tool call.</param>
 	/// <returns>The graph as a parsed object.</returns>
+	/// <remarks>
+	/// ENG-108230: an explicit mode=full of a graph over the 18,000-byte inline reply answers with the summary, flagged
+	/// <c>fullOverBudget</c>. Read fails on that reply with a pointer to <see cref="ReadWholeAsync"/>, so a fixture
+	/// whose process grew past the line fails on the cause instead of on a missing member further down.
+	/// </remarks>
 	internal static JsonObject Read(CallToolResult callResult) {
+		JsonObject graph = ReadAny(callResult);
+		(graph["fullOverBudget"]?.GetValue<bool>() ?? false).Should().BeFalse(
+			because: "mode=full of this process answered with the summary: its graph is over the inline reply, so read "
+				+ "it with DescribedProcessGraph.ReadWholeAsync (mode=process plus element=<name>) instead");
+		return graph;
+	}
+
+	/// <summary>
+	/// Returns whatever describe-business-process reported - the graph, the summary or another view - failing the calling
+	/// test only when the envelope carries none.
+	/// </summary>
+	/// <param name="callResult">The result of a describe-business-process tool call.</param>
+	/// <returns>The reply as a parsed object.</returns>
+	internal static JsonObject ReadAny(CallToolResult callResult) {
 		string text = string.Concat(callResult.Content.OfType<TextContentBlock>().Select(block => block.Text));
 		JsonNode envelope = JsonNode.Parse(text);
 		envelope.Should().NotBeNull(because: "the MCP tool must answer with a parsable envelope");
@@ -45,6 +66,65 @@ internal static class DescribedProcessGraph {
 		graph.Should().NotBeNull(
 			because: $"describe-business-process must report a graph carrying schemaUId; the envelope was: {text}");
 		return graph!;
+	}
+
+	/// <summary>
+	/// Reads a process's WHOLE graph over the real MCP path, the way an agent does since ENG-108230: mode=full while the
+	/// graph fits one inline reply, and otherwise mode=process plus element=&lt;name&gt; for every element the summary
+	/// lists, joined into one graph (elements in summary order; flows from each element view's flowsIn and flowsOut,
+	/// once each, plus the process view's unattachedFlows).
+	/// </summary>
+	internal static async Task<JsonObject> ReadWholeAsync(McpServerSession session, string environmentName,
+		string processName, CancellationToken cancellationToken) {
+		JsonObject full = ReadAny(await DescribeAsync(session, environmentName, processName,
+			new Dictionary<string, object?> { ["mode"] = "full" }, cancellationToken));
+		if (!(full["fullOverBudget"]?.GetValue<bool>() ?? false)) {
+			return full;
+		}
+		(full["omitted"]?["elements"]?.GetValue<int>() ?? 0).Should().Be(0,
+			because: "the summary must name every element for the graph to be read element by element");
+		JsonObject graph = ReadAny(await DescribeAsync(session, environmentName, processName,
+			new Dictionary<string, object?> { ["mode"] = "process" }, cancellationToken));
+		JsonArray unattached = graph["unattachedFlows"] as JsonArray ?? [];
+		foreach (string member in new[] { "mode", "checksum", "elementCount", "flowCount", "omitted", "unattachedFlows" }) {
+			graph.Remove(member);
+		}
+		JsonArray elements = [];
+		List<JsonNode> flows = [];
+		HashSet<string> seen = new(System.StringComparer.Ordinal);
+		void AddFlow(JsonNode? flow) {
+			if (flow is not null && seen.Add(flow.ToJsonString())) {
+				flows.Add(flow.DeepClone());
+			}
+		}
+		foreach (JsonNode? entry in full["elements"]!.AsArray()) {
+			string name = entry!["name"]!.GetValue<string>();
+			JsonObject view = ReadAny(await DescribeAsync(session, environmentName, processName,
+				new Dictionary<string, object?> { ["element"] = name }, cancellationToken));
+			elements.Add(view["element"]!.DeepClone());
+			foreach (JsonNode? flow in (view["flowsIn"] as JsonArray ?? []).Concat(view["flowsOut"] as JsonArray ?? [])) {
+				AddFlow(flow);
+			}
+		}
+		foreach (JsonNode? flow in unattached) {
+			AddFlow(flow);
+		}
+		graph["elements"] = elements;
+		graph["flows"] = new JsonArray([.. flows]);
+		return graph;
+	}
+
+	private static async Task<CallToolResult> DescribeAsync(McpServerSession session, string environmentName,
+		string processName, Dictionary<string, object?> view, CancellationToken cancellationToken) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = environmentName,
+			["process-name"] = processName
+		};
+		foreach (KeyValuePair<string, object?> pair in view) {
+			args[pair.Key] = pair.Value;
+		}
+		return await session.CallToolAsync(Clio.Command.McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = args }, cancellationToken);
 	}
 
 	/// <summary>

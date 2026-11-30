@@ -277,7 +277,7 @@ public sealed class DescribeProcessToolE2ETests {
 	// One reader for all three process-designer fixtures: the escaping trap it exists for caught the two
 	// siblings that hand-rolled a substring check instead.
 	private static JsonObject ReadDescribedGraph(CallToolResult callResult) =>
-		DescribedProcessGraph.Read(callResult);
+		DescribedProcessGraph.ReadAny(callResult);
 
 	private static IEnumerable<int?> VersionNumbers(JsonObject graph) =>
 		graph["versions"]!.AsArray().Select(member => (int?)member!["version"]?.GetValue<int>());

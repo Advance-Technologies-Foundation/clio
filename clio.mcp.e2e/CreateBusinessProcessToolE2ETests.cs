@@ -2109,9 +2109,9 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		""";
 
 	[Test]
-	[Description("ENG-103023 over the real MCP path: describe-business-process with NO mode on a process whose full reply would pass the 18,000-byte spill line answers with mode=summary, carries fullChars and the way to more, and stays far below the line; an explicit mode=full still returns the whole graph.")]
+	[Description("ENG-103023 / ENG-108230 over the real MCP path: describe-business-process on a process whose whole graph is past the 18,000-byte inline reply answers with mode=summary - with NO mode and with an explicit mode=full alike (the latter flagged fullOverBudget) - carries fullChars and names the parts that read the graph whole, stays far below the line, and those parts (mode=process plus element=<name>) do return every element.")]
 	[AllureTag(DescribeProcessTool.ToolName)]
-	[AllureName("describe-business-process answers a large process with the summary by default")]
+	[AllureName("describe-business-process answers a large process with the summary, mode=full included, and serves it whole in parts")]
 	public async Task DescribeProcess_Should_AnswerALargeProcessWithTheSummary_WhenNoModeIsGiven() {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
@@ -2133,23 +2133,35 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			},
 			context.CancellationTokenSource.Token);
 		CallToolResult fullResult = await DescribeAsync(context, processName);
+		JsonObject whole = await DescribedProcessGraph.ReadWholeAsync(context.Session, context.EnvironmentName,
+			processName, context.CancellationTokenSource.Token);
 
 		// Assert
-		long fullBytes = System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullResult));
+		JsonObject summary = DescribedProcessGraph.ReadAny(defaultResult);
+		JsonObject fullAnswer = DescribedProcessGraph.ReadAny(fullResult);
 		long defaultBytes = System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(defaultResult));
-		fullBytes.Should().BeGreaterThan(18_000,
-			because: "anti-vacuity: the full reply of this process must be past the line for the default to matter");
-		JsonObject summary = DescribedProcessGraph.Read(defaultResult);
+		long fullAnswerBytes = System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullResult));
+		// Anti-vacuity on what the stand really returns: fullChars is the length of the whole graph, and the reply
+		// carrying it is never shorter than the graph, so a graph over 18,000 characters is a reply past the line.
+		// (Since ENG-108230 no describe reply is that large, so the graph cannot be measured as a mode=full reply.)
+		summary["fullChars"]!.GetValue<int>().Should().BeGreaterThan(18_000,
+			because: "anti-vacuity: the whole graph of this process must be past the line for the summary to matter");
 		summary["mode"]!.GetValue<string>().Should().Be("summary",
 			because: "without a mode, a process whose full reply would spill is answered with the summary");
-		summary["fullChars"]!.GetValue<int>().Should().BeGreaterThan(0,
-			because: "the summary says what mode=full would cost");
-		summary["more"]!.GetValue<string>().Should().Contain("mode=full",
-			because: "the summary names the way to the whole graph");
+		summary["more"]!.GetValue<string>().Should().Contain("element=<name>").And.Contain("mode=process",
+			because: "the summary names the parts that read the whole graph");
 		defaultBytes.Should().BeLessThan(8_192,
 			because: "the summary reply exists to stay far below the ~20 KB spill line");
-		DescribedProcessGraph.Read(fullResult)["elements"]!.AsArray().Count.Should().BeGreaterThan(30,
-			because: "an explicit mode=full still returns every element");
+		fullAnswer["mode"]!.GetValue<string>().Should().Be("summary",
+			because: "an explicit mode=full of a graph past the line is answered with the summary too (ENG-108230)");
+		fullAnswer["fullOverBudget"]!.GetValue<bool>().Should().BeTrue(
+			because: "the caller asked for full and must see that it was withheld, not silently replaced");
+		fullAnswerBytes.Should().BeLessThan(8_192,
+			because: "Copilot CLI asks for mode=full and wrote a 25 KB describe to a file it paged back");
+		whole["elements"]!.AsArray().Count.Should().BeGreaterThanOrEqualTo(32,
+			because: "mode=process plus element=<name> return every element: the start, 30 tasks and the end");
+		whole["flows"]!.AsArray().Count.Should().BeGreaterThanOrEqualTo(31,
+			because: "each element view carries its flows, so the parts together carry every flow once");
 	}
 
 	// A start, taskCount chained performTask elements and an end: large enough that the full describe reply passes
