@@ -247,5 +247,8 @@ jobs:
         run: |
           $version = "${{ steps.extract_version.outputs.VERSION }}"
           echo "Publishing clio package version $version to NuGet..."
-          dotnet nuget push ".\output\*.nupkg" --api-key ${{ secrets.CLIO_NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+          # The package is ~110 MB; from the self-hosted runner the default 300 s push
+          # timeout is not always enough (8.1.0.161 timed out mid-upload). --skip-duplicate
+          # keeps a re-run green when an earlier attempt's upload did reach NuGet.
+          dotnet nuget push ".\output\*.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --timeout 1800 --skip-duplicate
           echo "Successfully published clio $version to NuGet!"
