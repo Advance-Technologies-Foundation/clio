@@ -15,6 +15,7 @@ public class DeleteSchemaTool(
 	IToolCommandResolver commandResolver) : BaseTool<DeleteSchemaOptions>(command, logger, commandResolver) {
 
 	internal const string DeleteSchemaToolName = "delete-schema";
+	internal const string SchemaUidArgumentName = "schema-uid";
 
 	/// <summary>
 	/// Spellings an agent is likely to use for an argument of this tool, mapped to the wire name. A misspelled guard
@@ -24,10 +25,10 @@ public class DeleteSchemaTool(
 		new Dictionary<string, string>(McpToolArgumentSupport.EnvironmentNameAliases, StringComparer.OrdinalIgnoreCase) {
 			["expected-checksum"] = "checksum",
 			["expectedChecksum"] = "checksum",
-			["schemaUId"] = "schema-uid",
-			["schema-u-id"] = "schema-uid",
-			["schemaUid"] = "schema-uid",
-			["target-schema-uid"] = "schema-uid",
+			["schemaUId"] = SchemaUidArgumentName,
+			["schema-u-id"] = SchemaUidArgumentName,
+			["schemaUid"] = SchemaUidArgumentName,
+			["target-schema-uid"] = SchemaUidArgumentName,
 			["packageName"] = "package-name",
 			["package"] = "package-name",
 			["schemaName"] = "schema-name",

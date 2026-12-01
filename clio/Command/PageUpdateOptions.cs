@@ -671,7 +671,7 @@
 		}
 
 		private static List<string> RemovalWarnings(PageResourceRemovalResult removal) =>
-			PageResourceRemoval.DescribeNotFound(removal?.NotFound ?? []) is { } warning ? [warning] : null;
+			PageResourceRemoval.DescribeNotFound(removal?.NotFound ?? []) is { } warning ? [warning] : [];
 
 		private bool TrySaveValidatedPage(
 			PageUpdateOptions options,

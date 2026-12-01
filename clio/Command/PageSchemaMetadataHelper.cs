@@ -46,6 +46,8 @@ namespace Clio.Command {
 		private const string AddonSchemaManagerName = "AddonSchemaManager";
 		private const string ByManagerFilterKey = "byManager";
 		private const string ByNameFilterKey = "byName";
+		private const string ByUIdFilterKey = "byUId";
+		private const string SysPackageNameColumnPath = "SysPackage.Name";
 		private const string PackageNameColumn = "PackageName";
 		private const int ComparisonTypeEqual = 3;
 
@@ -279,7 +281,7 @@ namespace Clio.Command {
 			}
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackage", [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(("byUId", BuildEqFilter("UId", 0, packageUId))),
+				[FiltersKey] = BuildFilterGroup((ByUIdFilterKey, BuildEqFilter("UId", 0, packageUId))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						["Name"] = new JObject { [ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "Name" } }
@@ -497,8 +499,8 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, schemaUId.ToString())),
-					("byPackage", BuildEqFilter("SysPackage.Name", 1, packageName))),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId.ToString())),
+					("byPackage", BuildEqFilter(SysPackageNameColumnPath, 1, packageName))),
 				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
 				[RowCountKey] = 1
 			};
@@ -534,7 +536,7 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, schemaUId)),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))),
 				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
 				[RowCountKey] = 1
@@ -565,12 +567,12 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, addonSchemaUId)),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, addonSchemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						[PackageNameColumn] = new JObject {
-							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "SysPackage.Name" }
+							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = SysPackageNameColumnPath }
 						}
 					}
 				},
@@ -602,7 +604,7 @@ namespace Clio.Command {
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, addonSchemaName)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"), ("PackageUId", "SysPackage.UId")),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath), ("PackageUId", "SysPackage.UId")),
 				[RowCountKey] = -1
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
@@ -629,7 +631,7 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder) {
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackageDependency", [OperationTypeKey] = 0,
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath),
 					("DependsOnPackageName", "DependOnPackage.Name")),
 				[RowCountKey] = -1
 			};
