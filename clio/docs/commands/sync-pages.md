@@ -312,4 +312,4 @@ Pages are independent, so **processing continues** even if one page fails. The o
 
 - `update-page` — update a single Freedom UI page raw body
 - `get-page` — read a Freedom UI page bundle plus raw body
-- `list-pages` — list Freedom UI pages
+- `list-pages` — list client-unit schemas (Freedom UI and Classic); confirm a Freedom UI page with `get-page`
