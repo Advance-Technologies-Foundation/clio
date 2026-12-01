@@ -142,6 +142,9 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			if (!TryLoadSchemaForSave(options.SchemaName, schemaUId, out JObject schemaToSave, out response)) {
 				return false;
 			}
+			if (guarded && !TryConfirmLoadedLayer(options, schemaUId, schemaToSave, out response)) {
+				return false;
+			}
 			// The check runs after the load and right before the save, to keep the check-then-save window as
 			// short as the designer service allows: SaveSchema has no conditional form, so a save made between
 			// this read and the save below is still overwritten.
@@ -154,9 +157,6 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			}
 			response = CreateSuccessResponse(options, dryRun: false);
 			ApplyGuardOutcome(response, guarded, schemaUId, checkApplied);
-			if (checkApplied) {
-				response.ConflictGuarantee = ClientUnitSchemaUpdateResponse.RecheckBeforeSave;
-			}
 			if (guarded) {
 				PopulatePostSaveIdentity(schemaUId, response);
 			}
@@ -215,6 +215,14 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			response = new ClientUnitSchemaUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = error };
 			return false;
 		}
+		// Canonical form ("D"), so the filter, the designer calls and the returned schemaUId use the spelling
+		// get-client-unit-schema returns, whatever GUID form the caller typed ({...}, N, upper case).
+		if (hasSchemaTarget) {
+			options.TargetSchemaUId = Guid.Parse(options.TargetSchemaUId).ToString("D");
+		}
+		if (hasPackageTarget) {
+			options.TargetPackageUId = Guid.Parse(options.TargetPackageUId).ToString("D");
+		}
 		if (options.RequireChecksum && options.ExpectedChecksum == null) {
 			response = CreateConflictResponse(options, new PageConflictDetails {
 				Reason = ClientUnitSchemaConflictReasons.ChecksumMissing
@@ -222,6 +230,28 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			return false;
 		}
 		return true;
+	}
+
+	// SaveSchema writes whatever uId the loaded DTO carries, so a guarded write confirms the designer service handed
+	// back the very layer that was resolved and checked; otherwise the check would guard one layer and the save
+	// write another.
+	private static bool TryConfirmLoadedLayer(
+		ClientUnitSchemaUpdateOptions options,
+		string schemaUId,
+		JObject schemaToSave,
+		out ClientUnitSchemaUpdateResponse response) {
+		response = null;
+		string loadedUId = schemaToSave["uId"]?.ToString();
+		if (Guid.TryParse(loadedUId, out Guid loaded) && Guid.TryParse(schemaUId, out Guid resolved) && loaded == resolved) {
+			return true;
+		}
+		response = new ClientUnitSchemaUpdateResponse {
+			Success = false,
+			SchemaName = options.SchemaName,
+			Error = $"The designer service returned layer '{loadedUId}' for schema '{options.SchemaName}' instead of " +
+				$"'{schemaUId}'. Nothing was written."
+		};
+		return false;
 	}
 
 	private bool TryResolveWriteTarget(
@@ -251,7 +281,9 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
-				Error = $"target-schema-uid '{targetUId}' is not a client unit schema on this environment: {error}"
+				// The read can fail for a missing row or for a transport/auth failure; the helper's error says which.
+				Error = $"Could not verify target-schema-uid '{targetUId}' as a client unit layer of '{options.SchemaName}': " +
+					$"{error}. Nothing was written."
 			};
 			return false;
 		}
@@ -374,6 +406,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			Conflict = true,
 			ConflictDetails = details,
 			SchemaName = options.SchemaName,
+			DryRun = options.DryRun,
 			Error = BuildConflictErrorMessage(options.SchemaName, details.Reason)
 		};
 
@@ -406,6 +439,10 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		response.ConflictCheck = checkApplied
 			? PageUpdateResponse.ConflictCheckApplied
 			: PageUpdateResponse.ConflictCheckNotApplied;
+		// Only a real save was preceded by the re-read; a dry run guarantees nothing about a later save.
+		if (checkApplied && !response.DryRun) {
+			response.ConflictGuarantee = ClientUnitSchemaUpdateResponse.RecheckBeforeSave;
+		}
 	}
 
 	// Best-effort: the save already succeeded. A null newChecksum tells the caller to re-read before its next write.

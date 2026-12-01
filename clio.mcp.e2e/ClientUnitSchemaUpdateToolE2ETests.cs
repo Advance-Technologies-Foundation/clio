@@ -118,6 +118,8 @@ public sealed class ClientUnitSchemaUpdateToolE2ETests : McpContractFixtureBase 
 				because: "a new module must carry a server checksum, or require-checksum would block its first write");
 			first.Success.Should().BeTrue(because: $"the checksum from the read is current. Error: {first.Error}");
 			first.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied, because: "the checksum was compared");
+			created.PackageUId.Should().Be(read.PackageUId, because: "create and read name the same owning package");
+			first.NewChecksum.Should().NotBeNullOrWhiteSpace(because: "a guarded save returns the checksum for the next write");
 			first.NewChecksum.Should().NotBe(read.Checksum, because: "the platform bumps SysSchema.Checksum on every SaveSchema");
 			stale.Success.Should().BeFalse(because: "the checksum was superseded by the first write");
 			stale.Conflict.Should().BeTrue(because: "a stale checksum is reported as a conflict");

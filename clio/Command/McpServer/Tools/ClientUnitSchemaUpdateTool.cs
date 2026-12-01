@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
 using ModelContextProtocol.Server;
@@ -20,6 +23,23 @@ public sealed class ClientUnitSchemaUpdateTool(
 	: BaseTool<ClientUnitSchemaUpdateOptions>(command, logger, commandResolver) {
 
 	internal const string ToolName = "update-client-unit-schema";
+
+	internal const string ValidArguments =
+		"Valid: schema-name, body, body-file, dry-run, checksum, target-schema-uid, target-package-uid, require-checksum, " +
+		"environment-name, uri, login, password.";
+
+	// The CLI spells the expected checksum --expected-checksum; an agent copying it into an MCP call must be told the
+	// MCP name, never have it dropped - a dropped checksum turns a guarded write into an unguarded one.
+	private static readonly IReadOnlyDictionary<string, string> ArgumentAliases =
+		new Dictionary<string, string>(StringComparer.Ordinal) {
+			["expected-checksum"] = "checksum",
+			["expectedChecksum"] = "checksum",
+			["targetSchemaUId"] = "target-schema-uid",
+			["schema-uid"] = "target-schema-uid",
+			["targetPackageUId"] = "target-package-uid",
+			["requireChecksum"] = "require-checksum"
+		}.Concat(McpToolArgumentSupport.EnvironmentNameAliases)
+		.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[McpToolExecution(
@@ -44,11 +64,17 @@ public sealed class ClientUnitSchemaUpdateTool(
 		"them is still overwritten. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"A client-module body is linted like validate-page lints one; findings come back in `warnings` and never block the save. " +
+		"Unknown or misspelled argument names are REFUSED before any read or write. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ClientUnitSchemaUpdateResponse UpdateSchema(
 		[Description("Parameters: schema-name (required); one of body or body-file (required); checksum, target-schema-uid or target-package-uid, require-checksum, dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required]
 		ClientUnitSchemaUpdateArgs args) {
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, ArgumentAliases, ".", ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return new ClientUnitSchemaUpdateResponse { Success = false, SchemaName = args.SchemaName, Error = aliasError };
+		}
 		ClientUnitSchemaUpdateOptions options = new() {
 			SchemaName = args.SchemaName,
 			Body = args.Body,
@@ -116,4 +142,8 @@ public sealed record ClientUnitSchemaUpdateArgs(
 	[property: JsonPropertyName("require-checksum")]
 	[property: Description("Optional. When true, a write without `checksum`, or against a layer whose server checksum is blank, is refused with a conflict instead of saving unchecked. Default: false")]
 	bool? RequireChecksum = null
-) : ConnectionArgsBase;
+) : ConnectionArgsBase {
+	/// <summary>Overflow bag for unknown JSON fields; a non-empty bag refuses the call before any read or write.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}

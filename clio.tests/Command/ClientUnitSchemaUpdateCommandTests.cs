@@ -28,7 +28,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	private const string SaveSchemaUrl = TestBase + "/ServiceModel/ClientUnitSchemaDesignerService.svc/SaveSchema";
 
 	private const string BaseUId = "aa000000-0000-0000-0000-0000000000ba";
-	private const string TopUId = "aa000000-0000-0000-0000-0000000000t0";
+	private const string TopUId = "aa000000-0000-0000-0000-0000000000f0";
 
 	// A two-layer schema: base (HierarchyLevel 0) and top (HierarchyLevel 2). Ordered base->top, the LAST wins.
 	private static string TwoLayerRowsJson =>
@@ -72,6 +72,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		_saveResponseJson = """{"success": true}""";
 		_byUIdRows = new Queue<string>([LayerRowJson()]);
 		_byUIdRequestBodies = [];
+		_getSchemaUIdOverride = null;
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema).Returns(GetSchemaUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema).Returns(SaveSchemaUrl);
@@ -101,6 +102,8 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	// SelectQuery is told apart by its filter: a by-UId row read (layer name / checksum / package) answers from
 	// _byUIdRows in order, a by-name read that asks for the owning package answers the package rows, and any other
 	// by-name read is the layer enumeration.
+	private string _getSchemaUIdOverride;
+
 	private string Route(string url, string body) {
 		if (url == SelectQueryUrl) {
 			if (body.Contains("\"byUId\"")) {
@@ -114,7 +117,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		}
 		if (url == GetSchemaUrl) {
 			_getSchemaRequestBody = body;
-			return GetSchemaJson(body.Contains(BaseUId) ? BaseUId : TopUId);
+			return GetSchemaJson(_getSchemaUIdOverride ?? (body.Contains(BaseUId) ? BaseUId : TopUId));
 		}
 		if (url == SaveSchemaUrl) {
 			_saveRequestBody = body;
@@ -310,6 +313,9 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		// Assert
 		result.Should().BeFalse(because: "a dry-run must preview the conflict the real write would hit");
 		response.Conflict.Should().BeTrue(because: "the dry-run reports the conflict");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMismatch,
+			because: "the dry-run reports the same reason the real write would");
+		response.DryRun.Should().BeTrue(because: "the refusal still says it came from a dry run");
 		_saveRequestBody.Should().BeNull(because: "a dry-run never saves");
 	}
 
@@ -498,9 +504,101 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		// Assert
 		result.Should().BeTrue(because: "the unguarded write works as before");
 		_byUIdRequestBodies.Should().BeEmpty(because: "an unguarded write must not pay for checksum reads");
-		string json = Newtonsoft.Json.JsonConvert.SerializeObject(response);
+		string json = Newtonsoft.Json.JsonConvert.SerializeObject(response)
+			+ System.Text.Json.JsonSerializer.Serialize(response);
 		json.Should().NotContain("conflict", because: "no conflict fields appear on an unguarded write")
 			.And.NotContain("newChecksum", because: "no checksum is read on an unguarded write")
 			.And.NotContain("schemaUId", because: "the response shape stays as before");
+	}
+
+	[Test]
+	[Description("A braced, upper-case target-schema-uid is normalized to the canonical form before it is used and returned.")]
+	public void TryUpdateSchema_ShouldNormalizeTargetSchemaUId() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = "{" + BaseUId.ToUpperInvariant() + "}"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a braced GUID names the same layer");
+		response.SchemaUId.Should().Be(BaseUId, because: "the returned schemaUId uses the spelling get-client-unit-schema returns");
+		_byUIdRequestBodies[0].Should().Contain(BaseUId, because: "the verification filter uses the canonical form");
+	}
+
+	[Test]
+	[Description("A guarded write is refused when the designer service hands back a different layer than the one resolved and checked.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenLoadedLayerDiffersFromTheCheckedOne() {
+		// Arrange
+		_getSchemaUIdOverride = TopUId;
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = BaseUId, ExpectedChecksum = "c1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the save would write a layer the check did not guard");
+		response.Error.Should().Contain(TopUId, because: "the refusal names the layer the service returned");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("A guarded write whose pre-save checksum read fails is refused as an error, never sent unchecked.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenChecksumReadFails() {
+		// Arrange
+		_byUIdRows = new Queue<string>(["""{"success": false}"""]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "c1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a write the caller asked to guard is never sent unchecked");
+		response.Conflict.Should().BeFalse(because: "a failed read says nothing about an external edit");
+		response.Error.Should().Contain("Nothing was written", because: "the caller learns the body was not saved");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("A target-schema-uid with no client unit row is refused before anything is loaded or saved.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTargetSchemaUIdIsNotFound() {
+		// Arrange
+		_byUIdRows = new Queue<string>(["""{"success": true, "rows": []}"""]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = BaseUId
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a UId with no client unit row cannot be written");
+		response.Error.Should().Contain(BaseUId, because: "the refusal names the UId it could not verify");
+		_getSchemaRequestBody.Should().BeNull(because: "the refusal happens before the layer is loaded");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("A failed post-save read leaves newChecksum out but keeps the save successful.")]
+	public void TryUpdateSchema_ShouldSucceedWithoutNewChecksum_WhenPostSaveReadFails() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "c1"), """{"success": false}"""]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "c1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the save already succeeded; the refresh is best-effort");
+		response.NewChecksum.Should().BeNull(because: "a missing newChecksum tells the caller to re-read before the next write");
+		_saveRequestBody.Should().NotBeNull(because: "the save went through");
 	}
 }

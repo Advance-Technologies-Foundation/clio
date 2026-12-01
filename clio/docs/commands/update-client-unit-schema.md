@@ -54,11 +54,15 @@ conflict shape `update-page` uses and nothing is written:
 A blank server checksum is not treated as a conflict (`conflictCheck: not-applied`)
 unless `--require-checksum` is set. With `--require-checksum`, a write without a
 checksum is refused with reason `checksum-missing`, and a layer with a blank server
-checksum with reason `checksum-unavailable`. A dry run performs the same check.
+checksum with reason `checksum-unavailable`. A dry run performs the same check. Over MCP, an unknown or misspelled argument (for
+example the CLI name `expected-checksum`) is refused before any read or write, so a
+checksum is never silently dropped.
 
 A guarded write (one that passes a checksum, a target or `--require-checksum`) returns
-`schemaUId`, `packageUId`, `newChecksum` (the checksum for the next write) and
-`conflictCheck` (`applied` or `not-applied`). A call without these options sends the
+`schemaUId` and `conflictCheck` (`applied` or `not-applied`). After a real save (not a
+dry run) it also returns `packageUId` and `newChecksum` (the checksum for the next
+write); both are best-effort, and a missing `newChecksum` means re-read with
+`get-client-unit-schema` before the next write. A call without these options sends the
 same requests and returns the same fields as before.
 
 The check and the save are two separate service calls (`SaveSchema` has no

@@ -100,6 +100,34 @@ public class ClientUnitSchemaUpdateToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("UpdateSchema refuses the CLI spelling expected-checksum with a rename hint instead of dropping it and writing unguarded.")]
+	public void UpdateSchema_Should_Refuse_ExpectedChecksum_Alias() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeClientUnitSchemaUpdateCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ClientUnitSchemaUpdateCommand>(Arg.Any<ClientUnitSchemaUpdateOptions>())
+			.Returns(resolvedCommand);
+		ClientUnitSchemaUpdateTool tool = new(new FakeClientUnitSchemaUpdateCommand(), ConsoleLogger.Instance, commandResolver);
+		ClientUnitSchemaUpdateArgs args = new("UsrHelper", "var x = 1;") {
+			EnvironmentName = "dev",
+			ExtensionData = new System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement> {
+				["expected-checksum"] = System.Text.Json.JsonDocument.Parse("\"c1\"").RootElement.Clone()
+			}
+		};
+
+		// Act
+		ClientUnitSchemaUpdateResponse response = tool.UpdateSchema(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a dropped checksum would turn a guarded write into an unguarded one");
+		response.Error.Should().Contain("checksum", because: "the refusal names the MCP argument to use instead");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "the refusal happens before any read or write");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
 	private sealed class FakeClientUnitSchemaUpdateCommand : ClientUnitSchemaUpdateCommand {
 		public ClientUnitSchemaUpdateOptions CapturedOptions { get; private set; }
 		public ClientUnitSchemaUpdateResponse ResponseToReturn { get; init; }
