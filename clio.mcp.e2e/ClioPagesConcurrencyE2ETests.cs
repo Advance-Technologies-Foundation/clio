@@ -127,11 +127,13 @@ public sealed class ClioPagesConcurrencyE2ETests {
 
 			// Tripwire, deliberate: when the page has no editable schema in its design package before this
 			// test (see the precondition line above), update-page decides "create the replacing schema" by a
-			// lookup with no lock around lookup-and-save. If both processes took that branch, the package now
-			// holds two schemas of the page, and get-page / update-page (name lookup, one row, no order) can
-			// address different ones afterwards - the leading explanation of the page e2e failures of TeamCity
-			// builds 16330337 and 16330482. Whatever the precondition, after two completed saves get-page must
-			// resolve the one stored schema in the design package, with its checksum.
+			// lookup with no lock around lookup-and-save, so both processes can take that branch. They used to
+			// create two schemas of the page with two random UIds, and get-page / update-page (name lookup, one
+			// row, no order) then addressed different ones - issue #2038, and the leading explanation of the
+			// page e2e failures of TeamCity builds 16330337 and 16330482. Now both send the UId derived from the
+			// design package and the page name (ReplacingSchemaUId), which the platform resolves to one schema.
+			// Whatever the precondition, after two completed saves get-page must resolve the one stored schema
+			// in the design package, with its checksum.
 			using (new AssertionScope()) {
 				afterRace.Should().NotBeNull(
 					because: "the state of '{0}' after the race must be read for the tripwire to prove anything; see the "

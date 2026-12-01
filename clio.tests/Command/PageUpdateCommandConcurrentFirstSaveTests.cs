@@ -1,0 +1,203 @@
+namespace Clio.Tests.Command;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Clio.Command;
+using Clio.Common;
+using FluentAssertions;
+using Newtonsoft.Json.Linq;
+using NSubstitute;
+using NUnit.Framework;
+
+/// <summary>
+/// Issue #2038: two writers that make the FIRST save of one page at the same time must end with ONE replacing
+/// schema in the design package. Both find no replacing schema there and take the create branch; the replacing
+/// schema's UId is therefore derived from the design package and the page name, so both send one UId and the
+/// platform (find-by-UId, unique index on UId + package) converges them. When the overlapping insert is refused,
+/// update-page retries once into the schema the other writer created.
+/// </summary>
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "Command")]
+public sealed class PageUpdateCommandConcurrentFirstSaveTests {
+
+	private const string SelectQueryUrl = "http://test/DataService/json/SyncReply/SelectQuery";
+	private const string GetSchemaUrl = "http://test/ServiceModel/ClientUnitSchemaDesignerService.svc/GetSchema";
+	private const string SaveSchemaUrl = "http://test/ServiceModel/ClientUnitSchemaDesignerService.svc/SaveSchema";
+	private const string BaseSchemaUId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+	private const string DesignPackageUId = "7d535b7f-d6d1-43bc-bba1-1290f4f4be0f";
+	private const string SchemaName = "ClioMcp_BlankPageToSave";
+	private const string SaveRefused = """{"success": false, "errorInfo": {"message": "duplicate key value violates unique constraint \"IUSysSchemaUIdSysPackageId\""}}""";
+	private const string SaveAccepted = """{"success": true}""";
+
+	private const string WebBody =
+		"define(\"ClioMcp_BlankPageToSave\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
+		"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
+		"viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, " +
+		"modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[]/**SCHEMA_MODEL_CONFIG_DIFF*/, " +
+		"handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, " +
+		"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, " +
+		"validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+	private IApplicationClient _applicationClient;
+	private IServiceUrlBuilder _serviceUrlBuilder;
+	private List<string> _savedPayloads;
+	private Func<string> _replacingSchemaInPackage;
+	private Queue<string> _saveAnswers;
+
+	[SetUp]
+	public void SetUp() {
+		_savedPayloads = [];
+		_replacingSchemaInPackage = () => null;
+		_saveAnswers = new Queue<string>();
+		_applicationClient = Substitute.For<IApplicationClient>();
+		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema).Returns(GetSchemaUrl);
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema).Returns(SaveSchemaUrl);
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl, Arg.Is<string>(b => !b.Contains("byUId") && !b.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success": true, "rows": [{"UId": "{{BaseSchemaUId}}"}]}""");
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl, Arg.Is<string>(b => b.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => _replacingSchemaInPackage() is { } uId
+				? $$"""{"success": true, "rows": [{"UId": "{{uId}}"}]}"""
+				: """{"success": true, "rows": []}""");
+		_applicationClient.ExecutePostRequest(
+				GetSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			// The designer returns the schema it was asked for, with its own UId.
+			.Returns(call => $$"""{"success": true, "schema": {"uId": "{{JObject.Parse(call.ArgAt<string>(1))["schemaUId"]}}", "body": "old body", "name": "{{SchemaName}}" } }""");
+		_applicationClient.ExecutePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => {
+				_savedPayloads.Add(call.ArgAt<string>(1));
+				return _saveAnswers.Count > 0 ? _saveAnswers.Dequeue() : SaveAccepted;
+			});
+	}
+
+	[TearDown]
+	public void TearDown() {
+		_applicationClient.ClearReceivedCalls();
+	}
+
+	private static IPageDesignerHierarchyClient HierarchyClient() {
+		IPageDesignerHierarchyClient client = Substitute.For<IPageDesignerHierarchyClient>();
+		client.GetDesignPackageUId(BaseSchemaUId).Returns(DesignPackageUId);
+		// The page lives in another package than the design package, so a save with no replacing schema in the
+		// design package takes the create branch.
+		client.GetParentSchemas(BaseSchemaUId, DesignPackageUId).Returns([
+			new PageDesignerHierarchySchema {
+				UId = BaseSchemaUId, Name = SchemaName, PackageUId = "eedeee76-c4cf-4d00-850e-89cb8f7efe8a",
+				PackageName = "AutoTestClioMcp", SchemaType = 9, Body = WebBody
+			}
+		]);
+		return client;
+	}
+
+	private PageUpdateCommand Command() =>
+		new(_applicationClient, _serviceUrlBuilder, Substitute.For<ILogger>(),
+			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), HierarchyClient());
+
+	// Force, as the e2e test of the race passes it: the save reports the schema it wrote.
+	private static PageUpdateOptions Options() => new() { SchemaName = SchemaName, Body = WebBody, Force = true };
+
+	private static string SavedUId(string payload) => JObject.Parse(payload)["uId"]?.ToString();
+
+	[Test]
+	[Description("Two writers that both find no replacing schema in the design package send the SAME replacing-schema UId, so the platform can converge them on one schema instead of creating two.")]
+	public void TryUpdatePage_Should_SendOneReplacingUId_When_TwoWritersBothTakeTheCreateBranch() {
+		// Arrange
+		PageUpdateCommand first = Command();
+		PageUpdateCommand second = Command();
+
+		// Act
+		bool firstSaved = first.TryUpdatePage(Options(), out PageUpdateResponse firstResponse);
+		bool secondSaved = second.TryUpdatePage(Options(), out PageUpdateResponse secondResponse);
+
+		// Assert
+		firstSaved.Should().BeTrue(because: $"the first create must succeed: {firstResponse?.Error}");
+		secondSaved.Should().BeTrue(because: $"the second create must succeed: {secondResponse?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "each writer sends exactly one save");
+		_savedPayloads.Select(SavedUId).Distinct().Should().ContainSingle(
+			because: "two random UIds are what left two replacing schemas of one page in the design package (issue #2038)");
+		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
+			because: "the UId is derived from the design package and the page name");
+		firstResponse.SavedSchemaUId.Should().Be(SavedUId(_savedPayloads[0]),
+			because: "the post-save read and the baseline must address the schema the save created");
+	}
+
+	[Test]
+	[Description("A create that the platform refused because the other writer's insert of the same UId won is retried once, and the retry updates that schema.")]
+	public void TryUpdatePage_Should_RetryIntoTheOtherWritersSchema_When_TheOverlappingCreateIsRefused() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		// Before this writer's save the package held nothing; after it, the other writer's schema is there.
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"the retry must land in the schema the other writer created: {response?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "the refused create is retried exactly once");
+		_savedPayloads.Select(SavedUId).Should().AllBe(expectedUId,
+			because: "the retry writes the same schema the refused create named, which now exists");
+	}
+
+	[Test]
+	[Description("A refused create is NOT retried when the design package still holds no schema under the derived UId: the refusal has another cause and is returned unchanged.")]
+	public void TryUpdatePage_Should_NotRetry_When_TheRefusedCreateLeftNoSchemaUnderItsUId() {
+		// Arrange
+		_saveAnswers.Enqueue(SaveRefused);
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "nothing shows another writer created the schema, so the refusal stands");
+		_savedPayloads.Should().ContainSingle(because: "a refusal with another cause must not be sent again");
+		response.Error.Should().Contain("IUSysSchemaUIdSysPackageId",
+			because: "the caller must see the platform's own refusal");
+	}
+
+	[Test]
+	[Description("A refused create is NOT retried when the design package now holds a replacing schema under ANOTHER UId (one created by an older clio with a random UId): retrying would not converge on it.")]
+	public void TryUpdatePage_Should_NotRetry_When_TheDesignPackageHoldsASchemaUnderAnotherUId() {
+		// Arrange
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? "11111111-2222-3333-4444-555555555555" : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse _);
+
+		// Assert
+		saved.Should().BeFalse(because: "the retry is only safe into the schema the refused create named");
+		_savedPayloads.Should().ContainSingle(because: "no second save is sent for a schema under another UId");
+	}
+
+	[Test]
+	[Description("A refused save of an EXISTING replacing schema is never retried: the convergence retry belongs to the create branch only.")]
+	public void TryUpdatePage_Should_NotRetry_When_TheRefusedSaveUpdatedAnExistingSchema() {
+		// Arrange
+		const string existingUId = "99999999-8888-7777-6666-555555555555";
+		_replacingSchemaInPackage = () => existingUId;
+		_saveAnswers.Enqueue(SaveRefused);
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse _);
+
+		// Assert
+		saved.Should().BeFalse(because: "an update refusal is returned as it was before issue #2038");
+		_savedPayloads.Should().ContainSingle(because: "the update branch never retries");
+		SavedUId(_savedPayloads[0]).Should().Be(existingUId,
+			because: "an existing replacing schema keeps its own UId whatever the derived one would be");
+	}
+}

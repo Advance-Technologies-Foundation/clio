@@ -389,6 +389,18 @@ A `checksum-mismatch` response returns the server's current value as
 like `--force`, and needs the same explicit confirmation from the user. Re-run `get-page`
 and re-apply your edit on the fresh body instead.
 
+## First save into a design package
+
+When the design package holds no replacing schema of the page yet, `update-page` creates
+one. Its UId is derived from the design package UId and the page name, so every clio
+process creates the SAME schema: two first saves that run at the same time end with one
+replacing schema in the package, not two, and the later save wins, as two saves of an
+existing schema do. If the platform refuses the overlapping create because the other save
+created that schema first, `update-page` sends the save once more into it.
+
+A replacing schema created by an older clio keeps its own (random) UId; it is found by
+name and updated as before.
+
 ## Pages customized in more than one package
 
 A page can have replacing schemas (layers) in several packages, for example in its app

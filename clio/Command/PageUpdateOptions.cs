@@ -644,7 +644,7 @@
 				};
 				return false;
 			}
-			if (!TrySaveSchema(prepared.Schema, options, out response)) return false;
+			if (!TrySaveSchemaConvergingOnConcurrentCreate(prepared.Schema, options, context, out response)) return false;
 			response = CreateSuccessResponse(options, dryRun: false, prepared.RegisteredKeys, prepared.UpdatedKeys);
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
 			// learn what the merge did.
@@ -1513,7 +1513,11 @@
 			if (string.Equals(head.PackageUId, designPackageUId, StringComparison.OrdinalIgnoreCase))
 				return (head.UId, false);
 			string existingInPkg = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient, _serviceUrlBuilder, schemaName, designPackageUId);
-			return string.IsNullOrWhiteSpace(existingInPkg) ? (Guid.NewGuid().ToString(), true) : (existingInPkg, false);
+			// Not a random UId: two writers that both reach this branch must create ONE schema (issue #2038); see
+			// ReplacingSchemaUId and TrySaveSchemaConvergingOnConcurrentCreate.
+			return string.IsNullOrWhiteSpace(existingInPkg)
+				? (ReplacingSchemaUId.For(designPackageUId, string.IsNullOrWhiteSpace(head.Name) ? schemaName : head.Name), true)
+				: (existingInPkg, false);
 		}
 
 		internal sealed class EditableSchemaContext {
@@ -1724,6 +1728,40 @@
 				Error = BuildSaveErrorMessage(saveResponse)
 			};
 			return false;
+		}
+
+		/// <summary>
+		/// Saves the schema and, when this save was to CREATE the replacing schema and failed, retries it once if
+		/// another writer created that same schema meanwhile (issue #2038).
+		/// </summary>
+		/// <remarks>
+		/// The replacing schema's UId is derived from the design package and the page name
+		/// (<see cref="ReplacingSchemaUId"/>), so two writers that both decided "create" send one UId. When the other
+		/// writer's insert committed first, the platform updates that schema and this save succeeds as is. When the
+		/// two inserts overlapped, the unique index on (UId, SysPackageId) refuses this one; a fresh lookup then
+		/// finds the schema under this very UId, and the same payload, sent again, updates it. Last writer wins, as
+		/// with two saves of an existing schema. The retry keys on that lookup, never on the error text, so any
+		/// other refusal is returned unchanged.
+		/// </remarks>
+		private bool TrySaveSchemaConvergingOnConcurrentCreate(JObject schemaToSave, PageUpdateOptions options,
+				EditableSchemaContext context, out PageUpdateResponse response) {
+			if (TrySaveSchema(schemaToSave, options, out response)) return true;
+			if (!context.IsCreateReplacing || !WasCreatedByAnotherWriter(context)) return false;
+			_logger?.WriteWarning($"Another writer created the replacing schema {context.EditableSchemaUId} of "
+				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} while this save was creating it; "
+				+ "saving into that schema.");
+			return TrySaveSchema(schemaToSave, options, out response);
+		}
+
+		private bool WasCreatedByAnotherWriter(EditableSchemaContext context) {
+			try {
+				string existing = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient,
+					_serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
+				return SchemaUIdsMatch(existing, context.EditableSchemaUId);
+			} catch (Exception ex) when (ex is not OperationCanceledException) {
+				// The lookup only decides whether to retry; when it cannot answer, the save's own refusal stands.
+				return false;
+			}
 		}
 
 		/// <summary>
