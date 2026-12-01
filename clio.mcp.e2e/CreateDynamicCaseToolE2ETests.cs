@@ -473,7 +473,10 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			// The settings row outlives the cases on it, so an earlier run may have set its filter column already; the
 			// other Contact lookup of every object makes this call set the column whichever one is stored.
 			string filterColumn = Text(settings, "filterColumnName") == FilterColumn ? "ModifiedBy" : FilterColumn;
-			Dictionary<string, (bool Force, bool Key)> before = await BindingColumnsAsync(context, settingsBinding, null);
+			// SysDcmSettings_<id> is not unique across packages: an installed package may ship a binding of the same row
+			// under the same name. Before, after and boundBefore are therefore read in the case's package only, so a copy
+			// in another package neither mixes its flags in nor stops the cleanup of a binding this run added to Custom.
+			Dictionary<string, (bool Force, bool Key)> before = await BindingColumnsAsync(context, settingsBinding, Package);
 			boundBefore = before.Count > 0;
 
 			// Act
@@ -496,13 +499,21 @@ public sealed class CreateDynamicCaseToolE2ETests {
 				saved.Should().Contain(settingsBinding, because: "the re-bind refreshes every editable carrier of the row");
 			}
 			foreach (string binding in saved) {
-				Dictionary<string, (bool Force, bool Key)> columns = await BindingColumnsAsync(context, binding, null);
-				columns.Should().ContainKeys(["Id", "Filters"], because: $"{binding} ships the row's key and its filter column");
-				columns["Filters"].Force.Should().BeTrue(
-					because: $"installing {binding}'s package elsewhere must bring the filter column");
-				columns["Id"].Key.Should().BeTrue(because: "the settings row is matched by its Id");
+				// A saved name may also be carried by a package the re-bind does not edit (a read-only one keeps its
+				// flags), so the columns are read per package: some carrier must be the saved one, and the case's own
+				// package, when it carries the name, always is.
+				Dictionary<string, Dictionary<string, (bool Force, bool Key)>> carriers =
+					await BindingColumnsByPackageAsync(context, binding);
+				carriers.Should().NotBeEmpty(because: $"settings.bindings names {binding} only when the re-bind saved it");
+				carriers.Should().Contain(carrier => IsSavedSettingsBinding(carrier.Value),
+					because: $"the carrier of {binding} the re-bind saved forces Filters, so installing its package "
+						+ "elsewhere brings the filter column, and keys the settings row by its Id");
+				if (carriers.TryGetValue(Package, out Dictionary<string, (bool Force, bool Key)>? own)) {
+					IsSavedSettingsBinding(own).Should().BeTrue(
+						because: $"{Package} is the case's package and editable, so its {binding} is always re-bound");
+				}
 			}
-			Dictionary<string, (bool Force, bool Key)> after = await BindingColumnsAsync(context, settingsBinding, null);
+			Dictionary<string, (bool Force, bool Key)> after = await BindingColumnsAsync(context, settingsBinding, Package);
 			if (boundBefore) {
 				after.Where(column => column.Key != "Filters").Should().BeEquivalentTo(
 					before.Where(column => column.Key != "Filters"),
@@ -2007,15 +2018,30 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	/// <summary>
-	/// The column flags of a binding, by column name: whether an install updates the column and whether it is a key.
-	/// Empty when no binding of that name exists.
+	/// The column flags of a binding in one package, by column name: whether an install updates the column and whether
+	/// it is a key. Empty when the package has no binding of that name.
+	/// </summary>
+	/// <remarks>
+	/// The package is required because no binding name is unique on its own: the platform keys a binding by its package
+	/// and name, and a settings-row binding (<c>SysDcmSettings_&lt;id&gt;</c>) can be shipped under the same name by
+	/// several packages. <see cref="BindingColumnsByPackageAsync"/> reads every carrier.
+	/// </remarks>
+	/// <param name="context">The arrange context.</param>
+	/// <param name="bindingName">The binding's name.</param>
+	/// <param name="packageName">The package to look in.</param>
+	private static async Task<Dictionary<string, (bool Force, bool Key)>> BindingColumnsAsync(
+		ProcessDesignerArrangeContext context, string bindingName, string packageName) =>
+		(await BindingColumnsByPackageAsync(context, bindingName, packageName)).GetValueOrDefault(packageName) ?? [];
+
+	/// <summary>
+	/// The column flags of every binding of a name, by package and then by column name. Empty when no package carries
+	/// a binding of that name.
 	/// </summary>
 	/// <param name="context">The arrange context.</param>
 	/// <param name="bindingName">The binding's name.</param>
-	/// <param name="packageName">The package to look in; <see langword="null"/> for a name that is unique on its own, as
-	/// a settings-row binding's is: it carries the row's Id.</param>
-	private static async Task<Dictionary<string, (bool Force, bool Key)>> BindingColumnsAsync(
-		ProcessDesignerArrangeContext context, string bindingName, string? packageName) {
+	/// <param name="packageName">Only this package; <see langword="null"/> for every package.</param>
+	private static async Task<Dictionary<string, Dictionary<string, (bool Force, bool Key)>>> BindingColumnsByPackageAsync(
+		ProcessDesignerArrangeContext context, string bindingName, string? packageName = null) {
 		List<SelectQueryHelper.SelectQueryFilterDefinition> filters = [
 			new("SysPackageSchemaData.Name", bindingName, SelectQueryHelper.TextDataValueType)
 		];
@@ -2025,14 +2051,22 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery(
 			"SysPackageSchemaDataColumn",
 			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("SysPackageSchemaData.SysPackage.Name", "PackageName"),
 				new SelectQueryHelper.SelectQueryColumnDefinition("ColumnName", "ColumnName"),
 				new SelectQueryHelper.SelectQueryColumnDefinition("IsForceUpdate", "IsForceUpdate"),
 				new SelectQueryHelper.SelectQueryColumnDefinition("IsKey", "IsKey")
-			], filters, rowCount: 200), $"the columns of binding {bindingName}");
-		return rows.EnumerateArray().ToDictionary(row => TextOf(row, "ColumnName"),
-			row => (row.GetProperty("IsForceUpdate").GetBoolean(), row.GetProperty("IsKey").GetBoolean()),
-			StringComparer.Ordinal);
+			], filters, rowCount: 500), $"the columns of binding {bindingName}");
+		return rows.EnumerateArray()
+			.GroupBy(row => TextOf(row, "PackageName"), StringComparer.Ordinal)
+			.ToDictionary(package => package.Key, package => package.ToDictionary(row => TextOf(row, "ColumnName"),
+				row => (row.GetProperty("IsForceUpdate").GetBoolean(), row.GetProperty("IsKey").GetBoolean()),
+				StringComparer.Ordinal), StringComparer.Ordinal);
 	}
+
+	/// <summary>Whether a settings-row binding's columns are what the re-bind saves: <c>Filters</c> forced, <c>Id</c> the key.</summary>
+	private static bool IsSavedSettingsBinding(IReadOnlyDictionary<string, (bool Force, bool Key)> columns) =>
+		columns.TryGetValue("Filters", out (bool Force, bool Key) filters) && filters.Force
+		&& columns.TryGetValue("Id", out (bool Force, bool Key) id) && id.Key;
 
 	/// <summary>The rows a binding of <see cref="Package"/> ships, as read-data-binding-db prints them.</summary>
 	private static async Task<string> ReadBindingTextAsync(ProcessDesignerArrangeContext context, string bindingName) {
