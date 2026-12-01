@@ -34,7 +34,18 @@ jobs:
               Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue
             }
           }
-          dotnet build-server shutdown 2>$null
+          # Best-effort only. Under Windows PowerShell 5.1 with the runner's
+          # $ErrorActionPreference = 'Stop', any stderr line from a native command
+          # becomes a terminating NativeCommandError even with 2>$null, which failed
+          # release 8.1.0.161 after every server had already shut down successfully.
+          # Cleanup must never block a release, so swallow output, errors and exit code.
+          try {
+            dotnet build-server shutdown *> $null
+          } catch {
+            Write-Host "dotnet build-server shutdown reported: $($_.Exception.Message) (ignored)"
+          }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - uses: actions/checkout@v5
         with:
