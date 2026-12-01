@@ -32,6 +32,7 @@ internal static partial class PageBodyAstLinter {
 	internal const string RuleSequentialIndependentAwaits = "sequential-independent-awaits";
 	internal const string RuleGuidLiteralDataReference = "guid-literal-data-reference";
 	internal const string RuleHandlerWithoutNext = "handler-without-next";
+	internal const string RuleClassicApiInFreedomCode = "classic-api-in-freedom-code";
 
 	/// <summary>A function in a section longer than this many lines is reported.</summary>
 	internal const int MaxFunctionLines = 60;
@@ -59,7 +60,8 @@ internal static partial class PageBodyAstLinter {
 	private static void CheckCodeQuality(HashSet<Node> sections, LintFindingBudget budget) {
 		Dictionary<string, List<NamedFunction>> helpersByShape = new(StringComparer.Ordinal);
 		foreach (Property section in sections.OfType<Property>()) {
-			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false), depth: 0, budget);
+			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false,
+				NumericNames: NumericBindings(section.Value)), depth: 0, budget);
 			CheckRightsReads(section.Value, budget);
 			if (TryGetStaticPropertyName(section) == "handlers" && section.Value is ArrayExpression handlers) {
 				foreach (Node entry in handlers.Elements) {
@@ -106,7 +108,8 @@ internal static partial class PageBodyAstLinter {
 
 	private static IReadOnlyList<PageBodyLintFinding> LintModuleFactory(IFunction factory) {
 		LintFindingBudget budget = new();
-		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false), depth: 0, budget);
+		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false,
+			NumericNames: NumericBindings(factory.Body)), depth: 0, budget);
 		CheckSequentialAwaits(factory.Body, depth: 0, budget);
 		CheckRightsReads((Node)factory.Body, budget);
 		budget.AppendSummaries();
@@ -178,7 +181,122 @@ internal static partial class PageBodyAstLinter {
 
 	// Where a node sits for the single-node rules: `IsElementId` marks the value of an element-shaped object's `id`;
 	// `InConstantData` marks the value of a client module's `const` data declaration, where a named record id belongs.
-	private readonly record struct QualityScope(bool IsElementId, bool InModule, bool InConstantData);
+	// `NumericNames` holds the names the source binds to a number or to a table of numbers (see NumericBindings).
+	private readonly record struct QualityScope(bool IsElementId, bool InModule, bool InConstantData,
+		IReadOnlyDictionary<string, NumericBinding> NumericNames);
+
+	// A name bound to a number (`const EQUAL = 3`) holds `Value`; one bound to a table of numbers
+	// (`const WIRE = { Equal: 3 }`, also through `Object.freeze(...)`) holds `Table`.
+	private sealed record NumericBinding(double? Value, IReadOnlyDictionary<string, double> Table);
+
+	// The number a comparison code stands for when the source binds it to one: a name, or `table.member` /
+	// `table["member"]` of a local table. `Text` is how the code reads it.
+	private readonly record struct HeldNumber(string Text, double Value, bool FromTable);
+
+	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
+	// tracked: a name bound to a number anywhere in the source counts, which is what a comparison code reads.
+	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
+		Dictionary<string, NumericBinding> names = new(StringComparer.Ordinal);
+		CollectNumericBindings(root, names, depth: 0);
+		return names;
+	}
+
+	private static void CollectNumericBindings(Node node, Dictionary<string, NumericBinding> names, int depth) {
+		if (node is null || depth > MaxAstDepth) {
+			return;
+		}
+		if (node is VariableDeclarator {Id: Identifier {Name: var name}, Init: { } init}) {
+			Node value = FrozenArgument(init);
+			if (value is Literal {Value: double number}) {
+				names[name] = new NumericBinding(number, null);
+			} else if (value is ObjectExpression table && NumericTable(table) is { Count: > 0 } codes) {
+				names[name] = new NumericBinding(null, codes);
+			}
+		}
+		foreach (Node child in node.ChildNodes) {
+			CollectNumericBindings(child, names, depth + 1);
+		}
+	}
+
+	private static Node FrozenArgument(Node init) =>
+		init is CallExpression {
+			Callee: MemberExpression {Computed: false, Object: Identifier {Name: "Object"}, Property: Identifier {Name: "freeze"}},
+			Arguments: [var frozen]
+		} ? frozen : init;
+
+	private static Dictionary<string, double> NumericTable(ObjectExpression table) {
+		Dictionary<string, double> codes = new(StringComparer.Ordinal);
+		foreach (Property property in table.Properties.OfType<Property>()) {
+			if (property.Value is Literal {Value: double code} && TryGetStaticPropertyName(property) is { } key) {
+				codes[key] = code;
+			}
+		}
+		return codes;
+	}
+
+	private static HeldNumber? HeldNumberOf(Node value, IReadOnlyDictionary<string, NumericBinding> names) {
+		if (names is null) {
+			return null;
+		}
+		if (value is Identifier {Name: var name}) {
+			return names.TryGetValue(name, out NumericBinding binding) && binding.Value is { } number
+				? new HeldNumber(name, number, FromTable: false)
+				: null;
+		}
+		if (value is MemberExpression {Object: Identifier {Name: var tableName}} member
+			&& MemberKey(member) is { } key
+			&& names.TryGetValue(tableName, out NumericBinding table)
+			&& table.Table is not null && table.Table.TryGetValue(key, out double code)) {
+			return new HeldNumber(tableName + "." + key, code, FromTable: true);
+		}
+		return null;
+	}
+
+	// `a.b` -> `b`, `a["b"]` -> `b`; null for a computed key that is not a string or number literal.
+	private static string MemberKey(MemberExpression member) =>
+		member switch {
+			{Computed: false, Property: Identifier {Name: var name}} => name,
+			{Computed: true, Property: Literal {Value: string text}} => text,
+			{Computed: true, Property: Literal {Value: double number}} => number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			_ => null
+		};
+
+	// The global objects a Classic `Terrasoft` is read through (`globalThis.Terrasoft`, `window.Terrasoft`).
+	private static readonly HashSet<string> GlobalObjectNames = new(StringComparer.Ordinal) {
+		"globalThis", "window", "self"
+	};
+
+	// How a member reads the Classic `Terrasoft` global, or null: `Terrasoft.<member>`, or `<global>.Terrasoft`.
+	private static string ClassicGlobalOf(MemberExpression member) =>
+		member.Object switch {
+			Identifier {Name: "Terrasoft"} => "Terrasoft." + (MemberKey(member) ?? "…"),
+			Identifier {Name: var global} when GlobalObjectNames.Contains(global) && MemberKey(member) == "Terrasoft" =>
+				global + ".Terrasoft",
+			_ => null
+		};
+
+	// True when the text holds a DataService path: `DataService/` at its start or right after a `/`.
+	internal static bool HasDataServicePath(string text) {
+		const string marker = "DataService/";
+		for (int at = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase); at >= 0;
+			at = text.IndexOf(marker, at + 1, StringComparison.OrdinalIgnoreCase)) {
+			if (at == 0 || text[at - 1] == '/') {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static string TemplateText(TemplateLiteral template) =>
+		string.Concat(template.Quasis.Select(quasi => quasi.Value.Cooked ?? quasi.Value.Raw));
+
+	private static void ReportDataServiceUrl(Node node, string text, LintFindingBudget budget) {
+		string shown = text.Length > 60 ? text[..57] + "…" : text;
+		budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
+			node.Location.Start.Line, node.Location.Start.Column + 1,
+			() => $"Raw DataService URL `{shown}`: query through `sdk.Model` or send a platform request, which the "
+				+ "platform signs and handles (MCP guide: page-schema-handlers).");
+	}
 
 	// One walk over a section for the rules that look at single nodes. An element-shaped object's `id` is told apart
 	// from a record id used as data; an `id` beside `displayValue` or `type` is data and is reported.
@@ -202,6 +320,26 @@ internal static partial class PageBodyAstLinter {
 					prop.Location.Start.Line, prop.Location.Start.Column + 1,
 					() => "`comparisonType` is a bare number; use the named `sdk.ComparisonType.<Name>` value so the "
 						+ "operator can be read and checked (MCP guide: page-schema-handlers).");
+				break;
+			case Property {Value: Identifier or MemberExpression} prop when TryGetStaticPropertyName(prop) == "comparisonType"
+				&& HeldNumberOf(prop.Value, scope.NumericNames) is { } held:
+				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
+					prop.Location.Start.Line, prop.Location.Start.Column + 1,
+					() => $"`comparisonType: {held.Text}` is the bare number `{held.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}` "
+						+ $"from a local {(held.FromTable ? "table" : "constant")}; use the named `sdk.ComparisonType.<Name>` value "
+						+ "so the operator can be read and checked (MCP guide: page-schema-handlers).");
+				break;
+			case MemberExpression member when ClassicGlobalOf(member) is { } classicGlobal:
+				budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
+					node.Location.Start.Line, node.Location.Start.Column + 1,
+					() => $"Classic global `{classicGlobal}` exists only in the Classic shell; use `@creatio-devkit/common` "
+						+ "(`sdk`) instead (MCP guide: page-schema-handlers).");
+				break;
+			case Literal {Value: string url} when HasDataServicePath(url):
+				ReportDataServiceUrl(node, url, budget);
+				break;
+			case TemplateLiteral template when HasDataServicePath(TemplateText(template)):
+				ReportDataServiceUrl(node, TemplateText(template), budget);
 				break;
 			case Literal {Value: string text} when !scope.InConstantData && !scope.IsElementId && ODataKeyFormatter.IsGuid(text):
 				budget.TryAdd(RuleGuidLiteralDataReference, LintSeverity.Warning,

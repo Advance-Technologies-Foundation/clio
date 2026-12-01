@@ -428,6 +428,122 @@ internal class PageBodyAstLinterQualityTests {
 		findings.Should().BeEmpty(because: "serialized filter JSON in config sections uses numbers by design");
 	}
 
+	[Test]
+	[Description("A comparison code read from a local table of numbers, also frozen or by a string key, raises numeric-comparison-type naming the table and the number")]
+	public void Lint_ShouldWarnNumericComparisonType_WhenReadFromLocalTable() {
+		// Arrange
+		string code = "const WIRE = { Equal: 3, Exists: 15 }; const FROZEN = Object.freeze({ Equal: 3 });\n"
+			+ "const a = { comparisonType: WIRE.Equal }; const b = { comparisonType: FROZEN[\"Equal\"] };";
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().HaveCount(2, because: "a table member that holds a number hides the operator as a literal does");
+		findings[0].Message.Should().Contain("`comparisonType: WIRE.Equal` is the bare number `3` from a local table",
+			because: "the finding names the table member and the number it stands for");
+	}
+
+	[Test]
+	[Description("A comparison code held in a local numeric constant raises numeric-comparison-type")]
+	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInLocalConstant() {
+		// Arrange
+		string body = Page("[" + Handler("usr.Filter", "const EQUAL = 3; const f = { comparisonType: EQUAL };") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().ContainSingle(because: "a constant bound to a number is the same bare number under a name")
+			.Which.Message.Should().Contain("from a local constant", because: "the finding says where the number comes from");
+	}
+
+	[Test]
+	[Description("A table member holding no number, an unknown member and the sdk.ComparisonType value raise no numeric-comparison-type")]
+	public void Lint_ShouldNotWarnNumericComparisonType_ForNamedValuesThroughTables() {
+		// Arrange
+		string code = "const NAMED = { Equal: sdk.ComparisonType.Equal }; const OTHER = { Less: 6 };\n"
+			+ "const a = { comparisonType: NAMED.Equal }; const b = { comparisonType: OTHER.Equal };\n"
+			+ "const c = { comparisonType: sdk.ComparisonType.Equal };";
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().BeEmpty(because: "none of these reads a number the source bound locally");
+	}
+
+	[Test]
+	[Description("A client module's comparison code read from its local table is reported in the module too")]
+	public void LintClientModule_ShouldWarnNumericComparisonType_WhenReadFromLocalTable() {
+		// Arrange
+		string body = Module("const WIRE = { Equal: 3 };\nfunction filterOf(id) { return { comparisonType: WIRE.Equal, value: id }; }");
+
+		// Act
+		List<PageBodyLintFinding> findings = LintModule(body)
+			.Where(f => f.Rule == PageBodyAstLinter.RuleNumericComparisonType).ToList();
+
+		// Assert
+		findings.Should().ContainSingle(because: "a module holds the same rule as a page section")
+			.Which.Line.Should().Be(4, because: "the finding points at the comparisonType property");
+	}
+
+	#endregion
+
+	#region classic-api-in-freedom-code
+
+	[Test]
+	[Description("A raw DataService URL and the Classic global it is posted through each raise classic-api-in-freedom-code in a client module")]
+	public void LintClientModule_ShouldWarnClassicApi_ForRawDataServicePost() {
+		// Arrange
+		string body = Module("const PATH = \"/DataService/json/SyncReply/SelectQuery\";\n"
+			+ "async function post(query) {\nconst base = globalThis.Terrasoft?.workspaceBaseUrl;\n"
+			+ "return new sdk.HttpClientService().post(base + PATH, query);\n}");
+
+		// Act
+		List<PageBodyLintFinding> findings = LintModule(body)
+			.Where(f => f.Rule == PageBodyAstLinter.RuleClassicApiInFreedomCode).ToList();
+
+		// Assert
+		findings.Select(f => f.Line).Should().Equal([3, 5],
+			because: "the DataService path and the Classic global are each reported at their own line");
+		findings[0].Message.Should().Contain("Raw DataService URL", because: "the first finding is the URL");
+		findings[1].Message.Should().Contain("`globalThis.Terrasoft`", because: "the second names the Classic global read");
+		findings.Should().OnlyContain(f => f.Severity == LintSeverity.Warning, because: "the rule warns and never blocks a save");
+	}
+
+	[Test]
+	[Description("A bare Terrasoft member and a DataService path in a template literal raise classic-api-in-freedom-code in a page handler")]
+	public void Lint_ShouldWarnClassicApi_ForTerrasoftMemberAndTemplateUrl() {
+		// Arrange
+		string code = "const user = Terrasoft.SysValue.CURRENT_USER;\nconst url = `${base}/0/DataService/json/SyncReply/InsertQuery`;";
+		string body = Page("[" + Handler("usr.Load", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleClassicApiInFreedomCode);
+
+		// Assert
+		findings.Should().HaveCount(2, because: "the Classic global and the templated DataService path are each Classic API");
+		findings[0].Message.Should().Contain("`Terrasoft.SysValue`", because: "the finding names the member read off the global");
+	}
+
+	[Test]
+	[Description("The SDK form, a custom REST service path and a name merely containing DataService raise no classic-api-in-freedom-code")]
+	public void Lint_ShouldNotWarnClassicApi_ForSdkForms() {
+		// Arrange
+		string code = "const model = await sdk.Model.create(\"UsrOrder\");\n"
+			+ "const service = \"/rest/UsrOrderService/Recalculate\"; const helper = \"DataServiceHelper\";";
+		string body = Page("[" + Handler("usr.Load", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleClassicApiInFreedomCode);
+
+		// Assert
+		findings.Should().BeEmpty(because: "only a DataService path and the Terrasoft global are Classic API");
+	}
+
 	#endregion
 
 	#region sequential-independent-awaits

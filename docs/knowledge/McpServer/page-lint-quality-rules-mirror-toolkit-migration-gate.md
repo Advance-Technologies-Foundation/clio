@@ -6,11 +6,11 @@ ticket: ENG-107270
 date: 2026-11-25
 ---
 
-**What is true** — the eleven code-quality rules of `PageBodyAstLinter.Quality.cs`
+**What is true** — the twelve code-quality rules of `PageBodyAstLinter.Quality.cs`
 (`function-too-long`, `handler-too-many-nested-functions`, `duplicate-function-in-page`,
 `catch-log-only`, `catch-discards-error`, `numeric-comparison-type`, `sequential-independent-awaits`,
 `guid-literal-data-reference`, `handler-without-next`, `designer-readonly-binding`,
-`rights-read-not-batched`) and their thresholds (60 lines, 3 nested
+`rights-read-not-batched`, `classic-api-in-freedom-code`) and their thresholds (60 lines, 3 nested
 functions, 2 sequential independent awaits) also exist, under the same ids and with the same numbers, in
 the `classic-to-freedom-migration` engine of `creatio-ai-app-development-toolkit`. There they are a
 BLOCKING `--verify` gate on the pages the migration builds; here they are save-time warnings only.
@@ -18,7 +18,7 @@ Both sides also lint the client modules a page imports (`TryLintClientModule`, r
 `validate-page` with a module body and on every `update-client-unit-schema` save, which returns the
 findings as `warnings`) with the single-node and per-function rules: function length,
 log-only catches, catches that drop the error, bare numeric `comparisonType`, sequential independent loads,
-rights read in more than one server call, and record ids. A record id
+rights read in more than one server call, Classic API, and record ids. A record id
 held by a module's `const` data declaration (a literal, an object or array literal, `Object.freeze` of one)
 is the named constant the rule asks for and is not reported; one used in module code is. The toolkit
 reports module record ids too, blocking on one the project's constants module already holds. The three
@@ -46,6 +46,12 @@ here a warning, in the toolkit a manual check after a Designer edit that does no
 a direct call is one, a call of a helper of the source as many as the helper makes, and a request in a loop or
 an iteration callback twice; it reports two or more. A helper in a module called from page handlers counts
 as one read in the module.
+`numeric-comparison-type` reports a comparison code that is a number literal, or a name or `table.member`
+(`table["member"]`) the same source binds to one: `const EQUAL = 3`, or a local table such as
+`const WIRE = { Equal: 3 }` (also through `Object.freeze`). `sdk.ComparisonType.Equal` is bound nowhere in the
+source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path
+(`DataService/` at its start or after a `/`) and a read of the Classic `Terrasoft` global (`Terrasoft.x`,
+`globalThis.Terrasoft`, `window.Terrasoft`, `self.Terrasoft`).
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 
