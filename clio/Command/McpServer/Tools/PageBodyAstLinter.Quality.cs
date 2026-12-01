@@ -195,8 +195,8 @@ internal static partial class PageBodyAstLinter {
 
 	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
 	// tracked, so only a name with ONE binding in the source counts: a `const` declared once and never assigned.
-	// A name declared twice (two functions each with their own `CODE`), declared with `let`/`var`, or assigned
-	// anywhere is not read as a number.
+	// A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured name),
+	// declared with `let`/`var`, or assigned (also a table's member, `WIRE.Equal = …`) is not read as a number.
 	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
 		NumericBindingScan scan = new();
 		CollectNumericBindings(root, scan, depth: 0);
@@ -211,27 +211,49 @@ internal static partial class PageBodyAstLinter {
 		public HashSet<string> Reassigned { get; } = new(StringComparer.Ordinal);
 	}
 
+	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
+	// catch parameter. An assignment marks its target names as reassigned, and `table.key = …` marks the table.
 	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
-		if (node is AssignmentExpression {Left: Identifier {Name: var assigned}}) {
-			scan.Reassigned.Add(assigned);
+		switch (node) {
+			case AssignmentExpression {Left: MemberExpression {Object: Identifier {Name: var table}}}:
+				scan.Reassigned.Add(table);
+				break;
+			case AssignmentExpression assignment:
+				VisitBindingNames(assignment.Left, name => scan.Reassigned.Add(name), depth: 0);
+				break;
+			case CatchClause {Param: not null} catchClause:
+				CountBindings(catchClause.Param, scan);
+				break;
+			case VariableDeclaration declaration:
+				CountDeclaration(declaration, scan);
+				break;
 		}
-		if (node is VariableDeclaration declaration) {
-			foreach (VariableDeclarator declarator in declaration.Declarations) {
-				if (declarator.Id is not Identifier {Name: var name}) {
-					continue;
-				}
-				scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1;
-				if (declaration.Kind == VariableDeclarationKind.Const && declarator.Init is { } init
-					&& NumericBindingOf(FrozenArgument(init)) is { } binding) {
-					scan.Names[name] = binding;
-				}
+		if (node is IFunction function) {
+			if (function.Id is not null) {
+				CountBindings(function.Id, scan);
+			}
+			foreach (Node param in function.Params) {
+				CountBindings(param, scan);
 			}
 		}
 		foreach (Node child in node.ChildNodes) {
 			CollectNumericBindings(child, scan, depth + 1);
+		}
+	}
+
+	private static void CountBindings(Node pattern, NumericBindingScan scan) =>
+		VisitBindingNames(pattern, name => scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1, depth: 0);
+
+	private static void CountDeclaration(VariableDeclaration declaration, NumericBindingScan scan) {
+		foreach (VariableDeclarator declarator in declaration.Declarations) {
+			CountBindings(declarator.Id, scan);
+			if (declaration.Kind == VariableDeclarationKind.Const && declarator.Id is Identifier {Name: var name}
+				&& declarator.Init is { } init && NumericBindingOf(FrozenArgument(init)) is { } binding) {
+				scan.Names[name] = binding;
+			}
 		}
 	}
 
@@ -252,12 +274,19 @@ internal static partial class PageBodyAstLinter {
 	private static Dictionary<string, double> NumericTable(ObjectExpression table) {
 		Dictionary<string, double> codes = new(StringComparer.Ordinal);
 		foreach (Property property in table.Properties.OfType<Property>()) {
-			if (property.Value is Literal {Value: double code} && TryGetStaticPropertyName(property) is { } key) {
+			if (property.Value is Literal {Value: double code} && TableKeyOf(property) is { } key) {
 				codes[key] = code;
 			}
 		}
 		return codes;
 	}
+
+	// A table entry's key as `MemberKey` reads it: a static name, or a number key (`{ 0: 3 }`) as invariant text.
+	private static string TableKeyOf(Property property) =>
+		TryGetStaticPropertyName(property)
+		?? (property is {Computed: false, Key: Literal {Value: double number}}
+			? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+			: null);
 
 	private static HeldNumber? HeldNumberOf(Node value, IReadOnlyDictionary<string, NumericBinding> names) {
 		if (names is null) {

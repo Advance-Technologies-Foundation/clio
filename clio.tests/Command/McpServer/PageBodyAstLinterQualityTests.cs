@@ -443,6 +443,38 @@ internal class PageBodyAstLinterQualityTests {
 		findings.Should().HaveCount(2, because: "a table member that holds a number hides the operator as a literal does");
 		findings[0].Message.Should().Contain("`comparisonType: WIRE.Equal` is the bare number `3` from a local table",
 			because: "the finding names the table member and the number it stands for");
+		findings[1].Message.Should().Contain("`comparisonType: FROZEN.Equal` is the bare number `3` from a local table",
+			because: "a string-key read of a frozen table is named the same way as a dotted one");
+	}
+
+	[Test]
+	[Description("A numeric key of a local table is read as its invariant text, so CODES[0] resolves to the number the table holds")]
+	public void Lint_ShouldWarnNumericComparisonType_ForNumericTableKey() {
+		// Arrange
+		string body = Page("[" + Handler("usr.Filter", "const CODES = { 0: 3 }; const f = { comparisonType: CODES[0] };") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the numeric key reads the same table entry as a string key would")
+			.Which.Message.Should().Contain("`comparisonType: CODES.0` is the bare number `3`", because: "the key is rendered as invariant text");
+	}
+
+	[TestCase("const EQUAL = 3; function f(EQUAL) { return { comparisonType: EQUAL }; }")]
+	[TestCase("const EQUAL = 3; try { x(); } catch (EQUAL) { y({ comparisonType: EQUAL }); }")]
+	[TestCase("const EQUAL = 3; function g() { const { EQUAL } = sdk.ComparisonType; return { comparisonType: EQUAL }; }")]
+	[TestCase("const WIRE = { Equal: 3 }; WIRE.Equal = sdk.ComparisonType.Equal; const f = { comparisonType: WIRE.Equal };")]
+	[Description("A parameter, a catch, a destructured name or a member write that rebinds the constant leaves numeric-comparison-type quiet")]
+	public void Lint_ShouldNotWarnNumericComparisonType_WhenNameIsRebound(string code) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().BeEmpty(because: "a name bound more than once may hold the named sdk value where the comparison reads it");
 	}
 
 	[Test]
@@ -543,6 +575,37 @@ internal class PageBodyAstLinterQualityTests {
 		// Assert
 		findings.Should().HaveCount(2, because: "the Classic global and the templated DataService path are each Classic API");
 		findings[0].Message.Should().Contain("`Terrasoft.SysValue`", because: "the finding names the member read off the global");
+	}
+
+	[TestCase("const u = window.Terrasoft.SysValue;", "`window.Terrasoft`")]
+	[TestCase("const u = self.Terrasoft.SysValue;", "`self.Terrasoft`")]
+	[TestCase("const u = window[\"Terrasoft\"].SysValue;", "`window.Terrasoft`")]
+	[Description("The Classic global read through window, self or a computed key raises one classic-api-in-freedom-code naming the global")]
+	public void Lint_ShouldWarnClassicApi_ForEveryGlobalObjectForm(string code, string named) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleClassicApiInFreedomCode);
+
+		// Assert
+		findings.Should().ContainSingle(because: "each form reads the same Classic global once")
+			.Which.Message.Should().Contain(named, because: "the finding names the global the code reads");
+	}
+
+	[TestCase("const u = foo.Terrasoft;")]
+	[TestCase("const u = window.TerrasoftHelper;")]
+	[TestCase("const u = sdk.Terrasoft;")]
+	[Description("A Terrasoft member of an object that is not a global, or a global member merely starting with Terrasoft, raises no classic-api-in-freedom-code")]
+	public void Lint_ShouldNotWarnClassicApi_ForLookalikeMembers(string code) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Load", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleClassicApiInFreedomCode);
+
+		// Assert
+		findings.Should().BeEmpty(because: "only the Classic global itself is Classic API");
 	}
 
 	[Test]
