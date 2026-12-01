@@ -957,7 +957,8 @@ public sealed class PageSyncTool(
 				BodyLength = updateResponse.BodyLength,
 				Validation = validationResult,
 				Error = $"Page saved but verification failed: {getResponse.Error}",
-				ConflictCheck = updateResponse.ConflictCheck
+				ConflictCheck = updateResponse.ConflictCheck,
+				ConflictGuarantee = updateResponse.ConflictGuarantee
 			};
 		}
 		// The network read-back is already in hand, so the publication below holds the schema gate over

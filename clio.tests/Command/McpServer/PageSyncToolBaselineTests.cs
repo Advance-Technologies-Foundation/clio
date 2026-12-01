@@ -436,7 +436,7 @@ public sealed class PageSyncToolBaselineTests
 	}
 
 	[Test]
-	[Description("ENG-108457: a per-page require-checksum save in sync-pages is refused with a checksum-missing conflict when the page has no checksum baseline, while a page without the flag saves unchecked as before.")]
+	[Description("ENG-108457: a per-page require-checksum save in sync-pages is refused with a checksum-missing conflict when the page has no checksum baseline.")]
 	public async Task SyncPages_ShouldReturnChecksumMissingConflict_WhenRequireChecksumAndNoBaseline() {
 		// Arrange
 		MockFileSystem fileSystem = new();

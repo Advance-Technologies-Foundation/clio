@@ -1100,6 +1100,7 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[JsonPropertyName("conflictGuarantee")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public string ConflictGuarantee { get; set; }
+
 	/// <summary>
 	/// Gets or sets a value indicating whether the request succeeded.
 	/// </summary>
@@ -1267,7 +1268,8 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 }
 
 /// <summary>
-/// Machine-readable reason codes for external-modification conflicts. Serialized verbatim in
+/// Machine-readable reason codes for page-save conflicts: external modifications, and the saves
+/// <c>require-checksum</c> refuses because they cannot be checked. Serialized verbatim in
 /// <see cref="PageConflictDetails.Reason"/>.
 /// </summary>
 public static class PageConflictReasons {

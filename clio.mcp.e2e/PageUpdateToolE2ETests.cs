@@ -2121,7 +2121,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("ENG-108457 AC1/AC4: live, with require-checksum an edit committed between the agent's get-page and its save makes the save fail with a checksum-mismatch conflict and nothing is overwritten; a save on a fresh checksum succeeds and reports conflictGuarantee recheck-before-save.")]
+	[Description("ENG-108457 AC1/AC4: live, with require-checksum an edit committed between the agent's get-page and its save makes the save fail with a checksum-mismatch conflict and nothing is overwritten; a save on a fresh checksum succeeds and reports conflictGuarantee recheck-before-save. This covers the option's wiring over the real server; the narrower check-to-save window cannot be hit from a test and is covered by the unit tests of the pre-save re-check.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page require-checksum refuses a stale save and reports its guarantee")]
 	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: (1) get-page captures the checksum; (2) an out-of-band update-page from another anchor changes the page; (3) update-page with the stale checksum and require-checksum must fail with conflict:true / checksum-mismatch, and the page must still hold the out-of-band body; (4) after a fresh get-page, the same save with its checksum must succeed with conflictGuarantee recheck-before-save, restoring the seed body. The check-to-save window itself cannot be hit deterministically from a test; unit tests cover the re-check.")]
@@ -2164,6 +2164,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 
 			// Assert
 			staleResponse.Success.Should().BeFalse(because: "AC1: the page changed after the agent read it");
+			staleResponse.Conflict.Should().BeTrue(
+				because: $"the refusal must be a machine-readable conflict. Error: {staleResponse.Error}");
 			staleResponse.ConflictDetails.Reason.Should().Be("checksum-mismatch",
 				because: "the out-of-band save bumped SysSchema.Checksum");
 			bodyAfterRefusal.Should().Contain("UsrE2ERequireOobContainer",

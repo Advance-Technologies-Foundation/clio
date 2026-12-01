@@ -269,6 +269,11 @@
 		/// </summary>
 		internal const string PackageChoiceReplaceRefusedMarker = "package-choice-replace-refused";
 
+		/// <summary>The refusal of a save that sets both <c>require-checksum</c> and <c>force</c>.</summary>
+		internal const string RequireChecksumWithForceError =
+			"require-checksum and force cannot be combined: force skips the checksum check that require-checksum " +
+			"demands. Pass only one of them.";
+
 		private readonly IApplicationClient _applicationClient;
 		private readonly IServiceUrlBuilder _serviceUrlBuilder;
 		private readonly ILogger _logger;
@@ -1040,7 +1045,13 @@
 			options.ConflictCheckApplied = false;
 			if (options.Force) return true;
 			bool hasChecksum = !string.IsNullOrWhiteSpace(options.ExpectedChecksum);
-			if (!hasChecksum && !options.ExpectedSchemaAbsent) {
+			// A baseline that names an editable schema but recorded a blank checksum (get-page of an unpublished
+			// schema) is still a baseline: under require-checksum it runs the server comparison, which reports
+			// checksum-unavailable while the server checksum is blank. Refusing it as checksum-missing told the
+			// agent to re-run get-page, which returns the same blank checksum - a loop.
+			bool blankChecksumBaseline = options.RequireChecksum && !hasChecksum && !options.ExpectedSchemaAbsent
+				&& !string.IsNullOrWhiteSpace(options.ExpectedSchemaUId);
+			if (!hasChecksum && !options.ExpectedSchemaAbsent && !blankChecksumBaseline) {
 				if (!options.RequireChecksum) return true;
 				// Checked after the conditional baseline was promoted, so a selector that resolved elsewhere (and
 				// therefore discarded the baseline) is refused too. Reported as an applied check: the save was
@@ -1103,9 +1114,21 @@
 				EditableSchemaContext context,
 				out PageUpdateResponse response) {
 			response = null;
-			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+			(JToken row, string queryError) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
 				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
 				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			if (row is null && options.RequireChecksum && !IsSchemaNotFound(queryError)) {
+				// A failed read proves nothing about the schema. Reporting it as schema-deleted-externally, as the
+				// default path still does, would send the agent to re-read a page that was never deleted; under
+				// require-checksum it is a plain failure that nothing was written.
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = $"Could not read the checksum of page schema '{options.SchemaName}' ({queryError}), so " +
+						"require-checksum refused the save and nothing was written. Retry the same call."
+				};
+				return false;
+			}
 			if (row is null) {
 				response = CreateConflictResponse(options, new PageConflictDetails {
 					Reason = PageConflictReasons.SchemaDeletedExternally,
@@ -1142,6 +1165,9 @@
 			}
 			return true;
 		}
+
+		private static bool IsSchemaNotFound(string queryError) =>
+			queryError is not null && queryError.EndsWith("not found", StringComparison.Ordinal);
 
 		/// <summary>
 		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save, compares the server checksum again right
@@ -1909,11 +1935,7 @@
 				return new PageUpdateResponse { Success = false, Error = "schemaName is required" };
 			}
 			if (options.RequireChecksum && options.Force) {
-				return new PageUpdateResponse {
-					Success = false,
-					Error = "require-checksum and force cannot be combined: force skips the checksum check that " +
-						"require-checksum demands. Pass only one of them."
-				};
+				return new PageUpdateResponse { Success = false, Error = RequireChecksumWithForceError };
 			}
 			if (string.IsNullOrWhiteSpace(options.Body)) {
 				return new PageUpdateResponse {

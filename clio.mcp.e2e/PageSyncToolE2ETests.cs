@@ -554,6 +554,8 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			string changedBody = originalBody.Replace(
 				"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
 				"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"remove\",\"name\":\"UsrE2ERequireChecksumProbe\"}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+			changedBody.Should().NotBe(originalBody,
+				because: "the seeded page must carry an empty viewConfigDiff, or the unchanged-body assertion proves nothing");
 
 			// Act
 			CallToolResult syncResult = await context.Session.CallToolAsync(
@@ -569,8 +571,7 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 						},
 						["environment-name"] = environmentName,
 						["output-directory"] = emptyAnchorDir,
-						["validate"] = false,
-						["skip-sampling"] = true
+						["validate"] = false
 					}
 				},
 				context.CancellationTokenSource.Token);

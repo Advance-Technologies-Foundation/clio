@@ -981,4 +981,66 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the dry run runs the same check");
 		response.DryRun.Should().BeTrue(because: "the failure is stamped as a dry-run failure");
 	}
+
+	[Test]
+	[Description("ENG-108457 review: a baseline recorded for an unpublished schema names the schema but carries a blank checksum. Under require-checksum it must reach the server and report checksum-unavailable, not checksum-missing, whose advice (re-run get-page) loops on the same blank checksum.")]
+	public void TryUpdatePage_ShouldReturnChecksumUnavailable_WhenRequireChecksumAndTheBaselineChecksumIsBlank() {
+		// Arrange
+		StubChecksumRowWithNullChecksum();
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "", expectedSchemaUId: SchemaUId);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the save still cannot be checked");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumUnavailable,
+			because: "the baseline exists; it is the server that has no checksum");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: a blank-checksum baseline whose schema has since been published (the server now has a checksum) is a stale read under require-checksum and is refused as checksum-mismatch.")]
+	public void TryUpdatePage_ShouldReturnChecksumMismatch_WhenRequireChecksumAndTheBlankBaselineSchemaGotAChecksum() {
+		// Arrange
+		StubChecksumRow("published-since");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "", expectedSchemaUId: SchemaUId);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the schema changed after the baseline was recorded");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMismatch,
+			because: "the server checksum no longer matches the blank one get-page recorded");
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum a failed checksum read in the pre-save re-check is a plain failure, not a schema-deleted-externally conflict, and nothing is saved.")]
+	public void TryUpdatePage_ShouldFailWithoutConflict_WhenRequireChecksumAndTheRecheckReadFails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(
+				"""{"success": true, "rows": [{"Checksum": "baseline-checksum", "ModifiedOn": "2026-06-12T09:00:00"}]}""",
+				"""{"success": false}""");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "an unreadable checksum cannot be verified");
+		response.Conflict.Should().BeFalse(because: "a failed read proves nothing about an external change");
+		response.Error.Should().Contain("Retry the same call",
+			because: "the caller must learn that a plain retry is the right reaction");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
 }

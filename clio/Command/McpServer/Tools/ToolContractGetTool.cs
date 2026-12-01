@@ -6341,8 +6341,6 @@ internal static class ToolContractCatalog {
 					Field("target-schema-uid", StringType, "Explicit schema UId to save into directly. Bypasses hierarchy resolution entirely - the UId is used as given, with no name resolution or existence check. With `mode: append` this is also the body a `dry-run` fetches and projects against, so an unintended UId is read, not just written to."),
 					Field("checksum", StringType, "Conflict baseline: editable.checksum from the get-page this edit is based on. Overrides the on-disk .clio-pages baseline, which can be stale or anchored elsewhere."),
 					Field("require-checksum", BooleanType, "Optional. Refuse an unchecked save with a checksum-missing / checksum-unavailable conflict; the checksum is re-read just before saving (not atomic). Not with force."),
-
-
 					Field("force", BooleanType, "Skip the external-modification (checksum) conflict check and overwrite out-of-band changes. Set true ONLY after the user explicitly confirms that. A target-package-uid / target-schema-uid redirect skips only the on-disk baseline; an explicit checksum is still compared. Also lifts `package-choice-replace-refused`, erasing the own changes of that layer: needs a separate user confirmation."),
 					Field("output-directory", StringType, "Optional. Anchors the .clio-pages conflict-baseline lookup; pass the value given to get-page when it differs from the auto-detected workspace root. Does NOT change where the page is saved."),
 					Field(IncludeOperationsFieldName, BooleanType, "Optional, default true. Applies only with verify=true: false leaves `page.ownBodySummary.viewConfigDiffOps` out of the read-back page and puts `page.ownBodySummary.viewConfigDiffOpCounts` (number of operations per operation type) in its place.")),

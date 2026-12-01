@@ -117,6 +117,12 @@ public sealed class PageUpdateTool(
 		// and the command-level gate resolve the schema hierarchy once between them.
 		using IDisposable persistedResourceKeyScope = persistedResourceKeyReader.BeginRequestScope();
 		PageUpdateOptions options = BuildOptions(args);
+		// Refused before the validation round trips: the command refuses the same pair, but only after the
+		// pre-execution gates below have spent their requests on a call that can never save.
+		if (options.RequireChecksum && options.Force) {
+			return new PageUpdateResponse { Success = false, Error = PageUpdateCommand.RequireChecksumWithForceError }
+				.MarkDryRunFailure(options.DryRun, args.SchemaName);
+		}
 		(PageUpdateResponse earlyFailure,
 			IReadOnlyList<string> validationWarnings,
 			IReadOnlyList<string> lintWarnings) = await TryCreatePreExecutionFailureAsync(
