@@ -303,5 +303,22 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_savedPayloads.Should().ContainSingle(because: "one create is sent");
 		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
 			because: "the create uses the derived UId");
+		_packageLookups.Should().Be(2,
+			because: "the absence baseline costs exactly one extra lookup: the re-check right before the create");
+		response.ConflictCheck.Should().Be("applied", because: "the caller's baseline was checked");
+	}
+
+	[Test]
+	[Description("A forced first save does not re-check the design package before the create: the absence re-check belongs to the baseline path only.")]
+	public void TryUpdatePage_Should_NotRecheckBeforeTheCreate_When_Forced() {
+		// Arrange
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"a forced first save creates the schema: {response?.Error}");
+		_packageLookups.Should().Be(1, because: "only the target resolution looks the schema up; force adds no round trip");
 	}
 }
