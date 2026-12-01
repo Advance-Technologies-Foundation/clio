@@ -377,8 +377,10 @@
 				if (!TryResolveContext(options, out EditableSchemaContext context, out response)) return false;
 				if (!TryEnforcePackageChoice(options, context, out response)) return false;
 				if (!TryCheckForExternalModification(options, context, out response)) return false;
-				if (options.RemoveResourceKeys.Count > 0 && options.ConflictCheckApplied != true) {
-					// The removal is only allowed under a checksum comparison that actually ran.
+				if (options.RemoveResourceKeys.Count > 0
+					&& (options.ConflictCheckApplied != true || context.IsCreateReplacing)) {
+					// The removal is only allowed under a checksum comparison that actually ran against an existing
+					// editable schema; a schema the save is about to create was never compared.
 					response = new PageUpdateResponse { Success = false, Error = PageResourceRemoval.ChecksumNotVerifiedError };
 					return false;
 				}

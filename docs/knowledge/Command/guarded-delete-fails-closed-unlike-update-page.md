@@ -4,6 +4,8 @@ applies-to:
   - clio/Command/DeleteSchemaCommand.cs
   - clio/Command/PageUpdateOptions.cs
   - clio/Command/PageResourceRemoval.cs
+  - clio/Command/PageSchemaMetadataHelper.cs
+  - clio/Command/McpServer/Tools/DeleteSchemaTool.cs
 ticket: ENG-108459
 date: 2026-12-01
 ---
@@ -16,7 +18,9 @@ in that package, a failed query) refuses the delete with `conflict: checksum-una
 conflict check actually compared the page (`ConflictCheckApplied == true`), and it requires a caller checksum
 and refuses `force`. The delete reads the checksum by schema UId plus `SysPackage.Name` without a manager
 filter, because the same UId can be stored in several packages and `QuerySysSchemaRowByUId` only finds client
-unit schemas.
+unit schemas. A guard argument passed blank is refused, and the MCP tool refuses unknown argument names
+(`expected-checksum` is mapped to `checksum` in the error): either would otherwise turn the guarded delete into
+the unguarded first-layer-by-name delete without any sign of it.
 
 **Why it is this way** — these are the compensation operations of the Freedom UI page optimizer (toolkit
 ENG-108326): they run unattended after a partial failure, and a delete cannot be undone. A save that skips its

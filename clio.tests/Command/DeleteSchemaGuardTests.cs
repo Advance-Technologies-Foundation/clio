@@ -40,6 +40,7 @@ public sealed class DeleteSchemaGuardTests {
 	private IWorkspacePathBuilder _workspacePathBuilder;
 	private IJsonConverter _jsonConverter;
 	private IFileSystem _fileSystem;
+	private ILogger _logger;
 	private DeleteSchemaCommand _command;
 
 	[SetUp]
@@ -63,13 +64,14 @@ public sealed class DeleteSchemaGuardTests {
 		_workspacePathBuilder = Substitute.For<IWorkspacePathBuilder>();
 		_jsonConverter = Substitute.For<IJsonConverter>();
 		_fileSystem = Substitute.For<IFileSystem>();
+		_logger = Substitute.For<ILogger>();
 		_command = new DeleteSchemaCommand(
 			_applicationClient,
 			new EnvironmentSettings { Uri = TestBase, Login = "u", Password = "p", IsNetCore = true },
 			serviceUrlBuilder, _workspacePathBuilder, _jsonConverter, _fileSystem,
 			Substitute.For<IDeletedItemFileCleaner>()) {
 			ApplicationClient = _applicationClient,
-			Logger = Substitute.For<ILogger>()
+			Logger = _logger
 		};
 	}
 
@@ -93,6 +95,8 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("With a matching UId, package and checksum the guarded delete removes exactly that layer.")]
 	public void TryDeleteRemote_ShouldDeleteNamedLayer_WhenAllPreconditionsMatch() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, Guard(CustomUId, "Custom", Checksum),
 			out DeleteSchemaRemoteResponse response);
@@ -112,6 +116,8 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("Without preconditions the first layer by name is deleted, as before (AC3).")]
 	public void TryDeleteRemote_ShouldDeleteFirstLayerByName_WhenNoGuardGiven() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, out DeleteSchemaRemoteResponse response);
 
@@ -144,6 +150,8 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("A UId no layer of the name has refuses the delete with schema-uid-mismatch and deletes nothing (AC1).")]
 	public void TryDeleteRemote_ShouldRefuse_WhenUIdBelongsToNoLayer() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, Guard("99999999-9999-9999-9999-999999999999"),
 			out DeleteSchemaRemoteResponse response);
@@ -159,6 +167,8 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("Another layer's UId together with this layer's package refuses with package-mismatch (AC1).")]
 	public void TryDeleteRemote_ShouldRefuse_WhenUIdIsAnotherLayersInThatPackage() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, Guard(OtherUId, "Custom"),
 			out DeleteSchemaRemoteResponse response);
@@ -173,6 +183,8 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("A checksum alone does not pick between two layers with the same name.")]
 	public void TryDeleteRemote_ShouldRefuse_WhenTargetIsAmbiguous() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, Guard(checksum: Checksum),
 			out DeleteSchemaRemoteResponse response);
@@ -221,12 +233,28 @@ public sealed class DeleteSchemaGuardTests {
 	[Test]
 	[Description("A schema-uid that is not a GUID is rejected before anything is deleted.")]
 	public void TryDeleteRemote_ShouldReject_WhenUIdIsNotAGuid() {
+		// Arrange: the two-layer environment from SetUp
+
 		// Act
 		bool result = _command.TryDeleteRemote(SchemaName, Guard("not-a-guid"), out DeleteSchemaRemoteResponse response);
 
 		// Assert
 		result.Should().BeFalse(because: "the UId precondition cannot be evaluated");
 		response.Error.Should().Contain("not a valid GUID", because: "the error must name the bad argument");
+		AssertNotDeleted();
+	}
+
+	[Test]
+	[Description("A guard argument passed with an empty value is refused instead of being read as no guard.")]
+	public void TryDeleteRemote_ShouldRefuse_WhenChecksumIsBlank() {
+		// Arrange: the two-layer environment from SetUp
+
+		// Act
+		bool result = _command.TryDeleteRemote(SchemaName, Guard(checksum: "  "), out DeleteSchemaRemoteResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a blank checksum would otherwise delete the first layer by name unguarded");
+		response.Error.Should().Contain("checksum must not be empty", because: "the error must name the blank argument");
 		AssertNotDeleted();
 	}
 
@@ -248,6 +276,7 @@ public sealed class DeleteSchemaGuardTests {
 
 		// Assert
 		exitCode.Should().NotBe(0, because: "a refused delete must fail the command");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains("conflict: checksum-mismatch")));
 		AssertNotDeleted();
 	}
 

@@ -30,6 +30,10 @@ internal static class PageResourceRemoval {
 		"remove-resources must be a JSON array of non-empty resource key strings, for example [\"UsrMyButton_caption\"]";
 
 	/// <summary>The refusal of a removal that the page checksum does not guard.</summary>
+	/// <remarks>
+	/// The checksum is the caller's (MCP <c>checksum</c>, CLI <c>--expected-checksum</c>) or, without one, the
+	/// <c>.clio-pages</c> baseline the previous get-page recorded; either way it is compared before the save.
+	/// </remarks>
 	internal const string ChecksumRequiredError =
 		"remove-resources requires the page checksum: pass the `editable.checksum` of the get-page this change is "
 		+ "based on (MCP `checksum`, CLI `--expected-checksum`), and do not combine it with force. Nothing was saved.";

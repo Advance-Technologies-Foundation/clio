@@ -65,8 +65,11 @@ DESCRIPTION
                          undone. Items that are not schemas (SQL scripts, data,
                          assemblies) have no checksum: omit --checksum for them.
     A refusal fails the command with
-    "Delete refused (conflict: <reason>): ... Nothing was deleted." Without these
-    options the first layer with the name is deleted, as before.
+    "Delete refused (conflict: <reason>): ... Nothing was deleted." An option
+    passed with an empty value is refused too. The checksum is read just before
+    the delete, in a separate request, so a change made between the two is not
+    detected. Without these options the first layer with the name is deleted, as
+    before.
 
     Database objects
     Deleting an entity schema removes its metadata only. Its database table,

@@ -50,12 +50,10 @@ public class DeleteSchemaOptions : RemoteCommandOptions {
 	public string Checksum { get; set; }
 
 	/// <summary>
-	/// Gets a value indicating whether the caller set any identity or checksum precondition.
+	/// Gets a value indicating whether the caller passed any identity or checksum precondition. A value that is
+	/// passed but blank still counts: it is refused, never read as "no precondition".
 	/// </summary>
-	internal bool HasDeleteGuard =>
-		!string.IsNullOrWhiteSpace(SchemaUId)
-		|| !string.IsNullOrWhiteSpace(PackageName)
-		|| !string.IsNullOrWhiteSpace(Checksum);
+	internal bool HasDeleteGuard => SchemaUId is not null || PackageName is not null || Checksum is not null;
 }
 
 /// <summary>
@@ -363,6 +361,14 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			};
 			return true;
 		}
+		catch (ArgumentException invalidGuard) {
+			response = new DeleteSchemaRemoteResponse {
+				Success = false,
+				SchemaName = schemaName,
+				Error = invalidGuard.Message
+			};
+			return false;
+		}
 		catch (DeleteSchemaRefusedException refusal) {
 			response = new DeleteSchemaRemoteResponse {
 				Success = false,
@@ -391,11 +397,12 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 	/// </remarks>
 	private WorkspaceExplorerItemDto SelectGuardedItem(string schemaName,
 		IReadOnlyCollection<WorkspaceExplorerItemDto> nameMatches, DeleteSchemaOptions guard) {
+		EnsureNoBlankGuard(guard);
 		IEnumerable<WorkspaceExplorerItemDto> candidates = nameMatches;
 		string expectedUId = guard.SchemaUId?.Trim();
 		if (!string.IsNullOrEmpty(expectedUId)) {
 			if (!Guid.TryParse(expectedUId, out Guid uId)) {
-				throw new InvalidOperationException($"schema-uid '{expectedUId}' is not a valid GUID.");
+				throw new ArgumentException($"schema-uid '{expectedUId}' is not a valid GUID. Nothing was deleted.");
 			}
 			candidates = candidates.Where(item => item.UId == uId).ToList();
 			if (!candidates.Any()) {
@@ -452,8 +459,30 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 		}
 	}
 
-	private static string DescribeLayers(IEnumerable<WorkspaceExplorerItemDto> items) =>
-		string.Join(", ", items.Select(item => $"uId={item.UId} in package '{item.PackageName}'"));
+	/// <summary>
+	/// A precondition passed with a blank value (for example a checksum copied from a read that returned none) would
+	/// otherwise turn the guarded delete into an unguarded one.
+	/// </summary>
+	private static void EnsureNoBlankGuard(DeleteSchemaOptions guard) {
+		List<string> blank = new[] {
+				("schema-uid", guard.SchemaUId), ("package-name", guard.PackageName), ("checksum", guard.Checksum)
+			}
+			.Where(pair => pair.Item2 is not null && string.IsNullOrWhiteSpace(pair.Item2))
+			.Select(pair => pair.Item1)
+			.ToList();
+		if (blank.Count > 0) {
+			throw new ArgumentException(
+				$"{string.Join(", ", blank)} must not be empty: omit the argument or pass a value. Nothing was deleted.");
+		}
+	}
+
+	private const int MaxDescribedLayers = 5;
+
+	private static string DescribeLayers(IReadOnlyCollection<WorkspaceExplorerItemDto> items) {
+		string listed = string.Join(", ", items.Take(MaxDescribedLayers)
+			.Select(item => $"uId={item.UId} in package '{item.PackageName}'"));
+		return items.Count > MaxDescribedLayers ? $"{listed} and {items.Count - MaxDescribedLayers} more" : listed;
+	}
 
 	private static DeleteSchemaRefusedException Refusal(string reason, string detail) =>
 		new(reason, $"Delete refused (conflict: {reason}): {detail}. Nothing was deleted.");

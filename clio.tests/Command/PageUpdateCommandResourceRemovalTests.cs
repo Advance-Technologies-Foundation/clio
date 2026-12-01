@@ -222,8 +222,8 @@ public sealed class PageUpdateCommandResourceRemovalTests
 
 		// Assert
 		result.Should().BeFalse(because: "a Usr key referenced by the body is registered again by the same save");
-		response.Error.Should().Contain(AddedKey).And.Contain("still references",
-			because: "the error must name the referenced key");
+		response.Error.Should().Contain(AddedKey, because: "the error must name the referenced key")
+			.And.Contain("still references", because: "the error must say why the key cannot be removed");
 		AssertNothingSaved();
 	}
 
@@ -261,7 +261,7 @@ public sealed class PageUpdateCommandResourceRemovalTests
 
 	[Test]
 	[Description("A malformed remove-resources payload is rejected before any request.")]
-	public void TryUpdatePage_ShouldRejectMalformedPayload() {
+	public void TryUpdatePage_ShouldRejectRemoval_WhenPayloadIsMalformed() {
 		// Arrange
 		PageUpdateOptions options = CreateOptions("{\"key\": 1}");
 
@@ -276,8 +276,36 @@ public sealed class PageUpdateCommandResourceRemovalTests
 	}
 
 	[Test]
+	[Description("A removal is refused when the save would create the replacing schema: that schema was never compared with a checksum.")]
+	public void TryUpdatePage_ShouldRefuseRemoval_WhenSaveCreatesReplacingSchema() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl, Arg.Is<string>(body => body.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true, "rows": []}""");
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		hierarchyClient.GetDesignPackageUId(SchemaUId).Returns("design-pkg-uid");
+		hierarchyClient.GetParentSchemas(SchemaUId, "design-pkg-uid").Returns([
+			new PageDesignerHierarchySchema { UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid" }
+		]);
+		PageUpdateCommand command = new(_applicationClient, _serviceUrlBuilder, Substitute.For<ILogger>(),
+			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), hierarchyClient);
+		PageUpdateOptions options = CreateOptions($"[\"{AddedKey}\"]");
+		options.ExpectedSchemaAbsent = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the conflict check passes a create-replacing save without comparing a checksum");
+		response.Error.Should().Be(PageResourceRemoval.ChecksumNotVerifiedError,
+			because: "the error must say the removal was not guarded by a comparison");
+		AssertNothingSaved();
+	}
+
+	[Test]
 	[Description("A replace-mode dry run reports the keys the removal would remove and saves nothing.")]
-	public void TryUpdatePage_ShouldReportRemoval_OnDryRun() {
+	public void TryUpdatePage_ShouldReportRemoval_WhenDryRun() {
 		// Arrange
 		PageUpdateOptions options = CreateOptions($"[\"{AddedKey}\"]", dryRun: true);
 

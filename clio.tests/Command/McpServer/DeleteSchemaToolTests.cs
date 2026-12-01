@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -98,6 +99,31 @@ public class DeleteSchemaToolTests {
 			because: "checksum must reach the checksum precondition");
 		resolvedCommand.CapturedOptions.HasDeleteGuard.Should().BeTrue(
 			because: "any of the three arguments turns the guarded path on");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A misspelled guard argument is refused before any command runs, instead of being dropped and leaving the delete unguarded.")]
+	public void DeleteSchema_ShouldRefuse_WhenGuardArgumentIsMisspelled() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		DeleteSchemaTool tool = new(new FakeDeleteSchemaCommand(), ConsoleLogger.Instance, commandResolver);
+		DeleteSchemaArgs args = new("UsrPageModule", "docker_fix2", null, true) {
+			ExtensionData = new Dictionary<string, System.Text.Json.JsonElement> {
+				["expected-checksum"] = System.Text.Json.JsonSerializer.SerializeToElement("abc")
+			}
+		};
+
+		// Act
+		CommandExecutionResult result = tool.DeleteSchema(args);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0, because: "an unknown argument must fail the call");
+		result.Output.Should().Contain(message => message.Value.ToString().Contains("'expected-checksum' -> 'checksum'"),
+			because: "the error must name the correct argument");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<DeleteSchemaCommand>(default);
 		ConsoleLogger.Instance.ClearMessages();
 	}
 

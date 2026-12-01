@@ -86,8 +86,13 @@ The checksum check fails closed: `update-page` skips its check when the stored
 checksum is empty, but a delete cannot be undone, so an unverifiable checksum
 refuses it. Items that are not schemas (SQL scripts, data bindings, assemblies)
 have no checksum; omit `--checksum` for them. A refusal fails the command with
-`Delete refused (conflict: <reason>): ... Nothing was deleted.` Without these
-options the first layer with the name is deleted, as before.
+`Delete refused (conflict: <reason>): ... Nothing was deleted.` A guard option
+passed with an empty value is refused too. Without these options the first layer
+with the name is deleted, as before.
+
+The checksum is read in one request and the delete is a second one, so a change
+made between the two is not detected: the guard protects against changes made
+before the delete started, not against a concurrent writer.
 
 ### Database objects
 

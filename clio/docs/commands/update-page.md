@@ -109,9 +109,12 @@ a JSON array of keys, for example `["UsrAddedButton_caption"]`. The save removes
 those entries, every culture of each, from the page's own `localizableStrings`
 and lists them in `removedResourceKeys`. The removal is always checksum-guarded:
 
-- it requires `--expected-checksum` (MCP `checksum`) and refuses `--force`;
+- it requires a checksum - `--expected-checksum` (MCP `checksum`), or else the
+  `.clio-pages` baseline of the get-page the change is based on - and refuses
+  `--force`;
 - it is refused when the conflict check did not compare the page with the
-  checksum (the server returned no checksum, or the schema does not exist yet);
+  checksum (the server returned no checksum, or the editable schema does not
+  exist yet);
 - it is refused when the saved body still references a key (the same save
   would register a `Usr*` key again or render the raw key) or when
   `--resources` also passes it.

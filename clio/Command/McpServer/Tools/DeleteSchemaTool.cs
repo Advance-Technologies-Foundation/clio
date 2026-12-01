@@ -1,5 +1,8 @@
+using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
 using ModelContextProtocol.Server;
@@ -12,6 +15,24 @@ public class DeleteSchemaTool(
 	IToolCommandResolver commandResolver) : BaseTool<DeleteSchemaOptions>(command, logger, commandResolver) {
 
 	internal const string DeleteSchemaToolName = "delete-schema";
+
+	/// <summary>
+	/// Spellings an agent is likely to use for an argument of this tool, mapped to the wire name. A misspelled guard
+	/// would otherwise be dropped at bind time and the delete would run unguarded.
+	/// </summary>
+	private static readonly IReadOnlyDictionary<string, string> LegacyAliases =
+		new Dictionary<string, string>(McpToolArgumentSupport.EnvironmentNameAliases, StringComparer.OrdinalIgnoreCase) {
+			["expected-checksum"] = "checksum",
+			["expectedChecksum"] = "checksum",
+			["schemaUId"] = "schema-uid",
+			["schema-u-id"] = "schema-uid",
+			["schemaUid"] = "schema-uid",
+			["target-schema-uid"] = "schema-uid",
+			["packageName"] = "package-name",
+			["package"] = "package-name",
+			["schemaName"] = "schema-name",
+			["workspacePath"] = "workspace-path"
+		};
 	[McpServerTool(Name = DeleteSchemaToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
@@ -57,6 +78,11 @@ public class DeleteSchemaTool(
 	public CommandExecutionResult DeleteSchema(
 		[Description("Delete schema parameters")] [Required] DeleteSchemaArgs args
 	) {
+		string? argumentError = McpToolArgumentSupport.BuildLegacyAliasError(args.ExtensionData, LegacyAliases, ".",
+			"Valid: schema-name, environment-name, workspace-path, remote, schema-uid, package-name, checksum. Nothing was deleted.");
+		if (!string.IsNullOrWhiteSpace(argumentError)) {
+			return CommandExecutionResult.FromValidationError(argumentError);
+		}
 		DeleteSchemaOptions options = new() {
 			SchemaName = args.SchemaName,
 			Environment = args.EnvironmentName,
@@ -100,4 +126,10 @@ public record DeleteSchemaArgs(
 	[property:JsonPropertyName("checksum")]
 	[Description("Optional. The SysSchema checksum the schema had when you read or saved it (for a page, `editable.checksum` from get-page). The delete is refused (`conflict: checksum-mismatch`) when the stored checksum differs, and (`conflict: checksum-unavailable`) when it is empty or cannot be read. Never retry with the reported actual checksum without the user's confirmation.")]
 	string? Checksum = null
-);
+) {
+	/// <summary>
+	/// Gets the arguments that match no parameter; any of them refuses the call.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
