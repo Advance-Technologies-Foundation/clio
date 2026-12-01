@@ -1536,10 +1536,10 @@ internal static class ToolContractCatalog {
 		// explicit detail=full spent a second request on part=1, or built from the short form without noticing.
 		if (results.Count == 1 && ToolContractShortForm.IsDetail(detail, ToolContractShortForm.FullDetail)) {
 			IReadOnlyList<ToolContractDefinition> pages = ToolContractShortForm.Paginate(results[0]);
-			ToolContractGetResponse firstPage = ToolContractShortForm.PageReply(pages[0], 1, pages.Count, misses);
-			// With names that did not resolve beside it the page can pass the budget; the fitted reply below then holds.
-			if (pages.Count > 1 && ToolContractShortForm.MeasureBytes(firstPage) <= ToolContractShortForm.InlineReplyBudgetBytes) {
-				return firstPage;
+			// Names that did not resolve beside it do not change that: their not-found entries ride along when they
+			// fit, and otherwise move into the notice, so a typo next to the tool does not cost the full contract.
+			if (pages.Count > 1) {
+				return ToolContractShortForm.FirstPageReply(pages, misses);
 			}
 		}
 		// Every detail is fitted within the inline budget, explicit full included; what the fitting holds back is named

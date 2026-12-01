@@ -154,12 +154,19 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 	/// <param name="Parts">How many parts the reply has; 1 when it is whole.</param>
 	internal sealed record DescribeReply(string Marker, string Body, int Part, int Parts);
 
+	/// <summary>
+	/// What the spelled next call ends with when the call named no environment: the connection arguments (URI,
+	/// credentials) are not written into the marker, and without them the call as spelled cannot run.
+	/// </summary>
+	internal const string SameConnectionNote = ", with the same connection arguments as this call";
+
 	/// <summary>What every part marker starts with, followed by <c>k/N</c>.</summary>
 	internal const string PartMarkerPrefix = "PART ";
 
 	/// <summary>
 	/// The call that returned a reply, as the marker spells the next one: the tool, the environment and the one
-	/// identity that was given. A value with whitespace is quoted.
+	/// identity that was given. A value with whitespace is quoted. With no environment name the marker adds
+	/// <see cref="SameConnectionNote"/>.
 	/// </summary>
 	internal static string CallSpelling(DescribeProcessOptions options) {
 		List<string> call = [McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName];
@@ -376,8 +383,12 @@ public class DescribeProcessCommand(IProcessDescriber describer, ILogger logger)
 			+ $"({totalChars} chars in all, checksum {checksum}), not the whole of it and not JSON alone. Append "
 			+ $"the slices of parts 1..{parts} in order, then parse.";
 		string restart = "A different checksum in a later part means the reply changed: start again from part=1.";
+		// A call that named no environment reached the stand by the connection arguments of the request itself (a
+		// URI and credentials). They are never repeated here, so the spelled call says where they come from.
+		string connection = call.StartsWith($"{McpServer.Tools.ProcessDesigner.DescribeProcessTool.ToolName} environment-name=",
+			StringComparison.Ordinal) ? string.Empty : SameConnectionNote;
 		return part < parts
-			? $"{head} Next call: {call} {selector} part={part + 1}. {restart}"
+			? $"{head} Next call: {call} {selector} part={part + 1}{connection}. {restart}"
 			: $"{head} This is the last part. {restart}";
 	}
 

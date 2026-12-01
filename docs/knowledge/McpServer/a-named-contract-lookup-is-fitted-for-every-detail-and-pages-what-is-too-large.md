@@ -34,7 +34,12 @@ over-counts the wire), whatever the `detail` (ENG-100154 for the default, ENG-10
   as one short contract in 8 KB of the 18 KB reply (CAADT build 16385358, phone-number-behaviors).
 - ONE tool asked for with `detail=full` is never answered with its short form. That first version of
   ENG-108230 did so, and in the same CAADT build one agent spent an extra request on `part=1` and another
-  built a process from the short form without noticing.
+  built a process from the short form without noticing. Names that do NOT resolve beside that one tool (a
+  typo next to `create-business-process`) do not change it either: part 1 is the same page, the not-found
+  entries ride along when they fit, otherwise their names move into `notice`, otherwise the notice ends with
+  `ToolContractShortForm.UnresolvedNamesNote`, which every page is packed with room for. Reserving room for
+  the names themselves is not an option: the cut would then depend on the request, and `part=2` of a later
+  call would continue a different page 1.
 - A contract whose reply does not fit even alone (measured 2026-11-30: `create-`, `modify-`,
   `describe-business-process`, ~35 KB each, almost all description; `create-entity-`, `create-page-`,
   `update-entity-business-rules`, mostly input schema and examples) answers `detail=full` on that one tool

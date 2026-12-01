@@ -447,6 +447,51 @@ public sealed class DescribeReplyPagingTests {
 	}
 
 	[Test]
+	[Description("ENG-108230 review: on a credential-passthrough call there is no environment-name, so the next call a marker spells cannot run as written. The marker then says the call takes the same connection arguments as this one - and carries none of them: no URI, login or password - while a call that named an environment is spelled exactly as before.")]
+	public void Marker_ShouldSayToReuseTheConnectionArguments_WhenTheCallNamedNoEnvironment() {
+		// Arrange
+		DescribeProcessResult process = Generated(60_000);
+		IProcessDescriber describer = Substitute.For<IProcessDescriber>();
+		describer.Describe(Arg.Any<ProcessIdentity>(), Arg.Any<string>())
+			.Returns(_ => (ErrorOr<DescribeProcessResult>)Generated(60_000));
+		ILogger logger = Substitute.For<ILogger>();
+		List<string> infos = [];
+		logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => infos.Add(call.Arg<string>()));
+		DescribeProcessCommand command = new(describer, logger);
+
+		// Act
+		command.Execute(new DescribeProcessOptions {
+			Uri = "https://tenant.example.com", Login = "Supervisor", Password = "s3cret-value",
+			ProcessName = "UsrGenerated", Mode = "full"
+		});
+		string passthroughMarker = infos[0];
+		long firstReplyBytes = McpResultSize.OfCommandReply(infos[0], infos[1]);
+		int parts = int.Parse(MarkerPattern.Match(passthroughMarker).Groups[2].Value,
+			System.Globalization.CultureInfo.InvariantCulture);
+		infos.Clear();
+		command.Execute(new DescribeProcessOptions {
+			Uri = "https://tenant.example.com", Login = "Supervisor", Password = "s3cret-value",
+			ProcessName = "UsrGenerated", Mode = "full", Part = parts
+		});
+		string lastMarker = infos[0];
+		string namedMarker = DescribeProcessCommand.BuildPagedReply(process, "full", null, null, Call, out _).Marker;
+
+		// Assert
+		passthroughMarker.Should().Contain(
+			"Next call: describe-business-process process-name=UsrGenerated mode=full part=2, with the same connection "
+			+ "arguments as this call.",
+			because: "without an environment name the spelled call says where its connection arguments come from");
+		passthroughMarker.Should().NotContain("tenant.example.com").And.NotContain("Supervisor")
+			.And.NotContain("s3cret-value", because: "the marker never repeats a URI or a credential");
+		lastMarker.Should().Contain("This is the last part.").And.NotContain("connection arguments",
+			because: "the last part spells no next call, so it has nothing to qualify");
+		namedMarker.Should().Contain($"Next call: {Call} mode=full part=2. ",
+			because: "a call that named its environment is runnable as spelled and is spelled as before");
+		firstReplyBytes.Should().BeLessThanOrEqualTo(ProcessDigest.AutoSummaryThresholdBytes,
+			because: "the longer marker is the one the part was cut with room for");
+	}
+
+	[Test]
 	[Description("ENG-108230 through the command: a paged reply is written as TWO info messages - the PART k/N marker first, the slice second, so the slice stays the exact reply text - the marker spells the next call with the environment and the identity the caller used (a caption with spaces quoted), following the markers part by part rebuilds the graph, and the summary's fullParts is the number of parts mode=full then serves.")]
 	public void Execute_ShouldWriteTheMarkerFirst_ThenTheSlice_AndSpellTheNextCall() {
 		// Arrange

@@ -58,7 +58,9 @@ that is - an explicit `mode=full` of a large graph, and equally `element=<name>`
 command writes two info messages: a marker,
 `PART k/N of <mode=full|element=X|...>: the next message is a slice of the reply (<total> chars in all, checksum <c>) ... Next call: describe-business-process environment-name=<e> process-name=<p> mode=full part=<k+1>.`,
 and right after it a slice of the exact reply text. (An argument-alias warning, when there is one, comes before
-the marker, and the parts are cut with room for it.) The marker's checksum hashes the reply TEXT, not the
+the marker, and the parts are cut with room for it.) A call that named no environment (credential passthrough) gets
+`part=<k+1>, with the same connection arguments as this call.` - the URI and credentials are never written
+into the marker, and without that clause the spelled call cannot run. The marker's checksum hashes the reply TEXT, not the
 process: `ProcessDigest.Checksum` ignores layout and captions by design, so an element moved between two part
 calls would keep it while shifting every cut. On a credential-passthrough request the MCP boundary scrubs each
 message separately, so the command scrubs the whole reply BEFORE cutting it (`RedactReply`); cut first, a

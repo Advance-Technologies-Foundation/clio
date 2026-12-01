@@ -934,6 +934,52 @@ public sealed class ToolContractShortFormTests {
 			because: "the size the short form advertises is the size of the contract its parts carry");
 	}
 
+	[TestCase(1)]
+	[TestCase(12)]
+	[TestCase(400)]
+	[Category("Unit")]
+	[Description("ENG-108230 review: ONE resolved tool with detail=full next to names that do not resolve (a typo beside create-business-process) is still answered with part 1/N of the full contract, never its short form, within the inline budget. The not-found entries ride along when they fit; otherwise the unresolved names move into the notice; and when even the names do not fit the notice says only that some were not found.")]
+	public void FullLookup_Should_StillReturnPartOne_WhenOtherRequestedNamesDoNotResolve(int unresolvedCount) {
+		// Arrange
+		ToolContractGetTool tool = BuildToolWithRegistry();
+		string[] unresolved = [.. Enumerable.Range(1, unresolvedCount).Select(index => $"create-busines-proces-typo-{index}")];
+		ToolContractGetResponse alone = tool.GetToolContracts(
+			new ToolContractGetArgs(["create-business-process"], ToolContractShortForm.FullDetail));
+
+		// Act
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs(
+			["create-business-process", .. unresolved], ToolContractShortForm.FullDetail));
+		ToolContractDefinition contract = reply.Tools!.Single();
+		string partNotice = alone.Notice!;
+
+		// Assert
+		reply.Success.Should().BeTrue(because: "one requested name resolved");
+		contract.Detail.Should().BeNull(
+			because: "one tool asked for with detail=full is never answered short, a typo beside it included");
+		contract.Part.Should().Be(alone.Tools!.Single().Part,
+			because: "the page is the same part 1/N the tool returns alone, so part=2 continues it");
+		JsonSerializer.Serialize(contract).Should().Be(JsonSerializer.Serialize(alone.Tools!.Single()),
+			because: "the unresolved names change the notice, never the page");
+		ToolContractShortForm.MeasureBytes(reply).Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes,
+			because: "the reply stays inline whatever was requested beside the tool");
+		reply.Notice.Should().StartWith(partNotice, because: "the call that returns the next part is still spelled");
+		if (reply.NotFound is not null) {
+			reply.NotFound.Select(miss => miss.Name).Should().Equal(unresolved,
+				because: "not-found entries that fit beside the page come back whole, with their suggestions");
+			reply.Notice.Should().Be(partNotice, because: "nothing had to move into the notice");
+		} else if (reply.Notice!.Contains("Not found, ask again by the right name:", StringComparison.Ordinal)) {
+			reply.Notice.Should().Be($"{partNotice} Not found, ask again by the right name: {string.Join(", ", unresolved)}.",
+				because: "names that do not fit as entries are all named in the notice");
+		} else {
+			reply.Notice.Should().Be(partNotice + ToolContractShortForm.UnresolvedNamesNote,
+				because: "names that do not fit even as a list are still reported, never dropped silently");
+		}
+		(unresolvedCount != 400 || reply.Notice!.EndsWith(ToolContractShortForm.UnresolvedNamesNote, StringComparison.Ordinal))
+			.Should().BeTrue(because: "anti-vacuity: four hundred names cannot fit beside a full page, so the last tier is exercised");
+		(unresolvedCount != 12 || reply.NotFound is null).Should().BeTrue(
+			because: "anti-vacuity: twelve not-found entries with suggestions do not fit beside a full page");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("The modify-business-process call shape names exactly the op tokens the bundled CrtProcessBuilder accepts, read from the server's own vocabulary rather than from a second hand-written list, so a new operation without a shape - or a shape for a renamed one - fails here (ENG-102797).")]

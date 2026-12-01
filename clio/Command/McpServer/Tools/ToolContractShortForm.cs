@@ -702,16 +702,42 @@ internal static class ToolContractShortForm {
 				+ $"{ToolContractGetTool.ToolName} tool-names=[{toolName}] detail=full part={part + 1}."
 			: $"Part {part}/{parts} of the {toolName} contract: the last part.";
 
+	/// <summary>
+	/// What a page's notice ends with when other requested names did not resolve and neither their not-found entries
+	/// nor their names fit beside the page. Every page is packed with room for it, so it always fits.
+	/// </summary>
+	internal const string UnresolvedNamesNote = " Other requested names were not found: ask for them separately.";
+
 	/// <summary>The reply that carries one page of a paged contract, with its notice.</summary>
 	internal static ToolContractGetResponse PageReply(ToolContractDefinition page, int part, int parts,
-		IReadOnlyList<ToolContractNotFound>? notFound = null) =>
-		new(true, Tools: [page], NotFound: notFound, Notice: BuildPartNotice(page.Name, part, parts));
+		IReadOnlyList<ToolContractNotFound>? notFound = null, string? noticeSuffix = null) =>
+		new(true, Tools: [page], NotFound: notFound, Notice: BuildPartNotice(page.Name, part, parts) + noticeSuffix);
+
+	/// <summary>
+	/// Part 1 of a paged contract that was requested beside names that did not resolve. The page is never traded for
+	/// the short form: the not-found entries ride along when they fit, otherwise their names move into the notice,
+	/// otherwise the notice says only that there were some (<see cref="UnresolvedNamesNote"/>).
+	/// </summary>
+	internal static ToolContractGetResponse FirstPageReply(IReadOnlyList<ToolContractDefinition> pages,
+		IReadOnlyList<ToolContractNotFound>? notFound) {
+		ToolContractGetResponse reply = PageReply(pages[0], 1, pages.Count, notFound);
+		if (notFound is null || MeasureBytes(reply) <= InlineReplyBudgetBytes) {
+			return reply;
+		}
+		reply = PageReply(pages[0], 1, pages.Count,
+			noticeSuffix: $" Not found, ask again by the right name: {string.Join(", ", notFound.Select(miss => miss.Name))}.");
+		return MeasureBytes(reply) <= InlineReplyBudgetBytes
+			? reply
+			: PageReply(pages[0], 1, pages.Count, noticeSuffix: UnresolvedNamesNote);
+	}
 
 	private static List<PageBuilder> Pack(ToolContractDefinition contract, int widest) {
 		string marker = PartMarker(widest, widest);
-		// Measured as the reply that ships: the page, its part marker and the longer of the two notices it can carry.
+		// Measured as the reply that ships: the page, its part marker and the longest notice it can carry - the next
+		// call or "the last part", with the note about unresolved names behind it.
 		int Measure(ToolContractDefinition page) => Math.Max(
-			MeasureBytes(PageReply(page, widest - 1, widest)), MeasureBytes(PageReply(page, widest, widest)));
+			MeasureBytes(PageReply(page, widest - 1, widest, noticeSuffix: UnresolvedNamesNote)),
+			MeasureBytes(PageReply(page, widest, widest, noticeSuffix: UnresolvedNamesNote)));
 		List<PageBuilder> pages = [new PageBuilder(contract, head: true)];
 		foreach (Action<PageBuilder> piece in Pieces(contract)) {
 			PageBuilder page = pages[^1];
