@@ -422,7 +422,10 @@ public sealed class DynamicCaseSettings {
 	[JsonPropertyName("sysDcmSchemaInSettingsId")]
 	public string SysDcmSchemaInSettingsId { get; init; }
 
-	/// <summary>The package-data bindings the call wrote, by name.</summary>
+	/// <summary>
+	/// The package-data bindings the call wrote, by name. For a dry run, it lists the bindings the call will attempt;
+	/// a forecast note may expect one to be refused.
+	/// </summary>
 	[JsonPropertyName("bindings")]
 	public List<string> Bindings { get; init; }
 
