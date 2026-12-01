@@ -171,6 +171,8 @@ internal sealed class RuntimeDetectionStubServer : IAsyncDisposable {
 	/// replacing a written value (ENG-107611 / clio#1995): the CSDL of <see cref="ODataPreWriteMetadata"/>, a PATCH
 	/// acked with 204 and a POST with the created Id, but every read - the keyed read after a PATCH and the
 	/// collection read by Id after a POST - answers <c>Name</c> as <see cref="ODataWriteDivergenceStoredName"/>.
+	/// Each POST gets its own Id, and a collection read filtering on more than 16 Ids is refused with Creatio's
+	/// HTTP 400 "node count limit" answer, as the default OData limit of 100 nodes does on a real site.
 	/// </summary>
 	public const string ODataWriteDivergence = "divergence";
 
@@ -246,6 +248,7 @@ const http = require("http");
 const config = {{configJson}};
 const port = {{port.ToString(CultureInfo.InvariantCulture)}};
 const recordedRequests = [];
+let divergenceCreated = 0;
 let backgroundGalleryRegistered = false;
 
 // CSDL 4.0 served at the SERVICE-ROOT odata/$metadata. Declares only Id and Name, so any other
@@ -784,6 +787,16 @@ http.createServer((request, response) => {
         }
         const filter = new URL(url, "http://127.0.0.1").searchParams.get("$filter") || "";
         const ids = filter.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g) || [];
+        if (ids.length > 16) {
+          // Measured on Creatio (ENG-107611): 16 "Id eq" terms pass, 17 exceed the default node count limit.
+          sendJson(response, 400, {
+            error: {
+              code: "",
+              message: "The query specified in the URI is not valid. The node count limit of '100' has been exceeded."
+            }
+          });
+          return;
+        }
         sendJson(response, 200, { value: ids.map(stored) });
         return;
       }
@@ -812,6 +825,12 @@ http.createServer((request, response) => {
         // Empty 204 ack, the shape Creatio returns for a successful PATCH.
         response.writeHead(204);
         response.end();
+        return;
+      }
+      if (isCollectionPost && config.ODataPreWriteMode === "{{ODataWriteDivergence}}") {
+        // Every created row gets its own Id, so a batch is read back as that many records.
+        divergenceCreated++;
+        sendJson(response, 201, { Id: "00000000-0000-0000-0000-" + String(divergenceCreated).padStart(12, "0") });
         return;
       }
       if (isCollectionPost) {

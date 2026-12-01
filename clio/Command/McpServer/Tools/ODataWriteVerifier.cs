@@ -119,6 +119,13 @@ public sealed record ODataWriteVerification(bool Verified, IReadOnlyList<ODataFi
 		$"{rows} created row(s) were stored with a different value than sent for at least one field (see each row's "
 		+ "'diverged'): an entity rule most likely replaced it during the save. Re-sending such a row does not change "
 		+ "the stored value and creates a duplicate.";
+
+	/// <summary>The warning for a batch in which <paramref name="rows"/> created rows were not checked.</summary>
+	/// <param name="rows">The number of created rows whose read-back compared nothing.</param>
+	public static string BatchUncheckedWarning(int rows) =>
+		$"{rows} created row(s) were not checked against the stored values (see 'unchecked' and each row's "
+		+ "'verification-note'): 'diverged' covers only the checked rows. The rows are created; read them with "
+		+ "odata-read to check them, do not re-send them.";
 }
 
 /// <inheritdoc />
@@ -136,6 +143,13 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	/// </summary>
 	internal const int MaxQueryLength = 1_800;
 
+	/// <summary>
+	/// Most Ids one chunk filters on. Creatio's OData refuses a <c>$filter</c> whose expression tree passes its node
+	/// count limit (100 by default) with HTTP 400; 17 <c>Id eq …</c> terms joined with <c>or</c> already pass it, so
+	/// a chunk is capped below that whatever the query length allows.
+	/// </summary>
+	internal const int MaxIdsPerChunk = 16;
+
 	/// <summary>A <c>$select</c> longer than this is dropped from a batched read, so that ids still fit the query.</summary>
 	private const int MaxSelectLength = MaxQueryLength / 2;
 
@@ -143,8 +157,14 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		"the read-back after the write returned no usable answer, so the stored values were not compared.";
 
 	private const string ServerError =
-		"the read-back after the write returned an error (for example the record is hidden by access rights), "
-		+ "so the stored values were not compared.";
+		"Creatio answered the read-back query after the write with an error, so the stored values were not compared.";
+
+	private const string QueryTooComplex =
+		"Creatio refused the read-back query after the write as too complex (its OData node count limit), so the "
+		+ "stored values were not compared.";
+
+	/// <summary>The text Creatio's OData puts in the error it answers a query over its node count limit with.</summary>
+	private const string NodeCountLimitMarker = "node count limit";
 
 	private const string NotReturned =
 		"the read-back after the write did not return this record (for example it is hidden by access rights), "
@@ -267,7 +287,12 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		}
 		string collectionUrl = urlBuilder.Build(ODataKeyFormatter.CollectionPath(entity));
 		bool stopped = false;
-		foreach (List<PendingRecord> chunk in Chunk(pending)) {
+		// A chunk Creatio refuses as too complex is split in two and both halves go back to the front of the queue,
+		// so a server with a lower node count limit than the default still has every row read back.
+		LinkedList<List<PendingRecord>> chunks = new(Chunk(pending));
+		while (chunks.First is { } next) {
+			chunks.RemoveFirst();
+			List<PendingRecord> chunk = next.Value;
 			int remaining = remainingBudgetMs();
 			if (stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
 				string reason = stopped ? StoppedAfterSlowRead
@@ -278,6 +303,12 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			string url = collectionUrl + "?" + BuildChunkQuery(chunk);
 			ChunkRead read = ReadWithin(client, url, Math.Min(ReadBackTimeoutMs, remaining), cancellationToken,
 				out JsonElement root, out string failure);
+			if (read == ChunkRead.TooComplex && chunk.Count > 1) {
+				int half = chunk.Count / 2;
+				chunks.AddFirst(chunk.GetRange(half, chunk.Count - half));
+				chunks.AddFirst(chunk.GetRange(0, half));
+				continue;
+			}
 			if (read != ChunkRead.Answered) {
 				// An abandoned read may still be running: no further chunk shares the client with it.
 				stopped = read == ChunkRead.Abandoned;
@@ -301,6 +332,9 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 
 		/// <summary>The read-back answered or threw, but the answer is not usable.</summary>
 		Failed,
+
+		/// <summary>Creatio refused the query as over its OData node count limit; fewer Ids may pass.</summary>
+		TooComplex,
 
 		/// <summary>The read-back outlasted its deadline or the call was cancelled, and was left running.</summary>
 		Abandoned
@@ -335,7 +369,10 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			failure = ODataWriteVerification.ReadBackFailed(read.Exception!.GetBaseException()).Note!;
 			return ChunkRead.Failed;
 		}
-		return TryParse(read.Result, out root, out failure) ? ChunkRead.Answered : ChunkRead.Failed;
+		if (TryParse(read.Result, out root, out failure, out bool tooComplex)) {
+			return ChunkRead.Answered;
+		}
+		return tooComplex ? ChunkRead.TooComplex : ChunkRead.Failed;
 	}
 
 	/// <summary>
@@ -366,8 +403,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	private const string SelectSeparator = ",";
 
 	/// <summary>
-	/// Splits the records into chunks whose query (see <see cref="BuildChunkQuery"/>) fits
-	/// <see cref="MaxQueryLength"/>, tracking the escaped length as records are added instead of rebuilding it.
+	/// Splits the records into chunks of at most <see cref="MaxIdsPerChunk"/> Ids whose query (see
+	/// <see cref="BuildChunkQuery"/>) fits <see cref="MaxQueryLength"/>, tracking the escaped length as records are added instead of rebuilding it.
 	/// </summary>
 	private static IEnumerable<List<PendingRecord>> Chunk(IReadOnlyList<PendingRecord> records) {
 		List<PendingRecord> current = [];
@@ -377,8 +414,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		foreach (PendingRecord record in records) {
 			int idLength = EscapedLength(IdTerm + record.Id) + (current.Count == 0 ? 0 : EscapedLength(OrSeparator));
 			int addedSelect = SelectLengthOf(record.Plan.Compared.Where(field => !selected.Contains(field)));
-			if (current.Count > 0
-				&& QueryLength(filterLength + idLength, selectLength + addedSelect) > MaxQueryLength) {
+			if (current.Count == MaxIdsPerChunk || (current.Count > 0
+				&& QueryLength(filterLength + idLength, selectLength + addedSelect) > MaxQueryLength)) {
 				yield return current;
 				current = [];
 				selected = new HashSet<string>(StringComparer.Ordinal) { "Id" };
@@ -433,13 +470,17 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			failure = ODataWriteVerification.ReadBackFailed(ex).Note!;
 			return false;
 		}
-		return TryParse(body, out root, out failure);
+		return TryParse(body, out root, out failure, out _);
 	}
 
-	/// <summary>Parses a read-back answer into its JSON root, or names why it is unusable.</summary>
-	private static bool TryParse(string body, out JsonElement root, out string failure) {
+	/// <summary>
+	/// Parses a read-back answer into its JSON root, or names why it is unusable; <paramref name="tooComplex"/> tells
+	/// a query refused over the node count limit from other errors.
+	/// </summary>
+	private static bool TryParse(string body, out JsonElement root, out string failure, out bool tooComplex) {
 		root = default;
 		failure = null!;
+		tooComplex = false;
 		if (string.IsNullOrWhiteSpace(body)) {
 			failure = UnreadableAnswer;
 			return false;
@@ -448,9 +489,14 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			using JsonDocument document = JsonDocument.Parse(body);
 			// The server's error text is not echoed: it is server-authored prose, and the record identity is enough
 			// for the caller to read the record itself.
-			if (document.RootElement.ValueKind != JsonValueKind.Object
-				|| CreatioResponseError.TryDetect(document.RootElement, CreatioResponseContext.ODataPayload, out _)) {
+			if (document.RootElement.ValueKind != JsonValueKind.Object) {
 				failure = ServerError;
+				return false;
+			}
+			if (CreatioResponseError.TryDetect(document.RootElement, CreatioResponseContext.ODataPayload,
+				out string message)) {
+				tooComplex = message.Contains(NodeCountLimitMarker, StringComparison.OrdinalIgnoreCase);
+				failure = tooComplex ? QueryTooComplex : ServerError;
 				return false;
 			}
 			root = document.RootElement.Clone();

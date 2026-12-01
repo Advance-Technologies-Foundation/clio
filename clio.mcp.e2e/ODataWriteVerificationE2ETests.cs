@@ -102,6 +102,42 @@ public sealed class ODataWriteVerificationE2ETests {
 	}
 
 	[Test]
+	[AllureTag(ODataCreateTool.ToolName)]
+	[AllureName("odata-create reads back a batch of 20 rows with queries Creatio accepts")]
+	[AllureDescription("Runs odata-create with 20 rows against a stub that, like Creatio, refuses a $filter of more than 16 Ids with the node count limit error, and verifies every row is still read back and compared and the summary counts no unchecked row.")]
+	[Description("odata-create reads back 20 created rows in queries of at most 16 Ids, so every row is checked (ENG-107611).")]
+	public async Task ODataCreate_Should_Check_Every_Row_Of_A_Batch_Over_16_Rows() {
+		// Arrange
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
+		List<Dictionary<string, object?>> rows = Enumerable.Range(1, 20)
+			.Select(index => new Dictionary<string, object?> { ["Name"] = $"{SentName} {index}" })
+			.ToList();
+
+		// Act
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-create with 20 rows through MCP", () =>
+			stand.CreateManyAsync(Entity, rows));
+		ODataCreateBatchResponse response = EntitySchemaStructuredResultParser.Extract<ODataCreateBatchResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
+
+		// Assert
+		AllureApi.Step("Assert every row is created", () =>
+			response.Created.Should().Be(20, because: "every row was posted and answered with its own Id"));
+		AllureApi.Step("Assert every row is checked", () =>
+			response.Results.Should().OnlyContain(row => row.Verified == true,
+				because: "no read-back query may pass the node count limit Creatio refuses"));
+		AllureApi.Step("Assert the summary counts no unchecked row", () =>
+			response.Unchecked.Should().Be(0, because: "every created row was read back and compared"));
+		AllureApi.Step("Assert every row's replaced value is reported", () =>
+			response.Diverged.Should().Be(20, because: "the stub's rule replaced Name on every row"));
+		AllureApi.Step("Assert the batch is read back in more than one query", () =>
+			requests.Count(request => request.Method == "GET"
+					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal))
+				.Should().BeGreaterThan(1, because: "20 Ids do not fit one query Creatio accepts"));
+	}
+
+	[Test]
 	[AllureTag(ODataUpdateTool.ToolName)]
 	[AllureName("odata-update with verify=false sends no read-back")]
 	[AllureDescription("Runs odata-update with verify=false against the divergence stub and verifies no keyed read follows the PATCH and the response carries no verification members.")]

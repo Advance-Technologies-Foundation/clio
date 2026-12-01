@@ -101,13 +101,15 @@ internal static class ODataStoredValueComparer {
 				if (AreSameInstant(sent, stored)) {
 					return ODataValueMatch.Same;
 				}
+				if (IsSentDateStoredAsUtcMidnight(sent, stored, out bool sentAtMidnight)) {
+					return sentAtMidnight ? ODataValueMatch.Same : ODataValueMatch.Unconfirmed;
+				}
 				return IsDateOnlyStoredAsMidnightInSomeZone(sent, stored)
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			case "Edm.Date":
-				return Of(DateTime.TryParse(sent, CultureInfo.InvariantCulture, UtcStyles, out DateTime sentDate)
-					&& DateTime.TryParse(stored, CultureInfo.InvariantCulture, UtcStyles, out DateTime storedDate)
-					&& sentDate.Date == storedDate.Date);
+				return Of(TryGetCalendarDate(sent, out DateTime sentDate) && TryGetCalendarDate(stored, out DateTime storedDate)
+					&& sentDate == storedDate);
 			case "Edm.TimeOfDay":
 				return Of(TimeSpan.TryParse(sent, CultureInfo.InvariantCulture, out TimeSpan sentTime)
 					&& TimeSpan.TryParse(stored, CultureInfo.InvariantCulture, out TimeSpan storedTime)
@@ -119,12 +121,55 @@ internal static class ODataStoredValueComparer {
 				}
 				return IsoDateTime.IsMatch(stored)
 					&& (IsDateOnlyStoredAsMidnightInSomeZone(sent, stored)
-						|| (IsoDateTime.IsMatch(sent) && AreSameInstant(sent, stored)))
+						|| (IsoDateTime.IsMatch(sent) && AreSameInstant(sent, stored))
+						|| IsSentDateStoredAsUtcMidnight(sent, stored, out _))
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			default:
 				return ODataValueMatch.Different;
 		}
+	}
+
+	/// <summary>
+	/// Whether <paramref name="stored"/> is midnight UTC of the calendar date <paramref name="sent"/> names in its own
+	/// offset - the form a Date column (<c>Contact.BirthDate</c>) takes: <c>$metadata</c> types it
+	/// <c>Edm.DateTimeOffset</c>, and Creatio keeps only the calendar date, dropping the time and the offset.
+	/// <paramref name="sentAtMidnight"/> tells whether the sent value was the start of that date, the only time a
+	/// date can stand for; any other time leaves a rule that cut it off as possible as a Date column.
+	/// </summary>
+	private static bool IsSentDateStoredAsUtcMidnight(string sent, string stored, out bool sentAtMidnight) {
+		sentAtMidnight = false;
+		if (!IsoDateTime.IsMatch(sent) || !IsoDateTime.IsMatch(stored)
+			|| !DateTimeOffset.TryParse(sent, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+				out DateTimeOffset sentValue)
+			|| !DateTimeOffset.TryParse(stored, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+				out DateTimeOffset storedValue)) {
+			return false;
+		}
+		DateTime storedUtc = storedValue.UtcDateTime;
+		if (storedUtc.TimeOfDay != TimeSpan.Zero || storedUtc.Date != sentValue.Date) {
+			return false;
+		}
+		sentAtMidnight = sentValue.TimeOfDay == TimeSpan.Zero;
+		return true;
+	}
+
+	/// <summary>
+	/// The calendar date a value names: a date-only literal as written, a date-time in its own offset (not
+	/// converted to UTC, which moves <c>00:00+03:00</c> to the day before).
+	/// </summary>
+	private static bool TryGetCalendarDate(string value, out DateTime date) {
+		if (IsoDate.IsMatch(value)) {
+			return DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None,
+				out date);
+		}
+		date = default;
+		if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+			out DateTimeOffset parsed)) {
+			return false;
+		}
+		date = parsed.Date;
+		return true;
 	}
 
 	/// <summary>

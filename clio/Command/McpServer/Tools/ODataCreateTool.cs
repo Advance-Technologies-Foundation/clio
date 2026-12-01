@@ -305,9 +305,18 @@ public sealed class ODataCreateTool(
 		results = VerifyCreatedRows(client, urlBuilder, entity, rows, results, propertyTypes, RemainingBudgetMs,
 			cancellationToken);
 		int divergedRows = results.Count(result => result.Diverged is not null);
+		int uncheckedRows = results.Count(result => result.Verified == false);
+		List<string> warnings = [];
+		if (divergedRows > 0) {
+			warnings.Add(ODataWriteVerification.BatchDivergenceWarning(divergedRows));
+		}
+		if (uncheckedRows > 0) {
+			warnings.Add(ODataWriteVerification.BatchUncheckedWarning(uncheckedRows));
+		}
 		return ODataCreateBatchResponse.From(results) with {
 			Diverged = divergedRows,
-			Warnings = divergedRows == 0 ? null : [ODataWriteVerification.BatchDivergenceWarning(divergedRows)]
+			Unchecked = uncheckedRows,
+			Warnings = warnings.Count == 0 ? null : warnings
 		};
 	}
 

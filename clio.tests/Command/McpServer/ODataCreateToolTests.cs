@@ -1997,6 +1997,7 @@ public sealed class ODataCreateToolTests {
 		// Assert
 		response.Created.Should().Be(2, because: "both rows were created; a replaced value does not undo the insert");
 		response.Diverged.Should().Be(1, because: "one created row was stored differently");
+		response.Unchecked.Should().Be(0, because: "both rows were read back and compared");
 		response.Results[0].Diverged.Should().ContainSingle(because: "the first row's RefColumnPath was replaced")
 			.Which.Stored.GetString().Should().Be("Contact", because: "the caller sees what was stored");
 		response.Results[1].Verified.Should().BeTrue(because: "the second row was read back");
@@ -2026,6 +2027,9 @@ public sealed class ODataCreateToolTests {
 		response.Results.Should().OnlyContain(row => row.Verified == false && row.VerificationNote != null,
 			because: "each row says it was not verified and why");
 		response.Diverged.Should().Be(0, because: "no divergence was found");
+		response.Unchecked.Should().Be(2, because: "the summary must not let diverged 0 read as a checked batch (ENG-107611)");
+		response.Warnings.Should().ContainSingle(warning => warning.Contains("2 created row(s) were not checked", StringComparison.Ordinal),
+			because: "the batch calls the unchecked rows out");
 	}
 
 	[Test]
@@ -2043,6 +2047,7 @@ public sealed class ODataCreateToolTests {
 		// Assert
 		response.Created.Should().Be(1, because: "the row was created");
 		response.Diverged.Should().BeNull(because: "no read-back ran");
+		response.Unchecked.Should().BeNull(because: "no read-back ran, so no row is counted as unchecked");
 		response.Results[0].Verified.Should().BeNull(because: "no read-back ran");
 		client.DidNotReceiveWithAnyArgs().ExecuteGetRequest(null, 0, 0, 0);
 	}

@@ -37,6 +37,15 @@ public sealed class ODataWriteVerifierTests {
 
 	private static string NewGuid() => Guid.NewGuid().ToString();
 
+	private const string NodeLimitError =
+		"{\"error\":{\"code\":\"\",\"message\":\"The query specified in the URI is not valid. The node count limit of '100' has been exceeded. To increase the limit, set the 'MaxNodeCount' property on EnableQueryAttribute or ODataValidationSettings.\"}}";
+
+	/// <summary>The collection answer holding every record whose Id the read-back URL filters on, stored as sent.</summary>
+	private static string StoredRows(IEnumerable<ODataSentRecord> records, string url) =>
+		"{\"value\":[" + string.Join(",", records
+			.Where(record => url.Contains(record.Id, StringComparison.Ordinal))
+			.Select(record => $"{{\"Id\":\"{record.Id}\",\"Name\":\"x\"}}")) + "]}";
+
 	[Test]
 	[Description("A field the entity rule replaced is reported with the sent and the stored value (the ForecastSheet case of clio#1995).")]
 	public void VerifyRecord_Should_Report_A_Field_Stored_With_Another_Value() {
@@ -211,6 +220,91 @@ public sealed class ODataWriteVerifierTests {
 				because: "IIS refuses a query string over its limit");
 		records.Should().OnlyContain(record => urls.Any(url => url.Contains(record.Id, StringComparison.Ordinal)),
 			because: "every created row is read back");
+	}
+
+	[Test]
+	[Description("Creatio refuses a $filter of more than 16 Id terms (OData node count limit), so 17 created rows are read back with two queries of at most 16 Ids, and every row is checked (ENG-107611).")]
+	public void VerifyRecords_Should_Put_At_Most_16_Ids_In_One_Query() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 17)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(2, because: "17 Ids are one more than a query may carry");
+		urls.Select(url => records.Count(record => url.Contains(record.Id, StringComparison.Ordinal))).Should()
+			.OnlyContain(ids => ids <= ODataWriteVerifier.MaxIdsPerChunk,
+				because: "a query over 16 Id terms is refused by Creatio");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "every created row was read back and compared");
+	}
+
+	[Test]
+	[Description("A chunk Creatio refuses over its node count limit is split in two and read again, so a server with a lower limit still has every row checked.")]
+	public void VerifyRecords_Should_Split_A_Chunk_Refused_Over_The_Node_Count_Limit() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 16)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => records.Count(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal)) > 8
+				? NodeLimitError
+				: StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(3, because: "the refused chunk of 16 is read again as two chunks of 8");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "both halves were read back and compared");
+	}
+
+	[Test]
+	[Description("A single record Creatio still refuses over its node count limit is unverified with a note that names the refused query, not access rights.")]
+	public void VerifyRecords_Should_Name_The_Refused_Query_When_Even_One_Id_Is_Refused() {
+		// Arrange
+		string id = NewGuid();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", [new ODataSentRecord(id, Json("{\"Name\":\"x\"}"))], null, () => 60_000);
+
+		// Assert
+		outcomes[id].Verified.Should().BeFalse(because: "the stored values were not read");
+		outcomes[id].Note.Should().Contain("too complex", because: "the note names why Creatio refused the query")
+			.And.NotContain("access rights", because: "access rights did not cause it");
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+	}
+
+	[Test]
+	[Description("A read-back Creatio answers with any other error is unverified with a note that does not guess access rights as the cause.")]
+	public void VerifyRecords_Should_Not_Blame_Access_Rights_For_A_Refused_Query() {
+		// Arrange
+		string id = NewGuid();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"error\":{\"code\":\"\",\"message\":\"Something else\"}}");
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", [new ODataSentRecord(id, Json("{\"Name\":\"x\"}"))], null, () => 60_000);
+
+		// Assert
+		outcomes[id].Verified.Should().BeFalse(because: "the stored values were not read");
+		outcomes[id].Note.Should().Contain("error", because: "the note says Creatio answered with an error")
+			.And.NotContain("access rights", because: "the cause of an error answer is not known");
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
 	}
 
 	[Test]
