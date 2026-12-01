@@ -194,29 +194,53 @@ internal static partial class PageBodyAstLinter {
 	private readonly record struct HeldNumber(string Text, double Value, bool FromTable);
 
 	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
-	// tracked: a name bound to a number anywhere in the source counts, which is what a comparison code reads.
+	// tracked, so only a name with ONE binding in the source counts: a `const` declared once and never assigned.
+	// A name declared twice (two functions each with their own `CODE`), declared with `let`/`var`, or assigned
+	// anywhere is not read as a number.
 	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
-		Dictionary<string, NumericBinding> names = new(StringComparer.Ordinal);
-		CollectNumericBindings(root, names, depth: 0);
-		return names;
+		NumericBindingScan scan = new();
+		CollectNumericBindings(root, scan, depth: 0);
+		return scan.Names
+			.Where(pair => scan.Declared[pair.Key] == 1 && !scan.Reassigned.Contains(pair.Key))
+			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 	}
 
-	private static void CollectNumericBindings(Node node, Dictionary<string, NumericBinding> names, int depth) {
+	private sealed class NumericBindingScan {
+		public Dictionary<string, NumericBinding> Names { get; } = new(StringComparer.Ordinal);
+		public Dictionary<string, int> Declared { get; } = new(StringComparer.Ordinal);
+		public HashSet<string> Reassigned { get; } = new(StringComparer.Ordinal);
+	}
+
+	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
-		if (node is VariableDeclarator {Id: Identifier {Name: var name}, Init: { } init}) {
-			Node value = FrozenArgument(init);
-			if (value is Literal {Value: double number}) {
-				names[name] = new NumericBinding(number, null);
-			} else if (value is ObjectExpression table && NumericTable(table) is { Count: > 0 } codes) {
-				names[name] = new NumericBinding(null, codes);
+		if (node is AssignmentExpression {Left: Identifier {Name: var assigned}}) {
+			scan.Reassigned.Add(assigned);
+		}
+		if (node is VariableDeclaration declaration) {
+			foreach (VariableDeclarator declarator in declaration.Declarations) {
+				if (declarator.Id is not Identifier {Name: var name}) {
+					continue;
+				}
+				scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1;
+				if (declaration.Kind == VariableDeclarationKind.Const && declarator.Init is { } init
+					&& NumericBindingOf(FrozenArgument(init)) is { } binding) {
+					scan.Names[name] = binding;
+				}
 			}
 		}
 		foreach (Node child in node.ChildNodes) {
-			CollectNumericBindings(child, names, depth + 1);
+			CollectNumericBindings(child, scan, depth + 1);
 		}
 	}
+
+	private static NumericBinding NumericBindingOf(Node value) =>
+		value switch {
+			Literal {Value: double number} => new NumericBinding(number, null),
+			ObjectExpression table when NumericTable(table) is { Count: > 0 } codes => new NumericBinding(null, codes),
+			_ => null
+		};
 
 	// The argument of `Object.freeze(x)`, or the node itself.
 	private static Node FrozenArgument(Node init) =>

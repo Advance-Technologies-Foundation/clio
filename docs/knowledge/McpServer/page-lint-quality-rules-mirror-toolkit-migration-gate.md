@@ -48,8 +48,9 @@ an iteration callback twice; it reports two or more. A helper in a module called
 as one read in the module.
 `numeric-comparison-type` reports a comparison code that is a number literal, or a name or `table.member`
 (`table["member"]`) the same source binds to one: `const EQUAL = 3`, or a local table such as
-`const WIRE = { Equal: 3 }` (also through `Object.freeze`). `sdk.ComparisonType.Equal` is bound nowhere in the
-source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path
+`const WIRE = { Equal: 3 }` (also through `Object.freeze`). Neither side tracks scope, so only a `const` declared
+once in the source and never assigned counts; a name declared twice, with `let`/`var`, or reassigned is not read
+as a number. `sdk.ComparisonType.Equal` is bound nowhere in the source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path
 (`DataService/` at its start or after a `/`) and a read of the Classic `Terrasoft` global (`Terrasoft.x`,
 `globalThis.Terrasoft`, `window.Terrasoft`, `self.Terrasoft`).
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own

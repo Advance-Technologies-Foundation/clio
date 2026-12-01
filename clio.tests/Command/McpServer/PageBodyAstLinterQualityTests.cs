@@ -476,6 +476,22 @@ internal class PageBodyAstLinterQualityTests {
 	}
 
 	[Test]
+	[Description("A name bound twice, bound with let, or reassigned raises no numeric-comparison-type: only a single const counts")]
+	public void Lint_ShouldNotWarnNumericComparisonType_ForRebindableNames() {
+		// Arrange
+		string code = "function a() { const CODE = 3; return CODE; }\n"
+			+ "function b() { const CODE = sdk.ComparisonType.Equal; return { comparisonType: CODE }; }\n"
+			+ "let OTHER = 3; OTHER = sdk.ComparisonType.Equal; const f = { comparisonType: OTHER };";
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().BeEmpty(because: "scope is not tracked, so a name that can hold another value is never read as a number");
+	}
+
+	[Test]
 	[Description("A client module's comparison code read from its local table is reported in the module too")]
 	public void LintClientModule_ShouldWarnNumericComparisonType_WhenReadFromLocalTable() {
 		// Arrange
