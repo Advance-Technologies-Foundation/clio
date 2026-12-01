@@ -485,7 +485,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`list-entity-client-schemas`](docs/commands/list-entity-client-schemas.md) - Resolve the Classic page-role graph (sections, edit pages, mini pages) of an entity, `migration-unit-resolve`
 <a id="list-pages"></a>
 <a id="page-list"></a>
-- [`list-pages`](docs/commands/list-pages.md) - List Freedom UI pages, `page-list`
+- [`list-pages`](docs/commands/list-pages.md) - List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details), `page-list`
 <a id="update-client-unit-schema"></a>
 <a id="client-unit-schema-update"></a>
 - [`update-client-unit-schema`](docs/commands/update-client-unit-schema.md) - Update the raw body of a client unit schema, `client-unit-schema-update`

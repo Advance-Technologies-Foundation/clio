@@ -456,7 +456,9 @@ Implication for external AI:
 This is one of the strongest and most AI-friendly parts of the MCP surface.
 
 - `list-pages`
-  Discover candidate Freedom UI pages by package or schema pattern. An empty package-filtered
+  Discover candidate page schemas by package or schema pattern. The items are client-unit schemas
+  (Freedom UI web and mobile pages, and also Classic modules and details) with no type field; confirm a
+  Freedom UI page with `get-page` `page.schema-type`. An empty package-filtered
   result is cross-checked once with a broader bounded read before absence is reported; failed
   verification returns a failure rather than a definitive empty result.
 - `get-page`
