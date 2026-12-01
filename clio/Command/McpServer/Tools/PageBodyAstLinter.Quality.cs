@@ -369,31 +369,10 @@ internal static partial class PageBodyAstLinter {
 			case CatchClause catchClause:
 				CheckCatch(catchClause, budget);
 				break;
-			case Property {Value: Literal {Value: double}} prop when TryGetStaticPropertyName(prop) == "comparisonType":
-				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
-					prop.Location.Start.Line, prop.Location.Start.Column + 1,
-					() => "`comparisonType` is a bare number; use the named `sdk.ComparisonType.<Name>` value so the "
-						+ "operator can be read and checked (MCP guide: page-schema-handlers).");
+			case Property prop when TryGetStaticPropertyName(prop) == "comparisonType":
+				CheckComparisonType(prop, scope, budget);
 				break;
-			case Property {Value: Identifier or MemberExpression} prop when TryGetStaticPropertyName(prop) == "comparisonType"
-				&& HeldNumberOf(prop.Value, scope.NumericNames) is { } held:
-				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
-					prop.Location.Start.Line, prop.Location.Start.Column + 1,
-					() => $"`comparisonType: {held.Text}` is the bare number `{held.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}` "
-						+ $"from a local {(held.FromTable ? "table" : "constant")}; use the named `sdk.ComparisonType.<Name>` value "
-						+ "so the operator can be read and checked (MCP guide: page-schema-handlers).");
-				break;
-			case MemberExpression member when ClassicGlobalOf(member) is { } classicGlobal:
-				budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
-					node.Location.Start.Line, node.Location.Start.Column + 1,
-					() => $"Classic global `{classicGlobal}` exists only in the Classic shell; use `@creatio-devkit/common` "
-						+ "(`sdk`) instead (MCP guide: page-schema-handlers).");
-				break;
-			case Literal {Value: string url} when HasDataServicePath(url):
-				ReportDataServiceUrl(node, url, budget);
-				break;
-			case TemplateLiteral template when TemplateText(template) is var templateText && HasDataServicePath(templateText):
-				ReportDataServiceUrl(node, templateText, budget);
+			case MemberExpression or TemplateLiteral or Literal {Value: string} when CheckClassicApi(node, budget):
 				break;
 			case Literal {Value: string text} when !scope.InConstantData && !scope.IsElementId && ODataKeyFormatter.IsGuid(text):
 				budget.TryAdd(RuleGuidLiteralDataReference, LintSeverity.Warning,
@@ -414,6 +393,43 @@ internal static partial class PageBodyAstLinter {
 				|| (constantDeclaration && child is VariableDeclarator {Init: var init} && IsConstantData(init));
 			CheckSectionNode(child, scope with {IsElementId = childIsElementId, InConstantData = childIsConstantData},
 				depth + 1, budget);
+		}
+	}
+
+	// A comparison code that is a bare number: a number literal, or a name or table member the source binds to one.
+	private static void CheckComparisonType(Property prop, QualityScope scope, LintFindingBudget budget) {
+		if (prop.Value is Literal {Value: double}) {
+			budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
+				prop.Location.Start.Line, prop.Location.Start.Column + 1,
+				() => "`comparisonType` is a bare number; use the named `sdk.ComparisonType.<Name>` value so the "
+					+ "operator can be read and checked (MCP guide: page-schema-handlers).");
+		} else if (HeldNumberOf(prop.Value, scope.NumericNames) is { } held) {
+			budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
+				prop.Location.Start.Line, prop.Location.Start.Column + 1,
+				() => $"`comparisonType: {held.Text}` is the bare number `{held.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}` "
+					+ $"from a local {(held.FromTable ? "table" : "constant")}; use the named `sdk.ComparisonType.<Name>` value "
+					+ "so the operator can be read and checked (MCP guide: page-schema-handlers).");
+		}
+	}
+
+	// Classic API in Freedom code: a read of the `Terrasoft` global, or a DataService path in a string or template.
+	// True when the node was reported, so a string holding a DataService path is not also checked as a record id.
+	private static bool CheckClassicApi(Node node, LintFindingBudget budget) {
+		switch (node) {
+			case MemberExpression member when ClassicGlobalOf(member) is { } classicGlobal:
+				budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
+					node.Location.Start.Line, node.Location.Start.Column + 1,
+					() => $"Classic global `{classicGlobal}` exists only in the Classic shell; use `@creatio-devkit/common` "
+						+ "(`sdk`) instead (MCP guide: page-schema-handlers).");
+				return true;
+			case Literal {Value: string url} when HasDataServicePath(url):
+				ReportDataServiceUrl(node, url, budget);
+				return true;
+			case TemplateLiteral template when TemplateText(template) is var templateText && HasDataServicePath(templateText):
+				ReportDataServiceUrl(node, templateText, budget);
+				return true;
+			default:
+				return false;
 		}
 	}
 
