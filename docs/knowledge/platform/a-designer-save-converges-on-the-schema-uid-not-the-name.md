@@ -27,9 +27,15 @@ same "no schema before the race" precondition and one row, so the defect is timi
 
 **What breaks if you ignore it** — a create with a random UId (the pre-#2038 `Guid.NewGuid()`) brings the
 duplicate back: get-page and update-page find the page by name and take one row without an order, so a read and
-a write address different schemas. Residual, not closed: (1) a replacing schema an older clio created keeps its
-random UId; a writer whose lookup misses it (the same race against that clio) still creates a second schema;
-(2) the two concurrent first saves are last-writer-wins with no conflict check between them — the second save
-overwrites the first, like two `--force` saves; (3) the platform's answer to the overlapping insert and to
-delete-then-recreate under the same UId were not observed on a live stand (no free stand at the time); the
-retry keys on the lookup, not on the error text, so any refusal shape is handled the same way.
+a write address different schemas. Residual, not closed:
+(1) a replacing schema an older clio created keeps its random UId; a writer whose lookup misses it (the same race
+against that clio) still creates a second schema; (2) a save with the baseline "no schema in the design package"
+re-checks right before the create and gets `schema-created-externally`, but an insert that commits between that
+re-check and the save is updated silently (without that baseline, or with `force`, the later writer wins by
+design); (3) `FindDesignItem` reads the server's schema-manager cache: a node whose cache does not hold the other
+writer's fresh schema (web farm) sends the create again and is refused by the unique index, so the save fails
+instead of converging - no duplicate, but no success either; (4) a replacing schema moved to another package keeps
+its UId, so the derived UId of its old package now names a schema elsewhere, and a first save into the old package
+updates the moved schema; (5) the platform's answer to the overlapping insert and delete-then-recreate under one
+UId were not observed on a live stand (no free stand at the time); the retry keys on the lookup, not on the error
+text.

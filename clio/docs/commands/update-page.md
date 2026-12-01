@@ -394,9 +394,13 @@ and re-apply your edit on the fresh body instead.
 When the design package holds no replacing schema of the page yet, `update-page` creates
 one. Its UId is derived from the design package UId and the page name, so every clio
 process creates the SAME schema: two first saves that run at the same time end with one
-replacing schema in the package, not two, and the later save wins, as two saves of an
-existing schema do. If the platform refuses the overlapping create because the other save
-created that schema first, `update-page` sends the save once more into it.
+replacing schema in the package, not two. A save made against the `get-page` baseline
+"no schema in the design package" (no `--force`) that finds the schema created by the
+other save meanwhile gets the `schema-created-externally` conflict, exactly as a later
+sequential save would. Without that baseline, or with `--force`, the later save wins, as two
+such saves of an existing schema do: if the platform refuses the overlapping create because
+the other save created that schema first, `update-page` sends the save once more into it and
+says so in `warnings`.
 
 A replacing schema created by an older clio keeps its own (random) UId; it is found by
 name and updated as before.

@@ -644,7 +644,8 @@
 				};
 				return false;
 			}
-			if (!TrySaveSchemaConvergingOnConcurrentCreate(prepared.Schema, options, context, out response)) return false;
+			if (!TrySaveSchemaConvergingOnConcurrentCreate(prepared.Schema, options, context, out response,
+				out string convergenceWarning)) return false;
 			response = CreateSuccessResponse(options, dryRun: false, prepared.RegisteredKeys, prepared.UpdatedKeys);
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
 			// learn what the merge did.
@@ -657,6 +658,7 @@
 					? new List<string> { ResourceWorkspaceCaptureWarning } : null);
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);
+			AppendBaselineWarning(response, convergenceWarning);
 			return true;
 		}
 
@@ -1732,36 +1734,70 @@
 
 		/// <summary>
 		/// Saves the schema and, when this save was to CREATE the replacing schema and failed, retries it once if
-		/// another writer created that same schema meanwhile (issue #2038).
+		/// the schema exists under its UId by then (issue #2038).
 		/// </summary>
+		/// <param name="schemaToSave">The payload to save.</param>
+		/// <param name="options">The write request.</param>
+		/// <param name="context">The resolved target.</param>
+		/// <param name="response">The refusal or conflict when the method returns <c>false</c>.</param>
+		/// <param name="convergenceWarning">Set when the save was sent a second time into an existing schema.</param>
 		/// <remarks>
+		/// <para>
 		/// The replacing schema's UId is derived from the design package and the page name
 		/// (<see cref="ReplacingSchemaUId"/>), so two writers that both decided "create" send one UId. When the other
-		/// writer's insert committed first, the platform updates that schema and this save succeeds as is. When the
-		/// two inserts overlapped, the unique index on (UId, SysPackageId) refuses this one; a fresh lookup then
-		/// finds the schema under this very UId, and the same payload, sent again, updates it. Last writer wins, as
-		/// with two saves of an existing schema. The retry keys on that lookup, never on the error text, so any
-		/// other refusal is returned unchanged.
+		/// writer's insert committed first, the platform updates that schema. When the two inserts overlapped, the
+		/// unique index on (UId, SysPackageId) refuses this one; a fresh lookup then finds the schema under this very
+		/// UId, and the same payload, sent again, updates it. The retry keys on that lookup, never on the error text,
+		/// so any other refusal is returned unchanged.
+		/// </para>
+		/// <para>
+		/// A caller that saved against the baseline "the design package holds no schema of the page" (conflict check
+		/// applied, no <c>force</c>) gets the conflict a sequential save would give instead
+		/// (<see cref="PageConflictReasons.SchemaCreatedExternally"/>): the schema is looked up once more right before
+		/// the create, and a refused create that finds the schema is not retried. Without that baseline, or with
+		/// <c>force</c>, the later writer wins, as with two such saves of an existing schema. The one window left is
+		/// the other writer's insert committing between that last lookup and this save.
+		/// </para>
 		/// </remarks>
 		private bool TrySaveSchemaConvergingOnConcurrentCreate(JObject schemaToSave, PageUpdateOptions options,
-				EditableSchemaContext context, out PageUpdateResponse response) {
+				EditableSchemaContext context, out PageUpdateResponse response, out string convergenceWarning) {
+			convergenceWarning = null;
+			bool absenceExpected = context.IsCreateReplacing && options.ConflictCheckApplied == true;
+			if (absenceExpected && FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
+				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
+				return false;
+			}
 			if (TrySaveSchema(schemaToSave, options, out response)) return true;
-			if (!context.IsCreateReplacing || !WasCreatedByAnotherWriter(context)) return false;
-			_logger?.WriteWarning($"Another writer created the replacing schema {context.EditableSchemaUId} of "
-				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} while this save was creating it; "
-				+ "saving into that schema.");
+			if (!context.IsCreateReplacing
+				|| !SchemaUIdsMatch(FindReplacingSchemaInDesignPackage(context), context.EditableSchemaUId)) {
+				return false;
+			}
+			if (absenceExpected) {
+				response = CreateSchemaCreatedExternallyConflict(options, context.EditableSchemaUId);
+				return false;
+			}
+			convergenceWarning = $"The save that was to create the replacing schema {context.EditableSchemaUId} of "
+				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} was refused while that schema came into "
+				+ "existence (another save of the page created it at the same time); the save was sent once more and "
+				+ "replaced its content.";
 			return TrySaveSchema(schemaToSave, options, out response);
 		}
 
-		private bool WasCreatedByAnotherWriter(EditableSchemaContext context) {
-			try {
-				string existing = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient,
-					_serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
-				return SchemaUIdsMatch(existing, context.EditableSchemaUId);
-			} catch (Exception ex) when (ex is not OperationCanceledException) {
-				// The lookup only decides whether to retry; when it cannot answer, the save's own refusal stands.
-				return false;
-			}
+		private static PageUpdateResponse CreateSchemaCreatedExternallyConflict(PageUpdateOptions options,
+				string actualSchemaUId) =>
+			CreateConflictResponse(options, new PageConflictDetails {
+				Reason = PageConflictReasons.SchemaCreatedExternally,
+				ExpectedChecksum = options.ExpectedChecksum,
+				ActualSchemaUId = actualSchemaUId
+			});
+
+		// The replacing schema of the page in the design package, or null when there is none or the lookup could not
+		// tell (QueryExistingSchemaInPackage reports a transport failure as "none"): either way this save keeps the
+		// outcome it would have had without the lookup.
+		private string FindReplacingSchemaInDesignPackage(EditableSchemaContext context) {
+			string existing = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient,
+				_serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
+			return string.IsNullOrWhiteSpace(existing) ? null : existing;
 		}
 
 		/// <summary>

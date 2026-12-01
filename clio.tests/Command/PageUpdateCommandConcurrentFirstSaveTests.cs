@@ -45,12 +45,14 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 	private List<string> _savedPayloads;
 	private Func<string> _replacingSchemaInPackage;
 	private Queue<string> _saveAnswers;
+	private int _packageLookups;
 
 	[SetUp]
 	public void SetUp() {
 		_savedPayloads = [];
 		_replacingSchemaInPackage = () => null;
 		_saveAnswers = new Queue<string>();
+		_packageLookups = 0;
 		_applicationClient = Substitute.For<IApplicationClient>();
 		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
@@ -63,9 +65,12 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_applicationClient.ExecutePostRequest(
 				SelectQueryUrl, Arg.Is<string>(b => b.Contains("byPackage")),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(_ => _replacingSchemaInPackage() is { } uId
-				? $$"""{"success": true, "rows": [{"UId": "{{uId}}"}]}"""
-				: """{"success": true, "rows": []}""");
+			.Returns(_ => {
+				_packageLookups++;
+				return _replacingSchemaInPackage() is { } uId
+					? $$"""{"success": true, "rows": [{"UId": "{{uId}}"}]}"""
+					: """{"success": true, "rows": []}""";
+			});
 		_applicationClient.ExecutePostRequest(
 				GetSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			// The designer returns the schema it was asked for, with its own UId.
@@ -103,6 +108,10 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 
 	// Force, as the e2e test of the race passes it: the save reports the schema it wrote.
 	private static PageUpdateOptions Options() => new() { SchemaName = SchemaName, Body = WebBody, Force = true };
+
+	// The baseline get-page leaves when the design package holds no schema of the page; no force.
+	private static PageUpdateOptions AbsenceBaselineOptions() =>
+		new() { SchemaName = SchemaName, Body = WebBody, ExpectedSchemaAbsent = true };
 
 	private static string SavedUId(string payload) => JObject.Parse(payload)["uId"]?.ToString();
 
@@ -199,5 +208,100 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_savedPayloads.Should().ContainSingle(because: "the update branch never retries");
 		SavedUId(_savedPayloads[0]).Should().Be(existingUId,
 			because: "an existing replacing schema keeps its own UId whatever the derived one would be");
+	}
+
+	[Test]
+	[Description("A retry that lands in the other writer's schema says so in the response warnings, so the caller learns that it replaced a concurrent save.")]
+	public void TryUpdatePage_Should_WarnAboutTheRetry_When_TheOverlappingCreateIsRetried() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"the retry must succeed: {response?.Error}");
+		response.Warnings.Should().Contain(w => w.Contains(expectedUId) && w.Contains("sent once more"),
+			because: "a save that replaced another writer's content must not report a plain success");
+	}
+
+	[Test]
+	[Description("When the retry is refused too, update-page fails with the retry's refusal and sends no third save.")]
+	public void TryUpdatePage_Should_Fail_When_TheRetryIsRefusedToo() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_saveAnswers.Enqueue("""{"success": false, "errorInfo": {"message": "second refusal"}}""");
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "a refused retry is a failed save");
+		_savedPayloads.Should().HaveCount(2, because: "the convergence retry is sent once, never in a loop");
+		response.Error.Should().Contain("second refusal", because: "the caller must see why the retry failed");
+	}
+
+	[Test]
+	[Description("A save against the baseline 'no schema in the design package' that finds the schema created by another writer right before its create gets the schema-created-externally conflict and sends nothing.")]
+	public void TryUpdatePage_Should_ReportConflictWithoutSaving_When_TheSchemaAppearsBeforeTheCreate() {
+		// Arrange
+		string otherWritersUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		// Resolution sees no schema; the re-check right before the create sees the other writer's.
+		_replacingSchemaInPackage = () => _packageLookups > 1 ? otherWritersUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AbsenceBaselineOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "the caller's baseline says the package holds no schema, and now it does");
+		response.Conflict.Should().BeTrue(because: "this is the conflict a sequential save would report");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaCreatedExternally,
+			because: "another writer created the schema the caller expected to be absent");
+		response.ConflictDetails.ActualSchemaUId.Should().Be(otherWritersUId,
+			because: "the conflict names the schema that now exists");
+		_savedPayloads.Should().BeEmpty(because: "a save over another writer's schema would silently discard its content");
+	}
+
+	[Test]
+	[Description("A save against the baseline 'no schema in the design package' whose create is refused because the other writer created the schema is NOT retried: it gets the schema-created-externally conflict.")]
+	public void TryUpdatePage_Should_ReportConflictInsteadOfRetry_When_AbsenceWasExpected() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AbsenceBaselineOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "a retry would replace the other writer's content behind the caller's back");
+		response.Conflict.Should().BeTrue(because: "the caller's baseline no longer holds");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaCreatedExternally,
+			because: "the schema the caller expected to be absent exists");
+		_savedPayloads.Should().ContainSingle(because: "the refused create is not sent again");
+	}
+
+	[Test]
+	[Description("A save against the baseline 'no schema in the design package' that still finds none right before the create creates it as before: the re-check costs one lookup and changes nothing else.")]
+	public void TryUpdatePage_Should_Create_When_AbsenceWasExpectedAndStillHolds() {
+		// Arrange
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AbsenceBaselineOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"the baseline holds, so the first save creates the schema: {response?.Error}");
+		_savedPayloads.Should().ContainSingle(because: "one create is sent");
+		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
+			because: "the create uses the derived UId");
 	}
 }
