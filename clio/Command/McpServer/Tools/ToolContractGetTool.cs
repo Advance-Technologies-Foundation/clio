@@ -729,6 +729,9 @@ internal static class ToolContractCatalog {
 	private const string PackagesFieldName = "packages";
 	private const string PasswordFieldName = "password";
 	private const string PagesFieldName = "pages";
+	private const string AppInfoPagesDescription =
+		"Primary-package client-unit schemas using list-pages item shape (`schema-name`, `uId`, `packageName`, `parentSchemaName`). "
+		+ PageListTool.ResultKindsDescription;
 	private const string PageSchemaNameFieldName = "page-schema-name";
 	private const string CamelCaseSchemaNameFieldName = "schemaName";
 	private const string ParentSchemaNameFieldName = "parent-schema-name";
@@ -948,6 +951,7 @@ internal static class ToolContractCatalog {
 			[SchemaSyncTool.ToolName] = BuildSchemaSync(),
 			[PageSyncTool.ToolName] = BuildPageSync(),
 			[GetPkgListTool.GetPkgListToolName] = BuildGetPkgList(),
+			[DeletePkgRemoteTool.DeletePkgRemoteToolName] = BuildDeletePkgRemote(),
 			[PageListTool.ToolName] = BuildPageList(),
 			[PageGetTool.ToolName] = BuildPageGet(),
 			[CreateLookupTool.CreateLookupToolName] = BuildCreateLookup(),
@@ -1046,6 +1050,7 @@ internal static class ToolContractCatalog {
 		SchemaSyncTool.ToolName,
 		PageSyncTool.ToolName,
 		GetPkgListTool.GetPkgListToolName,
+		DeletePkgRemoteTool.DeletePkgRemoteToolName,
 		PageListTool.ToolName,
 		PageGetTool.ToolName,
 		CreateLookupTool.CreateLookupToolName,
@@ -1304,8 +1309,8 @@ internal static class ToolContractCatalog {
 	internal static readonly string ToolIndexLegend =
 		$"Each line: name (R)(D) [aka old names]: purpose, max {MaxToolIndexPurposeLength} chars. "
 		+ "(R) = resident, resident=true in detail=index-entries: call it directly. "
-		+ "No (R): call via clio-run {\"command\":\"<name>\",\"args\":{...}}. "
-		+ "(D) = destructive: may delete or overwrite data; a line without (D) can still write.";
+		+ "No (R): call via clio-run. "
+		+ "(D) = destructive: may delete or overwrite; a line without (D) can still write.";
 
 	/// <summary>
 	/// Explains one <c>facts</c> entry (<see cref="McpToolFacts.ToJson"/>). The same object sits in a resident tool's
@@ -2143,7 +2148,7 @@ internal static class ToolContractCatalog {
 				Field(ApplicationCodeFieldName, StringType, InstalledApplicationCodeDescription),
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
-				Field(PagesFieldName, ArrayType, "Primary-package Freedom UI pages using list-pages item shape (`schema-name`, `uId`, `packageName`, `parentSchemaName`)."),
+				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
 				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
 				Field("dataforge", ObjectType, "Optional Data Forge enrichment diagnostics including health/status/coverage, warnings, and a compact context-summary."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
@@ -3297,7 +3302,7 @@ internal static class ToolContractCatalog {
 				Field(ApplicationCodeFieldName, StringType, InstalledApplicationCodeDescription),
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
-				Field(PagesFieldName, ArrayType, "Primary-package Freedom UI pages using list-pages item shape (`schema-name`, `uId`, `packageName`, `parentSchemaName`)."),
+				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
 				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix system setting for the environment. Use as the prefix for all subsequent custom schema codes. Empty string means no prefix is configured."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
@@ -4852,7 +4857,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildPageList() {
 		return new ToolContractDefinition(
 			PageListTool.ToolName,
-			"Lists Freedom UI pages for the requested package or installed app with schema, package, and parent schema context so the caller can discover candidate page schemas before inspection or mutation. An empty package-name result is cross-checked once with a broader bounded query before absence is reported; failed verification returns success:false.",
+			"Lists client-unit schemas of the requested package or installed app with schema, package, and parent schema context so the caller can discover candidate page schemas before inspection or mutation. " + PageListTool.ResultKindsDescription + " An empty package-name result is cross-checked once with a broader bounded query before absence is reported; failed verification returns success:false.",
 			new ToolInputSchemaContract(
 				[],
 				EnvironmentOrExplicitConnectionFields(
@@ -4880,10 +4885,10 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field(CountFieldName, NumberType, "Number of pages returned (after the result cap is applied)."),
-				Field("total", NumberType, "Known pages matching the query before the requested limit. When truncated is true because a bounded fallback reached its safety cap, this is the number observed rather than a proven complete total."),
-				Field("truncated", BooleanType, "True when more pages match than were returned or a bounded fallback reached its safety cap and completeness cannot be proved. Raise limit or add a filter to retrieve the rest."),
-				Field(PagesFieldName, ArrayType, "Discovered pages using `schema-name`, `uId`, `packageName`, and `parentSchemaName`."),
+				Field(CountFieldName, NumberType, "Number of items returned (after the result cap is applied); every client-unit schema counts, Classic ones included."),
+				Field("total", NumberType, "Known items matching the query before the requested limit. When truncated is true because a bounded fallback reached its safety cap, this is the number observed rather than a proven complete total."),
+				Field("truncated", BooleanType, "True when more items match than were returned or a bounded fallback reached its safety cap and completeness cannot be proved. Raise limit or add a filter to retrieve the rest."),
+				Field(PagesFieldName, ArrayType, "Discovered client-unit schemas (kinds as the summary says) using `schema-name`, `uId`, `packageName`, and `parentSchemaName`."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
 			CommonErrorContract,
@@ -4976,6 +4981,45 @@ internal static class ToolContractCatalog {
 			],
 			Flow([GetPkgListTool.GetPkgListToolName],
 				"Read one bounded page. While truncated is true, add count to offset and call list-packages again with the same filter and limit."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildDeletePkgRemote() {
+		return new ToolContractDefinition(
+			DeletePkgRemoteTool.DeletePkgRemoteToolName,
+			"Deletes a package. The destructive counterpart of create-package and the same operation as deleting a package in the Configuration section. " +
+			"Use it to remove a scratch package once its schemas are moved or discarded, so the environment does not keep it. " +
+			"Refuses without deleting anything when the package does not exist (status not-found), is foreign to the environment (status locked) — its maintainer differs from the environment's, or it was installed from a repository — or other installed packages depend on it (status blocked-by-dependents, the dependents named). " +
+			"An environment it cannot read is refused as unavailable rather than deleted blind. " +
+			"Before deleting it reports what the package holds — schemas, data bindings and install-time SQL scripts, as counts with the first names listed — then deletes it and verifies the absence by reading SysPackage again. " +
+			"success is true only when that read-back confirms the package is gone; with success=false and no deleted the delete call itself could not be confirmed, so check list-packages before retrying.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PackageNameFieldName],
+				EnvironmentPackageFields()),
+			EnvelopeOutput("success",
+				["status is not-found, locked, blocked-by-dependents, delete-failed, delete-unverified or unavailable"],
+				Field("success", BooleanType, "True only when the delete completed and the read-back confirmed the package is gone."),
+				Field("status", StringType, "One of deleted, delete-unverified, delete-failed, not-found, locked (foreign to the environment), blocked-by-dependents or unavailable."),
+				Field(PackageNameFieldName, StringType, "The package name the caller asked for."),
+				Field("package-uid", StringType, "The package identifier read before the delete; omitted when it could not be read."),
+				Field("deleted", BooleanType, "True only when this call deleted the package and the read-back confirmed it; false when the call deleted nothing; omitted when the outcome could not be established."),
+				Field("dependents", ArrayType, "Installed packages that depend on the package; present when the status is blocked-by-dependents."),
+				Field("inventory", ObjectType, "What the package held when the delete was considered: schema, data-binding and SQL-script counts with the first names listed; present once the pre-flight passed."),
+				Field("warning", StringType, "Which inventory read failed, so a zero count reads as not read; present when the inventory is partial."),
+				Field("error", StringType, "The failure detail; omitted on success."),
+				Field("site-response", ObjectType, "What the site answered to the refused delete call: status, message and code; absent on success and when no HTTP response exists.")),
+			CommonErrorContract,
+			EnvironmentPackageAliases(),
+			[],
+			[
+				Example("Delete a scratch package and verify it is gone", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PackageNameFieldName] = "UsrScratchPkg"
+				})
+			],
+			Flow([CreatePackageTool.CreatePackageToolName, DeletePkgRemoteTool.DeletePkgRemoteToolName],
+				"create-package → delete-pkg-remote: remove a scratch package once its contents are moved or discarded."),
 			[],
 			[]);
 	}

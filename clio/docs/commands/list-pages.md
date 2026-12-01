@@ -6,19 +6,26 @@
 
 ## Name
 
-list-pages - List Freedom UI page schemas in a Creatio environment
+list-pages - List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details) in a Creatio environment
 
 **Aliases:** `page-list`
 
 ## Description
 
-The list-pages command queries SysSchema for Freedom UI client schemas and
-returns a JSON envelope with the matching page names, schema UIds,
+The list-pages command queries SysSchema for client-unit (JavaScript) schemas
+and returns a JSON envelope with the matching schema names, schema UIds,
 package names, and parent schema names. Use this command to discover
 candidate schema names before calling get-page.
 
+The results are not only Freedom UI pages: a package's client-unit schemas
+include Freedom UI web and mobile pages and also Classic modules and details,
+and no item carries a type field. To confirm a Freedom UI page, call
+`get-page` and read `page.schema-type` (web = schema type 9, mobile = 10);
+`unknown` or a failed read leaves the type unconfirmed. To inspect a Classic
+schema, call `get-client-unit-schema` with the item's `uId` as `--schema-uid`.
+
 Results are capped by `--limit` (default 50). The response always reports
-`count` (pages returned), `total` (known number of matching pages before the
+`count` (items returned), `total` (known number of matching items before the
 requested limit), and `truncated` (true when the result is incomplete or
 completeness cannot be proved), so a capped result is observable. Omit
 `--limit` or pass `0` to use the default of 50; a negative limit is rejected
@@ -61,13 +68,13 @@ clio list-pages [options]
 
 ```bash
 clio list-pages -e dev
-list Freedom UI pages from the registered dev environment
+list client-unit schemas from the registered dev environment
 
 clio list-pages --search-pattern FormPage --limit 20 -e dev
-list up to 20 Freedom UI pages whose schema names contain FormPage
+list up to 20 client-unit schemas whose names contain FormPage
 
 clio list-pages --package-name UsrApp -u https://my-creatio -l Supervisor -p Supervisor
-list Freedom UI pages from the UsrApp package using direct connection arguments
+list client-unit schemas from the UsrApp package using direct connection arguments
 ```
 
 ## Reporting Bugs
