@@ -106,6 +106,22 @@
 		public bool Force { get; set; }
 
 		/// <summary>
+		/// Gets or sets a value indicating whether the save must be checked against a checksum. When set, a save
+		/// with no baseline (neither an expected checksum nor a recorded "no editable schema yet" baseline) and a
+		/// schema whose server-side <c>SysSchema.Checksum</c> is blank are refused with a conflict instead of
+		/// being let through unchecked, and the checksum is read again immediately before the save request.
+		/// Cannot be combined with <see cref="Force"/>.
+		/// </summary>
+		/// <remarks>
+		/// The Creatio designer save (<c>ClientUnitSchemaDesignerService/SaveSchema</c>) takes no precondition,
+		/// so no save is atomic with its check. The re-read narrows the remaining window to the time between
+		/// that read and the server applying the save (one request round trip); a save landing inside that window
+		/// is still overwritten.
+		/// </remarks>
+		[Option("require-checksum", Required = false, HelpText = "Refuse the save with a conflict when no checksum baseline is available or the server checksum is blank, and re-check the checksum immediately before saving. Cannot be combined with --force")]
+		public bool RequireChecksum { get; set; }
+
+		/// <summary>
 		/// Gets or sets the editable schema UId recorded in the baseline. MCP-internal: populated
 		/// from <c>.clio-pages/{schema}/meta.json</c> by the MCP layer; not exposed as a CLI option
 		/// because it only makes sense together with the on-disk baseline.
@@ -190,6 +206,12 @@
 		/// <c>null</c> when the save failed before the target was resolved.
 		/// </summary>
 		internal bool? ConflictCheckApplied { get; set; }
+
+		/// <summary>
+		/// Gets or sets the concurrency guarantee a <see cref="RequireChecksum"/> save got, one of the
+		/// <c>PageUpdateResponse.ConflictGuarantee*</c> values, or <c>null</c> when none was established.
+		/// </summary>
+		internal string? ConflictGuarantee { get; set; }
 
 		/// <summary>
 		/// Gets or sets a value indicating whether the save request was sent and no parsed reply came back, so
@@ -323,6 +345,7 @@
 		/// <returns><c>true</c> when the page was updated successfully; otherwise <c>false</c>.</returns>
 		public bool TryUpdatePage(PageUpdateOptions options, out PageUpdateResponse response) {
 			options.ConflictCheckApplied = null;
+			options.ConflictGuarantee = null;
 			options.ResolvedWriteTarget = null;
 			bool succeeded = TryUpdatePageCore(options, out response);
 			response?.MarkConflictCheck(options.ConflictCheckApplied);
@@ -644,8 +667,10 @@
 				};
 				return false;
 			}
+			if (!TryRecheckChecksumBeforeSave(options, context, out response)) return false;
 			if (!TrySaveSchema(prepared.Schema, options, out response)) return false;
 			response = CreateSuccessResponse(options, dryRun: false, prepared.RegisteredKeys, prepared.UpdatedKeys);
+			response.ConflictGuarantee = options.ConflictGuarantee;
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
 			// learn what the merge did.
 			response.AppendProjection = prepared.Projection;
@@ -1015,7 +1040,18 @@
 			options.ConflictCheckApplied = false;
 			if (options.Force) return true;
 			bool hasChecksum = !string.IsNullOrWhiteSpace(options.ExpectedChecksum);
-			if (!hasChecksum && !options.ExpectedSchemaAbsent) return true;
+			if (!hasChecksum && !options.ExpectedSchemaAbsent) {
+				if (!options.RequireChecksum) return true;
+				// Checked after the conditional baseline was promoted, so a selector that resolved elsewhere (and
+				// therefore discarded the baseline) is refused too. Reported as an applied check: the save was
+				// checked and refused, and AC2 requires a conflict rather than conflictCheck: not-applied.
+				options.ConflictCheckApplied = true;
+				response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+					Reason = PageConflictReasons.ChecksumMissing,
+					ActualSchemaUId = context.IsCreateReplacing ? null : context.EditableSchemaUId
+				});
+				return false;
+			}
 			options.ConflictCheckApplied = true;
 			if (options.ExpectedSchemaAbsent) {
 				if (context.IsCreateReplacing) return true;
@@ -1047,6 +1083,26 @@
 				});
 				return false;
 			}
+			return TryCompareWithServerChecksum(options, context, out response);
+		}
+
+		/// <summary>
+		/// Reads the editable schema's current <c>SysSchema.Checksum</c> and compares it with
+		/// <see cref="PageUpdateOptions.ExpectedChecksum"/>.
+		/// </summary>
+		/// <remarks>
+		/// A blank server checksum (for example an unpublished schema) is "checksum unavailable", not proof of an
+		/// external edit. Without <see cref="PageUpdateOptions.RequireChecksum"/> the check fails open: reporting a
+		/// conflict there is misleading and loops the agent, so the save proceeds as unchecked. With it the save is
+		/// refused with <see cref="PageConflictReasons.ChecksumUnavailable"/>, whose message says that a retry
+		/// cannot succeed.
+		/// </remarks>
+		/// <returns><c>true</c> when the write may proceed; <c>false</c> with a conflict response otherwise.</returns>
+		private bool TryCompareWithServerChecksum(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
 			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
 				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
 				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
@@ -1060,9 +1116,16 @@
 			}
 			string actualChecksum = row[ChecksumColumnName]?.ToString();
 			if (string.IsNullOrWhiteSpace(actualChecksum)) {
-				// Fail open: a present row with a NULL/blank Checksum (e.g. an unpublished schema) means
-				// "checksum unavailable", not proof of an external edit. Reporting a conflict here is
-				// misleading and loops the agent — skip the check, consistent with the fail-toward-no-check contract.
+				if (options.RequireChecksum) {
+					response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+						Reason = PageConflictReasons.ChecksumUnavailable,
+						ExpectedChecksum = options.ExpectedChecksum,
+						ExpectedSchemaUId = options.ExpectedSchemaUId ?? context.EditableSchemaUId,
+						ActualSchemaUId = context.EditableSchemaUId,
+						ModifiedOn = row[ModifiedOnColumnName]?.ToString()
+					});
+					return false;
+				}
 				options.ConflictCheckApplied = false;
 				return true;
 			}
@@ -1078,6 +1141,55 @@
 				return false;
 			}
 			return true;
+		}
+
+		/// <summary>
+		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save, compares the server checksum again right
+		/// before the save request, after validation and the write preparation (which for <c>append</c> fetches
+		/// the schema) have run, and records the guarantee the save gets.
+		/// </summary>
+		/// <remarks>
+		/// The designer save (<c>ClientUnitSchemaDesignerService/SaveSchema</c>) accepts no precondition and runs
+		/// in no transaction a caller can hold, so no clio-side check is atomic with it. This read narrows the
+		/// window from "the whole validation and preparation" to one request round trip; a save that lands inside
+		/// it is still overwritten, and a post-save read cannot detect that because this save erases the
+		/// evidence. A save that creates a new replacing schema has no checksum to re-read: its absence was
+		/// checked when the target was resolved, and the guarantee says so.
+		/// </remarks>
+		/// <returns><c>true</c> when the save may be sent; <c>false</c> with a conflict response otherwise.</returns>
+		private bool TryRecheckChecksumBeforeSave(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			if (!options.RequireChecksum || options.ConflictCheckApplied != true) return true;
+			if (context.IsCreateReplacing) {
+				options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
+				return true;
+			}
+			if (!TryCompareWithServerChecksum(options, context, out response)) return false;
+			options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave;
+			return true;
+		}
+
+		/// <summary>
+		/// Builds the refusal of a <see cref="PageUpdateOptions.RequireChecksum"/> save that cannot be checked.
+		/// Its message differs from the external-modification one on purpose: "re-run get-page and retry" does
+		/// not resolve a missing or unavailable checksum, and following it loops the agent.
+		/// </summary>
+		private static PageUpdateResponse CreateChecksumRequirementConflict(
+				PageUpdateOptions options, PageConflictDetails details) {
+			PageUpdateResponse response = CreateConflictResponse(options, details);
+			response.Error = details.Reason == PageConflictReasons.ChecksumUnavailable
+				? $"Page schema '{options.SchemaName}' has no checksum on the server, so require-checksum cannot check " +
+					"this save and nothing was written. Retrying returns the same conflict. Save the page once in the " +
+					"Freedom UI designer (or compile the configuration) so the server records a checksum, then re-run " +
+					"get-page and retry; or, only after the user accepts an unchecked write, retry without require-checksum."
+				: $"require-checksum is set but no checksum baseline is available for page schema '{options.SchemaName}', " +
+					"so nothing was written. Re-run get-page and pass its editable.checksum as checksum " +
+					"(CLI: --expected-checksum), then retry. A target-package-uid / target-schema-uid that resolves to a " +
+					"different schema than the one get-page read has no baseline either.";
+			return response;
 		}
 
 		private static PageUpdateResponse CreateConflictResponse(PageUpdateOptions options, PageConflictDetails details) =>
@@ -1795,6 +1907,13 @@
 		private static PageUpdateResponse ValidateRequiredFields(PageUpdateOptions options) {
 			if (string.IsNullOrWhiteSpace(options.SchemaName)) {
 				return new PageUpdateResponse { Success = false, Error = "schemaName is required" };
+			}
+			if (options.RequireChecksum && options.Force) {
+				return new PageUpdateResponse {
+					Success = false,
+					Error = "require-checksum and force cannot be combined: force skips the checksum check that " +
+						"require-checksum demands. Pass only one of them."
+				};
 			}
 			if (string.IsNullOrWhiteSpace(options.Body)) {
 				return new PageUpdateResponse {

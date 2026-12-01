@@ -764,4 +764,221 @@ public sealed class PageUpdateCommandConflictTests
 		response.Success.Should().BeFalse(because: "a schema name is required");
 		response.ConflictCheck.Should().BeNull(because: "the target was never resolved");
 	}
+
+	private void StubChecksumRowSequence(string first, params string[] rest) {
+		static string Row(string checksum) =>
+			$$"""{"success": true, "rows": [{"Checksum": "{{checksum}}", "ModifiedOn": "2026-06-12T09:00:00"}]}""";
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(Row(first), System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(rest, Row)));
+	}
+
+	[Test]
+	[Description("ENG-108457 AC2: with require-checksum and no checksum baseline, the save is refused with a checksum-missing conflict instead of saving with conflictCheck: not-applied.")]
+	public void TryUpdatePage_ShouldReturnChecksumMissingConflict_WhenRequireChecksumAndNoBaseline() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions();
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "require-checksum forbids a save that cannot be checked");
+		response.Conflict.Should().BeTrue(because: "the refusal is a machine-readable conflict");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "no checksum baseline was available");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
+			because: "AC2 requires a conflict rather than conflictCheck: not-applied");
+		response.Error.Should().Contain("editable.checksum",
+			because: "the message must say how to supply the missing baseline");
+		response.Error.Should().NotContain("modified outside this session",
+			because: "nothing was modified externally, and the external-modification advice would loop the agent");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 AC2: with require-checksum, a blank server checksum is refused with a checksum-unavailable conflict instead of failing open.")]
+	public void TryUpdatePage_ShouldReturnChecksumUnavailableConflict_WhenRequireChecksumAndServerChecksumIsBlank() {
+		// Arrange
+		StubChecksumRowWithNullChecksum();
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "require-checksum turns the fail-open path into a refusal");
+		response.Conflict.Should().BeTrue(because: "the refusal is a machine-readable conflict");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumUnavailable,
+			because: "the server stores no checksum for the schema");
+		response.ConflictDetails.ActualSchemaUId.Should().Be(SchemaUId,
+			because: "the details must name the schema that has no checksum");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
+			because: "AC2 requires a conflict rather than conflictCheck: not-applied");
+		response.Error.Should().Contain("Retrying returns the same conflict",
+			because: "a blind retry cannot succeed and the message must say so");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 AC1: with require-checksum, an edit committed after the first check but before the save request is caught by the re-check, and nothing is written.")]
+	public void TryUpdatePage_ShouldReturnConflictAndNotSave_WhenChecksumChangesBeforeTheSaveRequest() {
+		// Arrange
+		StubChecksumRowSequence("baseline-checksum", "changed-by-someone-else");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the checksum changed between the first check and the save");
+		response.Conflict.Should().BeTrue(because: "the re-check must report the external edit as a conflict");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMismatch,
+			because: "the re-read checksum differs from the baseline");
+		response.ConflictDetails.ActualChecksum.Should().Be("changed-by-someone-else",
+			because: "the details must carry the checksum the re-check saw");
+		_applicationClient.Received(2).ExecutePostRequest(
+			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byUId")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457: a require-checksum save whose checksum still matches right before the save request succeeds and reports the recheck-before-save guarantee.")]
+	public void TryUpdatePage_ShouldSaveAndReportRecheckGuarantee_WhenRequireChecksumAndChecksumStillMatches() {
+		// Arrange
+		StubChecksumRowSequence("baseline-checksum", "baseline-checksum", "fresh-after-save");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the checksum matched on both reads");
+		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave,
+			because: "the response must state which guarantee the save got");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
+			because: "the save was compared with its baseline");
+		response.NewChecksum.Should().Be("fresh-after-save",
+			because: "the post-save refresh still runs after the re-check");
+		_applicationClient.Received(1).ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 AC3: without require-checksum a checked save keeps its previous shape: no re-check before the save and no conflictGuarantee.")]
+	public void TryUpdatePage_ShouldNotRecheckOrReportGuarantee_WhenRequireChecksumIsNotSet() {
+		// Arrange
+		StubChecksumRow("same-checksum");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "same-checksum");
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a matching checksum still saves");
+		response.ConflictGuarantee.Should().BeNull(because: "the field belongs to require-checksum saves only");
+		_applicationClient.Received(2).ExecutePostRequest(
+			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byUId")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 AC3: without require-checksum a blank server checksum still fails open, exactly as before.")]
+	public void TryUpdatePage_ShouldStillFailOpen_WhenServerChecksumIsBlankAndRequireChecksumIsNotSet() {
+		// Arrange
+		StubChecksumRowWithNullChecksum();
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the default behaviour must not change");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckNotApplied,
+			because: "a blank checksum is still reported as an unchecked save by default");
+		response.ConflictGuarantee.Should().BeNull(because: "no guarantee is claimed without require-checksum");
+	}
+
+	[Test]
+	[Description("ENG-108457: require-checksum and force contradict each other, so the save is refused before anything is read or written.")]
+	public void TryUpdatePage_ShouldRefuse_WhenRequireChecksumIsCombinedWithForce() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum", force: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "force must not silently win over require-checksum");
+		response.Error.Should().Contain("cannot be combined", because: "the caller must learn which options clash");
+		response.Conflict.Should().BeFalse(because: "this is invalid input, not an external modification");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457: a require-checksum save that creates the replacing schema an absent baseline expects proceeds and reports the absence-checked guarantee.")]
+	public void TryUpdatePage_ShouldSaveAndReportAbsenceChecked_WhenRequireChecksumAndBaselineAbsentAndIsCreateReplacing() {
+		// Arrange
+		StubChecksumRow("fresh-after-save");
+		StubReplacingSchemaAbsentInPackage();
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the recorded absence is a baseline, so the first save of a replacing schema is checked");
+		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
+			because: "a new schema has no checksum to re-read, and the response must say what was checked instead");
+	}
+
+	[Test]
+	[Description("ENG-108457: with require-checksum, a selector that resolves away from the baseline schema discards the baseline, so the save is refused as checksum-missing.")]
+	public void TryUpdatePage_ShouldReturnChecksumMissing_WhenRequireChecksumAndTheSelectorResolvesElsewhere() {
+		// Arrange
+		StubChecksumRow("server-checksum");
+		PageUpdateOptions options = CreateOptions();
+		options.TargetSchemaUId = "22222222-0000-0000-0000-000000000000";
+		options.ConditionalBaselineSchemaUId = SchemaUId;
+		options.ConditionalBaselineChecksum = "baseline-checksum";
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a redirected write has no applicable baseline");
+		response.Conflict.Should().BeTrue(because: $"the refusal must be a conflict. Error: {response.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "the discarded baseline leaves nothing to compare with");
+	}
+
+	[Test]
+	[Description("ENG-108457: a require-checksum dry run with no baseline returns the same checksum-missing conflict the real save would.")]
+	public void TryUpdatePage_ShouldReturnChecksumMissing_WhenRequireChecksumDryRunHasNoBaseline() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions(dryRun: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a dry run must predict the refusal of the real save");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "the dry run runs the same check");
+		response.DryRun.Should().BeTrue(because: "the failure is stamped as a dry-run failure");
+	}
 }

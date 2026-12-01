@@ -70,7 +70,7 @@ public sealed class PageSyncTool(
 	             "For each page: validates body client-side (optional), saves to Creatio, " +
 	             "and verifies the update (optional). Continues processing remaining pages on failure. " +
 	             "`package-choice-required`: ask the user which package to change, then write that page with update-page target-package-uid. " +
-		             "CONFLICT DETECTION: pass the per-page `checksum` — the `editable.checksum` from the get-page that page's edit is based on — on every save that follows a get-page; it becomes the authoritative baseline for that page. Without it the check falls back to the baseline get-page stored in .clio-pages/{schema}/meta.json for the same environment, which is keyed by directory and schema name and can therefore describe a different body than the one you read. A page whose schema was modified outside this session fails with per-page `conflict: true` + `conflict-details` (other pages in the batch are unaffected). On a conflict: do NOT retry with the same body — re-run get-page for that schema, re-apply your change on top of the fresh body, then retry. Re-sending a conflict response's `actualChecksum` as `checksum` is NOT a resolution - it discards the external change exactly like force=true. Inform the user about the external changes and set the per-page `force: true` ONLY after they explicitly confirm overwriting them. A saved page with `conflict-check: not-applied` had no conflict protection — tell the user. " +
+		             "CONFLICT DETECTION: pass the per-page `checksum` — the `editable.checksum` from the get-page that page's edit is based on — on every save that follows a get-page; it becomes the authoritative baseline for that page. Without it the check falls back to the baseline get-page stored in .clio-pages/{schema}/meta.json for the same environment, which is keyed by directory and schema name and can therefore describe a different body than the one you read. A page whose schema was modified outside this session fails with per-page `conflict: true` + `conflict-details` (other pages in the batch are unaffected). On a conflict: do NOT retry with the same body — re-run get-page for that schema, re-apply your change on top of the fresh body, then retry. Re-sending a conflict response's `actualChecksum` as `checksum` is NOT a resolution - it discards the external change exactly like force=true. Inform the user about the external changes and set the per-page `force: true` ONLY after they explicitly confirm overwriting them. A saved page with `conflict-check: not-applied` had no conflict protection — tell the user. Per-page `require-checksum: true` refuses an unchecked save instead (`checksum-missing` / `checksum-unavailable` conflicts; do not retry those unchanged). " +
 		             "When verify=true, the read-back body is written to .clio-pages/{schema-name}/body.js, anchored at the workspace root (or the `output-directory` argument); see get-page for the anchoring rules. " +
 	             "Client-side validation, when enabled, also enforces VendorPrefix.Name format " +
 	             "(SCHEMA_CONVERTERS and SCHEMA_VALIDATORS keys; SCHEMA_HANDLERS entry `request` values). " +
@@ -825,6 +825,7 @@ public sealed class PageSyncTool(
 				ResourcesRegistered = updateResponse.ResourcesRegistered,
 				ResourcesUpdated = updateResponse.ResourcesUpdated,
 				ConflictCheck = updateResponse.ConflictCheck,
+				ConflictGuarantee = updateResponse.ConflictGuarantee,
 				// The body as SAVED - after the before-save preprocessing - which is what update-page digests too.
 				Digest = PageWriteDigest.TryBuild(updateOptions.Body ?? page.Body, appendMode: false, opOptions.Validate,
 					checksum: updateResponse.NewChecksum)
@@ -933,7 +934,8 @@ public sealed class PageSyncTool(
 			// Passed VERBATIM. TryArm is the single normalization chokepoint for a pinned checksum (it
 			// trims, and collapses whitespace-only to "not supplied"), so trimming here too would be a
 			// second copy of a rule that must not be able to diverge from update-page's.
-			ExpectedChecksum = page.Checksum
+			ExpectedChecksum = page.Checksum,
+			RequireChecksum = page.RequireChecksum ?? false
 		};
 		(string metaFilePath, bool refreshBaseline, string baselineWarning) =
 			pageBaselineGuard.TryArm(updateOptions, opOptions.OutputDirectory);
@@ -976,6 +978,7 @@ public sealed class PageSyncTool(
 			ResourcesRegistered = updateResponse.ResourcesRegistered,
 			ResourcesUpdated = updateResponse.ResourcesUpdated,
 			ConflictCheck = updateResponse.ConflictCheck,
+			ConflictGuarantee = updateResponse.ConflictGuarantee,
 			Page = getResponse.Page,
 			VerifiedBodyFile = verifiedBodyFile,
 			Digest = PageWriteDigest.TryBuild(savedBody ?? page.Body, appendMode: false, opOptions.Validate,
@@ -1403,7 +1406,10 @@ public sealed record PageSyncPageInput(
 	bool? Force = null,
 	[property: JsonPropertyName("checksum")]
 	[property: Description("Optional. The `editable.checksum` from the get-page this page's edit is based on. It becomes the authoritative conflict baseline for THIS page; pass it on every save that follows a get-page. Re-sending a conflict response's `actualChecksum` here is NOT a resolution - it is equivalent to force=true and needs the same explicit user confirmation.")]
-	string? Checksum = null
+	string? Checksum = null,
+	[property: JsonPropertyName("require-checksum")]
+	[property: Description("Optional, default false. Make the conflict check mandatory: a save with no checksum baseline (no `checksum` and no applicable .clio-pages baseline) or a schema whose server checksum is blank is refused with `conflict: true` (`conflict-details.reason` `checksum-missing` / `checksum-unavailable`) instead of saving with `conflict-check: not-applied`, and the checksum is read again immediately before the save request. NOT atomic: Creatio's designer save takes no precondition, so an edit landing in the last round trip before the save is still overwritten. A saved page reports the guarantee it got in `conflict-guarantee` (`recheck-before-save`, or `absence-checked` when it created a new replacing schema). Cannot be combined with the per-page force=true.")]
+	bool? RequireChecksum = null
 );
 
 /// <summary>
@@ -1497,6 +1503,15 @@ public sealed class PageSyncPageResult {
 	[JsonPropertyName("conflict-check")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string ConflictCheck { get; init; }
+
+	/// <summary>
+	/// The concurrency guarantee a <c>require-checksum</c> save of this page got. Same meaning as
+	/// <c>update-page</c>'s <c>conflictGuarantee</c>; omitted when <c>require-checksum</c> was not set or the
+	/// save failed.
+	/// </summary>
+	[JsonPropertyName("conflict-guarantee")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string ConflictGuarantee { get; init; }
 
 	/// <summary>Conflict details when <see cref="Conflict"/> is <c>true</c>.</summary>
 	[JsonPropertyName("conflict-details")]

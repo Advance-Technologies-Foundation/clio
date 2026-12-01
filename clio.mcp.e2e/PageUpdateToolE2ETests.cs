@@ -2046,6 +2046,139 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("ENG-108457: the served update-page contract exposes the opt-in require-checksum argument and states that it is not atomic, over the real MCP surface.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page contract exposes require-checksum")]
+	[AllureDescription("Fetches the update-page contract via get-tool-contract over the real clio MCP server and asserts the served input schema carries require-checksum with its conflict reasons and the not-atomic caveat.")]
+	public async Task PageUpdateTool_Contract_Should_Expose_RequireChecksum() {
+		// Arrange
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult contractResult = await arrangeContext.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = new[] { ToolName }
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		ToolContractGetResponse contracts =
+			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
+
+		// Assert
+		ToolContractDefinition contract = contracts.Tools!.Single(definition => definition.Name == ToolName);
+		contract.InputSchema.Properties.Should().Contain(field => field.Name == "require-checksum",
+			because: "an agent that edits a shared page needs a way to refuse an unchecked save (ENG-108457)");
+		string description = contract.InputSchema.Properties.Single(field => field.Name == "require-checksum").Description;
+		description.Should().Contain("checksum-unavailable",
+			because: "the contract must name the conflict a blank server checksum now produces");
+		description.Should().ContainEquivalentOf("not atomic",
+			because: "the contract must not promise more than the platform allows");
+	}
+
+	[Test]
+	[Description("ENG-108457 AC2/AC4: live, a require-checksum dry run with no checksum baseline is refused with a checksum-missing conflict instead of being let through with conflictCheck: not-applied, while the same dry run without the flag still succeeds (AC3).")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a save with no checksum baseline")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave, from an empty .clio-pages anchor and with no checksum argument: a dry-run update-page with require-checksum must fail with conflict:true / checksum-missing and conflictCheck: applied; the same dry run without require-checksum must succeed with conflictCheck: not-applied. Non-destructive: only dry runs reach the stand.")]
+	public async Task PageUpdateTool_Should_Refuse_Unchecked_Save_When_RequireChecksum_And_No_Baseline() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string savePage = SeededBlankPage.SchemaName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-require-read-").FullName;
+		string emptyAnchorDir = Directory.CreateTempSubdirectory("clio-e2e-require-empty-").FullName;
+		try {
+			PageGetResponse getResponse = await GetPageAsync(arrangeContext, savePage, environmentName, readDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{savePage}'. Error: {getResponse.Error}");
+			string body = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+
+			// Act
+			PageUpdateResponse required = await UpdatePageAsync(
+				arrangeContext, savePage, body, environmentName, emptyAnchorDir, dryRun: true, requireChecksum: true);
+			PageUpdateResponse unrequired = await UpdatePageAsync(
+				arrangeContext, savePage, body, environmentName, emptyAnchorDir, dryRun: true);
+
+			// Assert
+			required.Success.Should().BeFalse(because: "require-checksum forbids a save that has nothing to compare with");
+			required.Conflict.Should().BeTrue(because: "the refusal must travel as a machine-readable conflict");
+			required.ConflictDetails.Reason.Should().Be("checksum-missing",
+				because: "neither a checksum argument nor a .clio-pages baseline was available");
+			required.ConflictCheck.Should().Be("applied",
+				because: "AC2: a conflict, not conflictCheck: not-applied");
+			unrequired.Success.Should().BeTrue(
+				because: $"AC3: without require-checksum the unchecked dry run proceeds as before. Error: {unrequired.Error}");
+			unrequired.ConflictCheck.Should().Be("not-applied",
+				because: "AC3: the default still reports the unchecked save");
+		} finally {
+			TryDeleteDirectory(readDir);
+			TryDeleteDirectory(emptyAnchorDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-108457 AC1/AC4: live, with require-checksum an edit committed between the agent's get-page and its save makes the save fail with a checksum-mismatch conflict and nothing is overwritten; a save on a fresh checksum succeeds and reports conflictGuarantee recheck-before-save.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a stale save and reports its guarantee")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: (1) get-page captures the checksum; (2) an out-of-band update-page from another anchor changes the page; (3) update-page with the stale checksum and require-checksum must fail with conflict:true / checksum-mismatch, and the page must still hold the out-of-band body; (4) after a fresh get-page, the same save with its checksum must succeed with conflictGuarantee recheck-before-save, restoring the seed body. The check-to-save window itself cannot be hit deterministically from a test; unit tests cover the re-check.")]
+	public async Task PageUpdateTool_Should_Refuse_Stale_Save_And_Report_Guarantee_When_RequireChecksum() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive update-page require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		_seededPageLease = await SeededBlankPage.LeaseAsync(arrangeContext.Session, environmentName);
+		const string savePage = SeededBlankPage.SchemaName;
+		string sessionDir = Directory.CreateTempSubdirectory("clio-e2e-require-session-").FullName;
+		string outOfBandDir = Directory.CreateTempSubdirectory("clio-e2e-require-oob-").FullName;
+		try {
+			PageGetResponse getResponse = await GetPageAsync(arrangeContext, savePage, environmentName, sessionDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{savePage}'. Error: {getResponse.Error}");
+			string originalBody = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+			string staleChecksum = getResponse.Editable.Checksum;
+			staleChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the seeded page must have a server checksum for require-checksum to compare with");
+			PageUpdateResponse outOfBandResponse = await UpdatePageAsync(
+				arrangeContext, savePage, BodyWithContainer(originalBody, "UsrE2ERequireOobContainer"),
+				environmentName, outOfBandDir);
+			outOfBandResponse.Success.Should().BeTrue(
+				because: $"the simulated out-of-band save must succeed to set up the conflict. Error: {outOfBandResponse.Error}");
+
+			// Act
+			PageUpdateResponse staleResponse = await UpdatePageAsync(
+				arrangeContext, savePage, originalBody, environmentName, sessionDir,
+				checksum: staleChecksum, requireChecksum: true);
+			PageGetResponse afterRefusal = await GetPageAsync(arrangeContext, savePage, environmentName, sessionDir);
+			string bodyAfterRefusal = await File.ReadAllTextAsync(afterRefusal.Files.BodyFile);
+			PageUpdateResponse freshResponse = await UpdatePageAsync(
+				arrangeContext, savePage, originalBody, environmentName, sessionDir,
+				checksum: afterRefusal.Editable.Checksum, requireChecksum: true);
+
+			// Assert
+			staleResponse.Success.Should().BeFalse(because: "AC1: the page changed after the agent read it");
+			staleResponse.ConflictDetails.Reason.Should().Be("checksum-mismatch",
+				because: "the out-of-band save bumped SysSchema.Checksum");
+			bodyAfterRefusal.Should().Contain("UsrE2ERequireOobContainer",
+				because: "AC1: the refused save must not overwrite the out-of-band edit");
+			freshResponse.Success.Should().BeTrue(
+				because: $"a save on the fresh checksum must go through. Error: {freshResponse.Error}");
+			freshResponse.ConflictGuarantee.Should().Be("recheck-before-save",
+				because: "the response must state which guarantee the save got");
+		} finally {
+			TryDeleteDirectory(sessionDir);
+			TryDeleteDirectory(outOfBandDir);
+		}
+	}
+
+	[Test]
 	[Description("Issue #1741: a target-package-uid that names the design package get-page resolved must keep the external-modification check. The meta.json baseline is rewritten to the state get-page records before an editable schema exists, while the schema does exist, which is what a schema created by someone else after get-page looks like: the same dry-run save must be refused as schema-created-externally with and without the selector. With no baseline at all, the selector save must warn that no baseline was found instead of claiming a redirect.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page keeps the conflict check when target-package-uid names the resolved design package")]
@@ -2747,7 +2880,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		string? checksum = null,
 		string? resources = null,
 		string? targetPackageUId = null,
-		bool? dryRun = null) {
+		bool? dryRun = null,
+		bool? requireChecksum = null) {
 		Dictionary<string, object?> args = new() {
 			["schema-name"] = schemaName,
 			["body"] = body,
@@ -2762,6 +2896,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		}
 		if (dryRun == true) {
 			args["dry-run"] = true;
+		}
+		if (requireChecksum == true) {
+			args["require-checksum"] = true;
 		}
 		if (!string.IsNullOrWhiteSpace(mode)) {
 			args["mode"] = mode;

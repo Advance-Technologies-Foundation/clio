@@ -434,4 +434,50 @@ public sealed class PageSyncToolBaselineTests
 			.Returns(callInfo => callInfo.Arg<PageGetResponse>());
 		return writer;
 	}
+
+	[Test]
+	[Description("ENG-108457: a per-page require-checksum save in sync-pages is refused with a checksum-missing conflict when the page has no checksum baseline, while a page without the flag saves unchecked as before.")]
+	public async Task SyncPages_ShouldReturnChecksumMissingConflict_WhenRequireChecksumAndNoBaseline() {
+		// Arrange
+		MockFileSystem fileSystem = new();
+		PageUpdateCommand updateCommand = CreateUpdateCommand();
+		PageSyncTool tool = CreateTool(updateCommand, fileSystem);
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput(SchemaName, ValidPageBody, RequireChecksum: true)],
+			Validate: false,
+			OutputDirectory: "/ws");
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeFalse(because: "require-checksum forbids an unchecked save");
+		response.Pages[0].Conflict.Should().BeTrue(because: "the refusal is a per-page conflict");
+		response.Pages[0].ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "the page had neither a checksum nor a .clio-pages baseline");
+	}
+
+	[Test]
+	[Description("ENG-108457: a per-page require-checksum save in sync-pages that still matches right before the save reports conflict-guarantee recheck-before-save.")]
+	public async Task SyncPages_ShouldReportTheGuarantee_WhenRequireChecksumAndTheChecksumMatches() {
+		// Arrange
+		MockFileSystem fileSystem = new();
+		PageUpdateCommand updateCommand = CreateUpdateCommand(
+			ChecksumRow("server-checksum"), ChecksumRow("server-checksum"), ChecksumRow("fresh-after-save"));
+		PageSyncTool tool = CreateTool(updateCommand, fileSystem);
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput(SchemaName, ValidPageBody, Checksum: "server-checksum", RequireChecksum: true)],
+			Validate: false,
+			OutputDirectory: "/ws");
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(because: "both checksum reads matched the pin");
+		response.Pages[0].ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave,
+			because: "the per-page result must state the guarantee the save got");
+	}
 }

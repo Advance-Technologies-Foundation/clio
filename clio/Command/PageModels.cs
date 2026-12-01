@@ -1075,6 +1075,31 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[JsonPropertyName("conflictCheck")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public string ConflictCheck { get; set; }
+
+	/// <summary>
+	/// Value of <see cref="ConflictGuarantee"/> when the server checksum was read again immediately before the
+	/// save request and still matched the baseline. Not atomic: the Creatio designer save takes no
+	/// precondition, so a save that lands between that read and this one is still overwritten.
+	/// </summary>
+	public const string ConflictGuaranteeRecheckBeforeSave = "recheck-before-save";
+
+	/// <summary>
+	/// Value of <see cref="ConflictGuarantee"/> when the save created a new replacing schema and the baseline
+	/// recorded that none existed: absence was checked when the target was resolved, not re-checked before the
+	/// save request.
+	/// </summary>
+	public const string ConflictGuaranteeAbsenceChecked = "absence-checked";
+
+	/// <summary>
+	/// Gets or sets which concurrency guarantee a <c>require-checksum</c> save got (ENG-108457):
+	/// <see cref="ConflictGuaranteeRecheckBeforeSave"/> or <see cref="ConflictGuaranteeAbsenceChecked"/>.
+	/// Omitted when <c>require-checksum</c> was not set, on a dry run and on a failed save.
+	/// </summary>
+	[DataMember(Name = "conflictGuarantee")]
+	[JsonProperty("conflictGuarantee", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("conflictGuarantee")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string ConflictGuarantee { get; set; }
 	/// <summary>
 	/// Gets or sets a value indicating whether the request succeeded.
 	/// </summary>
@@ -1257,6 +1282,18 @@ public static class PageConflictReasons {
 
 	/// <summary>The editable schema resolved to a different UId than the baseline recorded.</summary>
 	public const string SchemaUIdMismatch = "schema-uid-mismatch";
+
+	/// <summary>
+	/// <c>require-checksum</c> was set but the save had no baseline to compare with: no expected checksum and no
+	/// recorded "no editable schema yet" baseline (ENG-108457).
+	/// </summary>
+	public const string ChecksumMissing = "checksum-missing";
+
+	/// <summary>
+	/// <c>require-checksum</c> was set but the server stores no checksum for the editable schema (for example an
+	/// unpublished schema), so the save cannot be checked (ENG-108457).
+	/// </summary>
+	public const string ChecksumUnavailable = "checksum-unavailable";
 }
 
 /// <summary>
