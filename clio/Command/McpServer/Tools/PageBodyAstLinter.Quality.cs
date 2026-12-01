@@ -218,6 +218,7 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
+	// The argument of `Object.freeze(x)`, or the node itself.
 	private static Node FrozenArgument(Node init) =>
 		init is CallExpression {
 			Callee: MemberExpression {Computed: false, Object: Identifier {Name: "Object"}, Property: Identifier {Name: "freeze"}},
@@ -338,8 +339,8 @@ internal static partial class PageBodyAstLinter {
 			case Literal {Value: string url} when HasDataServicePath(url):
 				ReportDataServiceUrl(node, url, budget);
 				break;
-			case TemplateLiteral template when HasDataServicePath(TemplateText(template)):
-				ReportDataServiceUrl(node, TemplateText(template), budget);
+			case TemplateLiteral template when TemplateText(template) is var templateText && HasDataServicePath(templateText):
+				ReportDataServiceUrl(node, templateText, budget);
 				break;
 			case Literal {Value: string text} when !scope.InConstantData && !scope.IsElementId && ODataKeyFormatter.IsGuid(text):
 				budget.TryAdd(RuleGuidLiteralDataReference, LintSeverity.Warning,
@@ -366,14 +367,7 @@ internal static partial class PageBodyAstLinter {
 	// A declaration's value that is data, not code: a literal, an object or array literal, or `Object.freeze(...)` of
 	// one.
 	private static bool IsConstantData(Node init) =>
-		init switch {
-			Literal or ObjectExpression or ArrayExpression => true,
-			CallExpression {
-				Callee: MemberExpression {Computed: false, Object: Identifier {Name: "Object"}, Property: Identifier {Name: "freeze"}},
-				Arguments: [var frozen]
-			} => frozen is ObjectExpression or ArrayExpression,
-			_ => false
-		};
+		init is Literal || FrozenArgument(init) is ObjectExpression or ArrayExpression;
 
 	private static bool IsElementObject(ObjectExpression obj) =>
 		obj.Properties.OfType<Property>().Any(p => TryGetStaticPropertyName(p) is { } key && ElementKeys.Contains(key));
