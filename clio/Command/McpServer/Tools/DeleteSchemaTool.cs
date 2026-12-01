@@ -44,6 +44,14 @@ public class DeleteSchemaTool(
 
 				 Deleting an entity schema does not drop its database table, columns or data; the result says so.
 
+				 GUARDED DELETE (compensation of a schema you created): pass `schema-uid`, `package-name` and
+				 `checksum` to delete only that exact layer, and only while it is unchanged. Each precondition is
+				 checked before anything is deleted; a refusal fails with
+				 `Delete refused (conflict: <reason>): ... Nothing was deleted.` where reason is
+				 `schema-uid-mismatch`, `package-mismatch`, `ambiguous-target`, `checksum-mismatch` or
+				 `checksum-unavailable` (the checksum is never skipped when it cannot be verified). Without these
+				 arguments the first layer with the name is deleted, as before.
+
 				 This operation is destructive and cannot be undone.
 				 """)]
 	public CommandExecutionResult DeleteSchema(
@@ -53,7 +61,10 @@ public class DeleteSchemaTool(
 			SchemaName = args.SchemaName,
 			Environment = args.EnvironmentName,
 			WorkspacePath = args.WorkspacePath,
-			Remote = args.Remote ?? false
+			Remote = args.Remote ?? false,
+			SchemaUId = args.SchemaUId,
+			PackageName = args.PackageName,
+			Checksum = args.Checksum
 		};
 		return InternalExecute<DeleteSchemaCommand>(options);
 	}
@@ -76,5 +87,17 @@ public record DeleteSchemaArgs(
 
 	[property:JsonPropertyName("remote")]
 	[Description("If true, delete the schema directly from the remote environment by name, no workspace required. Default: false")]
-	bool? Remote
+	bool? Remote,
+
+	[property:JsonPropertyName("schema-uid")]
+	[Description("Optional. UId of the exact schema layer to delete. The delete is refused (`conflict: schema-uid-mismatch`) when no layer named `schema-name` has it.")]
+	string? SchemaUId = null,
+
+	[property:JsonPropertyName("package-name")]
+	[Description("Optional. Package the schema layer must be stored in. The delete is refused (`conflict: package-mismatch`) when the named schema is not stored there.")]
+	string? PackageName = null,
+
+	[property:JsonPropertyName("checksum")]
+	[Description("Optional. The SysSchema checksum the schema had when you read or saved it (for a page, `editable.checksum` from get-page). The delete is refused (`conflict: checksum-mismatch`) when the stored checksum differs, and (`conflict: checksum-unavailable`) when it is empty or cannot be read. Never retry with the reported actual checksum without the user's confirmation.")]
+	string? Checksum = null
 );

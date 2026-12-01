@@ -24,6 +24,61 @@ public class DeleteSchemaOptions : RemoteCommandOptions {
 	[Option("remote", Required = false,
 		HelpText = "Delete the schema directly from the remote Creatio environment (no workspace required)")]
 	public bool Remote { get; set; }
+
+	/// <summary>
+	/// Gets or sets the UId the schema must have. When set, only the layer with this UId is deleted, and the delete
+	/// is refused when no layer named <see cref="SchemaName"/> has it.
+	/// </summary>
+	[Option("schema-uid", Required = false,
+		HelpText = "Delete only the schema layer with this UId; refuse when the named schema has another UId")]
+	public string SchemaUId { get; set; }
+
+	/// <summary>
+	/// Gets or sets the package the schema must be stored in. When set, the delete is refused when the named schema is
+	/// not stored in this package.
+	/// </summary>
+	[Option("package-name", Required = false,
+		HelpText = "Delete only the schema layer stored in this package; refuse when the named schema is not in it")]
+	public string PackageName { get; set; }
+
+	/// <summary>
+	/// Gets or sets the <c>SysSchema.Checksum</c> the schema must still have. When set, the delete is refused when the
+	/// stored checksum differs, is empty, or cannot be read.
+	/// </summary>
+	[Option("checksum", Required = false,
+		HelpText = "Expected SysSchema checksum; refuse the delete when the stored checksum differs or cannot be read")]
+	public string Checksum { get; set; }
+
+	/// <summary>
+	/// Gets a value indicating whether the caller set any identity or checksum precondition.
+	/// </summary>
+	internal bool HasDeleteGuard =>
+		!string.IsNullOrWhiteSpace(SchemaUId)
+		|| !string.IsNullOrWhiteSpace(PackageName)
+		|| !string.IsNullOrWhiteSpace(Checksum);
+}
+
+/// <summary>
+/// Reasons a guarded <c>delete-schema</c> is refused. Each refusal message starts with
+/// <c>Delete refused (conflict: &lt;reason&gt;)</c> so a caller can branch on the reason; the names match the page
+/// conflict reasons where the meaning is the same.
+/// </summary>
+public static class DeleteSchemaRefusalReasons {
+
+	/// <summary>The stored checksum differs from the expected one.</summary>
+	public const string ChecksumMismatch = PageConflictReasons.ChecksumMismatch;
+
+	/// <summary>The stored checksum is empty or could not be read, so the expected one cannot be verified.</summary>
+	public const string ChecksumUnavailable = "checksum-unavailable";
+
+	/// <summary>No layer of the named schema has the expected UId.</summary>
+	public const string SchemaUIdMismatch = PageConflictReasons.SchemaUIdMismatch;
+
+	/// <summary>No layer of the named schema is stored in the expected package.</summary>
+	public const string PackageMismatch = "package-mismatch";
+
+	/// <summary>More than one layer matches the preconditions, so the target is not unique.</summary>
+	public const string Ambiguous = "ambiguous-target";
 }
 
 public sealed class DeleteSchemaRemoteResponse {
@@ -51,6 +106,8 @@ public sealed class DeleteSchemaRemoteResponse {
 }
 
 public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
+
+	private const string ChecksumColumnName = "Checksum";
 
 	private static readonly JsonSerializerOptions SerializerOptions = new() {
 		PropertyNameCaseInsensitive = true
@@ -91,7 +148,7 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			throw new InvalidOperationException("Schema name cannot be empty.");
 		}
 		if (options.Remote) {
-			if (!TryDeleteRemote(schemaName, out DeleteSchemaRemoteResponse remoteResponse)) {
+			if (!TryDeleteRemote(schemaName, options, out DeleteSchemaRemoteResponse remoteResponse)) {
 				throw new InvalidOperationException(remoteResponse.Error);
 			}
 			Logger.WriteInfo(
@@ -104,7 +161,7 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 		EnsureWorkspace();
 
 		HashSet<string> workspacePackages = GetWorkspacePackages();
-		WorkspaceExplorerItemDto schemaItem = FindWorkspaceSchemaItem(schemaName, workspacePackages);
+		WorkspaceExplorerItemDto schemaItem = FindWorkspaceSchemaItem(schemaName, workspacePackages, options);
 
 		Logger.WriteInfo($"Deleting schema '{schemaItem.Name}' from package '{schemaItem.PackageName}'...");
 		string deleteUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.DeleteWorkspaceItem);
@@ -239,7 +296,10 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			: options.Environment.Trim();
 	}
 
-	internal bool TryDeleteRemote(string schemaName, out DeleteSchemaRemoteResponse response) {
+	internal bool TryDeleteRemote(string schemaName, out DeleteSchemaRemoteResponse response) =>
+		TryDeleteRemote(schemaName, new DeleteSchemaOptions { SchemaName = schemaName }, out response);
+
+	internal bool TryDeleteRemote(string schemaName, DeleteSchemaOptions guard, out DeleteSchemaRemoteResponse response) {
 		try {
 			if (string.IsNullOrWhiteSpace(schemaName)) {
 				response = new DeleteSchemaRemoteResponse {
@@ -257,15 +317,20 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 				itemsUrl, string.Empty, RequestTimeout, MaxAttempts, DelaySec);
 			WorkspaceItemsResponse itemsResponse =
 				Deserialize<WorkspaceItemsResponse>(itemsJson, "GetWorkspaceItems");
-			WorkspaceExplorerItemDto item = (itemsResponse.Items ?? [])
-				.FirstOrDefault(x => string.Equals(x.Name, schemaName, StringComparison.OrdinalIgnoreCase));
-			if (item is null) {
+			List<WorkspaceExplorerItemDto> nameMatches = (itemsResponse.Items ?? [])
+				.Where(x => string.Equals(x.Name, schemaName, StringComparison.OrdinalIgnoreCase))
+				.ToList();
+			if (nameMatches.Count == 0) {
 				response = new DeleteSchemaRemoteResponse {
 					Success = false,
 					Error = $"Schema '{schemaName}' not found in the target environment."
 				};
 				return false;
 			}
+			// Without a guard the first layer by name is deleted, exactly as before (AC3 of ENG-108459).
+			WorkspaceExplorerItemDto item = guard is { HasDeleteGuard: true }
+				? SelectGuardedItem(schemaName, nameMatches, guard)
+				: nameMatches[0];
 			string deleteUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.DeleteWorkspaceItem);
 			string requestBody = JsonSerializer.Serialize(new[] { item });
 			string responseJson = ApplicationClient.ExecutePostRequest(
@@ -298,6 +363,14 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			};
 			return true;
 		}
+		catch (DeleteSchemaRefusedException refusal) {
+			response = new DeleteSchemaRemoteResponse {
+				Success = false,
+				SchemaName = schemaName,
+				Error = refusal.Message
+			};
+			return false;
+		}
 		catch (Exception ex) {
 			response = new DeleteSchemaRemoteResponse {
 				Success = false,
@@ -306,6 +379,84 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			return false;
 		}
 	}
+
+	/// <summary>
+	/// Picks the one layer the caller's preconditions describe and verifies its stored checksum, before anything is
+	/// deleted. Throws a refusal when the identity does not match, the target is not unique, or the checksum differs
+	/// or cannot be verified.
+	/// </summary>
+	/// <remarks>
+	/// Fails closed: <c>update-page</c> skips its check when the stored checksum is empty, but a delete cannot be
+	/// undone, so a checksum the caller supplied and clio cannot verify refuses the delete.
+	/// </remarks>
+	private WorkspaceExplorerItemDto SelectGuardedItem(string schemaName,
+		IReadOnlyCollection<WorkspaceExplorerItemDto> nameMatches, DeleteSchemaOptions guard) {
+		IEnumerable<WorkspaceExplorerItemDto> candidates = nameMatches;
+		string expectedUId = guard.SchemaUId?.Trim();
+		if (!string.IsNullOrEmpty(expectedUId)) {
+			if (!Guid.TryParse(expectedUId, out Guid uId)) {
+				throw new InvalidOperationException($"schema-uid '{expectedUId}' is not a valid GUID.");
+			}
+			candidates = candidates.Where(item => item.UId == uId).ToList();
+			if (!candidates.Any()) {
+				throw Refusal(DeleteSchemaRefusalReasons.SchemaUIdMismatch,
+					$"no layer of schema '{schemaName}' has UId '{uId}'; found {DescribeLayers(nameMatches)}");
+			}
+		}
+		string expectedPackage = guard.PackageName?.Trim();
+		if (!string.IsNullOrEmpty(expectedPackage)) {
+			candidates = candidates
+				.Where(item => string.Equals(item.PackageName, expectedPackage, StringComparison.OrdinalIgnoreCase))
+				.ToList();
+			if (!candidates.Any()) {
+				throw Refusal(DeleteSchemaRefusalReasons.PackageMismatch,
+					$"no matching layer of schema '{schemaName}' is stored in package '{expectedPackage}'; found "
+					+ DescribeLayers(nameMatches));
+			}
+		}
+		List<WorkspaceExplorerItemDto> remaining = candidates.ToList();
+		if (remaining.Count > 1) {
+			throw Refusal(DeleteSchemaRefusalReasons.Ambiguous,
+				$"{remaining.Count} layers of schema '{schemaName}' match: {DescribeLayers(remaining)}. "
+				+ "Pass schema-uid and package-name to name one");
+		}
+		WorkspaceExplorerItemDto item = remaining[0];
+		string expectedChecksum = guard.Checksum?.Trim();
+		if (!string.IsNullOrEmpty(expectedChecksum)) {
+			EnsureChecksumMatches(item, expectedChecksum);
+		}
+		return item;
+	}
+
+	private void EnsureChecksumMatches(WorkspaceExplorerItemDto item, string expectedChecksum) {
+		(Newtonsoft.Json.Linq.JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaLayerRow(
+			ApplicationClient, _serviceUrlBuilder, item.UId, item.PackageName,
+			(ChecksumColumnName, ChecksumColumnName));
+		if (row is null) {
+			throw Refusal(DeleteSchemaRefusalReasons.ChecksumUnavailable,
+				$"the checksum of schema '{item.Name}' (uId={item.UId}) in package '{item.PackageName}' could not be "
+				+ $"read ({TrimSentence(error)}), so the expected checksum cannot be verified. Item types that are not "
+				+ "schemas (SQL scripts, data, assemblies) have no checksum: omit checksum for them");
+		}
+		string actualChecksum = row[ChecksumColumnName]?.ToString();
+		if (string.IsNullOrWhiteSpace(actualChecksum)) {
+			throw Refusal(DeleteSchemaRefusalReasons.ChecksumUnavailable,
+				$"schema '{item.Name}' (uId={item.UId}) in package '{item.PackageName}' has no stored checksum, so "
+				+ $"the expected checksum '{expectedChecksum}' cannot be verified");
+		}
+		if (!string.Equals(actualChecksum, expectedChecksum, StringComparison.Ordinal)) {
+			throw Refusal(DeleteSchemaRefusalReasons.ChecksumMismatch,
+				$"schema '{item.Name}' (uId={item.UId}) in package '{item.PackageName}' changed since the checksum was "
+				+ $"taken: expectedChecksum={expectedChecksum}, actualChecksum={actualChecksum}. Re-read the schema "
+				+ "and decide again; do not retry with the actual checksum without confirming the change may be lost");
+		}
+	}
+
+	private static string DescribeLayers(IEnumerable<WorkspaceExplorerItemDto> items) =>
+		string.Join(", ", items.Select(item => $"uId={item.UId} in package '{item.PackageName}'"));
+
+	private static DeleteSchemaRefusedException Refusal(string reason, string detail) =>
+		new(reason, $"Delete refused (conflict: {reason}): {detail}. Nothing was deleted.");
 
 	private static string Truncate(string value, int maxLength) {
 		if (string.IsNullOrEmpty(value) || value.Length <= maxLength) {
@@ -338,7 +489,8 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 		return workspacePackages;
 	}
 
-	private WorkspaceExplorerItemDto FindWorkspaceSchemaItem(string schemaName, HashSet<string> workspacePackages) {
+	private WorkspaceExplorerItemDto FindWorkspaceSchemaItem(string schemaName, HashSet<string> workspacePackages,
+		DeleteSchemaOptions guard) {
 		string getWorkspaceItemsUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetWorkspaceItems);
 		string responseJson = ApplicationClient.ExecutePostRequest(getWorkspaceItemsUrl, string.Empty, RequestTimeout,
 			MaxAttempts, DelaySec);
@@ -351,6 +503,10 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 
 		if (matches.Count == 0) {
 			throw new InvalidOperationException($"Schema '{schemaName}' is not part of the current workspace.");
+		}
+
+		if (guard.HasDeleteGuard) {
+			return SelectGuardedItem(schemaName, matches, guard);
 		}
 
 		if (matches.Count > 1) {
@@ -378,6 +534,15 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			: response.ErrorInfo.Message;
 		throw new InvalidOperationException(message);
 	}
+}
+
+/// <summary>
+/// Raised when a guarded <c>delete-schema</c> refuses to delete. Nothing has been deleted when it is raised.
+/// </summary>
+public sealed class DeleteSchemaRefusedException(string reason, string message) : InvalidOperationException(message) {
+
+	/// <summary>Gets the refusal reason, one of <see cref="DeleteSchemaRefusalReasons"/>.</summary>
+	public string Reason { get; } = reason;
 }
 
 internal sealed class WorkspaceItemsResponse {

@@ -71,6 +71,36 @@ public class DeleteSchemaToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("The guarded-delete arguments schema-uid, package-name and checksum reach the command options unchanged.")]
+	public void DeleteSchema_Should_Forward_Guard_Arguments_To_Options() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeDeleteSchemaCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<DeleteSchemaCommand>(Arg.Any<DeleteSchemaOptions>())
+			.Returns(resolvedCommand);
+		DeleteSchemaTool tool = new(new FakeDeleteSchemaCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.DeleteSchema(new DeleteSchemaArgs(
+			"UsrPageModule", "docker_fix2", null, true,
+			SchemaUId: "22222222-2222-2222-2222-222222222222", PackageName: "Custom", Checksum: "abc"));
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the fake command succeeds");
+		resolvedCommand.CapturedOptions.SchemaUId.Should().Be("22222222-2222-2222-2222-222222222222",
+			because: "schema-uid must reach the identity precondition");
+		resolvedCommand.CapturedOptions.PackageName.Should().Be("Custom",
+			because: "package-name must reach the package precondition");
+		resolvedCommand.CapturedOptions.Checksum.Should().Be("abc",
+			because: "checksum must reach the checksum precondition");
+		resolvedCommand.CapturedOptions.HasDeleteGuard.Should().BeTrue(
+			because: "any of the three arguments turns the guarded path on");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
 	private sealed class FakeDeleteSchemaCommand : DeleteSchemaCommand {
 		public DeleteSchemaOptions CapturedOptions { get; private set; }
 

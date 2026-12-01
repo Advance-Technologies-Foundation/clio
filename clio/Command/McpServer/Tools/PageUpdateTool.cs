@@ -94,6 +94,7 @@ public sealed class PageUpdateTool(
 		"Set validate=false only as an explicit escape hatch for a pre-existing page defect; it skips client-side content and run-process validation, while JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed. " +
 		"`package-choice-required`: ask the user which package to change; pass its packageUId as target-package-uid. " +
 		"On a successful non-dry-run save it also best-effort notifies active Creatio designers (Designer Presence); the save still succeeds if that notification is skipped (carried as a warning). " +
+		"REMOVE RESOURCES: `remove-resources` removes named resource registrations of the page in the same checksum-guarded save (compensation of keys you added). " +
 		"CONFLICT DETECTION: if get-page stored a checksum baseline for the same environment and the schema changed outside this session, the save is blocked with `conflict: true` + `conflictDetails` — do NOT retry the same body; re-run get-page, re-apply your change, retry, and set force=true only after the user confirms overwriting. `conflictCheck: not-applied` on a successful save means it had no conflict protection — tell the user. " +
 		"BEFORE editing the body call get-guidance `page-modification` and follow its pre-edit checklist — it routes visibility/required/value-set and lookup-filter work to business rules (not handlers/validators), display-only transforms to converters, run-process buttons (`crt.RunBusinessProcessRequest`, resolve parameter CODEs with get-process-signature first; a `processRunType=ForTheSelectedPage` button also REQUIRES `recordIdProcessParameterName` — the parameter that receives the current record — or update-page rejects it), and localizable strings to `page-schema-resources`. " +
 		SchemaValidationService.CustomCssPolicySummary + " " +
@@ -578,6 +579,7 @@ public sealed class PageUpdateTool(
 			// "  4f3374af  " would arm the check and then fail it, reporting a checksum-mismatch that
 			// did not happen. Empty and whitespace-only stay equivalent to "not supplied".
 			ExpectedChecksum = args.Checksum?.Trim(),
+			RemoveResources = args.RemoveResources,
 			NotifyDesignerPresence = true,
 			EnforcePackageChoice = true
 		};
@@ -843,5 +845,8 @@ public sealed record PageUpdateArgs(
 	bool? Validate = null,
 	[property: JsonPropertyName("include-operations")]
 	[property: Description("Optional, default true. Applies only with verify=true: false replaces page.ownBodySummary.viewConfigDiffOps in the read-back with viewConfigDiffOpCounts (count per operation type).")]
-	bool? IncludeOperations = null
+	bool? IncludeOperations = null,
+	[property: JsonPropertyName("remove-resources")]
+	[property: Description("Optional. JSON array of resource keys to remove from the page's own localizableStrings (every culture of each entry), e.g. [\"UsrMyButton_caption\"] - to undo resource registrations you added; a body-only restore keeps them. Requires `checksum` and refuses force=true; refused when the checksum could not be compared, when the saved body still references a key, or when `resources` also passes it. Removed keys are listed in `removedResourceKeys`; a key not registered on the page itself (already removed, or inherited) is a warning, not an error. Send the body you want stored (for a rollback, the restored body).")]
+	string? RemoveResources = null
 ) : ConnectionArgsBase;

@@ -102,6 +102,25 @@ register missing child-schema localizableStrings before saving. Pass
 --resources when you need explicit captions, or let clio derive captions
 automatically for missing Usr* keys.
 
+A body-only save carries every stored resource entry forward, so restoring an
+older body does not remove resource keys added since. To undo resource
+registrations you added, pass `--remove-resources` (MCP `remove-resources`) with
+a JSON array of keys, for example `["UsrAddedButton_caption"]`. The save removes
+those entries, every culture of each, from the page's own `localizableStrings`
+and lists them in `removedResourceKeys`. The removal is always checksum-guarded:
+
+- it requires `--expected-checksum` (MCP `checksum`) and refuses `--force`;
+- it is refused when the conflict check did not compare the page with the
+  checksum (the server returned no checksum, or the schema does not exist yet);
+- it is refused when the saved body still references a key (the same save
+  would register a `Usr*` key again or render the raw key) or when
+  `--resources` also passes it.
+
+A requested key that is not registered on the page itself (already removed,
+never added, or inherited from a parent schema) is a warning, so a repeated
+compensation still succeeds. Send the body you want stored - for a rollback, the
+restored body. A dry run lists the keys the save would remove.
+
 Use --optional-properties to merge custom key-value pairs into the schema's
 `optionalProperties` array (for example to set `entitySchemaName`).
 
@@ -650,6 +669,10 @@ checksum differs
 --force                            Skip the external-modification check and
 deliberately overwrite out-of-band changes
 
+--remove-resources                 JSON array of resource keys to remove from
+the page's own localizableStrings. Requires
+--expected-checksum and refuses --force
+
 --target-package-uid               Explicit target package UId for the replacing
 schema (overrides automatic design-package
 resolution). A redirected save skips only the
@@ -687,6 +710,9 @@ save the edited raw Freedom UI body to the registered dev environment
 
 clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --resources "{\"UsrDetailsTab_caption\":\"Details\"}" -e dev
 save the page and register the missing child-schema localizable string
+
+clio update-page --schema-name UsrTodo_FormPage --body-file original-body.js --remove-resources "[\"UsrAddedButton_caption\"]" --expected-checksum 5f1c0e8a -e dev
+restore the original body and remove the resource key added since, only while the page checksum is still 5f1c0e8a
 
 clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --optional-properties "[{\"key\":\"entitySchemaName\",\"value\":\"UsrTodo\"}]" -e dev
 save the page and merge custom optional properties into the schema
