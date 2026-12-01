@@ -200,11 +200,13 @@ public sealed class ODataWriteVerifierTests {
 	}
 
 	[Test]
-	[Description("A large batch is split so that no read-back query passes the IIS query-string limit.")]
+	[Description("A large batch whose $select is as wide as a chunk keeps is split so that no read-back query passes the IIS query-string limit: 16 Ids and the widest kept $select still fit it.")]
 	public void VerifyRecords_Should_Split_Ids_Into_Queries_Under_The_Length_Limit() {
-		// Arrange
+		// Arrange - 74 fields of 9 characters make a $select of 890 escaped characters, just under the width a
+		// chunk keeps, so every query carries both its widest $select and a full chunk of Ids
+		string sent = "{" + string.Join(",", Enumerable.Range(0, 74).Select(index => $"\"Column{index:000}\":\"x\"")) + "}";
 		List<ODataSentRecord> records = Enumerable.Range(0, 100)
-			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.Select(_ => new ODataSentRecord(NewGuid(), Json(sent)))
 			.ToList();
 		List<string> urls = [];
 		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
@@ -215,6 +217,8 @@ public sealed class ODataWriteVerifierTests {
 
 		// Assert
 		urls.Count.Should().BeGreaterThan(1, because: "100 ids do not fit one query");
+		urls.Should().OnlyContain(url => url.Contains("&$select=", StringComparison.Ordinal),
+			because: "the $select is narrow enough to keep, so the length check runs with it");
 		urls.Select(url => url[(url.IndexOf('?') + 1)..].Length).Should()
 			.OnlyContain(length => length <= ODataWriteVerifier.MaxQueryLength,
 				because: "IIS refuses a query string over its limit");
@@ -267,6 +271,49 @@ public sealed class ODataWriteVerifierTests {
 		urls.Should().HaveCount(3, because: "the refused chunk of 16 is read again as two chunks of 8");
 		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
 			because: "both halves were read back and compared");
+	}
+
+	[Test]
+	[Description("A chunk Creatio refuses at every size is halved until one Id is refused; then no further query is sent (4 rows: reads of 4, 2 and 1 Ids), and every row is unverified with the too-complex note.")]
+	public void VerifyRecords_Should_Stop_Splitting_When_Every_Size_Is_Refused() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 4)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		_client.ReceivedWithAnyArgs(3).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "every row gets an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Note!.Contains("too complex"),
+			because: "no size was accepted, and the note names the refused query");
+	}
+
+	[Test]
+	[Description("When the budget runs out while halves of a refused chunk are still queued, the queued halves are not read and their rows are unverified with the budget as the reason.")]
+	public void VerifyRecords_Should_Give_Queued_Halves_The_Budget_Note_When_The_Budget_Runs_Out() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 16)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+		int budgetCalls = 0;
+
+		// Act - the first read sees a full budget, every later one sees it spent
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => budgetCalls++ == 0 ? 60_000 : ODataWriteVerifier.MinReadBudgetMs - 1);
+
+		// Assert
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "the queued halves still give every row an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Note!.Contains("budget"),
+			because: "the halves were queued but never read, so the reason is the spent budget");
 	}
 
 	[Test]

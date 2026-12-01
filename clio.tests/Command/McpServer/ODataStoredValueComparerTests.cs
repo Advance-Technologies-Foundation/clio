@@ -29,8 +29,6 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("null", "0.0", null)]
 	[TestCase("null", "false", "Edm.Boolean")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", "Edm.Guid")]
-	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
-	[TestCase("\"1990-01-01T00:00:00-05:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.Date")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01\"", "Edm.Date")]
 	[Description("Values that are the same value in another form its type allows are the same, so a read-back reports no false divergence; a null clear reads back as the column's empty default.")]
@@ -53,6 +51,8 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("\"2024-01-01\"", "\"2024-01-01T12:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", null)]
 	[TestCase("\"1990-01-01T15:30:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00-05:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", null)]
 	[Description("A match that holds only under an assumption - the column type is unknown, or the server's time zone decides a date-only value - is unconfirmed, never the same: the same text in a string column, or a rule's noon, would be another value.")]
 	public void Match_Should_Leave_A_Match_That_Needs_The_Type_Or_The_Server_Zone_Unconfirmed(string sent, string stored,

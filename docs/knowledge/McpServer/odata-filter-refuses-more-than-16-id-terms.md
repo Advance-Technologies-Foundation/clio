@@ -25,5 +25,8 @@ checked. `ODataWriteVerifier` therefore caps a chunk at `MaxIdsPerChunk` (16), s
 the node limit in two and reads both halves again (a site may set a lower limit), names that refusal in the
 note instead of guessing access rights, and `odata-create` counts the rows the read-back did not check in the
 batch's `unchecked`. Comparing a Date column as an instant reported every non-UTC midnight as a divergence
-blamed on an entity rule; `ODataStoredValueComparer` treats a stored UTC midnight of the sent value's own
-calendar date as the same value when the sent time was midnight, and as unconfirmed for any other time.
+blamed on an entity rule. `$metadata` gives a date-time column the same type, where that stored value is
+another instant a rule may have set, so `ODataStoredValueComparer` treats a stored UTC midnight of the sent
+value's own calendar date as unconfirmed: not a divergence, and not counted as compared (a write of only such
+a field is `verified: false` with the note). Calling it the same value would hide a real change on a
+date-time column. A chunk refused even with one Id ends the read-back: no further chunk is sent.

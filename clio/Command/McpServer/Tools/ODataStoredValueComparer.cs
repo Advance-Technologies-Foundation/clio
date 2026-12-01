@@ -101,10 +101,7 @@ internal static class ODataStoredValueComparer {
 				if (AreSameInstant(sent, stored)) {
 					return ODataValueMatch.Same;
 				}
-				if (IsSentDateStoredAsUtcMidnight(sent, stored, out bool sentAtMidnight)) {
-					return sentAtMidnight ? ODataValueMatch.Same : ODataValueMatch.Unconfirmed;
-				}
-				return IsDateOnlyStoredAsMidnightInSomeZone(sent, stored)
+				return IsDateOnlyStoredAsMidnightInSomeZone(sent, stored) || IsSentDateStoredAsUtcMidnight(sent, stored)
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			case "Edm.Date":
@@ -122,7 +119,7 @@ internal static class ODataStoredValueComparer {
 				return IsoDateTime.IsMatch(stored)
 					&& (IsDateOnlyStoredAsMidnightInSomeZone(sent, stored)
 						|| (IsoDateTime.IsMatch(sent) && AreSameInstant(sent, stored))
-						|| IsSentDateStoredAsUtcMidnight(sent, stored, out _))
+						|| IsSentDateStoredAsUtcMidnight(sent, stored))
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			default:
@@ -133,12 +130,12 @@ internal static class ODataStoredValueComparer {
 	/// <summary>
 	/// Whether <paramref name="stored"/> is midnight UTC of the calendar date <paramref name="sent"/> names in its own
 	/// offset - the form a Date column (<c>Contact.BirthDate</c>) takes: <c>$metadata</c> types it
-	/// <c>Edm.DateTimeOffset</c>, and Creatio keeps only the calendar date, dropping the time and the offset.
-	/// <paramref name="sentAtMidnight"/> tells whether the sent value was the start of that date, the only time a
-	/// date can stand for; any other time leaves a rule that cut it off as possible as a Date column.
+	/// <c>Edm.DateTimeOffset</c>, and Creatio keeps only the calendar date, dropping the time and the offset. The
+	/// same type also covers a date-time column, where that stored value is another instant a rule may have set
+	/// (<c>00:00+03:00</c> sent is 21:00Z the day before), so such a match is unconfirmed, never the same: it is
+	/// not reported as a divergence, and not counted as compared either.
 	/// </summary>
-	private static bool IsSentDateStoredAsUtcMidnight(string sent, string stored, out bool sentAtMidnight) {
-		sentAtMidnight = false;
+	private static bool IsSentDateStoredAsUtcMidnight(string sent, string stored) {
 		if (!IsoDateTime.IsMatch(sent) || !IsoDateTime.IsMatch(stored)
 			|| !DateTimeOffset.TryParse(sent, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
 				out DateTimeOffset sentValue)
@@ -147,11 +144,7 @@ internal static class ODataStoredValueComparer {
 			return false;
 		}
 		DateTime storedUtc = storedValue.UtcDateTime;
-		if (storedUtc.TimeOfDay != TimeSpan.Zero || storedUtc.Date != sentValue.Date) {
-			return false;
-		}
-		sentAtMidnight = sentValue.TimeOfDay == TimeSpan.Zero;
-		return true;
+		return storedUtc.TimeOfDay == TimeSpan.Zero && storedUtc.Date == sentValue.Date;
 	}
 
 	/// <summary>

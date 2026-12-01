@@ -36,8 +36,10 @@ public interface IODataWriteVerifier {
 		string id, JsonElement sent, IReadOnlyDictionary<string, string>? propertyTypes);
 
 	/// <summary>
-	/// Reads several records of one entity by their Ids, in chunks that fit the URL and the remaining time budget,
-	/// and compares each record's sent fields with the stored values.
+	/// Reads several records of one entity by their Ids, in chunks of at most 16 Ids that fit the URL and the
+	/// remaining time budget, and compares each record's sent fields with the stored values. A chunk Creatio refuses
+	/// over its OData node count limit is split in two and read again; once even one Id is refused, no further
+	/// chunk is read.
 	/// </summary>
 	/// <param name="client">The environment-scoped client the writes used.</param>
 	/// <param name="urlBuilder">The URL builder of the same environment snapshot.</param>
@@ -139,14 +141,17 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 
 	/// <summary>
 	/// Longest query string a chunk builds. IIS refuses a query string over 2048 characters by default
-	/// (<c>maxQueryString</c>), so chunks stay under it with room for the path.
+	/// (<c>maxQueryString</c>), so chunks stay under it with room for the path. The node count limit binds first
+	/// (see <see cref="MaxIdsPerChunk"/>); this bound stays for a larger cap.
 	/// </summary>
 	internal const int MaxQueryLength = 1_800;
 
 	/// <summary>
 	/// Most Ids one chunk filters on. Creatio's OData refuses a <c>$filter</c> whose expression tree passes its node
 	/// count limit (100 by default) with HTTP 400; 17 <c>Id eq …</c> terms joined with <c>or</c> already pass it, so
-	/// a chunk is capped below that whatever the query length allows.
+	/// a chunk is capped below that whatever the query length allows. 16 Ids with the widest <c>$select</c> a chunk
+	/// keeps (<see cref="MaxSelectLength"/>) still fit <see cref="MaxQueryLength"/>; the length check stays for a
+	/// larger cap.
 	/// </summary>
 	internal const int MaxIdsPerChunk = 16;
 
@@ -287,6 +292,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		}
 		string collectionUrl = urlBuilder.Build(ODataKeyFormatter.CollectionPath(entity));
 		bool stopped = false;
+		// Set once a single Id is refused as too complex: every later query would be refused too.
+		bool refusedAtOne = false;
 		// A chunk Creatio refuses as too complex is split in two and both halves go back to the front of the queue,
 		// so a server with a lower node count limit than the default still has every row read back.
 		LinkedList<List<PendingRecord>> chunks = new(Chunk(pending));
@@ -294,8 +301,9 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			chunks.RemoveFirst();
 			List<PendingRecord> chunk = next.Value;
 			int remaining = remainingBudgetMs();
-			if (stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
-				string reason = stopped ? StoppedAfterSlowRead
+			if (refusedAtOne || stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
+				string reason = refusedAtOne ? QueryTooComplex
+					: stopped ? StoppedAfterSlowRead
 					: cancellationToken.IsCancellationRequested ? Cancelled : BudgetSpent;
 				chunk.ForEach(record => outcomes[record.Id] = ODataWriteVerification.Unverified(reason));
 				continue;
@@ -312,6 +320,7 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			if (read != ChunkRead.Answered) {
 				// An abandoned read may still be running: no further chunk shares the client with it.
 				stopped = read == ChunkRead.Abandoned;
+				refusedAtOne = read == ChunkRead.TooComplex;
 				chunk.ForEach(record => outcomes[record.Id] = ODataWriteVerification.Unverified(failure));
 				continue;
 			}
