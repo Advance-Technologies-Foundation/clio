@@ -56,13 +56,37 @@ public static class DynamicCaseChangeRequirement {
 	/// a column path through the record's lookups, an activity's time from a column, a Perform task's subject apart
 	/// from its caption and a step's other connections; 1.6.6.222 checks a value taken from a column in every step
 	/// field (a role's column, text around a macro, a recipient's column, a page's record) and bounds a path's depth.
-	/// 1.6.6.218 to 1.6.6.221 reached no release. 1.6.6.226 (ENG-108121) carries the ENG-106637 dev-testing fixes of the
-	/// step types. 1.6.6.227 adds two things on top of it: a new version takes a stage's <c>steps</c> and
-	/// <c>transitionType</c> as a change in place does (an older package refuses them <c>steps-not-supported</c>), and
-	/// several settings rows of one object no longer refuse a version or its activation when the family is linked to one
-	/// of them.
+	/// 1.6.6.218 to 1.6.6.221 reached no release. 1.6.6.224 carries the fixes of the steps' dev testing: a step sent
+	/// back as describe returns it outlives the step it waited for (it starts with the stage instead of being refused
+	/// <c>step-after-invalid</c>) and what only describe reports on a step is ignored without a warning, which the
+	/// guide's whole-list rule relies on; <c>stage-is-condition-target</c> names every step that blocks the removal in
+	/// one refusal; an approval purpose or an email subject with text around a column is refused in the case's words
+	/// (<c>step-value-source-unsupported</c>) instead of the process's 'mappings' remedy, an Open edit page step's
+	/// refused pre-filled value shows the 'value' shape, and a step whose role comes from a column of the case's record
+	/// notes that the column must be filled on every record entering the stage. 1.6.6.223 was a cut of the first of
+	/// those fixes and reached no release. 1.6.6.225 adds the gaps its review found: a step sent back as describe
+	/// returns it keeps waiting for its earlier step when the same change renames that step; a [[...]] placeholder in an
+	/// email subject, a macro other than one column of the case's record, or a placeholder, in a recipient's 'value' and a
+	/// macro in the approval author's address are
+	/// refused in the case's words; the 'leave conditions out' hint comes only when the old conditions are carried over;
+	/// and <c>stage-is-condition-target</c> words its remedies for one step as for several. 1.6.6.224 reached no release.
+	/// 1.6.6.226 ignores quietly only what DescribeCase itself reports on a step, so a key only a process read-back reports
+	/// on a block a step shares with a process element (<c>subProcess.multiInstance</c>) is named in a warning again with
+	/// the key that changes it, and notes that every stage of the final group, not only the last stage, ends the case and
+	/// does not move on by itself. 1.6.6.225 reached no release. 1.6.6.228 takes text with a lone '[#' in a subject, a
+	/// purpose or an address as text, as a process does (only '[#...#]' is a formula), refuses the designer's stored
+	/// column macro there in the case's words, keeps quiet only what DescribeCase reports at that place of a step (an
+	/// email step's performer.roleDisplay warns again) and puts the case designer outside "in the same change" in the
+	/// condition-target remedies. 1.6.6.226 reached no release. 1.6.6.227 (ENG-106400) lets a new version take a stage's <c>steps</c> and
+	/// <c>transitionType</c> as a change in place does and no longer refuses a version or its activation for an object
+	/// with several settings rows when the family is linked to one of them; 1.6.6.230 carries it. 1.6.6.229 takes a lone
+	/// '[#' as text in a Perform task's subject and hint and an Open edit page step's recommendation and hint too, and
+	/// names the stage to remove in a new version's designer remedy. 1.6.6.228 reached no release. 1.6.6.230 is that
+	/// package cut again with main's 1.6.6.227 (the case versioning of the steps) merged in, which drops the separate
+	/// new-version remedy: a new version takes steps, so the in-place remedy holds for it too. 1.6.6.229 reached no
+	/// release.
 	/// </remarks>
-	public const string MinimumProcessBuilderVersion = "1.6.6.227";
+	public const string MinimumProcessBuilderVersion = "1.6.6.230";
 }
 
 /// <summary>
