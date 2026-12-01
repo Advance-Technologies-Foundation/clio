@@ -69,6 +69,37 @@ public class ClientUnitSchemaUpdateToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("UpdateSchema maps checksum, target-schema-uid, target-package-uid and require-checksum onto the command options, and leaves them unset when omitted (AC4).")]
+	public void UpdateSchema_Should_Map_Guard_Arguments_To_Options() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeClientUnitSchemaUpdateCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ClientUnitSchemaUpdateCommand>(Arg.Any<ClientUnitSchemaUpdateOptions>())
+			.Returns(resolvedCommand);
+		ClientUnitSchemaUpdateTool tool = new(new FakeClientUnitSchemaUpdateCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		tool.UpdateSchema(new ClientUnitSchemaUpdateArgs("UsrHelper", "var x = 1;", Checksum: "c1",
+			TargetSchemaUId: "aa000000-0000-0000-0000-000000000001",
+			TargetPackageUId: "bb000000-0000-0000-0000-000000000001", RequireChecksum: true) { EnvironmentName = "dev" });
+		ClientUnitSchemaUpdateOptions guarded = resolvedCommand.CapturedOptions;
+		tool.UpdateSchema(new ClientUnitSchemaUpdateArgs("UsrHelper", "var x = 1;") { EnvironmentName = "dev" });
+		ClientUnitSchemaUpdateOptions plain = resolvedCommand.CapturedOptions;
+
+		// Assert
+		guarded.ExpectedChecksum.Should().Be("c1", because: "the MCP `checksum` argument is the expected checksum");
+		guarded.TargetSchemaUId.Should().Be("aa000000-0000-0000-0000-000000000001", because: "target-schema-uid is passed through");
+		guarded.TargetPackageUId.Should().Be("bb000000-0000-0000-0000-000000000001", because: "target-package-uid is passed through");
+		guarded.RequireChecksum.Should().BeTrue(because: "require-checksum is passed through");
+		plain.ExpectedChecksum.Should().BeNull(because: "an omitted checksum leaves the write unguarded as before");
+		plain.TargetSchemaUId.Should().BeNull(because: "an omitted target keeps top-layer resolution");
+		plain.RequireChecksum.Should().BeFalse(because: "require-checksum is opt-in");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
 	private sealed class FakeClientUnitSchemaUpdateCommand : ClientUnitSchemaUpdateCommand {
 		public ClientUnitSchemaUpdateOptions CapturedOptions { get; private set; }
 		public ClientUnitSchemaUpdateResponse ResponseToReturn { get; init; }

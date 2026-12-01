@@ -1,6 +1,7 @@
 namespace Clio.Tests.Command;
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Clio.Command;
 using Clio.Common;
@@ -47,12 +48,30 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	private string _getSchemaRequestBody;
 	private string _saveRequestBody;
 	private string _saveResponseJson;
+	private Queue<string> _byUIdRows;
+	private List<string> _byUIdRequestBodies;
+
+	private const string BasePackageUId = "bb000000-0000-0000-0000-0000000000ba";
+	private const string CustomPackageUId = "bb000000-0000-0000-0000-0000000000c0";
+
+	private static string PackageRowsJson =>
+		"{\"success\": true, \"rows\": [" +
+		"{\"UId\": \"" + BaseUId + "\", \"PackageUId\": \"" + BasePackageUId + "\", \"PackageName\": \"Base\"}," +
+		"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + CustomPackageUId + "\", \"PackageName\": \"Custom\"}" +
+		"]}";
+
+	private static string LayerRowJson(string name = "UsrHelper", string checksum = "c1") =>
+		"{\"success\": true, \"rows\": [{\"Name\": \"" + name + "\", \"Checksum\": " +
+		(checksum is null ? "null" : "\"" + checksum + "\"") +
+		", \"ModifiedOn\": \"2026-12-01T10:00:00\", \"PackageUId\": \"" + CustomPackageUId + "\"}]}";
 
 	public override void Setup() {
 		base.Setup();
 		_getSchemaRequestBody = null;
 		_saveRequestBody = null;
 		_saveResponseJson = """{"success": true}""";
+		_byUIdRows = new Queue<string>([LayerRowJson()]);
+		_byUIdRequestBodies = [];
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema).Returns(GetSchemaUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema).Returns(SaveSchemaUrl);
@@ -78,14 +97,24 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		containerBuilder.AddSingleton(_logger);
 	}
 
-	// Name-aware fake Creatio: routes each POST by URL, capturing the GetSchema/SaveSchema request payloads.
+	// Name-aware fake Creatio: routes each POST by URL, capturing the GetSchema/SaveSchema request payloads. A
+	// SelectQuery is told apart by its filter: a by-UId row read (layer name / checksum / package) answers from
+	// _byUIdRows in order, a by-name read that asks for the owning package answers the package rows, and any other
+	// by-name read is the layer enumeration.
 	private string Route(string url, string body) {
 		if (url == SelectQueryUrl) {
+			if (body.Contains("\"byUId\"")) {
+				_byUIdRequestBodies.Add(body);
+				return _byUIdRows.Count > 1 ? _byUIdRows.Dequeue() : _byUIdRows.Peek();
+			}
+			if (body.Contains("SysPackage.UId")) {
+				return PackageRowsJson;
+			}
 			return TwoLayerRowsJson;
 		}
 		if (url == GetSchemaUrl) {
 			_getSchemaRequestBody = body;
-			return GetSchemaJson(TopUId);
+			return GetSchemaJson(body.Contains(BaseUId) ? BaseUId : TopUId);
 		}
 		if (url == SaveSchemaUrl) {
 			_saveRequestBody = body;
@@ -241,5 +270,237 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		result.Should().BeFalse(because: "a save failure must not be reported as success");
 		response.Error.Should().Contain("package is locked",
 			because: "the designer service's own save-failure reason is carried to the caller");
+	}
+
+	[Test]
+	[Description("AC1: a write whose checksum no longer matches the server is refused with an update-page-shaped conflict and nothing is saved.")]
+	public void TryUpdateSchema_ShouldReturnConflict_AndNotSave_WhenChecksumIsStale() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "server-new")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "agent-old"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a stale checksum means the layer changed after the agent read it");
+		response.Conflict.Should().BeTrue(because: "the refusal is a conflict, not a plain error");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMismatch,
+			because: "the reason code is the one update-page uses for the same situation");
+		response.ConflictDetails.ExpectedChecksum.Should().Be("agent-old", because: "the caller's baseline is echoed");
+		response.ConflictDetails.ActualChecksum.Should().Be("server-new", because: "the server value is reported");
+		response.ConflictDetails.ActualSchemaUId.Should().Be(TopUId, because: "the conflict names the layer it checked");
+		_saveRequestBody.Should().BeNull(because: "a conflict must never reach SaveSchema");
+	}
+
+	[Test]
+	[Description("AC1: a dry-run with a stale checksum reports the same conflict and saves nothing.")]
+	public void TryUpdateSchema_ShouldReturnConflict_WhenDryRunChecksumIsStale() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "server-new")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "agent-old", DryRun = true
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a dry-run must preview the conflict the real write would hit");
+		response.Conflict.Should().BeTrue(because: "the dry-run reports the conflict");
+		_saveRequestBody.Should().BeNull(because: "a dry-run never saves");
+	}
+
+	[Test]
+	[Description("AC3: a checksum that matches the server lets the write through and returns the layer identity and the new checksum for the next write.")]
+	public void TryUpdateSchema_ShouldSaveAndReturnNewChecksum_WhenChecksumMatches() {
+		// Arrange — first by-UId read is the pre-save check, the second the post-save refresh
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "c1"), LayerRowJson(checksum: "c2")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "  c1  "
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the trimmed checksum matches the server value");
+		_saveRequestBody.Should().NotBeNull(because: "a matching checksum lets the save through");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
+			because: "the checksum was actually compared");
+		response.SchemaUId.Should().Be(TopUId, because: "the response names the layer that was written");
+		response.NewChecksum.Should().Be("c2", because: "the post-save checksum is the baseline for the next write");
+		response.ConflictGuarantee.Should().Be(ClientUnitSchemaUpdateResponse.RecheckBeforeSave,
+			because: "the response states the checksum was re-read right before the save");
+		response.PackageUId.Should().Be(CustomPackageUId, because: "the response names the package that owns the layer");
+	}
+
+	[Test]
+	[Description("AC2: an explicit target-schema-uid writes that layer even when the name resolves to a different top layer.")]
+	public void TryUpdateSchema_ShouldWriteTheTargetLayer_WhenTargetSchemaUIdIsGiven() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = BaseUId
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the target is a layer of the named schema");
+		JObject saved = JObject.Parse(_saveRequestBody);
+		saved["uId"]!.ToString().Should().Be(BaseUId,
+			because: "the explicit target wins over the top-layer resolution");
+		response.SchemaUId.Should().Be(BaseUId, because: "the response names the layer that was written");
+	}
+
+	[Test]
+	[Description("A target-schema-uid that belongs to another schema is refused before anything is loaded or saved.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTargetSchemaUIdIsAnotherSchema() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(name: "UsrOtherModule")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = BaseUId
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "writing this body into an unrelated schema would corrupt it");
+		response.Error.Should().Contain("UsrOtherModule", because: "the refusal names the schema the UId belongs to");
+		_getSchemaRequestBody.Should().BeNull(because: "the refusal happens before the layer is loaded");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("AC2: target-package-uid writes the existing layer of the schema in that package.")]
+	public void TryUpdateSchema_ShouldWriteThePackageLayer_WhenTargetPackageUIdIsGiven() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetPackageUId = BasePackageUId.ToUpperInvariant()
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the package holds a layer of the schema");
+		JObject.Parse(_saveRequestBody)["uId"]!.ToString().Should().Be(BaseUId,
+			because: "the layer owned by the target package is written, matched by GUID value");
+	}
+
+	[Test]
+	[Description("A target-package-uid that holds no layer of the schema is refused; the write never creates a layer.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTargetPackageHoldsNoLayer() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetPackageUId = "cc000000-0000-0000-0000-000000000001"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the package has no layer to write");
+		response.Error.Should().Contain("Custom", because: "the refusal lists the packages that do hold a layer");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[TestCase("not-a-guid", null)]
+	[TestCase(null, "not-a-guid")]
+	[TestCase("aa000000-0000-0000-0000-0000000000ba", "bb000000-0000-0000-0000-0000000000ba")]
+	[Description("Malformed or combined targets are rejected before any request is sent.")]
+	public void TryUpdateSchema_ShouldRejectInvalidTargets(string targetSchemaUId, string targetPackageUId) {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');",
+			TargetSchemaUId = targetSchemaUId, TargetPackageUId = targetPackageUId
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "an ambiguous or malformed target cannot be written");
+		response.Conflict.Should().BeFalse(because: "a bad argument is a caller error, not a conflict");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default, default);
+	}
+
+	[Test]
+	[Description("require-checksum without a checksum is refused with a checksum-missing conflict before any request is sent.")]
+	public void TryUpdateSchema_ShouldReturnChecksumMissingConflict_WhenRequireChecksumHasNoChecksum() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", RequireChecksum = true
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "require-checksum refuses a write it cannot check");
+		response.Conflict.Should().BeTrue(because: "the refusal uses the conflict shape");
+		response.ConflictDetails.Reason.Should().Be(ClientUnitSchemaConflictReasons.ChecksumMissing,
+			because: "the caller passed no checksum");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default, default);
+	}
+
+	[Test]
+	[Description("require-checksum with a blank server checksum is refused with a checksum-unavailable conflict.")]
+	public void TryUpdateSchema_ShouldReturnChecksumUnavailableConflict_WhenServerChecksumIsBlankAndRequired() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: null)]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "c1", RequireChecksum = true
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a blank server checksum cannot prove the layer is unchanged");
+		response.ConflictDetails.Reason.Should().Be(ClientUnitSchemaConflictReasons.ChecksumUnavailable,
+			because: "the server has no checksum for the layer");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("Without require-checksum a blank server checksum fails open like update-page and reports conflictCheck not-applied.")]
+	public void TryUpdateSchema_ShouldSaveWithNotApplied_WhenServerChecksumIsBlank() {
+		// Arrange
+		_byUIdRows = new Queue<string>([LayerRowJson(checksum: null)]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "c1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a blank checksum is 'unavailable', not proof of an external edit");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckNotApplied,
+			because: "the caller must learn that the write was not compared");
+		_saveRequestBody.Should().NotBeNull(because: "the save went through");
+	}
+
+	[Test]
+	[Description("AC4: a call without the new arguments sends no by-UId reads and returns none of the new fields.")]
+	public void TryUpdateSchema_ShouldBehaveAsBefore_WhenNoGuardArgumentsArePassed() {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions { SchemaName = "UsrHelper", Body = "define('new');" };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the unguarded write works as before");
+		_byUIdRequestBodies.Should().BeEmpty(because: "an unguarded write must not pay for checksum reads");
+		string json = Newtonsoft.Json.JsonConvert.SerializeObject(response);
+		json.Should().NotContain("conflict", because: "no conflict fields appear on an unguarded write")
+			.And.NotContain("newChecksum", because: "no checksum is read on an unguarded write")
+			.And.NotContain("schemaUId", because: "the response shape stays as before");
 	}
 }

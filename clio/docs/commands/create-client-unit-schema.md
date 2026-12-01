@@ -19,6 +19,10 @@ directly to the server; no local workspace files are created.
 The schema-name must start with a letter and contain only letters, digits, or underscores.
 The name must be unique within the environment.
 
+On success the response carries the new schema's `schemaUId`, `packageUId` and, when the server
+already has one, its `checksum`. Pass them to `update-client-unit-schema` as `--target-schema-uid`
+and `--expected-checksum` for a guarded first write.
+
 ## Synopsis
 
 ```bash

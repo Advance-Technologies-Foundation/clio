@@ -48,6 +48,23 @@ public sealed class GetClientUnitSchemaResponse {
 	[System.Text.Json.Serialization.JsonPropertyName("packageName")]
 	public string PackageName { get; set; }
 
+	/// <summary>
+	/// UId of the package that owns the returned layer — the value <c>update-client-unit-schema</c> accepts as
+	/// <c>target-package-uid</c>. Best-effort: omitted when it could not be read.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonPropertyName("packageUId")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string PackageUId { get; set; }
+
+	/// <summary>
+	/// <c>SysSchema.Checksum</c> of the returned layer — pass it unchanged as <c>checksum</c> to
+	/// <c>update-client-unit-schema</c> to refuse the write if the layer changed since this read. Best-effort: omitted
+	/// when the server has none or it could not be read.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonPropertyName("checksum")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string Checksum { get; set; }
+
 	[System.Text.Json.Serialization.JsonPropertyName("caption")]
 	public string Caption { get; set; }
 
@@ -142,6 +159,11 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				response = new GetClientUnitSchemaResponse { Success = false, Error = uIdError };
 				return false;
 			}
+			// The checksum is read BEFORE the body: a save landing between the two reads then leaves the returned
+			// checksum older than the body, which costs at most a spurious conflict on the next guarded write. Read
+			// after the body, the same race would hand out a checksum newer than the body, and that write would
+			// silently overwrite the save.
+			(string checksum, string packageUId) = ReadLayerIdentity(schemaUId);
 			(JObject schema, string loadError) = SchemaDesignerHelper.LoadSchema(
 				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName, options.FullHierarchy);
 			if (loadError != null) {
@@ -158,6 +180,8 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				SchemaName = schemaName,
 				SchemaUId = schemaUId,
 				PackageName = packageName,
+				PackageUId = packageUId ?? NullIfBlank(schema["package"]?["uId"]?.ToString()),
+				Checksum = checksum,
 				Caption = caption,
 				BodyLength = body.Length,
 				FullHierarchy = options.FullHierarchy
@@ -199,6 +223,23 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 			return false;
 		}
 	}
+
+	// Best-effort read of the layer's checksum and owning package: a failed lookup leaves the two fields out instead
+	// of failing the read.
+	private (string checksum, string packageUId) ReadLayerIdentity(string schemaUId) {
+		try {
+			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+				_applicationClient, _serviceUrlBuilder, schemaUId,
+				("Checksum", "Checksum"), ("PackageUId", "SysPackage.UId"));
+			return row is null
+				? (null, null)
+				: (NullIfBlank(row["Checksum"]?.ToString()), NullIfBlank(row["PackageUId"]?.ToString()));
+		} catch (Exception) {
+			return (null, null);
+		}
+	}
+
+	private static string NullIfBlank(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
 	// An explicit --schema-uid targets that exact layer as given; otherwise the name resolves deterministically to
 	// the top (most-derived) layer. Neither supplied is a caller error, not a lookup miss.

@@ -330,7 +330,7 @@ internal class GetClientUnitSchemaCommandTests : BaseCommandTests<GetClientUnitS
 	}
 
 	[Test]
-	[Description("TryGetSchema with --schema-uid loads that exact UId directly and issues no name-resolution SelectQuery.")]
+	[Description("TryGetSchema with --schema-uid loads that exact UId directly and issues no name-resolution SelectQuery (only the best-effort by-UId checksum read).")]
 	public void TryGetSchema_BypassesNameResolution_WhenSchemaUidProvided() {
 		// Arrange — only the GetSchema call is stubbed; a SelectQuery, if issued, would return null and fail
 		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
@@ -342,7 +342,8 @@ internal class GetClientUnitSchemaCommandTests : BaseCommandTests<GetClientUnitS
 		// Assert
 		result.Should().BeTrue(because: "an explicit schema-uid resolves directly to a body");
 		response.SchemaUId.Should().Be(SchemaUId, because: "the provided UId is used verbatim");
-		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl, Arg.Any<string>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl,
+			Arg.Is<string>(body => !body.Contains("\"byUId\"")));
 	}
 
 	[Test]
@@ -375,6 +376,58 @@ internal class GetClientUnitSchemaCommandTests : BaseCommandTests<GetClientUnitS
 		response.Success.Should().BeFalse(because: "the command must report failure when the load fails");
 		response.Error.Should().Contain(SchemaUId).And.Contain("ClientUnitSchemaDesignerService",
 			because: "with no schema name the error labels the load by the requested UId and names the designer service");
-		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl, Arg.Any<string>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl,
+			Arg.Is<string>(body => !body.Contains("\"byUId\"")));
+	}
+
+	[Test]
+	[Description("AC3: the read returns the layer's schemaUId, packageUId and checksum, read before the body so a concurrent save can only cost a spurious conflict.")]
+	public void TryGetSchema_Returns_Layer_Identity_And_Checksum() {
+		// Arrange
+		System.Collections.Generic.List<string> order = [];
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(ci => {
+			string body = ci.ArgAt<string>(1);
+			if (body.Contains("\"byUId\"")) {
+				order.Add("checksum");
+				return """{"success": true, "rows": [{"Checksum": "c42", "PackageUId": "bb000000-0000-0000-0000-000000000001"}]}""";
+			}
+			return SchemaFoundJson;
+		});
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(_ => {
+			order.Add("body");
+			return GetSchemaSuccessJson;
+		});
+		var options = new GetClientUnitSchemaOptions { SchemaName = "UsrHelper" };
+
+		// Act
+		bool result = _command.TryGetSchema(options, out GetClientUnitSchemaResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the schema exists");
+		response.SchemaUId.Should().Be(SchemaUId, because: "the read names the layer it returned");
+		response.Checksum.Should().Be("c42", because: "the checksum is what update-client-unit-schema accepts as checksum");
+		response.PackageUId.Should().Be("bb000000-0000-0000-0000-000000000001",
+			because: "the owning package UId is what update-client-unit-schema accepts as target-package-uid");
+		order.Should().Equal(["checksum", "body"],
+			because: "a checksum read after the body could be newer than the body and hide a concurrent save");
+	}
+
+	[Test]
+	[Description("A failed checksum lookup leaves checksum out but never fails the read.")]
+	public void TryGetSchema_Succeeds_Without_Checksum_When_Lookup_Fails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(ci =>
+			ci.ArgAt<string>(1).Contains("\"byUId\"") ? """{"success": false}""" : SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		var options = new GetClientUnitSchemaOptions { SchemaName = "UsrHelper" };
+
+		// Act
+		bool result = _command.TryGetSchema(options, out GetClientUnitSchemaResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the checksum is best-effort; the body was read");
+		response.Checksum.Should().BeNull(because: "no checksum could be read");
+		System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain("\"checksum\"",
+			because: "an unavailable checksum is omitted, not sent as null");
 	}
 }

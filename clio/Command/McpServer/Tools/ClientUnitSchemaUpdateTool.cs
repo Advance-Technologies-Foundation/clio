@@ -33,12 +33,20 @@ public sealed class ClientUnitSchemaUpdateTool(
 		"Update the raw body of any client unit schema (classic 7x JS mixins/modules/utilities or Freedom UI) " +
 		"without Freedom UI bundle/marker validation. Use when the target is not a Freedom UI page schema, e.g. 'NetworkUtilities'. " +
 		"A schema name that exists in several packages resolves deterministically to the top (most-derived) layer — " +
-		"the same layer get-client-unit-schema reads. " +
+		"the same layer get-client-unit-schema reads; pass `target-schema-uid` (or `target-package-uid`) to write one " +
+		"specific existing layer instead. " +
+		"GUARDED WRITE: pass the `checksum` get-client-unit-schema returned for that layer; when the server checksum " +
+		"differs the write is refused with `conflict: true` + `conflictDetails` (the update-page shape) and nothing is " +
+		"written — do NOT retry the same body: re-read, re-apply the change, retry with the new checksum. " +
+		"`require-checksum: true` also refuses a write with no checksum or a blank server checksum. A guarded save " +
+		"returns `schemaUId`, `packageUId`, `newChecksum` (the checksum for the next write) and `conflictCheck` " +
+		"(`not-applied` means it was not compared). The check and the save are two calls: a save landing between " +
+		"them is still overwritten. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"A client-module body is linted like validate-page lints one; findings come back in `warnings` and never block the save. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ClientUnitSchemaUpdateResponse UpdateSchema(
-		[Description("Parameters: schema-name (required); one of body or body-file (required); dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]
+		[Description("Parameters: schema-name (required); one of body or body-file (required); checksum, target-schema-uid or target-package-uid, require-checksum, dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required]
 		ClientUnitSchemaUpdateArgs args) {
 		ClientUnitSchemaUpdateOptions options = new() {
@@ -46,6 +54,10 @@ public sealed class ClientUnitSchemaUpdateTool(
 			Body = args.Body,
 			BodyFile = args.BodyFile,
 			DryRun = args.DryRun ?? false,
+			ExpectedChecksum = args.Checksum,
+			TargetSchemaUId = args.TargetSchemaUId,
+			TargetPackageUId = args.TargetPackageUId,
+			RequireChecksum = args.RequireChecksum ?? false,
 			Environment = args.EnvironmentName,
 			Uri = args.Uri,
 			Login = args.Login,
@@ -87,5 +99,21 @@ public sealed record ClientUnitSchemaUpdateArgs(
 
 	[property: JsonPropertyName("dry-run")]
 	[property: Description("If true, validate and resolve the schema without saving. Default: false")]
-	bool? DryRun = null
+	bool? DryRun = null,
+
+	[property: JsonPropertyName("checksum")]
+	[property: Description("Optional. The `checksum` from the get-client-unit-schema read this edit is based on. When the server checksum of the target layer differs, the write is refused with a conflict and nothing is written. Re-sending a conflict response's `actualChecksum` here is NOT a resolution - it discards the external change and needs explicit user confirmation.")]
+	string? Checksum = null,
+
+	[property: JsonPropertyName("target-schema-uid")]
+	[property: Description("Optional. Exact layer to write: the `schemaUId` from get-client-unit-schema. Bypasses top-layer resolution; must be a layer of `schema-name`. Do not combine with target-package-uid.")]
+	string? TargetSchemaUId = null,
+
+	[property: JsonPropertyName("target-package-uid")]
+	[property: Description("Optional. UId of the package whose EXISTING layer of `schema-name` is written. Never creates a new layer; refused when the package holds none. Do not combine with target-schema-uid.")]
+	string? TargetPackageUId = null,
+
+	[property: JsonPropertyName("require-checksum")]
+	[property: Description("Optional. When true, a write without `checksum`, or against a layer whose server checksum is blank, is refused with a conflict instead of saving unchecked. Default: false")]
+	bool? RequireChecksum = null
 ) : ConnectionArgsBase;

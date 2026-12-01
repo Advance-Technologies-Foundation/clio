@@ -33,6 +33,15 @@ namespace Clio.Command {
 		public string PackageUId { get; set; }
 		public string Caption { get; set; }
 		public string Error { get; set; }
+
+		/// <summary>
+		/// <c>SysSchema.Checksum</c> of the new schema — pass it as <c>checksum</c> to the first
+		/// <c>update-client-unit-schema</c> of this module. Best-effort: omitted when the server has none yet or it
+		/// could not be read.
+		/// </summary>
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public string Checksum { get; set; }
 	}
 
 	public class ClientUnitSchemaCreateCommand : Command<ClientUnitSchemaCreateOptions> {
@@ -110,7 +119,8 @@ namespace Clio.Command {
 					SchemaUId = newSchemaUId,
 					PackageName = options.PackageName,
 					PackageUId = packageUId,
-					Caption = caption
+					Caption = caption,
+					Checksum = ReadChecksum(newSchemaUId)
 				};
 				return true;
 			} catch (Exception ex) {
@@ -152,6 +162,18 @@ namespace Clio.Command {
 				return new ClientUnitSchemaCreateResponse { Success = false, Error = "package-name is required" };
 			}
 			return null;
+		}
+
+		// Best-effort: the schema is already created, so a failed read leaves the checksum out instead of failing.
+		private string ReadChecksum(string schemaUId) {
+			try {
+				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+					_applicationClient, _serviceUrlBuilder, schemaUId, ("Checksum", "Checksum"));
+				string checksum = row?["Checksum"]?.ToString();
+				return string.IsNullOrWhiteSpace(checksum) ? null : checksum;
+			} catch (Exception) {
+				return null;
+			}
 		}
 
 		private bool SchemaNameExists(string schemaName) {
