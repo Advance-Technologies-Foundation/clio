@@ -1209,7 +1209,7 @@
 				EditableSchemaContext context,
 				out PageUpdateResponse response) {
 			response = null;
-			(string existingUId, string queryError) = PageSchemaMetadataHelper.QueryExistingSchemaInPackage(
+			(string existingUId, string queryError) = PageSchemaMetadataHelper.QueryExistingSchemaInPackageStrict(
 				_applicationClient, _serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
 			if (queryError is not null) {
 				response = new PageUpdateResponse {
@@ -1221,7 +1221,7 @@
 				};
 				return false;
 			}
-			if (string.IsNullOrWhiteSpace(existingUId)) return true;
+			if (existingUId is null) return true;
 			response = CreateConflictResponse(options, new PageConflictDetails {
 				Reason = PageConflictReasons.SchemaCreatedExternally,
 				ExpectedChecksum = options.ExpectedChecksum,

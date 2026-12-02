@@ -2121,6 +2121,97 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("ENG-108457 AC2/AC4 review: live, a page whose server checksum is verified blank, with a get-page baseline for that same page, is refused under require-checksum as checksum-unavailable and the stored page is left unchanged. The test that runs from an empty anchor stops at checksum-missing before any server checksum is read, so it cannot see this branch regress to an unchecked save.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a page whose server checksum is blank")]
+	[AllureDescription("On the configured sandbox: (1) page-create makes a disposable blank page in Custom; (2) get-page captures its baseline; (3) execute-sql-script blanks SysSchema.Checksum of that page and a SELECT verifies it is blank; (4) a real (not dry-run) update-page from the baseline anchor with the baseline checksum and require-checksum must fail with conflict:true / checksum-unavailable; (5) get-page proves the stored body does not carry the probe container.")]
+	public async Task PageUpdateTool_Should_Refuse_Save_As_ChecksumUnavailable_When_RequireChecksum_And_Server_Checksum_Is_Blank() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping the blank-checksum require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string schemaName = "UsrReqCs" + Guid.NewGuid().ToString("N")[..12];
+		await using var context = Arrange(TimeSpan.FromMinutes(5));
+		string sessionDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-session-").FullName;
+		string verifyDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-verify-").FullName;
+		string sqlDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-sql-").FullName;
+		try {
+			CallToolResult created = await context.Session.CallToolAsync(PageCreateTool.ToolName,
+				new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName, ["template"] = "BlankPageTemplate",
+					["package-name"] = "Custom", ["environment-name"] = environmentName
+				} }, context.CancellationTokenSource.Token);
+			EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(created).Success.Should().BeTrue(
+				because: "a disposable page keeps the blanked checksum away from every shared page");
+			PageGetResponse getResponse = await GetPageAsync(context, schemaName, environmentName, sessionDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the new page '{schemaName}'. Error: {getResponse.Error}");
+			string originalBody = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+			string? baselineChecksum = getResponse.Editable?.Checksum;
+			string? schemaUId = getResponse.Editable?.EditableSchemaUId;
+			baselineChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the baseline must hold a checksum, so the refusal comes from the blank server value and not from a missing baseline");
+			Guid.TryParse(schemaUId, out _).Should().BeTrue(
+				because: "the editable schema UId selects the row whose checksum is blanked");
+			await ExecuteSqlAsync(context, environmentName,
+				$"UPDATE \"SysSchema\" SET \"Checksum\" = '' WHERE \"UId\" = '{schemaUId}'", destination: null);
+			string checksumFile = Path.Combine(sqlDir, "checksum.json");
+			await ExecuteSqlAsync(context, environmentName,
+				$"SELECT \"Checksum\" AS value FROM \"SysSchema\" WHERE \"UId\" = '{schemaUId}'", checksumFile);
+			using (JsonDocument checksumRows = JsonDocument.Parse(await File.ReadAllTextAsync(checksumFile))) {
+				checksumRows.RootElement.GetArrayLength().Should().Be(1,
+					because: "the SELECT must find the page row the UPDATE blanked");
+				JsonElement value = checksumRows.RootElement[0].GetProperty("value");
+				(value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(value.GetString())).Should().BeTrue(
+					because: "the server checksum must be verified blank before the save is attempted");
+			}
+
+			// Act
+			PageUpdateResponse response = await UpdatePageAsync(
+				context, schemaName, BodyWithContainer(originalBody, "UsrE2ERequireBlankContainer"),
+				environmentName, sessionDir, checksum: baselineChecksum, requireChecksum: true);
+			PageGetResponse afterRefusal = await GetPageAsync(context, schemaName, environmentName, verifyDir);
+			string bodyAfterRefusal = await File.ReadAllTextAsync(afterRefusal.Files.BodyFile);
+
+			// Assert
+			response.Success.Should().BeFalse(because: "AC2: require-checksum forbids a save it cannot check");
+			response.Conflict.Should().BeTrue(
+				because: $"the refusal must travel as a machine-readable conflict. Error: {response.Error}");
+			response.ConflictDetails.Reason.Should().Be("checksum-unavailable",
+				because: "a baseline exists, so the refusal must name the blank server checksum");
+			response.ConflictGuarantee.Should().BeNull(because: "no guarantee is reported for a save that was not sent");
+			bodyAfterRefusal.Should().NotContain("UsrE2ERequireBlankContainer",
+				because: "the refused save must leave the stored page unchanged");
+		} finally {
+			TryDeleteDirectory(sessionDir);
+			TryDeleteDirectory(verifyDir);
+			TryDeleteDirectory(sqlDir);
+		}
+	}
+
+	private static async Task ExecuteSqlAsync(
+			ArrangeContext context, string environmentName, string sql, string? destination) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = environmentName,
+			["script"] = sql
+		};
+		if (destination is not null) {
+			args["view"] = "json";
+			args["destination-path"] = destination;
+			args["silent"] = true;
+		}
+		CallToolResult result = await context.Session.CallToolAsync(ExecuteSqlScriptTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = args }, context.CancellationTokenSource.Token);
+		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(result);
+		result.IsError.Should().NotBeTrue(because: $"the SQL step must not fail at the MCP transport: {sql}");
+		execution.ExitCode.Should().Be(0, because: $"the SQL step must succeed: {sql}. Output: " +
+			string.Join(" | ", (execution.Output ?? []).Select(message => $"{message.MessageType}: {message.Value}")));
+	}
+
+	[Test]
 	[Description("ENG-108457 AC1/AC4: live, with require-checksum an edit committed between the agent's get-page and its save makes the save fail with a checksum-mismatch conflict and nothing is overwritten; a save on a fresh checksum succeeds and reports conflictGuarantee recheck-before-save. This covers the option's wiring over the real server; the narrower check-to-save window cannot be hit from a test and is covered by the unit tests of the pre-save re-check.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page require-checksum refuses a stale save and reports its guarantee")]

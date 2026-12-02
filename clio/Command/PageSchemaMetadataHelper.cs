@@ -78,7 +78,8 @@ namespace Clio.Command {
 		private static (JArray rows, bool success, string transportError) ExecuteSelectQuery(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
-			JObject query) {
+			JObject query,
+			bool requireRowsArray = false) {
 			string url = serviceUrlBuilder.Build(SelectQueryUrl);
 			string responseJson;
 			try {
@@ -101,9 +102,13 @@ namespace Clio.Command {
 					SelectQueryOperationName, url, responseJson, parseException));
 			}
 
-			return ReadSuccessFlag(response)
-				? (response["rows"] as JArray ?? new JArray(), true, null)
-				: (new JArray(), false, null);
+			if (!ReadSuccessFlag(response))
+				return (new JArray(), false, null);
+			if (response["rows"] is JArray rows)
+				return (rows, true, null);
+			return requireRowsArray
+				? (new JArray(), false, $"{SelectQueryOperationName} at {url} reported success without a rows array.")
+				: (new JArray(), true, null);
 		}
 
 		/// <summary>
@@ -237,7 +242,47 @@ namespace Clio.Command {
 			string packageUId) {
 			if (string.IsNullOrWhiteSpace(schemaName) || string.IsNullOrWhiteSpace(packageUId))
 				return (null, null);
-			var query = new JObject {
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, BuildExistingSchemaInPackageQuery(schemaName, packageUId));
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, "Failed to query schema metadata in target package.");
+			return (rows.Count > 0 ? rows[0]?["UId"]?.ToString() : null, null);
+		}
+
+		/// <summary>
+		/// Strict form of <see cref="QueryExistingSchemaInPackage"/> for a check whose "absent" answer authorizes a
+		/// write: absence is proven only by a successful response that carries an empty <c>rows</c> array. A
+		/// response without a <c>rows</c> array, or a returned row whose <c>UId</c> is not a valid GUID, is an
+		/// inconclusive read and comes back as an error, never as "absent".
+		/// </summary>
+		/// <returns>The existing schema UId (<c>null</c> when proven absent), or the error that made the read
+		/// inconclusive.</returns>
+		internal static (string uId, string error) QueryExistingSchemaInPackageStrict(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaName,
+			string packageUId) {
+			if (string.IsNullOrWhiteSpace(schemaName) || string.IsNullOrWhiteSpace(packageUId))
+				return (null, "The page schema name or the target package UId is unknown.");
+			var (rows, success, error) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, BuildExistingSchemaInPackageQuery(schemaName, packageUId),
+				requireRowsArray: true);
+			if (error is not null)
+				return (null, error);
+			if (!success)
+				return (null, "Failed to query schema metadata in target package.");
+			if (rows.Count == 0)
+				return (null, null);
+			string uId = rows[0]?["UId"]?.ToString();
+			return Guid.TryParse(uId, out Guid parsed) && parsed != Guid.Empty
+				? (uId, null)
+				: (null, "The schema metadata query returned a row without a valid UId.");
+		}
+
+		private static JObject BuildExistingSchemaInPackageQuery(string schemaName, string packageUId) =>
+			new() {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, schemaName)),
@@ -246,13 +291,6 @@ namespace Clio.Command {
 				[ColumnsKey] = BuildUIdColumnSelection(),
 				[RowCountKey] = 1
 			};
-			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
-			if (transportError is not null)
-				return (null, transportError);
-			if (!success)
-				return (null, "Failed to query schema metadata in target package.");
-			return (rows.Count > 0 ? rows[0]?["UId"]?.ToString() : null, null);
-		}
 
 		internal static string QueryPackageName(
 			IApplicationClient applicationClient,

@@ -1001,6 +1001,36 @@ public sealed class PageUpdateCommandConflictTests
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
+	[TestCase("""{"success": true}""")]
+	[TestCase("""{"success": true, "rows": null}""")]
+	[TestCase("""{"success": true, "rows": [{}]}""")]
+	[TestCase("""{"success": true, "rows": [{"UId": ""}]}""")]
+	[TestCase("""{"success": true, "rows": [{"UId": "not-a-guid"}]}""")]
+	[Description("ENG-108457 review: under require-checksum an incomplete absence re-check (success without a rows array, or a returned row without a valid UId) is inconclusive, so nothing is written and no absence-checked guarantee is reported.")]
+	public void TryUpdatePage_ShouldRefuseTheSave_WhenRequireChecksumAndTheAbsenceRecheckIsIncomplete(string recheckResponse) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true, "rows": []}""", recheckResponse);
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "only a well-formed empty result proves the schema is still absent");
+		response.Conflict.Should().BeFalse(because: "an incomplete read proves nothing about an external change");
+		response.ConflictGuarantee.Should().BeNull(because: "no guarantee may be claimed for a save that was not sent");
+		response.Error.Should().Contain("Retry the same call",
+			because: "the caller must learn that a plain retry is the right reaction");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
 	[Test]
 	[Description("ENG-108457: with require-checksum, a selector that resolves away from the baseline schema discards the baseline, so the save is refused as checksum-missing.")]
 	public void TryUpdatePage_ShouldReturnChecksumMissing_WhenRequireChecksumAndTheSelectorResolvesElsewhere() {
