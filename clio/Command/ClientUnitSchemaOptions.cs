@@ -100,28 +100,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		ClientUnitSchemaUpdateOptions options,
 		out ClientUnitSchemaUpdateResponse response) {
 		try {
-			if (string.IsNullOrWhiteSpace(options.SchemaName)) {
-				response = new ClientUnitSchemaUpdateResponse {
-					Success = false,
-					Error = "schema-name is required"
-				};
-				return false;
-			}
-			if (!string.IsNullOrWhiteSpace(options.BodyFile)) {
-				if (!System.IO.File.Exists(options.BodyFile)) {
-					response = new ClientUnitSchemaUpdateResponse {
-						Success = false,
-						Error = $"body-file not found: '{options.BodyFile}'"
-					};
-					return false;
-				}
-				options.Body = System.IO.File.ReadAllText(options.BodyFile);
-			}
-			if (string.IsNullOrWhiteSpace(options.Body)) {
-				response = new ClientUnitSchemaUpdateResponse {
-					Success = false,
-					Error = "body (or body-file) is required and must not be empty"
-				};
+			if (!TryValidateSchemaInput(options, out response)) {
 				return false;
 			}
 			if (!TryValidateGuardOptions(options, out response)) {
@@ -169,6 +148,38 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			};
 			return false;
 		}
+	}
+
+	// Checks the schema name and resolves the body (reading body-file when given) before any request is sent.
+	private static bool TryValidateSchemaInput(
+		ClientUnitSchemaUpdateOptions options,
+		out ClientUnitSchemaUpdateResponse response) {
+		response = null;
+		if (string.IsNullOrWhiteSpace(options.SchemaName)) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				Error = "schema-name is required"
+			};
+			return false;
+		}
+		if (!string.IsNullOrWhiteSpace(options.BodyFile)) {
+			if (!System.IO.File.Exists(options.BodyFile)) {
+				response = new ClientUnitSchemaUpdateResponse {
+					Success = false,
+					Error = $"body-file not found: '{options.BodyFile}'"
+				};
+				return false;
+			}
+			options.Body = System.IO.File.ReadAllText(options.BodyFile);
+		}
+		if (string.IsNullOrWhiteSpace(options.Body)) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				Error = "body (or body-file) is required and must not be empty"
+			};
+			return false;
+		}
+		return true;
 	}
 
 	public override int Execute(ClientUnitSchemaUpdateOptions options) {
