@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 
 namespace Clio.Command.McpServer.Tools;
 
@@ -36,8 +37,10 @@ public interface IODataWriteVerifier {
 		string id, JsonElement sent, IReadOnlyDictionary<string, string>? propertyTypes);
 
 	/// <summary>
-	/// Reads several records of one entity by their Ids, in chunks that fit the URL and the remaining time budget,
-	/// and compares each record's sent fields with the stored values.
+	/// Reads several records of one entity by their Ids, in chunks of at most 16 Ids that fit the URL and the
+	/// remaining time budget, and compares each record's sent fields with the stored values. A chunk Creatio refuses
+	/// over its OData node count limit is split in two and read again; once even one Id is refused, no further
+	/// chunk is read.
 	/// </summary>
 	/// <param name="client">The environment-scoped client the writes used.</param>
 	/// <param name="urlBuilder">The URL builder of the same environment snapshot.</param>
@@ -119,6 +122,13 @@ public sealed record ODataWriteVerification(bool Verified, IReadOnlyList<ODataFi
 		$"{rows} created row(s) were stored with a different value than sent for at least one field (see each row's "
 		+ "'diverged'): an entity rule most likely replaced it during the save. Re-sending such a row does not change "
 		+ "the stored value and creates a duplicate.";
+
+	/// <summary>The warning for a batch in which <paramref name="rows"/> created rows were not checked.</summary>
+	/// <param name="rows">The number of created rows whose read-back compared nothing.</param>
+	public static string BatchUncheckedWarning(int rows) =>
+		$"{rows} created row(s) were not checked against the stored values (see 'unchecked' and each row's "
+		+ "'verification-note'): 'diverged' covers only the checked rows. The rows are created; read them with "
+		+ "odata-read to check them, do not re-send them.";
 }
 
 /// <inheritdoc />
@@ -132,9 +142,19 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 
 	/// <summary>
 	/// Longest query string a chunk builds. IIS refuses a query string over 2048 characters by default
-	/// (<c>maxQueryString</c>), so chunks stay under it with room for the path.
+	/// (<c>maxQueryString</c>), so chunks stay under it with room for the path. The node count limit binds first
+	/// (see <see cref="MaxIdsPerChunk"/>); this bound stays for a larger cap.
 	/// </summary>
 	internal const int MaxQueryLength = 1_800;
+
+	/// <summary>
+	/// Most Ids one chunk filters on. Creatio's OData refuses a <c>$filter</c> whose expression tree passes its node
+	/// count limit (100 by default) with HTTP 400; 17 <c>Id eq …</c> terms joined with <c>or</c> already pass it, so
+	/// a chunk is capped below that whatever the query length allows. 16 Ids with the widest <c>$select</c> a chunk
+	/// keeps (<see cref="MaxSelectLength"/>) still fit <see cref="MaxQueryLength"/>; the length check stays for a
+	/// larger cap.
+	/// </summary>
+	internal const int MaxIdsPerChunk = 16;
 
 	/// <summary>A <c>$select</c> longer than this is dropped from a batched read, so that ids still fit the query.</summary>
 	private const int MaxSelectLength = MaxQueryLength / 2;
@@ -143,8 +163,14 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		"the read-back after the write returned no usable answer, so the stored values were not compared.";
 
 	private const string ServerError =
-		"the read-back after the write returned an error (for example the record is hidden by access rights), "
-		+ "so the stored values were not compared.";
+		"Creatio answered the read-back query after the write with an error, so the stored values were not compared.";
+
+	private const string QueryTooComplex =
+		"Creatio refused the read-back query after the write as too complex (its OData node count limit), so the "
+		+ "stored values were not compared.";
+
+	/// <summary>The text Creatio's OData puts in the error it answers a query over its node count limit with.</summary>
+	private const string NodeCountLimitMarker = "node count limit";
 
 	private const string NotReturned =
 		"the read-back after the write did not return this record (for example it is hidden by access rights), "
@@ -177,7 +203,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			string url = urlBuilder.Build(ODataKeyFormatter.KeyPath(entity, id))
 				+ "?$select=" + Uri.EscapeDataString(string.Join(",", plan.Compared));
 			return TryRead(client, url, ReadBackTimeoutMs, out JsonElement root, out string failure)
-				? Compare(sent, root, plan, new TypeSource(propertyTypes, null))
+				? Compare(sent, root, plan, new TypeSource(propertyTypes, null,
+					() => ReadDataValueTypes(client, urlBuilder, entity, ReadBackTimeoutMs, CancellationToken.None)))
 				: ODataWriteVerification.Unverified(failure);
 		} catch (Exception ex) {
 			// The write already happened: nothing on the read-back path may surface as a failed write.
@@ -193,8 +220,14 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		Func<IReadOnlyDictionary<string, string>?>? loadPropertyTypes = null) {
 		Dictionary<string, ODataWriteVerification> outcomes = new(StringComparer.OrdinalIgnoreCase);
 		try {
-			VerifyRecordsCore(client, urlBuilder, entity, records, new TypeSource(propertyTypes, loadPropertyTypes),
-				remainingBudgetMs, cancellationToken, outcomes);
+			TypeSource types = new(propertyTypes, loadPropertyTypes, () => {
+				int remaining = remainingBudgetMs();
+				return remaining < MinReadBudgetMs || cancellationToken.IsCancellationRequested
+					? SchemaRead.NotRead
+					: ReadDataValueTypes(client, urlBuilder, entity, Math.Min(ReadBackTimeoutMs, remaining),
+						cancellationToken);
+			});
+			VerifyRecordsCore(client, urlBuilder, entity, records, types, remainingBudgetMs, cancellationToken, outcomes);
 		} catch (Exception ex) {
 			ODataWriteVerification failed = ODataWriteVerification.ReadBackFailed(ex);
 			foreach (ODataSentRecord record in records.Where(record => record.Id is not null)) {
@@ -226,11 +259,42 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	/// The entity's field types: the map known up front, and a loader tried once - only when a comparison needs a
 	/// type the map does not hold.
 	/// </summary>
+	/// <summary>
+	/// The field types a comparison may need: the <c>$metadata</c> Edm types (given, or loaded once on demand), and
+	/// the Creatio data value types of the entity schema, read once and only when a date match needs them.
+	/// </summary>
 	private sealed class TypeSource(IReadOnlyDictionary<string, string>? known,
-		Func<IReadOnlyDictionary<string, string>?>? loader) {
+		Func<IReadOnlyDictionary<string, string>?>? loader,
+		Func<SchemaRead>? dataValueTypesLoader) {
 
 		private IReadOnlyDictionary<string, string>? _types = known;
 		private bool _loadTried = known is not null || loader is null;
+		private IReadOnlyDictionary<string, int>? _dataValueTypes;
+		private bool _dataValueTypesTried = dataValueTypesLoader is null;
+
+		/// <summary>
+		/// The schema read outlasted its deadline or the call was cancelled, and was left running on the client: no
+		/// further request of the batch may share the client with it.
+		/// </summary>
+		public bool SchemaReadAbandoned { get; private set; }
+
+		/// <summary>The Creatio kind of a date column; unknown when the schema could not be read.</summary>
+		public ODataDateColumnKind DateKindOf(string field) {
+			if (!_dataValueTypesTried) {
+				_dataValueTypesTried = true;
+				SchemaRead read = dataValueTypesLoader!();
+				_dataValueTypes = read.Types;
+				SchemaReadAbandoned = read.Abandoned;
+			}
+			if (_dataValueTypes is null || !_dataValueTypes.TryGetValue(field, out int dataValueType)) {
+				return ODataDateColumnKind.Unknown;
+			}
+			return dataValueType switch {
+				DateTimeDataValueType => ODataDateColumnKind.DateTime,
+				DateDataValueType => ODataDateColumnKind.Date,
+				_ => ODataDateColumnKind.Unknown
+			};
+		}
 
 		/// <summary>The map as known now, without loading it.</summary>
 		public IReadOnlyDictionary<string, string>? Known => _types;
@@ -267,20 +331,38 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		}
 		string collectionUrl = urlBuilder.Build(ODataKeyFormatter.CollectionPath(entity));
 		bool stopped = false;
-		foreach (List<PendingRecord> chunk in Chunk(pending)) {
+		// Set once a single Id is refused as too complex: every later query would be refused too.
+		bool refusedAtOne = false;
+		// A chunk Creatio refuses as too complex is split in two and both halves go back to the front of the queue,
+		// so a server with a lower node count limit than the default still has every row read back. The halved size
+		// becomes a cap for every chunk read after it, so later chunks are not sent at a size already refused.
+		int idCap = MaxIdsPerChunk;
+		LinkedList<List<PendingRecord>> chunks = new(Chunk(pending));
+		while (chunks.First is { } next) {
+			chunks.RemoveFirst();
+			List<PendingRecord> chunk = next.Value;
 			int remaining = remainingBudgetMs();
-			if (stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
-				string reason = stopped ? StoppedAfterSlowRead
-					: cancellationToken.IsCancellationRequested ? Cancelled : BudgetSpent;
+			if (refusedAtOne || stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
+				string reason = SkipReason(refusedAtOne, stopped, cancellationToken.IsCancellationRequested);
 				chunk.ForEach(record => outcomes[record.Id] = ODataWriteVerification.Unverified(reason));
+				continue;
+			}
+			if (chunk.Count > idCap) {
+				PushFrontInPieces(chunks, chunk, idCap);
 				continue;
 			}
 			string url = collectionUrl + "?" + BuildChunkQuery(chunk);
 			ChunkRead read = ReadWithin(client, url, Math.Min(ReadBackTimeoutMs, remaining), cancellationToken,
 				out JsonElement root, out string failure);
+			if (read == ChunkRead.TooComplex && chunk.Count > 1) {
+				idCap = chunk.Count - chunk.Count / 2;
+				PushFrontInPieces(chunks, chunk, idCap);
+				continue;
+			}
 			if (read != ChunkRead.Answered) {
 				// An abandoned read may still be running: no further chunk shares the client with it.
 				stopped = read == ChunkRead.Abandoned;
+				refusedAtOne = read == ChunkRead.TooComplex;
 				chunk.ForEach(record => outcomes[record.Id] = ODataWriteVerification.Unverified(failure));
 				continue;
 			}
@@ -290,7 +372,83 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 					? Compare(record.Sent, row, record.Plan, types)
 					: ODataWriteVerification.Unverified(NotReturned);
 			}
+			// A schema read left running past its deadline still holds the client, like an abandoned chunk read.
+			stopped = stopped || types.SchemaReadAbandoned;
 		}
+	}
+
+	private static string SkipReason(bool refusedAtOne, bool stopped, bool cancelled) {
+		if (refusedAtOne) {
+			return QueryTooComplex;
+		}
+		if (stopped) {
+			return StoppedAfterSlowRead;
+		}
+		return cancelled ? Cancelled : BudgetSpent;
+	}
+
+	/// <summary>Puts the chunk back at the front of the queue as pieces of at most <paramref name="size"/> records, in order.</summary>
+	private static void PushFrontInPieces(LinkedList<List<PendingRecord>> chunks, List<PendingRecord> chunk, int size) {
+		for (int start = (chunk.Count - 1) / size * size; start >= 0; start -= size) {
+			chunks.AddFirst(chunk.GetRange(start, Math.Min(size, chunk.Count - start)));
+		}
+	}
+
+	/// <summary>Creatio's DateTime data value type.</summary>
+	private const int DateTimeDataValueType = 7;
+
+	/// <summary>Creatio's Date data value type.</summary>
+	private const int DateDataValueType = 8;
+
+	/// <summary>The outcome of the entity schema read: the column types, or none, and whether it was abandoned.</summary>
+	private sealed record SchemaRead(IReadOnlyDictionary<string, int>? Types, bool Abandoned) {
+
+		public static SchemaRead NotRead { get; } = new(null, false);
+	}
+
+	/// <summary>
+	/// The Creatio data value type of every column of the entity, by column name; none when the schema cannot be
+	/// read. The entity set name is the schema name. The synchronous POST re-authenticates and replays itself with
+	/// the timeout it was given, so the whole call is waited for within <paramref name="deadlineMs"/> and
+	/// <paramref name="cancellationToken"/>, and abandoned past them, as a chunk read is. A failure never fails the
+	/// write: the date match it would have decided stays unconfirmed.
+	/// </summary>
+	private static SchemaRead ReadDataValueTypes(IApplicationClient client, IServiceUrlBuilder urlBuilder, string entity,
+		int deadlineMs, CancellationToken cancellationToken) {
+		Task<RuntimeEntitySchemaResult> read = Task.Run(
+			() => RuntimeEntitySchemaReader.Read(client, urlBuilder, entity, deadlineMs), CancellationToken.None);
+		if (!WaitWithin(read, deadlineMs, cancellationToken)) {
+			return new SchemaRead(null, true);
+		}
+		if (read.IsFaulted) {
+			return SchemaRead.NotRead;
+		}
+		Dictionary<string, int> types = new(StringComparer.OrdinalIgnoreCase);
+		foreach (RuntimeEntitySchemaColumnResult column in read.Result.Columns) {
+			types.TryAdd(column.Name, column.DataValueType);
+		}
+		return new SchemaRead(types, false);
+	}
+
+	/// <summary>
+	/// Waits for <paramref name="call"/> within <paramref name="deadlineMs"/> and <paramref name="cancellationToken"/>.
+	/// <see langword="false"/> when it did not finish: it is then left running, and its later failure is observed so
+	/// it is not an unobserved task exception. A faulted call counts as finished.
+	/// </summary>
+	private static bool WaitWithin(Task call, int deadlineMs, CancellationToken cancellationToken) {
+		bool finished;
+		try {
+			finished = call.Wait(deadlineMs, cancellationToken);
+		} catch (OperationCanceledException) {
+			finished = false;
+		} catch (AggregateException) {
+			finished = true;
+		}
+		if (!finished) {
+			_ = call.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+				TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+		}
+		return finished;
 	}
 
 	/// <summary>How a chunk's read-back ended.</summary>
@@ -301,6 +459,9 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 
 		/// <summary>The read-back answered or threw, but the answer is not usable.</summary>
 		Failed,
+
+		/// <summary>Creatio refused the query as over its OData node count limit; fewer Ids may pass.</summary>
+		TooComplex,
 
 		/// <summary>The read-back outlasted its deadline or the call was cancelled, and was left running.</summary>
 		Abandoned
@@ -316,18 +477,7 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		CancellationToken cancellationToken, out JsonElement root, out string failure) {
 		root = default;
 		Task<string> read = Task.Run(() => client.ExecuteGetRequest(url, deadlineMs, 1), CancellationToken.None);
-		bool finished;
-		try {
-			finished = read.Wait(deadlineMs, cancellationToken);
-		} catch (OperationCanceledException) {
-			finished = false;
-		} catch (AggregateException) {
-			finished = true;
-		}
-		if (!finished) {
-			// Observed, so a later failure of the abandoned call is not an unobserved task exception.
-			_ = read.ContinueWith(task => _ = task.Exception, CancellationToken.None,
-				TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+		if (!WaitWithin(read, deadlineMs, cancellationToken)) {
 			failure = cancellationToken.IsCancellationRequested ? Cancelled : ReadOutlastedBudget;
 			return ChunkRead.Abandoned;
 		}
@@ -335,7 +485,10 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			failure = ODataWriteVerification.ReadBackFailed(read.Exception!.GetBaseException()).Note!;
 			return ChunkRead.Failed;
 		}
-		return TryParse(read.Result, out root, out failure) ? ChunkRead.Answered : ChunkRead.Failed;
+		if (TryParse(read.Result, out root, out failure, out bool tooComplex)) {
+			return ChunkRead.Answered;
+		}
+		return tooComplex ? ChunkRead.TooComplex : ChunkRead.Failed;
 	}
 
 	/// <summary>
@@ -366,8 +519,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	private const string SelectSeparator = ",";
 
 	/// <summary>
-	/// Splits the records into chunks whose query (see <see cref="BuildChunkQuery"/>) fits
-	/// <see cref="MaxQueryLength"/>, tracking the escaped length as records are added instead of rebuilding it.
+	/// Splits the records into chunks of at most <see cref="MaxIdsPerChunk"/> Ids whose query (see
+	/// <see cref="BuildChunkQuery"/>) fits <see cref="MaxQueryLength"/>, tracking the escaped length as records are added instead of rebuilding it.
 	/// </summary>
 	private static IEnumerable<List<PendingRecord>> Chunk(IReadOnlyList<PendingRecord> records) {
 		List<PendingRecord> current = [];
@@ -377,8 +530,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		foreach (PendingRecord record in records) {
 			int idLength = EscapedLength(IdTerm + record.Id) + (current.Count == 0 ? 0 : EscapedLength(OrSeparator));
 			int addedSelect = SelectLengthOf(record.Plan.Compared.Where(field => !selected.Contains(field)));
-			if (current.Count > 0
-				&& QueryLength(filterLength + idLength, selectLength + addedSelect) > MaxQueryLength) {
+			if (current.Count == MaxIdsPerChunk || (current.Count > 0
+				&& QueryLength(filterLength + idLength, selectLength + addedSelect) > MaxQueryLength)) {
 				yield return current;
 				current = [];
 				selected = new HashSet<string>(StringComparer.Ordinal) { "Id" };
@@ -433,13 +586,17 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			failure = ODataWriteVerification.ReadBackFailed(ex).Note!;
 			return false;
 		}
-		return TryParse(body, out root, out failure);
+		return TryParse(body, out root, out failure, out _);
 	}
 
-	/// <summary>Parses a read-back answer into its JSON root, or names why it is unusable.</summary>
-	private static bool TryParse(string body, out JsonElement root, out string failure) {
+	/// <summary>
+	/// Parses a read-back answer into its JSON root, or names why it is unusable; <paramref name="tooComplex"/> tells
+	/// a query refused over the node count limit from other errors.
+	/// </summary>
+	private static bool TryParse(string body, out JsonElement root, out string failure, out bool tooComplex) {
 		root = default;
 		failure = null!;
+		tooComplex = false;
 		if (string.IsNullOrWhiteSpace(body)) {
 			failure = UnreadableAnswer;
 			return false;
@@ -448,9 +605,14 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			using JsonDocument document = JsonDocument.Parse(body);
 			// The server's error text is not echoed: it is server-authored prose, and the record identity is enough
 			// for the caller to read the record itself.
-			if (document.RootElement.ValueKind != JsonValueKind.Object
-				|| CreatioResponseError.TryDetect(document.RootElement, CreatioResponseContext.ODataPayload, out _)) {
+			if (document.RootElement.ValueKind != JsonValueKind.Object) {
 				failure = ServerError;
+				return false;
+			}
+			if (CreatioResponseError.TryDetect(document.RootElement, CreatioResponseContext.ODataPayload,
+				out string message)) {
+				tooComplex = message.Contains(NodeCountLimitMarker, StringComparison.OrdinalIgnoreCase);
+				failure = tooComplex ? QueryTooComplex : ServerError;
 				return false;
 			}
 			root = document.RootElement.Clone();
@@ -496,6 +658,13 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			if (match == ODataValueMatch.Unconfirmed && types.TypeOf(field) is null && types.TryLoad()
 				&& types.TypeOf(field) is { } loadedType) {
 				match = ODataStoredValueComparer.Match(sentValue, storedValue, loadedType);
+			}
+			// $metadata types a Date and a DateTime column alike; the entity schema tells a stored UTC midnight of
+			// the sent date apart: the calendar date of a Date column, or another instant on a DateTime column.
+			if (match == ODataValueMatch.Unconfirmed
+				&& ODataStoredValueComparer.NeedsDateColumnKind(sentValue, storedValue, types.TypeOf(field))
+				&& types.DateKindOf(field) is var dateKind and not ODataDateColumnKind.Unknown) {
+				match = ODataStoredValueComparer.Match(sentValue, storedValue, types.TypeOf(field), dateKind);
 			}
 			switch (match) {
 				case ODataValueMatch.Unconfirmed:
