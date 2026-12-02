@@ -259,9 +259,9 @@ DESCRIPTION
 	precondition, so an edit that lands between that last read and the save is
 	still overwritten. A successful save reports conflictGuarantee
 	"recheck-before-save", or "absence-checked" when it created the replacing
-	schema the baseline recorded as absent (that case is not re-read before the
-	save). --require-checksum cannot be combined with --force. Without it the
-	behaviour above is unchanged.
+	schema the baseline recorded as absent (that absence is queried again right
+	before the save, too). --require-checksum cannot be combined with --force.
+	Without it the behaviour above is unchanged.
 
 	WRITE MODES:
     --mode replace (default) saves the body verbatim. --mode append loads the

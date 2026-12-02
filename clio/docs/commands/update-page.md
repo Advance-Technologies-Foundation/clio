@@ -324,7 +324,9 @@ A successful `--require-checksum` save reports the guarantee it got in `conflict
 
 - `recheck-before-save` — the checksum still matched right before the save request.
 - `absence-checked` — the save created the replacing schema that the baseline recorded as absent;
-  absence was checked when the target was resolved and not re-read before the save.
+  absence was checked when the target was resolved and queried again immediately before the save
+  request (a schema with the page name created in the target package meanwhile is refused as
+  `schema-created-externally`). The same last-round-trip window applies.
 
 `--require-checksum` cannot be combined with `--force`. Without the option every response is
 exactly as described above.

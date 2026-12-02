@@ -1085,8 +1085,9 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 
 	/// <summary>
 	/// Value of <see cref="ConflictGuarantee"/> when the save created a new replacing schema and the baseline
-	/// recorded that none existed: absence was checked when the target was resolved, not re-checked before the
-	/// save request.
+	/// recorded that none existed: absence was checked when the target was resolved and queried again
+	/// immediately before the save request. Not atomic either: a schema created between that query and the
+	/// save is not detected.
 	/// </summary>
 	public const string ConflictGuaranteeAbsenceChecked = "absence-checked";
 

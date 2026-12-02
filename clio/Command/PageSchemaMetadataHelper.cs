@@ -483,6 +483,25 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaUId,
 			params (string alias, string path)[] columns) {
+			(JToken row, string error, _) = QuerySysSchemaRowByUIdWithStatus(
+				applicationClient, serviceUrlBuilder, schemaUId, columns);
+			return (row, error);
+		}
+
+		/// <summary>
+		/// Same query as <see cref="QuerySysSchemaRowByUId"/>, and also tells a schema that does not exist apart
+		/// from a query that failed, without matching the error text.
+		/// </summary>
+		/// <returns>
+		/// The first matching row; or <c>null</c> with a non-empty error and <c>notFound</c> = <c>true</c> when the
+		/// query succeeded and no row matched; or <c>null</c> with a non-empty error and <c>notFound</c> =
+		/// <c>false</c> when the query itself failed.
+		/// </returns>
+		internal static (JToken row, string error, bool notFound) QuerySysSchemaRowByUIdWithStatus(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) {
 			var columnsItems = new JObject();
 			foreach ((string alias, string path) in columns) {
 				columnsItems[alias] = new JObject {
@@ -499,12 +518,12 @@ namespace Clio.Command {
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
 			if (transportError is not null)
-				return (null, transportError);
+				return (null, transportError, false);
 			if (!success)
-				return (null, "Failed to query schema metadata");
+				return (null, "Failed to query schema metadata", false);
 			if (rows.Count == 0)
-				return (null, $"Schema '{schemaUId}' not found");
-			return (rows[0], null);
+				return (null, $"Schema '{schemaUId}' not found", true);
+			return (rows[0], null, false);
 		}
 
 		/// <summary>

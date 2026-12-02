@@ -301,7 +301,8 @@ A page with `require-checksum: true` is refused instead of being saved unchecked
 is also read again immediately before its save request; this narrows, but does not close, the window
 in which another save is overwritten, because Creatio's designer save accepts no precondition. A saved
 `require-checksum` page reports `conflict-guarantee`: `recheck-before-save`, or `absence-checked` when
-it created the replacing schema the baseline recorded as absent. See
+it created the replacing schema the baseline recorded as absent (that absence is also queried again
+right before the save). See
 [update-page](update-page.md#mandatory-check---require-checksum) for the full contract.
 
 ## Pages customized in more than one package

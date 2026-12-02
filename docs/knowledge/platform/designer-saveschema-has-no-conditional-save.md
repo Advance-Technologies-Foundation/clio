@@ -14,7 +14,8 @@ accepts no expected checksum or `ModifiedOn` and opens no transaction a caller c
 in (checked in the creatio-core checkout of 2026-11). The strongest clio-side guarantee is therefore
 the `require-checksum` re-read of `SysSchema.Checksum` immediately before the save request
 (`conflictGuarantee: recheck-before-save`); an edit that lands inside that last round trip is still
-overwritten.
+overwritten. A save that creates a new replacing schema re-queries the schema's absence in the target
+package at the same point (`absence-checked`), with the same last-round-trip window.
 
 **Why it is this way** — the precondition would have to live on the server. A ClioGate endpoint that
 locks the `SysSchema` row, compares and then saves was considered and rejected: the schema manager

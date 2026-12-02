@@ -1114,10 +1114,10 @@
 				EditableSchemaContext context,
 				out PageUpdateResponse response) {
 			response = null;
-			(JToken row, string queryError) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+			(JToken row, string queryError, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
 				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
 				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
-			if (row is null && options.RequireChecksum && !IsSchemaNotFound(queryError)) {
+			if (row is null && options.RequireChecksum && !notFound) {
 				// A failed read proves nothing about the schema. Reporting it as schema-deleted-externally, as the
 				// default path still does, would send the agent to re-read a page that was never deleted; under
 				// require-checksum it is a plain failure that nothing was written.
@@ -1166,9 +1166,6 @@
 			return true;
 		}
 
-		private static bool IsSchemaNotFound(string queryError) =>
-			queryError is not null && queryError.EndsWith("not found", StringComparison.Ordinal);
-
 		/// <summary>
 		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save, compares the server checksum again right
 		/// before the save request, after validation and the write preparation (which for <c>append</c> fetches
@@ -1179,8 +1176,9 @@
 		/// in no transaction a caller can hold, so no clio-side check is atomic with it. This read narrows the
 		/// window from "the whole validation and preparation" to one request round trip; a save that lands inside
 		/// it is still overwritten, and a post-save read cannot detect that because this save erases the
-		/// evidence. A save that creates a new replacing schema has no checksum to re-read: its absence was
-		/// checked when the target was resolved, and the guarantee says so.
+		/// evidence. A save that creates a new replacing schema has no checksum to re-read: its absence in the
+		/// design package is queried again instead (<see cref="TryRecheckAbsenceBeforeSave"/>), with the same
+		/// one-round-trip window.
 		/// </remarks>
 		/// <returns><c>true</c> when the save may be sent; <c>false</c> with a conflict response otherwise.</returns>
 		private bool TryRecheckChecksumBeforeSave(
@@ -1190,12 +1188,46 @@
 			response = null;
 			if (!options.RequireChecksum || options.ConflictCheckApplied != true) return true;
 			if (context.IsCreateReplacing) {
+				if (!TryRecheckAbsenceBeforeSave(options, context, out response)) return false;
 				options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
 				return true;
 			}
 			if (!TryCompareWithServerChecksum(options, context, out response)) return false;
 			options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave;
 			return true;
+		}
+
+		/// <summary>
+		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save that creates a new replacing schema, queries
+		/// the design package again right before the save request: a schema with the page name created there
+		/// since the target was resolved is reported as <see cref="PageConflictReasons.SchemaCreatedExternally"/>,
+		/// and a failed query refuses the save rather than passing as "still absent".
+		/// </summary>
+		/// <returns><c>true</c> when the schema is still absent; <c>false</c> with a failure response otherwise.</returns>
+		private bool TryRecheckAbsenceBeforeSave(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			(string existingUId, string queryError) = PageSchemaMetadataHelper.QueryExistingSchemaInPackage(
+				_applicationClient, _serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
+			if (queryError is not null) {
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = $"Could not check that page schema '{options.SchemaName}' is still absent from the target " +
+						$"package ({queryError}), so require-checksum refused the save and nothing was written. " +
+						"Retry the same call."
+				};
+				return false;
+			}
+			if (string.IsNullOrWhiteSpace(existingUId)) return true;
+			response = CreateConflictResponse(options, new PageConflictDetails {
+				Reason = PageConflictReasons.SchemaCreatedExternally,
+				ExpectedChecksum = options.ExpectedChecksum,
+				ActualSchemaUId = existingUId
+			});
+			return false;
 		}
 
 		/// <summary>

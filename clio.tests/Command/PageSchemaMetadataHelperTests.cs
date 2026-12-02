@@ -150,6 +150,40 @@ public sealed class PageSchemaMetadataHelperTests
 	}
 
 	[Test]
+	[Description("QuerySysSchemaRowByUIdWithStatus must flag notFound when the query succeeds with zero rows, so callers need not match the error text (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldFlagNotFound_WhenNoRowMatches() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
+			.Returns("""{"success": true, "rows": []}""");
+
+		// Act
+		(JToken row, string error, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "no row exists for the requested UId");
+		notFound.Should().BeTrue(because: "a successful query with no row means the schema does not exist");
+		error.Should().NotBeNullOrWhiteSpace(because: "the error text is kept for callers that report it");
+	}
+
+	[Test]
+	[Description("QuerySysSchemaRowByUIdWithStatus must not flag notFound when the query itself fails (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldNotFlagNotFound_WhenQueryFails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
+			.Returns("""{"success": false}""");
+
+		// Act
+		(JToken row, string error, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "a failed query cannot yield a row");
+		notFound.Should().BeFalse(because: "a failed query proves nothing about the schema's existence");
+		error.Should().Be("Failed to query schema metadata", because: "the error text must stay the same as before");
+	}
+
+	[Test]
 	[Description("QuerySysSchemaRow asks for one row and returns the first one, so get-page and get-page-hierarchy keep reading a single name-lookup row (ENG-106817).")]
 	public void QuerySysSchemaRow_ShouldAskForOneRowAndReturnTheFirst_WhenRowsComeBack() {
 		// Arrange

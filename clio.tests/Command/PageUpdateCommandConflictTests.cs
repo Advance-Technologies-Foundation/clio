@@ -942,6 +942,63 @@ public sealed class PageUpdateCommandConflictTests
 		result.Should().BeTrue(because: "the recorded absence is a baseline, so the first save of a replacing schema is checked");
 		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
 			because: "a new schema has no checksum to re-read, and the response must say what was checked instead");
+		_applicationClient.Received(2).ExecutePostRequest(
+			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byPackage")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum a replacing schema created in the target package after the target was resolved is caught by the absence re-check before the save request, and nothing is written.")]
+	public void TryUpdatePage_ShouldReturnSchemaCreatedExternally_WhenRequireChecksumAndTheReplacingSchemaAppearsBeforeTheSave() {
+		// Arrange
+		const string createdUId = "33333333-0000-0000-0000-000000000000";
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(
+				"""{"success": true, "rows": []}""",
+				$$"""{"success": true, "rows": [{"UId": "{{createdUId}}"}]}""");
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the schema the save would create already exists");
+		response.Conflict.Should().BeTrue(because: $"the re-check must report the external creation as a conflict. Error: {response.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaCreatedExternally,
+			because: "the baseline recorded the schema as absent");
+		response.ConflictDetails.ActualSchemaUId.Should().Be(createdUId,
+			because: "the details must name the schema that appeared");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum a failed absence re-check is a plain failure, not a pass as \"still absent\", and nothing is written.")]
+	public void TryUpdatePage_ShouldFailWithoutConflict_WhenRequireChecksumAndTheAbsenceRecheckFails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true, "rows": []}""", """{"success": false}""");
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "an absence that could not be checked is not proven");
+		response.Conflict.Should().BeFalse(because: "a failed read proves nothing about an external change");
+		response.Error.Should().Contain("Retry the same call",
+			because: "the caller must learn that a plain retry is the right reaction");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -1040,6 +1097,32 @@ public sealed class PageUpdateCommandConflictTests
 		response.Conflict.Should().BeFalse(because: "a failed read proves nothing about an external change");
 		response.Error.Should().Contain("Retry the same call",
 			because: "the caller must learn that a plain retry is the right reaction");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum a schema deleted between the first check and the pre-save re-check (the re-read finds no row) is reported as schema-deleted-externally, decided by the query result rather than its error text, and nothing is saved.")]
+	public void TryUpdatePage_ShouldReturnSchemaDeletedExternally_WhenRequireChecksumAndTheSchemaIsDeletedBeforeTheSave() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(
+				"""{"success": true, "rows": [{"Checksum": "baseline-checksum", "ModifiedOn": "2026-06-12T09:00:00"}]}""",
+				"""{"success": true, "rows": []}""");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the schema no longer exists");
+		response.Conflict.Should().BeTrue(because: $"a deleted schema is an external modification. Error: {response.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaDeletedExternally,
+			because: "the re-read query succeeded and returned no row");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
