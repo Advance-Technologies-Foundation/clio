@@ -47,6 +47,7 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 	private Queue<string> _saveAnswers;
 	private Queue<int> _saveStatuses;
 	private int _packageLookups;
+	private Func<bool> _packageLookupFails;
 
 	[SetUp]
 	public void SetUp() {
@@ -55,6 +56,7 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_saveAnswers = new Queue<string>();
 		_saveStatuses = new Queue<int>();
 		_packageLookups = 0;
+		_packageLookupFails = () => false;
 		_applicationClient = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
 		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
@@ -69,6 +71,9 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(_ => {
 				_packageLookups++;
+				if (_packageLookupFails()) {
+					return """{"success": false}""";
+				}
 				return _replacingSchemaInPackage() is { } uId
 					? $$"""{"success": true, "rows": [{"UId": "{{uId}}"}]}"""
 					: """{"success": true, "rows": []}""";
@@ -101,23 +106,23 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_applicationClient.ClearReceivedCalls();
 	}
 
-	private static IPageDesignerHierarchyClient HierarchyClient() {
+	private static IPageDesignerHierarchyClient HierarchyClient(string headName = SchemaName) {
 		IPageDesignerHierarchyClient client = Substitute.For<IPageDesignerHierarchyClient>();
 		client.GetDesignPackageUId(BaseSchemaUId).Returns(DesignPackageUId);
 		// The page lives in another package than the design package, so a save with no replacing schema in the
 		// design package takes the create branch.
 		client.GetParentSchemas(BaseSchemaUId, DesignPackageUId).Returns([
 			new PageDesignerHierarchySchema {
-				UId = BaseSchemaUId, Name = SchemaName, PackageUId = "eedeee76-c4cf-4d00-850e-89cb8f7efe8a",
+				UId = BaseSchemaUId, Name = headName, PackageUId = "eedeee76-c4cf-4d00-850e-89cb8f7efe8a",
 				PackageName = "AutoTestClioMcp", SchemaType = 9, Body = WebBody
 			}
 		]);
 		return client;
 	}
 
-	private PageUpdateCommand Command() =>
+	private PageUpdateCommand Command(string headName = SchemaName) =>
 		new(_applicationClient, _serviceUrlBuilder, Substitute.For<ILogger>(),
-			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), HierarchyClient());
+			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), HierarchyClient(headName));
 
 	// Force, as the e2e test of the race passes it: the save reports the schema it wrote.
 	private static PageUpdateOptions Options() => new() { SchemaName = SchemaName, Body = WebBody, Force = true };
@@ -494,5 +499,101 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		capture.Last.Status.Should().Be(413);
 		capture.LastProvesNothingApplied.Should().BeTrue(
 			because: "the sole save was refused for its shape before any application code ran");
+	}
+
+	[Test]
+	[Description("A refused create whose follow-up lookup of the design package fails is NOT retried: a failed lookup reads as 'no schema', so the original refusal is returned after a single save.")]
+	public void TryUpdatePage_Should_ReturnTheOriginalRefusal_When_TheLookupAfterARefusedCreateFails() {
+		// Arrange
+		_saveAnswers.Enqueue(SaveRefused);
+		_packageLookupFails = () => _savedPayloads.Count > 0;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "a lookup that could not tell gives no ground for a retry");
+		_savedPayloads.Should().ContainSingle(because: "the refused create is not sent again");
+		response.Conflict.Should().BeFalse(because: "a failed lookup proves no concurrent create");
+		response.Error.Should().Contain("IUSysSchemaUIdSysPackageId",
+			because: "the caller must see the platform's own refusal");
+	}
+
+	[Test]
+	[Description("A save against the absence baseline whose re-check before the create fails proceeds with the create, as it did before the re-check existed: a failed lookup is not a conflict.")]
+	public void TryUpdatePage_Should_CreateWithoutConflict_When_TheRecheckBeforeTheCreateFails() {
+		// Arrange
+		_packageLookupFails = () => _packageLookups > 1;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AbsenceBaselineOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"a failed re-check keeps the outcome the save had without it: {response?.Error}");
+		response.Conflict.Should().BeFalse(because: "the failed lookup did not find another writer's schema");
+		_savedPayloads.Should().ContainSingle(because: "one create is sent");
+		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
+			because: "the create uses the derived UId");
+		_packageLookups.Should().Be(2, because: "the re-check ran once and failed");
+	}
+
+	[TestCase("")]
+	[TestCase("CLIOMCP_BLANKPAGETOSAVE")]
+	[Description("The derived UId does not depend on how the hierarchy head spells the page name: a blank name falls back to the requested name, and the case is ignored, so two writers never split into two UIds.")]
+	public void TryUpdatePage_Should_DeriveTheSameUId_When_TheHeadNameIsBlankOrDifferentlyCased(string headName) {
+		// Arrange
+		PageUpdateCommand command = Command(headName);
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"the create must succeed: {response?.Error}");
+		_savedPayloads.Should().ContainSingle(because: "one create is sent");
+		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
+			because: "a writer whose head spells the name differently must still send the shared UId");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("After the convergence retry, the save outcome is known whether the retry succeeded or was refused: SaveOutcomeUnknown is cleared.")]
+	public void TryUpdatePage_Should_ClearSaveOutcomeUnknown_When_TheRetryAnswered(bool retrySucceeds) {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_saveAnswers.Enqueue(retrySucceeds ? SaveAccepted : """{"success": false, "errorInfo": {"message": "second refusal"}}""");
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+		PageUpdateOptions options = Options();
+
+		// Act
+		bool saved = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().Be(retrySucceeds, because: $"the call ends with the retry's answer: {response?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "the refused create was retried once");
+		options.SaveOutcomeUnknown.Should().BeFalse(
+			because: "the site answered the retry, so the caller must not treat the save as possibly applied");
+	}
+
+	[Test]
+	[Description("The schema-created-externally conflict of a refused create says the schema may come from this very save, because a save the site committed but reported as failed looks the same.")]
+	public void TryUpdatePage_Should_MentionOwnSaveInTheConflict_When_AnAbsenceBaselineCreateIsRefused() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AbsenceBaselineOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "the create was refused and the schema now exists");
+		response.Conflict.Should().BeTrue(because: "the caller's baseline no longer holds");
+		response.Error.Should().Contain("this very save",
+			because: "the caller must not assume another writer when the refused save may have committed itself");
 	}
 }

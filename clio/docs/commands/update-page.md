@@ -425,7 +425,7 @@ replace that save's operations instead of adding to them; read the page again wi
 `get-page` and append once more. In `replace` mode without that baseline, or with
 `--force`, the later save wins, as two such saves of an existing schema do: if the platform
 refuses the overlapping create because the other save created that schema first,
-`update-page` sends the save once more into it and says so in `warnings`.
+`update-page` sends the save once more into it and says so in `warnings`. A refused create that then finds its schema cannot tell the other save's insert from its own insert that committed but was reported as failed, so the conflict and the warning say both.
 
 A replacing schema created by an older clio keeps its own (random) UId; it is found by
 name and updated as before.

@@ -1849,17 +1849,26 @@
 			}
 			if (absenceExpected) {
 				response = CreateSchemaCreatedExternallyConflict(options, context.EditableSchemaUId);
+				response.Error += " " + RefusedCreateFoundSchemaNote;
 				return false;
 			}
 			convergenceWarning = $"The save that was to create the replacing schema {context.EditableSchemaUId} of "
 				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} was refused while that schema came into "
-				+ "existence (another save of the page created it at the same time); the save was sent once more and "
-				+ "replaced its content.";
+				+ "existence (most likely another save of the page created it at the same time, though this very save "
+				+ "may have committed it and still reported a failure); the save was sent once more and replaced its "
+				+ "content.";
 			// The retry is the call's second write, so its refusal never proves the call applied nothing; it
 			// replaces the first save's refusal in the capture (the last refusal wins), and a successful retry
 			// leaves the capture unread (only a failed result carries it).
 			return TrySaveSchema(schemaToSave, options, out response, soleWrite: false);
 		}
+
+		// A refused create that then finds its schema cannot tell another writer's insert from its own insert that
+		// committed although the site reported a failure; the conflict says so instead of naming another writer.
+		private const string RefusedCreateFoundSchemaNote = "The save that was to create this schema was refused, "
+			+ "yet the schema exists now: another save of the page most likely created it at the same time, but this "
+			+ "very save may also have committed it and still reported a failure. Either way, re-read the page before "
+			+ "saving again.";
 
 		private static PageUpdateResponse CreateSchemaCreatedExternallyConflict(PageUpdateOptions options,
 				string actualSchemaUId) =>
