@@ -443,6 +443,25 @@ A `checksum-mismatch` response returns the server's current value as
 like `--force`, and needs the same explicit confirmation from the user. Re-run `get-page`
 and re-apply your edit on the fresh body instead.
 
+## First save into a design package
+
+When the design package holds no replacing schema of the page yet, `update-page` creates
+one. Its UId is derived from the design package UId and the page name, so every clio
+process creates the SAME schema: two first saves that run at the same time end with one
+replacing schema in the package, not two. A save made against the `get-page` baseline
+"no schema in the design package" (no `--force`) that finds the schema created by the
+other save meanwhile gets the `schema-created-externally` conflict, exactly as a later
+sequential save would. A `--mode append` save without `--force` gets the same conflict:
+it merged its fragment into an empty body, so saving it into the other save's schema would
+replace that save's operations instead of adding to them; read the page again with
+`get-page` and append once more. In `replace` mode without that baseline, or with
+`--force`, the later save wins, as two such saves of an existing schema do: if the platform
+refuses the overlapping create because the other save created that schema first,
+`update-page` sends the save once more into it and says so in `warnings`. A refused create that then finds its schema cannot tell the other save's insert from its own insert that committed but was reported as failed, so the conflict and the warning say both.
+
+A replacing schema created by an older clio keeps its own (random) UId; it is found by
+name and updated as before.
+
 ## Pages customized in more than one package
 
 A page can have replacing schemas (layers) in several packages, for example in its app

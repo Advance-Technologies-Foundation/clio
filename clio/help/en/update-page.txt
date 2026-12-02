@@ -388,6 +388,22 @@ DESCRIPTION
     create-app-section page is), append is not supported against it — use
     --mode replace.
 
+FIRST SAVE INTO A DESIGN PACKAGE
+    When the design package holds no replacing schema of the page yet, update-page
+    creates one. Its UId is derived from the design package UId and the page name, so
+    two first saves that run at the same time end with ONE replacing schema. A save made
+    against the get-page baseline "no schema in the design package" (no --force) that
+    finds the schema created by the other save meanwhile gets the
+    schema-created-externally conflict, as a later sequential save would. A --mode
+    append save without --force gets the same conflict: it merged its fragment into an
+    empty body, so saving it into the other save's schema would replace that save's
+    operations; read the page again with get-page and append once more. In replace mode
+    without that baseline, or with --force, the later save wins: if the platform refuses
+    the overlapping create because the other save created that schema first, update-page
+    sends the save once more into it and says so in warnings. A refused create that
+    then finds its schema cannot tell the other save's insert from its own insert that
+    committed but was reported as failed, so the conflict and the warning say both.
+
 PAGES CUSTOMIZED IN MORE THAN ONE PACKAGE
     A page can have replacing schemas (layers) in several packages, for example in its app
     package, in Custom and in a project package. A save without --target-package-uid goes

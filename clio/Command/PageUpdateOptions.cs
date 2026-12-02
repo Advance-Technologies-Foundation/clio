@@ -745,7 +745,8 @@
 				return false;
 			}
 			if (!TryRecheckChecksumBeforeSave(options, context, out response)) return false;
-			if (!TrySaveSchema(prepared.Schema, options, out response)) return false;
+			if (!TrySaveSchemaConvergingOnConcurrentCreate(prepared.Schema, options, context, out response,
+				out string convergenceWarning)) return false;
 			response = CreateSuccessResponse(options, dryRun: false, prepared.RegisteredKeys, prepared.UpdatedKeys);
 			response.ConflictGuarantee = options.ConflictGuarantee;
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
@@ -762,6 +763,7 @@
 				RemovalWarnings(prepared.ResourceRemoval));
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);
+			AppendBaselineWarning(response, convergenceWarning);
 			return true;
 		}
 
@@ -1793,7 +1795,12 @@
 			if (string.Equals(head.PackageUId, designPackageUId, StringComparison.OrdinalIgnoreCase))
 				return (head.UId, false);
 			string existingInPkg = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient, _serviceUrlBuilder, schemaName, designPackageUId);
-			return string.IsNullOrWhiteSpace(existingInPkg) ? (Guid.NewGuid().ToString(), true) : (existingInPkg, false);
+			// Not a random UId: two writers that both reach this branch must create ONE schema (issue #2038); see
+			// ReplacingSchemaUId and TrySaveSchemaConvergingOnConcurrentCreate.
+			if (!string.IsNullOrWhiteSpace(existingInPkg))
+				return (existingInPkg, false);
+			string replacedSchemaName = string.IsNullOrWhiteSpace(head.Name) ? schemaName : head.Name;
+			return (ReplacingSchemaUId.For(designPackageUId, replacedSchemaName), true);
 		}
 
 		internal sealed class EditableSchemaContext {
@@ -1984,26 +1991,118 @@
 				"});";
 		}
 
-		private bool TrySaveSchema(JObject schemaToSave, PageUpdateOptions options, out PageUpdateResponse response) {
+		private bool TrySaveSchema(JObject schemaToSave, PageUpdateOptions options, out PageUpdateResponse response,
+				bool soleWrite = true) {
 			string saveUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema);
 			options.SaveOutcomeUnknown = true;
 			// The save is the only write an update-page call sends: everything before it reads, the cache reset
 			// and the checksum read run only after it succeeded, and a refused save ends the call. So its refusal
-			// is recorded as the refusal of the call's sole write.
+			// is recorded as the refusal of the call's sole write - except the convergence retry's
+			// (TrySaveSchemaConvergingOnConcurrentCreate), which is the call's second write.
 			(JObject saveResponse, SiteHttpResponse answer) = PageSchemaMetadataHelper.PostDesignerRequest(
-				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: true);
+				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite);
 			options.SaveOutcomeUnknown = false;
 			if (saveResponse["success"]?.Value<bool>() ?? false) {
 				TryResetScriptCache();
 				response = null;
 				return true;
 			}
-			SiteResponseCapture.RecordRefusalOfSoleWrite(answer, PageSchemaMetadataHelper.DesignerRequestAttempts);
+			if (soleWrite) {
+				SiteResponseCapture.RecordRefusalOfSoleWrite(answer, PageSchemaMetadataHelper.DesignerRequestAttempts);
+			} else {
+				SiteResponseCapture.RecordRefusal(answer);
+			}
 			response = new PageUpdateResponse {
 				Success = false,
 				Error = BuildSaveErrorMessage(saveResponse)
 			};
 			return false;
+		}
+
+		/// <summary>
+		/// Saves the schema and, when this save was to CREATE the replacing schema and failed, retries it once if
+		/// the schema exists under its UId by then (issue #2038).
+		/// </summary>
+		/// <param name="schemaToSave">The payload to save.</param>
+		/// <param name="options">The write request.</param>
+		/// <param name="context">The resolved target.</param>
+		/// <param name="response">The refusal or conflict when the method returns <c>false</c>.</param>
+		/// <param name="convergenceWarning">Set when the save was sent a second time into an existing schema.</param>
+		/// <remarks>
+		/// <para>
+		/// The replacing schema's UId is derived from the design package and the page name
+		/// (<see cref="ReplacingSchemaUId"/>), so two writers that both decided "create" send one UId. When the other
+		/// writer's insert committed first, the platform updates that schema. When the two inserts overlapped, the
+		/// unique index on (UId, SysPackageId) refuses this one; a fresh lookup then finds the schema under this very
+		/// UId, and the same payload, sent again, updates it. The retry keys on that lookup, never on the error text,
+		/// so any other refusal is returned unchanged.
+		/// </para>
+		/// <para>
+		/// A caller that saved against the baseline "the design package holds no schema of the page" (conflict check
+		/// applied, no <c>force</c>) gets the conflict a sequential save would give instead
+		/// (<see cref="PageConflictReasons.SchemaCreatedExternally"/>): the schema is looked up once more right before
+		/// the create, and a refused create that finds the schema is not retried. An <c>append</c> without
+		/// <c>force</c> is treated the same way, because it merged its fragment into an empty body. Without that
+		/// baseline in <c>replace</c> mode, or with <c>force</c>, the later writer wins, as with two such saves of an
+		/// existing schema. The one window left is the other writer's insert committing between that last lookup and
+		/// this save.
+		/// </para>
+		/// </remarks>
+		private bool TrySaveSchemaConvergingOnConcurrentCreate(JObject schemaToSave, PageUpdateOptions options,
+				EditableSchemaContext context, out PageUpdateResponse response, out string convergenceWarning) {
+			convergenceWarning = null;
+			// An append that took the create branch merged its fragment into an EMPTY body, so it rests on "no schema
+			// of the page in the design package" as much as an explicit absence baseline does: saved into a schema
+			// another writer created meanwhile, it would replace that writer's operations instead of adding to them.
+			bool absenceExpected = context.IsCreateReplacing && !options.Force
+				&& (options.ConflictCheckApplied == true || IsAppendMode(options));
+			if (absenceExpected && FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
+				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
+				return false;
+			}
+			if (TrySaveSchema(schemaToSave, options, out response)) return true;
+			if (!context.IsCreateReplacing
+				|| !SchemaUIdsMatch(FindReplacingSchemaInDesignPackage(context), context.EditableSchemaUId)) {
+				return false;
+			}
+			if (absenceExpected) {
+				response = CreateSchemaCreatedExternallyConflict(options, context.EditableSchemaUId);
+				response.Error += " " + RefusedCreateFoundSchemaNote;
+				return false;
+			}
+			convergenceWarning = $"The save that was to create the replacing schema {context.EditableSchemaUId} of "
+				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} was refused while that schema came into "
+				+ "existence (most likely another save of the page created it at the same time, though this very save "
+				+ "may have committed it and still reported a failure); the save was sent once more and replaced its "
+				+ "content.";
+			// The retry is the call's second write, so its refusal never proves the call applied nothing; it
+			// replaces the first save's refusal in the capture (the last refusal wins), and a successful retry
+			// leaves the capture unread (only a failed result carries it).
+			return TrySaveSchema(schemaToSave, options, out response, soleWrite: false);
+		}
+
+		// A refused create that then finds its schema cannot tell another writer's insert from its own insert that
+		// committed although the site reported a failure; the conflict says so instead of naming another writer.
+		private const string RefusedCreateFoundSchemaNote = "The save that was to create this schema was refused, "
+			+ "yet the schema exists now: another save of the page most likely created it at the same time, but this "
+			+ "very save may also have committed it and still reported a failure. Either way, re-read the page before "
+			+ "saving again.";
+
+		private static PageUpdateResponse CreateSchemaCreatedExternallyConflict(PageUpdateOptions options,
+				string actualSchemaUId) =>
+			CreateConflictResponse(options, new PageConflictDetails {
+				Reason = PageConflictReasons.SchemaCreatedExternally,
+				ExpectedChecksum = options.ExpectedChecksum,
+				ActualSchemaUId = actualSchemaUId
+			});
+
+		// The replacing schema of the page in the design package, or null when there is none or the lookup could not
+		// tell (QueryExistingSchemaInPackage reports a transport failure as "none"): either way this save keeps the
+		// outcome it would have had without the lookup.
+		private string FindReplacingSchemaInDesignPackage(EditableSchemaContext context) {
+			string existing = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient,
+				_serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
+			return string.IsNullOrWhiteSpace(existing) ? null : existing;
 		}
 
 		/// <summary>

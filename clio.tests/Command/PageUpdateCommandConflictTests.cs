@@ -972,7 +972,9 @@ public sealed class PageUpdateCommandConflictTests
 		result.Should().BeTrue(because: "the recorded absence is a baseline, so the first save of a replacing schema is checked");
 		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
 			because: "a new schema has no checksum to re-read, and the response must say what was checked instead");
-		_applicationClient.Received(2).ExecutePostRequest(
+		// Three design-package lookups: target resolution, the require-checksum absence re-check, and the
+		// concurrent-create guard right before the create (issue #2038).
+		_applicationClient.Received(3).ExecutePostRequest(
 			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byPackage")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
