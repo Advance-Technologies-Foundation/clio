@@ -29,10 +29,11 @@ same "no schema before the race" precondition and one row, so the defect is timi
 duplicate back: get-page and update-page find the page by name and take one row without an order, so a read and
 a write address different schemas. Residual, not closed:
 (1) a replacing schema an older clio created keeps its random UId; a writer whose lookup misses it (the same race
-against that clio) still creates a second schema; (2) a save with the baseline "no schema in the design package"
-re-checks right before the create and gets `schema-created-externally`, but an insert that commits between that
-re-check and the save is updated silently (without that baseline, or with `force`, the later writer wins by
-design); (3) `FindDesignItem` reads the server's schema-manager cache: a node whose cache does not hold the other
+against that clio) still creates a second schema; (2) a save with the baseline "no schema in the design package", and every `append` without `force` (it
+merged its fragment into an EMPTY body, so a save into the other writer's schema would drop that writer's
+operations), re-checks right before the create and gets `schema-created-externally`, but an insert that commits
+between that re-check and the save is updated silently (a `replace` without that baseline, or with `force`, lets
+the later writer win by design); (3) `FindDesignItem` reads the server's schema-manager cache: a node whose cache does not hold the other
 writer's fresh schema (web farm) sends the create again and is refused by the unique index, so the save fails
 instead of converging - no duplicate, but no success either; (4) a replacing schema moved to another package keeps
 its UId, so the derived UId of its old package now names a schema elsewhere, and a first save into the old package

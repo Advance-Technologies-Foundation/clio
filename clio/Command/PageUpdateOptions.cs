@@ -1761,15 +1761,21 @@
 		/// A caller that saved against the baseline "the design package holds no schema of the page" (conflict check
 		/// applied, no <c>force</c>) gets the conflict a sequential save would give instead
 		/// (<see cref="PageConflictReasons.SchemaCreatedExternally"/>): the schema is looked up once more right before
-		/// the create, and a refused create that finds the schema is not retried. Without that baseline, or with
-		/// <c>force</c>, the later writer wins, as with two such saves of an existing schema. The one window left is
-		/// the other writer's insert committing between that last lookup and this save.
+		/// the create, and a refused create that finds the schema is not retried. An <c>append</c> without
+		/// <c>force</c> is treated the same way, because it merged its fragment into an empty body. Without that
+		/// baseline in <c>replace</c> mode, or with <c>force</c>, the later writer wins, as with two such saves of an
+		/// existing schema. The one window left is the other writer's insert committing between that last lookup and
+		/// this save.
 		/// </para>
 		/// </remarks>
 		private bool TrySaveSchemaConvergingOnConcurrentCreate(JObject schemaToSave, PageUpdateOptions options,
 				EditableSchemaContext context, out PageUpdateResponse response, out string convergenceWarning) {
 			convergenceWarning = null;
-			bool absenceExpected = context.IsCreateReplacing && options.ConflictCheckApplied == true;
+			// An append that took the create branch merged its fragment into an EMPTY body, so it rests on "no schema
+			// of the page in the design package" as much as an explicit absence baseline does: saved into a schema
+			// another writer created meanwhile, it would replace that writer's operations instead of adding to them.
+			bool absenceExpected = context.IsCreateReplacing && !options.Force
+				&& (options.ConflictCheckApplied == true || IsAppendMode(options));
 			if (absenceExpected && FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
 				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
 				return false;

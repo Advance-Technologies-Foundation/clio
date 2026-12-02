@@ -359,6 +359,98 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		response.ConflictCheck.Should().NotBe("applied", because: "the caller supplied no baseline");
 	}
 
+	// An append fragment: one handler the other writer's schema does not hold.
+	private const string AppendFragment =
+		"define(\"ClioMcp_BlankPageToSave\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
+		"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
+		"viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, " +
+		"modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[]/**SCHEMA_MODEL_CONFIG_DIFF*/, " +
+		"handlers: /**SCHEMA_HANDLERS*/[{ request: \"usr.ClioAppendRequest\", handler: async (request, next) => next?.handle(request) }]/**SCHEMA_HANDLERS*/, " +
+		"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, " +
+		"validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+	private static PageUpdateOptions AppendOptions(bool force = false) =>
+		new() { SchemaName = SchemaName, Body = AppendFragment, Mode = "append", Force = force, Validate = false };
+
+	[Test]
+	[Description("An append with no baseline whose create is refused because another writer created the schema is NOT retried: its payload is the fragment merged into an EMPTY body, and resending it would replace the other writer's operations, so it gets the schema-created-externally conflict.")]
+	public void TryUpdatePage_Should_ReportConflictInsteadOfRetry_When_AnAppendCreateIsRefused() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AppendOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "a retry would replace the other writer's operations with this fragment alone");
+		response.Conflict.Should().BeTrue(because: $"the caller must re-read the page and append again: {response?.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaCreatedExternally,
+			because: "the schema the append merged into as empty exists now");
+		response.ConflictDetails.ActualSchemaUId.Should().Be(expectedUId,
+			because: "the conflict names the schema the caller should read");
+		_savedPayloads.Should().ContainSingle(because: "the refused create is not sent again");
+	}
+
+	[Test]
+	[Description("An append with no baseline re-checks the design package right before its create, and when another writer's schema appeared it gets the conflict and sends nothing, instead of overwriting that schema with the fragment merged into an empty body.")]
+	public void TryUpdatePage_Should_ReportConflictWithoutSaving_When_TheSchemaAppearsBeforeAnAppendCreate() {
+		// Arrange
+		string otherWritersUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_replacingSchemaInPackage = () => _packageLookups > 1 ? otherWritersUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AppendOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: "the platform would update the other writer's schema with this body silently");
+		response.Conflict.Should().BeTrue(because: $"the append's empty-body premise no longer holds: {response?.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaCreatedExternally,
+			because: "another writer created the schema meanwhile");
+		_savedPayloads.Should().BeEmpty(because: "nothing is saved over the other writer's operations");
+	}
+
+	[Test]
+	[Description("An append with no baseline that still finds no schema right before the create creates it with the derived UId; the re-check costs one lookup.")]
+	public void TryUpdatePage_Should_CreateWithOneRecheck_When_AnAppendFindsTheDesignPackageStillEmpty() {
+		// Arrange
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AppendOptions(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"nothing raced the append, so it creates the schema: {response?.Error}");
+		_savedPayloads.Should().ContainSingle(because: "one create is sent");
+		SavedUId(_savedPayloads[0]).Should().Be(ReplacingSchemaUId.For(DesignPackageUId, SchemaName),
+			because: "the create uses the derived UId");
+		JObject.Parse(_savedPayloads[0])["body"]!.ToString().Should().Contain("usr.ClioAppendRequest",
+			because: "the fragment is merged into the empty replacing body");
+		_packageLookups.Should().Be(2, because: "the append adds exactly one lookup: the re-check before the create");
+	}
+
+	[Test]
+	[Description("A forced append keeps last-writer-wins: a refused create that finds the other writer's schema is retried once with the warning.")]
+	public void TryUpdatePage_Should_RetryWithWarning_When_AForcedAppendCreateIsRefused() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+
+		// Act
+		bool saved = command.TryUpdatePage(AppendOptions(force: true), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"force asks for the later writer to win: {response?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "the refused create is retried exactly once");
+		response.Warnings.Should().Contain(w => w.Contains(expectedUId) && w.Contains("sent once more"),
+			because: "replacing the other writer's content must not read as a plain success");
+	}
+
 	[Test]
 	[Description("The convergence retry is the call's second write, so its refusal - even one the site refused without processing - never claims the update-page call applied nothing.")]
 	public void TryUpdatePage_ShouldNotProveNothingApplied_When_TheRetryIsRefusedWithoutProcessing() {

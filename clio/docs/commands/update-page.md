@@ -397,10 +397,13 @@ process creates the SAME schema: two first saves that run at the same time end w
 replacing schema in the package, not two. A save made against the `get-page` baseline
 "no schema in the design package" (no `--force`) that finds the schema created by the
 other save meanwhile gets the `schema-created-externally` conflict, exactly as a later
-sequential save would. Without that baseline, or with `--force`, the later save wins, as two
-such saves of an existing schema do: if the platform refuses the overlapping create because
-the other save created that schema first, `update-page` sends the save once more into it and
-says so in `warnings`.
+sequential save would. A `--mode append` save without `--force` gets the same conflict:
+it merged its fragment into an empty body, so saving it into the other save's schema would
+replace that save's operations instead of adding to them; read the page again with
+`get-page` and append once more. In `replace` mode without that baseline, or with
+`--force`, the later save wins, as two such saves of an existing schema do: if the platform
+refuses the overlapping create because the other save created that schema first,
+`update-page` sends the save once more into it and says so in `warnings`.
 
 A replacing schema created by an older clio keeps its own (random) UId; it is found by
 name and updated as before.
