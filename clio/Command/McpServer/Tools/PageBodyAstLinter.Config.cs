@@ -289,15 +289,19 @@ internal static partial class PageBodyAstLinter {
 
 	/// <summary>
 	/// The sections a page's <c>define</c> factory returns (<c>handlers</c>, <c>viewConfigDiff</c>, ...), each with the
-	/// lines it spans, so a finding can name the section it is in. Empty when the script has no page factory.
+	/// positions it spans (1-based line and column, as findings carry them), so a finding can name the section it is
+	/// in. Positions, not lines: a page written on one line has every section on that line. Empty when the script has
+	/// no page factory.
 	/// </summary>
-	internal static IReadOnlyList<(string Section, int StartLine, int EndLine)> SectionRanges(Script ast) {
+	internal static IReadOnlyList<(string Section, (int Line, int Column) Start, (int Line, int Column) End)>
+		SectionRanges(Script ast) {
 		if (!TryReadDefine(ast, out _, out _, out IFunction factory)) {
 			return [];
 		}
 		return ReturnedObjectLiterals(factory).SelectMany(returned => returned.Properties.OfType<Property>())
 			.Where(p => TryGetStaticPropertyName(p) is not null)
-			.Select(p => (TryGetStaticPropertyName(p), p.Location.Start.Line, p.Location.End.Line)).ToList();
+			.Select(p => (TryGetStaticPropertyName(p), (p.Location.Start.Line, p.Location.Start.Column + 1),
+				(p.Location.End.Line, p.Location.End.Column + 1))).ToList();
 	}
 
 	// The value of an object literal's property, by its static key; null when there is none.

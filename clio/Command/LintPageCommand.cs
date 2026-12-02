@@ -169,12 +169,18 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 	}
 
 	private static IEnumerable<LintPageFinding> LintAsPage(string path, Script page, PageLintOptions lintOptions) {
-		IReadOnlyList<(string Section, int StartLine, int EndLine)> sections = PageBodyAstLinter.SectionRanges(page);
-		return PageBodyAstLinter.Lint(page, lintOptions).Select(f => ToFinding(path, SectionOf(sections, f.Line), f));
+		IReadOnlyList<(string Section, (int Line, int Column) Start, (int Line, int Column) End)> sections =
+			PageBodyAstLinter.SectionRanges(page);
+		return PageBodyAstLinter.Lint(page, lintOptions)
+			.Select(f => ToFinding(path, SectionOf(sections, (f.Line, f.Column)), f));
 	}
 
-	private static string SectionOf(IReadOnlyList<(string Section, int StartLine, int EndLine)> sections, int line) =>
-		sections.FirstOrDefault(s => s.StartLine <= line && line <= s.EndLine).Section;
+	private static string SectionOf(IReadOnlyList<(string Section, (int Line, int Column) Start, (int Line, int Column) End)> sections,
+		(int Line, int Column) at) =>
+		sections.FirstOrDefault(s => Compare(s.Start, at) <= 0 && Compare(at, s.End) <= 0).Section;
+
+	private static int Compare((int Line, int Column) a, (int Line, int Column) b) =>
+		a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Column.CompareTo(b.Column);
 
 	private static LintPageFinding ToFinding(string file, string section, PageBodyLintFinding finding) =>
 		new(file, finding.Rule, finding.Severity == LintSeverity.Error ? "error" : "warning", section, finding.Line,

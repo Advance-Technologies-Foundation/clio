@@ -123,6 +123,29 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 	}
 
 	[Test]
+	[Description("lint-page names the section a finding is in by its position, so a page written on one line is not labelled with its first section")]
+	public void Execute_ShouldNameSectionByPosition_WhenPageIsOneLine() {
+		// Arrange
+		string oneLine = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "one-line.js");
+		FileSystem.AddFile(oneLine, new MockFileData(
+			"define(\"UsrOne_FormPage\", [], function() { return { viewConfigDiff: [], viewModelConfigDiff: [], "
+			+ "modelConfigDiff: [], handlers: [{ request: \"crt.HandleViewModelInitRequest\", handler: async (request, next) => { "
+			+ "await new Promise((resolve) => setTimeout(resolve, 1500)); await request.$context.loadData(); "
+			+ "return next?.handle(request); } }], converters: {}, validators: {} }; });"));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = oneLine});
+
+		// Assert
+		exitCode.Should().Be(0, because: "findings are the result, not a failure");
+		JsonElement wait = PrintedReport().GetProperty("findings").EnumerateArray()
+			.Single(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFixedWaitBeforeRead);
+		wait.GetProperty("section").GetString().Should().Be("handlers",
+			because: "the wait is inside a handler, although every section of the page starts on line 1");
+	}
+
+	[Test]
 	[Description("lint-page exits non-zero with an error for a missing file, an unparsable file, or no file at all")]
 	public void Execute_ShouldFail_WhenInputIsUnreadable() {
 		// Arrange
