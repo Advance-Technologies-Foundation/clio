@@ -45,6 +45,7 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 	private List<string> _savedPayloads;
 	private Func<string> _replacingSchemaInPackage;
 	private Queue<string> _saveAnswers;
+	private Queue<int> _saveStatuses;
 	private int _packageLookups;
 
 	[SetUp]
@@ -52,8 +53,9 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		_savedPayloads = [];
 		_replacingSchemaInPackage = () => null;
 		_saveAnswers = new Queue<string>();
+		_saveStatuses = new Queue<int>();
 		_packageLookups = 0;
-		_applicationClient = Substitute.For<IApplicationClient>();
+		_applicationClient = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
 		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema).Returns(GetSchemaUrl);
@@ -80,6 +82,17 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 			.Returns(call => {
 				_savedPayloads.Add(call.ArgAt<string>(1));
 				return _saveAnswers.Count > 0 ? _saveAnswers.Dequeue() : SaveAccepted;
+			});
+		// Designer requests keep the HTTP status: the save's comes from _saveStatuses (200 when empty), the
+		// body from the same routes as above.
+		((IStatusPreservingApplicationClient)_applicationClient)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(call => {
+				string url = call.ArgAt<string>(1);
+				string body = _applicationClient.ExecutePostRequest(url, call.ArgAt<string>(2), call.ArgAt<int>(3),
+					call.ArgAt<int>(4), call.ArgAt<int>(5));
+				int status = url == SaveSchemaUrl && _saveStatuses.Count > 0 ? _saveStatuses.Dequeue() : 200;
+				return new SiteHttpResponse(status, body);
 			});
 	}
 
@@ -320,5 +333,74 @@ public sealed class PageUpdateCommandConcurrentFirstSaveTests {
 		// Assert
 		saved.Should().BeTrue(because: $"a forced first save creates the schema: {response?.Error}");
 		_packageLookups.Should().Be(1, because: "only the target resolution looks the schema up; force adds no round trip");
+	}
+
+	[Test]
+	[Description("A create with no baseline (neither force nor the absence marker) whose create is refused while the other writer created the schema under the derived UId is retried once into it, with the warning.")]
+	public void TryUpdatePage_Should_RetryWithWarning_When_ACreateWithNoBaselineIsRefused() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+		PageUpdateOptions options = new() { SchemaName = SchemaName, Body = WebBody };
+
+		// Act
+		bool saved = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeTrue(because: $"without a baseline the later writer wins, as for an existing schema: {response?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "the refused create is retried exactly once");
+		_savedPayloads.Select(SavedUId).Should().AllBe(expectedUId, because: "the retry writes the schema the create named");
+		_packageLookups.Should().Be(2,
+			because: "no baseline means no re-check before the create; only the lookup after the refusal is added");
+		response.Warnings.Should().Contain(w => w.Contains(expectedUId) && w.Contains("sent once more"),
+			because: "replacing the other writer's content must not read as a plain success");
+		response.ConflictCheck.Should().NotBe("applied", because: "the caller supplied no baseline");
+	}
+
+	[Test]
+	[Description("The convergence retry is the call's second write, so its refusal - even one the site refused without processing - never claims the update-page call applied nothing.")]
+	public void TryUpdatePage_ShouldNotProveNothingApplied_When_TheRetryIsRefusedWithoutProcessing() {
+		// Arrange
+		string expectedUId = ReplacingSchemaUId.For(DesignPackageUId, SchemaName);
+		_saveAnswers.Enqueue(SaveRefused);
+		_saveStatuses.Enqueue(200);
+		_saveAnswers.Enqueue("<html>Request Entity Too Large</html>");
+		_saveStatuses.Enqueue(413);
+		_replacingSchemaInPackage = () => _savedPayloads.Count > 0 ? expectedUId : null;
+		PageUpdateCommand command = Command();
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: $"the retry was refused: {response?.Error}");
+		_savedPayloads.Should().HaveCount(2, because: "the refused create was retried once");
+		capture.Last.Should().NotBeNull(because: "the retry's refusal is what failed the call");
+		capture.Last.Status.Should().Be(413, because: "the last refusal - the retry's - is the one reported");
+		capture.LastProvesNothingApplied.Should().BeFalse(
+			because: "two saves were sent, so the call is no longer a sole write");
+	}
+
+	[Test]
+	[Description("Control for the retry case: a first save the site refuses without processing, with no retry, still proves the call applied nothing.")]
+	public void TryUpdatePage_ShouldProveNothingApplied_When_TheOnlySaveIsRefusedWithoutProcessing() {
+		// Arrange
+		_saveAnswers.Enqueue("<html>Request Entity Too Large</html>");
+		_saveStatuses.Enqueue(413);
+		PageUpdateCommand command = Command();
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		bool saved = command.TryUpdatePage(Options(), out PageUpdateResponse response);
+
+		// Assert
+		saved.Should().BeFalse(because: $"the save was refused: {response?.Error}");
+		_savedPayloads.Should().ContainSingle(because: "no schema appeared under the derived UId, so there is no retry");
+		capture.Last.Status.Should().Be(413);
+		capture.LastProvesNothingApplied.Should().BeTrue(
+			because: "the sole save was refused for its shape before any application code ran");
 	}
 }

@@ -1711,21 +1711,27 @@
 				"});";
 		}
 
-		private bool TrySaveSchema(JObject schemaToSave, PageUpdateOptions options, out PageUpdateResponse response) {
+		private bool TrySaveSchema(JObject schemaToSave, PageUpdateOptions options, out PageUpdateResponse response,
+				bool soleWrite = true) {
 			string saveUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveClientUnitDesignerSchema);
 			options.SaveOutcomeUnknown = true;
 			// The save is the only write an update-page call sends: everything before it reads, the cache reset
 			// and the checksum read run only after it succeeded, and a refused save ends the call. So its refusal
-			// is recorded as the refusal of the call's sole write.
+			// is recorded as the refusal of the call's sole write - except the convergence retry's
+			// (TrySaveSchemaConvergingOnConcurrentCreate), which is the call's second write.
 			(JObject saveResponse, SiteHttpResponse answer) = PageSchemaMetadataHelper.PostDesignerRequest(
-				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: true);
+				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite);
 			options.SaveOutcomeUnknown = false;
 			if (saveResponse["success"]?.Value<bool>() ?? false) {
 				TryResetScriptCache();
 				response = null;
 				return true;
 			}
-			SiteResponseCapture.RecordRefusalOfSoleWrite(answer, PageSchemaMetadataHelper.DesignerRequestAttempts);
+			if (soleWrite) {
+				SiteResponseCapture.RecordRefusalOfSoleWrite(answer, PageSchemaMetadataHelper.DesignerRequestAttempts);
+			} else {
+				SiteResponseCapture.RecordRefusal(answer);
+			}
 			response = new PageUpdateResponse {
 				Success = false,
 				Error = BuildSaveErrorMessage(saveResponse)
@@ -1781,7 +1787,10 @@
 				+ $"'{context.SchemaName}' in package {context.DesignPackageUId} was refused while that schema came into "
 				+ "existence (another save of the page created it at the same time); the save was sent once more and "
 				+ "replaced its content.";
-			return TrySaveSchema(schemaToSave, options, out response);
+			// The retry is the call's second write, so its refusal never proves the call applied nothing; it
+			// replaces the first save's refusal in the capture (the last refusal wins), and a successful retry
+			// leaves the capture unread (only a failed result carries it).
+			return TrySaveSchema(schemaToSave, options, out response, soleWrite: false);
 		}
 
 		private static PageUpdateResponse CreateSchemaCreatedExternallyConflict(PageUpdateOptions options,
