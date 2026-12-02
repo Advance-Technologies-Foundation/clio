@@ -2186,9 +2186,32 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			bodyAfterRefusal.Should().NotContain("UsrE2ERequireBlankContainer",
 				because: "the refused save must leave the stored page unchanged");
 		} finally {
+			// The page carries a deliberately blanked SysSchema.Checksum, so it must not stay on the shared stand.
+			await TryDeleteDisposablePageAsync(settings, schemaName, environmentName);
 			TryDeleteDirectory(sessionDir);
 			TryDeleteDirectory(verifyDir);
 			TryDeleteDirectory(sqlDir);
+		}
+	}
+
+	private static async Task TryDeleteDisposablePageAsync(
+			McpE2ESettings settings, string schemaName, string environmentName) {
+		// Best effort: a failed cleanup must not hide the test's own outcome. The package guard keeps the delete
+		// on the disposable layer this test created in Custom.
+		try {
+			using CancellationTokenSource cleanupCts = new(TimeSpan.FromMinutes(2));
+			ClioCliCommandResult deleted = await ClioCliCommandRunner.RunAsync(
+				settings,
+				["delete-schema", schemaName, "--remote", "--package-name", "Custom", "-e", environmentName],
+				cancellationToken: cleanupCts.Token);
+			if (deleted.ExitCode != 0) {
+				TestContext.Progress.WriteLine(
+					$"Cleanup of the disposable page '{schemaName}' failed (exit {deleted.ExitCode}): "
+					+ $"{deleted.StandardOutput} {deleted.StandardError}");
+			}
+		} catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException
+			or System.ComponentModel.Win32Exception or IOException) {
+			TestContext.Progress.WriteLine($"Cleanup of the disposable page '{schemaName}' failed: {exception.Message}");
 		}
 	}
 
