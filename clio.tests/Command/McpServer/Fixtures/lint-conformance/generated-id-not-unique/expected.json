@@ -3,7 +3,12 @@
     {
       "rule": "generated-id-not-unique",
       "file": "page.js",
-      "line": 4
+      "line": 4,
+      "section": "viewConfigDiff",
+      "data": {
+        "typedInSequence": true,
+        "count": 3
+      }
     }
   ]
 }

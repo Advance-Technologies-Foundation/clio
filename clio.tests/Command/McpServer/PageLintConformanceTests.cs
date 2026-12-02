@@ -41,9 +41,22 @@ public sealed class PageLintConformanceTests {
 		PageBodyAstLinter.RuleRepeatedBlockInModule
 	];
 
-	private sealed record ExpectedFinding(string Rule, string File, int Line);
+	// One finding as the corpus compares it; Data is the finding's `data` as sorted compact JSON, so a changed fact the
+	// toolkit decides severity from shows up as a changed finding.
+	private sealed record ExpectedFinding(string Rule, string File, int Line, string Section, string Data);
 
-	private sealed record CorpusCase(List<string> DocumentedRequests, List<ExpectedFinding> Findings);
+	private sealed record CorpusFinding(string Rule, string File, int Line, string Section, JsonElement? Data);
+
+	private sealed record CorpusCase(List<string> DocumentedRequests, List<CorpusFinding> Findings);
+
+	private static string Canonical(JsonElement? data) =>
+		data is {ValueKind: JsonValueKind.Object} value
+			? JsonSerializer.Serialize(new SortedDictionary<string, JsonElement>(
+				value.EnumerateObject().ToDictionary(p => p.Name, p => p.Value), StringComparer.Ordinal))
+			: null;
+
+	private static JsonElement? Property(JsonElement finding, string name) =>
+		finding.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null ? value : null;
 
 	private static readonly JsonSerializerOptions ReadOptions = new() {PropertyNameCaseInsensitive = true};
 
@@ -135,11 +148,14 @@ public sealed class PageLintConformanceTests {
 		using JsonDocument report = JsonDocument.Parse(printed);
 		ExpectedFinding[] actual = report.RootElement.GetProperty("findings").EnumerateArray()
 			.Select(f => new ExpectedFinding(f.GetProperty("rule").GetString(), f.GetProperty("file").GetString(),
-				f.GetProperty("line").GetInt32()))
+				f.GetProperty("line").GetInt32(), Property(f, "section")?.GetString(), Canonical(Property(f, "data"))))
 			.ToArray();
-		actual.Should().BeEquivalentTo(expected.Findings,
+		ExpectedFinding[] pinned = expected.Findings
+			.Select(f => new ExpectedFinding(f.Rule, f.File, f.Line, f.Section, Canonical(f.Data)))
+			.ToArray();
+		actual.Should().BeEquivalentTo(pinned,
 			because: $"the {rule} fixture pins every finding the toolkit gate also reports for it; "
-				+ $"printed: {string.Join("; ", actual.Select(f => $"{f.Rule}@{f.File}:{f.Line}"))}");
+				+ $"printed: {string.Join("; ", actual.Select(f => $"{f.Rule}@{f.File}:{f.Line} [{f.Section}] {f.Data}"))}");
 		actual.Should().Contain(f => f.Rule == rule, because: "the fixture exists to make its own rule fire");
 	}
 }

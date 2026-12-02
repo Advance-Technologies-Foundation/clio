@@ -3,7 +3,8 @@
     {
       "rule": "handler-without-next",
       "file": "page.js",
-      "line": 9
+      "line": 9,
+      "section": "handlers"
     }
   ]
 }

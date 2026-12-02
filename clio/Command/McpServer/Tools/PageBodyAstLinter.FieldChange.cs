@@ -61,7 +61,7 @@ internal static partial class PageBodyAstLinter {
 	// What one function body does itself: sends the save request, calls functions by bare name and module functions
 	// (`alias.fn(...)`), and writes page attributes with a plain assignment.
 	private sealed record BodyFacts(bool Saves, HashSet<string> Calls, List<(string Alias, string Name)> ModuleCalls,
-		HashSet<string> Writes);
+		Dictionary<string, Node> Writes);
 
 	// A page or a module read for the rule: its functions by name, its exports (export name -> function name) and the
 	// module each `define` parameter names.
@@ -70,10 +70,15 @@ internal static partial class PageBodyAstLinter {
 		public Dictionary<Node, BodyFacts> Facts { get; } = new(NodeReferenceComparer.Instance);
 	}
 
-	private sealed record CallNode(string Label, CodeUnit Unit, BodyFacts Facts);
+	// Key identifies the function for the walk; Label is the name a finding shows (`UsrMod.save`).
+	private sealed record CallNode(string Key, string Label, CodeUnit Unit, BodyFacts Facts);
+
+	// A plain attribute write a handler reaches: the function that writes it, and the assignment when that function is
+	// in the page itself (null when it is in a module, whose lines are not the page's).
+	private sealed record ReachedWrite(string Via, Node At);
 
 	private sealed record ChangeHandler(bool AnswersAttributeChange, Node Handler, HashSet<string> Attributes, string SavesVia,
-		Dictionary<string, string> Writes);
+		Dictionary<string, ReachedWrite> Writes);
 
 	private static void CheckFieldChangeSaves(Script ast, HashSet<Node> factories, PageLintOptions options,
 		LintFindingBudget budget) {
@@ -99,8 +104,8 @@ internal static partial class PageBodyAstLinter {
 			if (handler is null) {
 				continue;
 			}
-			CallNode start = new("handler", page, FactsOf(page, (Node)handler));
-			(string savesVia, Dictionary<string, string> writes) = Reach(start, UnitOf);
+			CallNode start = new("handler", "handler", page, FactsOf(page, (Node)handler));
+			(string savesVia, Dictionary<string, ReachedWrite> writes) = Reach(start, UnitOf);
 			handlers.Add(new ChangeHandler(requestName == AttributeChangeRequest, (Node)handler,
 				AttributesTested((Node)handler), savesVia, writes));
 		}
@@ -117,36 +122,38 @@ internal static partial class PageBodyAstLinter {
 		}
 		HashSet<string> reported = new(StringComparer.Ordinal);
 		foreach (ChangeHandler handler in handlers) {
-			foreach ((string attribute, string via) in handler.Writes) {
+			foreach ((string attribute, ReachedWrite write) in handler.Writes) {
 				// A saving handler that tests no attribute reacts to every attribute, so every plain write starts it.
 				if (!savers.Any(s => s.Attributes is null || s.Attributes.Contains(attribute)) || !reported.Add(attribute)) {
 					continue;
 				}
-				budget.TryAdd(RuleFieldChangeSavesRecord, handler.Handler,
-					() => $"The plain write `$context.{attribute} = …` in `{via}` starts the change handler of "
+				// Anchored at the write when it is in the page; a write in a module is reported at the handler that reaches
+				// it, with the module function in `via`.
+				budget.TryAdd(RuleFieldChangeSavesRecord, write.At ?? handler.Handler,
+					() => $"The plain write `$context.{attribute} = …` in `{write.Via}` starts the change handler of "
 						+ $"`{attribute}`, which saves the record. Write it with "
 						+ "`$context.set(..., { preventAttributeChangeRequest: true })` instead.",
-					Data(("attribute", attribute), ("via", via)));
+					Data(("attribute", attribute), ("via", write.Via)));
 			}
 		}
 	}
 
 	// The closure of a start node over the call graph: the first function that saves, and each attribute written
 	// plainly with the function that writes it.
-	private static (string SavesVia, Dictionary<string, string> Writes) Reach(CallNode start, Func<string, CodeUnit> unitOf) {
+	private static (string SavesVia, Dictionary<string, ReachedWrite> Writes) Reach(CallNode start, Func<string, CodeUnit> unitOf) {
 		HashSet<string> seen = new(StringComparer.Ordinal);
 		Stack<CallNode> pending = new();
 		pending.Push(start);
 		string savesVia = null;
-		Dictionary<string, string> writes = new(StringComparer.Ordinal);
+		Dictionary<string, ReachedWrite> writes = new(StringComparer.Ordinal);
 		while (pending.Count > 0) {
 			CallNode node = pending.Pop();
-			if (!seen.Add(node.Label)) {
+			if (!seen.Add(node.Key)) {
 				continue;
 			}
 			savesVia ??= node.Facts.Saves ? node.Label : null;
-			foreach (string attribute in node.Facts.Writes) {
-				writes.TryAdd(attribute, node.Label);
+			foreach ((string attribute, Node at) in node.Facts.Writes) {
+				writes.TryAdd(attribute, new ReachedWrite(node.Label, ReferenceEquals(node.Unit, start.Unit) ? at : null));
 			}
 			foreach (CallNode next in NextNodes(node, unitOf)) {
 				pending.Push(next);
@@ -171,7 +178,7 @@ internal static partial class PageBodyAstLinter {
 
 	private static CallNode NodeOf(CodeUnit unit, string function) =>
 		unit.Functions.TryGetValue(function, out Node body)
-			? new CallNode($"{unit.Name}.{function}", unit, FactsOf(unit, body))
+			? new CallNode($"{unit.Name}.{function}", $"{unit.Name}.{ExportSuffixFree(function)}", unit, FactsOf(unit, body))
 			: null;
 
 	private static BodyFacts FactsOf(CodeUnit unit, Node function) {
@@ -186,7 +193,7 @@ internal static partial class PageBodyAstLinter {
 		bool saves = false;
 		HashSet<string> calls = new(StringComparer.Ordinal);
 		List<(string, string)> moduleCalls = new();
-		HashSet<string> writes = new(StringComparer.Ordinal);
+		Dictionary<string, Node> writes = new(StringComparer.Ordinal);
 		foreach (Node node in DescendantsAndSelf(function)) {
 			switch (node) {
 				case Literal {Value: SaveRecordRequest}:
@@ -203,8 +210,8 @@ internal static partial class PageBodyAstLinter {
 				case AssignmentExpression {
 					Operator: Operator.Assignment,
 					Left: MemberExpression {Computed: false, Property: Identifier {Name: var attribute}, Object: var target}
-				} when IsContextReference(target):
-					writes.Add(attribute);
+				} assignment when IsContextReference(target):
+					writes.TryAdd(attribute, assignment);
 					break;
 			}
 		}
@@ -215,21 +222,46 @@ internal static partial class PageBodyAstLinter {
 		node is Identifier {Name: "$context"}
 			or MemberExpression {Computed: false, Property: Identifier {Name: "$context"}};
 
-	// The attributes a change handler reacts to: string literals compared with `request.attributeName`. Null when it
-	// compares none, so it reacts to every attribute.
+	// The attributes a change handler reacts to: string literals it tests `request.attributeName` against with `===`
+	// (`==`), with an early exit on `!==` (`!=`: `if (request.attributeName !== "X") return …;`), or as `case` labels of
+	// a `switch (request.attributeName)`. Null when it tests none, so it reacts to every attribute.
 	private static HashSet<string> AttributesTested(Node handler) {
 		HashSet<string> attributes = new(StringComparer.Ordinal);
-		foreach (BinaryExpression test in DescendantsAndSelf(handler).OfType<BinaryExpression>()
-			.Where(b => b.Operator is Operator.StrictEquality or Operator.Equality)) {
-			foreach ((Node a, Node b) in new[] {(test.Left, test.Right), (test.Right, test.Left)}) {
-				if (a is MemberExpression {Computed: false, Property: Identifier {Name: "attributeName"}}
-					&& b is Literal {Value: string attribute}) {
-					attributes.Add(attribute);
-				}
+		foreach (Node node in DescendantsAndSelf(handler)) {
+			switch (node) {
+				case BinaryExpression {Operator: Operator.StrictEquality or Operator.Equality} equal:
+					AddComparedAttribute(equal, attributes);
+					break;
+				case IfStatement {Test: BinaryExpression {Operator: Operator.StrictInequality or Operator.Inequality} notEqual} guard
+					when Exits(guard.Consequent):
+					AddComparedAttribute(notEqual, attributes);
+					break;
+				case SwitchStatement {Discriminant: var discriminant} choice when IsAttributeName(discriminant):
+					attributes.UnionWith(choice.Cases.Select(c => (c.Test as Literal)?.Value).OfType<string>());
+					break;
 			}
 		}
 		return attributes.Count > 0 ? attributes : null;
 	}
+
+	private static void AddComparedAttribute(BinaryExpression test, HashSet<string> attributes) {
+		foreach ((Node a, Node b) in new[] {(test.Left, test.Right), (test.Right, test.Left)}) {
+			if (IsAttributeName(a) && b is Literal {Value: string attribute}) {
+				attributes.Add(attribute);
+			}
+		}
+	}
+
+	private static bool IsAttributeName(Node node) =>
+		node is MemberExpression {Computed: false, Property: Identifier {Name: "attributeName"}};
+
+	// True when the statement always leaves the handler: a return or a throw, or a block that ends in one.
+	private static bool Exits(Statement statement) =>
+		statement switch {
+			ReturnStatement or ThrowStatement => true,
+			BlockStatement {Body.Count: > 0} block => Exits(block.Body[^1]),
+			_ => false
+		};
 
 	// A module read for the rule: its functions, its exports and its define aliases. An export is a local function
 	// the returned object names (`return { save }`), or a function written as its value; when the module returns a
@@ -247,13 +279,19 @@ internal static partial class PageBodyAstLinter {
 			if (value is Identifier {Name: var local} && functions.ContainsKey(local)) {
 				exports[key] = local;
 			} else if (value is IFunction) {
-				string local2 = functions.ContainsKey(key) ? $"{key}#export" : key;
+				string local2 = functions.ContainsKey(key) ? key + ExportSuffix : key;
 				functions[local2] = value;
 				exports[key] = local2;
 			}
 		}
 		return new CodeUnit(name, functions, exports, AliasesOf(factory, deps));
 	}
+
+	// Marks an inline export whose key a local function already uses; internal to the walk, never shown.
+	private const string ExportSuffix = "#export";
+
+	private static string ExportSuffixFree(string function) =>
+		function.EndsWith(ExportSuffix, StringComparison.Ordinal) ? function[..^ExportSuffix.Length] : function;
 
 	private static IEnumerable<(string Key, Node Value)> ExportedProperties(IFunction factory) {
 		if (factory.Body is not FunctionBody body) {

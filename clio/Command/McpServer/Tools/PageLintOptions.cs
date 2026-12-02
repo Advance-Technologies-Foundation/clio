@@ -37,8 +37,9 @@ internal sealed record PageLintOptions {
 	public bool ListPage { get; init; }
 
 	/// <summary>
-	/// The client modules the page imports, by their <c>define</c> name. <c>field-change-saves-record</c> follows a
-	/// call into one of them only when it is here.
+	/// The client modules the page imports, by their <c>define</c> name; null when they are not known (validate-page and
+	/// the save paths). <c>field-change-saves-record</c> follows a call into one of them only when it is here, and
+	/// <c>request-without-sender</c> runs only when this is set (an empty map means the page imports none).
 	/// </summary>
 	public IReadOnlyDictionary<string, Script> Modules { get; init; }
 }

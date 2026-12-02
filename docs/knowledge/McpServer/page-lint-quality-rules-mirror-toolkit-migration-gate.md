@@ -7,6 +7,7 @@ applies-to:
   - clio/Command/McpServer/Tools/PageBodyAstLinter.FieldChange.cs
   - clio/Command/McpServer/Tools/PageBodyAstLinter.RepeatedBlock.cs
   - clio/Command/LintPageCommand.cs
+  - clio/Command/McpServer/Tools/DocumentedRequestCatalog.cs
 ticket: ENG-108577
 date: 2026-12-02
 ---
@@ -67,8 +68,11 @@ order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` ob
 (delay, record id, attributes, request name), and the toolkit decides the severity from it, so a
 severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
 reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
-passed) when either is missing. `request-without-sender` runs only in `validate-page` and `lint-page`,
-where the modules are known. `lint-page` prints all findings uncapped for the toolkit to consume; the
+passed) when either is missing; it runs in `validate-page` and `lint-page`, the save paths load no list.
+The guide half is a regex (`crt.\w+Request`) over the published guide TEXT in clio-knowledge, so
+rewording that guide so it stops naming a request makes clio report the request as undocumented.
+`request-without-sender` runs only in `lint-page` (`PageLintOptions.Modules` set): `validate-page`
+and the save paths do not know the page's modules, which may send the request. `lint-page` prints all findings uncapped for the toolkit to consume; the
 save paths keep the per-rule caps. Known divergences: clio follows page-local functions for
 `field-change-saves-record`, treats a function declaration as named in `paged-read-loop`, and counts
 any string literal of the page or its modules as a sender in `request-without-sender`.

@@ -68,7 +68,9 @@ internal static partial class PageBodyAstLinter {
 			}
 		}
 		ReportLocalIds(localIds, budget);
-		if (configSections.Any(IsViewSection)) {
+		// Only where the page's modules are known (lint-page): without them a request that an imported module sends
+		// would be reported as having no sender on every save.
+		if (options.Modules is not null && configSections.Any(IsViewSection)) {
 			CheckRequestsWithoutSender(ast, returned, options, budget);
 		}
 	}

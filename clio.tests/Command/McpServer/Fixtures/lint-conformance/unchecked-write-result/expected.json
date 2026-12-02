@@ -3,12 +3,17 @@
     {
       "rule": "catch-discards-error",
       "file": "module.js",
-      "line": 6
+      "line": 6,
+      "section": "module"
     },
     {
       "rule": "unchecked-write-result",
       "file": "module.js",
-      "line": 12
+      "line": 12,
+      "section": "module",
+      "data": {
+        "function": "rename"
+      }
     }
   ]
 }

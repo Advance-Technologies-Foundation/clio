@@ -296,11 +296,41 @@ public sealed class ValidatePageToolTests {
 			because: "the mobile path must say the check did not run, as the web path does");
 	}
 
-	private static PageValidateTool CreateTool(IFileSystem? fileSystem = null) => new(
+	private static PageValidateTool CreateTool(IFileSystem? fileSystem = null, IDocumentedRequestCatalog? documented = null) => new(
 		Substitute.For<IMobileComponentInfoCatalog>(),
 		Substitute.For<IComponentInfoCatalog>(),
 		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
-		TestDocumentedRequests.Unavailable());
+		documented ?? TestDocumentedRequests.Unavailable());
+
+	private const string UndocumentedSend =
+		"await sdk.HandlerChainService.instance.process({ type: \"crt.SecretInternalRequest\", $context: request.$context });";
+
+	[Test]
+	[Description("validate-page loads the documented requests of the given version and warns on an undocumented one in a page and in a client module")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldWarnOnUndocumentedRequest_FromTheVersionsDocumentedList() {
+		// Arrange
+		IDocumentedRequestCatalog documented = TestDocumentedRequests.Of("crt.HandleViewModelInitRequest");
+		PageValidateTool tool = CreateTool(documented: documented);
+		string page = ValidWebBody
+			.Replace("[]/**SCHEMA_DEPS*/", "[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/")
+			.Replace("()/**SCHEMA_ARGS*/", "(sdk)/**SCHEMA_ARGS*/")
+			.Replace("[]/**SCHEMA_HANDLERS*/", "[{ request: \"crt.HandleViewModelInitRequest\", handler: async (request, next) => {\n"
+				+ UndocumentedSend + "\nreturn next?.handle(request); } }]/**SCHEMA_HANDLERS*/");
+		string module = "define(\"UsrTestModule\", [\"@creatio-devkit/common\"], function(sdk) {\n"
+			+ "async function run(request) {\n" + UndocumentedSend + "\n}\nreturn { run };\n});";
+
+		// Act
+		PageValidateResponse pageResponse = await tool.ValidatePage(new PageValidateArgs(Body: page, Version: "8.2.1"));
+		PageValidateResponse moduleResponse = await tool.ValidatePage(new PageValidateArgs(Body: module, Version: "8.2.1"));
+
+		// Assert
+		await documented.Received(2).LoadAsync("8.2.1", Arg.Any<System.Threading.CancellationToken>());
+		(pageResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
+			because: "the page sends a request the version's documented list does not have");
+		(moduleResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
+			because: "a client module is linted with the same documented list");
+		pageResponse.Valid.Should().BeTrue(because: "an undocumented request is a warning, never an error");
+	}
 
 	private static string BodyFilePath(string schemaName = "TestPage") =>
 		Path.GetFullPath(Path.Combine("workspace", ".clio-pages", schemaName, "body.js"));

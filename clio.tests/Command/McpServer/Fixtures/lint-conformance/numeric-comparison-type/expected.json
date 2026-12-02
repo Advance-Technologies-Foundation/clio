@@ -3,7 +3,8 @@
     {
       "rule": "numeric-comparison-type",
       "file": "page.js",
-      "line": 12
+      "line": 12,
+      "section": "handlers"
     }
   ]
 }

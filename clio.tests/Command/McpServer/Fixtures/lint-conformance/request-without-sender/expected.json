@@ -3,7 +3,11 @@
     {
       "rule": "request-without-sender",
       "file": "page.js",
-      "line": 15
+      "line": 15,
+      "section": "handlers",
+      "data": {
+        "request": "usr.OrphanRequest"
+      }
     }
   ]
 }

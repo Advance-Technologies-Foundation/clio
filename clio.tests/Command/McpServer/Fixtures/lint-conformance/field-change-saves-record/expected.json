@@ -3,7 +3,14 @@
     {
       "rule": "field-change-saves-record",
       "file": "page.js",
-      "line": 9
+      "line": 9,
+      "section": "handlers",
+      "data": {
+        "attributes": [
+          "Status"
+        ],
+        "via": "UsrDemoModule.persist"
+      }
     }
   ]
 }

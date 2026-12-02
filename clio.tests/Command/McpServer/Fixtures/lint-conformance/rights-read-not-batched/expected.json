@@ -3,7 +3,8 @@
     {
       "rule": "rights-read-not-batched",
       "file": "page.js",
-      "line": 11
+      "line": 11,
+      "section": "handlers"
     }
   ]
 }

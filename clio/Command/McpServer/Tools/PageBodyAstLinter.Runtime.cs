@@ -278,7 +278,8 @@ internal static partial class PageBodyAstLinter {
 			if (inLoop || (function is not null && calledInLoop.Contains(function))) {
 				budget.TryAdd(RulePagedReadLoop, offset,
 					() => "A loop reads page after page of rows (`rowsOffset` computed in it); ask for the total with one "
-						+ "aggregate query.");
+						+ "aggregate query.",
+					Data(("function", function), ("inLoop", inLoop)));
 			}
 		}
 	}

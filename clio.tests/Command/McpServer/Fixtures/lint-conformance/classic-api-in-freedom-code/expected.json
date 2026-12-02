@@ -3,12 +3,14 @@
     {
       "rule": "classic-api-in-freedom-code",
       "file": "page.js",
-      "line": 10
+      "line": 10,
+      "section": "handlers"
     },
     {
       "rule": "classic-api-in-freedom-code",
       "file": "page.js",
-      "line": 10
+      "line": 10,
+      "section": "handlers"
     }
   ]
 }

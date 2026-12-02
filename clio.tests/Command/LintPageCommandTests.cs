@@ -165,4 +165,56 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 		_logger.Received(3).WriteError(Arg.Any<string>());
 		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
 	}
+
+	[Test]
+	[Description("A page passed with --module is linted as a page, so its findings carry page sections, not `module`")]
+	public void Execute_ShouldLintPagePassedAsModule_AsAPage() {
+		// Arrange
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Modules = [_pagePath, _modulePath]});
+
+		// Assert
+		exitCode.Should().Be(0, because: "findings are the result, not a failure");
+		JsonElement[] findings = PrintedReport().GetProperty("findings").EnumerateArray().ToArray();
+		findings.Should().Contain(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFieldChangeSavesRecord
+				&& f.GetProperty("file").GetString() == _pagePath && f.GetProperty("section").GetString() == "handlers",
+			because: "a file whose factory returns page sections is a page wherever it is passed");
+		findings.Where(f => f.GetProperty("file").GetString() == _pagePath)
+			.Should().NotContain(f => f.GetProperty("section").GetString() == "module",
+				because: "page findings are labelled with the page section they are in");
+	}
+
+	[Test]
+	[Description("A file that exists but cannot be read (locked) fails the run with one error and prints no report")]
+	public void Execute_ShouldFail_WhenFileCannotBeRead() {
+		// Arrange
+		string locked = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "locked.js");
+		FileSystem.AddFile(locked, new MockFileData(PageBody) {AllowedFileShare = System.IO.FileShare.None});
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = locked});
+
+		// Assert
+		exitCode.Should().Be(1, because: "an unreadable file cannot be linted");
+		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("cannot read")));
+		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("A missing --module file fails the run with one error and prints no report")]
+	public void Execute_ShouldFail_WhenModuleFileIsMissing() {
+		// Arrange
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = _pagePath, Modules = [_modulePath, "missing-module.js"]});
+
+		// Assert
+		exitCode.Should().Be(1, because: "a report without a module the caller passed would miss its findings silently");
+		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("missing-module.js")));
+		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
 }

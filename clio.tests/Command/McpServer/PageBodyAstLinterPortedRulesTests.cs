@@ -332,12 +332,17 @@ internal class PageBodyAstLinterPortedRulesTests {
 		string handlers = "[" + Handler("usr.Sent", "") + "," + Handler("usr.Orphan", "if (request.type === \"usr.Orphan\") {}")
 			+ "," + Handler("crt.HandleViewModelInitRequest", "") + "]";
 
+		PageLintOptions noModules = new() {Modules = new Dictionary<string, Script>()};
+
 		// Act
-		List<PageBodyLintFinding> findings = Findings(Page(handlers, view), PageBodyAstLinter.RuleRequestWithoutSender);
+		List<PageBodyLintFinding> findings = Findings(Page(handlers, view), PageBodyAstLinter.RuleRequestWithoutSender, noModules);
+		List<PageBodyLintFinding> modulesUnknown = Findings(Page(handlers, view), PageBodyAstLinter.RuleRequestWithoutSender);
 
 		// Assert
 		findings.Should().ContainSingle(because: "only usr.Orphan is declared and never sent; naming itself is not sending");
 		findings[0].Data["request"].Should().Be("usr.Orphan", because: "the finding names the request");
+		modulesUnknown.Should().BeEmpty(
+			because: "validate-page and the save paths do not know the page's modules, which may send the request");
 	}
 
 	[Test]
@@ -406,6 +411,54 @@ internal class PageBodyAstLinterPortedRulesTests {
 		withoutModule.Should().BeEmpty(because: "a module that was not passed cannot be followed");
 		withModule.Should().HaveCount(2, because: "the module saves, and the saver tests no attribute, so the plain write starts it");
 		withModule[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
+	}
+
+	[TestCase("if (request.attributeName !== \"Status\") { return next?.handle(request); }\nawait saveIt(request);")]
+	[TestCase("if (request.attributeName != \"Status\") return next?.handle(request);\nawait saveIt(request);")]
+	[TestCase("switch (request.attributeName) { case \"Status\": await saveIt(request); break; default: break; }")]
+	[Description("A change handler guarded by an early exit on !== or by a switch reacts only to the attributes it names")]
+	public void Lint_ShouldReadGuardAndSwitch_AsTheAttributesTheChangeHandlerReactsTo(string changeHandler) {
+		// Arrange
+		string handlers = "["
+			+ Handler("crt.HandleViewModelAttributeChangeRequest", changeHandler) + ","
+			+ Handler("usr.Pick", "request.$context.Status = 1;\nrequest.$context.Other = 2;")
+			+ "]";
+		string body = Page(handlers,
+			factoryCode: "async function saveIt(r) { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); }");
+
+		// Act
+		List<PageBodyLintFinding> writes = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord)
+			.Where(f => f.Data.ContainsKey("attribute")).ToList();
+
+		// Assert
+		writes.Should().ContainSingle(because: "only Status reaches the saving handler; Other is filtered out by the guard");
+		writes[0].Data["attribute"].Should().Be("Status", because: "the guard names Status");
+	}
+
+	[Test]
+	[Description("A plain write in the page is reported at the write; one in a module at the handler that reaches it")]
+	public void Lint_ShouldAnchorPlainWrite_AtTheWriteInThePage_AndAtTheHandlerForAModule() {
+		// Arrange
+		string saver = Handler("crt.HandleViewModelAttributeChangeRequest",
+			"await request.$context.executeRequest({ type: \"crt.SaveRecordRequest\" });");
+		string pageBody = Page("[" + saver + "," + Handler("usr.Pick", "const x = 1;\n\nrequest.$context.Status = x;") + "]");
+		string moduleBody = Page("[" + saver + "," + Handler("usr.Pick", "UsrMod.touch(request);") + "]",
+			deps: "[\"UsrMod\"]", parameters: "UsrMod");
+		Script module = Parse(Module("function touch(r) { r.$context.Total = 2; }\nreturn { touch };", "UsrMod"));
+		PageLintOptions withModule = new() {Modules = new Dictionary<string, Script> {["UsrMod"] = module}};
+		int writeLine = pageBody.Split('\n').ToList().FindIndex(l => l.Contains("request.$context.Status = x")) + 1;
+		int handlerLine = moduleBody.Split('\n').ToList().FindIndex(l => l.Contains("usr.Pick")) + 1;
+
+		// Act
+		PageBodyLintFinding inPage = Findings(pageBody, PageBodyAstLinter.RuleFieldChangeSavesRecord)
+			.Single(f => f.Data.ContainsKey("attribute"));
+		PageBodyLintFinding inModule = Findings(moduleBody, PageBodyAstLinter.RuleFieldChangeSavesRecord, withModule)
+			.Single(f => f.Data.ContainsKey("attribute"));
+
+		// Assert
+		inPage.Line.Should().Be(writeLine, because: "a write in the page is reported where it is written");
+		inModule.Line.Should().Be(handlerLine, because: "a module's lines are not the page's, so the handler that calls into the module is the anchor");
+		inModule.Data["via"].Should().Be("UsrMod.touch", because: "the finding names the module function that writes");
 	}
 
 	#endregion
@@ -507,6 +560,39 @@ internal class PageBodyAstLinterPortedRulesTests {
 		// Assert
 		capped.Should().HaveCount(PageBodyAstLinter.MaxFindingsPerRule + 1, because: "the capped report lists the cap and one summary");
 		uncapped.Should().HaveCount(PageBodyAstLinter.MaxFindingsPerRule + 5, because: "lint-page hands every finding to its caller");
+	}
+
+	#endregion
+
+	#region save paths
+
+	[Test]
+	[Description("The save-path entry points (update-page, sync-pages, update-client-unit-schema) report the new warnings, "
+		+ "skip undocumented-platform-api and do not run request-without-sender")]
+	public void SavePathLint_ShouldReportNewWarnings_WithoutTheListOrModuleDependentRules() {
+		// Arrange
+		const string send = "await sdk.HandlerChainService.instance.process({ type: \"crt.SecretInternalRequest\", $context: request.$context });";
+		const string wait = "await new Promise((resolve) => setTimeout(resolve, 1500));\nawait request.$context.loadData();";
+		string handlers = "[" + Handler("usr.Orphan", wait + "\n" + send) + "]";
+		string view = "[{ operation: \"insert\", name: \"Run\", values: { type: \"crt.Button\", clicked: { request: \"usr.Other\" } } }]";
+		string page = Page(handlers, view, deps: "[\"@creatio-devkit/common\"]", parameters: "sdk");
+		string module = Module("async function run(request) {\n" + wait + "\n" + send + "\n}\nreturn { run };");
+
+		// Act
+		string[] pageRules = PageBodyAstLinter.Lint(Parse(page)).Select(f => f.Rule).ToArray();
+		bool isModule = PageBodyAstLinter.TryLintClientModuleBody(module, out IReadOnlyList<PageBodyLintFinding> moduleFindings);
+		string[] moduleRules = moduleFindings.Select(f => f.Rule).ToArray();
+
+		// Assert
+		pageRules.Should().Contain(PageBodyAstLinter.RuleFixedWaitBeforeRead, because: "the ported rules run on every save");
+		pageRules.Should().NotContain(PageBodyAstLinter.RuleUndocumentedPlatformApi,
+			because: "the save paths load no documented list, so the rule is skipped");
+		pageRules.Should().NotContain(PageBodyAstLinter.RuleRequestWithoutSender,
+			because: "the save paths do not know the page's modules, which may send the request");
+		isModule.Should().BeTrue(because: "the module body is a client module");
+		moduleRules.Should().Contain(PageBodyAstLinter.RuleFixedWaitBeforeRead, because: "modules get the ported rules too");
+		moduleRules.Should().NotContain(PageBodyAstLinter.RuleUndocumentedPlatformApi,
+			because: "update-client-unit-schema loads no documented list either");
 	}
 
 	#endregion

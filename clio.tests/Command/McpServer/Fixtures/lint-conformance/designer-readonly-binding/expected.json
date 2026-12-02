@@ -3,7 +3,12 @@
     {
       "rule": "designer-readonly-binding",
       "file": "page.js",
-      "line": 4
+      "line": 4,
+      "section": "viewConfigDiff",
+      "data": {
+        "element": "Amount",
+        "binding": "$IsLocked"
+      }
     }
   ]
 }
