@@ -64,6 +64,44 @@ public sealed class PageLintConformanceTests {
 		extra.Should().BeEmpty(because: "a fixture folder is named after the rule it pins");
 	}
 
+	[Test]
+	[Description("lint-page lints a large page (hundreds of handlers, thousands of lines) uncapped in bounded time")]
+	public void LintPage_ShouldLintLargePage_InBoundedTime() {
+		// Arrange
+		const int handlerCount = 400;
+		System.Text.StringBuilder handlers = new();
+		for (int i = 0; i < handlerCount; i++) {
+			handlers.Append($"{{ request: \"usr.Request{i}\", handler: async (request, next) => {{\n")
+				.Append("  await new Promise((resolve) => setTimeout(resolve, 100));\n")
+				.Append($"  request.$context.Value{i} = {{ value: \"4f41bcc3-29ed-4bb8-b1a5-{i:D12}\" }};\n")
+				.Append("  try { await request.$context.loadData(); } catch (error) { console.error(error); }\n")
+				.Append("  return next?.handle(request);\n}},\n");
+		}
+		string body = "define(\"UsrLarge_FormPage\", [], function() { return {\n"
+			+ "viewConfigDiff: [{ operation: \"insert\", name: \"Run\", values: { type: \"crt.Button\", clicked: { request: \"usr.Request0\" } } }],\n"
+			+ "viewModelConfigDiff: [], modelConfigDiff: [],\nhandlers: [\n" + handlers + "],\nconverters: {}, validators: {} }; });";
+		MockFileSystem fileSystem = new();
+		fileSystem.AddFile("page.js", new MockFileData(body));
+		ILogger logger = Substitute.For<ILogger>();
+		string printed = null;
+		logger.When(l => l.WriteLine(Arg.Any<string>())).Do(call => printed = call.Arg<string>());
+		LintPageCommand command = new(new FileSystem(fileSystem), TestDocumentedRequests.Of("crt.HandleViewModelInitRequest"), logger);
+		System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = "page.js"});
+		watch.Stop();
+
+		// Assert
+		exitCode.Should().Be(0, because: "the large page is valid JavaScript");
+		watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(20),
+			because: "the walks are bounded, so a page of this size lints in seconds, not minutes");
+		using JsonDocument report = JsonDocument.Parse(printed);
+		report.RootElement.GetProperty("findings").EnumerateArray()
+			.Count(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleCatchLogOnly)
+			.Should().Be(handlerCount, because: "lint-page is uncapped, so every handler's finding is printed");
+	}
+
 	[TestCaseSource(nameof(Cases))]
 	[Description("lint-page prints exactly the findings the corpus pins for the rule's fixture, including the rule itself")]
 	public void LintPage_ShouldPrintExactlyTheExpectedFindings(string rule) {
