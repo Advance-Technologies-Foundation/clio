@@ -180,6 +180,18 @@ internal sealed class RuntimeDetectionStubServer : IAsyncDisposable {
 	public const string ODataWriteDivergenceStoredName = "Rewritten by rule";
 
 	/// <summary>
+	/// The <c>BirthDate</c> (a Date column, data value type 8) the <see cref="ODataWriteDivergence"/> stub reports as
+	/// stored: UTC midnight of the calendar date, the form Creatio reads a Date column back in.
+	/// </summary>
+	public const string ODataWriteDivergenceStoredBirthDate = "1990-01-01T00:00:00Z";
+
+	/// <summary>
+	/// The <c>DueDate</c> (a DateTime column, data value type 7) the <see cref="ODataWriteDivergence"/> stub reports
+	/// as stored: UTC midnight, as if a rule had reset the time.
+	/// </summary>
+	public const string ODataWriteDivergenceStoredDueDate = "2026-07-14T00:00:00Z";
+
+	/// <summary>
 	/// <see cref="RuntimeDetectionStubServerConfiguration.ODataPreWriteMode"/> value that answers BOTH
 	/// pre-write reads (<c>$metadata</c> and the keyed <c>$select</c> probe) with a non-JSON body, so the
 	/// payload can be neither confirmed nor refuted. A PATCH is still acked, so a tool that wrote anyway
@@ -286,6 +298,8 @@ function metadataCsdl(entity, withBinaryData) {
     // Declared so a test can show the zone-less date-time guard firing on a temporal column while a
     // date-shaped value on the Edm.String column above is still written (GitHub issue #1369).
     + '<Property Name="DueDate" Type="Edm.DateTimeOffset" />'
+    // A Date column: $metadata types it like DueDate, only the entity schema tells the two apart (ENG-107611).
+    + '<Property Name="BirthDate" Type="Edm.DateTimeOffset" />'
     // Declared only in the model-validation mode: the binary column of a file or image entity, which
     // odata-create names after Creatio rejects the row in model binding (ENG-104665).
     + (withBinaryData ? '<Property Name="Data" Type="Edm.Stream" />' : '')
@@ -666,6 +680,23 @@ http.createServer((request, response) => {
       response.end(config.ThemeCssContent || "");
       return;
     }
+    if (config.ODataPreWriteMode === "{{ODataWriteDivergence}}" && request.method === "POST"
+      && (url === "/DataService/json/SyncReply/RuntimeEntitySchemaRequest"
+        || url === "/0/DataService/json/SyncReply/RuntimeEntitySchemaRequest")) {
+      // The entity schema the read-back asks for when a date reads back as UTC midnight: data value type 8 is a
+      // Date column, 7 a DateTime column.
+      const column = (name, dataValueType) => ({ uId: "00000000-0000-0000-0000-0000000000" + String(dataValueType).padStart(2, "0"),
+        name: name, dataValueType: dataValueType });
+      sendJson(response, 200, {
+        success: true,
+        schema: {
+          uId: "00000000-0000-0000-0000-000000000099",
+          name: config.ODataEntity,
+          columns: { items: { a: column("Name", 1), b: column("DueDate", 7), c: column("BirthDate", 8) } }
+        }
+      });
+      return;
+    }
     if (config.ODataPreWriteMode && config.ODataEntity) {
       const isMetadata = request.method === "GET" && url.endsWith("/odata/$metadata");
       const isKeyedProbe = request.method === "GET"
@@ -778,8 +809,15 @@ http.createServer((request, response) => {
         && url.includes("/odata/" + config.ODataEntity + "?")
         && url.includes("$filter=");
       if ((isKeyedProbe || isCollectionFilterRead) && config.ODataPreWriteMode === "{{ODataWriteDivergence}}") {
-        // An entity rule replaced Name during the save: whatever was written, the stored Name is fixed.
-        const stored = (id) => ({ Id: id, Name: "{{ODataWriteDivergenceStoredName}}" });
+        // An entity rule replaced Name during the save: whatever was written, the stored Name is fixed. The two
+        // date columns read back as UTC midnight: the Date column BirthDate keeps only the calendar date, and on the
+        // DateTime column DueDate a rule reset the time.
+        const stored = (id) => ({
+          Id: id,
+          Name: "{{ODataWriteDivergenceStoredName}}",
+          BirthDate: "{{ODataWriteDivergenceStoredBirthDate}}",
+          DueDate: "{{ODataWriteDivergenceStoredDueDate}}"
+        });
         if (isKeyedProbe) {
           const key = url.substring(url.indexOf("(") + 1, url.indexOf(")"));
           sendJson(response, 200, stored(key));

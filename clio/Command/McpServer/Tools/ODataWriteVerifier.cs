@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 
 namespace Clio.Command.McpServer.Tools;
 
@@ -202,7 +203,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			string url = urlBuilder.Build(ODataKeyFormatter.KeyPath(entity, id))
 				+ "?$select=" + Uri.EscapeDataString(string.Join(",", plan.Compared));
 			return TryRead(client, url, ReadBackTimeoutMs, out JsonElement root, out string failure)
-				? Compare(sent, root, plan, new TypeSource(propertyTypes, null))
+				? Compare(sent, root, plan, new TypeSource(propertyTypes, null,
+					() => ReadDataValueTypes(client, urlBuilder, entity, ReadBackTimeoutMs)))
 				: ODataWriteVerification.Unverified(failure);
 		} catch (Exception ex) {
 			// The write already happened: nothing on the read-back path may surface as a failed write.
@@ -218,8 +220,13 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		Func<IReadOnlyDictionary<string, string>?>? loadPropertyTypes = null) {
 		Dictionary<string, ODataWriteVerification> outcomes = new(StringComparer.OrdinalIgnoreCase);
 		try {
-			VerifyRecordsCore(client, urlBuilder, entity, records, new TypeSource(propertyTypes, loadPropertyTypes),
-				remainingBudgetMs, cancellationToken, outcomes);
+			TypeSource types = new(propertyTypes, loadPropertyTypes, () => {
+				int remaining = remainingBudgetMs();
+				return remaining < MinReadBudgetMs || cancellationToken.IsCancellationRequested
+					? null
+					: ReadDataValueTypes(client, urlBuilder, entity, Math.Min(ReadBackTimeoutMs, remaining));
+			});
+			VerifyRecordsCore(client, urlBuilder, entity, records, types, remainingBudgetMs, cancellationToken, outcomes);
 		} catch (Exception ex) {
 			ODataWriteVerification failed = ODataWriteVerification.ReadBackFailed(ex);
 			foreach (ODataSentRecord record in records.Where(record => record.Id is not null)) {
@@ -251,11 +258,34 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	/// The entity's field types: the map known up front, and a loader tried once - only when a comparison needs a
 	/// type the map does not hold.
 	/// </summary>
+	/// <summary>
+	/// The field types a comparison may need: the <c>$metadata</c> Edm types (given, or loaded once on demand), and
+	/// the Creatio data value types of the entity schema, read once and only when a date match needs them.
+	/// </summary>
 	private sealed class TypeSource(IReadOnlyDictionary<string, string>? known,
-		Func<IReadOnlyDictionary<string, string>?>? loader) {
+		Func<IReadOnlyDictionary<string, string>?>? loader,
+		Func<IReadOnlyDictionary<string, int>?>? dataValueTypesLoader) {
 
 		private IReadOnlyDictionary<string, string>? _types = known;
 		private bool _loadTried = known is not null || loader is null;
+		private IReadOnlyDictionary<string, int>? _dataValueTypes;
+		private bool _dataValueTypesTried = dataValueTypesLoader is null;
+
+		/// <summary>The Creatio kind of a date column; unknown when the schema could not be read.</summary>
+		public ODataDateColumnKind DateKindOf(string field) {
+			if (!_dataValueTypesTried) {
+				_dataValueTypesTried = true;
+				_dataValueTypes = dataValueTypesLoader!();
+			}
+			if (_dataValueTypes is null || !_dataValueTypes.TryGetValue(field, out int dataValueType)) {
+				return ODataDateColumnKind.Unknown;
+			}
+			return dataValueType switch {
+				DateTimeDataValueType => ODataDateColumnKind.DateTime,
+				DateDataValueType => ODataDateColumnKind.Date,
+				_ => ODataDateColumnKind.Unknown
+			};
+		}
 
 		/// <summary>The map as known now, without loading it.</summary>
 		public IReadOnlyDictionary<string, string>? Known => _types;
@@ -350,6 +380,31 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	private static void PushFrontInPieces(LinkedList<List<PendingRecord>> chunks, List<PendingRecord> chunk, int size) {
 		for (int start = (chunk.Count - 1) / size * size; start >= 0; start -= size) {
 			chunks.AddFirst(chunk.GetRange(start, Math.Min(size, chunk.Count - start)));
+		}
+	}
+
+	/// <summary>Creatio's DateTime data value type.</summary>
+	private const int DateTimeDataValueType = 7;
+
+	/// <summary>Creatio's Date data value type.</summary>
+	private const int DateDataValueType = 8;
+
+	/// <summary>
+	/// The Creatio data value type of every column of the entity, by column name; <see langword="null"/> when the
+	/// schema cannot be read. The entity set name is the schema name. A failure never fails the write: the date match
+	/// it would have decided stays unconfirmed.
+	/// </summary>
+	private static IReadOnlyDictionary<string, int>? ReadDataValueTypes(IApplicationClient client,
+		IServiceUrlBuilder urlBuilder, string entity, int timeoutMs) {
+		try {
+			RuntimeEntitySchemaResult schema = RuntimeEntitySchemaReader.Read(client, urlBuilder, entity, timeoutMs);
+			Dictionary<string, int> types = new(StringComparer.OrdinalIgnoreCase);
+			foreach (RuntimeEntitySchemaColumnResult column in schema.Columns) {
+				types.TryAdd(column.Name, column.DataValueType);
+			}
+			return types;
+		} catch (Exception) {
+			return null;
 		}
 	}
 
@@ -571,6 +626,13 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			if (match == ODataValueMatch.Unconfirmed && types.TypeOf(field) is null && types.TryLoad()
 				&& types.TypeOf(field) is { } loadedType) {
 				match = ODataStoredValueComparer.Match(sentValue, storedValue, loadedType);
+			}
+			// $metadata types a Date and a DateTime column alike; the entity schema tells a stored UTC midnight of
+			// the sent date apart: the calendar date of a Date column, or another instant on a DateTime column.
+			if (match == ODataValueMatch.Unconfirmed
+				&& ODataStoredValueComparer.NeedsDateColumnKind(sentValue, storedValue, types.TypeOf(field))
+				&& types.DateKindOf(field) is var dateKind and not ODataDateColumnKind.Unknown) {
+				match = ODataStoredValueComparer.Match(sentValue, storedValue, types.TypeOf(field), dateKind);
 			}
 			switch (match) {
 				case ODataValueMatch.Unconfirmed:

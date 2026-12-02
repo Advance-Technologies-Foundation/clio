@@ -69,6 +69,111 @@ public sealed class ODataWriteVerifierTests {
 			ODataWriteVerifier.ReadBackTimeoutMs, 1);
 	}
 
+	/// <summary>A RuntimeEntitySchemaRequest answer declaring one column of <paramref name="dataValueType"/>.</summary>
+	private static string SchemaWithColumn(string column, int dataValueType) =>
+		"{\"success\":true,\"schema\":{\"uId\":\"" + Guid.NewGuid() + "\",\"name\":\"Contact\",\"columns\":{\"items\":{"
+		+ "\"" + Guid.NewGuid() + "\":{\"uId\":\"" + Guid.NewGuid() + "\",\"name\":\"" + column + "\",\"dataValueType\":"
+		+ dataValueType + "}}}}}";
+
+	private void StoreBirthDateAtUtcMidnight(string schemaAnswer) {
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"Name\":\"Q1\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Is<string>(body => body.Contains("\"Name\":\"Contact\"")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(schemaAnswer);
+	}
+
+	private static readonly IReadOnlyDictionary<string, string> DateTimeOffsetTypes =
+		new Dictionary<string, string> { ["BirthDate"] = "Edm.DateTimeOffset", ["Name"] = "Edm.String" };
+
+	[Test]
+	[Description("A DateTime column (data value type 7) whose sent time was reset to UTC midnight is a divergence: the entity schema tells it from a Date column, which $metadata types alike (ENG-107611).")]
+	public void VerifyRecord_Should_Report_A_DateTime_Reset_To_Midnight_As_Diverged() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight(SchemaWithColumn("BirthDate", 7));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"Name\":\"Q1\",\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Diverged.Should().ContainSingle(because: "a DateTime column keeps the instant, and the stored one is another")
+			.Which.Field.Should().Be("BirthDate", because: "the divergence names the reset field");
+		result.Note.Should().BeNull(because: "the schema decided the match, so nothing was left unconfirmed");
+		_client.Received(1).ExecutePostRequest(Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"Name\":\"Contact\"")), ODataWriteVerifier.ReadBackTimeoutMs, 1, 1);
+	}
+
+	[Test]
+	[Description("A Date column (data value type 8) keeps only the calendar date, so the sent date stored as UTC midnight is the same value and the field counts as compared.")]
+	public void VerifyRecord_Should_Accept_The_Calendar_Date_Of_A_Date_Column() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight(SchemaWithColumn("BirthDate", 8));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00+03:00\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeTrue(because: "the Date column's calendar date was compared and matched");
+		result.Diverged.Should().BeEmpty(because: "a Date column dropping the time is not a changed value");
+		result.Note.Should().BeNull(because: "nothing was left unconfirmed");
+	}
+
+	[Test]
+	[Description("When the entity schema cannot be read, a stored UTC midnight of the sent date stays unconfirmed with a note: never a false divergence, never counted as compared.")]
+	public void VerifyRecord_Should_Leave_The_Midnight_Match_Unconfirmed_When_The_Schema_Is_Not_Read() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight("{\"success\":false,\"errorInfo\":{\"message\":\"denied\"}}");
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeFalse(because: "the only sent field could not be confirmed");
+		result.Diverged.Should().BeEmpty(because: "without the column kind the comparer cannot claim a divergence");
+		result.Note.Should().Contain("BirthDate", because: "the note names the field that was not compared");
+	}
+
+	[Test]
+	[Description("The entity schema is read only when a date match needs it: a write whose values match literally sends no RuntimeEntitySchemaRequest.")]
+	public void VerifyRecord_Should_Not_Read_The_Schema_When_No_Date_Match_Needs_It() {
+		// Arrange
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"BirthDate\":\"2026-07-14T15:30:00Z\"}}");
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeTrue(because: "the value was stored as sent");
+		_client.DidNotReceiveWithAnyArgs().ExecutePostRequest(null!, null!, 0, 0, 0);
+	}
+
+	[Test]
+	[Description("A batch reads the entity schema once, however many rows need the column kind, and reports each DateTime reset as a divergence.")]
+	public void VerifyRecords_Should_Read_The_Schema_Once_Per_Batch() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 3)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"value\":[" + string.Join(",", records.Select(record =>
+				$"{{\"Id\":\"{record.Id}\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}")) + "]}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(SchemaWithColumn("BirthDate", 7));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, DateTimeOffsetTypes, () => 60_000);
+
+		// Assert
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Diverged.Count == 1,
+			because: "every row's DateTime was reset to midnight");
+		_client.ReceivedWithAnyArgs(1).ExecutePostRequest(null!, null!, 0, 0, 0);
+	}
+
 	[Test]
 	[Description("A record stored exactly as sent, up to GUID case and a time-zone form, is verified with no divergence.")]
 	public void VerifyRecord_Should_Report_No_Divergence_When_The_Values_Match() {

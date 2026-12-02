@@ -175,7 +175,9 @@ public sealed class ODataCreateTool(
 		"By default (verify=true) the created rows are then read back by Id (a few batched GETs within the same time budget) " +
 		"and compared with what was sent: a row's 'diverged' lists each field Creatio stored with a different value " +
 		"(field, sent, stored) - typically an entity rule that replaced it during the save; the row stays created and the " +
-		"summary's 'diverged' counts such rows. A failed read-back never fails a row: verified=false with verification-note. " +
+		"summary's 'diverged' counts such rows. A failed read-back never fails a row: verified=false with verification-note, " +
+		"and the summary's 'unchecked' counts the created rows the read-back did not check - read it beside 'diverged', " +
+		"which covers only the checked rows. " +
 		"A value an asynchronous business process changes later is not seen. verify=false skips the read-back. " +
 		"Common synonyms of rows - payload, values, body or data (a single object is wrapped into one row) - are accepted and reported in warnings; sending one together with rows or rows-file is rejected as ambiguous. " +
 		"A date-time value without a UTC designator or offset (e.g. '2024-01-01T04:00:00') fails its row before any " +
