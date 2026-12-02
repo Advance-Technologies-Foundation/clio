@@ -13,6 +13,16 @@ DESCRIPTION
     new keys only; resourcesUpdated counts existing keys whose en-US value changed.
     An append dry run reports both counts as the save would; a replace dry run
     reports 0.
+    A body-only save carries every stored resource entry forward. To undo
+    resource registrations you added, pass --remove-resources with a JSON array
+    of keys: the save removes those entries (every culture) from the page's own
+    localizableStrings and lists them in removedResourceKeys. It always requires
+    an explicit --expected-checksum (the .clio-pages baseline does not replace
+    it), refuses --force, and is refused when the checksum could
+    not be compared (blank server checksum), when the saved body still
+    references a key, or when --resources also passes it. A key not registered on
+    the page itself is a warning. Send the body you want stored (for a rollback,
+    the restored body); a dry run lists what the save would remove.
     Resource saves warn that a stale push-workspace can revert them:
     preserve local edits, capture the affected package with restore-workspace
     (pull-workspace), and review metadata and culture XML before pushing. Follow
@@ -441,6 +451,10 @@ OPTIONS
                                        and deliberately overwrite out-of-band
                                        changes
 
+    --remove-resources                 JSON array of resource keys to remove
+                                       from the page's own localizableStrings;
+                                       requires --expected-checksum
+
     --uri                    -u       Application uri
 
     --Password               -p       User password
@@ -457,6 +471,10 @@ EXAMPLE
 
     clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" -e dev
         save the edited raw Freedom UI body to the registered dev environment
+
+    clio update-page --schema-name UsrTodo_FormPage --body-file original-body.js --remove-resources "[\"UsrAddedButton_caption\"]" --expected-checksum 5f1c0e8a -e dev
+        restore the original body and remove the resource key added since, only
+        while the page checksum is still 5f1c0e8a
 
     clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --resources "{\"UsrDetailsTab_caption\":\"Details\"}" -e dev
         save the page and register the missing child-schema localizable string

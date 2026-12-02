@@ -1142,6 +1142,16 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public List<string> UpdatedResourceKeys { get; set; }
 
+	/// <summary>
+	/// Gets or sets the keys whose registrations the <c>remove-resources</c> argument removed (or, on a dry run, would
+	/// remove) from the page's own <c>localizableStrings</c>; <c>null</c> when nothing was removed.
+	/// </summary>
+	[DataMember(Name = "removedResourceKeys")]
+	[JsonProperty("removedResourceKeys", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("removedResourceKeys")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public List<string> RemovedResourceKeys { get; set; }
+
 	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("warnings")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
