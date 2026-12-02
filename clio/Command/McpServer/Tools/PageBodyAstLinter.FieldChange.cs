@@ -293,7 +293,15 @@ internal static partial class PageBodyAstLinter {
 	private static string ExportSuffixFree(string function) =>
 		function.EndsWith(ExportSuffix, StringComparison.Ordinal) ? function[..^ExportSuffix.Length] : function;
 
+	// The properties of the object the factory returns: a concise arrow body (`() => ({ save })`), or each `return`
+	// of a block body, directly or through a local variable.
 	private static IEnumerable<(string Key, Node Value)> ExportedProperties(IFunction factory) {
+		if (factory.Body is ObjectExpression concise) {
+			foreach (Property property in concise.Properties.OfType<Property>()) {
+				yield return (TryGetStaticPropertyName(property), property.Value);
+			}
+			yield break;
+		}
 		if (factory.Body is not FunctionBody body) {
 			yield break;
 		}

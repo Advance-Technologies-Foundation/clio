@@ -392,6 +392,9 @@ internal static partial class PageBodyAstLinter {
 	/// </summary>
 	private sealed class LintFindingBudget(bool uncapped = false) {
 
+		/// <summary>True for <c>lint-page</c>, which hands every finding to its caller.</summary>
+		public bool Uncapped => uncapped;
+
 		private readonly List<PageBodyLintFinding> _findings = new();
 		private readonly Dictionary<string, int> _reported = new(StringComparer.Ordinal);
 		private readonly Dictionary<string, SuppressedRuleCount> _suppressed = new(StringComparer.Ordinal);
@@ -629,9 +632,10 @@ internal static partial class PageBodyAstLinter {
 	private readonly record struct OmittedCallLocation(int Line, int Column);
 
 	/// <summary>
-	/// Accumulates the rule's findings so the dedupe and the cap apply across the whole walk.
+	/// Accumulates the rule's findings so the dedupe and the cap apply across the whole walk. Uncapped
+	/// (<c>lint-page</c>) reports every distinct name; the cap applies to validate-page and the save paths only.
 	/// </summary>
-	private sealed class UndefinedCallBudget {
+	private sealed class UndefinedCallBudget(bool uncapped = false) {
 
 		private readonly HashSet<string> _omitted = new(StringComparer.Ordinal);
 		private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
@@ -659,7 +663,7 @@ internal static partial class PageBodyAstLinter {
 				OmittedOccurrenceCount++;
 				return false;
 			}
-			if (_reported.Count >= MaxUndefinedSectionCallNames) {
+			if (!uncapped && _reported.Count >= MaxUndefinedSectionCallNames) {
 				// Bounded on purpose. This set exists only to count DISTINCT omitted names for the one summary
 				// line, and a generated page can carry tens of thousands of them: 50,000 distinct names retained
 				// about 2.94 MB and 100,000 about 6.07 MB while the response still returned 21 findings. Past the
@@ -726,7 +730,7 @@ internal static partial class PageBodyAstLinter {
 			unconditional: true);
 		DeclareBlockNames(ast.Body, scriptScope, depth: 0, assignmentsAlwaysRun: true);
 		CheckDesignerUnsafeFactoryStatements(factories, budget);
-		SectionScanState state = new(globalScope, factories, sections, budget, new UndefinedCallBudget());
+		SectionScanState state = new(globalScope, factories, sections, budget, new UndefinedCallBudget(budget.Uncapped));
 		ScanForUndefinedSectionCalls(ast, scriptScope, insideSection: false, depth: 0, strict,
 			unconditional: true, state);
 		if (state.DistinctNameBudget.OmittedOccurrenceCount > 0

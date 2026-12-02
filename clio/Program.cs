@@ -375,20 +375,23 @@ internal class Program {
 			result = normalizedArgs;
 		}
 
-		result = NormalizeEntityColumnArgs(result);
+		result = MergeRepeatedSequenceOption(result, "create-entity-schema", "--column");
+		result = MergeRepeatedSequenceOption(result, "lint-page", "--module");
 		result = NormalizeGetSysSettingArgs(result);
 		return NormalizeJsonFlagArgs(result);
 	}
 
-	// CommandLineSDK rejects repeated sequence option names too. Gather complete --column
-	// groups before parsing, retaining payload tokens verbatim and leaving malformed groups
-	// to the parser so a missing value cannot silently create an incomplete schema.
-	private static string[] NormalizeEntityColumnArgs(string[] args) {
-		if (args.Length < 2 || args[0] != "create-entity-schema") {
+	// CommandLineSDK rejects a repeated option name, sequence options included. Gather every group of
+	// <option> (`create-entity-schema --column`, `lint-page --module`) into one before parsing, retaining
+	// the values verbatim and leaving malformed groups to the parser so a missing value cannot silently drop
+	// input (an incomplete schema, an unlinted module).
+	private static string[] MergeRepeatedSequenceOption(string[] args, string verb, string option) {
+		if (args.Length < 2 || args[0] != verb) {
 			return args;
 		}
+		string inlinePrefix = option + "=";
 		List<string> output = [];
-		List<string> columns = [];
+		List<string> values = [];
 		int insertionIndex = -1;
 		int groups = 0;
 		int index = 0;
@@ -398,32 +401,32 @@ internal class Program {
 				output.AddRange(args.Skip(index));
 				break;
 			}
-			if (token != "--column" && !token.StartsWith("--column=", StringComparison.Ordinal)) {
+			if (token != option && !token.StartsWith(inlinePrefix, StringComparison.Ordinal)) {
 				output.Add(token);
 				index++;
 				continue;
 			}
 			insertionIndex = insertionIndex < 0 ? output.Count : insertionIndex;
 			groups++;
-			List<string> group = ReadColumnGroup(args, ref index);
+			List<string> group = ReadOptionGroup(args, inlinePrefix, ref index);
 			if (group.Count == 0 || group.Any(string.IsNullOrWhiteSpace)) {
 				return args;
 			}
-			columns.AddRange(group);
+			values.AddRange(group);
 		}
 		if (groups < 2) {
 			return args;
 		}
-		output.Insert(insertionIndex, "--column");
-		output.InsertRange(insertionIndex + 1, columns);
+		output.Insert(insertionIndex, option);
+		output.InsertRange(insertionIndex + 1, values);
 		return output.ToArray();
 	}
 
-	private static List<string> ReadColumnGroup(string[] args, ref int index) {
+	private static List<string> ReadOptionGroup(string[] args, string inlinePrefix, ref int index) {
 		string token = args[index++];
 		List<string> values = [];
-		if (token.StartsWith("--column=", StringComparison.Ordinal)) {
-			values.Add(token["--column=".Length..]);
+		if (token.StartsWith(inlinePrefix, StringComparison.Ordinal)) {
+			values.Add(token[inlinePrefix.Length..]);
 		}
 		while (index < args.Length && !args[index].StartsWith("-", StringComparison.Ordinal)) {
 			values.Add(args[index++]);

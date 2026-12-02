@@ -339,6 +339,27 @@ public class ComponentRegistryClient : IComponentRegistryClient {
 		throw new ComponentRegistryUnavailableException(requestedVersion, _cdnBaseUrl, _flavor.LocalFileEnvironmentVariable);
 	}
 
+	/// <summary>
+	/// The cache-only read of <see cref="IRequestRegistryClient.TryGetCachedAsync"/>, shared by every flavor: the local
+	/// override, then the file cache for exactly <paramref name="version"/>; never the CDN, never <c>latest</c> in place
+	/// of another version, and no background refresh.
+	/// </summary>
+	public async Task<ComponentRegistryFetchResult?> TryGetCachedAsync(string version,
+		CancellationToken cancellationToken = default) {
+		if (string.IsNullOrWhiteSpace(version)) {
+			version = LatestVersion;
+		}
+		Stream? local = TryOpenLocalOverride(version);
+		if (local is not null) {
+			return new ComponentRegistryFetchResult(local, version, ComponentRegistrySource.Local);
+		}
+		ComponentRegistryCacheReadResult? cached = await _cacheStore.TryReadAsync(version, cancellationToken)
+			.ConfigureAwait(false);
+		return cached is null
+			? null
+			: new ComponentRegistryFetchResult(cached.Content, version, ComponentRegistrySource.FileCache);
+	}
+
 	/// <inheritdoc />
 	public async Task<bool> RefreshAsync(string version, CancellationToken cancellationToken = default) {
 		if (string.IsNullOrWhiteSpace(version)) {
@@ -577,14 +598,22 @@ public sealed class MobileComponentRegistryClient : ComponentRegistryClient, IMo
 }
 
 /// <summary>
-/// Marker interface that selects the requests-flavored registry client at DI time.
-/// Adds no new methods over <see cref="IComponentRegistryClient"/> — the byte-transport
-/// contract is identical, the implementation is the same <see cref="ComponentRegistryClient"/>
-/// type, only the constructor-time <see cref="RegistryFlavor"/> differs. The payload it
-/// serves (<c>RequestRegistry.json</c>) has its own envelope, parsed by
+/// Selects the requests-flavored registry client at DI time. The byte-transport contract is
+/// that of <see cref="IComponentRegistryClient"/>, the implementation is the same
+/// <see cref="ComponentRegistryClient"/> type, only the constructor-time <see cref="RegistryFlavor"/>
+/// differs. The payload it serves (<c>RequestRegistry.json</c>) has its own envelope, parsed by
 /// <c>RequestInfoCatalog</c> rather than <c>ComponentInfoCatalog</c>.
 /// </summary>
 public interface IRequestRegistryClient : IComponentRegistryClient {
+	/// <summary>
+	/// Reads exactly <paramref name="version"/> from the local override or the file cache, fresh or stale, with no
+	/// CDN call and no fallback to <c>latest</c>. Used by the offline <c>lint-page</c>, which must neither reach the
+	/// network nor lint against another version's data.
+	/// </summary>
+	/// <param name="version">The version to read; null or empty reads <c>latest</c>.</param>
+	/// <param name="cancellationToken">Cancels the read.</param>
+	/// <returns>The payload, or null when neither the override nor the cache holds that version.</returns>
+	Task<ComponentRegistryFetchResult?> TryGetCachedAsync(string version, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

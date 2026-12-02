@@ -36,9 +36,12 @@ A file passed with --module that is not a client module (its factory returns
 page sections) is linted as a page.
 
 undocumented-platform-api compares the crt.*Request names the code sends
-with the request registry of --platform-version (latest when omitted, read
-from the local cache, then the CDN) and the requests the installed
-page-schema-handlers-requests guide names. When either source is not
+with the request registry of exactly --platform-version (latest when
+omitted) and the requests the installed page-schema-handlers-requests guide
+names. lint-page reads the registry only from the local cache (or the
+CLIO_REQUEST_REGISTRY_LOCAL_FILE override): it never calls the CDN and never
+uses another version in its place. Cache a version online with
+clio component-registry-refresh --version <x.y.z>. When either source is not
 available the rule does not run and is listed under "skipped" with the
 reason; the other rules still run.
 
@@ -65,8 +68,8 @@ cliogate and an environment are not required.
 | Option | Description |
 |---|---|
 | `--page` | Path of the page body file, for example the `body.js` get-page writes. |
-| `--module` | Paths of client module files, given once and separated by spaces: `--module a.js b.js`. |
-| `--platform-version` | Platform version, for example `8.3.1`, whose request registry lists the documented requests. Latest when omitted. |
+| `--module` | Path of a client module file. Repeat it for several modules (`--module a.js --module b.js`); several paths after one `--module` (`--module a.js b.js`) work too. |
+| `--platform-version` | Platform version, for example `8.3.1`, whose request registry lists the documented requests, read from the local cache only. Latest when omitted. |
 | `--entity` | Entity the page opens records of. Read from the page's primary data source when omitted. Used by `widget-filter-pinned-record`. |
 | `--list-page` | The page is a list page: it opens no record, so a widget filtered to a record of its own entity is not reported as pinned. |
 
@@ -88,7 +91,7 @@ clio lint-page --page .clio-pages/UsrApp_FormPage/body.js
 Lint a page together with two of its client modules:
 
 ```bash
-clio lint-page --page body.js --module UsrAppModule.js UsrAppHelpers.js --platform-version 8.3.1
+clio lint-page --page body.js --module UsrAppModule.js --module UsrAppHelpers.js --platform-version 8.3.1
 ```
 
 ## Notes

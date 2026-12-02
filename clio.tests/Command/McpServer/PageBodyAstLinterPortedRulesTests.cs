@@ -285,6 +285,29 @@ internal class PageBodyAstLinterPortedRulesTests {
 		findings[0].Data["element"].Should().Be("Chart", because: "the finding names the widget");
 	}
 
+	[TestCase("[{ \"operation\": \"insert\", \"path\": [\"dataSources\"], \"propertyName\": \"PDS\", "
+		+ "\"values\": { \"type\": \"crt.EntityDataSource\", \"config\": { \"entitySchemaName\": \"Account\" } } }]",
+		TestName = "insert at dataSources with propertyName")]
+	[TestCase("[{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\"], "
+		+ "\"values\": { \"config\": { \"entitySchemaName\": \"Account\" } } }]",
+		TestName = "merge at dataSources.PDS")]
+	[TestCase("[{ \"operation\": \"merge\", \"path\": [], \"values\": { \"primaryDataSourceName\": \"MainDS\" } }, "
+		+ "{ \"operation\": \"insert\", \"path\": [\"dataSources\"], \"propertyName\": \"MainDS\", "
+		+ "\"values\": { \"type\": \"crt.EntityDataSource\", \"config\": { \"entitySchemaName\": \"Account\" } } }]",
+		TestName = "insert of a renamed primary data source")]
+	[Description("The page's object is read from every model-config diff shape that defines the primary data source")]
+	public void Lint_ShouldReadPageObject_FromDataSourceDiffOperations(string modelConfigDiff) {
+		// Arrange
+		string body = Page(viewConfigDiff: Widget(Filter("Account")), modelConfigDiff: modelConfigDiff);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleWidgetFilterPinnedRecord);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the diff makes Account the page's object, and the filter pins one Account");
+		findings[0].Data["recordId"].Should().Be(RecordId, because: "the finding names the pinned record");
+	}
+
 	[Test]
 	[Description("On a list page, or for another object, the page-object case is off; a column bound by dependencies is still checked")]
 	public void Lint_ShouldApplyListPageAndDependencies_ToPinnedFilter() {
@@ -411,6 +434,25 @@ internal class PageBodyAstLinterPortedRulesTests {
 		withoutModule.Should().BeEmpty(because: "a module that was not passed cannot be followed");
 		withModule.Should().HaveCount(2, because: "the module saves, and the saver tests no attribute, so the plain write starts it");
 		withModule[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
+	}
+
+	[TestCase("define(\"UsrMod\", [], () => ({\n  persist: async (r) => { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); }\n}));",
+		TestName = "concise arrow factory, inline export")]
+	[TestCase("define(\"UsrMod\", [], () => {\n  async function persist(r) { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); }\n"
+		+ "  return { persist };\n});", TestName = "arrow factory with a block body")]
+	[Description("A save is followed into a module whose AMD factory is an arrow function, concise or with a block body")]
+	public void Lint_ShouldFollowModuleSave_WhenFactoryIsAnArrowFunction(string moduleBody) {
+		// Arrange
+		string handlers = "[" + Handler("crt.HandleViewModelAttributeChangeRequest", "await UsrMod.persist(request);") + "]";
+		string body = Page(handlers, deps: "[\"UsrMod\"]", parameters: "UsrMod");
+		PageLintOptions options = new() {Modules = new Dictionary<string, Script> {["UsrMod"] = Parse(moduleBody)}};
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord, options);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the change handler saves through the module's exported persist");
+		findings[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
 	}
 
 	[TestCase("if (request.attributeName !== \"Status\") { return next?.handle(request); }\nawait saveIt(request);")]

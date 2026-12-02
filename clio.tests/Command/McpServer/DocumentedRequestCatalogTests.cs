@@ -22,21 +22,34 @@ namespace Clio.Tests.Command.McpServer;
 [Property("Module", "McpServer")]
 public sealed class DocumentedRequestCatalogTests {
 
+	private const string CachedRegistryJson =
+		"{ \"requests\": [ { \"requestType\": \"crt.ClosePageRequest\" } ], \"references\": {} }";
+
 	private IRequestInfoCatalog _registry;
+	private IRequestRegistryClient _registryClient;
 	private IKnowledgeGuidanceSource _guidance;
 	private DocumentedRequestCatalog _sut;
 
 	[SetUp]
 	public void SetUp() {
 		_registry = Substitute.For<IRequestInfoCatalog>();
+		_registryClient = Substitute.For<IRequestRegistryClient>();
 		_guidance = Substitute.For<IKnowledgeGuidanceSource>();
-		_sut = new DocumentedRequestCatalog(_registry, _guidance);
+		_sut = new DocumentedRequestCatalog(_registry, _registryClient, _guidance);
 	}
 
-	private void Registry(params string[] requestTypes) =>
-		_registry.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new RequestCatalogState(
+	private void Cached(string version, string json) =>
+		_registryClient.TryGetCachedAsync(version, Arg.Any<CancellationToken>()).Returns(new ComponentRegistryFetchResult(
+			new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(json)), version, ComponentRegistrySource.FileCache));
+
+	private void Registry(params string[] requestTypes) => RegistryResolving(null, requestTypes);
+
+	// The registry answers with `resolvedVersion`, or with the version it was asked for when that is null.
+	private void RegistryResolving(string resolvedVersion, params string[] requestTypes) =>
+		_registry.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call => new RequestCatalogState(
 			requestTypes.Select(type => new RequestRegistryEntry {RequestType = type}).ToList(),
-			new Dictionary<string, RequestRegistryEntry>(), "8.3.0", ComponentRegistrySource.FileCache));
+			new Dictionary<string, RequestRegistryEntry>(), resolvedVersion ?? call.ArgAt<string>(0),
+			ComponentRegistrySource.FileCache));
 
 	private void Guide(string text, KnowledgeArticleLookupStatus status = KnowledgeArticleLookupStatus.Active) =>
 		_guidance.FindByName(DocumentedRequestCatalog.RequestGuideName).Returns(new KnowledgeArticleLookup(status,
@@ -121,6 +134,56 @@ public sealed class DocumentedRequestCatalogTests {
 		// Assert
 		list.Names.Should().BeNull(because: "without the guide the list is incomplete");
 		list.SkipReason.Should().Contain(status.ToString(), because: "the reason carries the lookup status");
+	}
+
+	[Test]
+	[Description("A registry that answers `latest` for a requested version gives no list, so another version's requests are never used")]
+	public async Task LoadAsync_ShouldSkip_WhenRegistryFallsBackToAnotherVersion() {
+		// Arrange
+		RegistryResolving("latest", "crt.ClosePageRequest");
+		Guide("crt.OpenPageRequest");
+
+		// Act
+		DocumentedRequestList list = await _sut.LoadAsync("8.2.1");
+
+		// Assert
+		list.Names.Should().BeNull(because: "latest's request list is not the list of 8.2.1");
+		list.SkipReason.Should().Contain("8.2.1").And.Contain("latest", because: "the reason names both versions");
+	}
+
+	[Test]
+	[Description("The offline load reads exactly the requested version from the cache and never the online chain")]
+	public async Task LoadCachedAsync_ShouldReadTheCachedVersion_WithoutTheOnlineChain() {
+		// Arrange
+		Cached("8.2.1", CachedRegistryJson);
+		Guide("crt.OpenPageRequest");
+
+		// Act
+		DocumentedRequestList list = await _sut.LoadCachedAsync(" 8.2.1 ");
+
+		// Assert
+		list.Names.Should().BeEquivalentTo(["crt.ClosePageRequest", "crt.OpenPageRequest"],
+			because: "the cached registry of the version and the guide are joined as online");
+		await _registryClient.Received(1).TryGetCachedAsync("8.2.1", Arg.Any<CancellationToken>());
+		await _registry.DidNotReceive().LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+	}
+
+	[Test]
+	[Description("A version that is not cached gives no list and says how to cache it, instead of reaching the network")]
+	public async Task LoadCachedAsync_ShouldSkip_WhenTheVersionIsNotCached() {
+		// Arrange
+		_registryClient.TryGetCachedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+			.Returns((ComponentRegistryFetchResult)null);
+		Guide("crt.OpenPageRequest");
+
+		// Act
+		DocumentedRequestList list = await _sut.LoadCachedAsync("8.2.1");
+
+		// Assert
+		list.Names.Should().BeNull(because: "lint-page is offline, so an uncached version cannot be checked");
+		list.SkipReason.Should().Contain("component-registry-refresh --version 8.2.1",
+			because: "the reason tells the caller how to cache the version");
+		await _registry.DidNotReceive().LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
 	}
 
 	[Test]

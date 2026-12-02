@@ -202,18 +202,40 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// The page's own object: the `entitySchemaName` of its primary data source (`primaryDataSourceName`, default PDS).
+	// The data source is found in every shape a model config writes it: as a property named after it (`modelConfig`,
+	// or a merge at `["dataSources"]`), as an insert at `["dataSources"]` with `propertyName` naming it, or as a merge
+	// at `["dataSources", "<name>"]`; in the last two the definition is the operation's `values`.
 	private static string PageEntityOf(IReadOnlyList<Property> configSections) {
-		List<Node> modelSections = configSections
-			.Where(p => TryGetStaticPropertyName(p) is "modelConfig" or "modelConfigDiff").Select(p => p.Value).ToList();
-		string primary = modelSections.SelectMany(DescendantsAndSelf).OfType<Property>()
+		List<Node> modelNodes = configSections
+			.Where(p => TryGetStaticPropertyName(p) is "modelConfig" or "modelConfigDiff")
+			.SelectMany(p => DescendantsAndSelf(p.Value)).ToList();
+		string primary = modelNodes.OfType<Property>()
 			.Where(p => TryGetStaticPropertyName(p) == "primaryDataSourceName")
 			.Select(p => (p.Value as Literal)?.Value as string).FirstOrDefault(name => name is not null)
 			?? DefaultPrimaryDataSource;
-		return modelSections.SelectMany(DescendantsAndSelf).OfType<Property>()
-			.Where(p => TryGetStaticPropertyName(p) == primary && p.Value is ObjectExpression)
-			.Select(p => ValueOf((ObjectExpression)p.Value, "config") is ObjectExpression config
+		IEnumerable<ObjectExpression> named = modelNodes.OfType<Property>()
+			.Where(p => TryGetStaticPropertyName(p) == primary).Select(p => p.Value).OfType<ObjectExpression>();
+		IEnumerable<ObjectExpression> operated = modelNodes.OfType<ObjectExpression>()
+			.Where(operation => DataSourceOperationTarget(operation) == primary)
+			.Select(operation => ValueOf(operation, "values")).OfType<ObjectExpression>();
+		return named.Concat(operated)
+			.Select(source => ValueOf(source, "config") is ObjectExpression config
 				? StringValueOf(config, "entitySchemaName") : null)
 			.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+	}
+
+	// The data source a model-config diff operation defines: `propertyName` of an operation at `["dataSources"]`, or
+	// the second step of an operation at `["dataSources", "<name>"]`. Null for any other operation.
+	private static string DataSourceOperationTarget(ObjectExpression operation) {
+		if (ValueOf(operation, "path") is not ArrayExpression path
+			|| path.Elements.FirstOrDefault() is not Literal {Value: "dataSources"}) {
+			return null;
+		}
+		return path.Elements.Count switch {
+			1 => StringValueOf(operation, "propertyName"),
+			2 => (path.Elements[1] as Literal)?.Value as string,
+			_ => null
+		};
 	}
 
 	#endregion

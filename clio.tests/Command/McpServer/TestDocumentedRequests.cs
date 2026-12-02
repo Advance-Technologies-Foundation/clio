@@ -18,6 +18,7 @@ internal static class TestDocumentedRequests {
 	private static IDocumentedRequestCatalog Returning(DocumentedRequestList list) {
 		IDocumentedRequestCatalog catalog = Substitute.For<IDocumentedRequestCatalog>();
 		catalog.LoadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(list);
+		catalog.LoadCachedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(list);
 		return catalog;
 	}
 }

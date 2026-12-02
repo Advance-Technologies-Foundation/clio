@@ -22,9 +22,11 @@ public sealed class LintPageOptions {
 	[Option("page", Required = false, HelpText = "Path of the page body file, for example the body.js get-page writes")]
 	public string Page { get; set; }
 
-	/// <summary>Gets or sets the paths of client module files, given once and separated by spaces.</summary>
+	/// <summary>
+	/// Gets or sets the paths of client module files: <c>--module a.js --module b.js</c>, or <c>--module a.js b.js</c>.
+	/// </summary>
 	[Option("module", Required = false,
-		HelpText = "Paths of client module files (define(\"Name\", [deps], function (...) { ... })), separated by spaces: --module a.js b.js")]
+		HelpText = "Path of a client module file (define(\"Name\", [deps], function (...) { ... })); repeat it for several: --module a.js --module b.js")]
 	public IEnumerable<string> Modules { get; set; }
 
 	/// <summary>
@@ -109,7 +111,7 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 		if (!string.IsNullOrWhiteSpace(options.Page) && !TryRead(options.Page, out page)) {
 			return 1;
 		}
-		DocumentedRequestList documented = documentedRequests.LoadAsync(options.PlatformVersion).GetAwaiter().GetResult();
+		DocumentedRequestList documented = documentedRequests.LoadCachedAsync(options.PlatformVersion).GetAwaiter().GetResult();
 		PageLintOptions lintOptions = new() {
 			Uncapped = true,
 			DocumentedRequests = documented.Names,

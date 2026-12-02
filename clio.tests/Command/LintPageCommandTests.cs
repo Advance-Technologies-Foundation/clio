@@ -1,9 +1,11 @@
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using System.Text.Json;
+using Clio;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using CommandLine;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
@@ -59,7 +61,7 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 		_modulePath = FileSystem.Path.Combine(root, "module.js");
 		FileSystem.AddFile(_pagePath, new MockFileData(PageBody));
 		FileSystem.AddFile(_modulePath, new MockFileData(ModuleBody));
-		_documented.LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+		_documented.LoadCachedAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
 			.Returns(new DocumentedRequestList(null, "not loaded in this test"));
 	}
 
@@ -104,7 +106,7 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 	[Description("lint-page runs undocumented-platform-api when the documented list is available")]
 	public void Execute_ShouldReportUndocumentedRequest_WhenListIsAvailable() {
 		// Arrange
-		_documented.LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+		_documented.LoadCachedAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
 			.Returns(new DocumentedRequestList(new System.Collections.Generic.HashSet<string> {"crt.HandleViewModelAttributeChangeRequest"}, null));
 		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
 
@@ -119,7 +121,8 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 			f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleUndocumentedPlatformApi
 				&& f.GetProperty("data").GetProperty("request").GetString() == "crt.SaveRecordRequest",
 			because: "the module sends a request the list does not hold");
-		_documented.Received(1).LoadAsync("8.3.1", Arg.Any<System.Threading.CancellationToken>());
+		_documented.Received(1).LoadCachedAsync("8.3.1", Arg.Any<System.Threading.CancellationToken>());
+		_documented.DidNotReceive().LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
 	}
 
 	[Test]
@@ -201,6 +204,26 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 		exitCode.Should().Be(1, because: "an unreadable file cannot be linted");
 		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("cannot read")));
 		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
+
+	[TestCase("lint-page --page body.js --module a.js --module b.js", TestName = "repeated --module")]
+	[TestCase("lint-page --module a.js --page body.js --module=b.js", TestName = "repeated --module, inline form")]
+	[TestCase("lint-page --page body.js --module a.js b.js", TestName = "one --module with several paths")]
+	[Description("The CLI accepts --module repeated once per module, as well as several paths after one --module")]
+	public void Parse_ShouldCollectEveryModule_WhenModuleIsRepeated(string commandLine) {
+		// Arrange
+		string[] args = commandLine.Split(' ');
+		LintPageOptions options = null;
+
+		// Act
+		ParserResult<LintPageOptions> result = Parser.Default.ParseArguments<LintPageOptions>(
+			Program.NormalizeCommandLineArgs(args).Skip(1));
+		result.WithParsed(parsed => options = parsed);
+
+		// Assert
+		result.Tag.Should().Be(ParserResultType.Parsed, because: "the toolkit passes one --module per module file");
+		options.Modules.Should().Equal(["a.js", "b.js"], because: "every module path reaches the command, in order");
+		options.Page.Should().Be("body.js", because: "the other options are left as they were");
 	}
 
 	[Test]
