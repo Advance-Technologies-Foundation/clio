@@ -52,8 +52,16 @@ public sealed class PageSyncToolBaselineTests
 	/// from the by-name metadata query, dequeuing <paramref name="checksumResponses"/> for the
 	/// former so the conflict check and the post-save refresh can return different values.
 	/// </summary>
-	private static PageUpdateCommand CreateUpdateCommand(params string[] checksumResponses) {
-		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+	private static PageUpdateCommand CreateUpdateCommand(params string[] checksumResponses) =>
+		CreateUpdateCommandWithClient(out _, checksumResponses);
+
+	/// <summary>
+	/// The same as <see cref="CreateUpdateCommand"/>, and hands back the application client so a test can
+	/// count the SaveSchema posts.
+	/// </summary>
+	private static PageUpdateCommand CreateUpdateCommandWithClient(out IApplicationClient applicationClient,
+		params string[] checksumResponses) {
+		applicationClient = Substitute.For<IApplicationClient>();
 		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		serviceUrlBuilder.Build(Arg.Any<string>())
 			.Returns(callInfo => "http://test" + callInfo.Arg<string>());
@@ -479,5 +487,80 @@ public sealed class PageSyncToolBaselineTests
 		response.Pages[0].Success.Should().BeTrue(because: "both checksum reads matched the pin");
 		response.Pages[0].ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave,
 			because: "the per-page result must state the guarantee the save got");
+	}
+
+	[Test]
+	[Description("ENG-108457: a sync-pages page that combines require-checksum with force is refused on its own - no SaveSchema for it - while the next page of the batch is still saved.")]
+	public async Task SyncPages_ShouldRefuseOnlyThePage_WhenItCombinesRequireChecksumWithForce() {
+		// Arrange
+		MockFileSystem fileSystem = new();
+		PageUpdateCommand updateCommand = CreateUpdateCommandWithClient(out IApplicationClient applicationClient);
+		PageSyncTool tool = CreateTool(updateCommand, fileSystem);
+		PageSyncArgs args = new(
+			"dev",
+			[
+				new PageSyncPageInput(SchemaName, ValidPageBody, Force: true, RequireChecksum: true),
+				new PageSyncPageInput("UsrOther_FormPage", ValidPageBody)
+			],
+			Validate: false,
+			OutputDirectory: "/ws");
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeFalse(because: "force would skip the check require-checksum demands");
+		response.Pages[0].Error.Should().Be(PageUpdateCommand.RequireChecksumWithForceError,
+			because: "the caller must learn the pair is invalid, not see a conflict it cannot resolve");
+		response.Pages[1].Success.Should().BeTrue(because: "one refused page must not stop the rest of the batch");
+		applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.Contains("SaveSchema")),
+			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457: when a require-checksum page is saved but the verify read-back fails, the failed per-page result still carries conflict-guarantee - the save did happen under that guarantee.")]
+	public async Task SyncPages_ShouldKeepTheGuarantee_WhenTheVerifyReadBackFails() {
+		// Arrange
+		MockFileSystem fileSystem = new();
+		PageUpdateCommand updateCommand = CreateUpdateCommand(
+			ChecksumRow("server-checksum"), ChecksumRow("server-checksum"), ChecksumRow("fresh-after-save"));
+		PageSyncTool tool = CreateTool(updateCommand, fileSystem, CreateFailingGetCommand());
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput(SchemaName, ValidPageBody, Checksum: "server-checksum", RequireChecksum: true)],
+			Validate: false,
+			Verify: true,
+			OutputDirectory: "/ws");
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeFalse(because: "the read-back after the save failed");
+		response.Pages[0].Error.Should().StartWith("Page saved but verification failed",
+			because: "this is the verify-failure branch, not a refused save");
+		response.Pages[0].ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave,
+			because: "the save happened under the re-check, and the caller must still learn that");
+	}
+
+	private static PageGetCommand CreateFailingGetCommand() {
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		serviceUrlBuilder.Build(Arg.Any<string>())
+			.Returns(callInfo => "http://test" + callInfo.Arg<string>());
+		serviceUrlBuilder.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>())
+			.Returns(ci => serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoutes[ci.Arg<ServiceUrlBuilder.KnownRoute>()]));
+		applicationClient.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": false, "errorInfo": {"message": "read-back failed"}}""");
+		return new PageGetCommand(
+			applicationClient,
+			serviceUrlBuilder,
+			Substitute.For<ILogger>(),
+			Substitute.For<IPageDesignerHierarchyClient>(),
+			new PageSchemaBodyParser(),
+			new PageBundleBuilder(() => new JsonDiffApplier(), () => new JsonPathDiffApplier()),
+			CreatePassthroughPageFileWriter(), Substitute.For<IPageLayerInspector>());
 	}
 }

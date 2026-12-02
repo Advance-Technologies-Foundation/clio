@@ -475,6 +475,46 @@ public sealed class PageUpdateToolBaselineTests
 		new(SchemaName, body, OutputDirectory: "/ws")
 			{ EnvironmentName = "sandbox" };
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-108457: the tool refuses require-checksum together with force before its pre-execution gates, so the call sends no request, and a dry run keeps dryRun: true on the failure.")]
+	public void UpdatePage_ShouldRefuseRequireChecksumWithForce_BeforeAnyRequest(bool dryRun) {
+		// Arrange
+		PageUpdateArgs args = CreateArgs(ValidBody) with { RequireChecksum = true, Force = true, DryRun = dryRun };
+
+		// Act
+		PageUpdateResponse response = _tool.UpdatePage(args).Result;
+
+		// Assert
+		response.Success.Should().BeFalse(because: "force would skip the check require-checksum demands");
+		response.Error.Should().Be(PageUpdateCommand.RequireChecksumWithForceError,
+			because: "the caller must learn the pair is invalid");
+		response.DryRun.Should().Be(dryRun,
+			because: "a refused dry run must still say it was a dry run, and a real call must not claim one");
+		_applicationClient.ReceivedCalls().Should().BeEmpty(
+			because: "the refusal comes before the validation round trips and the save");
+	}
+
+	[Test]
+	[Description("ENG-108457: a require-checksum dry run that passes its check reports no conflictGuarantee - nothing was saved, so no save guarantee applies.")]
+	public void UpdatePage_ShouldOmitTheGuarantee_WhenARequireChecksumDryRunSucceeds() {
+		// Arrange
+		StubChecksumByUId(ChecksumRow("server-checksum"), ChecksumRow("server-checksum"));
+		PageUpdateArgs args = CreateArgs(ValidBody) with {
+			RequireChecksum = true, Checksum = "server-checksum", DryRun = true
+		};
+
+		// Act
+		PageUpdateResponse response = _tool.UpdatePage(args).Result;
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the pinned checksum matches the server");
+		response.DryRun.Should().BeTrue(because: "the call was a dry run");
+		response.ConflictGuarantee.Should().BeNull(because: "the guarantee describes a save, and a dry run saves nothing");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
 	[Test]
 	[Description("AC-2 through the MCP tool, which is the surface issue #1320 was reported against: a label resource that is NOT repeated in `resources` but IS already persisted on the schema passes the tool's PRE-EXECUTION gate and the save is issued. Deleting the provider argument the gate is given, or breaking command resolution inside it, restores the reported bug - and until now did so with a fully green suite.")]
 	public void UpdatePage_ShouldSave_WhenTheLabelResourceIsAlreadyPersistedOnTheSchema() {
