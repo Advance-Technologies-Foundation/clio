@@ -24,7 +24,7 @@ public sealed class ClientUnitSchemaCreateTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Create a new JavaScript (ClientUnit) schema. Use this for utility/helper JS modules — not Freedom UI pages (use create-page for those). Returns the new module's `schemaUId`, `packageUId` and, when the server has one, `checksum` — pass them to update-client-unit-schema as target-schema-uid and checksum for a guarded first write. Prefer `environment-name`; keep direct connection args only for bootstrap flows.")]
+	[Description("Create a new JavaScript (ClientUnit) schema. Use this for utility/helper JS modules — not Freedom UI pages (use create-page for those). Returns the new module's `schemaUId`, `packageUId` and, when the server has one, `checksum`. The `checksum` is informational: it is read in a separate request after the save, so it can already belong to another editor's change. Before the first guarded write, read the module with get-client-unit-schema, base the edit on that body, and pass that read's `schemaUId` and `checksum` to update-client-unit-schema as target-schema-uid and checksum. Prefer `environment-name`; keep direct connection args only for bootstrap flows.")]
 	public ClientUnitSchemaCreateResponse CreateClientUnitSchema(
 		[Description("Parameters: schema-name, package-name (required); caption, description (optional); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required] ClientUnitSchemaCreateArgs args) {

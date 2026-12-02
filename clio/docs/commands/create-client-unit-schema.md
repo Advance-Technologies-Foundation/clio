@@ -20,8 +20,12 @@ The schema-name must start with a letter and contain only letters, digits, or un
 The name must be unique within the environment.
 
 On success the response carries the new schema's `schemaUId`, `packageUId` and, when the server
-already has one, its `checksum`. Pass them to `update-client-unit-schema` as `--target-schema-uid`
-and `--expected-checksum` for a guarded first write.
+already has one, its `checksum`. The `checksum` is informational only: it is read in a separate
+request after the save, so another editor's save in between makes it identify their change, not
+the module this command created. Do not use it as the baseline for a guarded write. Before the
+first guarded write, read the module with `get-client-unit-schema`, base the edit on that body,
+and pass the `schemaUId` and `checksum` from that read to `update-client-unit-schema` as
+`--target-schema-uid` and `--expected-checksum`.
 
 ## Synopsis
 

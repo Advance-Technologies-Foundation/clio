@@ -322,7 +322,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	}
 
 	[Test]
-	[Description("AC3: a checksum that matches the server lets the write through and returns the layer identity and the new checksum for the next write.")]
+	[Description("AC3: a checksum that matches the server lets the write through and returns the layer identity and the post-save checksum, which is informational only (the next guarded write re-reads the layer).")]
 	public void TryUpdateSchema_ShouldSaveAndReturnNewChecksum_WhenChecksumMatches() {
 		// Arrange — first by-UId read is the pre-save check, the second the post-save refresh
 		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "c1"), LayerRowJson(checksum: "c2")]);
@@ -339,7 +339,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
 			because: "the checksum was actually compared");
 		response.SchemaUId.Should().Be(TopUId, because: "the response names the layer that was written");
-		response.NewChecksum.Should().Be("c2", because: "the post-save checksum is the baseline for the next write");
+		response.NewChecksum.Should().Be("c2", because: "the response reports the checksum read after the save; it is informational, not the baseline for the next write");
 		response.ConflictGuarantee.Should().Be(ClientUnitSchemaUpdateResponse.RecheckBeforeSave,
 			because: "the response states the checksum was re-read right before the save");
 		response.PackageUId.Should().Be(CustomPackageUId, because: "the response names the package that owns the layer");

@@ -35,9 +35,10 @@ namespace Clio.Command {
 		public string Error { get; set; }
 
 		/// <summary>
-		/// <c>SysSchema.Checksum</c> of the new schema — pass it as <c>checksum</c> to the first
-		/// <c>update-client-unit-schema</c> of this module. Best-effort: omitted when the server has none yet or it
-		/// could not be read.
+		/// <c>SysSchema.Checksum</c> of the new schema, informational only: it is read in a separate request after the
+		/// save, so it can already identify another editor's change. A guarded write takes its checksum from a
+		/// <c>get-client-unit-schema</c> read whose body the edit is based on. Best-effort: omitted when the server has
+		/// none yet or it could not be read.
 		/// </summary>
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

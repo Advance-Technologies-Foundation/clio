@@ -101,7 +101,7 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 		// Assert
 		result.Should().BeTrue(because: "the create itself succeeded; error: {0}", response.Error);
 		response.Checksum.Should().Be("3f1c0a9e",
-			because: "create returns the server checksum so the first guarded update can pass it");
+			because: "create reports the server checksum read after the save; it is informational, a guarded write takes its checksum from get-client-unit-schema");
 	}
 
 	[Test]
