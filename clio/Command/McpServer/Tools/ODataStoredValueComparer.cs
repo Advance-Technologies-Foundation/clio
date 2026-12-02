@@ -22,6 +22,22 @@ internal enum ODataValueMatch {
 }
 
 /// <summary>
+/// The kind of a Creatio date column, read from the entity schema: <c>$metadata</c> types a Date and a DateTime
+/// column alike (<c>Edm.DateTimeOffset</c>), so only the schema tells them apart.
+/// </summary>
+internal enum ODataDateColumnKind {
+
+	/// <summary>The schema was not read, or the column is not a date column.</summary>
+	Unknown,
+
+	/// <summary>A Date column (data value type 8): Creatio keeps only the calendar date.</summary>
+	Date,
+
+	/// <summary>A DateTime column (data value type 7): Creatio keeps the instant.</summary>
+	DateTime
+}
+
+/// <summary>
 /// Decides whether a value read back after an OData write is the value that was sent.
 /// </summary>
 /// <remarks>
@@ -52,7 +68,7 @@ internal static class ODataStoredValueComparer {
 	private static readonly TimeSpan ZoneOffsetStep = TimeSpan.FromMinutes(15);
 
 	private static readonly Regex IsoDateTime = new(
-		@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$",
+		@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?([Zz]|[+-]\d{2}:\d{2})$",
 		RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
 	/// <summary>Parses in UTC, so the result never depends on the time zone of the machine running clio.</summary>
@@ -67,7 +83,13 @@ internal static class ODataStoredValueComparer {
 	/// <param name="sent">The sent value.</param>
 	/// <param name="stored">The value read back.</param>
 	/// <param name="edmType">The field's Edm type, or <see langword="null"/> when unknown.</param>
-	internal static ODataValueMatch Match(JsonElement sent, JsonElement stored, string? edmType) {
+	/// <param name="dateKind">
+	/// The Creatio kind of the column when the entity schema was read: a Date column compares the calendar date,
+	/// a DateTime column the instant. <see cref="ODataDateColumnKind.Unknown"/> leaves a stored UTC midnight of the
+	/// sent date unconfirmed, because <c>$metadata</c> alone cannot tell the two apart.
+	/// </param>
+	internal static ODataValueMatch Match(JsonElement sent, JsonElement stored, string? edmType,
+		ODataDateColumnKind dateKind = ODataDateColumnKind.Unknown) {
 		if (sent.ValueKind == JsonValueKind.Null) {
 			return stored.ValueKind == JsonValueKind.Null ? ODataValueMatch.Same : MatchClearedDefault(stored, edmType);
 		}
@@ -79,7 +101,7 @@ internal static class ODataStoredValueComparer {
 			return SameNumber(sent, stored, sentDouble, storedDouble) ? ODataValueMatch.Same : ODataValueMatch.Different;
 		}
 		if (sent.ValueKind == JsonValueKind.String && stored.ValueKind == JsonValueKind.String) {
-			return MatchStrings(sent.GetString()!, stored.GetString()!, edmType);
+			return MatchStrings(sent.GetString()!, stored.GetString()!, edmType, dateKind);
 		}
 		if (sent.ValueKind is JsonValueKind.True or JsonValueKind.False) {
 			return Of(sent.ValueKind == stored.ValueKind);
@@ -89,15 +111,37 @@ internal static class ODataStoredValueComparer {
 
 	private static ODataValueMatch Of(bool same) => same ? ODataValueMatch.Same : ODataValueMatch.Different;
 
-	private static ODataValueMatch MatchStrings(string sent, string stored, string? edmType) {
+	/// <summary>
+	/// Whether the column kind from the entity schema decides this match, which <c>$metadata</c> alone leaves
+	/// unconfirmed: the stored value is a UTC midnight, and the instant and the calendar date the sent value names in
+	/// its own offset disagree - one matches, the other does not.
+	/// </summary>
+	internal static bool NeedsDateColumnKind(JsonElement sent, JsonElement stored, string? edmType) =>
+		edmType is null or "Edm.DateTimeOffset"
+		&& sent.ValueKind == JsonValueKind.String && stored.ValueKind == JsonValueKind.String
+		&& InstantAndCalendarDateDisagree(sent.GetString()!, stored.GetString()!);
+
+	private static ODataValueMatch MatchStrings(string sent, string stored, string? edmType,
+		ODataDateColumnKind dateKind) {
 		if (string.Equals(sent, stored, StringComparison.Ordinal)) {
 			return ODataValueMatch.Same;
+		}
+		if (dateKind != ODataDateColumnKind.Unknown && edmType is null) {
+			// The schema names a date column, so the value is not text: compare it as the date-time it is.
+			edmType = "Edm.DateTimeOffset";
 		}
 		switch (edmType) {
 			case "Edm.Guid":
 				return Of(Guid.TryParse(sent, out Guid sentGuid) && Guid.TryParse(stored, out Guid storedGuid)
 					&& sentGuid == storedGuid);
+			case "Edm.DateTimeOffset" when dateKind == ODataDateColumnKind.Date:
+				return MatchCalendarDates(sent, stored);
 			case "Edm.DateTimeOffset":
+				// A Date column keeps the calendar date and a DateTime column the instant: where the two disagree on a
+				// stored UTC midnight, only the column kind decides, so without it the match is unconfirmed.
+				if (dateKind == ODataDateColumnKind.Unknown && InstantAndCalendarDateDisagree(sent, stored)) {
+					return ODataValueMatch.Unconfirmed;
+				}
 				if (AreSameInstant(sent, stored)) {
 					return ODataValueMatch.Same;
 				}
@@ -105,9 +149,7 @@ internal static class ODataStoredValueComparer {
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			case "Edm.Date":
-				return Of(DateTime.TryParse(sent, CultureInfo.InvariantCulture, UtcStyles, out DateTime sentDate)
-					&& DateTime.TryParse(stored, CultureInfo.InvariantCulture, UtcStyles, out DateTime storedDate)
-					&& sentDate.Date == storedDate.Date);
+				return MatchCalendarDates(sent, stored);
 			case "Edm.TimeOfDay":
 				return Of(TimeSpan.TryParse(sent, CultureInfo.InvariantCulture, out TimeSpan sentTime)
 					&& TimeSpan.TryParse(stored, CultureInfo.InvariantCulture, out TimeSpan storedTime)
@@ -119,12 +161,60 @@ internal static class ODataStoredValueComparer {
 				}
 				return IsoDateTime.IsMatch(stored)
 					&& (IsDateOnlyStoredAsMidnightInSomeZone(sent, stored)
-						|| (IsoDateTime.IsMatch(sent) && AreSameInstant(sent, stored)))
+						|| (IsoDateTime.IsMatch(sent) && AreSameInstant(sent, stored))
+						|| InstantAndCalendarDateDisagree(sent, stored))
 					? ODataValueMatch.Unconfirmed
 					: ODataValueMatch.Different;
 			default:
 				return ODataValueMatch.Different;
 		}
+	}
+
+	private static ODataValueMatch MatchCalendarDates(string sent, string stored) =>
+		Of(TryGetCalendarDate(sent, out DateTime sentDate) && TryGetCalendarDate(stored, out DateTime storedDate)
+			&& sentDate == storedDate);
+
+	/// <summary>
+	/// Whether <paramref name="stored"/> is a UTC midnight and comparing it with <paramref name="sent"/> as an instant
+	/// and as the calendar date the sent value names in its own offset gives different answers: <c>15:30Z</c> sent
+	/// and that day's midnight stored is the same date but another instant; <c>19:00-05:00</c> sent and the next
+	/// day's midnight stored is the same instant but another date. A Date column (<c>Contact.BirthDate</c>) is typed
+	/// <c>Edm.DateTimeOffset</c> in <c>$metadata</c> like a date-time column, and Creatio keeps only its calendar
+	/// date; on a date-time column the same stored value is another instant a rule may have set.
+	/// </summary>
+	private static bool InstantAndCalendarDateDisagree(string sent, string stored) {
+		if (!IsoDateTime.IsMatch(sent) || !IsoDateTime.IsMatch(stored)
+			|| !DateTimeOffset.TryParse(sent, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+				out DateTimeOffset sentValue)
+			|| !DateTimeOffset.TryParse(stored, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+				out DateTimeOffset storedValue)) {
+			return false;
+		}
+		DateTime storedUtc = storedValue.UtcDateTime;
+		if (storedUtc.TimeOfDay != TimeSpan.Zero) {
+			return false;
+		}
+		bool sameInstant = sentValue.UtcDateTime == storedUtc;
+		bool sameDate = sentValue.Date == storedUtc.Date;
+		return sameInstant != sameDate;
+	}
+
+	/// <summary>
+	/// The calendar date a value names: a date-only literal as written, a date-time in its own offset (not
+	/// converted to UTC, which moves <c>00:00+03:00</c> to the day before).
+	/// </summary>
+	private static bool TryGetCalendarDate(string value, out DateTime date) {
+		if (IsoDate.IsMatch(value)) {
+			return DateTime.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None,
+				out date);
+		}
+		date = default;
+		if (!DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+			out DateTimeOffset parsed)) {
+			return false;
+		}
+		date = parsed.Date;
+		return true;
 	}
 
 	/// <summary>
