@@ -1,0 +1,513 @@
+using System.Collections.Generic;
+using System.Linq;
+using Acornima.Ast;
+using Clio.Command.McpServer.Tools;
+using FluentAssertions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.McpServer;
+
+/// <summary>
+/// The rules ported from the Classic-to-Freedom migration toolkit (ENG-108577) and the two aligned rules: each with a
+/// case that reports and one that stays silent, and the <see cref="PageBodyLintFinding.Data"/> the toolkit reads.
+/// </summary>
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "McpServer")]
+internal class PageBodyAstLinterPortedRulesTests {
+
+	private const string RecordId = "4f41bcc3-29ed-4bb8-b1a5-0c1b2c3d4e5f";
+
+	#region Helpers
+
+	private static Script Parse(string body) {
+		PageBodySyntaxValidationResult result = PageBodySyntaxValidator.ValidateAndParse(body, out Script ast);
+		result.IsValid.Should().BeTrue(because: "lint fixtures must be syntactically valid JavaScript");
+		return ast;
+	}
+
+	private static List<PageBodyLintFinding> Findings(string body, string rule, PageLintOptions options = null) =>
+		PageBodyAstLinter.Lint(Parse(body), options ?? PageLintOptions.Default).Where(f => f.Rule == rule).ToList();
+
+	private static List<PageBodyLintFinding> ModuleFindings(string body, string rule, PageLintOptions options = null) {
+		PageBodyAstLinter.TryLintClientModule(Parse(body), options ?? PageLintOptions.Default,
+			out IReadOnlyList<PageBodyLintFinding> findings).Should().BeTrue(because: "the fixture is a client module");
+		return findings.Where(f => f.Rule == rule).ToList();
+	}
+
+	private static string Page(string handlers = "[]", string viewConfigDiff = "[]", string modelConfigDiff = "[]",
+		string deps = "[]", string parameters = "", string factoryCode = "") =>
+		"define(\"UsrTest_FormPage\", " + deps + ", function(" + parameters + ") {\n" + factoryCode + "\nreturn { "
+		+ "viewConfigDiff: " + viewConfigDiff + ", viewModelConfigDiff: [], modelConfigDiff: " + modelConfigDiff + ", "
+		+ "handlers: " + handlers + ", converters: {}, validators: {} }; });";
+
+	private static string Handler(string request, string body) =>
+		"{ request: \"" + request + "\", handler: async (request, next) => {\n" + body + "\nreturn next?.handle(request);\n} }";
+
+	private static string Module(string code, string name = "UsrTestModule") =>
+		"define(\"" + name + "\", [\"@creatio-devkit/common\"], function(sdk) {\n" + code + "\n});";
+
+	#endregion
+
+	#region fixed-wait-before-read
+
+	[Test]
+	[Description("An awaited fixed sleep through a local delay helper, followed by a load, is reported with its delay")]
+	public void Lint_ShouldReportFixedWait_WhenSleepIsFollowedByRead() {
+		// Arrange
+		string body = Page("[" + Handler("crt.HandleViewModelInitRequest",
+			"const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n"
+			+ "await delay(1000);\nawait request.$context.loadData();") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFixedWaitBeforeRead);
+
+		// Assert
+		findings.Should().ContainSingle(because: "one constant sleep precedes a read");
+		findings[0].Data["delayMs"].Should().Be(1000d, because: "the toolkit decides severity from the delay");
+		findings[0].Severity.Should().Be(LintSeverity.Warning, because: "clio detects; the caller decides severity");
+	}
+
+	[Test]
+	[Description("A 0 ms wait, a wait with no read after it, and a promise that resolves on a message are not reported")]
+	public void Lint_ShouldNotReportFixedWait_ForZeroDelayOrNoReadOrMessagePromise() {
+		// Arrange
+		string body = Page("["
+			+ Handler("crt.HandleViewModelInitRequest",
+				"await new Promise((resolve) => setTimeout(resolve, 0));\nawait request.$context.loadData();") + ","
+			+ Handler("crt.HandleViewModelResumeRequest",
+				"await new Promise((resolve) => setTimeout(resolve, 500));\nconsole.log('done');") + ","
+			+ Handler("crt.HandleViewModelDestroyRequest",
+				"await new Promise((resolve) => { channel.subscribe(resolve); setTimeout(resolve, 5000); });\n"
+				+ "await request.$context.loadData();")
+			+ "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFixedWaitBeforeRead);
+
+		// Assert
+		findings.Should().BeEmpty(because: "a 0 ms yield, a wait before no read and a message-driven wait are not fixed waits before a read");
+	}
+
+	[Test]
+	[Description("A setTimeout callback that reads after a constant delay is reported")]
+	public void Lint_ShouldReportFixedWait_WhenSetTimeoutCallbackReads() {
+		// Arrange
+		string body = Page("[" + Handler("crt.HandleViewModelInitRequest",
+			"const WAIT = 2000;\nsetTimeout(() => request.$context.reloadGrid(), WAIT);") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFixedWaitBeforeRead);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the callback reads after a delay bound to a constant");
+		findings[0].Message.Should().Contain("`WAIT`", because: "the finding names how the delay is written");
+	}
+
+	#endregion
+
+	#region undocumented-platform-api
+
+	[Test]
+	[Description("A crt request outside the documented list is reported once per request; a documented one is not")]
+	public void Lint_ShouldReportUndocumentedRequest_OncePerRequest() {
+		// Arrange
+		string body = Page("[" + Handler("usr.Run",
+			"await request.$context.executeRequest({ type: \"crt.SecretRequest\" });\n"
+			+ "await request.$context.executeRequest({ type: \"crt.SecretRequest\" });\n"
+			+ "await request.$context.executeRequest({ type: \"crt.OpenPageRequest\" });") + "]");
+		PageLintOptions options = new() {DocumentedRequests = new HashSet<string> {"crt.OpenPageRequest"}};
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleUndocumentedPlatformApi, options);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the undocumented request is reported once, the documented one never");
+		findings[0].Data["request"].Should().Be("crt.SecretRequest", because: "the finding names the request");
+	}
+
+	[Test]
+	[Description("Without a documented-request list the rule reports nothing")]
+	public void Lint_ShouldNotReportUndocumentedRequest_WhenListIsUnavailable() {
+		// Arrange
+		string body = Page("[" + Handler("usr.Run", "await request.$context.executeRequest({ type: \"crt.SecretRequest\" });") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleUndocumentedPlatformApi);
+
+		// Assert
+		findings.Should().BeEmpty(because: "nothing can be called undocumented without the list");
+	}
+
+	#endregion
+
+	#region unchecked-write-result
+
+	private const string Writer =
+		"async function recalculate(id) {\n"
+		+ "  const model = await sdk.Model.create(\"Contact\");\n"
+		+ "  try { await model.update({ Id: id }); } catch (e) { return false; }\n"
+		+ "  return true;\n"
+		+ "}\n";
+
+	[Test]
+	[Description("A bare call of a function that writes and returns a failure value is reported")]
+	public void LintModule_ShouldReportUncheckedWrite_WhenResultIsDropped() {
+		// Arrange
+		string body = Module(Writer + "async function run() { await recalculate(1); }\nreturn { run };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleUncheckedWriteResult);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the failure value of the write is ignored");
+		findings[0].Data["function"].Should().Be("recalculate", because: "the finding names the writing function");
+	}
+
+	[Test]
+	[Description("A checked call, and a failure return before the first write, are not reported")]
+	public void LintModule_ShouldNotReportUncheckedWrite_WhenResultIsCheckedOrGuardPrecedesWrite() {
+		// Arrange
+		string body = Module(Writer
+			+ "async function guard(id) { if (!id) { return false; } const m = await sdk.Model.create(\"Contact\"); await m.insert({}); }\n"
+			+ "async function run() { const ok = await recalculate(1); await guard(1); return ok; }\nreturn { run };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleUncheckedWriteResult);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the result is read, and a guard before any write is no failed write");
+	}
+
+	#endregion
+
+	#region paged-read-loop
+
+	[Test]
+	[Description("A computed rowsOffset inside a loop, or in a function a loop calls, is reported")]
+	public void LintModule_ShouldReportPagedRead_WhenOffsetIsComputedInLoop() {
+		// Arrange
+		string body = Module(
+			"async function page(offset) { return await model.load({ rowsOffset: offset, rowCount: 100 }); }\n"
+			+ "async function total() { let sum = 0; for (let i = 0; i < 10; i++) { sum += (await page(i * 100)).length; }\n"
+			+ "  while (true) { const rows = await model.load({ rowsOffset: sum }); if (!rows.length) break; } return sum; }\n"
+			+ "return { total };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RulePagedReadLoop);
+
+		// Assert
+		findings.Should().HaveCount(2, because: "one offset sits in a function a loop calls, one inside a loop");
+	}
+
+	[Test]
+	[Description("A computed rowsOffset outside any loop, and a literal offset in a loop, are not reported")]
+	public void LintModule_ShouldNotReportPagedRead_WhenOffsetReadsOnePage() {
+		// Arrange
+		string body = Module(
+			"async function page(n) { return await model.load({ rowsOffset: n * 20 }); }\n"
+			+ "async function first() { for (const x of [1]) { await model.load({ rowsOffset: 0 }); } return page(2); }\n"
+			+ "return { first };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RulePagedReadLoop);
+
+		// Assert
+		findings.Should().BeEmpty(because: "one page is read, not page after page");
+	}
+
+	#endregion
+
+	#region generated-id-not-unique
+
+	[Test]
+	[Description("A generated element id used twice in the view config is reported with its count")]
+	public void Lint_ShouldReportGeneratedId_WhenTwoElementsShareIt() {
+		// Arrange
+		string column = "{ id: \"" + RecordId + "\", code: \"PDS_Name\", caption: \"Name\" }";
+		string view = "[{ operation: \"insert\", name: \"Grid\", values: { type: \"crt.DataGrid\", columns: [" + column + ", " + column + "] } }]";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Page(viewConfigDiff: view), PageBodyAstLinter.RuleGeneratedIdNotUnique);
+
+		// Assert
+		findings.Should().ContainSingle(because: "one id is given to two elements");
+		findings[0].Data["count"].Should().Be(2, because: "the finding counts the elements sharing the id");
+	}
+
+	[Test]
+	[Description("Three ids typed in sequence are noted; distinct generated ids are not reported")]
+	public void Lint_ShouldNoteIdsTypedInSequence_AndIgnoreDistinctIds() {
+		// Arrange
+		string Column(string id) => "{ id: \"" + id + "\", code: \"PDS_Name\" }";
+		string view = "[{ operation: \"insert\", name: \"Grid\", values: { type: \"crt.DataGrid\", columns: ["
+			+ Column("00000000-0000-0000-0000-000000000001") + ", " + Column("00000000-0000-0000-0000-000000000002") + ", "
+			+ Column("00000000-0000-0000-0000-000000000003") + ", " + Column(RecordId) + "] } }]";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Page(viewConfigDiff: view), PageBodyAstLinter.RuleGeneratedIdNotUnique);
+
+		// Assert
+		findings.Should().ContainSingle(because: "only the three sequential ids form a run; none is duplicated");
+		findings[0].Data["typedInSequence"].Should().Be(true, because: "the toolkit treats a typed run as advisory");
+		findings[0].Data["count"].Should().Be(3, because: "the run has three ids");
+	}
+
+	#endregion
+
+	#region widget-filter-pinned-record
+
+	private static string Widget(string filter, string dependencies = "") =>
+		"[{ operation: \"insert\", name: \"Chart\", values: { type: \"crt.ChartWidget\", config: { " + dependencies
+		+ "filter: " + filter + " } } }]";
+
+	private static string Filter(string column, string referenceSchema = "Account") =>
+		"{ filterType: 1, comparisonType: 3, leftExpression: { expressionType: 0, columnPath: \"" + column + "\" }, "
+		+ "rightExpression: { expressionType: 2, parameter: { dataValueType: 10, value: { value: \"" + RecordId
+		+ "\", displayValue: \"Acme\" } } }, referenceSchemaName: \"" + referenceSchema + "\" }";
+
+	private const string AccountModel =
+		"[{ operation: \"merge\", path: [], values: { dataSources: { PDS: { type: \"crt.EntityDataSource\", "
+		+ "config: { entitySchemaName: \"Account\" } } } } }]";
+
+	[Test]
+	[Description("A widget filtered to one record of the page's own object (read from the PDS) is reported")]
+	public void Lint_ShouldReportPinnedFilter_WhenFilterNamesARecordOfThePageObject() {
+		// Arrange
+		string body = Page(viewConfigDiff: Widget(Filter("Account")), modelConfigDiff: AccountModel);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleWidgetFilterPinnedRecord);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the filter pins one Account on an Account page");
+		findings[0].Data["recordId"].Should().Be(RecordId, because: "the finding names the pinned record");
+		findings[0].Data["element"].Should().Be("Chart", because: "the finding names the widget");
+	}
+
+	[Test]
+	[Description("On a list page, or for another object, the page-object case is off; a column bound by dependencies is still checked")]
+	public void Lint_ShouldApplyListPageAndDependencies_ToPinnedFilter() {
+		// Arrange
+		string page = Page(viewConfigDiff: Widget(Filter("Account")), modelConfigDiff: AccountModel);
+		string otherObject = Page(viewConfigDiff: Widget(Filter("Owner", "Contact")), modelConfigDiff: AccountModel);
+		string bound = Page(viewConfigDiff: Widget(Filter("Owner", "Contact"),
+			"dependencies: [{ attributePath: \"Owner\", relationPath: \"PDS.Owner\" }], "));
+
+		// Act
+		List<PageBodyLintFinding> onListPage = Findings(page, PageBodyAstLinter.RuleWidgetFilterPinnedRecord,
+			new PageLintOptions {ListPage = true});
+		List<PageBodyLintFinding> ofOtherObject = Findings(otherObject, PageBodyAstLinter.RuleWidgetFilterPinnedRecord);
+		List<PageBodyLintFinding> boundColumn = Findings(bound, PageBodyAstLinter.RuleWidgetFilterPinnedRecord);
+
+		// Assert
+		onListPage.Should().BeEmpty(because: "a list page opens no record, so a record of its object is no pin");
+		ofOtherObject.Should().BeEmpty(because: "a filter on another object's record is a fixed filter, not a pin");
+		boundColumn.Should().ContainSingle(because: "a column the widget binds to the page must follow the page's record");
+	}
+
+	[Test]
+	[Description("The --entity option names the page's object when the body has no PDS")]
+	public void Lint_ShouldUsePageEntityOption_ForPinnedFilter() {
+		// Arrange
+		string body = Page(viewConfigDiff: Widget(Filter("Account")));
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleWidgetFilterPinnedRecord,
+			new PageLintOptions {PageEntity = "Account"});
+
+		// Assert
+		findings.Should().ContainSingle(because: "the option supplies the object the body does not declare");
+	}
+
+	#endregion
+
+	#region request-without-sender
+
+	[Test]
+	[Description("A custom request with a handler that nothing on the page sends is reported; a sent one is not")]
+	public void Lint_ShouldReportRequestWithoutSender_WhenNothingSendsIt() {
+		// Arrange
+		string view = "[{ operation: \"insert\", name: \"Button\", values: { type: \"crt.Button\", clicked: { request: \"usr.Sent\" } } }]";
+		string handlers = "[" + Handler("usr.Sent", "") + "," + Handler("usr.Orphan", "if (request.type === \"usr.Orphan\") {}")
+			+ "," + Handler("crt.HandleViewModelInitRequest", "") + "]";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Page(handlers, view), PageBodyAstLinter.RuleRequestWithoutSender);
+
+		// Assert
+		findings.Should().ContainSingle(because: "only usr.Orphan is declared and never sent; naming itself is not sending");
+		findings[0].Data["request"].Should().Be("usr.Orphan", because: "the finding names the request");
+	}
+
+	[Test]
+	[Description("A request another handler or a passed module sends is not reported, and a page without view config is not checked")]
+	public void Lint_ShouldNotReportRequestWithoutSender_WhenSentByCodeOrModuleOrNoViewConfig() {
+		// Arrange
+		string handlers = "[" + Handler("usr.A", "await request.$context.executeRequest({ type: \"usr.B\" });") + ","
+			+ Handler("usr.B", "") + "," + Handler("usr.C", "") + "]";
+		string withView = Page(handlers, "[{ operation: \"insert\", name: \"B\", values: { type: \"crt.Button\", clicked: { request: \"usr.A\" } } }]");
+		string noView = "define(\"P\", [], function() { return { handlers: [" + Handler("usr.X", "") + "] }; });";
+		PageLintOptions options = new() {
+			Modules = new Dictionary<string, Script> {["UsrMod"] = Parse(Module("return { go: () => ({ type: \"usr.C\" }) };", "UsrMod"))}
+		};
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(withView, PageBodyAstLinter.RuleRequestWithoutSender, options);
+		List<PageBodyLintFinding> notChecked = Findings(noView, PageBodyAstLinter.RuleRequestWithoutSender);
+
+		// Assert
+		findings.Should().BeEmpty(because: "usr.A is bound, usr.B is sent by a handler and usr.C by the module");
+		notChecked.Should().BeEmpty(because: "without a view config nobody knows what the buttons send");
+	}
+
+	#endregion
+
+	#region field-change-saves-record
+
+	[Test]
+	[Description("A change handler that saves through a page function is reported, and so is a plain write that starts it")]
+	public void Lint_ShouldReportFieldChangeSave_AndThePlainWriteThatStartsIt() {
+		// Arrange
+		string handlers = "["
+			+ Handler("crt.HandleViewModelAttributeChangeRequest",
+				"if (request.attributeName === \"Status\") { await saveIt(request); }") + ","
+			+ Handler("usr.Pick", "request.$context.Status = 1;")
+			+ "]";
+		string body = Page(handlers,
+			factoryCode: "async function saveIt(r) { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); }");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord);
+
+		// Assert
+		findings.Should().HaveCount(2, because: "the saving change handler and the write that starts it are both reported");
+		findings[0].Data["via"].Should().Be("UsrTest_FormPage.saveIt", because: "the save is reached through a page function");
+		findings[1].Data["attribute"].Should().Be("Status", because: "the plain write names the attribute it starts");
+	}
+
+	[Test]
+	[Description("A save through a module is followed only when the module is passed; a change handler that does not save is silent")]
+	public void Lint_ShouldFollowModuleSave_OnlyWhenModuleIsPassed() {
+		// Arrange
+		string handlers = "[" + Handler("crt.HandleViewModelAttributeChangeRequest", "await UsrMod.persist(request);") + ","
+			+ Handler("crt.HandleViewModelAttributeChangeRequest", "request.$context.Total = 2;") + "]";
+		string body = Page(handlers, deps: "[\"UsrMod\"]", parameters: "UsrMod");
+		Script module = Parse(Module(
+			"async function persist(r) { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); }\n"
+			+ "return { persist };", "UsrMod"));
+
+		// Act
+		List<PageBodyLintFinding> withoutModule = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord);
+		List<PageBodyLintFinding> withModule = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord,
+			new PageLintOptions {Modules = new Dictionary<string, Script> {["UsrMod"] = module}});
+
+		// Assert
+		withoutModule.Should().BeEmpty(because: "a module that was not passed cannot be followed");
+		withModule.Should().HaveCount(2, because: "the module saves, and the saver tests no attribute, so the plain write starts it");
+		withModule[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
+	}
+
+	#endregion
+
+	#region repeated-block-in-module
+
+	private static string Block(string name, string entity, string column) =>
+		"async function " + name + "(id) {\n"
+		+ "  const model = await sdk.Model.create(\"" + entity + "\");\n"
+		+ "  const filter = new sdk.FilterGroup();\n"
+		+ "  await filter.addSchemaColumnFilterWithParameter(sdk.ComparisonType.Equal, \"" + column + "\", id);\n"
+		+ "  const rows = await model.load({ attributes: [\"" + column + "\"], parameters: [{ type: sdk.ModelParameterType.Filter, value: filter }] });\n"
+		+ "  if (!rows.length) { throw new Error(\"none\"); }\n"
+		+ "  const message = sdk.HandlerChainService.instance;\n"
+		+ "  await message.process({ type: \"crt.ShowDialogRequest\", $context: null, dialogConfig: { data: { message: rows[0].Name } } });\n"
+		+ "  return rows.map((r) => r.Id);\n"
+		+ "}\n";
+
+	[Test]
+	[Description("Two functions of one module that write out the same block with other values are one finding on the first")]
+	public void LintModule_ShouldReportRepeatedBlock_WhenTwoFunctionsRepeatIt() {
+		// Arrange
+		string body = Module(Block("readContacts", "Contact", "Account") + Block("readOrders", "Order", "Owner")
+			+ "return { readContacts, readOrders };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleRepeatedBlockInModule);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the two functions form one group");
+		((string[])findings[0].Data["functions"]).Should().Equal(["readContacts", "readOrders"],
+			because: "the group names its members in line order");
+	}
+
+	[Test]
+	[Description("A function that calls the other, and a single function, are not repeated blocks")]
+	public void LintModule_ShouldNotReportRepeatedBlock_WhenOneCallsTheOther() {
+		// Arrange
+		string body = Module(Block("readContacts", "Contact", "Account")
+			+ "async function run() { return readContacts(1); }\nreturn { run };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleRepeatedBlockInModule);
+
+		// Assert
+		findings.Should().BeEmpty(because: "a single block written once is no repeat");
+	}
+
+	#endregion
+
+	#region aligned rules and options
+
+	[Test]
+	[Description("A record id in a config section is reported once per section with its count; an element id is not")]
+	public void Lint_ShouldReportConfigRecordIds_WithRecordIdAndCount() {
+		// Arrange
+		string model = "[{ operation: \"merge\", path: [], values: { attributes: { Owner: { value: \"" + RecordId
+			+ "\" }, Manager: { value: \"" + RecordId + "\" } } } }]";
+		string view = "[{ operation: \"insert\", name: \"G\", values: { type: \"crt.DataGrid\", columns: [{ id: \"" + RecordId + "\", code: \"A\" }] } }]";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Page(viewConfigDiff: view, modelConfigDiff: model),
+			PageBodyAstLinter.RuleGuidLiteralDataReference);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the model config names the record twice; the view id is an element id");
+		findings[0].Data["recordId"].Should().Be(RecordId, because: "the toolkit maps severity from the record id");
+		findings[0].Data["count"].Should().Be(2, because: "the occurrences of one section are counted in one finding");
+	}
+
+	[Test]
+	[Description("A designer-readonly-binding finding carries the element and the binding")]
+	public void Lint_ShouldCarryElementAndBinding_OnDesignerReadonlyBinding() {
+		// Arrange
+		string view = "[{ operation: \"insert\", name: \"Amount\", values: { type: \"crt.NumberInput\", readonly: \"$IsLocked\" } }]";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(Page(viewConfigDiff: view), PageBodyAstLinter.RuleDesignerReadonlyBinding);
+
+		// Assert
+		findings.Should().ContainSingle(because: "one element is read-only through a binding");
+		findings[0].Data["element"].Should().Be("Amount", because: "the toolkit names the element");
+		findings[0].Data["binding"].Should().Be("$IsLocked", because: "the toolkit names the binding");
+	}
+
+	[Test]
+	[Description("An uncapped lint keeps every finding where the default report stops at the per-rule cap")]
+	public void Lint_ShouldKeepEveryFinding_WhenUncapped() {
+		// Arrange
+		string literals = string.Join(";\n", Enumerable.Range(0, PageBodyAstLinter.MaxFindingsPerRule + 5)
+			.Select(i => $"const v{i} = \"{System.Guid.NewGuid()}\""));
+		string body = Page("[" + Handler("usr.Ids", literals) + "]");
+
+		// Act
+		List<PageBodyLintFinding> capped = Findings(body, PageBodyAstLinter.RuleGuidLiteralDataReference);
+		List<PageBodyLintFinding> uncapped = Findings(body, PageBodyAstLinter.RuleGuidLiteralDataReference,
+			new PageLintOptions {Uncapped = true});
+
+		// Assert
+		capped.Should().HaveCount(PageBodyAstLinter.MaxFindingsPerRule + 1, because: "the capped report lists the cap and one summary");
+		uncapped.Should().HaveCount(PageBodyAstLinter.MaxFindingsPerRule + 5, because: "lint-page hands every finding to its caller");
+	}
+
+	#endregion
+}

@@ -1,0 +1,9 @@
+{
+  "findings": [
+    {
+      "rule": "fixed-wait-before-read",
+      "file": "page.js",
+      "line": 10
+    }
+  ]
+}

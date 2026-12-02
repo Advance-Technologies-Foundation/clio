@@ -1,0 +1,14 @@
+{
+  "findings": [
+    {
+      "rule": "catch-discards-error",
+      "file": "module.js",
+      "line": 6
+    },
+    {
+      "rule": "unchecked-write-result",
+      "file": "module.js",
+      "line": 12
+    }
+  ]
+}

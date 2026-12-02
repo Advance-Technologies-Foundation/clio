@@ -1,0 +1,97 @@
+# lint-page
+
+## Command Type
+
+Development commands
+
+## Name
+
+lint-page - Lint a Freedom UI page body and its client modules offline and print every finding as JSON
+
+## Synopsis
+
+```bash
+lint-page [--page <body.js>] [--module <module.js> ...] [--platform-version <x.y.z>] [--entity <name>] [--list-page]
+```
+
+## Description
+
+Runs the page linter of validate-page, update-page and sync-pages on local
+files, with no Creatio environment. Pass the page body get-page wrote
+(body.js), the client module files it imports, or both. At least one file
+is required.
+
+Every finding is printed, with no per-rule or per-page cap, each with its
+stable rule id, its severity, the page section it is in (handlers,
+viewConfigDiff, ... or "module" for a module file), its line and column,
+a message, and a "data" object with the facts a caller can decide the
+severity from (for example the delay of a fixed wait, the record id of a
+pinned filter, the attributes a change handler saves on).
+
+The modules are also used to follow the page's calls: a change handler that
+calls UsrDemoModule.persist(...) is followed into the module passed with
+--module whose define name is UsrDemoModule.
+
+A file passed with --module that is not a client module (its factory returns
+page sections) is linted as a page.
+
+undocumented-platform-api compares the crt.*Request names the code sends
+with the request registry of --platform-version (latest when omitted, read
+from the local cache, then the CDN) and the requests the installed
+page-schema-handlers-requests guide names. When either source is not
+available the rule does not run and is listed under "skipped" with the
+reason; the other rules still run.
+
+Rules: the rules of validate-page (function-too-long, catch-log-only,
+guid-literal-data-reference, handler-without-next, ...) and
+fixed-wait-before-read, undocumented-platform-api, unchecked-write-result,
+paged-read-loop, widget-filter-pinned-record, generated-id-not-unique,
+request-without-sender, field-change-saves-record, repeated-block-in-module.
+Their severity in validate-page is unchanged; the new rules are warnings.
+
+Output (stdout, JSON):
+
+```json
+{
+  "findings": [ { "file", "rule", "severity", "section", "line", "column", "message", "data" } ],
+  "skipped":  [ { "rule", "reason" } ]
+}
+```
+
+cliogate and an environment are not required.
+
+## Options
+
+| Option | Description |
+|---|---|
+| `--page` | Path of the page body file, for example the `body.js` get-page writes. |
+| `--module` | Paths of client module files, given once and separated by spaces: `--module a.js b.js`. |
+| `--platform-version` | Platform version, for example `8.3.1`, whose request registry lists the documented requests. Latest when omitted. |
+| `--entity` | Entity the page opens records of. Read from the page's primary data source when omitted. Used by `widget-filter-pinned-record`. |
+| `--list-page` | The page is a list page: it opens no record, so a widget filtered to a record of its own entity is not reported as pinned. |
+
+## Exit Codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The files were linted; findings, if any, are in the JSON. |
+| 1 | No file was given, or a file is missing, unreadable or not valid JavaScript. |
+
+## Examples
+
+Lint a page get-page wrote:
+
+```bash
+clio lint-page --page .clio-pages/UsrApp_FormPage/body.js
+```
+
+Lint a page together with two of its client modules:
+
+```bash
+clio lint-page --page body.js --module UsrAppModule.js UsrAppHelpers.js --platform-version 8.3.1
+```
+
+## Notes
+
+- Aliases: none.
+- The linter only reports. It changes no file and saves nothing.

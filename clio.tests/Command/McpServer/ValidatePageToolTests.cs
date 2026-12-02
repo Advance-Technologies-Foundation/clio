@@ -299,7 +299,8 @@ public sealed class ValidatePageToolTests {
 	private static PageValidateTool CreateTool(IFileSystem? fileSystem = null) => new(
 		Substitute.For<IMobileComponentInfoCatalog>(),
 		Substitute.For<IComponentInfoCatalog>(),
-		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+		TestDocumentedRequests.Unavailable());
 
 	private static string BodyFilePath(string schemaName = "TestPage") =>
 		Path.GetFullPath(Path.Combine("workspace", ".clio-pages", schemaName, "body.js"));
@@ -521,6 +522,7 @@ public sealed class ValidatePageToolTests {
 			Substitute.For<IComponentInfoCatalog>(),
 			fileSystem,
 			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+			TestDocumentedRequests.Unavailable(),
 			httpContextAccessor);
 		PageValidateArgs args = new(BodyFile: BodyFilePath());
 
@@ -946,7 +948,7 @@ public sealed class ValidatePageToolTests {
 	public async System.Threading.Tasks.Task ValidatePage_WhenVersionProvided_ScopesChartCatalogToThatVersion() {
 		// Arrange
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable());
 		string amdBody =
 			"define(\"UsrPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, " +
 			"function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/{ return { " +

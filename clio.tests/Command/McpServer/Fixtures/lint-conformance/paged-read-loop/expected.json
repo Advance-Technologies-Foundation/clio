@@ -1,0 +1,9 @@
+{
+  "findings": [
+    {
+      "rule": "paged-read-loop",
+      "file": "module.js",
+      "line": 5
+    }
+  ]
+}

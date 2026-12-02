@@ -1,4 +1,4 @@
-#pragma warning disable CLIO001 // This is DI class, warning not applicable
+﻿#pragma warning disable CLIO001 // This is DI class, warning not applicable
 
 using System;
 using System.Collections.Generic;
@@ -582,6 +582,7 @@ public class BindingsModule {
 		services.AddTransient<PageUpdateCommand>();
 		services.AddTransient<LocalizePageCommand>();
 		services.AddTransient<ILocalizePageService, LocalizePageCommand>();
+		services.AddTransient<LintPageCommand>();
 		services.AddTransient<Clio.Command.Localization.ICreatioCultureCatalog, Clio.Command.Localization.CreatioCultureCatalog>();
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
@@ -691,6 +692,7 @@ public class BindingsModule {
 		services.AddSingleton<IThemePaletteAdvisor, ThemePaletteAdvisor>();
 		services.AddSingleton<IRequestInfoCatalog, RequestInfoCatalog>();
 		services.AddSingleton<IMobileRequestInfoCatalog, MobileRequestInfoCatalog>();
+		services.AddSingleton<IDocumentedRequestCatalog, DocumentedRequestCatalog>();
 		services.AddSingleton<IWebToMobilePageConversionRulesRegistryClient>(sp => new WebToMobilePageConversionRulesRegistryClient(
 			sp.GetRequiredService<IHttpClientFactory>(),
 			ComponentRegistryCacheStore.WithSubdirectory(

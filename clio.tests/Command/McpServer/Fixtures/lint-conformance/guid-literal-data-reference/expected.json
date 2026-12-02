@@ -1,0 +1,9 @@
+{
+  "findings": [
+    {
+      "rule": "guid-literal-data-reference",
+      "file": "page.js",
+      "line": 10
+    }
+  ]
+}

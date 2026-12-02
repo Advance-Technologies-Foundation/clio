@@ -182,6 +182,33 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 		});
 	}
 
+	[TestCase(1500)]
+	[TestCase(0)]
+	[Description("ENG-108577: the real MCP transport warns, without blocking, about a fixed wait before a data read, and stays silent for a zero-delay yield")]
+	[AllureTag(ToolName)]
+	[AllureName("validate-page warns about a fixed wait before a read")]
+	[AllureDescription("A handler that sleeps a constant delay and then loads data carries the fixed-wait-before-read warning and still validates; the same handler with a 0 ms yield carries none.")]
+	public async Task PageValidateTool_ShouldWarnOnFixedWaitBeforeRead_WithoutBlocking(int delayMs) {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+		string body = ValidPageBody.Replace("/**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/",
+			"/**SCHEMA_HANDLERS*/[{request:'crt.HandleViewModelInitRequest',handler:async (request, next)=>{ "
+			+ $"await new Promise((resolve) => setTimeout(resolve, {delayMs})); await request.$context.loadData(); "
+			+ "return next?.handle(request); }}]/**SCHEMA_HANDLERS*/");
+		// Act
+		PageValidateResponse response = await AllureApi.Step("Validate a fixed wait before a read through stdio MCP",
+			async () => await CallAsync(context.Session, context.CancellationTokenSource.Token, body));
+		// Assert
+		AllureApi.Step("Verify the warning does not block validation", () =>
+			response.Valid.Should().BeTrue(because: "the ported runtime rules are warnings; errors: "
+				+ string.Join("; ", response.Validation.Errors ?? [])));
+		AllureApi.Step("Verify the fixed-wait-before-read warning appears only for a real delay", () => {
+			bool warned = (response.Validation.Warnings ?? []).Any(w => w.Contains(PageBodyAstLinter.RuleFixedWaitBeforeRead));
+			warned.Should().Be(delayMs > 0,
+				because: "a constant sleep before a read guesses how long the data takes, while a 0 ms timeout only yields");
+		});
+	}
+
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("The real MCP transport validates a client-module body (define() without page markers) with the code-quality lint only, and says so in the first warning")]

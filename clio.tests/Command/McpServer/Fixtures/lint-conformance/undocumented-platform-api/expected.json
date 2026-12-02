@@ -1,0 +1,13 @@
+{
+  "documentedRequests": [
+    "crt.OpenPageRequest",
+    "crt.HandleViewModelInitRequest"
+  ],
+  "findings": [
+    {
+      "rule": "undocumented-platform-api",
+      "file": "page.js",
+      "line": 11
+    }
+  ]
+}

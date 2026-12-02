@@ -1,0 +1,145 @@
+using System.IO.Abstractions.TestingHelpers;
+using System.Linq;
+using System.Text.Json;
+using Clio.Command;
+using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command;
+
+/// <summary>Unit tests for <see cref="LintPageCommand"/> (ENG-108577, AC-1 and AC-3).</summary>
+[TestFixture]
+[Property("Module", "Command")]
+public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
+
+	private const string PageBody =
+		"define(\"UsrDemo_FormPage\", [\"UsrDemoModule\"], function(UsrDemoModule) {\n"
+		+ "  return {\n"
+		+ "    viewConfigDiff: [],\n"
+		+ "    handlers: [\n"
+		+ "      { request: \"crt.HandleViewModelAttributeChangeRequest\", handler: async (request, next) => {\n"
+		+ "        await UsrDemoModule.persist(request);\n"
+		+ "        return next?.handle(request);\n"
+		+ "      } }\n"
+		+ "    ]\n"
+		+ "  };\n"
+		+ "});";
+
+	private const string ModuleBody =
+		"define(\"UsrDemoModule\", [\"@creatio-devkit/common\"], function(sdk) {\n"
+		+ "  async function persist(request) {\n"
+		+ "    await new Promise((resolve) => setTimeout(resolve, 1500));\n"
+		+ "    await request.$context.loadData();\n"
+		+ "    await request.$context.executeRequest({ type: \"crt.SaveRecordRequest\" });\n"
+		+ "  }\n"
+		+ "  return { persist };\n"
+		+ "});";
+
+	private ILogger _logger;
+	private IDocumentedRequestCatalog _documented;
+	private string _pagePath;
+	private string _modulePath;
+
+	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
+		base.AdditionalRegistrations(containerBuilder);
+		_logger = Substitute.For<ILogger>();
+		_documented = Substitute.For<IDocumentedRequestCatalog>();
+		containerBuilder.AddTransient(_ => _logger);
+		containerBuilder.AddTransient(_ => _documented);
+	}
+
+	public override void Setup() {
+		base.Setup();
+		string root = FileSystem.Directory.GetCurrentDirectory();
+		_pagePath = FileSystem.Path.Combine(root, "body.js");
+		_modulePath = FileSystem.Path.Combine(root, "module.js");
+		FileSystem.AddFile(_pagePath, new MockFileData(PageBody));
+		FileSystem.AddFile(_modulePath, new MockFileData(ModuleBody));
+		_documented.LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+			.Returns(new DocumentedRequestList(null, "not loaded in this test"));
+	}
+
+	public override void TearDown() {
+		_logger.ClearReceivedCalls();
+		_documented.ClearReceivedCalls();
+		base.TearDown();
+	}
+
+	private JsonElement PrintedReport() {
+		string json = _logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteLine))
+			.Select(call => call.GetArguments().FirstOrDefault() as string).Single(text => text is not null);
+		return JsonDocument.Parse(json).RootElement;
+	}
+
+	[Test]
+	[Description("lint-page lints a page and the module it imports without an environment and prints JSON findings with stable rule ids")]
+	public void Execute_ShouldPrintFindingsOfPageAndModule_AsJson() {
+		// Arrange
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = _pagePath, Modules = [_modulePath]});
+
+		// Assert
+		exitCode.Should().Be(0, because: "findings are the result, not a failure");
+		JsonElement report = PrintedReport();
+		JsonElement[] findings = report.GetProperty("findings").EnumerateArray().ToArray();
+		findings.Should().Contain(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFieldChangeSavesRecord
+				&& f.GetProperty("section").GetString() == "handlers"
+				&& f.GetProperty("data").GetProperty("via").GetString() == "UsrDemoModule.persist",
+			because: "the page's change handler saves through the module passed with --module");
+		findings.Should().Contain(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFixedWaitBeforeRead
+				&& f.GetProperty("section").GetString() == "module" && f.GetProperty("file").GetString() == _modulePath,
+			because: "the module sleeps a fixed time before it reads");
+		report.GetProperty("skipped").EnumerateArray().Should().Contain(
+			s => s.GetProperty("rule").GetString() == PageBodyAstLinter.RuleUndocumentedPlatformApi,
+			because: "without the request registry the rule is listed as skipped, not run");
+	}
+
+	[Test]
+	[Description("lint-page runs undocumented-platform-api when the documented list is available")]
+	public void Execute_ShouldReportUndocumentedRequest_WhenListIsAvailable() {
+		// Arrange
+		_documented.LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+			.Returns(new DocumentedRequestList(new System.Collections.Generic.HashSet<string> {"crt.HandleViewModelAttributeChangeRequest"}, null));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = _pagePath, Modules = [_modulePath], PlatformVersion = "8.3.1"});
+
+		// Assert
+		exitCode.Should().Be(0, because: "findings are the result, not a failure");
+		JsonElement report = PrintedReport();
+		report.GetProperty("skipped").GetArrayLength().Should().Be(0, because: "every rule ran");
+		report.GetProperty("findings").EnumerateArray().Should().Contain(
+			f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleUndocumentedPlatformApi
+				&& f.GetProperty("data").GetProperty("request").GetString() == "crt.SaveRecordRequest",
+			because: "the module sends a request the list does not hold");
+		_documented.Received(1).LoadAsync("8.3.1", Arg.Any<System.Threading.CancellationToken>());
+	}
+
+	[Test]
+	[Description("lint-page exits non-zero with an error for a missing file, an unparsable file, or no file at all")]
+	public void Execute_ShouldFail_WhenInputIsUnreadable() {
+		// Arrange
+		string broken = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "broken.js");
+		FileSystem.AddFile(broken, new MockFileData("define(\"X\", [], function() { return { ; });"));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int missing = command.Execute(new LintPageOptions {Page = "missing.js"});
+		int unparsable = command.Execute(new LintPageOptions {Page = broken});
+		int none = command.Execute(new LintPageOptions());
+
+		// Assert
+		missing.Should().Be(1, because: "a missing file cannot be linted");
+		unparsable.Should().Be(1, because: "a file that is not JavaScript cannot be linted");
+		none.Should().Be(1, because: "there is nothing to lint");
+		_logger.Received(3).WriteError(Arg.Any<string>());
+		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
+}

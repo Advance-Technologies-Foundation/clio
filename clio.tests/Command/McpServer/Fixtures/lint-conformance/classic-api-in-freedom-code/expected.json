@@ -1,0 +1,14 @@
+{
+  "findings": [
+    {
+      "rule": "classic-api-in-freedom-code",
+      "file": "page.js",
+      "line": 10
+    },
+    {
+      "rule": "classic-api-in-freedom-code",
+      "file": "page.js",
+      "line": 10
+    }
+  ]
+}

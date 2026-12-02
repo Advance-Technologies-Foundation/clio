@@ -1,0 +1,14 @@
+{
+  "findings": [
+    {
+      "rule": "guid-literal-data-reference",
+      "file": "page.js",
+      "line": 4
+    },
+    {
+      "rule": "widget-filter-pinned-record",
+      "file": "page.js",
+      "line": 4
+    }
+  ]
+}

@@ -82,6 +82,7 @@ clio/Command/InstallNugetPackageCommand.cs
 clio/Command/Link2RepoCommand.cs
 clio/Command/LinkCoreSrcCommand.cs
 clio/Command/LinkPackageStoreCommand.cs
+clio/Command/LintPageCommand.cs
 clio/Command/ListenCommand.cs
 clio/Command/LockPackageCommand.cs
 clio/Command/McpServer/Knowledge/KnowledgeResourceDiscoveryFilter.cs

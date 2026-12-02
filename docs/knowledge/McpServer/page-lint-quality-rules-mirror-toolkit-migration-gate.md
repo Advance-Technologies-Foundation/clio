@@ -2,8 +2,13 @@
 description: The page-lint code-quality rule ids and thresholds are duplicated on purpose in the CAADT toolkit's Classic-to-Freedom migration engine, which blocks on them; change both sides together
 applies-to:
   - clio/Command/McpServer/Tools/PageBodyAstLinter.Quality.cs
-ticket: ENG-107270
-date: 2026-11-25
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.Runtime.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.Config.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.FieldChange.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.RepeatedBlock.cs
+  - clio/Command/LintPageCommand.cs
+ticket: ENG-108577
+date: 2026-12-02
 ---
 
 **What is true** — the twelve code-quality rules of `PageBodyAstLinter.Quality.cs`
@@ -53,6 +58,22 @@ once in the source and never assigned counts; a name declared twice, with `let`/
 as a number. `sdk.ComparisonType.Equal` is bound nowhere in the source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path
 (`DataService/` at its start or after a `/`) and a read of the Classic `Terrasoft` global (`Terrasoft.x`,
 `globalThis.Terrasoft`, `window.Terrasoft`, `self.Terrasoft`).
+Nine more toolkit gate rules were ported in ENG-108577 under the same ids, all warnings here:
+`fixed-wait-before-read`, `undocumented-platform-api`, `unchecked-write-result`, `paged-read-loop`
+(`PageBodyAstLinter.Runtime.cs`), `widget-filter-pinned-record`, `generated-id-not-unique`,
+`request-without-sender` (`.Config.cs`), `field-change-saves-record` (`.FieldChange.cs`) and
+`repeated-block-in-module` (`.RepeatedBlock.cs`, the toolkit's near-copy thresholds: 9 steps, 5 own,
+order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` object with the facts
+(delay, record id, attributes, request name), and the toolkit decides the severity from it, so a
+severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
+reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
+passed) when either is missing. `request-without-sender` runs only in `validate-page` and `lint-page`,
+where the modules are known. `lint-page` prints all findings uncapped for the toolkit to consume; the
+save paths keep the per-rule caps. Known divergences: clio follows page-local functions for
+`field-change-saves-record`, treats a function declaration as named in `paged-read-loop`, and counts
+any string literal of the page or its modules as a sender in `request-without-sender`.
+The conformance corpus `clio.tests/Command/McpServer/Fixtures/lint-conformance/` pins the expected
+findings of all 21 rules on synthetic fixtures; port a changed toolkit fixture there.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 

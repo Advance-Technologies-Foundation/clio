@@ -1,0 +1,9 @@
+{
+  "findings": [
+    {
+      "rule": "repeated-block-in-module",
+      "file": "module.js",
+      "line": 2
+    }
+  ]
+}

@@ -22,6 +22,7 @@ public sealed class PageValidateTool(
 	IComponentInfoCatalog webComponentCatalog,
 	IFileSystem fileSystem,
 	IPageDataSourceReferenceValidator dataSourceValidator,
+	IDocumentedRequestCatalog documentedRequests,
 	IHttpContextAccessor? httpContextAccessor = null) {
 
 	internal const string ToolName = "validate-page";
@@ -56,10 +57,15 @@ public sealed class PageValidateTool(
 		if (PageSchemaTypeExtensions.FromBody(body) == PageSchemaType.Mobile) {
 			return await ValidateMobileAsync(body, args, cancellationToken).ConfigureAwait(false);
 		}
-		if (TryValidateClientModule(body, out PageValidateResponse? moduleResponse)) {
+		// The documented requests of the target version feed `undocumented-platform-api`; without them the rule is
+		// skipped, never guessed.
+		DocumentedRequestList documented =
+			await documentedRequests.LoadAsync(args.Version, cancellationToken).ConfigureAwait(false);
+		PageLintOptions lintOptions = new() {DocumentedRequests = documented.Names};
+		if (TryValidateClientModule(body, lintOptions, out PageValidateResponse? moduleResponse)) {
 			return moduleResponse;
 		}
-		PageSyncValidationResult result = Validate(body, args.Resources);
+		PageSyncValidationResult result = Validate(body, args.Resources, lintOptions);
 		// Registry-driven chart-widget validation needs the (async, version-scoped) component catalog,
 		// so it runs here rather than in the static content-validation pipeline. Fail-open inside.
 		SchemaValidationResult chartResult =
@@ -227,9 +233,10 @@ public sealed class PageValidateTool(
 	// A client module (`define("Name", [deps], function (...) { ... })` with no page-schema markers) holds the logic a
 	// page imports. It gets the code-quality lint and no page rule. A body that does not parse, or a page body that lost
 	// its markers (its factory returns page sections), goes down the page path, which reports what is wrong with it.
-	private static bool TryValidateClientModule(string body, [NotNullWhen(true)] out PageValidateResponse? response) {
+	private static bool TryValidateClientModule(string body, PageLintOptions lintOptions,
+		[NotNullWhen(true)] out PageValidateResponse? response) {
 		response = null;
-		if (!PageBodyAstLinter.TryLintClientModuleBody(body, out IReadOnlyList<PageBodyLintFinding> findings)) {
+		if (!PageBodyAstLinter.TryLintClientModuleBody(body, lintOptions, out IReadOnlyList<PageBodyLintFinding> findings)) {
 			return false;
 		}
 		response = new PageValidateResponse {
@@ -259,7 +266,7 @@ public sealed class PageValidateTool(
 		};
 	}
 
-	private static PageSyncValidationResult Validate(string body, string? resources) {
+	private static PageSyncValidationResult Validate(string body, string? resources, PageLintOptions lintOptions) {
 		// Run the deterministic syntax parser first — same gate as PageUpdateTool
 		// / PageSyncTool so the pre-flight tool catches the production-incident
 		// shape (`await X = Y`) instead of letting the regex syntax validator
@@ -290,14 +297,15 @@ public sealed class PageValidateTool(
 		// truth the write-path tools use. Error-severity findings demote
 		// ContentOk to false and join the Errors[] list; Warning-severity
 		// findings join the Warnings[] list.
-		return FoldInLintFindings(result, parsedAst);
+		return FoldInLintFindings(result, parsedAst, lintOptions);
 	}
 
-	private static PageSyncValidationResult FoldInLintFindings(PageSyncValidationResult result, Script parsedAst) {
+	private static PageSyncValidationResult FoldInLintFindings(PageSyncValidationResult result, Script parsedAst,
+		PageLintOptions lintOptions) {
 		if (parsedAst is null) {
 			return result;
 		}
-		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst);
+		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst, lintOptions);
 		if (findings.Count == 0) {
 			return result;
 		}
