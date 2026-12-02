@@ -295,26 +295,29 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		// Set once a single Id is refused as too complex: every later query would be refused too.
 		bool refusedAtOne = false;
 		// A chunk Creatio refuses as too complex is split in two and both halves go back to the front of the queue,
-		// so a server with a lower node count limit than the default still has every row read back.
+		// so a server with a lower node count limit than the default still has every row read back. The halved size
+		// becomes a cap for every chunk read after it, so later chunks are not sent at a size already refused.
+		int idCap = MaxIdsPerChunk;
 		LinkedList<List<PendingRecord>> chunks = new(Chunk(pending));
 		while (chunks.First is { } next) {
 			chunks.RemoveFirst();
 			List<PendingRecord> chunk = next.Value;
 			int remaining = remainingBudgetMs();
 			if (refusedAtOne || stopped || cancellationToken.IsCancellationRequested || remaining < MinReadBudgetMs) {
-				string reason = refusedAtOne ? QueryTooComplex
-					: stopped ? StoppedAfterSlowRead
-					: cancellationToken.IsCancellationRequested ? Cancelled : BudgetSpent;
+				string reason = SkipReason(refusedAtOne, stopped, cancellationToken.IsCancellationRequested);
 				chunk.ForEach(record => outcomes[record.Id] = ODataWriteVerification.Unverified(reason));
+				continue;
+			}
+			if (chunk.Count > idCap) {
+				PushFrontInPieces(chunks, chunk, idCap);
 				continue;
 			}
 			string url = collectionUrl + "?" + BuildChunkQuery(chunk);
 			ChunkRead read = ReadWithin(client, url, Math.Min(ReadBackTimeoutMs, remaining), cancellationToken,
 				out JsonElement root, out string failure);
 			if (read == ChunkRead.TooComplex && chunk.Count > 1) {
-				int half = chunk.Count / 2;
-				chunks.AddFirst(chunk.GetRange(half, chunk.Count - half));
-				chunks.AddFirst(chunk.GetRange(0, half));
+				idCap = chunk.Count - chunk.Count / 2;
+				PushFrontInPieces(chunks, chunk, idCap);
 				continue;
 			}
 			if (read != ChunkRead.Answered) {
@@ -330,6 +333,23 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 					? Compare(record.Sent, row, record.Plan, types)
 					: ODataWriteVerification.Unverified(NotReturned);
 			}
+		}
+	}
+
+	private static string SkipReason(bool refusedAtOne, bool stopped, bool cancelled) {
+		if (refusedAtOne) {
+			return QueryTooComplex;
+		}
+		if (stopped) {
+			return StoppedAfterSlowRead;
+		}
+		return cancelled ? Cancelled : BudgetSpent;
+	}
+
+	/// <summary>Puts the chunk back at the front of the queue as pieces of at most <paramref name="size"/> records, in order.</summary>
+	private static void PushFrontInPieces(LinkedList<List<PendingRecord>> chunks, List<PendingRecord> chunk, int size) {
+		for (int start = (chunk.Count - 1) / size * size; start >= 0; start -= size) {
+			chunks.AddFirst(chunk.GetRange(start, Math.Min(size, chunk.Count - start)));
 		}
 	}
 

@@ -2034,6 +2034,30 @@ public sealed class ODataCreateToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A row that failed to create is never read back, so it is not counted as unchecked: the summary counts only the created row whose read-back failed (ENG-107611).")]
+	public void Create_Should_Not_Count_A_Failed_Row_As_Unchecked() {
+		// Arrange
+		(ODataCreateTool tool, IApplicationClient client) = ReadBackFixture(_ => string.Empty);
+		client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"error\":{\"code\":\"\",\"message\":\"bad row\"}}", "{\"Id\":\"" + SecondCreatedId + "\"}");
+
+		// Act
+		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
+			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Name\":\"Bad\"},{\"Name\":\"Good\"}]")
+		});
+
+		// Assert
+		response.Created.Should().Be(1, because: "only the second row was created");
+		response.Failed.Should().Be(1, because: "the first row failed to create");
+		response.Results[0].Verified.Should().BeNull(because: "a row that was not created has nothing to read back");
+		response.Results[1].Verified.Should().BeFalse(because: "the created row's read-back failed");
+		response.Unchecked.Should().Be(1, because: "only the created row that was not read back is unchecked");
+		response.Warnings.Should().ContainSingle(warning => warning.Contains("1 created row(s) were not checked", StringComparison.Ordinal),
+			because: "the warning counts only created rows");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("verify=false sends no read-back and adds no verification members.")]
 	public void Create_Should_Not_Read_Back_When_Verify_Is_False() {
 		// Arrange

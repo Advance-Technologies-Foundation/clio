@@ -274,6 +274,29 @@ public sealed class ODataWriteVerifierTests {
 	}
 
 	[Test]
+	[Description("The size a refused chunk was split to caps every chunk read after it, so 32 rows on a server that accepts 8 Ids take one refused read and four reads of 8, not a refused read for each 16-Id chunk.")]
+	public void VerifyRecords_Should_Cap_Later_Chunks_At_The_Size_That_Was_Accepted() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 32)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => records.Count(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal)) > 8
+				? NodeLimitError
+				: StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(5, because: "only the first 16-Id chunk is refused; the second is read at the accepted size");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "every row was read back and compared");
+	}
+
+	[Test]
 	[Description("A chunk Creatio refuses at every size is halved until one Id is refused; then no further query is sent (4 rows: reads of 4, 2 and 1 Ids), and every row is unverified with the too-complex note.")]
 	public void VerifyRecords_Should_Stop_Splitting_When_Every_Size_Is_Refused() {
 		// Arrange

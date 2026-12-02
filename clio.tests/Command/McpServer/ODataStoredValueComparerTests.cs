@@ -31,6 +31,8 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", "Edm.Guid")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.Date")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-01\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.Date")]
 	[Description("Values that are the same value in another form its type allows are the same, so a read-back reports no false divergence; a null clear reads back as the column's empty default.")]
 	public void Match_Should_Accept_The_Same_Value_In_Another_Form(string sent, string stored, string edmType) {
 		// Arrange
@@ -86,6 +88,9 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("\"2024-01-01\"", "\"2024-01-03T00:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-02T00:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T00:00:00Z\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-02\"", "Edm.Date")]
 	[TestCase("null", "\"kept\"", "Edm.String")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", "Edm.String")]
 	[TestCase("null", "5", "Edm.Int32")]
