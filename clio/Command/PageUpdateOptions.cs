@@ -149,6 +149,19 @@
 		public bool ExpectedSchemaAbsent { get; set; }
 
 		/// <summary>
+		/// Gets or sets the design package the <see cref="ExpectedSchemaAbsent"/> marker was recorded for: the
+		/// <c>meta.json</c> <c>page.designPackageUId</c> that <c>get-page</c> resolved. MCP-internal.
+		/// </summary>
+		/// <remarks>
+		/// An absence marker says only that THIS package had no editable schema when the agent read the page.
+		/// Under <see cref="RequireChecksum"/> a save whose resolved design package differs, or whose recorded
+		/// package is unknown, is refused as <c>checksum-missing</c>: the final absence query would prove only
+		/// that the other package is empty, not that the agent read the destination it writes into. The
+		/// default path does not consult it.
+		/// </remarks>
+		internal string? ExpectedSchemaAbsentDesignPackageUId { get; set; }
+
+		/// <summary>
 		/// Gets or sets the editable schema UId the on-disk baseline was captured for, when a
 		/// <c>target-package-uid</c> / <c>target-schema-uid</c> selector is present. MCP-internal.
 		/// </summary>
@@ -1077,6 +1090,10 @@
 			options.ExpectedChecksum = options.ConditionalBaselineChecksum;
 			options.ExpectedSchemaUId = options.ConditionalBaselineSchemaUId;
 			options.ExpectedSchemaAbsent = options.ConditionalBaselineSchemaAbsent;
+			// A package-matched absence baseline is bound to that package by the match itself.
+			if (options.ConditionalBaselineSchemaAbsent) {
+				options.ExpectedSchemaAbsentDesignPackageUId = options.ConditionalBaselineDesignPackageUId;
+			}
 		}
 
 		private static string DescribeResolvedTarget(EditableSchemaContext context) {
@@ -1127,7 +1144,21 @@
 			}
 			options.ConflictCheckApplied = true;
 			if (options.ExpectedSchemaAbsent) {
-				if (context.IsCreateReplacing) return true;
+				if (context.IsCreateReplacing) {
+					// Under require-checksum the absence marker counts only for the design package it was
+					// recorded for. Accepting it for another package let the final absence query prove that
+					// package B is empty while the agent had read package A, and the save reported
+					// absence-checked for a destination nobody read.
+					if (options.RequireChecksum
+						&& !SchemaUIdsMatch(options.ExpectedSchemaAbsentDesignPackageUId, context.DesignPackageUId)) {
+						response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+							Reason = PageConflictReasons.ChecksumMissing
+						});
+						response.Error = BuildAbsenceBaselinePackageMismatchMessage(options, context);
+						return false;
+					}
+					return true;
+				}
 				response = CreateConflictResponse(options, new PageConflictDetails {
 					Reason = PageConflictReasons.SchemaCreatedExternally,
 					// Echoed so the refusal is diagnosable: it tells the caller which baseline the
@@ -1310,6 +1341,23 @@
 					"(CLI: --expected-checksum), then retry. A target-package-uid / target-schema-uid that resolves to a " +
 					"different schema than the one get-page read has no baseline either.";
 			return response;
+		}
+
+		/// <summary>
+		/// Builds the require-checksum refusal for an absence baseline that does not describe the design package
+		/// the save resolved to, or does not name any package.
+		/// </summary>
+		private static string BuildAbsenceBaselinePackageMismatchMessage(
+				PageUpdateOptions options, EditableSchemaContext context) {
+			string recorded = string.IsNullOrWhiteSpace(options.ExpectedSchemaAbsentDesignPackageUId)
+				? "does not name the design package it was captured for"
+				: $"was captured for design package {options.ExpectedSchemaAbsentDesignPackageUId}";
+			string resolved = string.IsNullOrWhiteSpace(context.DesignPackageUId)
+				? "the package this save resolves to"
+				: $"design package {context.DesignPackageUId}, where this save would create the replacing schema";
+			return $"require-checksum is set, but the recorded \"no editable schema yet\" baseline for page schema " +
+				$"'{options.SchemaName}' {recorded}, so it does not cover {resolved}. Nothing was written. Re-run " +
+				"get-page for this page so the baseline describes the package being written, then retry.";
 		}
 
 		private static PageUpdateResponse CreateConflictResponse(PageUpdateOptions options, PageConflictDetails details) =>

@@ -259,7 +259,9 @@ DESCRIPTION
 	was resolved.
 
 	--require-checksum makes the check mandatory. A save with no baseline (no
-	--expected-checksum and no applicable .clio-pages baseline) is refused with
+	--expected-checksum and no applicable .clio-pages baseline, or a "no editable
+	schema yet" baseline recorded for a different design package than the one the
+	save would create the schema in) is refused with
 	conflictDetails.reason "checksum-missing", and a schema whose server checksum
 	is blank (for example an unpublished schema) with "checksum-unavailable",
 	instead of being saved with conflictCheck "not-applied". Neither conflict goes

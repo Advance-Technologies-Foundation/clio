@@ -328,6 +328,7 @@ cases into refusals:
 | Situation | Without the option | With `--require-checksum` |
 |---|---|---|
 | No baseline: no `--expected-checksum` and no applicable `.clio-pages` baseline (including a selector that sent the write to another schema) | saves, `conflictCheck: not-applied` | conflict `checksum-missing`, nothing written |
+| The `.clio-pages` baseline recorded no editable schema for one design package, and the save would create the replacing schema in another one (or the baseline names no package) | saves, `conflictCheck: applied` | conflict `checksum-missing`, nothing written; re-run `get-page` |
 | The server stores no checksum for the schema (for example an unpublished schema) | saves, `conflictCheck: not-applied` | conflict `checksum-unavailable`, nothing written |
 | Checksum changed while update-page validated and prepared the body | saved over the change | conflict `checksum-mismatch`, nothing written |
 

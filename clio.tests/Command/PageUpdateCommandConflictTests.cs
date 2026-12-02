@@ -16,6 +16,7 @@ public sealed class PageUpdateCommandConflictTests
 	private const string SaveSchemaUrl = "http://test/ServiceModel/ClientUnitSchemaDesignerService.svc/SaveSchema";
 	private const string SchemaUId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 	private const string SchemaName = "Test_FormPage";
+	private const string ReplacingDesignPackageUId = "design-pkg-uid";
 
 	private const string ValidBody =
 		"define(\"Test_FormPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
@@ -116,7 +117,7 @@ public sealed class PageUpdateCommandConflictTests
 
 	private static IPageDesignerHierarchyClient CreateHierarchyClient(bool isCreateReplacing = false) {
 		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
-		string designPackageUId = isCreateReplacing ? "design-pkg-uid" : "test-pkg-uid";
+		string designPackageUId = isCreateReplacing ? ReplacingDesignPackageUId : "test-pkg-uid";
 		hierarchyClient.GetDesignPackageUId(SchemaUId).Returns(designPackageUId);
 		hierarchyClient.GetParentSchemas(SchemaUId, designPackageUId).Returns([
 			new PageDesignerHierarchySchema { UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid" }
@@ -419,6 +420,34 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the package match is what decides that the baseline applies");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum a target-package-uid that resolves to the design package of an absent-schema baseline binds the promoted absence marker to that package, so the save proceeds and reports absence-checked.")]
+	public void TryUpdatePage_ShouldSaveAndReportAbsenceChecked_WhenRequireChecksumAndTargetPackageUidNamesTheAbsentBaselinePackage() {
+		// Arrange
+		const string packageUId = "0f3c1d2e-aaaa-bbbb-cccc-1234567890ab";
+		StubChecksumRow("fresh-after-save");
+		StubReplacingSchemaAbsentInPackage();
+		IPageDesignerHierarchyClient hierarchyClient = Substitute.For<IPageDesignerHierarchyClient>();
+		hierarchyClient.GetParentSchemas(SchemaUId, packageUId).Returns([
+			new PageDesignerHierarchySchema { UId = SchemaUId, Name = SchemaName, PackageUId = "test-pkg-uid" }
+		]);
+		PageUpdateCommand command = new(_applicationClient, _serviceUrlBuilder, Substitute.For<ILogger>(),
+			Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), hierarchyClient);
+		PageUpdateOptions options = CreateOptions();
+		options.TargetPackageUId = packageUId;
+		options.ConditionalBaselineDesignPackageUId = "{" + packageUId.ToUpperInvariant() + "}";
+		options.ConditionalBaselineSchemaAbsent = true;
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the destination is the package the baseline was recorded for. Error: {response.Error}");
+		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
+			because: "the absence was checked for the package being written");
 	}
 
 	[Test]
@@ -933,6 +962,7 @@ public sealed class PageUpdateCommandConflictTests
 		StubReplacingSchemaAbsentInPackage();
 		PageUpdateCommand command = CreateReplacingCommand();
 		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
 		options.RequireChecksum = true;
 
 		// Act
@@ -944,6 +974,75 @@ public sealed class PageUpdateCommandConflictTests
 			because: "a new schema has no checksum to re-read, and the response must say what was checked instead");
 		_applicationClient.Received(2).ExecutePostRequest(
 			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byPackage")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum an absence baseline recorded for design package A does not cover a save that resolves to an empty design package B; the save is refused as checksum-missing and SaveSchema is never posted.")]
+	public void TryUpdatePage_ShouldReturnChecksumMissing_WhenRequireChecksumAndTheAbsenceBaselineWasRecordedForAnotherPackage() {
+		// Arrange
+		StubReplacingSchemaAbsentInPackage();
+		StubDesignerEndpoints();
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = "0f3c1d2e-aaaa-bbbb-cccc-1234567890ab";
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the agent never read the package the save would create the schema in");
+		response.Conflict.Should().BeTrue(because: $"the refusal must be a conflict. Error: {response.Error}");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "an absence marker for another package is no baseline for this destination");
+		response.ConflictGuarantee.Should().BeNull(because: "no guarantee may be claimed for a save that was not sent");
+		response.Error.Should().Contain("0f3c1d2e-aaaa-bbbb-cccc-1234567890ab").And.Contain(ReplacingDesignPackageUId,
+			because: "the caller must see both the recorded and the resolved package");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum an absence baseline that does not name the design package it was recorded for is refused as checksum-missing and SaveSchema is never posted.")]
+	public void TryUpdatePage_ShouldReturnChecksumMissing_WhenRequireChecksumAndTheAbsenceBaselineNamesNoPackage() {
+		// Arrange
+		StubReplacingSchemaAbsentInPackage();
+		StubDesignerEndpoints();
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "nothing ties the absence marker to the package being written");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMissing,
+			because: "an unbound absence marker is no baseline under require-checksum");
+		response.Error.Should().Contain("does not name the design package",
+			because: "the caller must learn why the recorded baseline does not apply");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: without require-checksum the absence baseline is not bound to a package, so the default path keeps saving when the recorded package differs.")]
+	public void TryUpdatePage_ShouldSave_WhenRequireChecksumIsNotSetAndTheAbsenceBaselineWasRecordedForAnotherPackage() {
+		// Arrange
+		StubChecksumRow("fresh-after-save");
+		StubReplacingSchemaAbsentInPackage();
+		StubDesignerEndpoints();
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = "0f3c1d2e-aaaa-bbbb-cccc-1234567890ab";
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the default path is unchanged. Error: {response.Error}");
+		_applicationClient.Received(1).ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -960,6 +1059,7 @@ public sealed class PageUpdateCommandConflictTests
 				$$"""{"success": true, "rows": [{"UId": "{{createdUId}}"}]}""");
 		PageUpdateCommand command = CreateReplacingCommand();
 		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
 		options.RequireChecksum = true;
 
 		// Act
@@ -987,6 +1087,7 @@ public sealed class PageUpdateCommandConflictTests
 			.Returns("""{"success": true, "rows": []}""", """{"success": false}""");
 		PageUpdateCommand command = CreateReplacingCommand();
 		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
 		options.RequireChecksum = true;
 
 		// Act
@@ -1016,6 +1117,7 @@ public sealed class PageUpdateCommandConflictTests
 			.Returns("""{"success": true, "rows": []}""", recheckResponse);
 		PageUpdateCommand command = CreateReplacingCommand();
 		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
 		options.RequireChecksum = true;
 
 		// Act
