@@ -204,7 +204,7 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 				+ "?$select=" + Uri.EscapeDataString(string.Join(",", plan.Compared));
 			return TryRead(client, url, ReadBackTimeoutMs, out JsonElement root, out string failure)
 				? Compare(sent, root, plan, new TypeSource(propertyTypes, null,
-					() => ReadDataValueTypes(client, urlBuilder, entity, ReadBackTimeoutMs)))
+					() => ReadDataValueTypes(client, urlBuilder, entity, ReadBackTimeoutMs, CancellationToken.None)))
 				: ODataWriteVerification.Unverified(failure);
 		} catch (Exception ex) {
 			// The write already happened: nothing on the read-back path may surface as a failed write.
@@ -223,8 +223,9 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 			TypeSource types = new(propertyTypes, loadPropertyTypes, () => {
 				int remaining = remainingBudgetMs();
 				return remaining < MinReadBudgetMs || cancellationToken.IsCancellationRequested
-					? null
-					: ReadDataValueTypes(client, urlBuilder, entity, Math.Min(ReadBackTimeoutMs, remaining));
+					? SchemaRead.NotRead
+					: ReadDataValueTypes(client, urlBuilder, entity, Math.Min(ReadBackTimeoutMs, remaining),
+						cancellationToken);
 			});
 			VerifyRecordsCore(client, urlBuilder, entity, records, types, remainingBudgetMs, cancellationToken, outcomes);
 		} catch (Exception ex) {
@@ -264,18 +265,26 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	/// </summary>
 	private sealed class TypeSource(IReadOnlyDictionary<string, string>? known,
 		Func<IReadOnlyDictionary<string, string>?>? loader,
-		Func<IReadOnlyDictionary<string, int>?>? dataValueTypesLoader) {
+		Func<SchemaRead>? dataValueTypesLoader) {
 
 		private IReadOnlyDictionary<string, string>? _types = known;
 		private bool _loadTried = known is not null || loader is null;
 		private IReadOnlyDictionary<string, int>? _dataValueTypes;
 		private bool _dataValueTypesTried = dataValueTypesLoader is null;
 
+		/// <summary>
+		/// The schema read outlasted its deadline or the call was cancelled, and was left running on the client: no
+		/// further request of the batch may share the client with it.
+		/// </summary>
+		public bool SchemaReadAbandoned { get; private set; }
+
 		/// <summary>The Creatio kind of a date column; unknown when the schema could not be read.</summary>
 		public ODataDateColumnKind DateKindOf(string field) {
 			if (!_dataValueTypesTried) {
 				_dataValueTypesTried = true;
-				_dataValueTypes = dataValueTypesLoader!();
+				SchemaRead read = dataValueTypesLoader!();
+				_dataValueTypes = read.Types;
+				SchemaReadAbandoned = read.Abandoned;
 			}
 			if (_dataValueTypes is null || !_dataValueTypes.TryGetValue(field, out int dataValueType)) {
 				return ODataDateColumnKind.Unknown;
@@ -363,6 +372,8 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 					? Compare(record.Sent, row, record.Plan, types)
 					: ODataWriteVerification.Unverified(NotReturned);
 			}
+			// A schema read left running past its deadline still holds the client, like an abandoned chunk read.
+			stopped = stopped || types.SchemaReadAbandoned;
 		}
 	}
 
@@ -389,23 +400,55 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 	/// <summary>Creatio's Date data value type.</summary>
 	private const int DateDataValueType = 8;
 
+	/// <summary>The outcome of the entity schema read: the column types, or none, and whether it was abandoned.</summary>
+	private sealed record SchemaRead(IReadOnlyDictionary<string, int>? Types, bool Abandoned) {
+
+		public static SchemaRead NotRead { get; } = new(null, false);
+	}
+
 	/// <summary>
-	/// The Creatio data value type of every column of the entity, by column name; <see langword="null"/> when the
-	/// schema cannot be read. The entity set name is the schema name. A failure never fails the write: the date match
-	/// it would have decided stays unconfirmed.
+	/// The Creatio data value type of every column of the entity, by column name; none when the schema cannot be
+	/// read. The entity set name is the schema name. The synchronous POST re-authenticates and replays itself with
+	/// the timeout it was given, so the whole call is waited for within <paramref name="deadlineMs"/> and
+	/// <paramref name="cancellationToken"/>, and abandoned past them, as a chunk read is. A failure never fails the
+	/// write: the date match it would have decided stays unconfirmed.
 	/// </summary>
-	private static IReadOnlyDictionary<string, int>? ReadDataValueTypes(IApplicationClient client,
-		IServiceUrlBuilder urlBuilder, string entity, int timeoutMs) {
-		try {
-			RuntimeEntitySchemaResult schema = RuntimeEntitySchemaReader.Read(client, urlBuilder, entity, timeoutMs);
-			Dictionary<string, int> types = new(StringComparer.OrdinalIgnoreCase);
-			foreach (RuntimeEntitySchemaColumnResult column in schema.Columns) {
-				types.TryAdd(column.Name, column.DataValueType);
-			}
-			return types;
-		} catch (Exception) {
-			return null;
+	private static SchemaRead ReadDataValueTypes(IApplicationClient client, IServiceUrlBuilder urlBuilder, string entity,
+		int deadlineMs, CancellationToken cancellationToken) {
+		Task<RuntimeEntitySchemaResult> read = Task.Run(
+			() => RuntimeEntitySchemaReader.Read(client, urlBuilder, entity, deadlineMs), CancellationToken.None);
+		if (!WaitWithin(read, deadlineMs, cancellationToken)) {
+			return new SchemaRead(null, true);
 		}
+		if (read.IsFaulted) {
+			return SchemaRead.NotRead;
+		}
+		Dictionary<string, int> types = new(StringComparer.OrdinalIgnoreCase);
+		foreach (RuntimeEntitySchemaColumnResult column in read.Result.Columns) {
+			types.TryAdd(column.Name, column.DataValueType);
+		}
+		return new SchemaRead(types, false);
+	}
+
+	/// <summary>
+	/// Waits for <paramref name="call"/> within <paramref name="deadlineMs"/> and <paramref name="cancellationToken"/>.
+	/// <see langword="false"/> when it did not finish: it is then left running, and its later failure is observed so
+	/// it is not an unobserved task exception. A faulted call counts as finished.
+	/// </summary>
+	private static bool WaitWithin(Task call, int deadlineMs, CancellationToken cancellationToken) {
+		bool finished;
+		try {
+			finished = call.Wait(deadlineMs, cancellationToken);
+		} catch (OperationCanceledException) {
+			finished = false;
+		} catch (AggregateException) {
+			finished = true;
+		}
+		if (!finished) {
+			_ = call.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+				TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+		}
+		return finished;
 	}
 
 	/// <summary>How a chunk's read-back ended.</summary>
@@ -434,18 +477,7 @@ public sealed class ODataWriteVerifier : IODataWriteVerifier {
 		CancellationToken cancellationToken, out JsonElement root, out string failure) {
 		root = default;
 		Task<string> read = Task.Run(() => client.ExecuteGetRequest(url, deadlineMs, 1), CancellationToken.None);
-		bool finished;
-		try {
-			finished = read.Wait(deadlineMs, cancellationToken);
-		} catch (OperationCanceledException) {
-			finished = false;
-		} catch (AggregateException) {
-			finished = true;
-		}
-		if (!finished) {
-			// Observed, so a later failure of the abandoned call is not an unobserved task exception.
-			_ = read.ContinueWith(task => _ = task.Exception, CancellationToken.None,
-				TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+		if (!WaitWithin(read, deadlineMs, cancellationToken)) {
 			failure = cancellationToken.IsCancellationRequested ? Cancelled : ReadOutlastedBudget;
 			return ChunkRead.Abandoned;
 		}

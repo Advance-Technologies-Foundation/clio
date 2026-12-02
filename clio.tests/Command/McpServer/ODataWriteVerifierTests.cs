@@ -152,6 +152,56 @@ public sealed class ODataWriteVerifierTests {
 	}
 
 	[Test]
+	[Description("A Date column whose sent value names another calendar date than the stored one is a divergence even when the two are the same instant: 19:00-05:00 sent and the next day's UTC midnight stored moved the date by a day.")]
+	public void VerifyRecord_Should_Report_A_Date_Moved_To_Another_Day_On_A_Date_Column() {
+		// Arrange
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"BirthDate\":\"2026-07-15T00:00:00Z\"}}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(SchemaWithColumn("BirthDate", 8));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T19:00:00-05:00\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Diverged.Should().ContainSingle(because: "a Date column keeps the calendar date, and the stored one is the next day")
+			.Which.Field.Should().Be("BirthDate", because: "the divergence names the moved field");
+	}
+
+	[Test]
+	[Description("A schema read that outlasts the batch deadline is abandoned like a chunk read: its rows' date matches stay unconfirmed, and no later chunk is sent on the client it still holds.")]
+	public void VerifyRecords_Should_Stop_After_A_Schema_Read_Outlasts_The_Deadline() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 17)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => "{\"value\":[" + string.Join(",", records
+				.Where(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal))
+				.Select(record => $"{{\"Id\":\"{record.Id}\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}")) + "]}");
+		using System.Threading.ManualResetEventSlim release = new(false);
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				release.Wait(TimeSpan.FromSeconds(30));
+				return SchemaWithColumn("BirthDate", 7);
+			});
+
+		// Act - the budget allows one short read, so the blocked schema read is abandoned at its deadline
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, DateTimeOffsetTypes, () => ODataWriteVerifier.MinReadBudgetMs + 200);
+		release.Set();
+
+		// Assert
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "every row gets an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Diverged.Count == 0,
+			because: "the first chunk's dates stayed unconfirmed and the second chunk was not read");
+		outcomes.Values.Count(outcome => outcome.Note!.Contains("earlier read-back")).Should().Be(1,
+			because: "the row of the second chunk names the abandoned read as the reason");
+	}
+
+	[Test]
 	[Description("A batch reads the entity schema once, however many rows need the column kind, and reports each DateTime reset as a divergence.")]
 	public void VerifyRecords_Should_Read_The_Schema_Once_Per_Batch() {
 		// Arrange

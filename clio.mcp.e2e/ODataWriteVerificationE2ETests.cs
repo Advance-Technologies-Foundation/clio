@@ -96,6 +96,9 @@ public sealed class ODataWriteVerificationE2ETests {
 		AllureApi.Step("Assert only the DateTime reset is named in diverged", () =>
 			response.Diverged.Should().ContainSingle(because: "the Date column kept its calendar date and the DateTime lost its time")
 				.Which.Field.Should().Be("DueDate", because: "a DateTime column keeps the instant, and the stored one is another"));
+		AllureApi.Step("Assert no field was left unconfirmed", () =>
+			response.VerificationNote.Should().BeNull(
+				because: "the Date column BirthDate was compared by its calendar date, not left unconfirmed"));
 		AllureApi.Step("Assert the entity schema was read", () =>
 			requests.Should().Contain(request => request.Method == "POST"
 				&& request.Url.EndsWith("RuntimeEntitySchemaRequest", StringComparison.Ordinal),
