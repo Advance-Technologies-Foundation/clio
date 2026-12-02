@@ -37,6 +37,15 @@ public sealed class ODataWriteVerifierTests {
 
 	private static string NewGuid() => Guid.NewGuid().ToString();
 
+	private const string NodeLimitError =
+		"{\"error\":{\"code\":\"\",\"message\":\"The query specified in the URI is not valid. The node count limit of '100' has been exceeded. To increase the limit, set the 'MaxNodeCount' property on EnableQueryAttribute or ODataValidationSettings.\"}}";
+
+	/// <summary>The collection answer holding every record whose Id the read-back URL filters on, stored as sent.</summary>
+	private static string StoredRows(IEnumerable<ODataSentRecord> records, string url) =>
+		"{\"value\":[" + string.Join(",", records
+			.Where(record => url.Contains(record.Id, StringComparison.Ordinal))
+			.Select(record => $"{{\"Id\":\"{record.Id}\",\"Name\":\"x\"}}")) + "]}";
+
 	[Test]
 	[Description("A field the entity rule replaced is reported with the sent and the stored value (the ForecastSheet case of clio#1995).")]
 	public void VerifyRecord_Should_Report_A_Field_Stored_With_Another_Value() {
@@ -58,6 +67,161 @@ public sealed class ODataWriteVerifierTests {
 			because: "the warning names the field the caller must look at");
 		_client.Received(1).ExecuteGetRequest(KeyUrl + "?$select=ForecastEntityId%2CName",
 			ODataWriteVerifier.ReadBackTimeoutMs, 1);
+	}
+
+	/// <summary>A RuntimeEntitySchemaRequest answer declaring one column of <paramref name="dataValueType"/>.</summary>
+	private static string SchemaWithColumn(string column, int dataValueType) =>
+		"{\"success\":true,\"schema\":{\"uId\":\"" + Guid.NewGuid() + "\",\"name\":\"Contact\",\"columns\":{\"items\":{"
+		+ "\"" + Guid.NewGuid() + "\":{\"uId\":\"" + Guid.NewGuid() + "\",\"name\":\"" + column + "\",\"dataValueType\":"
+		+ dataValueType + "}}}}}";
+
+	private void StoreBirthDateAtUtcMidnight(string schemaAnswer) {
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"Name\":\"Q1\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Is<string>(body => body.Contains("\"Name\":\"Contact\"")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(schemaAnswer);
+	}
+
+	private static readonly IReadOnlyDictionary<string, string> DateTimeOffsetTypes =
+		new Dictionary<string, string> { ["BirthDate"] = "Edm.DateTimeOffset", ["Name"] = "Edm.String" };
+
+	[Test]
+	[Description("A DateTime column (data value type 7) whose sent time was reset to UTC midnight is a divergence: the entity schema tells it from a Date column, which $metadata types alike (ENG-107611).")]
+	public void VerifyRecord_Should_Report_A_DateTime_Reset_To_Midnight_As_Diverged() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight(SchemaWithColumn("BirthDate", 7));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"Name\":\"Q1\",\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Diverged.Should().ContainSingle(because: "a DateTime column keeps the instant, and the stored one is another")
+			.Which.Field.Should().Be("BirthDate", because: "the divergence names the reset field");
+		result.Note.Should().BeNull(because: "the schema decided the match, so nothing was left unconfirmed");
+		_client.Received(1).ExecutePostRequest(Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"Name\":\"Contact\"")), ODataWriteVerifier.ReadBackTimeoutMs, 1, 1);
+	}
+
+	[Test]
+	[Description("A Date column (data value type 8) keeps only the calendar date, so the sent date stored as UTC midnight is the same value and the field counts as compared.")]
+	public void VerifyRecord_Should_Accept_The_Calendar_Date_Of_A_Date_Column() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight(SchemaWithColumn("BirthDate", 8));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00+03:00\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeTrue(because: "the Date column's calendar date was compared and matched");
+		result.Diverged.Should().BeEmpty(because: "a Date column dropping the time is not a changed value");
+		result.Note.Should().BeNull(because: "nothing was left unconfirmed");
+	}
+
+	[Test]
+	[Description("When the entity schema cannot be read, a stored UTC midnight of the sent date stays unconfirmed with a note: never a false divergence, never counted as compared.")]
+	public void VerifyRecord_Should_Leave_The_Midnight_Match_Unconfirmed_When_The_Schema_Is_Not_Read() {
+		// Arrange
+		StoreBirthDateAtUtcMidnight("{\"success\":false,\"errorInfo\":{\"message\":\"denied\"}}");
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeFalse(because: "the only sent field could not be confirmed");
+		result.Diverged.Should().BeEmpty(because: "without the column kind the comparer cannot claim a divergence");
+		result.Note.Should().Contain("BirthDate", because: "the note names the field that was not compared");
+	}
+
+	[Test]
+	[Description("The entity schema is read only when a date match needs it: a write whose values match literally sends no RuntimeEntitySchemaRequest.")]
+	public void VerifyRecord_Should_Not_Read_The_Schema_When_No_Date_Match_Needs_It() {
+		// Arrange
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"BirthDate\":\"2026-07-14T15:30:00Z\"}}");
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Verified.Should().BeTrue(because: "the value was stored as sent");
+		_client.DidNotReceiveWithAnyArgs().ExecutePostRequest(null!, null!, 0, 0, 0);
+	}
+
+	[Test]
+	[Description("A Date column whose sent value names another calendar date than the stored one is a divergence even when the two are the same instant: 19:00-05:00 sent and the next day's UTC midnight stored moved the date by a day.")]
+	public void VerifyRecord_Should_Report_A_Date_Moved_To_Another_Day_On_A_Date_Column() {
+		// Arrange
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($"{{\"Id\":\"{Id}\",\"BirthDate\":\"2026-07-15T00:00:00Z\"}}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(SchemaWithColumn("BirthDate", 8));
+
+		// Act
+		ODataWriteVerification result = _verifier.VerifyRecord(_client, _urlBuilder, "Contact", Id,
+			Json("{\"BirthDate\":\"2026-07-14T19:00:00-05:00\"}"), DateTimeOffsetTypes);
+
+		// Assert
+		result.Diverged.Should().ContainSingle(because: "a Date column keeps the calendar date, and the stored one is the next day")
+			.Which.Field.Should().Be("BirthDate", because: "the divergence names the moved field");
+	}
+
+	[Test]
+	[Description("A schema read that outlasts the batch deadline is abandoned like a chunk read: its rows' date matches stay unconfirmed, and no later chunk is sent on the client it still holds.")]
+	public void VerifyRecords_Should_Stop_After_A_Schema_Read_Outlasts_The_Deadline() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 17)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => "{\"value\":[" + string.Join(",", records
+				.Where(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal))
+				.Select(record => $"{{\"Id\":\"{record.Id}\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}")) + "]}");
+		using System.Threading.ManualResetEventSlim release = new(false);
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				release.Wait(TimeSpan.FromSeconds(30));
+				return SchemaWithColumn("BirthDate", 7);
+			});
+
+		// Act - the budget allows one short read, so the blocked schema read is abandoned at its deadline
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, DateTimeOffsetTypes, () => ODataWriteVerifier.MinReadBudgetMs + 200);
+		release.Set();
+
+		// Assert
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "every row gets an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Diverged.Count == 0,
+			because: "the first chunk's dates stayed unconfirmed and the second chunk was not read");
+		outcomes.Values.Count(outcome => outcome.Note!.Contains("earlier read-back")).Should().Be(1,
+			because: "the row of the second chunk names the abandoned read as the reason");
+	}
+
+	[Test]
+	[Description("A batch reads the entity schema once, however many rows need the column kind, and reports each DateTime reset as a divergence.")]
+	public void VerifyRecords_Should_Read_The_Schema_Once_Per_Batch() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 3)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"BirthDate\":\"2026-07-14T15:30:00Z\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"value\":[" + string.Join(",", records.Select(record =>
+				$"{{\"Id\":\"{record.Id}\",\"BirthDate\":\"2026-07-14T00:00:00Z\"}}")) + "]}");
+		_client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(SchemaWithColumn("BirthDate", 7));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, DateTimeOffsetTypes, () => 60_000);
+
+		// Assert
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Diverged.Count == 1,
+			because: "every row's DateTime was reset to midnight");
+		_client.ReceivedWithAnyArgs(1).ExecutePostRequest(null!, null!, 0, 0, 0);
 	}
 
 	[Test]
@@ -191,11 +355,13 @@ public sealed class ODataWriteVerifierTests {
 	}
 
 	[Test]
-	[Description("A large batch is split so that no read-back query passes the IIS query-string limit.")]
+	[Description("A large batch whose $select is as wide as a chunk keeps is split so that no read-back query passes the IIS query-string limit: 16 Ids and the widest kept $select still fit it.")]
 	public void VerifyRecords_Should_Split_Ids_Into_Queries_Under_The_Length_Limit() {
-		// Arrange
+		// Arrange - 74 fields of 9 characters make a $select of 890 escaped characters, just under the width a
+		// chunk keeps, so every query carries both its widest $select and a full chunk of Ids
+		string sent = "{" + string.Join(",", Enumerable.Range(0, 74).Select(index => $"\"Column{index:000}\":\"x\"")) + "}";
 		List<ODataSentRecord> records = Enumerable.Range(0, 100)
-			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.Select(_ => new ODataSentRecord(NewGuid(), Json(sent)))
 			.ToList();
 		List<string> urls = [];
 		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
@@ -206,11 +372,164 @@ public sealed class ODataWriteVerifierTests {
 
 		// Assert
 		urls.Count.Should().BeGreaterThan(1, because: "100 ids do not fit one query");
+		urls.Should().OnlyContain(url => url.Contains("&$select=", StringComparison.Ordinal),
+			because: "the $select is narrow enough to keep, so the length check runs with it");
 		urls.Select(url => url[(url.IndexOf('?') + 1)..].Length).Should()
 			.OnlyContain(length => length <= ODataWriteVerifier.MaxQueryLength,
 				because: "IIS refuses a query string over its limit");
 		records.Should().OnlyContain(record => urls.Any(url => url.Contains(record.Id, StringComparison.Ordinal)),
 			because: "every created row is read back");
+	}
+
+	[Test]
+	[Description("Creatio refuses a $filter of more than 16 Id terms (OData node count limit), so 17 created rows are read back with two queries of at most 16 Ids, and every row is checked (ENG-107611).")]
+	public void VerifyRecords_Should_Put_At_Most_16_Ids_In_One_Query() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 17)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(2, because: "17 Ids are one more than a query may carry");
+		urls.Select(url => records.Count(record => url.Contains(record.Id, StringComparison.Ordinal))).Should()
+			.OnlyContain(ids => ids <= ODataWriteVerifier.MaxIdsPerChunk,
+				because: "a query over 16 Id terms is refused by Creatio");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "every created row was read back and compared");
+	}
+
+	[Test]
+	[Description("A chunk Creatio refuses over its node count limit is split in two and read again, so a server with a lower limit still has every row checked.")]
+	public void VerifyRecords_Should_Split_A_Chunk_Refused_Over_The_Node_Count_Limit() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 16)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => records.Count(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal)) > 8
+				? NodeLimitError
+				: StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(3, because: "the refused chunk of 16 is read again as two chunks of 8");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "both halves were read back and compared");
+	}
+
+	[Test]
+	[Description("The size a refused chunk was split to caps every chunk read after it, so 32 rows on a server that accepts 8 Ids take one refused read and four reads of 8, not a refused read for each 16-Id chunk.")]
+	public void VerifyRecords_Should_Cap_Later_Chunks_At_The_Size_That_Was_Accepted() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 32)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		List<string> urls = [];
+		_client.ExecuteGetRequest(Arg.Do<string>(urls.Add), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => records.Count(record => call.ArgAt<string>(0).Contains(record.Id, StringComparison.Ordinal)) > 8
+				? NodeLimitError
+				: StoredRows(records, call.ArgAt<string>(0)));
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		urls.Should().HaveCount(5, because: "only the first 16-Id chunk is refused; the second is read at the accepted size");
+		outcomes.Values.Should().OnlyContain(outcome => outcome.Verified,
+			because: "every row was read back and compared");
+	}
+
+	[Test]
+	[Description("A chunk Creatio refuses at every size is halved until one Id is refused; then no further query is sent (4 rows: reads of 4, 2 and 1 Ids), and every row is unverified with the too-complex note.")]
+	public void VerifyRecords_Should_Stop_Splitting_When_Every_Size_Is_Refused() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 4)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => 60_000);
+
+		// Assert
+		_client.ReceivedWithAnyArgs(3).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "every row gets an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Note!.Contains("too complex"),
+			because: "no size was accepted, and the note names the refused query");
+	}
+
+	[Test]
+	[Description("When the budget runs out while halves of a refused chunk are still queued, the queued halves are not read and their rows are unverified with the budget as the reason.")]
+	public void VerifyRecords_Should_Give_Queued_Halves_The_Budget_Note_When_The_Budget_Runs_Out() {
+		// Arrange
+		List<ODataSentRecord> records = Enumerable.Range(0, 16)
+			.Select(_ => new ODataSentRecord(NewGuid(), Json("{\"Name\":\"x\"}")))
+			.ToList();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+		int budgetCalls = 0;
+
+		// Act - the first read sees a full budget, every later one sees it spent
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", records, null, () => budgetCalls++ == 0 ? 60_000 : ODataWriteVerifier.MinReadBudgetMs - 1);
+
+		// Assert
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+		outcomes.Should().HaveCount(records.Count, because: "the queued halves still give every row an outcome");
+		outcomes.Values.Should().OnlyContain(outcome => !outcome.Verified && outcome.Note!.Contains("budget"),
+			because: "the halves were queued but never read, so the reason is the spent budget");
+	}
+
+	[Test]
+	[Description("A single record Creatio still refuses over its node count limit is unverified with a note that names the refused query, not access rights.")]
+	public void VerifyRecords_Should_Name_The_Refused_Query_When_Even_One_Id_Is_Refused() {
+		// Arrange
+		string id = NewGuid();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(NodeLimitError);
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", [new ODataSentRecord(id, Json("{\"Name\":\"x\"}"))], null, () => 60_000);
+
+		// Assert
+		outcomes[id].Verified.Should().BeFalse(because: "the stored values were not read");
+		outcomes[id].Note.Should().Contain("too complex", because: "the note names why Creatio refused the query")
+			.And.NotContain("access rights", because: "access rights did not cause it");
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
+	}
+
+	[Test]
+	[Description("A read-back Creatio answers with any other error is unverified with a note that does not guess access rights as the cause.")]
+	public void VerifyRecords_Should_Not_Blame_Access_Rights_For_A_Refused_Query() {
+		// Arrange
+		string id = NewGuid();
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"error\":{\"code\":\"\",\"message\":\"Something else\"}}");
+
+		// Act
+		IReadOnlyDictionary<string, ODataWriteVerification> outcomes = _verifier.VerifyRecords(_client, _urlBuilder,
+			"Contact", [new ODataSentRecord(id, Json("{\"Name\":\"x\"}"))], null, () => 60_000);
+
+		// Assert
+		outcomes[id].Verified.Should().BeFalse(because: "the stored values were not read");
+		outcomes[id].Note.Should().Contain("error", because: "the note says Creatio answered with an error")
+			.And.NotContain("access rights", because: "the cause of an error answer is not known");
+		_client.ReceivedWithAnyArgs(1).ExecuteGetRequest(null!, 0, 0, 0);
 	}
 
 	[Test]

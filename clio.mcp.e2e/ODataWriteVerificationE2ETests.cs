@@ -69,6 +69,43 @@ public sealed class ODataWriteVerificationE2ETests {
 	}
 
 	[Test]
+	[AllureTag(ODataUpdateTool.ToolName)]
+	[AllureName("odata-update compares a Date column by calendar date and a DateTime column by instant")]
+	[AllureDescription("Runs odata-update with a Date and a DateTime value against a stub that reads both back as UTC midnight and declares their kinds in the entity schema, and verifies that only the DateTime reset is reported in diverged.")]
+	[Description("odata-update reads the entity schema when a date reads back as UTC midnight: the Date column's calendar date matches, and the DateTime column reset to midnight is reported in diverged (ENG-107611).")]
+	public async Task ODataUpdate_Should_Tell_A_Date_Column_From_A_DateTime_Reset() {
+		// Arrange
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
+
+		// Act
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-update with a Date and a DateTime value", () =>
+			stand.UpdateAsync(Entity, RecordId, new Dictionary<string, object?> {
+				["BirthDate"] = "1990-01-01T00:00:00+03:00",
+				["DueDate"] = "2026-07-14T15:30:00Z"
+			}));
+		ODataWriteResponse response = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
+
+		// Assert
+		AllureApi.Step("Assert the write is reported as successful", () =>
+			response.Success.Should().BeTrue(because: $"the PATCH was accepted: {response.Error}"));
+		AllureApi.Step("Assert both date fields were compared", () =>
+			response.Verified.Should().BeTrue(because: "the entity schema decided both date matches"));
+		AllureApi.Step("Assert only the DateTime reset is named in diverged", () =>
+			response.Diverged.Should().ContainSingle(because: "the Date column kept its calendar date and the DateTime lost its time")
+				.Which.Field.Should().Be("DueDate", because: "a DateTime column keeps the instant, and the stored one is another"));
+		AllureApi.Step("Assert no field was left unconfirmed", () =>
+			response.VerificationNote.Should().BeNull(
+				because: "the Date column BirthDate was compared by its calendar date, not left unconfirmed"));
+		AllureApi.Step("Assert the entity schema was read", () =>
+			requests.Should().Contain(request => request.Method == "POST"
+				&& request.Url.EndsWith("RuntimeEntitySchemaRequest", StringComparison.Ordinal),
+				because: "$metadata types both columns alike, so the read-back asks the entity schema"));
+	}
+
+	[Test]
 	[AllureTag(ODataCreateTool.ToolName)]
 	[AllureName("odata-create reports a value an entity rule replaced on a created row")]
 	[AllureDescription("Runs odata-create against a stub that creates the row but stores another Name, and verifies the row stays created, carries diverged, and the summary counts it.")]
@@ -99,6 +136,42 @@ public sealed class ODataWriteVerificationE2ETests {
 			requests.Should().Contain(request => request.Method == "GET"
 					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
 				because: "the created row is read back by its Id"));
+	}
+
+	[Test]
+	[AllureTag(ODataCreateTool.ToolName)]
+	[AllureName("odata-create reads back a batch of 20 rows with queries Creatio accepts")]
+	[AllureDescription("Runs odata-create with 20 rows against a stub that, like Creatio, refuses a $filter of more than 16 Ids with the node count limit error, and verifies every row is still read back and compared and the summary counts no unchecked row.")]
+	[Description("odata-create reads back 20 created rows in queries of at most 16 Ids, so every row is checked (ENG-107611).")]
+	public async Task ODataCreate_Should_Check_Every_Row_Of_A_Batch_Over_16_Rows() {
+		// Arrange
+		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
+			() => ODataPreWriteStand.StartAsync(RuntimeDetectionStubServer.ODataWriteDivergence, Entity));
+		List<Dictionary<string, object?>> rows = Enumerable.Range(1, 20)
+			.Select(index => new Dictionary<string, object?> { ["Name"] = $"{SentName} {index}" })
+			.ToList();
+
+		// Act
+		CallToolResult callResult = await AllureApi.Step("Invoke odata-create with 20 rows through MCP", () =>
+			stand.CreateManyAsync(Entity, rows));
+		ODataCreateBatchResponse response = EntitySchemaStructuredResultParser.Extract<ODataCreateBatchResponse>(callResult);
+		IReadOnlyList<RecordedStubRequest> requests = await AllureApi.Step("Read the requests the stub recorded",
+			() => stand.GetRecordedRequestsAsync());
+
+		// Assert
+		AllureApi.Step("Assert every row is created", () =>
+			response.Created.Should().Be(20, because: "every row was posted and answered with its own Id"));
+		AllureApi.Step("Assert every row is checked", () =>
+			response.Results.Should().OnlyContain(row => row.Verified == true,
+				because: "no read-back query may pass the node count limit Creatio refuses"));
+		AllureApi.Step("Assert the summary counts no unchecked row", () =>
+			response.Unchecked.Should().Be(0, because: "every created row was read back and compared"));
+		AllureApi.Step("Assert every row's replaced value is reported", () =>
+			response.Diverged.Should().Be(20, because: "the stub's rule replaced Name on every row"));
+		AllureApi.Step("Assert the batch is read back in more than one query", () =>
+			requests.Count(request => request.Method == "GET"
+					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal))
+				.Should().BeGreaterThan(1, because: "20 Ids do not fit one query Creatio accepts"));
 	}
 
 	[Test]
