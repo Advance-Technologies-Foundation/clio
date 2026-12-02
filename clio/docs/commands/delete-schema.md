@@ -90,6 +90,11 @@ have no checksum; omit `--checksum` for them. A refusal fails the command with
 passed with an empty value is refused too. Without these options the first layer
 with the name is deleted, as before.
 
+Over MCP, `delete-schema` refuses a call that carries an argument it does not
+know (for example `expectedChecksum` instead of `checksum`) and deletes nothing:
+a misspelled guard would otherwise be dropped and the delete would run
+unguarded. The error names the valid argument names.
+
 The checksum is read in one request and the delete is a second one, so a change
 made between the two is not detected: the guard protects against changes made
 before the delete started, not against a concurrent writer.

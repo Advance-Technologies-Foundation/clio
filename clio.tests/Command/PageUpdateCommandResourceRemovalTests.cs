@@ -319,4 +319,59 @@ public sealed class PageUpdateCommandResourceRemovalTests
 			because: "the dry run must preview what the save would remove");
 		AssertNothingSaved();
 	}
+
+	[Test]
+	[Description("An append save with remove-resources merges the fragment into the stored body and removes the named entry.")]
+	public void TryUpdatePage_ShouldRemoveNamedEntry_WhenAppendMode() {
+		// Arrange: the stored body is a valid page, so the append fragment merges into it
+		string escapedBody = Newtonsoft.Json.JsonConvert.ToString(ValidBody);
+		_applicationClient.ExecutePostRequest(
+				GetSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$$"""
+				{"success": true, "schema": {"body": {{{escapedBody}}}, "name": "{{{SchemaName}}}", "localizableStrings": [
+				  {"uId": "11111111-0000-0000-0000-000000000001", "name": "{{{AddedKey}}}",
+				   "values": [{"cultureName": "en-US", "value": "Added"}]},
+				  {"uId": "11111111-0000-0000-0000-000000000002", "name": "{{{KeptKey}}}",
+				   "values": [{"cultureName": "en-US", "value": "Kept"}]}
+				]}}
+				""");
+		string fragment = ValidBody.Replace(
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"merge\",\"name\":\"SaveButton\",\"values\":{\"visible\":false}}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+		PageUpdateOptions options = CreateOptions($"[\"{AddedKey}\"]", body: fragment);
+		options.Mode = "append";
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the checksum matches and the merged body does not reference the key");
+		response.RemovedResourceKeys.Should().Equal([AddedKey],
+			because: "an append save reports the registration it removed, the same as a replace save");
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl,
+			Arg.Is<string>(payload => !payload.Contains(AddedKey) && payload.Contains(KeptKey)),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A replace-mode dry run with remove-resources still runs the replace-mode placement-slot check on the body.")]
+	public void TryUpdatePage_ShouldRejectPlacementWithoutSlot_WhenReplaceDryRunRemovesResources() {
+		// Arrange: a move with a parentName but no propertyName; validate=false leaves only the mandatory checks
+		string body = ValidBody.Replace(
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"move\",\"name\":\"Profile\",\"parentName\":\"Feed\",\"index\":0}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+		PageUpdateOptions options = CreateOptions($"[\"{AddedKey}\"]", body: body, dryRun: true);
+		options.Validate = false;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the dry run resolves the write and runs the same placement-slot check as the save");
+		response.Error.Should().StartWith(PageUpdateCommand.PlacementSlotFailurePrefix,
+			because: "a removal must not route a replace-mode dry run around the body checks");
+		response.Error.Should().NotContain("In append mode",
+			because: "the check runs in replace mode, on the caller's body");
+		AssertNothingSaved();
+	}
 }

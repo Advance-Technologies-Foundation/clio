@@ -61,22 +61,22 @@ public class DeleteSchemaOptions : RemoteCommandOptions {
 /// <c>Delete refused (conflict: &lt;reason&gt;)</c> so a caller can branch on the reason; the names match the page
 /// conflict reasons where the meaning is the same.
 /// </summary>
-public static class DeleteSchemaRefusalReasons {
+internal static class DeleteSchemaRefusalReasons {
 
 	/// <summary>The stored checksum differs from the expected one.</summary>
-	public const string ChecksumMismatch = PageConflictReasons.ChecksumMismatch;
+	internal const string ChecksumMismatch = PageConflictReasons.ChecksumMismatch;
 
 	/// <summary>The stored checksum is empty or could not be read, so the expected one cannot be verified.</summary>
-	public const string ChecksumUnavailable = "checksum-unavailable";
+	internal const string ChecksumUnavailable = "checksum-unavailable";
 
 	/// <summary>No layer of the named schema has the expected UId.</summary>
-	public const string SchemaUIdMismatch = PageConflictReasons.SchemaUIdMismatch;
+	internal const string SchemaUIdMismatch = PageConflictReasons.SchemaUIdMismatch;
 
 	/// <summary>No layer of the named schema is stored in the expected package.</summary>
-	public const string PackageMismatch = "package-mismatch";
+	internal const string PackageMismatch = "package-mismatch";
 
 	/// <summary>More than one layer matches the preconditions, so the target is not unique.</summary>
-	public const string Ambiguous = "ambiguous-target";
+	internal const string Ambiguous = "ambiguous-target";
 }
 
 public sealed class DeleteSchemaRemoteResponse {
@@ -146,7 +146,7 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 			throw new InvalidOperationException("Schema name cannot be empty.");
 		}
 		if (options.Remote) {
-			if (!TryDeleteRemote(schemaName, options, out DeleteSchemaRemoteResponse remoteResponse)) {
+			if (!TryDeleteRemote(options, out DeleteSchemaRemoteResponse remoteResponse)) {
 				throw new InvalidOperationException(remoteResponse.Error);
 			}
 			Logger.WriteInfo(
@@ -295,9 +295,15 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 	}
 
 	internal bool TryDeleteRemote(string schemaName, out DeleteSchemaRemoteResponse response) =>
-		TryDeleteRemote(schemaName, new DeleteSchemaOptions { SchemaName = schemaName }, out response);
+		TryDeleteRemote(new DeleteSchemaOptions { SchemaName = schemaName }, out response);
 
-	internal bool TryDeleteRemote(string schemaName, DeleteSchemaOptions guard, out DeleteSchemaRemoteResponse response) {
+	/// <summary>
+	/// Deletes the schema named by <see cref="DeleteSchemaOptions.SchemaName"/> from the remote environment. When
+	/// <paramref name="options"/> carries a guard (schema UId, package or checksum), only the layer it describes is
+	/// deleted, and only while its preconditions hold.
+	/// </summary>
+	internal bool TryDeleteRemote(DeleteSchemaOptions options, out DeleteSchemaRemoteResponse response) {
+		string schemaName = options.SchemaName?.Trim();
 		try {
 			if (string.IsNullOrWhiteSpace(schemaName)) {
 				response = new DeleteSchemaRemoteResponse {
@@ -326,8 +332,8 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 				return false;
 			}
 			// Without a guard the first layer by name is deleted, exactly as before (AC3 of ENG-108459).
-			WorkspaceExplorerItemDto item = guard is { HasDeleteGuard: true }
-				? SelectGuardedItem(schemaName, nameMatches, guard)
+			WorkspaceExplorerItemDto item = options.HasDeleteGuard
+				? SelectGuardedItem(schemaName, nameMatches, options)
 				: nameMatches[0];
 			string deleteUrl = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.DeleteWorkspaceItem);
 			string requestBody = JsonSerializer.Serialize(new[] { item });
@@ -485,7 +491,7 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 	}
 
 	private static DeleteSchemaRefusedException Refusal(string reason, string detail) =>
-		new(reason, $"Delete refused (conflict: {reason}): {detail}. Nothing was deleted.");
+		new($"Delete refused (conflict: {reason}): {detail}. Nothing was deleted.");
 
 	private static string Truncate(string value, int maxLength) {
 		if (string.IsNullOrEmpty(value) || value.Length <= maxLength) {
@@ -566,13 +572,10 @@ public class DeleteSchemaCommand : RemoteCommand<DeleteSchemaOptions> {
 }
 
 /// <summary>
-/// Raised when a guarded <c>delete-schema</c> refuses to delete. Nothing has been deleted when it is raised.
+/// Raised when a guarded <c>delete-schema</c> refuses to delete. Nothing has been deleted when it is raised. The
+/// message names the reason, one of <see cref="DeleteSchemaRefusalReasons"/>.
 /// </summary>
-public sealed class DeleteSchemaRefusedException(string reason, string message) : InvalidOperationException(message) {
-
-	/// <summary>Gets the refusal reason, one of <see cref="DeleteSchemaRefusalReasons"/>.</summary>
-	public string Reason { get; } = reason;
-}
+internal sealed class DeleteSchemaRefusedException(string message) : InvalidOperationException(message);
 
 internal sealed class WorkspaceItemsResponse {
 	[JsonPropertyName("items")]

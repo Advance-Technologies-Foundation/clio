@@ -31,8 +31,8 @@ internal static class PageResourceRemoval {
 
 	/// <summary>The refusal of a removal that the page checksum does not guard.</summary>
 	/// <remarks>
-	/// The checksum is the caller's (MCP <c>checksum</c>, CLI <c>--expected-checksum</c>) or, without one, the
-	/// <c>.clio-pages</c> baseline the previous get-page recorded; either way it is compared before the save.
+	/// The checksum must be passed explicitly (MCP <c>checksum</c>, CLI <c>--expected-checksum</c>); the
+	/// <c>.clio-pages</c> baseline the previous get-page recorded does not replace it. It is compared before the save.
 	/// </remarks>
 	internal const string ChecksumRequiredError =
 		"remove-resources requires the page checksum: pass the `editable.checksum` of the get-page this change is "

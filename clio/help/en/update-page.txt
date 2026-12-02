@@ -16,9 +16,9 @@ DESCRIPTION
     A body-only save carries every stored resource entry forward. To undo
     resource registrations you added, pass --remove-resources with a JSON array
     of keys: the save removes those entries (every culture) from the page's own
-    localizableStrings and lists them in removedResourceKeys. It requires a
-    checksum (--expected-checksum, or else the get-page .clio-pages baseline),
-    refuses --force, and is refused when the checksum could
+    localizableStrings and lists them in removedResourceKeys. It always requires
+    an explicit --expected-checksum (the .clio-pages baseline does not replace
+    it), refuses --force, and is refused when the checksum could
     not be compared (blank server checksum), when the saved body still
     references a key, or when --resources also passes it. A key not registered on
     the page itself is a warning. Send the body you want stored (for a rollback,

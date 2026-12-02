@@ -98,7 +98,7 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(CustomUId, "Custom", Checksum),
+		bool result = _command.TryDeleteRemote(Guard(CustomUId, "Custom", Checksum),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -135,7 +135,7 @@ public sealed class DeleteSchemaGuardTests {
 		StubStoredChecksum("changed-meanwhile");
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(CustomUId, "Custom", Checksum),
+		bool result = _command.TryDeleteRemote(Guard(CustomUId, "Custom", Checksum),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -153,7 +153,7 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard("99999999-9999-9999-9999-999999999999"),
+		bool result = _command.TryDeleteRemote(Guard("99999999-9999-9999-9999-999999999999"),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -170,7 +170,7 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(OtherUId, "Custom"),
+		bool result = _command.TryDeleteRemote(Guard(OtherUId, "Custom"),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -186,7 +186,7 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(checksum: Checksum),
+		bool result = _command.TryDeleteRemote(Guard(checksum: Checksum),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -203,7 +203,7 @@ public sealed class DeleteSchemaGuardTests {
 		StubStoredChecksum(null);
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(CustomUId, checksum: Checksum),
+		bool result = _command.TryDeleteRemote(Guard(CustomUId, checksum: Checksum),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -220,7 +220,7 @@ public sealed class DeleteSchemaGuardTests {
 		StubStoredChecksum(Checksum, rowExists: false);
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(CustomUId, checksum: Checksum),
+		bool result = _command.TryDeleteRemote(Guard(CustomUId, checksum: Checksum),
 			out DeleteSchemaRemoteResponse response);
 
 		// Assert
@@ -236,7 +236,7 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard("not-a-guid"), out DeleteSchemaRemoteResponse response);
+		bool result = _command.TryDeleteRemote(Guard("not-a-guid"), out DeleteSchemaRemoteResponse response);
 
 		// Assert
 		result.Should().BeFalse(because: "the UId precondition cannot be evaluated");
@@ -250,11 +250,65 @@ public sealed class DeleteSchemaGuardTests {
 		// Arrange: the two-layer environment from SetUp
 
 		// Act
-		bool result = _command.TryDeleteRemote(SchemaName, Guard(checksum: "  "), out DeleteSchemaRemoteResponse response);
+		bool result = _command.TryDeleteRemote(Guard(checksum: "  "), out DeleteSchemaRemoteResponse response);
 
 		// Assert
 		result.Should().BeFalse(because: "a blank checksum would otherwise delete the first layer by name unguarded");
 		response.Error.Should().Contain("checksum must not be empty", because: "the error must name the blank argument");
+		AssertNotDeleted();
+	}
+
+	[Test]
+	[Description("A package name alone deletes the one layer stored in that package, without a checksum read.")]
+	public void TryDeleteRemote_ShouldDeleteLayerInPackage_WhenOnlyPackageNameGiven() {
+		// Arrange: the two-layer environment from SetUp
+
+		// Act
+		bool result = _command.TryDeleteRemote(Guard(packageName: "Custom"), out DeleteSchemaRemoteResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "exactly one layer of the name is stored in Custom");
+		response.SchemaUId.Should().Be(CustomUId, because: "the layer in the named package is the one deleted");
+		_applicationClient.Received(1).ExecutePostRequest(DeleteUrl,
+			Arg.Is<string>(body => body.Contains(CustomUId) && !body.Contains(OtherUId)),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(SelectQueryUrl, Arg.Any<string>(),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A package name alone that holds no layer of the name refuses with package-mismatch.")]
+	public void TryDeleteRemote_ShouldRefuse_WhenOnlyPackageNameMatchesNoLayer() {
+		// Arrange: the two-layer environment from SetUp
+
+		// Act
+		bool result = _command.TryDeleteRemote(Guard(packageName: "Other"), out DeleteSchemaRemoteResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "no layer named UsrPageModule is stored in package Other");
+		response.Error.Should().StartWith("Delete refused (conflict: package-mismatch)",
+			because: "the refusal must carry the machine-readable reason");
+		AssertNotDeleted();
+	}
+
+	[Test]
+	[Description("The guard also applies in workspace mode: a UId no workspace layer has refuses with schema-uid-mismatch.")]
+	public void Execute_ShouldRefuseWorkspaceDelete_WhenSchemaUIdDoesNotMatch() {
+		// Arrange: the workspace holds only the Custom layer, the UId is the Base one
+		_workspacePathBuilder.RootPath.Returns(WorkspaceRootPath);
+		_workspacePathBuilder.WorkspaceSettingsPath.Returns(WorkspaceSettingsPath);
+		_workspacePathBuilder.IsWorkspace.Returns(true);
+		_fileSystem.ExistsDirectory(WorkspaceRootPath).Returns(true);
+		_jsonConverter.DeserializeObjectFromFile<WorkspaceSettings>(WorkspaceSettingsPath)
+			.Returns(new WorkspaceSettings { Packages = ["Custom"] });
+		DeleteSchemaOptions options = Guard(OtherUId);
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().NotBe(0, because: "a refused delete must fail the command");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains("conflict: schema-uid-mismatch")));
 		AssertNotDeleted();
 	}
 
