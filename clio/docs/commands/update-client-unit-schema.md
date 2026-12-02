@@ -62,7 +62,10 @@ A guarded write (one that passes a checksum, a target or `--require-checksum`) r
 `schemaUId` and `conflictCheck` (`applied` or `not-applied`). After a real save (not a
 dry run) it also returns `packageUId` and `newChecksum` (the checksum for the next
 write); both are best-effort, and a missing `newChecksum` means re-read with
-`get-client-unit-schema` before the next write. A call without these options sends the
+`get-client-unit-schema` before the next write. `newChecksum` is read after the save,
+so a save by another editor that lands in between is reported as current: chain it into
+the next write only when nobody else edits the module, otherwise re-read with
+`get-client-unit-schema` first. A call without these options sends the
 same requests and returns the same fields as before.
 
 The check and the save are two separate service calls (`SaveSchema` has no

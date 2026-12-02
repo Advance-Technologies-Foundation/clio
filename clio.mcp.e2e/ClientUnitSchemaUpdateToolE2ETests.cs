@@ -116,6 +116,8 @@ public sealed class ClientUnitSchemaUpdateToolE2ETests : McpContractFixtureBase 
 			created.SchemaUId.Should().Be(read.SchemaUId, because: "create returns the identity the read reports");
 			read.Checksum.Should().NotBeNullOrWhiteSpace(
 				because: "a new module must carry a server checksum, or require-checksum would block its first write");
+			created.Checksum.Should().NotBeNullOrWhiteSpace(because: "create returns the new module's checksum");
+			created.Checksum.Should().Be(read.Checksum, because: "create and read report the same server checksum");
 			first.Success.Should().BeTrue(because: $"the checksum from the read is current. Error: {first.Error}");
 			first.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied, because: "the checksum was compared");
 			created.PackageUId.Should().Be(read.PackageUId, because: "create and read name the same owning package");
