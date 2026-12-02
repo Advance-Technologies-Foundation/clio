@@ -72,12 +72,12 @@ public sealed class ClientUnitSchemaUpdateToolE2ETests : McpContractFixtureBase 
 	}
 
 	[Test]
-	[Description("ENG-108458: a module created in a sandbox package returns its identity; a write with the checksum get-client-unit-schema returned saves and returns a new checksum; a second write with the old checksum is refused with a checksum-mismatch conflict and leaves the body unchanged.")]
+	[Description("ENG-108458: a module created in a sandbox package returns its identity; a require-checksum write with the checksum get-client-unit-schema returned saves and returns a new checksum; a second require-checksum write with the old checksum is refused with a checksum-mismatch conflict and leaves the body unchanged.")]
 	[AllureTag(ToolName)]
 	[AllureTag(GetClientUnitSchemaTool.ToolName)]
 	[AllureTag(ClientUnitSchemaCreateTool.ToolName)]
 	[AllureName("update-client-unit-schema refuses a write with a stale checksum")]
-	[AllureDescription("Creates a disposable client module in the sandbox package, reads it with get-client-unit-schema, writes it with the returned target-schema-uid and checksum, then writes again with the superseded checksum. The second write returns conflict=true with reason checksum-mismatch, and a final read shows the body of the first write. The module is deleted afterwards.")]
+	[AllureDescription("Creates a disposable client module in the sandbox package, reads it with get-client-unit-schema, writes it with the returned target-schema-uid, checksum and require-checksum=true, then writes again with the superseded checksum. The second write returns conflict=true with reason checksum-mismatch, and a final read shows the body of the first write. The module is deleted afterwards.")]
 	public async Task UpdateClientUnitSchema_Should_RefuseStaleChecksum_AndKeepBody() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -105,10 +105,10 @@ public sealed class ClientUnitSchemaUpdateToolE2ETests : McpContractFixtureBase 
 			// Act
 			ClientUnitSchemaUpdateResponse first = EntitySchemaStructuredResultParser.Extract<ClientUnitSchemaUpdateResponse>(
 				await CallAsync(ToolName, environmentName, cts.Token, ("schema-name", schemaName), ("body", firstBody),
-					("target-schema-uid", read.SchemaUId), ("checksum", read.Checksum)));
+					("target-schema-uid", read.SchemaUId), ("checksum", read.Checksum), ("require-checksum", true)));
 			ClientUnitSchemaUpdateResponse stale = EntitySchemaStructuredResultParser.Extract<ClientUnitSchemaUpdateResponse>(
 				await CallAsync(ToolName, environmentName, cts.Token, ("schema-name", schemaName), ("body", secondBody),
-					("target-schema-uid", read.SchemaUId), ("checksum", read.Checksum)));
+					("target-schema-uid", read.SchemaUId), ("checksum", read.Checksum), ("require-checksum", true)));
 			GetClientUnitSchemaResponse after = EntitySchemaStructuredResultParser.Extract<GetClientUnitSchemaResponse>(
 				await CallAsync(GetClientUnitSchemaTool.ToolName, environmentName, cts.Token, ("schema-name", schemaName)));
 
@@ -121,7 +121,7 @@ public sealed class ClientUnitSchemaUpdateToolE2ETests : McpContractFixtureBase 
 			first.Success.Should().BeTrue(because: $"the checksum from the read is current. Error: {first.Error}");
 			first.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied, because: "the checksum was compared");
 			created.PackageUId.Should().Be(read.PackageUId, because: "create and read name the same owning package");
-			first.NewChecksum.Should().NotBeNullOrWhiteSpace(because: "a guarded save returns the checksum for the next write");
+			first.NewChecksum.Should().NotBeNullOrWhiteSpace(because: "a guarded save returns the checksum it read after the save");
 			first.NewChecksum.Should().NotBe(read.Checksum, because: "the platform bumps SysSchema.Checksum on every SaveSchema");
 			stale.Success.Should().BeFalse(because: "the checksum was superseded by the first write");
 			stale.Conflict.Should().BeTrue(because: "a stale checksum is reported as a conflict");

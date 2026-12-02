@@ -59,9 +59,10 @@ public sealed class ClientUnitSchemaUpdateTool(
 		"differs the write is refused with `conflict: true` + `conflictDetails` (the update-page shape) and nothing is " +
 		"written — do NOT retry the same body: re-read, re-apply the change, retry with the new checksum. " +
 		"`require-checksum: true` also refuses a write with no checksum or a blank server checksum. A guarded save " +
-		"returns `schemaUId`, `packageUId`, `newChecksum` (the checksum for the next write) and `conflictCheck` " +
-		"(`not-applied` means it was not compared). The check and the save are two calls: a save landing between " +
-		"them is still overwritten. " +
+		"returns `schemaUId`, `packageUId`, `newChecksum` and `conflictCheck` (`not-applied` means it was not compared). " +
+		"`newChecksum` is read AFTER the save, so it can already include another editor's save: it is NOT a token for " +
+		"the next write - before chaining another edit, re-read with get-client-unit-schema and pass the checksum it " +
+		"returns. The check and the save are two calls: a save landing between them is still overwritten. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"A client-module body is linted like validate-page lints one; findings come back in `warnings` and never block the save. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write. " +

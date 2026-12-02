@@ -456,7 +456,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		}
 	}
 
-	// Best-effort: the save already succeeded. A null newChecksum tells the caller to re-read before its next write.
+	// Best-effort: the save already succeeded. newChecksum is informational; the caller re-reads before its next write.
 	private void PopulatePostSaveIdentity(string schemaUId, ClientUnitSchemaUpdateResponse response) {
 		try {
 			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
@@ -661,8 +661,9 @@ public sealed class ClientUnitSchemaUpdateResponse {
 	public string PackageUId { get; set; }
 
 	/// <summary>
-	/// Gets or sets the server checksum after the save — the <c>checksum</c> for the next write. Best-effort, guarded
-	/// saves only; <c>null</c> means re-read with <c>get-client-unit-schema</c> before the next write.
+	/// Gets or sets the server checksum read after the save. Best-effort, guarded saves only. It is read after
+	/// <c>SaveSchema</c> returns, so it can already include another editor's save: it is not a token for the next write.
+	/// Before chaining another edit, re-read with <c>get-client-unit-schema</c> and pass the checksum it returns.
 	/// </summary>
 	[JsonProperty("newChecksum", NullValueHandling = NullValueHandling.Ignore)]
 	[System.Text.Json.Serialization.JsonPropertyName("newChecksum")]

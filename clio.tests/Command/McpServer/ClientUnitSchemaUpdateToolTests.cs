@@ -128,6 +128,38 @@ public class ClientUnitSchemaUpdateToolTests {
 		ConsoleLogger.Instance.ClearMessages();
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("UpdateSchema refuses an unknown argument even on an unguarded call (documented in the tool description) and never resolves the command.")]
+	public void UpdateSchema_Should_Refuse_UnknownArgument_OnUnguardedCall() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeClientUnitSchemaUpdateCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ClientUnitSchemaUpdateCommand>(Arg.Any<ClientUnitSchemaUpdateOptions>())
+			.Returns(resolvedCommand);
+		ClientUnitSchemaUpdateTool tool = new(new FakeClientUnitSchemaUpdateCommand(), ConsoleLogger.Instance, commandResolver);
+		ClientUnitSchemaUpdateArgs args = new("UsrHelper", "var x = 1;") {
+			EnvironmentName = "dev",
+			ExtensionData = new System.Collections.Generic.Dictionary<string, System.Text.Json.JsonElement> {
+				["foo"] = System.Text.Json.JsonDocument.Parse("\"bar\"").RootElement.Clone()
+			}
+		};
+
+		// Act
+		ClientUnitSchemaUpdateResponse response = tool.UpdateSchema(args);
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "an unknown argument may be a misspelled guard argument, so the call is refused rather than run unguarded");
+		response.Error.Should().Contain("foo", because: "the refusal names the unknown argument");
+		response.Error.Should().Contain(ClientUnitSchemaUpdateTool.ValidArguments,
+			because: "the refusal lists the valid argument names");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<ClientUnitSchemaUpdateCommand>(default);
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "the refusal happens before any read or write");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
 	private sealed class FakeClientUnitSchemaUpdateCommand : ClientUnitSchemaUpdateCommand {
 		public ClientUnitSchemaUpdateOptions CapturedOptions { get; private set; }
 		public ClientUnitSchemaUpdateResponse ResponseToReturn { get; init; }
