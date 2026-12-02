@@ -1997,6 +1997,7 @@ public sealed class ODataCreateToolTests {
 		// Assert
 		response.Created.Should().Be(2, because: "both rows were created; a replaced value does not undo the insert");
 		response.Diverged.Should().Be(1, because: "one created row was stored differently");
+		response.Unchecked.Should().Be(0, because: "both rows were read back and compared");
 		response.Results[0].Diverged.Should().ContainSingle(because: "the first row's RefColumnPath was replaced")
 			.Which.Stored.GetString().Should().Be("Contact", because: "the caller sees what was stored");
 		response.Results[1].Verified.Should().BeTrue(because: "the second row was read back");
@@ -2026,6 +2027,33 @@ public sealed class ODataCreateToolTests {
 		response.Results.Should().OnlyContain(row => row.Verified == false && row.VerificationNote != null,
 			because: "each row says it was not verified and why");
 		response.Diverged.Should().Be(0, because: "no divergence was found");
+		response.Unchecked.Should().Be(2, because: "the summary must not let diverged 0 read as a checked batch (ENG-107611)");
+		response.Warnings.Should().ContainSingle(warning => warning.Contains("2 created row(s) were not checked", StringComparison.Ordinal),
+			because: "the batch calls the unchecked rows out");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A row that failed to create is never read back, so it is not counted as unchecked: the summary counts only the created row whose read-back failed (ENG-107611).")]
+	public void Create_Should_Not_Count_A_Failed_Row_As_Unchecked() {
+		// Arrange
+		(ODataCreateTool tool, IApplicationClient client) = ReadBackFixture(_ => string.Empty);
+		client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"error\":{\"code\":\"\",\"message\":\"bad row\"}}", "{\"Id\":\"" + SecondCreatedId + "\"}");
+
+		// Act
+		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
+			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Name\":\"Bad\"},{\"Name\":\"Good\"}]")
+		});
+
+		// Assert
+		response.Created.Should().Be(1, because: "only the second row was created");
+		response.Failed.Should().Be(1, because: "the first row failed to create");
+		response.Results[0].Verified.Should().BeNull(because: "a row that was not created has nothing to read back");
+		response.Results[1].Verified.Should().BeFalse(because: "the created row's read-back failed");
+		response.Unchecked.Should().Be(1, because: "only the created row that was not read back is unchecked");
+		response.Warnings.Should().ContainSingle(warning => warning.Contains("1 created row(s) were not checked", StringComparison.Ordinal),
+			because: "the warning counts only created rows");
 	}
 
 	[Test]
@@ -2043,6 +2071,7 @@ public sealed class ODataCreateToolTests {
 		// Assert
 		response.Created.Should().Be(1, because: "the row was created");
 		response.Diverged.Should().BeNull(because: "no read-back ran");
+		response.Unchecked.Should().BeNull(because: "no read-back ran, so no row is counted as unchecked");
 		response.Results[0].Verified.Should().BeNull(because: "no read-back ran");
 		client.DidNotReceiveWithAnyArgs().ExecuteGetRequest(null, 0, 0, 0);
 	}

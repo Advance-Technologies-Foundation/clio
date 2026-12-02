@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -71,7 +72,8 @@ public sealed class ODataWriteArgumentAliasesTests {
 		// Assert
 		response.Error.Should().BeNull(because: "the synonym is unambiguous");
 		response.Created.Should().Be(1, because: "the object became one row");
-		response.Warnings.Should().ContainSingle().Which.Should().Contain("'rows'", because: "the canonical name is reported");
+		response.Warnings.Should().ContainSingle(warning => warning.Contains("'rows'", StringComparison.Ordinal),
+			because: "the canonical name is reported once; the stub answers no read-back, so the unchecked-row warning sits beside it");
 		client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), "{\"Name\":\"Acme\"}",
 			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}

@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json;
 using Clio.Command.McpServer.Tools;
 using FluentAssertions;
@@ -29,6 +30,10 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("null", "0.0", null)]
 	[TestCase("null", "false", "Edm.Boolean")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", "Edm.Guid")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-01\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.Date")]
 	[Description("Values that are the same value in another form its type allows are the same, so a read-back reports no false divergence; a null clear reads back as the column's empty default.")]
 	public void Match_Should_Accept_The_Same_Value_In_Another_Form(string sent, string stored, string edmType) {
 		// Arrange
@@ -48,6 +53,13 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("\"2024-01-01\"", "\"2023-12-31T22:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("\"2024-01-01\"", "\"2024-01-01T12:00:00Z\"", "Edm.DateTimeOffset")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", null)]
+	[TestCase("\"1990-01-01T15:30:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T04:30:00z\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"2026-07-14T19:00:00-05:00\"", "\"2026-07-15T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T04:30:00Z\"", "\"1990-01-01T00:00:00z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00-05:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", null)]
 	[Description("A match that holds only under an assumption - the column type is unknown, or the server's time zone decides a date-only value - is unconfirmed, never the same: the same text in a string column, or a rule's noon, would be another value.")]
 	public void Match_Should_Leave_A_Match_That_Needs_The_Type_Or_The_Server_Zone_Unconfirmed(string sent, string stored,
 		string edmType) {
@@ -78,6 +90,11 @@ public sealed class ODataStoredValueComparerTests {
 	[TestCase("true", "false", "Edm.Boolean")]
 	[TestCase("\"1\"", "\"01\"", "Edm.String")]
 	[TestCase("\"2024-01-01\"", "\"2024-01-03T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-02T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T00:00:00Z\"", "Edm.DateTimeOffset")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T00:00:00Z\"", "Edm.Date")]
+	[TestCase("\"1990-01-01T23:00:00-05:00\"", "\"1990-01-02\"", "Edm.Date")]
 	[TestCase("null", "\"kept\"", "Edm.String")]
 	[TestCase("null", "\"00000000-0000-0000-0000-000000000000\"", "Edm.String")]
 	[TestCase("null", "5", "Edm.Int32")]
@@ -94,6 +111,34 @@ public sealed class ODataStoredValueComparerTests {
 		// Assert
 		match.Should().Be(ODataValueMatch.Different,
 			because: $"{stored} is not the {edmType ?? "untyped"} value {sent} that was sent");
+	}
+
+	[TestCase("\"1990-01-01T15:30:00+03:00\"", "\"1990-01-01T00:00:00Z\"", "Edm.DateTimeOffset", "Date", "Same")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1990-01-01T00:00:00Z\"", null, "Date", "Same")]
+	[TestCase("\"2024-01-01\"", "\"2024-01-01T00:00:00Z\"", "Edm.DateTimeOffset", "Date", "Same")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T00:00:00Z\"", "Edm.DateTimeOffset", "Date", "Different")]
+	[TestCase("\"2026-07-14T15:30:00Z\"", "\"2026-07-14T00:00:00Z\"", "Edm.DateTimeOffset", "DateTime", "Different")]
+	[TestCase("\"2026-07-14T15:30:00z\"", "\"2026-07-14T00:00:00Z\"", null, "DateTime", "Different")]
+	[TestCase("\"1990-01-01T00:00:00+03:00\"", "\"1989-12-31T21:00:00Z\"", "Edm.DateTimeOffset", "DateTime", "Same")]
+	[TestCase("\"2024-01-01\"", "\"2023-12-31T22:00:00Z\"", "Edm.DateTimeOffset", "DateTime", "Unconfirmed")]
+	[TestCase("\"2026-07-14T15:30:00Z\"", "\"2026-07-14T00:00:00Z\"", "Edm.DateTimeOffset", "Unknown", "Unconfirmed")]
+	[TestCase("\"2026-07-14T19:00:00-05:00\"", "\"2026-07-15T00:00:00Z\"", "Edm.DateTimeOffset", "Date", "Different")]
+	[TestCase("\"2026-07-14T19:00:00-05:00\"", "\"2026-07-15T00:00:00Z\"", "Edm.DateTimeOffset", "DateTime", "Same")]
+	[TestCase("\"2026-07-15T00:00:00.000Z\"", "\"2026-07-15T00:00:00Z\"", "Edm.DateTimeOffset", "Unknown", "Same")]
+	[Description("The Creatio column kind from the entity schema decides what $metadata cannot: a Date column compares the calendar date, a DateTime column the instant, so a time reset to UTC midnight there is a divergence (ENG-107611).")]
+	public void Match_Should_Use_The_Creatio_Date_Column_Kind(string sent, string stored, string? edmType,
+		string kind, string expectedMatch) {
+		// Arrange
+		JsonElement sentValue = Json(sent);
+		JsonElement storedValue = Json(stored);
+		ODataDateColumnKind dateKind = Enum.Parse<ODataDateColumnKind>(kind);
+		ODataValueMatch expected = Enum.Parse<ODataValueMatch>(expectedMatch);
+
+		// Act
+		ODataValueMatch match = ODataStoredValueComparer.Match(sentValue, storedValue, edmType, dateKind);
+
+		// Assert
+		match.Should().Be(expected, because: $"{sent} against {stored} on a {dateKind} column is {expected}");
 	}
 
 	[TestCase("Edm.Stream", false)]
