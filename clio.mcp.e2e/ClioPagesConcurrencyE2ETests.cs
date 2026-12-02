@@ -197,7 +197,7 @@ public sealed class ClioPagesConcurrencyE2ETests {
 
 			ConcurrentBag<string> unparseableReads = [];
 			int successfulReads = 0;
-			int sharingViolations = 0;
+			int refusedReads = 0;
 			using CancellationTokenSource stopReading = new();
 
 			Task reader = Task.Run(() => {
@@ -210,10 +210,13 @@ public sealed class ClioPagesConcurrencyE2ETests {
 						} catch (JsonException) {
 							unparseableReads.Add(content.Length > 200 ? content[..200] : content);
 						}
-					} catch (IOException) {
-						// A momentary sharing violation is a different outcome from a torn document: the
-						// reader simply did not get the file, so it cannot have observed a broken one.
-						Interlocked.Increment(ref sharingViolations);
+					} catch (Exception refusal) when (refusal is IOException or UnauthorizedAccessException) {
+						// A momentary refusal is a different outcome from a torn document: the reader simply
+						// did not get the file, so it cannot have observed a broken one. On Windows it comes in
+						// two shapes — a sharing violation (IOException) while the replacing handle is open,
+						// and access denied (UnauthorizedAccessException, NOT an IOException) while the
+						// destination is delete-pending during the atomic replace (GitHub issue #2040).
+						Interlocked.Increment(ref refusedReads);
 					}
 				}
 			});
@@ -237,7 +240,7 @@ public sealed class ClioPagesConcurrencyE2ETests {
 			unparseableReads.Should().BeEmpty(
 				because: "the documented policy is last-write-wins, which is only safe if a reader can never catch a half-written session — Playwright loads this file directly and fails on truncated JSON");
 			successfulReads.Should().BeGreaterThan(0,
-				because: $"the reader must actually have read the file for the assertion above to mean anything (sharing violations observed: {sharingViolations})");
+				because: $"the reader must actually have read the file for the assertion above to mean anything (refused reads observed: {refusedReads})");
 			string finalContent = File.ReadAllText(sessionPath);
 			payloads.Should().Contain(finalContent,
 				because: "last write wins: the surviving file must be exactly one writer's payload, never a blend of two");
