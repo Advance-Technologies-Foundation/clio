@@ -68,6 +68,37 @@ behind. Remove those folders by hand. The command does not fail in this case:
 the database delete cannot be undone, and a retry would fail with "not found".
 Outside file system mode no files are touched.
 
+### Guarded delete (`--schema-uid`, `--package-name`, `--checksum`)
+
+Pass any of these options to delete only the exact layer you mean, and only
+while it is unchanged - for example when an agent compensates a schema it
+created. Every precondition is checked before anything is deleted:
+
+| Option | Refused when | Reason |
+|--------|--------------|--------|
+| `--schema-uid` | no layer with the name has this UId | `schema-uid-mismatch` |
+| `--package-name` | no matching layer is stored in this package | `package-mismatch` |
+| (any) | more than one layer still matches | `ambiguous-target` |
+| `--checksum` | the stored `SysSchema` checksum differs | `checksum-mismatch` |
+| `--checksum` | the stored checksum is empty or cannot be read | `checksum-unavailable` |
+
+The checksum check fails closed: `update-page` skips its check when the stored
+checksum is empty, but a delete cannot be undone, so an unverifiable checksum
+refuses it. Items that are not schemas (SQL scripts, data bindings, assemblies)
+have no checksum; omit `--checksum` for them. A refusal fails the command with
+`Delete refused (conflict: <reason>): ... Nothing was deleted.` A guard option
+passed with an empty value is refused too. Without these options the first layer
+with the name is deleted, as before.
+
+Over MCP, `delete-schema` refuses a call that carries an argument it does not
+know (for example `expectedChecksum` instead of `checksum`) and deletes nothing:
+a misspelled guard would otherwise be dropped and the delete would run
+unguarded. The error names the valid argument names.
+
+The checksum is read in one request and the delete is a second one, so a change
+made between the two is not detected: the guard protects against changes made
+before the delete started, not against a concurrent writer.
+
 ### Database objects
 
 Deleting an entity schema removes its metadata only. Its database table,
@@ -77,6 +108,7 @@ columns and data are not dropped, and the result line says so.
 
 ```bash
 clio delete-schema <SCHEMA_NAME> -e <ENVIRONMENT_NAME> [--remote] [--ep <SITE_FOLDER>]
+    [--schema-uid <UID>] [--package-name <PACKAGE>] [--checksum <CHECKSUM>]
 ```
 
 ## Options
@@ -90,6 +122,14 @@ Schema name (pos. 0)    Schema name to delete
 --ep                    Site root folder of the environment. Overrides the
                         registered EnvironmentPath when clio looks for the
                         package folder in file system mode
+
+--schema-uid            Delete only the layer with this UId; refuse otherwise
+
+--package-name          Delete only the layer stored in this package; refuse
+                        otherwise
+
+--checksum              Expected SysSchema checksum; refuse when the stored
+                        checksum differs, is empty or cannot be read
 
 --Environment       -e  Environment name
 
@@ -113,6 +153,9 @@ clio delete-schema Activity -e docker_fix2
 
 clio delete-schema UsrLegacyHelper --remote -e docker_fix2
 # delete UsrLegacyHelper directly from the remote environment (no workspace needed)
+
+clio delete-schema UsrPageModule --remote -e docker_fix2 --schema-uid 2d3946f3-28d5-4560-bb34-f13d14572e96 --package-name UsrApp --checksum 5f1c0e8a
+# delete the UsrPageModule layer with that UId in package UsrApp, only while its checksum is still 5f1c0e8a
 
 clio delete-schema UsrOldLookup --remote -e local_fsm --ep C:\inetpub\wwwroot\local_fsm
 # in file system mode, also remove Schemas/UsrOldLookup/ and Resources/UsrOldLookup.*/
