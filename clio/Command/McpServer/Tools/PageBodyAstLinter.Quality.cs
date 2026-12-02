@@ -122,7 +122,7 @@ internal static partial class PageBodyAstLinter {
 	/// True when the text reads as a client module rather than a page: it calls <c>define</c> and carries no
 	/// page-schema markers. A page that lost its markers is still told apart after parsing (<see cref="FindModuleFactory"/>).
 	/// </summary>
-	internal static bool IsClientModuleBody(string body) =>
+	private static bool IsClientModuleBody(string body) =>
 		!string.IsNullOrEmpty(body)
 		&& !body.Contains("/**SCHEMA_", StringComparison.Ordinal)
 		&& body.Contains(DefineGlobalName, StringComparison.Ordinal);
@@ -739,9 +739,7 @@ internal static partial class PageBodyAstLinter {
 					+ "(MCP guide: page-modification-overview, \"What survives an Interface Designer save\"). Keep read-only "
 					+ "that page logic decides out of such a binding (MCP guide: business-rules, \"Conditions a page rule "
 					+ "cannot express\"), or check the field after any Designer edit.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {
-					["element"] = name, ["binding"] = binding.Trim()
-				});
+				Data(("element", name), ("binding", binding.Trim())));
 		}
 		foreach (Node child in node.ChildNodes) {
 			CheckReadonlyBindings(child, node is ArrayExpression ? null : name, depth + 1, budget);

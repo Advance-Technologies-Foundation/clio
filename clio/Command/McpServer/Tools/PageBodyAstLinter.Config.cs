@@ -163,9 +163,7 @@ internal static partial class PageBodyAstLinter {
 				() => $"{element} filters `{(column.Length > 0 ? column : "?")}` to the one record {shown}, so every "
 					+ "record the page opens shows that record's data. Filter by the page's record (the widget's "
 					+ "`dependencies`), or confirm the fixed record with the user.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {
-					["element"] = scope.Element, ["column"] = column, ["recordId"] = recordId
-				});
+				Data(("element", scope.Element), ("column", column), ("recordId", recordId)));
 		}
 	}
 
@@ -227,7 +225,7 @@ internal static partial class PageBodyAstLinter {
 			budget.TryAdd(RuleGeneratedIdNotUnique, id.First,
 				() => $"`{id.Value}` is the id of {id.Count} elements. Generate each id once (`crypto.randomUUID()`) "
 					+ "and keep it on every later save.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {["id"] = id.Value, ["count"] = id.Count});
+				Data(("id", id.Value), ("count", id.Count)));
 		}
 		IEnumerable<List<GuidOccurrence>> runs = localIds.Values
 			.GroupBy(id => id.Value.ToLowerInvariant()[..SequencePrefixLength], StringComparer.Ordinal)
@@ -238,9 +236,7 @@ internal static partial class PageBodyAstLinter {
 			budget.TryAdd(RuleGeneratedIdNotUnique, first,
 				() => $"{run.Count} ids differ only in their last characters (`{sorted[0]}` … `{sorted[^1]}`): typed in "
 					+ "sequence, not generated. Generate each id (`crypto.randomUUID()`).",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {
-					["typedInSequence"] = true, ["count"] = run.Count
-				});
+				Data(("typedInSequence", true), ("count", run.Count)));
 		}
 	}
 
@@ -255,23 +251,25 @@ internal static partial class PageBodyAstLinter {
 	// buttons send.
 	private static void CheckRequestsWithoutSender(Script ast, IReadOnlyList<Property> returned, PageLintOptions options,
 		LintFindingBudget budget) {
-		List<(Property Request, string Name, Node Handler)> declared = returned
-			.Where(p => TryGetStaticPropertyName(p) == "handlers" && p.Value is ArrayExpression)
-			.SelectMany(p => ((ArrayExpression)p.Value).Elements.OfType<ObjectExpression>())
-			.Select(DeclaredRequestOf).Where(entry => entry.Request is not null).ToList();
+		List<(Property Request, string Name, Node Handler)> declared = HandlerEntries(returned)
+			.Select(ReadHandlerEntry).Where(entry => entry.RequestName is not null)
+			.Select(entry => (entry.Request, entry.RequestName, (Node)entry.Handler)).ToList();
 		if (declared.Count == 0) {
 			return;
 		}
+		HashSet<string> names = new(declared.Select(entry => entry.Name), StringComparer.Ordinal);
 		HashSet<Node> declarations = new(declared.Select(entry => (Node)entry.Request.Value), NodeReferenceComparer.Instance);
 		HashSet<string> sent = new(StringComparer.Ordinal);
+		// Only a literal naming a declared request can send one, so every other literal is skipped before the range checks.
 		foreach (Node node in DescendantsAndSelf(ast)) {
-			if (node is Literal {Value: string text} && !declarations.Contains(node)
+			if (node is Literal {Value: string text} && names.Contains(text) && !declarations.Contains(node)
 				&& !declared.Any(entry => entry.Name == text && entry.Handler is not null && Within(node, entry.Handler))) {
 				sent.Add(text);
 			}
 		}
 		foreach (Script module in options.Modules?.Values ?? []) {
-			sent.UnionWith(DescendantsAndSelf(module).OfType<Literal>().Select(l => l.Value).OfType<string>());
+			sent.UnionWith(DescendantsAndSelf(module).OfType<Literal>().Select(l => l.Value).OfType<string>()
+				.Where(names.Contains));
 		}
 		HashSet<string> reported = new(StringComparer.Ordinal);
 		foreach ((Property request, string name, Node _) in declared) {
@@ -283,24 +281,8 @@ internal static partial class PageBodyAstLinter {
 				() => $"`{name}` has a handler, but nothing on this page sends it: no view element binds it and no code "
 					+ "of the page names it. Remove the handler, or bind the request where the user starts it. A page "
 					+ "that another page sends it from can ignore this.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {["request"] = name});
+				Data(("request", name)));
 		}
-	}
-
-	private static (Property Request, string Name, Node Handler) DeclaredRequestOf(ObjectExpression entry) {
-		Property request = null;
-		Node handler = null;
-		foreach (Node element in entry.Properties) {
-			if (!TryGetEntryProperty(element, out Property prop, out string key)) {
-				continue;
-			}
-			if (key == "request" && prop.Value is Literal {Value: string}) {
-				request = prop;
-			} else if (key == "handler" && prop.Value is IFunction) {
-				handler = prop.Value;
-			}
-		}
-		return (request, (request?.Value as Literal)?.Value as string, handler);
 	}
 
 	#endregion

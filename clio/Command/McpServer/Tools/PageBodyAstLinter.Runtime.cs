@@ -71,11 +71,7 @@ internal static partial class PageBodyAstLinter {
 				|| SleepDelay(awaited.Argument, sleepHelpers, numericNames) is not { } delay) {
 				continue;
 			}
-			bool readsAfter = false;
-			for (int j = i + 1; j < statements.Count && !readsAfter; j++) {
-				readsAfter = ReadsData(statements[j]);
-			}
-			if (readsAfter) {
+			if (statements.Skip(i + 1).Any(ReadsData)) {
 				ReportWait(statements[i], "The wait", delay, budget);
 			}
 		}
@@ -88,7 +84,7 @@ internal static partial class PageBodyAstLinter {
 		budget.TryAdd(RuleFixedWaitBeforeRead, at,
 			() => $"{what} sleeps a fixed {delay.Ms} ms (`{delay.Text}`) and then reads data another operation should "
 				+ "have produced; on a slow site it is not there yet. Wait for the operation's own result or message.",
-			() => new Dictionary<string, object>(StringComparer.Ordinal) {["delayMs"] = delay.Ms});
+			Data(("delayMs", delay.Ms)));
 	}
 
 	private static bool IsSetTimeoutCall(Node node) =>
@@ -163,7 +159,6 @@ internal static partial class PageBodyAstLinter {
 			|| executor.Params.Count == 0 || executor.Params[0] is not Identifier {Name: var resolve}) {
 			return null;
 		}
-		CallExpression timer = null;
 		List<CallExpression> timers = new();
 		bool otherUse = false;
 		foreach (Node n in DescendantsAndSelf((Node)executor.Body)) {
@@ -171,7 +166,6 @@ internal static partial class PageBodyAstLinter {
 				continue;
 			}
 			if (IsSetTimeoutCall(call)) {
-				timer ??= call;
 				timers.Add(call);
 				continue;
 			}
@@ -179,7 +173,7 @@ internal static partial class PageBodyAstLinter {
 				|| (call.Callee is Identifier {Name: var callee} && callee == resolve
 					&& !timers.Any(t => Within(call, t)));
 		}
-		return otherUse ? null : timer;
+		return otherUse ? null : timers.FirstOrDefault();
 	}
 
 	#endregion
@@ -202,7 +196,7 @@ internal static partial class PageBodyAstLinter {
 				budget.TryAdd(RuleUndocumentedPlatformApi, node,
 					() => $"Request `{request}` is not a documented platform request (get-request-info, MCP guide: "
 						+ "page-schema-handlers-requests). Confirm it with the platform owner, or use a documented request.",
-					() => new Dictionary<string, object>(StringComparer.Ordinal) {["request"] = request});
+					Data(("request", request)));
 			}
 		}
 	}
@@ -235,7 +229,7 @@ internal static partial class PageBodyAstLinter {
 			budget.TryAdd(RuleUncheckedWriteResult, statement,
 				() => $"`{name}(…)` writes data and returns a failure value, but this call ignores it; check the result "
 					+ "and tell the user when the write failed.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {["function"] = name});
+				Data(("function", name)));
 		}
 	}
 
@@ -323,6 +317,7 @@ internal static partial class PageBodyAstLinter {
 			yield break;
 		}
 		Stack<(Node Node, int Depth)> pending = new();
+		List<Node> children = new();
 		pending.Push((root, 0));
 		while (pending.Count > 0) {
 			(Node node, int depth) = pending.Pop();
@@ -330,9 +325,11 @@ internal static partial class PageBodyAstLinter {
 			if (depth >= MaxAstDepth) {
 				continue;
 			}
-			// Pushed in reverse so the walk visits children in source order.
-			foreach (Node child in node.ChildNodes.Reverse()) {
-				pending.Push((child, depth + 1));
+			// Pushed in reverse so the walk visits children in source order; one reused buffer, not a copy per node.
+			children.Clear();
+			children.AddRange(node.ChildNodes);
+			for (int i = children.Count - 1; i >= 0; i--) {
+				pending.Push((children[i], depth + 1));
 			}
 		}
 	}

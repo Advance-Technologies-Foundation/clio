@@ -49,10 +49,8 @@ internal static partial class PageBodyAstLinter {
 			budget.TryAdd(RuleRepeatedBlockInModule, group[0].Anchor,
 				() => $"{members} each write out the same block with other values. Extract one helper that takes those "
 					+ "values as parameters and call it from each.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {
-					["functions"] = group.Select(f => f.Name).ToArray(),
-					["lines"] = group.Select(f => f.Anchor.Location.Start.Line).ToArray()
-				});
+				Data(("functions", group.Select(f => f.Name).ToArray()),
+					("lines", group.Select(f => f.Anchor.Location.Start.Line).ToArray())));
 		}
 	}
 
@@ -127,12 +125,7 @@ internal static partial class PageBodyAstLinter {
 	// The method a call makes, without the object it is made on: `a.b.c(...)` is `c`, `f(...)` is `f`.
 	private static string StepCalleeName(Node callee) {
 		Node node = callee is ChainExpression chain ? chain.Expression : callee;
-		return node switch {
-			MemberExpression {Computed: false, Property: Identifier {Name: var member}} => member,
-			Identifier {Name: var name} => name,
-			ThisExpression => "this",
-			_ => "?"
-		};
+		return CalleeName(node) ?? (node is ThisExpression ? "this" : "?");
 	}
 
 	// The token of an object key: a column or attribute name (PascalCase) is a value (`K`); an API key is kept, and a

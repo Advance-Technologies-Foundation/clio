@@ -26,20 +26,37 @@ internal static partial class PageBodyAstLinter {
 	/// </summary>
 	private static bool TryReadAttributeChangeHandler(ObjectExpression entry, out Property requestProp,
 		out IFunction handler) {
-		requestProp = null;
-		handler = null;
+		(requestProp, string requestName, handler) = ReadHandlerEntry(entry);
+		return requestName == AttributeChangeRequest && handler is not null;
+	}
+
+	// A handler entry's `request` property, the request it names when that is a string literal, and its handler
+	// function (an init property or a shorthand method); each null when absent. A repeated key keeps the last one, as
+	// in JavaScript.
+	private static (Property Request, string RequestName, IFunction Handler) ReadHandlerEntry(ObjectExpression entry) {
+		Property request = null;
+		IFunction handler = null;
 		foreach (Node element in entry.Properties) {
 			if (!TryGetEntryProperty(element, out Property prop, out string key)) {
 				continue;
 			}
 			if (key == "request") {
-				requestProp = prop;
+				request = prop;
 			} else if (key == "handler") {
 				handler = prop.Value as IFunction;
 			}
 		}
-		return requestProp?.Value is Literal {Value: AttributeChangeRequest} && handler is not null;
+		return (request, (request?.Value as Literal)?.Value as string, handler);
 	}
+
+	// The entries of the `handlers` arrays among a factory's returned properties.
+	private static IEnumerable<ObjectExpression> HandlerEntries(IEnumerable<Property> returned) =>
+		returned.Where(p => TryGetStaticPropertyName(p) == "handlers" && p.Value is ArrayExpression)
+			.SelectMany(p => ((ArrayExpression)p.Value).Elements.OfType<ObjectExpression>());
+
+	// The facts a rule decides severity from, as the finding's data.
+	private static Func<IReadOnlyDictionary<string, object>> Data(params (string Key, object Value)[] facts) =>
+		() => facts.ToDictionary(fact => fact.Key, fact => fact.Value, StringComparer.Ordinal);
 
 	// What one function body does itself: sends the save request, calls functions by bare name and module functions
 	// (`alias.fn(...)`), and writes page attributes with a plain assignment.
@@ -53,7 +70,7 @@ internal static partial class PageBodyAstLinter {
 		public Dictionary<Node, BodyFacts> Facts { get; } = new(NodeReferenceComparer.Instance);
 	}
 
-	private sealed record CallNode(string Key, string Label, CodeUnit Unit, BodyFacts Facts);
+	private sealed record CallNode(string Label, CodeUnit Unit, BodyFacts Facts);
 
 	private sealed record ChangeHandler(bool AnswersAttributeChange, Node Handler, HashSet<string> Attributes, string SavesVia,
 		Dictionary<string, string> Writes);
@@ -76,31 +93,27 @@ internal static partial class PageBodyAstLinter {
 			return unit;
 		}
 		List<ChangeHandler> handlers = new();
-		int index = 0;
-		foreach (ObjectExpression entry in ReturnedObjectLiterals(pageFactory)
-			.SelectMany(returned => returned.Properties.OfType<Property>())
-			.Where(p => TryGetStaticPropertyName(p) == "handlers" && p.Value is ArrayExpression)
-			.SelectMany(p => ((ArrayExpression)p.Value).Elements.OfType<ObjectExpression>())) {
-			if (!TryGetHandlerFunction(entry, out IFunction handler)) {
+		foreach (ObjectExpression entry in HandlerEntries(ReturnedObjectLiterals(pageFactory)
+			.SelectMany(returned => returned.Properties.OfType<Property>()))) {
+			(Property _, string requestName, IFunction handler) = ReadHandlerEntry(entry);
+			if (handler is null) {
 				continue;
 			}
-			CallNode start = new($"handler#{index++}", "handler", page, FactsOf(page, (Node)handler));
+			CallNode start = new("handler", page, FactsOf(page, (Node)handler));
 			(string savesVia, Dictionary<string, string> writes) = Reach(start, UnitOf);
-			handlers.Add(new ChangeHandler(TryReadAttributeChangeHandler(entry, out _, out _), (Node)handler, AttributesTested((Node)handler), savesVia,
-				writes));
+			handlers.Add(new ChangeHandler(requestName == AttributeChangeRequest, (Node)handler,
+				AttributesTested((Node)handler), savesVia, writes));
 		}
 		List<ChangeHandler> savers = handlers.Where(h => h.AnswersAttributeChange && h.SavesVia is not null)
 			.ToList();
 		foreach (ChangeHandler saver in savers) {
-			string attributes = saver.Attributes is null ? string.Empty
-				: " for " + string.Join(", ", saver.Attributes.Order(StringComparer.Ordinal).Select(a => $"`{a}`"));
+			string[] tested = saver.Attributes?.Order(StringComparer.Ordinal).ToArray();
+			string attributes = tested is null ? string.Empty : " for " + string.Join(", ", tested.Select(a => $"`{a}`"));
 			string through = saver.SavesVia == "handler" ? string.Empty : $" through `{saver.SavesVia}`";
 			budget.TryAdd(RuleFieldChangeSavesRecord, saver.Handler,
 				() => $"The `{AttributeChangeRequest}` handler{attributes} sends `{SaveRecordRequest}`{through}: a field "
 					+ "change saves a record the user did not save. Save on the user's own action instead.",
-				() => new Dictionary<string, object>(StringComparer.Ordinal) {
-					["attributes"] = saver.Attributes?.Order(StringComparer.Ordinal).ToArray(), ["via"] = saver.SavesVia
-				});
+				Data(("attributes", tested), ("via", saver.SavesVia)));
 		}
 		HashSet<string> reported = new(StringComparer.Ordinal);
 		foreach (ChangeHandler handler in handlers) {
@@ -113,7 +126,7 @@ internal static partial class PageBodyAstLinter {
 					() => $"The plain write `$context.{attribute} = …` in `{via}` starts the change handler of "
 						+ $"`{attribute}`, which saves the record. Write it with "
 						+ "`$context.set(..., { preventAttributeChangeRequest: true })` instead.",
-					() => new Dictionary<string, object>(StringComparer.Ordinal) {["attribute"] = attribute, ["via"] = via});
+					Data(("attribute", attribute), ("via", via)));
 			}
 		}
 	}
@@ -128,7 +141,7 @@ internal static partial class PageBodyAstLinter {
 		Dictionary<string, string> writes = new(StringComparer.Ordinal);
 		while (pending.Count > 0) {
 			CallNode node = pending.Pop();
-			if (!seen.Add(node.Key)) {
+			if (!seen.Add(node.Label)) {
 				continue;
 			}
 			savesVia ??= node.Facts.Saves ? node.Label : null;
@@ -158,7 +171,7 @@ internal static partial class PageBodyAstLinter {
 
 	private static CallNode NodeOf(CodeUnit unit, string function) =>
 		unit.Functions.TryGetValue(function, out Node body)
-			? new CallNode($"{unit.Name}.{function}", $"{unit.Name}.{function}", unit, FactsOf(unit, body))
+			? new CallNode($"{unit.Name}.{function}", unit, FactsOf(unit, body))
 			: null;
 
 	private static BodyFacts FactsOf(CodeUnit unit, Node function) {
