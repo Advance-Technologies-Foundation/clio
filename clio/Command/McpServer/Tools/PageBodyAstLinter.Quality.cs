@@ -32,6 +32,7 @@ internal static partial class PageBodyAstLinter {
 	internal const string RuleSequentialIndependentAwaits = "sequential-independent-awaits";
 	internal const string RuleGuidLiteralDataReference = "guid-literal-data-reference";
 	internal const string RuleHandlerWithoutNext = "handler-without-next";
+	internal const string RuleClassicApiInFreedomCode = "classic-api-in-freedom-code";
 
 	/// <summary>A function in a section longer than this many lines is reported.</summary>
 	internal const int MaxFunctionLines = 60;
@@ -59,7 +60,8 @@ internal static partial class PageBodyAstLinter {
 	private static void CheckCodeQuality(HashSet<Node> sections, LintFindingBudget budget) {
 		Dictionary<string, List<NamedFunction>> helpersByShape = new(StringComparer.Ordinal);
 		foreach (Property section in sections.OfType<Property>()) {
-			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false), depth: 0, budget);
+			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false,
+				NumericNames: NumericBindings(section.Value)), depth: 0, budget);
 			CheckRightsReads(section.Value, budget);
 			if (TryGetStaticPropertyName(section) == "handlers" && section.Value is ArrayExpression handlers) {
 				foreach (Node entry in handlers.Elements) {
@@ -106,7 +108,8 @@ internal static partial class PageBodyAstLinter {
 
 	private static IReadOnlyList<PageBodyLintFinding> LintModuleFactory(IFunction factory) {
 		LintFindingBudget budget = new();
-		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false), depth: 0, budget);
+		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false,
+			NumericNames: NumericBindings(factory.Body)), depth: 0, budget);
 		CheckSequentialAwaits(factory.Body, depth: 0, budget);
 		CheckRightsReads((Node)factory.Body, budget);
 		budget.AppendSummaries();
@@ -178,7 +181,176 @@ internal static partial class PageBodyAstLinter {
 
 	// Where a node sits for the single-node rules: `IsElementId` marks the value of an element-shaped object's `id`;
 	// `InConstantData` marks the value of a client module's `const` data declaration, where a named record id belongs.
-	private readonly record struct QualityScope(bool IsElementId, bool InModule, bool InConstantData);
+	// `NumericNames` holds the names the source binds to a number or to a table of numbers (see NumericBindings).
+	private readonly record struct QualityScope(bool IsElementId, bool InModule, bool InConstantData,
+		IReadOnlyDictionary<string, NumericBinding> NumericNames);
+
+	// A name bound to a number (`const EQUAL = 3`) holds `Value`; one bound to a table of numbers
+	// (`const WIRE = { Equal: 3 }`, also through `Object.freeze(...)`) holds `Table`.
+	private sealed record NumericBinding(double? Value, IReadOnlyDictionary<string, double> Table);
+
+	// The number a comparison code stands for when the source binds it to one: a name, or `table.member` /
+	// `table["member"]` of a local table. `Text` is how the code reads it.
+	private readonly record struct HeldNumber(string Text, double Value, bool FromTable);
+
+	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
+	// tracked, so only a name with ONE binding in the source counts: a `const` declared once and never assigned.
+	// A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured name),
+	// declared with `let`/`var`, or assigned (also a table's member, `WIRE.Equal = …`) is not read as a number.
+	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
+		NumericBindingScan scan = new();
+		CollectNumericBindings(root, scan, depth: 0);
+		return scan.Names
+			.Where(pair => scan.Declared[pair.Key] == 1 && !scan.Reassigned.Contains(pair.Key))
+			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+	}
+
+	private sealed class NumericBindingScan {
+		public Dictionary<string, NumericBinding> Names { get; } = new(StringComparer.Ordinal);
+		public Dictionary<string, int> Declared { get; } = new(StringComparer.Ordinal);
+		public HashSet<string> Reassigned { get; } = new(StringComparer.Ordinal);
+	}
+
+	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
+	// catch parameter. An assignment marks its target names as reassigned, and `table.key = …` marks the table.
+	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
+		if (node is null || depth > MaxAstDepth) {
+			return;
+		}
+		switch (node) {
+			case AssignmentExpression {Left: MemberExpression {Object: Identifier {Name: var table}}}:
+				scan.Reassigned.Add(table);
+				break;
+			case AssignmentExpression assignment:
+				VisitBindingNames(assignment.Left, name => scan.Reassigned.Add(name), depth: 0);
+				break;
+			case CatchClause {Param: not null} catchClause:
+				CountBindings(catchClause.Param, scan);
+				break;
+			case VariableDeclaration declaration:
+				CountDeclaration(declaration, scan);
+				break;
+		}
+		if (node is IFunction function) {
+			if (function.Id is not null) {
+				CountBindings(function.Id, scan);
+			}
+			foreach (Node param in function.Params) {
+				CountBindings(param, scan);
+			}
+		}
+		foreach (Node child in node.ChildNodes) {
+			CollectNumericBindings(child, scan, depth + 1);
+		}
+	}
+
+	private static void CountBindings(Node pattern, NumericBindingScan scan) =>
+		VisitBindingNames(pattern, name => scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1, depth: 0);
+
+	private static void CountDeclaration(VariableDeclaration declaration, NumericBindingScan scan) {
+		foreach (VariableDeclarator declarator in declaration.Declarations) {
+			CountBindings(declarator.Id, scan);
+			if (declaration.Kind == VariableDeclarationKind.Const && declarator.Id is Identifier {Name: var name}
+				&& declarator.Init is { } init && NumericBindingOf(FrozenArgument(init)) is { } binding) {
+				scan.Names[name] = binding;
+			}
+		}
+	}
+
+	private static NumericBinding NumericBindingOf(Node value) =>
+		value switch {
+			Literal {Value: double number} => new NumericBinding(number, null),
+			ObjectExpression table when NumericTable(table) is { Count: > 0 } codes => new NumericBinding(null, codes),
+			_ => null
+		};
+
+	// The argument of `Object.freeze(x)`, or the node itself.
+	private static Node FrozenArgument(Node init) =>
+		init is CallExpression {
+			Callee: MemberExpression {Computed: false, Object: Identifier {Name: "Object"}, Property: Identifier {Name: "freeze"}},
+			Arguments: [var frozen]
+		} ? frozen : init;
+
+	private static Dictionary<string, double> NumericTable(ObjectExpression table) {
+		Dictionary<string, double> codes = new(StringComparer.Ordinal);
+		foreach (Property property in table.Properties.OfType<Property>()) {
+			if (property.Value is Literal {Value: double code} && TableKeyOf(property) is { } key) {
+				codes[key] = code;
+			}
+		}
+		return codes;
+	}
+
+	// A table entry's key as `MemberKey` reads it: a static name, or a number key (`{ 0: 3 }`) as invariant text.
+	private static string TableKeyOf(Property property) =>
+		TryGetStaticPropertyName(property)
+		?? (property is {Computed: false, Key: Literal {Value: double number}}
+			? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+			: null);
+
+	private static HeldNumber? HeldNumberOf(Node value, IReadOnlyDictionary<string, NumericBinding> names) {
+		if (names is null) {
+			return null;
+		}
+		if (value is Identifier {Name: var name}) {
+			return names.TryGetValue(name, out NumericBinding binding) && binding.Value is { } number
+				? new HeldNumber(name, number, FromTable: false)
+				: null;
+		}
+		if (value is MemberExpression {Object: Identifier {Name: var tableName}} member
+			&& MemberKey(member) is { } key
+			&& names.TryGetValue(tableName, out NumericBinding table)
+			&& table.Table is not null && table.Table.TryGetValue(key, out double code)) {
+			return new HeldNumber(tableName + "." + key, code, FromTable: true);
+		}
+		return null;
+	}
+
+	// `a.b` -> `b`, `a["b"]` -> `b`; null for a computed key that is not a string or number literal.
+	private static string MemberKey(MemberExpression member) =>
+		member switch {
+			{Computed: false, Property: Identifier {Name: var name}} => name,
+			{Computed: true, Property: Literal {Value: string text}} => text,
+			{Computed: true, Property: Literal {Value: double number}} => number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+			_ => null
+		};
+
+	// The global objects a Classic `Terrasoft` is read through (`globalThis.Terrasoft`, `window.Terrasoft`).
+	private static readonly HashSet<string> GlobalObjectNames = new(StringComparer.Ordinal) {
+		"globalThis", "window", "self"
+	};
+
+	// How a member reads the Classic `Terrasoft` global, or null: `Terrasoft.<member>`, or `<global>.Terrasoft`.
+	private static string ClassicGlobalOf(MemberExpression member) =>
+		member.Object switch {
+			Identifier {Name: "Terrasoft"} => "Terrasoft." + (MemberKey(member) ?? "…"),
+			Identifier {Name: var global} when GlobalObjectNames.Contains(global) && MemberKey(member) == "Terrasoft" =>
+				global + ".Terrasoft",
+			_ => null
+		};
+
+	// True when the text holds a DataService path: `DataService/` at its start or right after a `/`.
+	internal static bool HasDataServicePath(string text) {
+		const string marker = "DataService/";
+		for (int at = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase); at >= 0;
+			at = text.IndexOf(marker, at + 1, StringComparison.OrdinalIgnoreCase)) {
+			if (at == 0 || text[at - 1] == '/') {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static string TemplateText(TemplateLiteral template) =>
+		string.Concat(template.Quasis.Select(quasi => quasi.Value.Cooked ?? quasi.Value.Raw));
+
+	private static void ReportDataServiceUrl(Node node, string text, LintFindingBudget budget) {
+		string shown = text.Length > 60 ? text[..57] + "…" : text;
+		budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
+			node.Location.Start.Line, node.Location.Start.Column + 1,
+			() => $"Raw DataService URL `{shown}`: query through `sdk.Model` or send a platform request, which the "
+				+ "platform signs and handles (MCP guide: page-schema-handlers).");
+	}
 
 	// One walk over a section for the rules that look at single nodes. An element-shaped object's `id` is told apart
 	// from a record id used as data; an `id` beside `displayValue` or `type` is data and is reported.
@@ -197,11 +369,10 @@ internal static partial class PageBodyAstLinter {
 			case CatchClause catchClause:
 				CheckCatch(catchClause, budget);
 				break;
-			case Property {Value: Literal {Value: double}} prop when TryGetStaticPropertyName(prop) == "comparisonType":
-				budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
-					prop.Location.Start.Line, prop.Location.Start.Column + 1,
-					() => "`comparisonType` is a bare number; use the named `sdk.ComparisonType.<Name>` value so the "
-						+ "operator can be read and checked (MCP guide: page-schema-handlers).");
+			case Property prop when TryGetStaticPropertyName(prop) == "comparisonType":
+				CheckComparisonType(prop, scope, budget);
+				break;
+			case MemberExpression or TemplateLiteral or Literal {Value: string} when CheckClassicApi(node, budget):
 				break;
 			case Literal {Value: string text} when !scope.InConstantData && !scope.IsElementId && ODataKeyFormatter.IsGuid(text):
 				budget.TryAdd(RuleGuidLiteralDataReference, LintSeverity.Warning,
@@ -225,17 +396,47 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
+	// A comparison code that is a bare number: a number literal, or a name or table member the source binds to one.
+	private static void CheckComparisonType(Property prop, QualityScope scope, LintFindingBudget budget) {
+		if (prop.Value is Literal {Value: double}) {
+			budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
+				prop.Location.Start.Line, prop.Location.Start.Column + 1,
+				() => "`comparisonType` is a bare number; use the named `sdk.ComparisonType.<Name>` value so the "
+					+ "operator can be read and checked (MCP guide: page-schema-handlers).");
+		} else if (HeldNumberOf(prop.Value, scope.NumericNames) is { } held) {
+			budget.TryAdd(RuleNumericComparisonType, LintSeverity.Warning,
+				prop.Location.Start.Line, prop.Location.Start.Column + 1,
+				() => $"`comparisonType: {held.Text}` is the bare number `{held.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}` "
+					+ $"from a local {(held.FromTable ? "table" : "constant")}; use the named `sdk.ComparisonType.<Name>` value "
+					+ "so the operator can be read and checked (MCP guide: page-schema-handlers).");
+		}
+	}
+
+	// Classic API in Freedom code: a read of the `Terrasoft` global, or a DataService path in a string or template.
+	// True when the node was reported, so a string holding a DataService path is not also checked as a record id.
+	private static bool CheckClassicApi(Node node, LintFindingBudget budget) {
+		switch (node) {
+			case MemberExpression member when ClassicGlobalOf(member) is { } classicGlobal:
+				budget.TryAdd(RuleClassicApiInFreedomCode, LintSeverity.Warning,
+					node.Location.Start.Line, node.Location.Start.Column + 1,
+					() => $"Classic global `{classicGlobal}` exists only in the Classic shell; use `@creatio-devkit/common` "
+						+ "(`sdk`) instead (MCP guide: page-schema-handlers).");
+				return true;
+			case Literal {Value: string url} when HasDataServicePath(url):
+				ReportDataServiceUrl(node, url, budget);
+				return true;
+			case TemplateLiteral template when TemplateText(template) is var templateText && HasDataServicePath(templateText):
+				ReportDataServiceUrl(node, templateText, budget);
+				return true;
+			default:
+				return false;
+		}
+	}
+
 	// A declaration's value that is data, not code: a literal, an object or array literal, or `Object.freeze(...)` of
 	// one.
 	private static bool IsConstantData(Node init) =>
-		init switch {
-			Literal or ObjectExpression or ArrayExpression => true,
-			CallExpression {
-				Callee: MemberExpression {Computed: false, Object: Identifier {Name: "Object"}, Property: Identifier {Name: "freeze"}},
-				Arguments: [var frozen]
-			} => frozen is ObjectExpression or ArrayExpression,
-			_ => false
-		};
+		init is Literal || FrozenArgument(init) is ObjectExpression or ArrayExpression;
 
 	private static bool IsElementObject(ObjectExpression obj) =>
 		obj.Properties.OfType<Property>().Any(p => TryGetStaticPropertyName(p) is { } key && ElementKeys.Contains(key));
