@@ -1517,9 +1517,10 @@
 			string existingInPkg = PageSchemaMetadataHelper.FindExistingSchemaInPackage(_applicationClient, _serviceUrlBuilder, schemaName, designPackageUId);
 			// Not a random UId: two writers that both reach this branch must create ONE schema (issue #2038); see
 			// ReplacingSchemaUId and TrySaveSchemaConvergingOnConcurrentCreate.
-			return string.IsNullOrWhiteSpace(existingInPkg)
-				? (ReplacingSchemaUId.For(designPackageUId, string.IsNullOrWhiteSpace(head.Name) ? schemaName : head.Name), true)
-				: (existingInPkg, false);
+			if (!string.IsNullOrWhiteSpace(existingInPkg))
+				return (existingInPkg, false);
+			string replacedSchemaName = string.IsNullOrWhiteSpace(head.Name) ? schemaName : head.Name;
+			return (ReplacingSchemaUId.For(designPackageUId, replacedSchemaName), true);
 		}
 
 		internal sealed class EditableSchemaContext {
