@@ -7634,7 +7634,7 @@ internal static class ToolContractCatalog {
 		+ ReadBackScopeDescription;
 
 	private const string ODataCreateVerifyDescription =
-		"Optional, default true: read the created rows back by Id after the batch (batched GETs within the batch time budget) and report each row's divergences. false skips the read-back. "
+		"Optional, default true: read the created rows back by Id after the batch (batched GETs of up to 16 Ids within the batch time budget) and report each row's divergences; the batch's unchecked counts the created rows the read-back did not check. false skips the read-back. "
 		+ ReadBackScopeDescription;
 
 	private static ToolOutputContract ODataCreateBatchOutput() {
@@ -7649,6 +7649,7 @@ internal static class ToolContractCatalog {
 				Field("created", NumberType, "Number of rows created."),
 				Field("failed", NumberType, "Number of rows that failed."),
 				Field("diverged", NumberType, "Created rows whose read-back found a field stored with a different value than sent (see each row's diverged). Absent when verify=false."),
+				Field("unchecked", NumberType, "Created rows the read-back did not check (verified false; see each row's verification-note), a subset of created; diverged covers only the checked rows. Absent when verify=false."),
 				Field("unverified", NumberType,
 					"Failed rows whose side effect could NOT be verified (a subset of 'failed'). Non-zero means the "
 					+ "batch must not be blindly re-sent."),

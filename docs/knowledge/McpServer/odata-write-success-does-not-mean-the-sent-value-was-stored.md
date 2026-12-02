@@ -21,7 +21,10 @@ later is NOT visible to that GET.
 hierarchy); the write answer simply carries no "what was stored" for a PATCH, and the POST body can miss a
 change made after the insert. The read-back of a batch filters by `Id eq … or …` in the query string, and
 IIS refuses a query string over 2048 characters by default (`maxQueryString`), so `ODataWriteVerifier` keeps
-each chunk under `MaxQueryLength` and drops `$select` when it would crowd the ids out.
+each chunk under `MaxQueryLength` and drops `$select` when it would crowd the ids out. The binding limit is
+tighter still: Creatio's OData refuses more than 16 `Id eq` terms in one `$filter` (node count limit), see
+docs/knowledge/McpServer/odata-filter-refuses-more-than-16-id-terms.md for the 16-Id cap, the split on a
+refusal and the Date/DateTime comparison.
 
 **What breaks if you ignore it** — the caller works on a value that is not there: in clio#1995 a forecast
 grid rendered all zeros and took hours to trace back to two writes that had "succeeded". Turning the
