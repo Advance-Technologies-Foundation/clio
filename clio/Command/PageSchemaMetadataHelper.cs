@@ -46,6 +46,8 @@ namespace Clio.Command {
 		private const string AddonSchemaManagerName = "AddonSchemaManager";
 		private const string ByManagerFilterKey = "byManager";
 		private const string ByNameFilterKey = "byName";
+		private const string ByUIdFilterKey = "byUId";
+		private const string SysPackageNameColumnPath = "SysPackage.Name";
 		private const string PackageNameColumn = "PackageName";
 		private const int ComparisonTypeEqual = 3;
 
@@ -317,7 +319,7 @@ namespace Clio.Command {
 			}
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackage", [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(("byUId", BuildEqFilter("UId", 0, packageUId))),
+				[FiltersKey] = BuildFilterGroup((ByUIdFilterKey, BuildEqFilter("UId", 0, packageUId))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						["Name"] = new JObject { [ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "Name" } }
@@ -509,6 +511,48 @@ namespace Clio.Command {
 		}
 
 		/// <summary>
+		/// Queries the <c>SysSchema</c> row of one schema layer: the schema <paramref name="schemaUId"/> stored in
+		/// the package <paramref name="packageName"/>. Unlike <see cref="QuerySysSchemaRowByUId"/> it does not
+		/// filter by schema manager, so it answers for any schema type, and it pins the package because the same
+		/// schema UId can be stored in several packages.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier.</param>
+		/// <param name="packageName">Name of the package that stores the layer.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The matching row, or <c>null</c> with a non-empty error when the query fails or no row matches.</returns>
+		internal static (JToken row, string error) QuerySysSchemaLayerRow(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			Guid schemaUId,
+			string packageName,
+			params (string alias, string path)[] columns) {
+			var columnsItems = new JObject();
+			foreach ((string alias, string path) in columns) {
+				columnsItems[alias] = new JObject {
+					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
+				};
+			}
+			var query = new JObject {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup(
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId.ToString())),
+					("byPackage", BuildEqFilter(SysPackageNameColumnPath, 1, packageName))),
+				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
+				[RowCountKey] = 1
+			};
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, "Failed to query schema metadata");
+			if (rows.Count == 0)
+				return (null, $"Schema '{schemaUId}' not found in package '{packageName}'");
+			return (rows[0], null);
+		}
+
+		/// <summary>
 		/// Queries a single <c>SysSchema</c> row by schema <c>UId</c> via the DataService SelectQuery endpoint.
 		/// </summary>
 		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
@@ -549,7 +593,7 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, schemaUId)),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))),
 				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
 				[RowCountKey] = 1
@@ -580,12 +624,12 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, addonSchemaUId)),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, addonSchemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						[PackageNameColumn] = new JObject {
-							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "SysPackage.Name" }
+							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = SysPackageNameColumnPath }
 						}
 					}
 				},
@@ -617,7 +661,7 @@ namespace Clio.Command {
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, addonSchemaName)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"), ("PackageUId", "SysPackage.UId")),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath), ("PackageUId", "SysPackage.UId")),
 				[RowCountKey] = -1
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
@@ -644,7 +688,7 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder) {
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackageDependency", [OperationTypeKey] = 0,
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath),
 					("DependsOnPackageName", "DependOnPackage.Name")),
 				[RowCountKey] = -1
 			};

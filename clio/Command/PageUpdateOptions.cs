@@ -64,6 +64,19 @@
 		public string? OptionalProperties { get; set; }
 
 		/// <summary>
+		/// Gets or sets the resource keys to remove from the editable schema's own <c>localizableStrings</c>, as a
+		/// JSON array of key strings. Requires <see cref="ExpectedChecksum"/> and refuses <see cref="Force"/>, so the
+		/// removal is always guarded by the page checksum (ENG-108459).
+		/// </summary>
+		[Option("remove-resources", Required = false, HelpText = "JSON array of resource keys to remove from the page's own localizableStrings; requires --expected-checksum")]
+		public string? RemoveResources { get; set; }
+
+		/// <summary>
+		/// Gets or sets the parsed <see cref="RemoveResources"/> keys. Set by the input validation of the command.
+		/// </summary>
+		internal IReadOnlyList<string> RemoveResourceKeys { get; set; } = [];
+
+		/// <summary>
 		/// Gets or sets the write mode. <c>replace</c> (default) saves the provided body verbatim.
 		/// <c>append</c> merges the provided body fragment with the current schema body on the server,
 		/// including converters and validators by type key with incoming entries winning.
@@ -392,6 +405,13 @@
 				if (!TryResolveContext(options, out EditableSchemaContext context, out response)) return false;
 				if (!TryEnforcePackageChoice(options, context, out response)) return false;
 				if (!TryCheckForExternalModification(options, context, out response)) return false;
+				if (options.RemoveResourceKeys.Count > 0
+					&& (options.ConflictCheckApplied != true || context.IsCreateReplacing)) {
+					// The removal is only allowed under a checksum comparison that actually ran against an existing
+					// editable schema; a schema the save is about to create was never compared.
+					response = new PageUpdateResponse { Success = false, Error = PageResourceRemoval.ChecksumNotVerifiedError };
+					return false;
+				}
 				// The context is already in hand here, so the read delegate reuses it and resolves NOTHING.
 				// Routing it through the reader is still what makes this gate free when an MCP pre-execution
 				// gate already read the same (environment, schema) earlier in the same call — and what makes
@@ -435,7 +455,8 @@
 			IReadOnlyList<string> InertWarnings,
 			PageConfigMergeReport ConfigMergeReport,
 			PageUpdateResponse CaptionGateFailure,
-			PageWidgetFilterReport WidgetFilterReport);
+			PageWidgetFilterReport WidgetFilterReport,
+			PageResourceRemovalResult ResourceRemoval);
 
 		/// <summary>
 		/// Resolves the write both paths would perform, WITHOUT saving anything. Read-only against the
@@ -465,10 +486,36 @@
 				options, context, bodyToWrite, schemaToSave["body"]?.ToString());
 			(List<string> registeredKeys, List<string> updatedKeys) = UpdateSchemaBody(
 				schemaToSave, bodyToWrite, context.SchemaType, explicitResources, parsedOptionalProperties);
+			if (!TryRemoveResources(options, schemaToSave, bodyToWrite, explicitResources,
+				out PageResourceRemovalResult resourceRemoval, out response)) return false;
 			PageUpdateResponse captionGateFailure =
 				ValidateInsertedWidgetCaptionsResolve(options, schemaToSave, bodyToWrite, context);
 			prepared = new PreparedWrite(schemaToSave, bodyToWrite, projection, registeredKeys, updatedKeys,
-				downgradeWarnings, inertWarnings, configMergeReport, captionGateFailure, widgetFilterReport);
+				downgradeWarnings, inertWarnings, configMergeReport, captionGateFailure, widgetFilterReport,
+				resourceRemoval);
+			return true;
+		}
+
+		/// <summary>
+		/// Applies <see cref="PageUpdateOptions.RemoveResources"/> to the merged <c>localizableStrings</c> of the
+		/// schema about to be saved (ENG-108459). Refuses a key the written body still references or the call also
+		/// passes in <c>resources</c>: the save would register it again or render the raw key.
+		/// </summary>
+		/// <returns><c>true</c> when the write may proceed; <c>false</c> with a failure response otherwise.</returns>
+		private static bool TryRemoveResources(PageUpdateOptions options, JObject schemaToSave, string bodyToWrite,
+				Dictionary<string, string> explicitResources, out PageResourceRemovalResult removal,
+				out PageUpdateResponse response) {
+			removal = null;
+			response = null;
+			if (options.RemoveResourceKeys.Count == 0) return true;
+			string conflict = PageResourceRemoval.FindConflicts(options.RemoveResourceKeys,
+				ResourceStringHelper.ExtractKeys(bodyToWrite), explicitResources);
+			if (conflict != null) {
+				response = new PageUpdateResponse { Success = false, SchemaName = options.SchemaName, Error = conflict };
+				return false;
+			}
+			removal = PageResourceRemoval.Apply(schemaToSave[LocalizableStringsKey] as JArray, options.RemoveResourceKeys);
+			schemaToSave[LocalizableStringsKey] = removal.LocalizableStrings;
 			return true;
 		}
 
@@ -600,7 +647,8 @@
 			Dictionary<string, string> explicitResources,
 			JArray parsedOptionalProperties,
 			out PageUpdateResponse response) {
-			if (!IsAppendMode(options)) {
+			// A removal needs the stored localizableStrings, so its dry run resolves the write like an append does.
+			if (!IsAppendMode(options) && options.RemoveResourceKeys.Count == 0) {
 				if (!TryValidatePlacementSlots(options.Body, isAppend: false, out response)) return false;
 				if (!TryValidateParents(options.Body, context, out response)) return false;
 				// Parent references require the target hierarchy even during a dry run. No schema is saved.
@@ -628,6 +676,7 @@
 			// dry run keeps both counts at 0.
 			response = CreateSuccessResponse(options, dryRun: true, prepared.RegisteredKeys, prepared.UpdatedKeys);
 			response.AppendProjection = prepared.Projection;
+			ApplyResourceRemovalOutcome(response, prepared.ResourceRemoval);
 			// The same four sources the save reports, against the same body. The caption gate is the one that
 			// changes SEVERITY rather than content: blocking on a save, advisory here, because a dry run's job
 			// is to tell you what would happen rather than to refuse.
@@ -638,9 +687,19 @@
 				prepared.InertWarnings,
 				WithAppendModeHint(ConfigMergeWarningsForDryRun(prepared.ConfigMergeReport), options,
 					prepared.ConfigMergeReport.Errors.Count > 0),
-				WidgetFilterWarningsForDryRun(prepared.WidgetFilterReport));
+				WidgetFilterWarningsForDryRun(prepared.WidgetFilterReport),
+				RemovalWarnings(prepared.ResourceRemoval));
 			return true;
 		}
+
+		private static void ApplyResourceRemovalOutcome(PageUpdateResponse response, PageResourceRemovalResult removal) {
+			if (removal is { Removed.Count: > 0 }) {
+				response.RemovedResourceKeys = removal.Removed.ToList();
+			}
+		}
+
+		private static List<string> RemovalWarnings(PageResourceRemovalResult removal) =>
+			PageResourceRemoval.DescribeNotFound(removal?.NotFound ?? []) is { } warning ? [warning] : [];
 
 		private bool TrySaveValidatedPage(
 			PageUpdateOptions options,
@@ -679,12 +738,15 @@
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
 			// learn what the merge did.
 			response.AppendProjection = prepared.Projection;
+			ApplyResourceRemovalOutcome(response, prepared.ResourceRemoval);
 			response.Warnings = CombineWarnings(
 				BuildProjectedLossWarnings(prepared.Projection), prepared.DowngradeWarnings, prepared.InertWarnings,
 				prepared.ConfigMergeReport.Warnings,
 				prepared.WidgetFilterReport.Warnings,
 				explicitResources?.Count > 0 || prepared.RegisteredKeys?.Count > 0
-					? new List<string> { ResourceWorkspaceCaptureWarning } : null);
+					|| prepared.ResourceRemoval is { Removed.Count: > 0 }
+					? new List<string> { ResourceWorkspaceCaptureWarning } : null,
+				RemovalWarnings(prepared.ResourceRemoval));
 			PopulatePostSaveChecksum(options, context, response);
 			AppendDesignerPresenceWarning(options, response);
 			return true;
@@ -1995,6 +2057,13 @@
 					Success = false,
 					Error = optionalPropertiesError
 				};
+			}
+			if (!PageResourceRemoval.TryParse(options.RemoveResources, out IReadOnlyList<string> removeKeys)) {
+				return new PageUpdateResponse { Success = false, Error = PageResourceRemoval.InvalidPayloadError };
+			}
+			options.RemoveResourceKeys = removeKeys;
+			if (removeKeys.Count > 0 && (options.Force || string.IsNullOrWhiteSpace(options.ExpectedChecksum))) {
+				return new PageUpdateResponse { Success = false, Error = PageResourceRemoval.ChecksumRequiredError };
 			}
 			return null;
 		}
