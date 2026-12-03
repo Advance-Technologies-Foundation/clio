@@ -583,6 +583,25 @@ namespace Clio.Command {
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaUId,
+			params (string alias, string path)[] columns) =>
+			QuerySysSchemaRowByUIdWithStatus(applicationClient, serviceUrlBuilder, schemaUId, false, columns);
+
+		/// <summary>
+		/// Same as <see cref="QuerySysSchemaRowByUIdWithStatus(IApplicationClient, IServiceUrlBuilder, string, (string alias, string path)[])"/>;
+		/// with <paramref name="requireRowsArray"/> a successful response without a <c>rows</c> array is a failed
+		/// query (<c>notFound</c> = <c>false</c>), never "no row matched". A check whose "not found" answer drives a
+		/// verdict (require-checksum reports <c>schema-deleted-externally</c> from it) needs that strict form.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="requireRowsArray">Whether a successful response must carry a <c>rows</c> array.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		internal static (JToken row, string error, bool notFound) QuerySysSchemaRowByUIdWithStatus(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			bool requireRowsArray,
 			params (string alias, string path)[] columns) {
 			var columnsItems = new JObject();
 			foreach ((string alias, string path) in columns) {
@@ -598,7 +617,8 @@ namespace Clio.Command {
 				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
 				[RowCountKey] = 1
 			};
-			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, query, requireRowsArray);
 			if (transportError is not null)
 				return (null, transportError, false);
 			if (!success)

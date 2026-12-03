@@ -1276,6 +1276,55 @@ public sealed class PageUpdateCommandConflictTests
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
+	[TestCase("""{"success": true}""")]
+	[TestCase("""{"success": true, "rows": null}""")]
+	[Description("ENG-108457 review: under require-checksum a pre-save checksum re-read that succeeds without a rows array is a failed read, not a schema-deleted-externally conflict, and nothing is saved.")]
+	public void TryUpdatePage_ShouldFailWithoutConflict_WhenRequireChecksumAndTheRecheckHasNoRowsArray(string recheckResponse) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(
+				"""{"success": true, "rows": [{"Checksum": "baseline-checksum", "ModifiedOn": "2026-06-12T09:00:00"}]}""",
+				recheckResponse);
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a malformed checksum read cannot verify the schema");
+		response.Conflict.Should().BeFalse(
+			because: $"a response without rows proves nothing about a deletion. Reason: {response.ConflictDetails?.Reason}");
+		response.ConflictGuarantee.Should().BeNull(because: "no guarantee may be claimed for a save that was not sent");
+		response.Error.Should().Contain("Retry the same call",
+			because: "the caller must learn that a plain retry is the right reaction");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: without require-checksum a checksum read that succeeds without a rows array keeps its earlier verdict, schema-deleted-externally, so the default path is unchanged.")]
+	public void TryUpdatePage_ShouldKeepSchemaDeletedExternally_WhenNotRequireChecksumAndTheChecksumReadHasNoRowsArray() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true}""");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the default path still reads no row as a deleted schema");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaDeletedExternally,
+			because: "the default behaviour must stay unchanged");
+	}
+
 	[Test]
 	[Description("ENG-108457 review: under require-checksum a schema deleted between the first check and the pre-save re-check (the re-read finds no row) is reported as schema-deleted-externally, decided by the query result rather than its error text, and nothing is saved.")]
 	public void TryUpdatePage_ShouldReturnSchemaDeletedExternally_WhenRequireChecksumAndTheSchemaIsDeletedBeforeTheSave() {

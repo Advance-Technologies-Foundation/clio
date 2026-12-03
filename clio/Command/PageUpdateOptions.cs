@@ -1222,10 +1222,11 @@
 				out PageUpdateResponse response) {
 			response = null;
 			(JToken row, string queryError, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
-				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId, options.RequireChecksum,
 				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
 			if (row is null && options.RequireChecksum && !notFound) {
-				// A failed read proves nothing about the schema. Reporting it as schema-deleted-externally, as the
+				// A failed read - including a success without a rows array, which the strict read treats as
+				// failed - proves nothing about the schema. Reporting it as schema-deleted-externally, as the
 				// default path still does, would send the agent to re-read a page that was never deleted; under
 				// require-checksum it is a plain failure that nothing was written.
 				response = new PageUpdateResponse {
