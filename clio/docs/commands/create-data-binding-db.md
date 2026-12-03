@@ -33,6 +33,9 @@ update the binding schema data record in the DB.
 SaveSchema metadata is projected to the primary key plus the columns referenced by
 currently bound or requested rows, so unrelated runtime-only columns do not block
 Account-like schemas. Explicitly requested unsupported runtime columns still fail.
+A re-save of an existing binding keeps what it already stores: its install type and, for the
+columns it still delivers, its key columns and "update on install" marks (for example the mark
+on Name that the case designer or the case tools set on a stage value binding).
 A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` as well, even when
 the rows omit them: the platform reads both while it saves that binding and fails with
 `Value "TextValue" was not found.` without them. Only projected columns ship: name the value
