@@ -2041,7 +2041,9 @@
 		/// A caller that saved against the baseline "the design package holds no schema of the page" (conflict check
 		/// applied, no <c>force</c>) gets the conflict a sequential save would give instead
 		/// (<see cref="PageConflictReasons.SchemaCreatedExternally"/>): the schema is looked up once more right before
-		/// the create, and a refused create that finds the schema is not retried. An <c>append</c> without
+		/// the create, and a refused create that finds the schema is not retried. Under <c>require-checksum</c> that
+		/// last read is the strict absence query of <see cref="TryRecheckAbsenceBeforeSave"/>, so no further lookup
+		/// runs between it and the save. An <c>append</c> without
 		/// <c>force</c> is treated the same way, because it merged its fragment into an empty body. Without that
 		/// baseline in <c>replace</c> mode, or with <c>force</c>, the later writer wins, as with two such saves of an
 		/// existing schema. The one window left is the other writer's insert committing between that last lookup and
@@ -2056,7 +2058,12 @@
 			// another writer created meanwhile, it would replace that writer's operations instead of adding to them.
 			bool absenceExpected = context.IsCreateReplacing && !options.Force
 				&& (options.ConflictCheckApplied == true || IsAppendMode(options));
-			if (absenceExpected && FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
+			// A require-checksum create already ran the strict absence query (TryRecheckAbsenceBeforeSave), which
+			// refuses an inconclusive read. That query stays the last read before SaveSchema: a second, lenient lookup
+			// here would widen the window, and its discarded errors would let a failed read pass as "still absent".
+			bool strictAbsenceChecked = options.ConflictGuarantee == PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
+			if (absenceExpected && !strictAbsenceChecked
+				&& FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
 				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
 				return false;
 			}

@@ -1,5 +1,7 @@
 namespace Clio.Tests.Command;
 
+using System.Collections.Generic;
+using System.Linq;
 using Clio.Command;
 using Clio.Common;
 using FluentAssertions;
@@ -972,10 +974,49 @@ public sealed class PageUpdateCommandConflictTests
 		result.Should().BeTrue(because: "the recorded absence is a baseline, so the first save of a replacing schema is checked");
 		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
 			because: "a new schema has no checksum to re-read, and the response must say what was checked instead");
-		// Three design-package lookups: target resolution, the require-checksum absence re-check, and the
-		// concurrent-create guard right before the create (issue #2038).
-		_applicationClient.Received(3).ExecutePostRequest(
+		// Two design-package lookups: target resolution and the require-checksum absence re-check, which is
+		// also the concurrent-create guard right before the create (issue #2038), so no third lookup runs.
+		_applicationClient.Received(2).ExecutePostRequest(
 			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byPackage")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: under require-checksum the strict absence re-check is the last request before SaveSchema; no further package lookup (whose errors would be discarded) runs between them.")]
+	public void TryUpdatePage_ShouldSendSaveSchemaRightAfterTheStrictAbsenceCheck_WhenRequireChecksumCreatesTheReplacingSchema() {
+		// Arrange
+		StubChecksumRow("fresh-after-save");
+		StubDesignerEndpoints();
+		// A third lookup, if one ran before the save, would fail; the strict check must be the last read.
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byPackage")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true, "rows": []}""", """{"success": true, "rows": []}""", """{"success": false}""");
+		List<string> requests = [];
+		_applicationClient
+			.When(client => client.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()))
+			.Do(call => requests.Add(call.ArgAt<string>(0) == SelectQueryUrl && call.ArgAt<string>(1).Contains("byPackage")
+				? "byPackage"
+				: call.ArgAt<string>(0)));
+		PageUpdateCommand command = CreateReplacingCommand();
+		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
+		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the strict re-check proved the schema absent. Error: {response.Error}");
+		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeAbsenceChecked,
+			because: "the save rests on the strict absence check");
+		int saveIndex = requests.IndexOf(SaveSchemaUrl);
+		saveIndex.Should().BeGreaterThan(0, because: "the save must be sent once the absence is proven");
+		requests[saveIndex - 1].Should().Be("byPackage",
+			because: "no request may run between the strict absence check and SaveSchema");
+		requests.Take(saveIndex).Count(request => request == "byPackage").Should().Be(2,
+			because: "target resolution and the strict re-check are the only package lookups before the save");
 	}
 
 	[Test]
