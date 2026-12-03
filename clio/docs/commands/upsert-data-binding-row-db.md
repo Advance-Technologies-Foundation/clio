@@ -31,6 +31,9 @@ in the table it is UPDATED; a row present in neither the binding nor the table i
 create-data-binding-db first.
 SaveSchema metadata is rebuilt from the primary key plus the columns present in the
 existing bound rows and the requested upsert payload.
+A re-save of an existing binding keeps what it already stores: its install type and, for the
+columns it still delivers, its key columns and "update on install" marks (for example the mark
+on Name that the case designer or the case tools set on a stage value binding).
 A DateTime, Date or Time column takes its value as a JSON string, for example
 "2026-01-31T09:00:00.000", "2026-01-31" or "09:00:00"; null clears it. A number or an
 object under such a column is refused before anything is written.
