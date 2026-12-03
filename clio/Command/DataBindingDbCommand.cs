@@ -604,9 +604,13 @@ internal sealed class DataBindingDbService(
 		try {
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
 				schema, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
-			bindingWriter.SaveBinding(
-				packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds, existingBindingUId,
-				storedShape: storedShape);
+			if (existingBindingUId.HasValue) {
+				bindingWriter.ResaveBinding(
+					packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds,
+					existingBindingUId.Value, storedShape);
+			} else {
+				bindingWriter.SaveBinding(packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds);
+			}
 		}
 		catch (Exception exception) when (localizationFailure is not null && exception is not OperationCanceledException) {
 			throw new InvalidOperationException(
@@ -817,9 +821,8 @@ internal sealed class DataBindingDbService(
 		}
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, existingBoundRows, SingleRowSet(values));
 
-		bindingWriter.SaveBinding(
-			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId,
-			storedShape: storedShape);
+		bindingWriter.ResaveBinding(
+			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId, storedShape);
 	}
 
 	/// <inheritdoc />
@@ -895,9 +898,8 @@ internal sealed class DataBindingDbService(
 		else {
 			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, boundRows);
-			bindingWriter.SaveBinding(
-				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId,
-				storedShape: storedShape);
+			bindingWriter.ResaveBinding(
+				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId, storedShape);
 		}
 	}
 

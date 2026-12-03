@@ -219,8 +219,8 @@ public sealed class PackageDataBindingWriterReSaveTests {
 			new StoredBindingColumn(Guid.Empty, "Name", false, true)]);
 
 		// Act
-		_sut.SaveBinding(Package, "UsrStatus", "UsrStatus", BuildSchema("Id", "Name"), [RowId], BindingUId,
-			storedShape: shape);
+		_sut.ResaveBinding(Package, "UsrStatus", "UsrStatus", BuildSchema("Id", "Name"), [RowId], BindingUId,
+			shape);
 
 		// Assert
 		SelectBodies().Should().BeEmpty(because: "the caller already read the stored shape");
