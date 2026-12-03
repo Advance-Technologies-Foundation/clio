@@ -247,20 +247,6 @@ public sealed class DynamicCaseService(
 			return ModifyFault(options.DryRun, reply);
 		}
 		ModifyCaseResponse response = reply.Response;
-		if (options.IsColumnChange && IsAnsweredAsACaseChange(response)) {
-			return new ModifyDynamicCaseResult {
-				Success = false,
-				Outcome = DynamicCaseModifyOutcomes.Refused,
-				ErrorCode = DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange,
-				ErrorMessage = "The installed CrtProcessBuilder answered the column change as a change of a case, so it "
-					+ "predates the column change and changed nothing. Changing the stage or filter column needs "
-					+ "CrtProcessBuilder " + DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion
-					+ " or later: " + BundledPackages.ProcessBuilderInstallHint,
-				Leftovers = [],
-				Notes = [],
-				Warnings = response.Warnings ?? []
-			};
-		}
 		// An answer without an outcome is read as what its success flag says, so a refusal never passes as a write.
 		string outcome = response.Outcome ?? (response.Success ? null : DynamicCaseModifyOutcomes.Refused);
 		return new ModifyDynamicCaseResult {
@@ -424,17 +410,6 @@ public sealed class DynamicCaseService(
 			Filter = BuildCaseFilterRequest.From(options.Filter),
 			DeactivateUnfiltered = options.DeactivateUnfiltered ? true : null
 		};
-
-	// A package before the object mode drops the column keys as unknown and runs a change of the object's one case with
-	// nothing to change: a success without the column-change parts, or case-ambiguous when the object has several
-	// cases. A package with the object mode never looks a case up, and every success of it (planned, unchanged,
-	// modified) carries settings with the stage column (CrtProcessBuilder CaseColumnChanger.SettingsInfo). Interim
-	// guard until the column change carries its own [RequiresPackage] floor (DynamicCaseChangeRequirement).
-	private static bool IsAnsweredAsACaseChange(ModifyCaseResponse response) =>
-		response.Success
-			? response.Settings?.StageColumnName is null && response.Settings?.PreviousStageColumnName is null
-				&& response.DeactivatedCases is null
-			: string.Equals(response.ErrorCode, "case-ambiguous", StringComparison.Ordinal);
 
 	private static CaseStageEditRequest StageEdit(DynamicCaseStageItem stage) =>
 		new() {

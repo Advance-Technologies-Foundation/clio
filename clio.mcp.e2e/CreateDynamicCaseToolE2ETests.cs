@@ -76,9 +76,9 @@ public sealed class CreateDynamicCaseToolE2ETests {
 
 	/// <summary>
 	/// The first CrtProcessBuilder whose ModifyCase carries the object mode, a change of the object's stage or filter
-	/// column (ENG-106401). Not a clio floor yet: until the cut ships, a test that needs it is ignored on an older package.
+	/// column (ENG-106401): clio's own column-change floor.
 	/// </summary>
-	private const string ColumnChangePackageVersion = "1.6.6.245";
+	private const string ColumnChangePackageVersion = DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion;
 
 	/// <summary>The member only a describe result document carries; it has no outcome.</summary>
 	private const string DescribeMarker = "cases";
@@ -317,10 +317,6 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	[Test]
 	[Description("A filter-column change on an object with an enabled unfiltered case, as the Cases page does it: the dry run answers planned with settings.status planned, the new filter column and the case in deactivatedCases; the write without deactivate-cases is refused deactivation-confirmation-required with the same case, and nothing is written: the case stays enabled.")]
 	[AllureName("modify-dynamic-case plans a filter-column change and asks before deactivating")]
-	// Explicit until the bundled CrtProcessBuilder carries the object mode: the ProcessDesigner lane installs the
-	// bundled archive and fails, rather than ignores, a test whose package floor is above it. Drop this with the rebundle.
-	[Explicit("Needs CrtProcessBuilder " + DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion
-		+ ", above the bundled archive until the ENG-106401 rebundle.")]
 	public async Task ModifyDynamicCase_ShouldPlanAColumnChange_AndAskBeforeDeactivating() {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync(ColumnChangePackageVersion);
@@ -347,10 +343,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			// Act
 			CallToolResult planned = await ProcessDesignerE2EArrange.CallToolAsync(context,
 				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, columnChange);
-			if (Text(ResultOf(planned), "errorCode") == DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange) {
-				ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(
-					$"The stand's CrtProcessBuilder predates the column change ({ColumnChangePackageVersion}).");
-			}
+			IgnoreWhenProcessBuilderIsBehind(ToolText(planned), ColumnChangePackageVersion);
 			// A write without the user's yes: refused before anything is written, so the stand keeps its columns.
 			columnChange["dry-run"] = false;
 			CallToolResult unconfirmed = await ProcessDesignerE2EArrange.CallToolAsync(context,

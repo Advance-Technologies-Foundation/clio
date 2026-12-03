@@ -9,7 +9,6 @@ applies-to:
   - clio/Command/ModifyDynamicCaseAsNewVersionCommand.cs
   - clio/Command/SetActiveDynamicCaseVersionCommand.cs
   - clio/Command/DynamicCaseChangeModels.cs
-  - clio/Command/DynamicCaseService.cs
   - clio.tests/Command/ProcessDesignerRequiresPackageAttributeTests.cs
 ticket: ENG-94374
 date: 2026-09-06
@@ -28,11 +27,11 @@ and `SetActiveDynamicCaseVersionOptions` are the same case for `ModifyCaseAsNewV
 (ENG-106400), on that same shared floor; describe and modify moved with them because what they advertise moved
 (`versions`, an inactive member by name), and a floor below the archive that carries it would let an older package
 answer describe without `versions`, which reads as "this case has no versions". The column change of
-`modify-dynamic-case` (ENG-106401, `ModifyCase`'s object mode) is the input-form case and has NO literal yet:
-its floor, `DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion`, is above the bundled archive,
-so `DynamicCaseService.Modify` refuses an answer that comes back as a change of a case
-(`process-builder-without-column-change`) until the cut that bundles it moves the floor onto
-`ModifyDynamicCaseOptions.IsColumnChange` as a property-level `[RequiresPackage]`.
+`modify-dynamic-case` (ENG-106401, `ModifyCase`'s object mode) is the input-form case, and its floor,
+`DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion`, sits as a PROPERTY-level
+`[RequiresPackage]` on the computed flag `ModifyDynamicCaseOptions.IsColumnChange`, so it fires only for a column
+change: an older package drops the column keys as unknown and answers a change of the object's case with nothing
+changed, which reads as success.
 
 **Why it is this way** — the presence-only form exists so the convergence rule (`IBundledPackageConvergence`)
 can own "keep the environment current" without a literal restating that policy where it cannot track the

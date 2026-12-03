@@ -78,10 +78,13 @@ public sealed class ModifyDynamicCaseOptions : EnvironmentOptions {
 
 	/// <summary>
 	/// True when the call changes the object's stage or filter column (the object mode of <c>ModifyCase</c>) rather
-	/// than a case. An older package drops the column keys as unknown and answers a plain case change, which
-	/// <see cref="IDynamicCaseService.Modify"/> turns into a refusal (see
+	/// than a case. It carries the column change's own package floor, because an older package drops the column keys
+	/// as unknown and answers a plain case change (see
 	/// <see cref="DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion"/>).
 	/// </summary>
+	[RequiresPackage(BundledPackages.ProcessBuilderPackageName,
+		DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
+		Hint = BundledPackages.ProcessBuilderInstallHint)]
 	public bool IsColumnChange => StageColumn is not null || FilterColumn is not null;
 }
 

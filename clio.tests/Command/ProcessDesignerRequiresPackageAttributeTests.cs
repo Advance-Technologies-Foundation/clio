@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Reflection;
 using Clio.Command;
 using Clio.Common;
 using Clio.Package;
@@ -192,6 +194,32 @@ namespace Clio.Tests
                 because: "1.6.6.193 reached a shared stand as a dev build of the version operations, so only a cut above it names bytes that carry them for sure");
             requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
                 because: "the install hint must be consistent across all process-designer gates");
+        }
+
+        [Test]
+        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package drops the column keys as unknown and answers a plain case change with nothing changed. The floor is 1.6.6.249 because 1.6.6.245-1.6.6.248 were cut on another branch without the object mode.")]
+        public void ModifyDynamicCaseOptions_ShouldDeclareTheColumnChangeFloor_OnItsColumnChangeFlag()
+        {
+            // Arrange
+            PropertyInfo flag = typeof(ModifyDynamicCaseOptions).GetProperty(nameof(ModifyDynamicCaseOptions.IsColumnChange));
+
+            // Act
+            RequiresPackageAttribute requirement = flag!.GetCustomAttributes<RequiresPackageAttribute>()
+                .SingleOrDefault(attribute => attribute.Name == BundledPackages.ProcessBuilderPackageName);
+
+            // Assert
+            requirement.Should().NotBeNull(
+                because: "a column change sent to an older package would come back as a false success");
+            requirement!.Version.Should().Be("1.6.6.249",
+                because: "the first archive that carries the object mode of ModifyCase is 1.6.6.249");
+            requirement.Version.Should().Be(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
+                because: "the tool description names the same constant the gate enforces");
+            requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
+                because: "the install hint must be consistent across all process-designer gates");
+            new ModifyDynamicCaseOptions { CaseName = "UsrCase" }.IsColumnChange.Should().BeFalse(
+                because: "a change of a case must not trigger the column-change floor");
+            new ModifyDynamicCaseOptions { EntitySchemaName = "UsrOrder", FilterColumn = "" }.IsColumnChange.Should().BeTrue(
+                because: "clearing the filter column is a column change too");
         }
 
         [Test]

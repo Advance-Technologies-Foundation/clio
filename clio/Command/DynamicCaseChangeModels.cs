@@ -91,18 +91,16 @@ public static class DynamicCaseChangeRequirement {
 	/// <summary>
 	/// The lowest CrtProcessBuilder version whose <c>ModifyCase</c> carries the object mode (ENG-106401): a change of
 	/// the object's stage or filter column, sent as <c>stageColumn</c>, <c>filterColumn</c>, <c>packageName</c>,
-	/// <c>deactivateCases</c>. Named in the tool description; not yet declared as a <c>[RequiresPackage]</c> floor.
+	/// <c>deactivateCases</c>. Declared as a property-level <c>[RequiresPackage]</c> on
+	/// <see cref="ModifyDynamicCaseOptions.IsColumnChange"/>, so it is enforced only for a column change.
 	/// </summary>
 	/// <remarks>
-	/// An older package reads the request through a DataContract binder that drops the four keys as unknown and answers
-	/// an ordinary case change by the object, so a column change would come back as a successful <c>unchanged</c> (or a
-	/// misleading <c>case-ambiguous</c>) with nothing changed. Until the bundled archive carries this version, a literal
-	/// floor would only fail the bundle pins, so <see cref="DynamicCaseService"/> refuses such an answer instead
-	/// (<see cref="DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange"/>). With the cut that bundles it, the
-	/// floor belongs on <see cref="ModifyDynamicCaseOptions.IsColumnChange"/> as a property-level
-	/// <c>[RequiresPackage]</c>.
+	/// It has to be a literal and not presence of the package: an older package reads the request through a
+	/// DataContract binder that drops the four keys as unknown and answers an ordinary case change by the object, so a
+	/// column change would come back as a successful <c>unchanged</c> (or a misleading <c>case-ambiguous</c>) with
+	/// nothing changed. 1.6.6.245-1.6.6.248 were cut by another branch (ENG-106719) and do not carry the object mode.
 	/// </remarks>
-	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.245";
+	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.249";
 }
 
 /// <summary>
@@ -151,12 +149,6 @@ public static class DynamicCaseColumnChangeCodes {
 	/// <summary>The object has no object-form settings row, so there is no column to change: build its first case with
 	/// <c>create-dynamic-case</c>, which creates the row.</summary>
 	public const string SettingsNotFound = "settings-not-found";
-
-	/// <summary>
-	/// clio's own code: the package answered a column change as a change of a case, without the column-change parts of
-	/// the answer, so it predates the object mode and changed nothing.
-	/// </summary>
-	public const string ProcessBuilderWithoutColumnChange = "process-builder-without-column-change";
 }
 
 #region Wire shape (ProcessDesignService.DescribeCase and ModifyCase)

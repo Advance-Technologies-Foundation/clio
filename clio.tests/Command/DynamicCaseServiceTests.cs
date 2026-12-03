@@ -1115,44 +1115,6 @@ public sealed class DynamicCaseServiceTests {
 		sent.FilterColumn.Should().BeNull(because: "a filter column not named is kept, not cleared");
 	}
 
-	[TestCase("{\"success\":true,\"outcome\":\"unchanged\",\"case\":null}")]
-	[TestCase("{\"success\":true,\"outcome\":\"planned\",\"settings\":{\"sysDcmSettingsId\":\"r1\"}}")]
-	[TestCase("{\"success\":false,\"outcome\":\"refused\",\"errorCode\":\"case-ambiguous\",\"errorMessage\":\"Two cases.\"}")]
-	[Description("A package before the object mode drops the column keys and answers a change of a case: a success without the column-change parts, or case-ambiguous. A column change refuses that answer as process-builder-without-column-change naming the version it needs, so it never reads as done.")]
-	public void Modify_ShouldRefuseAColumnChange_AnsweredAsAChangeOfACase(string answer) {
-		// Arrange
-		_session.Modify(Arg.Any<ModifyCaseRequest>()).Returns(new DynamicCaseReply<ModifyCaseResponse>(
-			DynamicCaseReplyKind.Envelope, JsonSerializer.Deserialize<ModifyCaseResponse>(answer)!, null));
-
-		// Act
-		ModifyDynamicCaseResult result = _service.Modify(new ModifyDynamicCaseOptions {
-			Environment = Env, EntitySchemaName = "UsrOrder", FilterColumn = "UsrType"
-		});
-
-		// Assert
-		result.Success.Should().BeFalse(because: "nothing was changed");
-		result.Outcome.Should().Be(DynamicCaseModifyOutcomes.Refused, because: "the package predates the column change");
-		result.ErrorCode.Should().Be(DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange,
-			because: "the code names a package that is behind, not a wrong request");
-		result.ErrorMessage.Should().Contain(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
-			because: "the message names the version that carries the column change");
-	}
-
-	[Test]
-	[Description("The same success without column-change parts is passed through for a change of a case: the guard applies to column changes only.")]
-	public void Modify_ShouldPassAnUnchangedCaseThrough_WhenItIsNotAColumnChange() {
-		// Arrange
-		_session.Modify(Arg.Any<ModifyCaseRequest>()).Returns(new DynamicCaseReply<ModifyCaseResponse>(
-			DynamicCaseReplyKind.Envelope, new ModifyCaseResponse { Success = true, Outcome = "unchanged" }, null));
-
-		// Act
-		ModifyDynamicCaseResult result = _service.Modify(ModifyOptions());
-
-		// Assert
-		result.Success.Should().BeTrue(because: "an unchanged case is a success");
-		result.Outcome.Should().Be(DynamicCaseModifyOutcomes.Unchanged, because: "the outcome is passed through");
-	}
-
 	[Test]
 	[Description("The column change's answer is passed through in CrtProcessBuilder's shape: settings with its status, the object-form row, the portal twins, the previous and new columns and the bindings, deactivatedCases with the case UId, read-only, running counts and the columns it is on, otherRows, notes, and the deactivation-confirmation-required refusal; a member the model does not name survives in extension data.")]
 	public void Modify_ShouldPassTheColumnChangeAnswerThrough() {

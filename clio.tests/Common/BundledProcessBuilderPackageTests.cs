@@ -188,7 +188,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"D27DD2F5694C7CAD758222844C53B4842687834B0955886F3232852DB88418A8";
+		"7760ECFEEF72F5A4CF8C08872748D77E5A6B755E5A4607A1274D2C9736520008";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -216,7 +216,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.244";
+	private const string ExpectedArchiveVersion = "1.6.6.249";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -240,7 +240,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "79a2245933c017aee87e76a0aa1962e95de4f760";
+	private const string ExpectedProducingCommit = "e527172266af58e88e73872b5df4fc9c6dc7a3a8";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -266,7 +266,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796217206000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796299916000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -1107,18 +1107,18 @@ public class BundledProcessBuilderPackageTests {
 		// indistinguishable from "no gates declared". A floor could not tell those apart once it carried
 		// slack: it was written as 5, this branch took the declarations to 7, and the two it then tolerated
 		// losing were exactly the versioned literals that make the loop below enforce anything. The declaring
-		// SET has no slack to consume and names the type that drifted. It does NOT cover the property-level
-		// arm: all thirteen declarations in the assembly are class-level today, so this survives deleting the
-		// GetProperties() walk entirely. That arm is falsified by
-		// GetProcessBuilderRequirements_ShouldSeeAPropertyLevelDeclaration instead, on a fixture-local type,
-		// which is the only way to test it before the first real property-level literal ships — the very
-		// moment it has to already work.
+		// SET has no slack to consume and names the type that drifted. The first real
+		// property-level literal is modify-dynamic-case's column-change floor on
+		// ModifyDynamicCaseOptions.IsColumnChange (ENG-106401), on a type that already carries a class-level gate,
+		// so the declaring set does not see it; the literal count below does, and
+		// GetProcessBuilderRequirements_ShouldSeeAPropertyLevelDeclaration falsifies that arm on a fixture-local type.
 		declaringTypes.Should().BeEquivalentTo(ProcessBuilderGatedTypes,
 			because: $"every gate must be visible to this scan and no other type may carry one. Add or remove "
 				+ $"a gate and {nameof(ProcessBuilderGatedTypes)} moves in the same commit, so a lost "
 				+ "declaration cannot pass as slack and a new one cannot arrive unreviewed");
-		// The loop EXECUTES today: ten of the thirteen carry a version literal (the four dynamic-case change and
-		// version tools share one floor, DynamicCaseChangeRequirement), and they do NOT all agree with
+		// The loop EXECUTES today: eleven declarations carry a version literal (the four dynamic-case change and
+		// version tools share one floor, DynamicCaseChangeRequirement, and modify-dynamic-case's column change adds
+		// its own property-level one), and they do NOT all agree with
 		// each other — create, modify and modify-as-new-version on one process floor (1.6.6.30 at ENG-92711, risen since; create and modify had
 		// diverged before, when modify's page-change reconciliation promise needed a newer archive than create's;
 		// the new-version route followed because it shares the operations vocabulary and runs no read-back),
@@ -1129,7 +1129,7 @@ public class BundledProcessBuilderPackageTests {
 		// commit that adds one is exactly when it must already work. It replaces the old pin (descriptor
 		// version == a constant), which needed hand-synchronising on every rebundle and asserted a
 		// coincidence, not a rule.
-		versioned.Should().HaveCount(10,
+		versioned.Should().HaveCount(11,
 			because: "the version loop is the only automated coupling stopping an archive below the floor the "
 				+ "version tools demand from shipping, so a literal silently becoming presence-only must "
 				+ "redden here rather than leave the loop iterating over fewer gates than exist");
