@@ -207,6 +207,10 @@ public sealed class PageValidateToolE2ETests : McpContractFixtureBase {
 			warned.Should().Be(delayMs > 0,
 				because: "a constant sleep before a read guesses how long the data takes, while a 0 ms timeout only yields");
 		});
+		AllureApi.Step("Verify a rule that could not run is named with its reason", () =>
+			(response.Skipped ?? []).Should().OnlyContain(
+				s => s.Rule == PageBodyAstLinter.RuleUndocumentedPlatformApi && !string.IsNullOrWhiteSpace(s.Reason),
+				because: "only the documented-request rule depends on the local request cache, and a skip always says why"));
 	}
 
 	[TestCase(true)]

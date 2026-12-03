@@ -353,6 +353,29 @@ public sealed class ValidatePageToolTests {
 		await registryClient.DidNotReceive().GetAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
 	}
 
+	[TestCase(false, TestName = "documented list unavailable: the rule is listed as skipped with the reason")]
+	[TestCase(true, TestName = "documented list available: nothing is skipped")]
+	[Description("validate-page says when undocumented-platform-api could not run, as lint-page does, instead of looking like a clean run")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldListSkippedRule_WhenTheDocumentedListIsUnavailable(bool available) {
+		// Arrange
+		PageValidateTool tool = CreateTool(documented: available
+			? TestDocumentedRequests.Of("crt.HandleViewModelInitRequest")
+			: TestDocumentedRequests.Unavailable());
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: ValidWebBody, Version: "8.2.1"));
+
+		// Assert
+		if (available) {
+			response.Skipped.Should().BeNull(because: "every rule ran");
+			return;
+		}
+		response.Skipped.Should().ContainSingle(because: "only the documented-request rule depends on the cache")
+			.Which.Should().Be(new LintPageSkippedRule(PageBodyAstLinter.RuleUndocumentedPlatformApi, "not loaded in this test"),
+				because: "the response names the rule and the catalog's reason");
+		response.Valid.Should().BeTrue(because: "a skipped advisory rule does not make the page invalid");
+	}
+
 	private static string BodyFilePath(string schemaName = "TestPage") =>
 		Path.GetFullPath(Path.Combine("workspace", ".clio-pages", schemaName, "body.js"));
 

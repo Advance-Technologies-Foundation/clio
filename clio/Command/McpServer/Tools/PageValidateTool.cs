@@ -63,8 +63,12 @@ public sealed class PageValidateTool(
 		DocumentedRequestList documented =
 			await documentedRequests.LoadCachedAsync(args.Version, cancellationToken).ConfigureAwait(false);
 		PageLintOptions lintOptions = new() {DocumentedRequests = documented.Names};
+		// A rule that could not run is said so, as lint-page does: a silent skip reads like a clean result.
+		IReadOnlyList<LintPageSkippedRule>? skipped = documented.Names is null
+			? [new LintPageSkippedRule(PageBodyAstLinter.RuleUndocumentedPlatformApi, documented.SkipReason)]
+			: null;
 		if (TryValidateClientModule(body, lintOptions, out PageValidateResponse? moduleResponse)) {
-			return moduleResponse;
+			return new PageValidateResponse {Valid = moduleResponse.Valid, Validation = moduleResponse.Validation, Skipped = skipped};
 		}
 		PageSyncValidationResult result = Validate(body, args.Resources, lintOptions);
 		// Registry-driven chart-widget validation needs the (async, version-scoped) component catalog,
@@ -104,7 +108,8 @@ public sealed class PageValidateTool(
 		}
 		return new PageValidateResponse {
 			Valid = result.MarkersOk && result.JsSyntaxOk && result.ContentOk,
-			Validation = result
+			Validation = result,
+			Skipped = skipped
 		};
 	}
 
@@ -477,4 +482,12 @@ public sealed class PageValidateResponse {
 
 	[JsonPropertyName("validation")]
 	public PageSyncValidationResult Validation { get; init; }
+
+	/// <summary>
+	/// The lint rules that did not run on this body, and why: <c>undocumented-platform-api</c> when the request
+	/// registry of the version is not in the local cache or the request guide is missing. Omitted when every rule ran.
+	/// </summary>
+	[JsonPropertyName("skipped")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<LintPageSkippedRule>? Skipped { get; init; }
 }
