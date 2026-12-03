@@ -572,6 +572,10 @@ internal sealed class DataBindingDbService(
 		}
 
 		Guid? existingBindingUId = bindingWriter.FindBinding(packageRef.UId, bindingName)?.UId;
+		// Read what the binding stores before any row changes, so a failed read leaves nothing half-written.
+		StoredBindingShape? storedShape = existingBindingUId.HasValue
+			? bindingWriter.ReadStoredShape(packageRef, existingBindingUId.Value)
+			: null;
 		List<Dictionary<string, JsonNode?>> existingBoundRows = existingBindingUId.HasValue
 			? bindingWriter.FetchBoundRows(existingBindingUId.Value)
 			: [];
@@ -600,8 +604,13 @@ internal sealed class DataBindingDbService(
 		try {
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
 				schema, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
-			bindingWriter.SaveBinding(
-				packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds, existingBindingUId);
+			if (existingBindingUId.HasValue) {
+				bindingWriter.ResaveBinding(
+					packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds,
+					existingBindingUId.Value, storedShape);
+			} else {
+				bindingWriter.SaveBinding(packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds);
+			}
 		}
 		catch (Exception exception) when (localizationFailure is not null && exception is not OperationCanceledException) {
 			throw new InvalidOperationException(
@@ -788,6 +797,8 @@ internal sealed class DataBindingDbService(
 
 		PackageRef packageRef = bindingWriter.ResolvePackage(options.PackageName);
 		(string entitySchemaName, Guid bindingUId) = LookupBindingInfo(packageRef.UId, options.BindingName);
+		// Read what the binding stores before the row changes, so a failed read leaves nothing half-written.
+		StoredBindingShape? storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
 		DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
 		Dictionary<string, JsonNode?> values = ParseValues(options.ValuesJson);
 		ValidateRequestedBindingColumnsSupported(schema, [values]);
@@ -810,8 +821,8 @@ internal sealed class DataBindingDbService(
 		}
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, existingBoundRows, SingleRowSet(values));
 
-		bindingWriter.SaveBinding(
-			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId);
+		bindingWriter.ResaveBinding(
+			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId, storedShape);
 	}
 
 	/// <inheritdoc />
@@ -873,8 +884,11 @@ internal sealed class DataBindingDbService(
 		boundRows.RemoveAll(row =>
 			row.TryGetValue("Id", out JsonNode? idNode) &&
 			string.Equals(idNode?.ToString(), options.KeyValue, StringComparison.OrdinalIgnoreCase));
+		StoredBindingShape? storedShape = null;
 		if (boundIds.Count > 0) {
 			RefuseSecretSettingValueRows(entitySchemaName, boundRows);
+			// Read what the binding stores before the row is deleted, so a failed read leaves nothing half-written.
+			storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
 		}
 		DeleteEntityRow(entitySchemaName, options.KeyValue);
 
@@ -884,8 +898,8 @@ internal sealed class DataBindingDbService(
 		else {
 			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
 			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, boundRows);
-			bindingWriter.SaveBinding(
-				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId);
+			bindingWriter.ResaveBinding(
+				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId, storedShape);
 		}
 	}
 
