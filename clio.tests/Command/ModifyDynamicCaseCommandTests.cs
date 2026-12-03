@@ -281,7 +281,7 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 	private int RunColumnChange(ModifyDynamicCaseResult result) {
 		_service.Modify(Arg.Any<ModifyDynamicCaseOptions>()).Returns(result);
 		return _command.Execute(new ModifyDynamicCaseOptions {
-			Environment = "sandbox", EntitySchemaName = "UsrOrder", StageColumn = "UsrStage"
+			Environment = "sandbox", EntitySchemaName = "UsrOrder", StageColumnName = "UsrStage"
 		});
 	}
 

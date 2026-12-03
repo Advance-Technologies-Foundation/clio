@@ -10,7 +10,10 @@ namespace Clio.Command;
 /// <summary>
 /// Options for changing an existing dynamic case (DCM) in place through the ProcessDesignService package. Consumed by
 /// the MCP <c>modify-dynamic-case</c> tool, which sets these properties directly; there is no CLI verb. One of
-/// <see cref="CaseName"/>, <see cref="CaseUId"/> and <see cref="EntitySchemaName"/> names the case.
+/// <see cref="CaseName"/>, <see cref="CaseUId"/> and <see cref="EntitySchemaName"/> names the case. In object mode
+/// (<see cref="IsColumnChange"/>) the call changes the object's stage or filter column instead: only
+/// <see cref="EntitySchemaName"/>, <see cref="PackageName"/>, <see cref="StageColumnName"/>, <see cref="FilterColumnName"/>,
+/// <see cref="DeactivateCases"/> and <see cref="DryRun"/> are set.
 /// </summary>
 [RequiresPackage(BundledPackages.ProcessBuilderPackageName, DynamicCaseChangeRequirement.MinimumProcessBuilderVersion,
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
@@ -65,27 +68,27 @@ public sealed class ModifyDynamicCaseOptions : EnvironmentOptions {
 	public string PackageName { get; set; }
 
 	/// <summary>Column change only: the object's new stage column; <see langword="null"/> keeps it.</summary>
-	public string StageColumn { get; set; }
+	public string StageColumnName { get; set; }
 
 	/// <summary>
 	/// Column change only: the object's new filter column, <see cref="string.Empty"/> to clear it;
 	/// <see langword="null"/> keeps it.
 	/// </summary>
-	public string FilterColumn { get; set; }
+	public string FilterColumnName { get; set; }
 
 	/// <summary>Column change only: the user's yes to deactivating the cases the change leaves on the old column.</summary>
 	public bool DeactivateCases { get; set; }
 
 	/// <summary>
 	/// True when the call changes the object's stage or filter column (the object mode of <c>ModifyCase</c>) rather
-	/// than a case. It carries the column change's own package floor, because an older package drops the column keys
-	/// as unknown and answers a plain case change (see
-	/// <see cref="DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion"/>).
+	/// than a case: a stage column that is not blank, or any filter column (<see cref="string.Empty"/> clears it). It
+	/// carries the column change's own package floor, because an older package refuses the column keys as unknown
+	/// instead of naming the install (see <see cref="DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion"/>).
 	/// </summary>
 	[RequiresPackage(BundledPackages.ProcessBuilderPackageName,
 		DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
 		Hint = BundledPackages.ProcessBuilderInstallHint)]
-	public bool IsColumnChange => StageColumn is not null || FilterColumn is not null;
+	public bool IsColumnChange => !string.IsNullOrWhiteSpace(StageColumnName) || FilterColumnName is not null;
 }
 
 /// <summary>
@@ -137,9 +140,8 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 			DynamicCaseModifyOutcomes.FailedRestored => $"The change failed [{result.ErrorCode}] and the case was "
 				+ $"restored as it was: {result.ErrorMessage}",
 			DynamicCaseModifyOutcomes.FailedLeftover => $"The change failed [{result.ErrorCode}] and the case could "
-				+ $"not be fully restored: {result.ErrorMessage} Left behind: {string.Join("; ", result.Leftovers ?? [])}.",
-			DynamicCaseModifyOutcomes.Unknown => result.ErrorMessage,
-			_ => DynamicCaseRefusalVerdict.For(result.ErrorCode, result.ErrorMessage, NothingWritten)
+				+ $"not be fully restored: {result.ErrorMessage}{LeftBehind(result)}",
+			_ => SharedVerdict(result)
 		};
 	}
 
@@ -156,11 +158,20 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 			DynamicCaseModifyOutcomes.FailedRestored => $"The column change failed [{result.ErrorCode}] and the settings "
 				+ $"and the cases were restored as they were: {result.ErrorMessage}",
 			DynamicCaseModifyOutcomes.FailedLeftover => $"The column change failed [{result.ErrorCode}] and could not be "
-				+ $"fully undone: {result.ErrorMessage} Left behind: {string.Join("; ", result.Leftovers ?? [])}.",
-			DynamicCaseModifyOutcomes.Unknown => result.ErrorMessage,
-			_ => DynamicCaseRefusalVerdict.For(result.ErrorCode, result.ErrorMessage, NothingWritten)
+				+ $"fully undone: {result.ErrorMessage}{LeftBehind(result)}",
+			_ => SharedVerdict(result)
 		};
 	}
+
+	// The outcomes whose verdict does not depend on the mode: an unknown write says it all in its errorMessage, and a
+	// refusal names its code and points at the errorMessage.
+	private static string SharedVerdict(ModifyDynamicCaseResult result) =>
+		result.Outcome == DynamicCaseModifyOutcomes.Unknown
+			? result.ErrorMessage
+			: DynamicCaseRefusalVerdict.For(result.ErrorCode, result.ErrorMessage, NothingWritten);
+
+	private static string LeftBehind(ModifyDynamicCaseResult result) =>
+		$" Left behind: {string.Join("; ", result.Leftovers ?? [])}.";
 
 	private void Report(ModifyDynamicCaseResult result, string columnChangeObject) {
 		string verdict = Verdict(result, columnChangeObject)

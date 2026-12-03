@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Project.NuGet;
@@ -1078,6 +1079,34 @@ public class BundledProcessBuilderPackageTests {
 				because: $"the bundled {bundledVersion} is below the floor {floor}; an archive below it that already "
 					+ "carries the version operations means the floor is higher than it needs to be");
 		}
+	}
+
+	[Test]
+	[Description("A version floor proves nothing once two branches cut numbers: ENG-106719 cut 1.6.6.245-1.6.6.249 without the object mode of ModifyCase. So when the bundled archive meets the column change's floor, the bytes must carry the object mode itself: the deactivation contract, the column changer and the handler's call into it, each a named type or call, never a field name.")]
+	// Explicit until the 1.6.6.250 rebundle: master's 1.6.6.249 is ENG-106719's cut, which meets the floor's number
+	// and lacks the object mode, so this probe is red against it - correctly. The re-cut from the merged package tree
+	// carries the object mode; drop this attribute in that commit and raise the floor with it.
+	[Explicit("Red on master's 1.6.6.249 (ENG-106719's cut, no object mode) until the ENG-106401 1.6.6.250 rebundle.")]
+	public void BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor() {
+		// Arrange
+		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
+		PackageVersion floor = PackageVersion.ParseVersion(
+			DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion);
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		bool meetsTheFloor = bundledVersion >= floor;
+
+		// Assert
+		meetsTheFloor.Should().BeTrue(
+			because: "clio must never demand a version it does not carry, and the floor is what the gate enforces");
+		// Each probe was run both ways: 0 in ENG-106719's 1.6.6.249 archive, 1 in ENG-106401's own cut.
+		CountUncommentedOccurrences(archive, "class CaseDeactivationInfo").Should().Be(1,
+			because: "the deactivatedCases contract is a named type only the object mode ships");
+		CountUncommentedOccurrences(archive, "class CaseColumnChanger").Should().Be(1,
+			because: "the column changer is the object mode's implementation");
+		CountUncommentedOccurrences(archive, "CaseColumnChanger.CheckShape(request)").Should().Be(1,
+			because: "ModifyCase must route a column change into the changer, or the type ships unused");
 	}
 
 	[Test]

@@ -1,0 +1,26 @@
+---
+description: modify-dynamic-case's column change carries its own [RequiresPackage] on the IsColumnChange flag, and its number is not evidence - the archive probe is
+applies-to:
+  - clio/Command/ModifyDynamicCaseCommand.cs
+  - clio/Command/DynamicCaseChangeModels.cs
+  - clio.tests/Common/BundledProcessBuilderPackageTests.cs
+  - clio.tests/Command/ProcessDesignerRequiresPackageAttributeTests.cs
+ticket: ENG-106401
+date: 2026-12-03
+---
+
+**What is true** — the column change of `modify-dynamic-case` (the object mode of `ModifyCase`) has a floor of its
+own, `DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion`, declared as a PROPERTY-level
+`[RequiresPackage]` on the computed flag `ModifyDynamicCaseOptions.IsColumnChange`. `RequiredPackageChecker` reads
+the flag off the options instance, so the floor fires only for a stage or filter column change; a change of a case
+keeps the shared case-change floor. It is the first real property-level literal in clio.
+
+**Why it is this way** — an older package refuses the four object-mode keys as `unknown-keys`. That refusal names
+neither CrtProcessBuilder nor `install-process-builder`, so without the gate the agent reads a package that is
+behind as a wrong request. A class-level floor would lock every case change behind the column change's archive.
+
+**What breaks if you ignore it** — the version number alone proves nothing here: ENG-106719 cut 1.6.6.245-1.6.6.249
+on a branch without the object mode, so a floor of 249 was satisfied by an archive that cannot do the column change,
+and convergence saw equal versions and offered no update. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
+reads the archive's bytes for named types of the object mode; keep it when the floor moves, and move the floor
+only to a cut that contains the work.

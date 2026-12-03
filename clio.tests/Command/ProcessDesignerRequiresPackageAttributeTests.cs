@@ -197,7 +197,7 @@ namespace Clio.Tests
         }
 
         [Test]
-        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package drops the column keys as unknown and answers a plain case change with nothing changed. The floor is 1.6.6.249 because 1.6.6.245-1.6.6.248 were cut on another branch without the object mode.")]
+        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind.")]
         public void ModifyDynamicCaseOptions_ShouldDeclareTheColumnChangeFloor_OnItsColumnChangeFlag()
         {
             // Arrange
@@ -209,17 +209,17 @@ namespace Clio.Tests
 
             // Assert
             requirement.Should().NotBeNull(
-                because: "a column change sent to an older package would come back as a false success");
-            requirement!.Version.Should().Be("1.6.6.249",
-                because: "the first archive that carries the object mode of ModifyCase is 1.6.6.249");
+                because: "a column change sent to an older package is refused without naming the install");
             requirement.Version.Should().Be(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
                 because: "the tool description names the same constant the gate enforces");
             requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
                 because: "the install hint must be consistent across all process-designer gates");
             new ModifyDynamicCaseOptions { CaseName = "UsrCase" }.IsColumnChange.Should().BeFalse(
                 because: "a change of a case must not trigger the column-change floor");
-            new ModifyDynamicCaseOptions { EntitySchemaName = "UsrOrder", FilterColumn = "" }.IsColumnChange.Should().BeTrue(
+            new ModifyDynamicCaseOptions { EntitySchemaName = "UsrOrder", FilterColumnName = "" }.IsColumnChange.Should().BeTrue(
                 because: "clearing the filter column is a column change too");
+            new ModifyDynamicCaseOptions { CaseName = "UsrCase", StageColumnName = "  " }.IsColumnChange.Should().BeFalse(
+                because: "a blank stage column is never sent, so it does not make the call a column change");
         }
 
         [Test]

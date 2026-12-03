@@ -1048,7 +1048,7 @@ public sealed class DynamicCaseServiceTests {
 	}
 
 	[Test]
-	[Description("A column change reaches ModifyCase's object mode under the D.2 wire keys: packageName, stageColumn, an empty filterColumn kept as the request to clear it, and deactivateCases; the case keys stay out.")]
+	[Description("A column change reaches ModifyCase's object mode under its request members: packageName, stageColumnName, an empty filterColumnName kept as the request to clear it, and deactivateCases; the case keys stay out.")]
 	public void Modify_ShouldSendAColumnChange_UnderTheObjectModeKeys() {
 		// Arrange
 		ModifyCaseRequest sent = null;
@@ -1056,7 +1056,7 @@ public sealed class DynamicCaseServiceTests {
 			new DynamicCaseReply<ModifyCaseResponse>(DynamicCaseReplyKind.Envelope,
 				new ModifyCaseResponse { Success = true, Outcome = "planned" }, null));
 		ModifyDynamicCaseOptions options = new() {
-			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", FilterColumn = "",
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumnName = "UsrStage", FilterColumnName = "",
 			PackageName = "Custom", DeactivateCases = true, DryRun = true
 		};
 
@@ -1068,8 +1068,8 @@ public sealed class DynamicCaseServiceTests {
 			DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
 		}))!.AsObject();
 		wire["entitySchemaName"]!.GetValue<string>().Should().Be("UsrOrder", because: "object mode names the object");
-		wire["stageColumn"]!.GetValue<string>().Should().Be("UsrStage", because: "the new stage column is sent");
-		wire["filterColumn"]!.GetValue<string>().Should().BeEmpty(because: "an empty filter column clears it and must reach the package");
+		wire["stageColumnName"]!.GetValue<string>().Should().Be("UsrStage", because: "the new stage column is sent");
+		wire["filterColumnName"]!.GetValue<string>().Should().BeEmpty(because: "an empty filter column clears it and must reach the package");
 		wire["packageName"]!.GetValue<string>().Should().Be("Custom", because: "the binding target is sent");
 		wire["deactivateCases"]!.GetValue<bool>().Should().BeTrue(because: "the user's yes is sent");
 		wire["validateOnly"]!.GetValue<bool>().Should().BeTrue(because: "a dry run is sent as validateOnly");
@@ -1091,8 +1091,8 @@ public sealed class DynamicCaseServiceTests {
 
 		// Assert
 		sent.PackageName.Should().BeNull(because: "no binding target was named");
-		sent.StageColumn.Should().BeNull(because: "the stage column is not changed");
-		sent.FilterColumn.Should().BeNull(because: "the filter column is not changed");
+		sent.StageColumnName.Should().BeNull(because: "the stage column is not changed");
+		sent.FilterColumnName.Should().BeNull(because: "the filter column is not changed");
 		sent.DeactivateCases.Should().BeNull(because: "a yes not given is an absent key, not false");
 	}
 
@@ -1107,12 +1107,12 @@ public sealed class DynamicCaseServiceTests {
 
 		// Act
 		_service.Modify(new ModifyDynamicCaseOptions {
-			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", DryRun = true
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumnName = "UsrStage", DryRun = true
 		});
 
 		// Assert
 		sent.DeactivateCases.Should().BeNull(because: "a yes not given is an absent key, not false");
-		sent.FilterColumn.Should().BeNull(because: "a filter column not named is kept, not cleared");
+		sent.FilterColumnName.Should().BeNull(because: "a filter column not named is kept, not cleared");
 	}
 
 	[Test]
@@ -1134,7 +1134,7 @@ public sealed class DynamicCaseServiceTests {
 
 		// Act
 		ModifyDynamicCaseResult result = _service.Modify(new ModifyDynamicCaseOptions {
-			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", FilterColumn = ""
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumnName = "UsrStage", FilterColumnName = ""
 		});
 
 		// Assert

@@ -90,15 +90,16 @@ public static class DynamicCaseChangeRequirement {
 
 	/// <summary>
 	/// The lowest CrtProcessBuilder version whose <c>ModifyCase</c> carries the object mode (ENG-106401): a change of
-	/// the object's stage or filter column, sent as <c>stageColumn</c>, <c>filterColumn</c>, <c>packageName</c>,
+	/// the object's stage or filter column, sent as <c>stageColumnName</c>, <c>filterColumnName</c>, <c>packageName</c>,
 	/// <c>deactivateCases</c>. Declared as a property-level <c>[RequiresPackage]</c> on
 	/// <see cref="ModifyDynamicCaseOptions.IsColumnChange"/>, so it is enforced only for a column change.
 	/// </summary>
 	/// <remarks>
-	/// It has to be a literal and not presence of the package: an older package reads the request through a
-	/// DataContract binder that drops the four keys as unknown and answers an ordinary case change by the object, so a
-	/// column change would come back as a successful <c>unchanged</c> (or a misleading <c>case-ambiguous</c>) with
-	/// nothing changed. 1.6.6.245-1.6.6.248 were cut by another branch (ENG-106719) and do not carry the object mode.
+	/// It has to be a literal and not presence of the package: an older package refuses the four keys as
+	/// <c>unknown-keys</c>, which names neither the package nor the install, so the gate is the only place that can say
+	/// "your package is behind". The numbers 1.6.6.245-1.6.6.249 were cut by ENG-106719 without the object mode, so
+	/// the floor names the re-cut that carries it, and the guard fixture's capability probe
+	/// (<c>BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor</c>) checks the bytes, not the number.
 	/// </remarks>
 	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.249";
 }
@@ -136,7 +137,8 @@ public static class DynamicCaseModifyOutcomes {
 
 /// <summary>
 /// The package's <c>errorCode</c> values of a <c>modify-dynamic-case</c> column change (the object mode of
-/// <c>ModifyCase</c>) that clio words a verdict for; every other code is passed through as it came.
+/// <c>ModifyCase</c>) that clio names in its tests and docs. The verdict words none of them specially: a refusal's
+/// reason travels once, in <c>errorMessage</c>, and every code is passed through as it came.
 /// </summary>
 public static class DynamicCaseColumnChangeCodes {
 	/// <summary>
@@ -145,10 +147,6 @@ public static class DynamicCaseColumnChangeCodes {
 	/// <c>planned</c> with the same list.
 	/// </summary>
 	public const string DeactivationConfirmationRequired = "deactivation-confirmation-required";
-
-	/// <summary>The object has no object-form settings row, so there is no column to change: build its first case with
-	/// <c>create-dynamic-case</c>, which creates the row.</summary>
-	public const string SettingsNotFound = "settings-not-found";
 }
 
 #region Wire shape (ProcessDesignService.DescribeCase and ModifyCase)
@@ -354,8 +352,9 @@ public sealed record ModifyCaseRequest {
 	[JsonPropertyName("filter")]
 	public CaseFilterPatch Filter { get; init; }
 
-	// The object mode (a column change of the object's settings row) below. The four wire keys are ENG-106401's
-	// D.2 contract; they are named here and nowhere else, so a rename on the package side is a one-line change.
+	// The object mode (a column change of the object's settings row) below. The four wire keys are the ModifyCase
+	// request members of the object mode; they are named here and nowhere else, so a rename on the package side is a
+	// one-line change.
 
 	/// <summary>Column change only, and required there: the editable package the settings rows are bound into;
 	/// <see langword="null"/> outside a column change.</summary>
@@ -363,13 +362,13 @@ public sealed record ModifyCaseRequest {
 	public string PackageName { get; init; }
 
 	/// <summary>Column change only: the object's new stage column; <see langword="null"/> keeps it.</summary>
-	[JsonPropertyName("stageColumn")]
-	public string StageColumn { get; init; }
+	[JsonPropertyName("stageColumnName")]
+	public string StageColumnName { get; init; }
 
 	/// <summary>Column change only: the object's new filter column, an empty string to clear it;
 	/// <see langword="null"/> keeps it.</summary>
-	[JsonPropertyName("filterColumn")]
-	public string FilterColumn { get; init; }
+	[JsonPropertyName("filterColumnName")]
+	public string FilterColumnName { get; init; }
 
 	/// <summary>Column change only: the user's yes to deactivating the cases the change leaves on the old column;
 	/// null when not given, so the key is not sent to a package whose contract lacks it.</summary>
