@@ -15,7 +15,7 @@ public interface IDocumentedRequestCatalog {
 
 	/// <summary>
 	/// Loads the documented request names for a platform version: the request registry of exactly that version, read
-	/// from the local override or the file cache, together with the requests the installed request guide names. It
+	/// from the file cache, together with the requests the installed request guide names. It
 	/// never calls the CDN and never uses <c>latest</c> in place of the version, so a lint run never waits on the
 	/// network. Never throws for a missing source: the result then carries no names and the reason the rule is
 	/// skipped.

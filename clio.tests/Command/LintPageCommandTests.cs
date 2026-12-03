@@ -148,24 +148,45 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 	}
 
 	[Test]
-	[Description("lint-page exits non-zero with an error for a missing file, an unparsable file, or no file at all")]
-	public void Execute_ShouldFail_WhenInputIsUnreadable() {
+	[Description("lint-page exits non-zero with an error for a missing file or no file at all")]
+	public void Execute_ShouldFail_WhenInputIsMissing() {
 		// Arrange
-		string broken = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "broken.js");
-		FileSystem.AddFile(broken, new MockFileData("define(\"X\", [], function() { return { ; });"));
 		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
 
 		// Act
 		int missing = command.Execute(new LintPageOptions {Page = "missing.js"});
-		int unparsable = command.Execute(new LintPageOptions {Page = broken});
 		int none = command.Execute(new LintPageOptions());
 
 		// Assert
 		missing.Should().Be(1, because: "a missing file cannot be linted");
-		unparsable.Should().Be(1, because: "a file that is not JavaScript cannot be linted");
 		none.Should().Be(1, because: "there is nothing to lint");
-		_logger.Received(3).WriteError(Arg.Any<string>());
+		_logger.Received(2).WriteError(Arg.Any<string>());
 		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("A readable file that is not valid JavaScript is one syntax-error finding at the parser's location, and the other files are still linted")]
+	public void Execute_ShouldReportSyntaxError_AndLintTheOtherFiles_WhenAFileDoesNotParse() {
+		// Arrange
+		string broken = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "broken.js");
+		FileSystem.AddFile(broken, new MockFileData("define(\"X\", [], function() {\n  return { ; });"));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = broken, Modules = [_modulePath]});
+
+		// Assert
+		exitCode.Should().Be(0, because: "the run produced a report; the syntax error is a finding in it");
+		_logger.DidNotReceive().WriteError(Arg.Any<string>());
+		JsonElement[] findings = PrintedReport().GetProperty("findings").EnumerateArray().ToArray();
+		JsonElement syntax = findings.Single(f => f.GetProperty("rule").GetString() == LintPageCommand.RuleSyntaxError);
+		syntax.GetProperty("file").GetString().Should().Be(broken, because: "the finding names the file that does not parse");
+		syntax.GetProperty("severity").GetString().Should().Be("error", because: "a file that does not parse cannot run");
+		syntax.GetProperty("line").GetInt32().Should().Be(2, because: "the finding carries the parser's line");
+		syntax.GetProperty("column").GetInt32().Should().BePositive(because: "the finding carries the parser's column");
+		findings.Should().Contain(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFixedWaitBeforeRead
+				&& f.GetProperty("file").GetString() == _modulePath,
+			because: "the module that does parse is still linted");
 	}
 
 	[Test]

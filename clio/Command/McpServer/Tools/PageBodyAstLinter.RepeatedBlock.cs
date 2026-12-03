@@ -28,6 +28,12 @@ internal static partial class PageBodyAstLinter {
 	// A function more than this many times the size of the other does more than the same block.
 	private const double MaxBlockSizeRatio = 2.5;
 
+	// Bounds on the in-order comparison (a longest common subsequence, steps x steps per pair), so the rule stays fast on
+	// interactive validation and module saves. A function of more steps than this is not compared: a block that long is
+	// no helper candidate. Past the per-module budget of compared step pairs, the remaining functions are not compared.
+	internal const int MaxComparedBlockSteps = 2_000;
+	internal const long MaxComparedStepPairs = 20_000_000;
+
 	private static readonly HashSet<string> GenericSteps = new(StringComparer.Ordinal) {
 		"TryStatement", "CatchClause", "IfStatement", "ReturnStatement", "ThrowStatement", "ForStatement",
 		"ForOfStatement", "ForInStatement", "WhileStatement", "DoWhileStatement", "ConditionalExpression",
@@ -62,11 +68,13 @@ internal static partial class PageBodyAstLinter {
 			.Select(node => (Anchor: node, Named: NamedFunctionOf(node)))
 			.Where(x => x.Named.Name is not null)
 			.Select(x => StepFactsOf(x.Named.Name, x.Anchor, x.Named.Fn))
-			.Where(f => f.Set.Count >= MinBlockSteps && f.Set.Count(step => !GenericSteps.Contains(step)) >= MinBlockOwnSteps)
+			.Where(f => f.Set.Count >= MinBlockSteps && f.Plain.Count <= MaxComparedBlockSteps
+				&& f.Set.Count(step => !GenericSteps.Contains(step)) >= MinBlockOwnSteps)
 			.OrderBy(f => f.Set.Count).ThenBy(f => f.Anchor.Start).ToList();
 		List<List<StepFacts>> groups = new();
+		long pairsLeft = MaxComparedStepPairs;
 		foreach (StepFacts item in items) {
-			List<List<StepFacts>> joined = groups.Where(group => SameBlock(group[0], item)).ToList();
+			List<List<StepFacts>> joined = groups.Where(group => SameBlock(group[0], item, ref pairsLeft)).ToList();
 			foreach (List<StepFacts> group in joined) {
 				group.Add(item);
 			}
@@ -79,13 +87,21 @@ internal static partial class PageBodyAstLinter {
 			.OrderBy(group => group[0].Anchor.Start).ToList();
 	}
 
-	private static bool SameBlock(StepFacts a, StepFacts b) {
+	// The cheap checks run first; the in-order comparison runs last and only while the module's budget lasts.
+	private static bool SameBlock(StepFacts a, StepFacts b, ref long pairsLeft) {
 		(StepFacts small, StepFacts large) = a.Set.Count <= b.Set.Count ? (a, b) : (b, a);
-		return large.Set.Count <= MaxBlockSizeRatio * small.Set.Count
-			&& small.Set.IsSubsetOf(large.Set)
-			&& StepsInOrder(small.Plain, large.Plain) >= MinBlockOrder * small.Plain.Count
-			&& !Within(small.Function, large.Function) && !Within(large.Function, small.Function)
-			&& !large.Set.Contains("call " + small.Name) && !small.Set.Contains("call " + large.Name);
+		if (large.Set.Count > MaxBlockSizeRatio * small.Set.Count
+			|| !small.Set.IsSubsetOf(large.Set)
+			|| Within(small.Function, large.Function) || Within(large.Function, small.Function)
+			|| large.Set.Contains("call " + small.Name) || small.Set.Contains("call " + large.Name)) {
+			return false;
+		}
+		long pairs = (long)small.Plain.Count * large.Plain.Count;
+		if (pairs > pairsLeft) {
+			return false;
+		}
+		pairsLeft -= pairs;
+		return StepsInOrder(small.Plain, large.Plain) >= MinBlockOrder * small.Plain.Count;
 	}
 
 	private static StepFacts StepFactsOf(string name, Node anchor, Node function) {

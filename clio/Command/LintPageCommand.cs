@@ -88,6 +88,9 @@ public sealed record LintPageReport(
 public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCatalog documentedRequests, ILogger logger)
 	: Command<LintPageOptions> {
 
+	/// <summary>The rule id of a file that is not valid JavaScript: one error finding at the parser's location.</summary>
+	public const string RuleSyntaxError = "syntax-error";
+
 	private static readonly JsonSerializerOptions JsonOptions = new() {
 		WriteIndented = true,
 		Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -100,15 +103,19 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 			logger.WriteError("lint-page needs a file: pass --page <body.js>, --module <module.js>, or both.");
 			return 1;
 		}
+		// A file that is not valid JavaScript is a finding of its own; the other files are still linted.
+		List<LintPageFinding> findings = new();
 		List<(string Path, Script Ast)> modules = new();
 		foreach (string path in modulePaths) {
-			if (!TryRead(path, out Script module)) {
+			if (!TryRead(path, findings, out Script module)) {
 				return 1;
 			}
-			modules.Add((path, module));
+			if (module is not null) {
+				modules.Add((path, module));
+			}
 		}
 		Script page = null;
-		if (!string.IsNullOrWhiteSpace(options.Page) && !TryRead(options.Page, out page)) {
+		if (!string.IsNullOrWhiteSpace(options.Page) && !TryRead(options.Page, findings, out page)) {
 			return 1;
 		}
 		DocumentedRequestList documented = documentedRequests.LoadCachedAsync(options.PlatformVersion).GetAwaiter().GetResult();
@@ -119,7 +126,6 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 			ListPage = options.ListPage,
 			Modules = ModulesByName(modules)
 		};
-		List<LintPageFinding> findings = new();
 		if (page is not null) {
 			findings.AddRange(LintAsPage(options.Page, page, lintOptions));
 		}
@@ -137,7 +143,9 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 		return 0;
 	}
 
-	private bool TryRead(string path, out Script ast) {
+	// False when the file is missing or cannot be read: the run fails, because a report without it would miss its
+	// findings silently. A file that is read but does not parse gives a `syntax-error` finding and a null AST.
+	private bool TryRead(string path, List<LintPageFinding> findings, out Script ast) {
 		ast = null;
 		string body;
 		try {
@@ -153,8 +161,10 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 		}
 		PageBodySyntaxValidationResult parsed = PageBodySyntaxValidator.ValidateAndParse(body, out ast);
 		if (!parsed.IsValid) {
-			logger.WriteError($"lint-page: {path} is not valid JavaScript: {PageBodySyntaxValidator.FormatError(parsed)}");
-			return false;
+			ast = null;
+			findings.Add(new LintPageFinding(path, RuleSyntaxError, "error", null, parsed.Line, parsed.Column,
+				$"Not valid JavaScript: {parsed.Message}. No other rule ran on this file; fix the syntax and lint it again.",
+				new Dictionary<string, object> {["parserMessage"] = parsed.Message}));
 		}
 		return true;
 	}

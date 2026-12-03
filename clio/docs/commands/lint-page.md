@@ -38,9 +38,10 @@ page sections) is linted as a page.
 undocumented-platform-api compares the crt.*Request names the code sends
 with the request registry of exactly --platform-version (latest when
 omitted) and the requests the installed page-schema-handlers-requests guide
-names. lint-page reads the registry only from the local cache (or the
-CLIO_REQUEST_REGISTRY_LOCAL_FILE override): it never calls the CDN and never
-uses another version in its place. Cache a version online with
+names. lint-page reads the registry only from the file cache of that
+version: it never calls the CDN and never uses another version in its place.
+The CLIO_REQUEST_REGISTRY_LOCAL_FILE override is not used here, because it
+names no version. Cache a version online with
 clio component-registry-refresh --version <x.y.z>. When either source is not
 available the rule does not run and is listed under "skipped" with the
 reason; the other rules still run.
@@ -78,7 +79,7 @@ cliogate and an environment are not required.
 | Code | Meaning |
 |---|---|
 | 0 | The files were linted; findings, if any, are in the JSON. |
-| 1 | No file was given, or a file is missing, unreadable or not valid JavaScript. |
+| 1 | No file was given, or a file is missing or unreadable. A file that is not valid JavaScript is not a failure: it is a `syntax-error` finding (severity `error`, the parser's line and column) and the other files are still linted. |
 
 ## Examples
 

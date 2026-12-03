@@ -9,6 +9,7 @@ applies-to:
   - clio/Command/LintPageCommand.cs
   - clio/Command/McpServer/Tools/DocumentedRequestCatalog.cs
   - clio/Command/McpServer/Tools/PageValidateTool.cs
+  - clio/Command/McpServer/Tools/ComponentRegistryClient.cs
 ticket: ENG-108577
 date: 2026-12-02
 ---
@@ -73,9 +74,14 @@ passed) when either is missing; it runs in `validate-page` and `lint-page`, the 
 Both read the registry from the local cache only, for exactly the version asked (never the CDN, never
 `latest` in its place): an advisory rule must not make `validate-page` wait on the network before its
 syntax diagnostics, and must not check a page against another version's requests. An uncached version
-skips the rule until `clio component-registry-refresh --version <x.y.z>` caches it. `lint-page` is also
+skips the rule until `clio component-registry-refresh --version <x.y.z>` caches it. The cache-only read skips the
+`CLIO_REQUEST_REGISTRY_LOCAL_FILE` override on purpose: it is one file for every version, so it cannot prove the
+version the check compares. `lint-page` is also
 exempt from the startup autoupdate (`Program.ShouldSkipUpdateCheck`), so a lint never contacts the
-publisher or swaps the request guide mid-run.
+publisher or swaps the request guide mid-run. A file that does not parse is a `syntax-error` finding (exit 0), not a
+failed run, so the toolkit still gets the other files' findings. `repeated-block-in-module` compares functions of at
+most `MaxComparedBlockSteps` steps and stops at `MaxComparedStepPairs` per module, smallest functions first: a huge
+module can miss a repeat among its largest functions, by design, to keep validate-page and module saves interactive.
 The guide half is a regex (`crt.\w+Request`) over the published guide TEXT in clio-knowledge, so
 rewording that guide so it stops naming a request makes clio report the request as undocumented.
 `request-without-sender` runs only in `lint-page` (`PageLintOptions.Modules` set): `validate-page`

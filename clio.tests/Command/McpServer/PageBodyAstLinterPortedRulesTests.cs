@@ -554,6 +554,42 @@ internal class PageBodyAstLinterPortedRulesTests {
 			because: "the group names its members in line order");
 	}
 
+	// A module function of `steps` distinct API calls, the same calls in every function, so every pair passes the cheap
+	// checks and reaches the in-order comparison.
+	private static string LongFunction(string name, int steps) {
+		System.Text.StringBuilder body = new($"function {name}(api) {{\n");
+		for (int i = 0; i < steps; i++) {
+			body.Append($"  api.step{i}({i});\n");
+		}
+		return body.Append("}\n").ToString();
+	}
+
+	[Test]
+	[Description("A large client module (functions of thousands of steps, many of them alike) is checked for repeated blocks in bounded time, and a real repeat in it is still found")]
+	public void LintModule_ShouldCheckRepeatedBlocks_InBoundedTime_WhenTheModuleIsLarge() {
+		// Arrange
+		System.Text.StringBuilder module = new();
+		module.Append(Block("readContacts", "Contact", "Account")).Append(Block("readOrders", "Order", "Owner"));
+		module.Append(LongFunction("huge1", 5_000)).Append(LongFunction("huge2", 5_000));
+		for (int i = 0; i < 40; i++) {
+			module.Append(LongFunction($"big{i}", 1_500));
+		}
+		string body = Module(module + "return { readContacts, readOrders };");
+		System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleRepeatedBlockInModule);
+		watch.Stop();
+
+		// Assert
+		watch.Elapsed.Should().BeLessThan(System.TimeSpan.FromSeconds(5),
+			because: "functions over the step bound are not compared and the module's comparison budget caps the rest");
+		findings.Should().Contain(f => ((string[])f.Data["functions"]).SequenceEqual(new[] {"readContacts", "readOrders"}),
+			because: "the small functions are compared first, within the budget, so the real repeat is still reported");
+		findings.Should().NotContain(f => ((string[])f.Data["functions"]).Contains("huge1"),
+			because: "a function of more than " + PageBodyAstLinter.MaxComparedBlockSteps + " steps is not compared");
+	}
+
 	[Test]
 	[Description("A function that calls the other, and a single function, are not repeated blocks")]
 	public void LintModule_ShouldNotReportRepeatedBlock_WhenOneCallsTheOther() {

@@ -340,18 +340,15 @@ public class ComponentRegistryClient : IComponentRegistryClient {
 	}
 
 	/// <summary>
-	/// The cache-only read of <see cref="IRequestRegistryClient.TryGetCachedAsync"/>, shared by every flavor: the local
-	/// override, then the file cache for exactly <paramref name="version"/>; never the CDN, never <c>latest</c> in place
-	/// of another version, and no background refresh.
+	/// The cache-only read of <see cref="IRequestRegistryClient.TryGetCachedAsync"/>, shared by every flavor: the file
+	/// cache for exactly <paramref name="version"/>; never the CDN, never <c>latest</c> in place of another version, and
+	/// no background refresh. The local override is not read: it is one file for every version, so labelling its bytes
+	/// with the requested version would pass a version check it never made.
 	/// </summary>
 	public async Task<ComponentRegistryFetchResult?> TryGetCachedAsync(string version,
 		CancellationToken cancellationToken = default) {
 		if (string.IsNullOrWhiteSpace(version)) {
 			version = LatestVersion;
-		}
-		Stream? local = TryOpenLocalOverride(version);
-		if (local is not null) {
-			return new ComponentRegistryFetchResult(local, version, ComponentRegistrySource.Local);
 		}
 		ComponentRegistryCacheReadResult? cached = await _cacheStore.TryReadAsync(version, cancellationToken)
 			.ConfigureAwait(false);
@@ -606,13 +603,13 @@ public sealed class MobileComponentRegistryClient : ComponentRegistryClient, IMo
 /// </summary>
 public interface IRequestRegistryClient : IComponentRegistryClient {
 	/// <summary>
-	/// Reads exactly <paramref name="version"/> from the local override or the file cache, fresh or stale, with no
-	/// CDN call and no fallback to <c>latest</c>. Used by the offline <c>lint-page</c>, which must neither reach the
-	/// network nor lint against another version's data.
+	/// Reads exactly <paramref name="version"/> from the file cache, fresh or stale, with no CDN call, no fallback to
+	/// <c>latest</c> and no use of the version-less local override. Used by <c>lint-page</c> and <c>validate-page</c>,
+	/// which must neither wait on the network nor lint against another version's data.
 	/// </summary>
 	/// <param name="version">The version to read; null or empty reads <c>latest</c>.</param>
 	/// <param name="cancellationToken">Cancels the read.</param>
-	/// <returns>The payload, or null when neither the override nor the cache holds that version.</returns>
+	/// <returns>The cached payload, or null when the cache does not hold that version.</returns>
 	Task<ComponentRegistryFetchResult?> TryGetCachedAsync(string version, CancellationToken cancellationToken = default);
 }
 
