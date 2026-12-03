@@ -134,7 +134,17 @@ internal sealed class RuntimeEntitySchemaReader(
 	// It does not replace the by-UId designer path used by RemoteEntitySchemaDesignerClient.
 	public RuntimeEntitySchemaResult GetByName(string schemaName) => GetByName(schemaName, System.Threading.Timeout.Infinite);
 
-	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) {
+	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) =>
+		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds);
+
+	/// <summary>
+	/// The by-name read itself, for a caller that already holds the client and URL builder of its target per call
+	/// (the OData write read-back), so it reads the same environment without resolving a second container.
+	/// One request, no retries.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The name is empty or Creatio did not return the schema.</exception>
+	internal static RuntimeEntitySchemaResult Read(IApplicationClient applicationClient,
+		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds) {
 		if (string.IsNullOrWhiteSpace(schemaName)) {
 			throw new InvalidOperationException("Schema name is required.");
 		}

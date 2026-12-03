@@ -72,36 +72,19 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>b3a56b72</c>, the
-	/// compile-marker restamp on the branch <c>fix/ENG-108121-review-follow-ups</c>, tagged
-	/// <c>crtprocessbuilder-1.6.6.230</c>; the stamp is its child <c>a67d1009</c>), after <c>main</c>'s 1.6.6.227 (the
-	/// case versioning of the steps, ENG-106400) was merged into the branch. That branch starts at <c>main</c>'s
-	/// <c>5dee03fe</c>, the squash merge of the 1.6.6.226 branch described next, and adds the fixes of its post-merge review
-	/// (<c>f6f73787</c>, <c>9f69bb76</c>, <c>1ccc5805</c>; cut 1.6.6.228 on <c>7ceb42d5</c>, no release) and of its own
-	/// review (<c>07465939</c>). The 1.6.6.226 branch started at <c>main</c>'s
-	/// 1.6.6.222 release and merges the three held dev-testing fixes of the steps inside stages (ENG-106637): a step sent
-	/// back as describe returns it outlives the step it waited for, and describe-only step keys are ignored without a
-	/// warning (ENG-107646, <c>8f233993</c>); <c>stage-is-condition-target</c> names every blocking step in one refusal, a
-	/// category change says to leave the old conditions out, and the transition notes no longer promise a move to a later
-	/// stage (ENG-107647, <c>8e09639d</c>); an approval purpose or an email subject with text around a column is refused in
-	/// the case's words, an Open edit page step's pre-filled value refusal shows the 'value' shape, and a role taken from a
-	/// column of the case's record gets a note (ENG-107648, <c>7483caec</c>); <c>55a39114</c> simplifies them. The gaps
-	/// the review of that cut found follow: the case's words for a subject placeholder, a recipient value and the approval
-	/// author's address (<c>6abd14b2</c>); a renamed source stays a described step's source, the category hint only for
-	/// carried conditions, one wording of the condition-target remedies (<c>05476cfb</c>). Round 2: only DescribeCase's
-	/// own step keys are quiet, so a process read-back key in a step warns again (<c>2988f106</c>), and every stage of the
-	/// final group gets the "does not move on by itself" note (<c>a7dd8e97</c>).
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8dcbbf57</c>, the
+	/// compile-marker restamp on the branch <c>fix/ENG-106719-qa-round2</c>; the stamp is its child <c>6a488df0</c>). That
+	/// branch starts at <c>main</c>'s <c>deb08d12</c>, which carries ENG-106719's second manual QA round (crt-process-builder
+	/// pull request 149, cut 1.6.6.244, the cut <c>master</c> bundled before this one), and adds the fixes of its third
+	/// manual QA round, the review fixes of its first cut, two wording fixes from a stand run and two review rounds
+	/// (<c>0af8a42c</c>, <c>2b74c839</c>, <c>beed6dd9</c>, <c>6b39b243</c>, <c>175a6a7c</c>, with <c>main</c> merged in at
+	/// <c>1fc3fe49</c>; 1.6.6.245 to 1.6.6.248, cut from <c>39b8490b</c>, <c>b591a29c</c>, <c>78a20c5b</c> and
+	/// <c>eff9140b</c>, reached no release).
 	/// This cut is a SCRIPT cut (<c>rebundle-process-builder.ps1</c>): the producing commit carries the restamped compile
-	/// marker, the script stamped the package descriptor to 1.6.6.230 and packed that commit with it overlaid, and the
-	/// stamp was committed after it as the child commit <c>a67d1009</c>. 1.6.6.229 (<c>8ab67c02</c>) predates that merge
-	/// and reached no release. 1.6.6.227 is ENG-106400's cut (the case version family's settings row, steps taken by a new version), which this one carries;
-	/// 1.6.6.226 (<c>568a177d</c>), 1.6.6.224 (<c>76b5e458</c>) and 1.6.6.225 (<c>8fd1fa87</c>) were earlier cuts of this
-	/// work and reached no release; 1.6.6.223 is burned: a cut of the first
-	/// fix alone (<c>aec91bc2</c>) reached test stands. 1.6.6.222 (<c>f422ee5b</c>) is the cut the previous release shipped.
-	/// 1.6.6.193 is skipped: a dev build of the same branch numbered 1.6.6.193 reached a shared test stand, so that
-	/// number names other bytes there. 1.6.6.194 (<c>c2ee4c6d</c>), 1.6.6.195 (<c>b7635268</c>), 1.6.6.196 (<c>3958ae40</c>), 1.6.6.197 (<c>9d14d885</c>), 1.6.6.198 (<c>34a89779</c>), 1.6.6.199 (<c>f4015423</c>), 1.6.6.207 (<c>546ead35</c>), 1.6.6.208 (<c>39b646d3</c>), 1.6.6.209 (<c>fda07911</c>), 1.6.6.210 (<c>6c10708d</c>), 1.6.6.211 (<c>a6281ca1</c>), 1.6.6.216 (<c>803cc246</c>) and 1.6.6.217 (<c>8e865502</c>, the last one <c>master</c> shipped) are the ENG-106400 branch's cuts,
-	/// and 1.6.6.212, 1.6.6.213, 1.6.6.214, 1.6.6.215 (<c>04de52de</c>), 1.6.6.218 (<c>d05d5650</c>), 1.6.6.219 (<c>e75554cd</c>), 1.6.6.220 (<c>4dfb0e54</c>) and 1.6.6.221 (<c>2a25b352</c>) the ENG-107648 branch's earlier ones before its 1.6.6.222 (<c>f422ee5b</c>), all superseded by this one.
-	/// Whichever package branch lands after this one restamps above it.
+	/// marker, the script stamped the package descriptor to 1.6.6.249 and packed that commit with it overlaid, and the
+	/// stamp was committed after it as the child commit <c>6a488df0</c>. The script ran with <c>-SkipTests</c> (the
+	/// package suites ran beforehand), which leaves this SHA pin alone, so it was set by hand to the archive it produced. 1.6.6.231 to 1.6.6.242 were
+	/// earlier cuts of ENG-106719 and reached no release; 1.6.6.230 is ENG-108121's cut, which 1.6.6.243 carries.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
 	/// from one monotonic sequence on the same day, most because a cut was superseded before it left the machine
 	/// and abandoned rather than re-pointed. Two branches collide unless the number is claimed BEFORE it is cut,
@@ -114,23 +97,20 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
-	/// <para>What this cut carries over 1.6.6.206, the cut master bundles (steps inside stages and their conditions): the case versions of ENG-106400. Two new
-	/// operations, <c>ModifyCaseAsNewVersion</c> (a change of the family's active case saved as a new, inactive version)
-	/// and <c>SetActiveCaseVersion</c> (the platform's switch, read back), each behind the case gate in its own handler;
-	/// <c>DescribeCase</c> lists a case's <c>versions</c> and reads any family member by name, and <c>ModifyCase</c>
-	/// changes an inactive member in place and refuses <c>enabled</c> on it. Merged with main's steps inside stages, a
-	/// change removes a stage that holds steps together with them and their conditions (named in <c>diff.steps</c>; refused
-	/// only <c>stage-is-condition-target</c>), a new version copies the active case's steps with their conditions,
-	/// reads back the change-stage tasks those conditions need, drops what the removed steps leave (transitions,
-	/// mappings) and refuses <c>steps</c> / <c>transitionType</c> sent with it, or a version in
-	/// another package of a case that has steps, as <c>steps-not-supported</c>. The service surface is 13 operations, 6
-	/// design-gate call sites and five case-gate call sites, counted in the shipped archive by the guards below. The
-	/// shared floor of the four case-change tools moves to this cut. What earlier cuts carried is in this file's git
-	/// history.
+	/// <para>What this cut carries over 1.6.6.243: wording only, no new operation. A dry run on a binding that keeps a
+	/// skipping install type no longer also promises the new name; creating a case reads which stage values the case's
+	/// package already carries instead of always saying they are not bound; another package's binding with no name for
+	/// the value in the user's culture is said to ship none, never to restore an empty name; and a binding that also
+	/// carries other values says that installing it overwrites their names too. The remedies of a renamed value say
+	/// what a case designer save writes: it binds only the values renamed in it, so a value left unbound is renamed away
+	/// and back, and another environment gets the new name by renaming the value there. The service surface is unchanged: 13
+	/// operations and 6 design-gate call sites, counted in the shipped archive by the guards below. What earlier cuts
+	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 7690 passed, 0 failed, on
-	/// <c>dev-nf</c> on the producing commit (by the script). <c>dev-n8</c> was not run for this cut.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8068 passed, 0 failed, on
+	/// <c>dev-nf</c> on the producing commit (by the script) and 8068 passed on <c>dev-n8</c> on its parent <c>52975e26</c>,
+	/// which differs only in the compile marker's stamp.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -212,7 +192,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"C169FB58ED93C974F472869226BFC8D6B4CDD2057D3122A3EE6C94484C0E8135";
+		"D33659BBC2A5E6EB54C9BB4994DF4A5BF18A8991D3F9AC156F85C4E0E5C0D71F";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -240,7 +220,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.243";
+	private const string ExpectedArchiveVersion = "1.6.6.249";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -253,7 +233,7 @@ public class BundledProcessBuilderPackageTests {
 	/// commit, and the version and stamp come from the descriptor restamp the script wrote, committed right after.
 	/// 1.6.6.171 is a hand cut from the stamp commit again, and 1.6.6.172, 1.6.6.173, 1.6.6.179, 1.6.6.180, 1.6.6.184,
 	/// 1.6.6.185 and 1.6.6.186 are script cuts. 1.6.6.188 (<c>7510a0dd</c>), 1.6.6.189 (<c>ddba99a8</c>) and 1.6.6.190 (<c>1f5cc5a4</c>),
-	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222, 1.6.6.227 and 1.6.6.230 are script cuts naming the marker restamp, and 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.243 hand cuts by the script's recipe (the marker-restamp commit the tag <c>crtprocessbuilder-&lt;version&gt;</c> names, exported with the descriptor of its child stamp commit overlaid in CRLF: <c>dd896b28</c> for 1.6.6.232, <c>4e09c5db</c> for 1.6.6.233, <c>b5479047</c> for 1.6.6.235, <c>d00db37e</c> for 1.6.6.236, <c>09806112</c> for 1.6.6.237, <c>1ca7ab4b</c> for 1.6.6.238, <c>97c6246b</c> for 1.6.6.239, <c>242d9c5c</c> for 1.6.6.240, <c>fb46047d</c> for 1.6.6.241, <c>263e7dcb</c> for 1.6.6.242, <c>06c9096d</c> for 1.6.6.243; 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.242 reached no release); 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
+	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222, 1.6.6.227, 1.6.6.230, 1.6.6.244, 1.6.6.245, 1.6.6.246, 1.6.6.247, 1.6.6.248 and 1.6.6.249 are script cuts naming the marker restamp, and 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.243 hand cuts by the script's recipe (the marker-restamp commit the tag <c>crtprocessbuilder-&lt;version&gt;</c> names, exported with the descriptor of its child stamp commit overlaid in CRLF: <c>dd896b28</c> for 1.6.6.232, <c>4e09c5db</c> for 1.6.6.233, <c>b5479047</c> for 1.6.6.235, <c>d00db37e</c> for 1.6.6.236, <c>09806112</c> for 1.6.6.237, <c>1ca7ab4b</c> for 1.6.6.238, <c>97c6246b</c> for 1.6.6.239, <c>242d9c5c</c> for 1.6.6.240, <c>fb46047d</c> for 1.6.6.241, <c>263e7dcb</c> for 1.6.6.242, <c>06c9096d</c> for 1.6.6.243; 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.242 reached no release); 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
 	/// number from the package's restamp <c>632e1f22</c> (after the gate-1 fixes, the noJob and misfire follow-ups,
 	/// the check of kept timers before a modify save or an activation, the gate-3 fixes and the core-reuse changes, stored dates read as the scheduler reads them and the fixes of their review, the leading-zero nW / L-nW refusal, and the second review round (the held-trigger kept-timer check, an echoed once start, the shifted year step); both <c>ModifiedOnUtc</c> values moved). The earlier cuts,
 	/// <c>50784731</c>, <c>b282c77d</c>, <c>a1b02353</c>, <c>7c14a526</c>, <c>24e2dfbb</c>, <c>4f338365</c>, <c>1313a72c</c>, <c>6ed95468</c>, <c>41aa113f</c>, <c>13ab3dc4</c> and <c>e0e6d48c</c>, reached only the author's own test stands.
@@ -264,7 +244,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "33c0d7a7b04553bb85ddddf81c862b0cc64047d0";
+	private const string ExpectedProducingCommit = "8dcbbf571745c9371c693b331a6b7f892352ee86";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -290,7 +270,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796151124000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796300312000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -305,7 +285,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796151086000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796300250000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

@@ -45,6 +45,17 @@ public sealed record ODataCreateBatchResponse {
 		+ "'diverged'). Absent when verify=false.")]
 	public int? Diverged { get; init; }
 
+	/// <summary>Gets the number of created rows the read-back did not check (<c>verified: false</c>); null when verify=false.</summary>
+	/// <remarks>
+	/// A subset of <see cref="Created"/>. Without it a caller reading only the summary sees <c>diverged: 0</c> and
+	/// takes the whole batch as checked, while some rows were never compared.
+	/// </remarks>
+	[JsonPropertyName("unchecked")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("Created rows the read-back did not check (verified false; see each row's verification-note), a subset "
+		+ "of 'created'. 'diverged' covers only the checked rows. Absent when verify=false.")]
+	public int? Unchecked { get; init; }
+
 	/// <summary>Gets the per-row outcomes for every attempted row, in input order.</summary>
 	[JsonPropertyName("results")]
 	[Description("Per-row outcomes for every attempted row, in input order.")]
