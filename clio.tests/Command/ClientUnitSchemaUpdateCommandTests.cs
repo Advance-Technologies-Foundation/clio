@@ -37,9 +37,14 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		"{\"UId\": \"" + TopUId + "\", \"Name\": \"UsrHelper\", \"PackageName\": \"Custom\", \"HierarchyLevel\": 2}" +
 		"]}";
 
-	private static string GetSchemaJson(string uId) =>
-		"{\"success\": true, \"schema\": {\"uId\": \"" + uId +
-		"\", \"name\": \"UsrHelper\", \"body\": \"define('old');\", \"package\": {\"name\": \"Custom\"}}}";
+	// The designer DTO names the package of the loaded layer: the base layer lives in Base, the top layer in Custom.
+	private static string GetSchemaJson(string uId, string packageUId = null) {
+		string package = packageUId ?? (uId == BaseUId ? BasePackageUId : CustomPackageUId);
+		string packageName = package == BasePackageUId ? "Base" : "Custom";
+		return "{\"success\": true, \"schema\": {\"uId\": \"" + uId +
+			"\", \"name\": \"UsrHelper\", \"body\": \"define('old');\", \"package\": {\"uId\": \"" + package +
+			"\", \"name\": \"" + packageName + "\"}}}";
+	}
 
 	private IApplicationClient _applicationClient;
 	private IServiceUrlBuilder _serviceUrlBuilder;
@@ -60,10 +65,17 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + CustomPackageUId + "\", \"PackageName\": \"Custom\"}" +
 		"]}";
 
-	private static string LayerRowJson(string name = "UsrHelper", string checksum = "c1") =>
-		"{\"success\": true, \"rows\": [{\"Name\": \"" + name + "\", \"Checksum\": " +
-		(checksum is null ? "null" : "\"" + checksum + "\"") +
-		", \"ModifiedOn\": \"2026-12-01T10:00:00\", \"PackageUId\": \"" + CustomPackageUId + "\"}]}";
+	private static string LayerRowJson(string name = "UsrHelper", string checksum = "c1", string packageUId = CustomPackageUId) =>
+		"{\"success\": true, \"rows\": [" + LayerRow(name, checksum, packageUId) + "]}";
+
+	private static string LayerRow(string name, string checksum, string packageUId) =>
+		"{\"Name\": \"" + name + "\", \"Checksum\": " + (checksum is null ? "null" : "\"" + checksum + "\"") +
+		", \"ModifiedOn\": \"2026-12-01T10:00:00\", \"PackageUId\": \"" + packageUId + "\"}";
+
+	// One schema UId stored in two packages, each row with its own checksum.
+	private static string SharedUIdRowsJson(string baseChecksum, string customChecksum) =>
+		"{\"success\": true, \"rows\": [" + LayerRow("UsrHelper", baseChecksum, BasePackageUId) + "," +
+		LayerRow("UsrHelper", customChecksum, CustomPackageUId) + "]}";
 
 	public override void Setup() {
 		base.Setup();
@@ -73,6 +85,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		_byUIdRows = new Queue<string>([LayerRowJson()]);
 		_byUIdRequestBodies = [];
 		_getSchemaUIdOverride = null;
+		_getSchemaPackageOverride = null;
 		_packageRowsJsonOverride = null;
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetClientUnitDesignerSchema).Returns(GetSchemaUrl);
@@ -104,6 +117,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	// _byUIdRows in order, a by-name read that asks for the owning package answers the package rows, and any other
 	// by-name read is the layer enumeration.
 	private string _getSchemaUIdOverride;
+	private string _getSchemaPackageOverride;
 	private string _packageRowsJsonOverride;
 
 	private string Route(string url, string body) {
@@ -119,7 +133,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		}
 		if (url == GetSchemaUrl) {
 			_getSchemaRequestBody = body;
-			return GetSchemaJson(_getSchemaUIdOverride ?? (body.Contains(BaseUId) ? BaseUId : TopUId));
+			return GetSchemaJson(_getSchemaUIdOverride ?? (body.Contains(BaseUId) ? BaseUId : TopUId), _getSchemaPackageOverride);
 		}
 		if (url == SaveSchemaUrl) {
 			_saveRequestBody = body;
@@ -346,7 +360,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	}
 
 	[Test]
-	[Description("A dry run with a matching checksum compares it (conflictCheck=applied) but gives no save guarantee and saves nothing.")]
+	[Description("A guarded dry run with a matching checksum loads the layer to learn its package, compares the checksum (conflictCheck=applied), gives no save guarantee and saves nothing.")]
 	public void TryUpdateSchema_ShouldApplyCheckWithoutGuarantee_WhenDryRunChecksumMatches() {
 		// Arrange
 		_byUIdRows = new Queue<string>([LayerRowJson(checksum: "c1")]);
@@ -364,7 +378,8 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 			because: "the dry run compared the checksum");
 		response.ConflictGuarantee.Should().BeNull(because: "a dry run guarantees nothing about a later save");
 		response.SchemaUId.Should().Be(TopUId, because: "the dry run names the layer it would write");
-		_getSchemaRequestBody.Should().BeNull(because: "a dry run does not load the layer for saving");
+		_getSchemaRequestBody.Should().NotBeNull(
+			because: "a guarded dry run loads the layer, since only the designer DTO names the package the save would write");
 		_saveRequestBody.Should().BeNull(because: "a dry run never saves");
 	}
 
@@ -667,5 +682,120 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		result.Should().BeTrue(because: "the save already succeeded; the refresh is best-effort");
 		response.NewChecksum.Should().BeNull(because: "a missing newChecksum tells the caller to re-read before the next write");
 		_saveRequestBody.Should().NotBeNull(because: "the save went through");
+	}
+	[Test]
+	[Description("AC2: one schema UId stored in two packages — a write targeting package Base compares the checksum of the Base row, not the Custom row, and saves the Base layer.")]
+	public void TryUpdateSchema_ShouldCompareTheTargetPackagesChecksum_WhenTheUIdIsSharedByTwoPackages() {
+		// Arrange
+		_packageRowsJsonOverride = "{\"success\": true, \"rows\": [" +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + BasePackageUId + "\", \"PackageName\": \"Base\"}," +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + CustomPackageUId + "\", \"PackageName\": \"Custom\"}]}";
+		_getSchemaPackageOverride = BasePackageUId;
+		_byUIdRows = new Queue<string>([SharedUIdRowsJson(baseChecksum: "base-1", customChecksum: "custom-1")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetPackageUId = BasePackageUId, ExpectedChecksum = "base-1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: $"the Base row's checksum matches the expected one. Error: {response.Error}");
+		response.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied,
+			because: "the checksum of the target package's row was compared");
+		response.NewChecksum.Should().Be("base-1", because: "the post-save checksum is read from the saved package's row");
+		response.PackageUId.Should().Be(BasePackageUId, because: "the response names the package that was written");
+		_saveRequestBody.Should().NotBeNull(because: "the guarded write reaches SaveSchema");
+	}
+
+	[Test]
+	[Description("AC1: one schema UId stored in two packages — a checksum taken from package Custom does not pass the guard of a write to package Base.")]
+	public void TryUpdateSchema_ShouldReturnConflict_WhenTheChecksumBelongsToAnotherPackageOfTheSameUId() {
+		// Arrange
+		_packageRowsJsonOverride = "{\"success\": true, \"rows\": [" +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + BasePackageUId + "\", \"PackageName\": \"Base\"}," +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + CustomPackageUId + "\", \"PackageName\": \"Custom\"}]}";
+		_getSchemaPackageOverride = BasePackageUId;
+		_byUIdRows = new Queue<string>([SharedUIdRowsJson(baseChecksum: "base-1", customChecksum: "custom-1")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetPackageUId = BasePackageUId, ExpectedChecksum = "custom-1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the Custom row's checksum says nothing about the Base layer");
+		response.Conflict.Should().BeTrue(because: "the Base layer's checksum differs from the expected one");
+		response.ConflictDetails.ActualChecksum.Should().Be("base-1", because: "the Base row is the one compared");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("AC2: when the designer service loads another package's layer of a shared UId than target-package-uid asks for, the write is refused before the checksum read and the save.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTheDesignerLoadsAnotherPackageThanTheTarget() {
+		// Arrange
+		_packageRowsJsonOverride = "{\"success\": true, \"rows\": [" +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + BasePackageUId + "\", \"PackageName\": \"Base\"}," +
+			"{\"UId\": \"" + TopUId + "\", \"PackageUId\": \"" + CustomPackageUId + "\", \"PackageName\": \"Custom\"}]}";
+		_getSchemaPackageOverride = CustomPackageUId;
+		_byUIdRows = new Queue<string>([SharedUIdRowsJson(baseChecksum: "base-1", customChecksum: "custom-1")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetPackageUId = BasePackageUId, ExpectedChecksum = "base-1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "saving the loaded DTO would write package Custom instead of Base");
+		response.Conflict.Should().BeFalse(because: "this is a targeting failure, not an external edit");
+		response.Error.Should().Contain(BasePackageUId, because: "the refusal names the requested package");
+		_byUIdRequestBodies.Should().BeEmpty(because: "the refusal happens before the checksum read");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[Test]
+	[Description("A checksum-guarded write of a UId stored in two packages, whose loaded layer names no package, is refused: its checksum cannot be matched to the layer being written.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTheSharedUIdsPackageIsUnknown() {
+		// Arrange
+		_getSchemaPackageOverride = string.Empty;
+		_byUIdRows = new Queue<string>([SharedUIdRowsJson(baseChecksum: "base-1", customChecksum: "custom-1")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", ExpectedChecksum = "custom-1"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "either row's checksum could belong to another layer than the one saved");
+		response.Error.Should().Contain("more than one package", because: "the refusal says why the check cannot run");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
+	[TestCase("", null, null)]
+	[TestCase("   ", null, null)]
+	[TestCase(null, "", null)]
+	[TestCase(null, " ", null)]
+	[TestCase(null, null, "")]
+	[TestCase(null, null, "\t")]
+	[Description("An explicitly supplied blank checksum or target is refused before any request: it is not treated as omitted, so it can neither disable the check nor send the write to the default layer.")]
+	public void TryUpdateSchema_ShouldRefuseBlankGuardArguments(string checksum, string targetSchemaUId, string targetPackageUId) {
+		// Arrange
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');",
+			ExpectedChecksum = checksum, TargetSchemaUId = targetSchemaUId, TargetPackageUId = targetPackageUId
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a blank guard argument is a caller error");
+		response.Error.Should().Contain("blank", because: "the refusal says the argument was passed blank");
+		response.Conflict.Should().BeFalse(because: "a bad argument is a caller error, not a conflict");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default, default);
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
 	}
 }

@@ -527,19 +527,39 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaUId,
 			params (string alias, string path)[] columns) {
-			var columnsItems = new JObject();
-			foreach ((string alias, string path) in columns) {
-				columnsItems[alias] = new JObject {
-					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
-				};
-			}
+			(JArray rows, string error) = QueryClientUnitRowsByUId(applicationClient, serviceUrlBuilder, schemaUId, 1, columns);
+			return (rows?[0], error);
+		}
+
+		/// <summary>
+		/// Queries every client unit <c>SysSchema</c> row of a schema <c>UId</c>. The same UId can be stored in
+		/// several packages, so a caller that must read the layer of one package picks the row by its package.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>At least one row, or <c>null</c> with a non-empty error when the query fails or no row matches.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByUId(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) =>
+			QueryClientUnitRowsByUId(applicationClient, serviceUrlBuilder, schemaUId, AllRows, columns);
+
+		private static (JArray rows, string error) QueryClientUnitRowsByUId(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			int rowCount,
+			(string alias, string path)[] columns) {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
 					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))),
-				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
-				[RowCountKey] = 1
+				[ColumnsKey] = BuildColumnSelection(columns),
+				[RowCountKey] = rowCount
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
 			if (transportError is not null)
@@ -548,7 +568,7 @@ namespace Clio.Command {
 				return (null, "Failed to query schema metadata");
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaUId}' not found");
-			return (rows[0], null);
+			return (rows, null);
 		}
 
 		/// <summary>

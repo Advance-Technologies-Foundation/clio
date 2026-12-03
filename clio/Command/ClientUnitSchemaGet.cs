@@ -163,7 +163,7 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 			// checksum older than the body, which costs at most a spurious conflict on the next guarded write. Read
 			// after the body, the same race would hand out a checksum newer than the body, and that write would
 			// silently overwrite the save.
-			(string checksum, string packageUId) = ReadLayerIdentity(schemaUId);
+			JArray layerRows = ReadLayerRows(schemaUId);
 			(JObject schema, string loadError) = SchemaDesignerHelper.LoadSchema(
 				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName, options.FullHierarchy);
 			if (loadError != null) {
@@ -175,12 +175,18 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				schema, () => _captionCultureResolver.ResolveOrDefault(_environmentSettings));
 			string packageName = schema["package"]?["name"]?.ToString();
 			string schemaName = schema["name"]?.ToString() ?? options.SchemaName;
+			// The same schema UId can be stored in several packages, each row with its own checksum: the checksum is
+			// returned only when its row matches the package of the loaded body, and omitted otherwise.
+			string loadedPackageUId = NullIfBlank(schema["package"]?["uId"]?.ToString());
+			JToken layerRow = ClientUnitSchemaLayerRows.Pick(layerRows, loadedPackageUId);
+			string checksum = NullIfBlank(layerRow?["Checksum"]?.ToString());
+			string packageUId = NullIfBlank(layerRow?["PackageUId"]?.ToString()) ?? loadedPackageUId;
 			response = new GetClientUnitSchemaResponse {
 				Success = true,
 				SchemaName = schemaName,
 				SchemaUId = schemaUId,
 				PackageName = packageName,
-				PackageUId = packageUId ?? NullIfBlank(schema["package"]?["uId"]?.ToString()),
+				PackageUId = packageUId,
 				Checksum = checksum,
 				Caption = caption,
 				BodyLength = body.Length,
@@ -224,18 +230,16 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 		}
 	}
 
-	// Best-effort read of the layer's checksum and owning package: a failed lookup leaves the two fields out instead
-	// of failing the read.
-	private (string checksum, string packageUId) ReadLayerIdentity(string schemaUId) {
+	// Best-effort read of the checksum and owning package of every row of the UId: a failed lookup leaves the two
+	// fields out instead of failing the read.
+	private JArray ReadLayerRows(string schemaUId) {
 		try {
-			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+			(JArray rows, _) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
 				_applicationClient, _serviceUrlBuilder, schemaUId,
 				("Checksum", "Checksum"), ("PackageUId", "SysPackage.UId"));
-			return row is null
-				? (null, null)
-				: (NullIfBlank(row["Checksum"]?.ToString()), NullIfBlank(row["PackageUId"]?.ToString()));
+			return rows;
 		} catch (Exception) {
-			return (null, null);
+			return null;
 		}
 	}
 

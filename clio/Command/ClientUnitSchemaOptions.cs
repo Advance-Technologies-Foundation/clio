@@ -110,25 +110,30 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 				return false;
 			}
 			bool guarded = IsGuardedWrite(options);
-			if (options.DryRun) {
-				if (!TryCheckForExternalModification(options, schemaUId, out bool dryRunChecked, out response)) {
-					return false;
-				}
+			if (options.DryRun && !guarded) {
 				response = CreateSuccessResponse(options, dryRun: true);
-				ApplyGuardOutcome(response, guarded, schemaUId, dryRunChecked);
 				return true;
 			}
 			if (!TryLoadSchemaForSave(options.SchemaName, schemaUId, out JObject schemaToSave, out response)) {
 				return false;
 			}
-			if (guarded && !TryConfirmLoadedLayer(options, schemaUId, schemaToSave, out response)) {
+			// A guarded write (dry run included) loads the layer first: the same schema UId can be stored in several
+			// packages, and only the loaded designer DTO says which package's layer the save would write. The
+			// checksum is then read for that same UId and package.
+			string packageUId = null;
+			if (guarded && !TryConfirmLoadedLayer(options, schemaUId, schemaToSave, out packageUId, out response)) {
 				return false;
 			}
 			// The check runs after the load and right before the save, to keep the check-then-save window as
 			// short as the designer service allows: SaveSchema has no conditional form, so a save made between
 			// this read and the save below is still overwritten.
-			if (!TryCheckForExternalModification(options, schemaUId, out bool checkApplied, out response)) {
+			if (!TryCheckForExternalModification(options, schemaUId, packageUId, out bool checkApplied, out response)) {
 				return false;
+			}
+			if (options.DryRun) {
+				response = CreateSuccessResponse(options, dryRun: true);
+				ApplyGuardOutcome(response, guarded, schemaUId, checkApplied);
+				return true;
 			}
 			schemaToSave["body"] = options.Body;
 			if (!TrySaveSchema(schemaToSave, out response)) {
@@ -137,7 +142,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			response = CreateSuccessResponse(options, dryRun: false);
 			ApplyGuardOutcome(response, guarded, schemaUId, checkApplied);
 			if (guarded) {
-				PopulatePostSaveIdentity(schemaUId, response);
+				PopulatePostSaveIdentity(schemaUId, packageUId, response);
 			}
 			return true;
 		}
@@ -198,22 +203,47 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 
 	// A write is guarded when the caller supplied any of the new targeting / conflict arguments. Only a guarded
 	// write pays for the extra SysSchema reads, so a call without them sends exactly the requests it sent before.
+	// Blank values never reach this point: TryValidateGuardOptions refuses them.
 	private static bool IsGuardedWrite(ClientUnitSchemaUpdateOptions options) =>
-		!string.IsNullOrWhiteSpace(options.ExpectedChecksum)
+		options.ExpectedChecksum is not null
 		|| options.RequireChecksum
-		|| !string.IsNullOrWhiteSpace(options.TargetSchemaUId)
-		|| !string.IsNullOrWhiteSpace(options.TargetPackageUId);
+		|| options.TargetSchemaUId is not null
+		|| options.TargetPackageUId is not null;
+
+	// An argument that was passed blank (empty or whitespace) is refused rather than treated as omitted: a blank
+	// target would otherwise send the write to the default top layer, and a blank checksum would silently disable
+	// the comparison the caller asked for. Omitting the argument (null) keeps the legacy unguarded call.
+	private static string FindBlankGuardArgument(ClientUnitSchemaUpdateOptions options) {
+		if (options.ExpectedChecksum is not null && string.IsNullOrWhiteSpace(options.ExpectedChecksum)) {
+			return "checksum (expected-checksum)";
+		}
+		if (options.TargetSchemaUId is not null && string.IsNullOrWhiteSpace(options.TargetSchemaUId)) {
+			return "target-schema-uid";
+		}
+		if (options.TargetPackageUId is not null && string.IsNullOrWhiteSpace(options.TargetPackageUId)) {
+			return "target-package-uid";
+		}
+		return null;
+	}
 
 	private static bool TryValidateGuardOptions(
 		ClientUnitSchemaUpdateOptions options,
 		out ClientUnitSchemaUpdateResponse response) {
 		response = null;
+		string blankArgument = FindBlankGuardArgument(options);
+		if (blankArgument != null) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"{blankArgument} was passed blank. Pass a value, or omit the argument for an unguarded write. " +
+					"Nothing was written."
+			};
+			return false;
+		}
 		// Trimmed like update-page does: a padded checksum would arm the check and then fail it as a mismatch.
-		options.ExpectedChecksum = string.IsNullOrWhiteSpace(options.ExpectedChecksum)
-			? null
-			: options.ExpectedChecksum.Trim();
-		bool hasSchemaTarget = !string.IsNullOrWhiteSpace(options.TargetSchemaUId);
-		bool hasPackageTarget = !string.IsNullOrWhiteSpace(options.TargetPackageUId);
+		options.ExpectedChecksum = options.ExpectedChecksum?.Trim();
+		bool hasSchemaTarget = options.TargetSchemaUId is not null;
+		bool hasPackageTarget = options.TargetPackageUId is not null;
 		string error = null;
 		if (hasSchemaTarget && hasPackageTarget) {
 			error = "Pass either target-schema-uid or target-package-uid, not both";
@@ -243,26 +273,48 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		return true;
 	}
 
-	// SaveSchema writes whatever uId the loaded DTO carries, so a guarded write confirms the designer service handed
-	// back the very layer that was resolved and checked; otherwise the check would guard one layer and the save
-	// write another.
+	// SaveSchema writes whatever uId and package the loaded DTO carries, so a guarded write confirms the designer
+	// service handed back the very layer that was resolved and checked; otherwise the check would guard one layer and
+	// the save write another. The same schema UId can be stored in several packages and GetSchema takes only the UId,
+	// so with target-package-uid the loaded package must be the requested one. packageUId returns the package the
+	// checksum must be read for: the requested package, or the loaded DTO's package (null when the DTO has none).
 	private static bool TryConfirmLoadedLayer(
 		ClientUnitSchemaUpdateOptions options,
 		string schemaUId,
 		JObject schemaToSave,
+		out string packageUId,
 		out ClientUnitSchemaUpdateResponse response) {
 		response = null;
+		packageUId = null;
 		string loadedUId = schemaToSave["uId"]?.ToString();
-		if (Guid.TryParse(loadedUId, out Guid loaded) && Guid.TryParse(schemaUId, out Guid resolved) && loaded == resolved) {
+		if (!(Guid.TryParse(loadedUId, out Guid loaded) && Guid.TryParse(schemaUId, out Guid resolved) && loaded == resolved)) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"The designer service returned layer '{loadedUId}' for schema '{options.SchemaName}' instead of " +
+					$"'{schemaUId}'. Nothing was written."
+			};
+			return false;
+		}
+		string loadedPackage = NullIfBlank(schemaToSave["package"]?["uId"]?.ToString());
+		Guid? loadedPackageUId = Guid.TryParse(loadedPackage, out Guid parsedPackage) ? parsedPackage : null;
+		if (options.TargetPackageUId is null) {
+			packageUId = loadedPackageUId?.ToString("D");
 			return true;
 		}
-		response = new ClientUnitSchemaUpdateResponse {
-			Success = false,
-			SchemaName = options.SchemaName,
-			Error = $"The designer service returned layer '{loadedUId}' for schema '{options.SchemaName}' instead of " +
-				$"'{schemaUId}'. Nothing was written."
-		};
-		return false;
+		if (loadedPackageUId != Guid.Parse(options.TargetPackageUId)) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"The designer service loaded layer '{schemaUId}' of schema '{options.SchemaName}' from package " +
+					$"'{loadedPackage ?? "unknown"}', not from the requested package '{options.TargetPackageUId}'. This " +
+					"schema UId is stored in more than one package and the designer service cannot load the requested " +
+					"package's layer unambiguously. Nothing was written."
+			};
+			return false;
+		}
+		packageUId = options.TargetPackageUId;
+		return true;
 	}
 
 	private bool TryResolveWriteTarget(
@@ -359,6 +411,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 	private bool TryCheckForExternalModification(
 		ClientUnitSchemaUpdateOptions options,
 		string schemaUId,
+		string packageUId,
 		out bool checkApplied,
 		out ClientUnitSchemaUpdateResponse response) {
 		checkApplied = false;
@@ -366,16 +419,32 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		if (options.ExpectedChecksum == null) {
 			return true;
 		}
-		(JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+		(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
 			_applicationClient, _serviceUrlBuilder, schemaUId,
-			(ChecksumColumn, ChecksumColumn), (ModifiedOnColumn, ModifiedOnColumn));
-		if (row is null) {
+			(ChecksumColumn, ChecksumColumn), (ModifiedOnColumn, ModifiedOnColumn), (PackageUIdColumn, PackageUIdColumnPath));
+		if (rows is null) {
 			// Not a conflict: the layer was resolved a moment ago, so a failed read says nothing about an edit. It is
 			// still a refusal — a write the caller asked to guard is never sent unchecked.
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
 				Error = $"Could not read the checksum of schema '{options.SchemaName}' ({schemaUId}): {error}. Nothing was written."
+			};
+			return false;
+		}
+		// The checksum must belong to the same UId AND package as the layer about to be saved: another package's
+		// row of the same UId has its own checksum.
+		JToken row = ClientUnitSchemaLayerRows.Pick(rows, packageUId);
+		if (row is null) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = packageUId is null
+					? $"Schema '{options.SchemaName}' ({schemaUId}) is stored in more than one package and the loaded " +
+						"layer names no package, so its checksum cannot be matched to the layer being written. Pass " +
+						"target-package-uid. Nothing was written."
+					: $"Schema '{options.SchemaName}' ({schemaUId}) has no checksum row in package '{packageUId}', so the " +
+						"checksum of the layer being written cannot be read. Nothing was written."
 			};
 			return false;
 		}
@@ -457,12 +526,15 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 	}
 
 	// Best-effort: the save already succeeded. newChecksum is informational; the caller re-reads before its next write.
-	private void PopulatePostSaveIdentity(string schemaUId, ClientUnitSchemaUpdateResponse response) {
+	// It is read for the saved package's row only; another package's row of the same UId is left out.
+	private void PopulatePostSaveIdentity(string schemaUId, string packageUId, ClientUnitSchemaUpdateResponse response) {
 		try {
-			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+			(JArray rows, _) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
 				_applicationClient, _serviceUrlBuilder, schemaUId,
 				(ChecksumColumn, ChecksumColumn), (PackageUIdColumn, PackageUIdColumnPath));
+			JToken row = ClientUnitSchemaLayerRows.Pick(rows, packageUId);
 			if (row is null) {
+				response.PackageUId = packageUId;
 				return;
 			}
 			response.NewChecksum = NullIfBlank(row[ChecksumColumn]?.ToString());
@@ -576,6 +648,38 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			DryRun = dryRun,
 			Warnings = warnings.Count > 0 ? warnings : null
 		};
+	}
+}
+
+/// <summary>
+/// Picks the client unit <c>SysSchema</c> row of one layer out of the rows of a schema UId. The same UId can be
+/// stored in several packages, each row with its own checksum, so a row is matched by package.
+/// </summary>
+internal static class ClientUnitSchemaLayerRows {
+
+	/// <summary>The alias of the <c>SysPackage.UId</c> column the rows must carry.</summary>
+	internal const string PackageUIdColumn = "PackageUId";
+
+	/// <summary>
+	/// Returns the row of <paramref name="packageUId"/>; when no package is known, the row only when every row
+	/// belongs to one package. Returns <c>null</c> when no row matches or the match is ambiguous.
+	/// </summary>
+	/// <param name="rows">The rows of one schema UId; may be <c>null</c>.</param>
+	/// <param name="packageUId">The package of the layer, or <c>null</c> when it is not known.</param>
+	/// <returns>The matching row, or <c>null</c>.</returns>
+	internal static JToken Pick(JArray rows, string packageUId) {
+		if (rows is null || rows.Count == 0) {
+			return null;
+		}
+		if (Guid.TryParse(packageUId, out Guid package)) {
+			return rows.FirstOrDefault(row => NormalizePackage(row) == package.ToString("D"));
+		}
+		return rows.Select(NormalizePackage).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? rows[0] : null;
+	}
+
+	private static string NormalizePackage(JToken row) {
+		string value = row[PackageUIdColumn]?.ToString();
+		return Guid.TryParse(value, out Guid parsed) ? parsed.ToString("D") : value;
 	}
 }
 

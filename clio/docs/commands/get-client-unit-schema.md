@@ -29,7 +29,9 @@ The response also carries the returned layer's `schemaUId`, `packageUId` and `ch
 write is refused with a conflict when the layer changed since this read. The checksum is read
 before the body, so a save landing between the two reads can only cause a spurious conflict,
 never a silent overwrite. `packageUId` and `checksum` are best-effort: they are omitted when the
-lookup fails or the server has no checksum, and the read still succeeds.
+lookup fails or the server has no checksum, and the read still succeeds. The same schema UId can
+be stored in several packages; `checksum` is returned only from the row whose package matches the
+package of the returned body, and omitted when no row can be matched to it.
 
 `caption` holds one culture's text: the connected user's profile culture, else `en-US`, else the
 first culture the designer service returned. A culture in which the schema has no caption of its own

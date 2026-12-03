@@ -65,7 +65,10 @@ public sealed class ClientUnitSchemaUpdateTool(
 		"returns. The check and the save are two calls: a save landing between them is still overwritten. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
 		"A client-module body is linted like validate-page lints one; findings come back in `warnings` and never block the save. " +
-		"Unknown or misspelled argument names are REFUSED before any read or write. " +
+		"Unknown or misspelled argument names are REFUSED before any read or write, and so is a checksum or target " +
+		"passed blank - omit the argument instead. The same schema UId can be stored in several packages: with " +
+		"`target-package-uid` the loaded layer must belong to that package, and the checksum is compared for the same " +
+		"UId and package, otherwise the write is refused. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ClientUnitSchemaUpdateResponse UpdateSchema(
 		[Description("Parameters: schema-name (required); one of body or body-file (required); checksum, target-schema-uid or target-package-uid, require-checksum, dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]

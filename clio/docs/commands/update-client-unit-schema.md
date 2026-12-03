@@ -56,7 +56,17 @@ unless `--require-checksum` is set. With `--require-checksum`, a write without a
 checksum is refused with reason `checksum-missing`, and a layer with a blank server
 checksum with reason `checksum-unavailable`. A dry run performs the same check. Over MCP, an unknown or misspelled argument (for
 example the CLI name `expected-checksum`) is refused before any read or write, so a
-checksum is never silently dropped.
+checksum is never silently dropped. A checksum or target passed blank (empty or
+whitespace only) is refused before any request too: omit the argument for an
+unguarded write instead.
+
+The same schema UId can be stored in several packages, each row with its own
+checksum. A guarded write (dry run included) therefore loads the layer first and
+keeps its package through the whole operation: with `--target-package-uid` the
+designer service must load that package's layer, or the write is refused; the
+checksum is read for the same UId and package as the loaded layer; and a write
+whose loaded layer names no package while the UId is stored in several packages
+is refused instead of being compared with another package's checksum.
 
 A guarded write (one that passes a checksum, a target or `--require-checksum`) returns
 `schemaUId` and `conflictCheck` (`applied` or `not-applied`). After a real save (not a

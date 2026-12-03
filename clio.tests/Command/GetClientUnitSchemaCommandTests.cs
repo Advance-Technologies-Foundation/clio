@@ -430,4 +430,33 @@ internal class GetClientUnitSchemaCommandTests : BaseCommandTests<GetClientUnitS
 		System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain("\"checksum\"",
 			because: "an unavailable checksum is omitted, not sent as null");
 	}
+	[TestCase("bb000000-0000-0000-0000-0000000000c0", "custom-1")]
+	[TestCase("bb000000-0000-0000-0000-0000000000ba", "base-1")]
+	[TestCase("bb000000-0000-0000-0000-0000000000ff", null)]
+	[TestCase(null, null)]
+	[Description("AC3: one schema UId stored in two packages — the read returns the checksum of the row whose package matches the loaded body, and omits it when no row matches or the loaded package is unknown.")]
+	public void TryGetSchema_Returns_The_Checksum_Of_The_Loaded_Package_When_The_UId_Is_Shared(
+		string loadedPackageUId, string expectedChecksum) {
+		// Arrange
+		string package = loadedPackageUId is null ? "{\"name\": \"Custom\"}" : "{\"uId\": \"" + loadedPackageUId + "\", \"name\": \"Custom\"}";
+		string getSchemaJson = GetSchemaSuccessJson.Replace("{\"name\": \"Custom\"}", package);
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(ci =>
+			ci.ArgAt<string>(1).Contains("\"byUId\"")
+				? """{"success": true, "rows": [{"Checksum": "base-1", "PackageUId": "bb000000-0000-0000-0000-0000000000ba"}, {"Checksum": "custom-1", "PackageUId": "BB000000-0000-0000-0000-0000000000C0"}]}"""
+				: SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(getSchemaJson);
+		var options = new GetClientUnitSchemaOptions { SchemaName = "UsrHelper" };
+
+		// Act
+		bool result = _command.TryGetSchema(options, out GetClientUnitSchemaResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the body was read; the checksum is best-effort");
+		response.Checksum.Should().Be(expectedChecksum,
+			because: "only the row of the loaded body's package carries that body's checksum");
+		if (loadedPackageUId is not null) {
+			response.PackageUId.Should().BeEquivalentTo(loadedPackageUId,
+				because: "the read names the package of the layer it returned");
+		}
+	}
 }
