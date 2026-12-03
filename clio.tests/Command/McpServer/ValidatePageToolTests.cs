@@ -324,12 +324,33 @@ public sealed class ValidatePageToolTests {
 		PageValidateResponse moduleResponse = await tool.ValidatePage(new PageValidateArgs(Body: module, Version: "8.2.1"));
 
 		// Assert
-		await documented.Received(2).LoadAsync("8.2.1", Arg.Any<System.Threading.CancellationToken>());
+		await documented.Received(2).LoadCachedAsync("8.2.1", Arg.Any<System.Threading.CancellationToken>());
 		(pageResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
 			because: "the page sends a request the version's documented list does not have");
 		(moduleResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
 			because: "a client module is linted with the same documented list");
 		pageResponse.Valid.Should().BeTrue(because: "an undocumented request is a warning, never an error");
+	}
+
+	[Test]
+	[Description("With a cold request cache validate-page returns the syntax diagnostics at once and never asks the registry chain for the network")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReturnSyntaxDiagnostics_WithoutTheNetwork_WhenTheRequestCacheIsCold() {
+		// Arrange
+		IRequestRegistryClient registryClient = Substitute.For<IRequestRegistryClient>();
+		registryClient.TryGetCachedAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+			.Returns((ComponentRegistryFetchResult?)null);
+		Clio.Command.McpServer.Knowledge.IKnowledgeGuidanceSource guidance =
+			Substitute.For<Clio.Command.McpServer.Knowledge.IKnowledgeGuidanceSource>();
+		PageValidateTool tool = CreateTool(documented: new DocumentedRequestCatalog(registryClient, guidance));
+		string body = ValidWebBody.Replace("handlers: /**SCHEMA_HANDLERS*/[]", "handlers: /**SCHEMA_HANDLERS*/[{");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body, Version: "8.2.1"));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "the body does not parse");
+		(response.Validation.Errors ?? []).Should().NotBeEmpty(because: "the syntax diagnostics are returned");
+		await registryClient.DidNotReceive().GetAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
 	}
 
 	private static string BodyFilePath(string schemaName = "TestPage") =>

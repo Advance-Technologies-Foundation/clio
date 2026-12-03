@@ -8,6 +8,7 @@ applies-to:
   - clio/Command/McpServer/Tools/PageBodyAstLinter.RepeatedBlock.cs
   - clio/Command/LintPageCommand.cs
   - clio/Command/McpServer/Tools/DocumentedRequestCatalog.cs
+  - clio/Command/McpServer/Tools/PageValidateTool.cs
 ticket: ENG-108577
 date: 2026-12-02
 ---
@@ -69,6 +70,12 @@ order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` ob
 severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
 reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
 passed) when either is missing; it runs in `validate-page` and `lint-page`, the save paths load no list.
+Both read the registry from the local cache only, for exactly the version asked (never the CDN, never
+`latest` in its place): an advisory rule must not make `validate-page` wait on the network before its
+syntax diagnostics, and must not check a page against another version's requests. An uncached version
+skips the rule until `clio component-registry-refresh --version <x.y.z>` caches it. `lint-page` is also
+exempt from the startup autoupdate (`Program.ShouldSkipUpdateCheck`), so a lint never contacts the
+publisher or swaps the request guide mid-run.
 The guide half is a regex (`crt.\w+Request`) over the published guide TEXT in clio-knowledge, so
 rewording that guide so it stops naming a request makes clio report the request as undocumented.
 `request-without-sender` runs only in `lint-page` (`PageLintOptions.Modules` set): `validate-page`

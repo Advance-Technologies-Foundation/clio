@@ -1879,6 +1879,9 @@ internal class Program {
 			|| string.Equals(first, "delete-toolkit", StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(first, "delete-skill", StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(first, "autoupdate", StringComparison.OrdinalIgnoreCase)
+			// lint-page is an offline command: a startup update would reach the publisher and could replace the
+			// request guide its `undocumented-platform-api` rule reads in the middle of a lint run.
+			|| string.Equals(first, "lint-page", StringComparison.OrdinalIgnoreCase)
 			// The MCP verbs by NAME as well as through IsMcpServerMode above. That static is set from
 			// Main; a host or test boundary that calls ExecuteCommands / RunStartupUpdateCheck directly
 			// never sets it, and a worker replacing its own binaries mid-session is exactly the failure

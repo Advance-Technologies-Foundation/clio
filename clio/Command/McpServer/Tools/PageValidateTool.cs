@@ -58,9 +58,10 @@ public sealed class PageValidateTool(
 			return await ValidateMobileAsync(body, args, cancellationToken).ConfigureAwait(false);
 		}
 		// The documented requests of the target version feed `undocumented-platform-api`; without them the rule is
-		// skipped, never guessed.
+		// skipped, never guessed. Only the cached registry is read, so this advisory rule never makes the call wait
+		// on the network before the syntax diagnostics.
 		DocumentedRequestList documented =
-			await documentedRequests.LoadAsync(args.Version, cancellationToken).ConfigureAwait(false);
+			await documentedRequests.LoadCachedAsync(args.Version, cancellationToken).ConfigureAwait(false);
 		PageLintOptions lintOptions = new() {DocumentedRequests = documented.Names};
 		if (TryValidateClientModule(body, lintOptions, out PageValidateResponse? moduleResponse)) {
 			return moduleResponse;

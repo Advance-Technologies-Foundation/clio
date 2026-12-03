@@ -455,6 +455,25 @@ internal class PageBodyAstLinterPortedRulesTests {
 		findings[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
 	}
 
+	[TestCase("await UsrMod[\"persist\"](request);", TestName = "bracket call, double quotes")]
+	[TestCase("await UsrMod['persist'](request);", TestName = "bracket call, single quotes")]
+	[Description("A module function called with a static string key is followed like a dot call")]
+	public void Lint_ShouldFollowModuleSave_WhenTheModuleFunctionIsCalledWithABracketKey(string call) {
+		// Arrange
+		string handlers = "[" + Handler("crt.HandleViewModelAttributeChangeRequest", call) + "]";
+		string body = Page(handlers, deps: "[\"UsrMod\"]", parameters: "UsrMod");
+		Script module = Parse("define(\"UsrMod\", [], function () {\n"
+			+ "  return { persist: async (r) => { await r.$context.executeRequest({ type: \"crt.SaveRecordRequest\" }); } };\n});");
+		PageLintOptions options = new() {Modules = new Dictionary<string, Script> {["UsrMod"] = module}};
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFieldChangeSavesRecord, options);
+
+		// Assert
+		findings.Should().ContainSingle(because: "UsrMod[\"persist\"] is the module's exported persist, which saves");
+		findings[0].Data["via"].Should().Be("UsrMod.persist", because: "the finding names the module function that saves");
+	}
+
 	[TestCase("if (request.attributeName !== \"Status\") { return next?.handle(request); }\nawait saveIt(request);")]
 	[TestCase("if (request.attributeName != \"Status\") return next?.handle(request);\nawait saveIt(request);")]
 	[TestCase("switch (request.attributeName) { case \"Status\": await saveIt(request); break; default: break; }")]

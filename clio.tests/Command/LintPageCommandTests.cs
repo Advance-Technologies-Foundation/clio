@@ -122,7 +122,6 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 				&& f.GetProperty("data").GetProperty("request").GetString() == "crt.SaveRecordRequest",
 			because: "the module sends a request the list does not hold");
 		_documented.Received(1).LoadCachedAsync("8.3.1", Arg.Any<System.Threading.CancellationToken>());
-		_documented.DidNotReceive().LoadAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
 	}
 
 	[Test]

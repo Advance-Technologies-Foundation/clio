@@ -207,6 +207,12 @@ internal static partial class PageBodyAstLinter {
 				}:
 					moduleCalls.Add((alias, name));
 					break;
+				// `UsrMod["persist"](request)`: a static string key is the same call as `UsrMod.persist(request)`.
+				case CallExpression {
+					Callee: MemberExpression {Computed: true, Object: Identifier {Name: var alias}, Property: Literal {Value: string name}}
+				}:
+					moduleCalls.Add((alias, name));
+					break;
 				case AssignmentExpression {
 					Operator: Operator.Assignment,
 					Left: MemberExpression {Computed: false, Property: Identifier {Name: var attribute}, Object: var target}
