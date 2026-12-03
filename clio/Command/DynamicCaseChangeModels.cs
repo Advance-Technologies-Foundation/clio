@@ -142,10 +142,15 @@ public static class DynamicCaseModifyOutcomes {
 /// </summary>
 public static class DynamicCaseColumnChangeCodes {
 	/// <summary>
-	/// The column change would deactivate cases and the call did not carry the user's yes
-	/// (<c>deactivate-cases</c>); the result's <c>deactivatedCases</c> lists them with their running cases.
+	/// A column change WRITE would deactivate cases and the call did not carry the user's yes (<c>deactivate-cases</c>);
+	/// the result's <c>deactivatedCases</c> lists them with their running cases. A dry run is not refused: it answers
+	/// <c>planned</c> with the same list.
 	/// </summary>
 	public const string DeactivationConfirmationRequired = "deactivation-confirmation-required";
+
+	/// <summary>The object has no object-form settings row, so there is no column to change: build its first case with
+	/// <c>create-dynamic-case</c>, which creates the row.</summary>
+	public const string SettingsNotFound = "settings-not-found";
 
 	/// <summary>
 	/// clio's own code: the package answered a column change as a change of a case, without the column-change parts of
@@ -360,8 +365,8 @@ public sealed record ModifyCaseRequest {
 	// The object mode (a column change of the object's settings row) below. The four wire keys are ENG-106401's
 	// D.2 contract; they are named here and nowhere else, so a rename on the package side is a one-line change.
 
-	/// <summary>Column change only: the package the settings row is re-bound into; <see langword="null"/> leaves the
-	/// choice to the package.</summary>
+	/// <summary>Column change only, and required there: the editable package the settings rows are bound into;
+	/// <see langword="null"/> outside a column change.</summary>
 	[JsonPropertyName("packageName")]
 	public string PackageName { get; init; }
 
@@ -398,9 +403,21 @@ public sealed class DynamicCaseDeactivatedCase {
 	[JsonPropertyName("readOnly")]
 	public bool? ReadOnly { get; init; }
 
+	/// <summary>The case's schema UId.</summary>
+	[JsonPropertyName("caseUId")]
+	public string CaseUId { get; init; }
+
 	/// <summary>The case's running cases, which go on by the old column.</summary>
 	[JsonPropertyName("runningInstances")]
 	public int? RunningInstances { get; init; }
+
+	/// <summary>The stage column the case is on.</summary>
+	[JsonPropertyName("stageColumnName")]
+	public string StageColumnName { get; init; }
+
+	/// <summary>The filter column the case's filter is on; absent when it has none.</summary>
+	[JsonPropertyName("filterColumnName")]
+	public string FilterColumnName { get; init; }
 
 	/// <summary>Any other member the package reports on the case, passed through as it came.</summary>
 	[JsonExtensionData]

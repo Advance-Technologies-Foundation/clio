@@ -427,12 +427,13 @@ public sealed class DynamicCaseService(
 
 	// A package before the object mode drops the column keys as unknown and runs a change of the object's one case with
 	// nothing to change: a success without the column-change parts, or case-ambiguous when the object has several
-	// cases. A package with the object mode names no case, and reports the stage column on every success. Interim guard
-	// until the column change carries its own [RequiresPackage] floor (DynamicCaseChangeRequirement).
+	// cases. A package with the object mode never looks a case up, and every success of it (planned, unchanged,
+	// modified) carries settings with the stage column (CrtProcessBuilder CaseColumnChanger.SettingsInfo). Interim
+	// guard until the column change carries its own [RequiresPackage] floor (DynamicCaseChangeRequirement).
 	private static bool IsAnsweredAsACaseChange(ModifyCaseResponse response) =>
 		response.Success
 			? response.Settings?.StageColumnName is null && response.Settings?.PreviousStageColumnName is null
-				&& response.Settings?.Rows is null && response.DeactivatedCases is null
+				&& response.DeactivatedCases is null
 			: string.Equals(response.ErrorCode, "case-ambiguous", StringComparison.Ordinal);
 
 	private static CaseStageEditRequest StageEdit(DynamicCaseStageItem stage) =>

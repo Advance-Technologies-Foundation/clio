@@ -59,8 +59,8 @@ public sealed class ModifyDynamicCaseOptions : EnvironmentOptions {
 	public bool DryRun { get; set; }
 
 	/// <summary>
-	/// Column change only: the package the object's settings row is re-bound into; <see langword="null"/> leaves the
-	/// choice to the package.
+	/// Column change only, and required there: the editable package the object's settings rows are bound into.
+	/// <see langword="null"/> outside a column change; clio refuses a column change without it.
 	/// </summary>
 	public string PackageName { get; set; }
 
@@ -145,7 +145,7 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 		int deactivated = result.DeactivatedCases?.Count ?? 0;
 		return result.Outcome switch {
 			DynamicCaseModifyOutcomes.Planned => $"Dry run: the case column change of '{entitySchemaName}' is planned as "
-				+ $"settings shows; it deactivates {deactivated} case(s) (deactivatedCases)." + NothingWritten,
+				+ $"settings shows; it would deactivate {deactivated} case(s) (deactivatedCases)." + NothingWritten,
 			DynamicCaseModifyOutcomes.Modified => $"The case columns of '{entitySchemaName}' changed as settings shows; "
 				+ $"{deactivated} case(s) deactivated (deactivatedCases).",
 			DynamicCaseModifyOutcomes.Unchanged => $"The case columns of '{entitySchemaName}' already match the request; "

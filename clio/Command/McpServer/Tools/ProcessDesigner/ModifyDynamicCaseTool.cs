@@ -99,11 +99,12 @@ public class ModifyDynamicCaseTool(
 		 + "of that stage (a step type is performTask, approval, openEditPage, subProcess, sendEmail or "
 		 + "changeAccessRights; the guide has each shape) and transitionType says when it moves on by itself; steps "
 		 + "start on real records, so ask the user first. COLUMN CHANGE, as the Cases page does it: entity-schema-name "
-		 + "with stage-column and/or filter-column (\"\" clears the filter column), sent alone (package-name: where "
-		 + "the settings row is re-bound); it writes the object's settings row and its portal twin and DEACTIVATES "
-		 + "every active case on the old column (no case is rebuilt: make the new ones afterwards). Without "
-		 + "deactivate-cases it is refused deactivation-confirmation-required with the cases (deactivatedCases) to show "
-		 + "the user; set deactivate-cases only after their yes. A column change requires CrtProcessBuilder "
+		 + "and package-name (required: where the settings rows are bound) with stage-column and/or filter-column "
+		 + "(\"\" clears the filter column), sent alone; it writes the object's settings row and its portal twins and "
+		 + "DEACTIVATES every active case on another column (no case is rebuilt: make the new ones afterwards). A dry "
+		 + "run lists those cases in deactivatedCases; show them to the user. A write without deactivate-cases is "
+		 + "refused deactivation-confirmation-required; set it only after their yes. No settings row is "
+		 + "settings-not-found (use create-dynamic-case). A column change requires CrtProcessBuilder "
 		 + DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion + " or later; everything else requires "
 		 + DynamicCaseChangeRequirement.MinimumProcessBuilderVersion
 		 + " or later (install-process-builder, after user approval).")]
@@ -200,9 +201,10 @@ public class ModifyDynamicCaseTool(
 			return DynamicCaseStageArguments.Refuse("stage-column cannot be cleared: a case needs a stage column. "
 				+ "Leave it out to keep the stage column.", DynamicCaseStageArguments.InvalidRequestCode);
 		}
-		if (args.PackageName is not null && string.IsNullOrWhiteSpace(args.PackageName)) {
-			return DynamicCaseStageArguments.Refuse("package-name cannot be empty: leave it out to let the package "
-				+ "choose where the settings row is bound.", DynamicCaseStageArguments.InvalidRequestCode);
+		if (string.IsNullOrWhiteSpace(args.PackageName)) {
+			return DynamicCaseStageArguments.Refuse("package-name is required for a column change: the editable "
+				+ "package the object's case settings rows are bound into, so the new column ships with it.",
+				DynamicCaseStageArguments.InvalidRequestCode);
 		}
 		ModifyDynamicCaseOptions options = new() {
 			Environment = args.EnvironmentName,
@@ -210,7 +212,7 @@ public class ModifyDynamicCaseTool(
 			StageColumn = args.StageColumn?.Trim(),
 			// A blank filter-column is the request to clear the filter column, sent on as "".
 			FilterColumn = args.FilterColumn?.Trim(),
-			PackageName = args.PackageName?.Trim(),
+			PackageName = args.PackageName.Trim(),
 			DeactivateCases = args.DeactivateCases ?? false,
 			DryRun = args.DryRun ?? false
 		};
@@ -228,8 +230,8 @@ public class ModifyDynamicCaseTool(
 			"case-name, case-uid or entity-schema-name (the case, or its object when the object has one case)",
 			"optional: stages, caption, filter, remove-filter, enabled, confirm-running-instances, "
 				+ "confirm-stage-records, confirm-value-rename, confirm-all-records, dry-run (see the tool description)",
-			"column change, with entity-schema-name only: stage-column and/or filter-column (\"\" clears it), "
-				+ "package-name, deactivate-cases, dry-run"
+			"column change, with entity-schema-name and package-name only: stage-column and/or filter-column (\"\" "
+				+ "clears it), deactivate-cases, dry-run"
 		],
 		MinimalExample);
 
@@ -349,14 +351,15 @@ public sealed record ModifyDynamicCaseArgs(
 	string FilterColumn = null,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Column change only: the editable package the object's settings row is re-bound into, so "
-		+ "the new column ships with it. Refused without stage-column or filter-column.")]
+	[property: Description("Column change only, and required there: the editable package the object's settings rows "
+		+ "are bound into, so the new column ships with it. Refused without stage-column or filter-column.")]
 	string PackageName = null,
 
 	[property: JsonPropertyName("deactivate-cases")]
 	[property: Description("Column change only. LEAVE IT OUT unless the user said yes to deactivating the cases the "
-		+ "column change leaves on the old column; never set it on your own. Without it such a change is refused "
-		+ "(deactivation-confirmation-required) with the cases and their running cases in deactivatedCases.")]
+		+ "column change leaves on another column; never set it on your own. A dry run lists those cases and their "
+		+ "running cases in deactivatedCases without it; a write without it is refused "
+		+ "(deactivation-confirmation-required) with the same list.")]
 	bool? DeactivateCases = null) {
 
 	/// <summary>

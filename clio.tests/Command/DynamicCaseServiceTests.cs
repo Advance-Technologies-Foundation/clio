@@ -1154,15 +1154,16 @@ public sealed class DynamicCaseServiceTests {
 	}
 
 	[Test]
-	[Description("The column change's answer is passed through: settings with the previous and new columns, the rows and bindings, deactivatedCases with read-only and running counts, otherRows, notes, and the deactivation-confirmation-required refusal; a member the model does not name survives in extension data.")]
+	[Description("The column change's answer is passed through in CrtProcessBuilder's shape: settings with its status, the object-form row, the portal twins, the previous and new columns and the bindings, deactivatedCases with the case UId, read-only, running counts and the columns it is on, otherRows, notes, and the deactivation-confirmation-required refusal; a member the model does not name survives in extension data.")]
 	public void Modify_ShouldPassTheColumnChangeAnswerThrough() {
 		// Arrange
 		const string answer = "{\"success\":false,\"outcome\":\"refused\",\"errorCode\":\"deactivation-confirmation-required\","
-			+ "\"errorMessage\":\"Ask the user.\",\"settings\":{\"previousStageColumnName\":\"UsrStatus\","
-			+ "\"stageColumnName\":\"UsrStage\",\"previousFilterColumnName\":\"UsrType\",\"bindings\":[\"SysDcmSettings_1\"],"
-			+ "\"rows\":[{\"sysDcmSettingsId\":\"r1\",\"role\":\"main\",\"status\":\"planned\",\"portal\":false}]},"
-			+ "\"deactivatedCases\":[{\"caseName\":\"UsrOrderCase\",\"packageName\":\"Custom\",\"readOnly\":false,"
-			+ "\"runningInstances\":3,\"caption\":\"Orders\"}],"
+			+ "\"errorMessage\":\"Ask the user.\",\"settings\":{\"status\":\"planned\",\"sysDcmSettingsId\":\"r1\","
+			+ "\"sspSysDcmSettingsIds\":[\"r3\"],\"previousStageColumnName\":\"UsrStatus\",\"stageColumnName\":\"UsrStage\","
+			+ "\"previousFilterColumnName\":\"UsrType\",\"bindings\":[\"SysDcmSettings_1\"],\"portal\":false},"
+			+ "\"deactivatedCases\":[{\"caseName\":\"UsrOrderCase\",\"caseUId\":\"c1\",\"packageName\":\"Custom\","
+			+ "\"readOnly\":false,\"runningInstances\":3,\"stageColumnName\":\"UsrStatus\",\"filterColumnName\":\"UsrType\","
+			+ "\"caption\":\"Orders\"}],"
 			+ "\"otherRows\":[{\"sysDcmSettingsId\":\"r2\",\"stageColumnName\":\"UsrStatus\",\"hasFilterColumn\":false,"
 			+ "\"reason\":\"section row\"}],\"notes\":[\"n1\"]}";
 		ModifyCaseResponse response = JsonSerializer.Deserialize<ModifyCaseResponse>(answer)!;
@@ -1182,13 +1183,17 @@ public sealed class DynamicCaseServiceTests {
 		result.Settings.StageColumnName.Should().Be("UsrStage", because: "the new stage column is shown");
 		result.Settings.PreviousFilterColumnName.Should().Be("UsrType", because: "the previous filter column is shown");
 		result.Settings.FilterColumnName.Should().BeNull(because: "a cleared filter column is absent");
-		result.Settings.Rows.Should().ContainSingle(because: "one row is written").Which.Role.Should().Be("main",
-			because: "the row says which one it is");
-		result.Settings.Rows[0].ExtensionData.Should().ContainKey("portal",
-			because: "a member of a written row the model does not name is passed through");
+		result.Settings.Status.Should().Be("planned", because: "a refusal awaiting the yes is planned, not changed");
+		result.Settings.SysDcmSettingsId.Should().Be("r1", because: "the object-form row is named");
+		result.Settings.SspSysDcmSettingsIds.Should().Equal(["r3"], because: "the portal twins are named");
+		result.Settings.ExtensionData.Should().ContainKey("portal",
+			because: "a member of settings the model does not name is passed through");
 		result.Settings.Bindings.Should().Equal(["SysDcmSettings_1"], because: "the bindings are passed through");
 		result.DeactivatedCases.Should().ContainSingle(because: "one case waits for the user's yes");
 		result.DeactivatedCases[0].RunningInstances.Should().Be(3, because: "the running cases are shown to the user");
+		result.DeactivatedCases[0].CaseUId.Should().Be("c1", because: "the case is named by UId too");
+		result.DeactivatedCases[0].StageColumnName.Should().Be("UsrStatus", because: "the column the case is on is shown");
+		result.DeactivatedCases[0].FilterColumnName.Should().Be("UsrType", because: "the filter column it is on is shown");
 		result.DeactivatedCases[0].ExtensionData.Should().ContainKey("caption",
 			because: "a member the model does not name is passed through");
 		result.OtherRows.Should().ContainSingle(because: "the row left as it is is named")

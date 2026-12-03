@@ -298,7 +298,7 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 			Warnings = []
 		};
 
-	[TestCase(DynamicCaseModifyOutcomes.Planned, "Dry run: the case column change of 'UsrOrder'", "deactivates 1 case(s)")]
+	[TestCase(DynamicCaseModifyOutcomes.Planned, "Dry run: the case column change of 'UsrOrder'", "would deactivate 1 case(s)")]
 	[TestCase(DynamicCaseModifyOutcomes.Modified, "The case columns of 'UsrOrder' changed", "1 case(s) deactivated")]
 	[TestCase(DynamicCaseModifyOutcomes.Unchanged, "The case columns of 'UsrOrder' already match", "nothing was written")]
 	[Description("A column change has no case block, so its success verdict names the object and the number of cases it deactivates; exit 0 and the document follows.")]

@@ -549,7 +549,7 @@ public sealed class ModifyDynamicCaseToolTests {
 	[Description("A blank filter-column is the request to clear the filter column: it reaches the options as an empty string, never as null, and deactivate-cases defaults to false.")]
 	public void ModifyDynamicCase_ShouldForwardABlankFilterColumn_AsTheRequestToClearIt() {
 		// Arrange
-		ModifyDynamicCaseArgs args = Args("{" + ObjectIdentity + ",\"filter-column\":\"  \"}");
+		ModifyDynamicCaseArgs args = Args("{" + ObjectIdentity + ",\"filter-column\":\"  \",\"package-name\":\"Custom\"}");
 
 		// Act
 		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
@@ -606,7 +606,8 @@ public sealed class ModifyDynamicCaseToolTests {
 	[TestCase(ObjectIdentity + ",\"filter-column\":\"UsrType\",\"enabled\":false", "sent alone")]
 	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"confirm-running-instances\":true", "sent alone")]
 	[TestCase(ObjectIdentity + ",\"stage-column\":\"  \"", "stage-column cannot be cleared")]
-	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"package-name\":\" \"", "package-name cannot be empty")]
+	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"package-name\":\" \"", "package-name is required")]
+	[TestCase(ObjectIdentity + ",\"filter-column\":\"UsrType\"", "package-name is required")]
 	[Category("Unit")]
 	[Description("A column change names the object only, goes alone, never clears the stage column and never sends a blank package: each is refused invalid-request before the command runs.")]
 	public void ModifyDynamicCase_ShouldRefuseAWrongColumnChange(string arguments, string reason) {
