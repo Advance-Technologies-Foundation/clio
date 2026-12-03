@@ -1146,30 +1146,7 @@
 			}
 			options.ConflictCheckApplied = true;
 			if (options.ExpectedSchemaAbsent) {
-				if (context.IsCreateReplacing) {
-					// Under require-checksum the absence marker counts only for the design package it was
-					// recorded for. Accepting it for another package let the final absence query prove that
-					// package B is empty while the agent had read package A, and the save reported
-					// absence-checked for a destination nobody read.
-					if (options.RequireChecksum
-						&& !SchemaUIdsMatch(options.ExpectedSchemaAbsentDesignPackageUId, context.DesignPackageUId)) {
-						response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
-							Reason = PageConflictReasons.ChecksumMissing
-						});
-						response.Error = BuildAbsenceBaselinePackageMismatchMessage(options, context);
-						return false;
-					}
-					return true;
-				}
-				response = CreateConflictResponse(options, new PageConflictDetails {
-					Reason = PageConflictReasons.SchemaCreatedExternally,
-					// Echoed so the refusal is diagnosable: it tells the caller which baseline the
-					// verdict was formed against instead of leaving "modified outside this session"
-					// as the only clue.
-					ExpectedChecksum = options.ExpectedChecksum,
-					ActualSchemaUId = context.EditableSchemaUId
-				});
-				return false;
+				return TryCheckAbsenceBaseline(options, context, out response);
 			}
 			if (context.IsCreateReplacing) {
 				response = CreateConflictResponse(options, new PageConflictDetails {
@@ -1190,6 +1167,41 @@
 				return false;
 			}
 			return TryCompareWithServerChecksum(options, context, out response);
+		}
+
+		/// <summary>
+		/// Checks a save whose baseline recorded "no editable schema of the page yet" against the resolved target.
+		/// </summary>
+		/// <returns><c>true</c> when the save may go on; <c>false</c> with a conflict response otherwise.</returns>
+		private static bool TryCheckAbsenceBaseline(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			if (!context.IsCreateReplacing) {
+				response = CreateConflictResponse(options, new PageConflictDetails {
+					Reason = PageConflictReasons.SchemaCreatedExternally,
+					// Echoed so the refusal is diagnosable: it tells the caller which baseline the
+					// verdict was formed against instead of leaving "modified outside this session"
+					// as the only clue.
+					ExpectedChecksum = options.ExpectedChecksum,
+					ActualSchemaUId = context.EditableSchemaUId
+				});
+				return false;
+			}
+			// Under require-checksum the absence marker counts only for the design package it was
+			// recorded for. Accepting it for another package let the final absence query prove that
+			// package B is empty while the agent had read package A, and the save reported
+			// absence-checked for a destination nobody read.
+			if (options.RequireChecksum
+				&& !SchemaUIdsMatch(options.ExpectedSchemaAbsentDesignPackageUId, context.DesignPackageUId)) {
+				response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+					Reason = PageConflictReasons.ChecksumMissing
+				});
+				response.Error = BuildAbsenceBaselinePackageMismatchMessage(options, context);
+				return false;
+			}
+			return true;
 		}
 
 		/// <summary>

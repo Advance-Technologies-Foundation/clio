@@ -179,6 +179,10 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		_fileGate = fileGate;
 	}
 
+	// A design-package UId read from a local file in canonical GUID form, or null when it is not a GUID.
+	private static string ToCanonicalPackageUId(string designPackageUId) =>
+		Guid.TryParse(designPackageUId, out Guid packageUId) ? packageUId.ToString("D") : null;
+
 	/// <inheritdoc />
 	public (string MetaFilePath, bool RefreshBaseline, string Warning) TryArm(PageUpdateOptions options, string outputDirectory) {
 		// A caller-pinned checksum (CLI --expected-checksum, MCP `checksum`) is honored verbatim: it wins
@@ -308,9 +312,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// The absence marker describes one design package. Carried in canonical form (it comes from a local
 		// file) so that a require-checksum save can refuse a destination the agent never read.
 		options.ExpectedSchemaAbsentDesignPackageUId =
-			options.ExpectedSchemaAbsent && Guid.TryParse(meta.Page?.DesignPackageUId, out Guid absentDesignPackage)
-				? absentDesignPackage.ToString("D")
-				: null;
+			options.ExpectedSchemaAbsent ? ToCanonicalPackageUId(meta.Page?.DesignPackageUId) : null;
 		if (callerPinnedChecksum) {
 			// The explicit checksum wins the comparison, so it is left untouched. The matching on-disk
 			// baseline must still move forward after the save: report armed so RefreshOrDrop persists the
@@ -445,9 +447,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// up both in the comparison and in a warning the caller reads.
 		bool baselineRecordedNoEditableSchema = baselineMatchesEnvironment && !baseline.EditableSchemaExists;
 		string recordedDesignPackageUId =
-			baselineRecordedNoEditableSchema && Guid.TryParse(meta.Page?.DesignPackageUId, out Guid designPackage)
-				? designPackage.ToString("D")
-				: null;
+			baselineRecordedNoEditableSchema ? ToCanonicalPackageUId(meta.Page?.DesignPackageUId) : null;
 		if (recordedDesignPackageUId is not null && string.IsNullOrWhiteSpace(options.TargetSchemaUId)) {
 			options.ConditionalBaselineDesignPackageUId = recordedDesignPackageUId;
 			return CarryConditionalBaseline(options, metaFilePath, baseline, callerPinnedChecksum, selectorWarnings,
