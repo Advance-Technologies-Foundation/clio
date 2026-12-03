@@ -682,11 +682,14 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			// undo order; then a SysDcmSettings_ binding the re-bind added to a reused row is deleted as a binding only, so
 			// the shared settings row and the other cases' link rows on it stay.
 			await CleanUpAsync(context, created, null, null, string.Empty);
-			if (!boundBefore && created is not null && settingsBinding is not null
-				&& Text(created["settings"]!.AsObject(), "status") != "created") {
+			// A refused create answers no settings block and wrote nothing, so there is nothing to undo here; the
+			// ShouldHaveLanded above has already failed the test with the refusal's code.
+			bool reusedRow = created?["settings"] is JsonObject createdSettings
+				&& Text(createdSettings, "status") != "created";
+			if (!boundBefore && reusedRow && settingsBinding is not null) {
 				await DeleteCasePackageBindingAsync(context, settingsBinding);
 			}
-			if (created is not null && Text(created["settings"]!.AsObject(), "status") != "created") {
+			if (reusedRow) {
 				await TestContext.Error.WriteLineAsync($"The reused settings row of {Entity} keeps the filter column this "
 					+ "run set; the next filtered case on it sets its own.");
 			}
