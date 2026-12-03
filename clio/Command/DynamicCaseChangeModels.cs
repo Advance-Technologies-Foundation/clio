@@ -101,7 +101,7 @@ public static class DynamicCaseChangeRequirement {
 	/// the floor names the re-cut that carries it, and the guard fixture's capability probe
 	/// (<c>BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor</c>) checks the bytes, not the number.
 	/// </remarks>
-	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.249";
+	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.250";
 }
 
 /// <summary>

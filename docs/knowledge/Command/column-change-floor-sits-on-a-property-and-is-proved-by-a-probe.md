@@ -21,6 +21,6 @@ behind as a wrong request. A class-level floor would lock every case change behi
 
 **What breaks if you ignore it** — the version number alone proves nothing here: ENG-106719 cut 1.6.6.245-1.6.6.249
 on a branch without the object mode, so a floor of 249 was satisfied by an archive that cannot do the column change,
-and convergence saw equal versions and offered no update. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
+and convergence saw equal versions and offered no update. The floor is 1.6.6.250, the re-cut from the merged tree. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
 reads the archive's bytes for named types of the object mode; keep it when the floor moves, and move the floor
 only to a cut that contains the work.
