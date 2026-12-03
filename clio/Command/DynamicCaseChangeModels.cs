@@ -87,6 +87,22 @@ public static class DynamicCaseChangeRequirement {
 	/// release.
 	/// </remarks>
 	public const string MinimumProcessBuilderVersion = "1.6.6.230";
+
+	/// <summary>
+	/// The lowest CrtProcessBuilder version whose <c>ModifyCase</c> carries the object mode (ENG-106401): a change of
+	/// the object's stage or filter column, sent as <c>stageColumn</c>, <c>filterColumn</c>, <c>packageName</c>,
+	/// <c>deactivateCases</c>. Named in the tool description; not yet declared as a <c>[RequiresPackage]</c> floor.
+	/// </summary>
+	/// <remarks>
+	/// An older package reads the request through a DataContract binder that drops the four keys as unknown and answers
+	/// an ordinary case change by the object, so a column change would come back as a successful <c>unchanged</c> (or a
+	/// misleading <c>case-ambiguous</c>) with nothing changed. Until the bundled archive carries this version, a literal
+	/// floor would only fail the bundle pins, so <see cref="DynamicCaseService"/> refuses such an answer instead
+	/// (<see cref="DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange"/>). With the cut that bundles it, the
+	/// floor belongs on <see cref="ModifyDynamicCaseOptions.IsColumnChange"/> as a property-level
+	/// <c>[RequiresPackage]</c>.
+	/// </remarks>
+	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.245";
 }
 
 /// <summary>
@@ -118,6 +134,24 @@ public static class DynamicCaseModifyOutcomes {
 	/// <summary>Whether an outcome counts as a success of the call (exit code 0).</summary>
 	/// <param name="outcome">One of the outcome constants.</param>
 	public static bool IsSuccess(string outcome) => outcome is Planned or Modified or Unchanged;
+}
+
+/// <summary>
+/// The package's <c>errorCode</c> values of a <c>modify-dynamic-case</c> column change (the object mode of
+/// <c>ModifyCase</c>) that clio words a verdict for; every other code is passed through as it came.
+/// </summary>
+public static class DynamicCaseColumnChangeCodes {
+	/// <summary>
+	/// The column change would deactivate cases and the call did not carry the user's yes
+	/// (<c>deactivate-cases</c>); the result's <c>deactivatedCases</c> lists them with their running cases.
+	/// </summary>
+	public const string DeactivationConfirmationRequired = "deactivation-confirmation-required";
+
+	/// <summary>
+	/// clio's own code: the package answered a column change as a change of a case, without the column-change parts of
+	/// the answer, so it predates the object mode and changed nothing.
+	/// </summary>
+	public const string ProcessBuilderWithoutColumnChange = "process-builder-without-column-change";
 }
 
 #region Wire shape (ProcessDesignService.DescribeCase and ModifyCase)
@@ -154,6 +188,11 @@ public sealed class DynamicCaseSettingsRow {
 	/// <summary>The filter column the row names; absent when it names none.</summary>
 	[JsonPropertyName("filterColumnName")]
 	public string FilterColumnName { get; init; }
+
+	/// <summary>Any other member the package reports on the row (for example why a column change leaves it as it
+	/// is), passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 }
 
 /// <summary>The server's <c>DescribeCaseResult</c>.</summary>
@@ -317,6 +356,55 @@ public sealed record ModifyCaseRequest {
 	/// </summary>
 	[JsonPropertyName("filter")]
 	public CaseFilterPatch Filter { get; init; }
+
+	// The object mode (a column change of the object's settings row) below. The four wire keys are ENG-106401's
+	// D.2 contract; they are named here and nowhere else, so a rename on the package side is a one-line change.
+
+	/// <summary>Column change only: the package the settings row is re-bound into; <see langword="null"/> leaves the
+	/// choice to the package.</summary>
+	[JsonPropertyName("packageName")]
+	public string PackageName { get; init; }
+
+	/// <summary>Column change only: the object's new stage column; <see langword="null"/> keeps it.</summary>
+	[JsonPropertyName("stageColumn")]
+	public string StageColumn { get; init; }
+
+	/// <summary>Column change only: the object's new filter column, an empty string to clear it;
+	/// <see langword="null"/> keeps it.</summary>
+	[JsonPropertyName("filterColumn")]
+	public string FilterColumn { get; init; }
+
+	/// <summary>Column change only: the user's yes to deactivating the cases the change leaves on the old column;
+	/// null when not given, so the key is not sent to a package whose contract lacks it.</summary>
+	[JsonPropertyName("deactivateCases")]
+	public bool? DeactivateCases { get; init; }
+}
+
+/// <summary>
+/// A case a column change deactivates (or would deactivate, on a dry run or a
+/// <see cref="DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired"/> refusal); the same shape in the server
+/// answer and the result.
+/// </summary>
+public sealed class DynamicCaseDeactivatedCase {
+	/// <summary>The case's schema name.</summary>
+	[JsonPropertyName("caseName")]
+	public string CaseName { get; init; }
+
+	/// <summary>The package the case is in.</summary>
+	[JsonPropertyName("packageName")]
+	public string PackageName { get; init; }
+
+	/// <summary>True when that package does not accept changes; the case is deactivated all the same.</summary>
+	[JsonPropertyName("readOnly")]
+	public bool? ReadOnly { get; init; }
+
+	/// <summary>The case's running cases, which go on by the old column.</summary>
+	[JsonPropertyName("runningInstances")]
+	public int? RunningInstances { get; init; }
+
+	/// <summary>Any other member the package reports on the case, passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 }
 
 /// <summary>A change of a case's filter: a new filter, or its removal.</summary>
@@ -471,9 +559,18 @@ public sealed class ModifyCaseResponse {
 	[JsonPropertyName("runningInstances")]
 	public DynamicCaseRunningInstances RunningInstances { get; init; }
 
-	/// <summary>The object's settings row when a first filter sets its filter column; absent otherwise.</summary>
+	/// <summary>The object's settings row when a first filter sets its filter column, or the rows a column change
+	/// writes with the previous and the new columns; absent otherwise.</summary>
 	[JsonPropertyName("settings")]
 	public DynamicCaseSettings Settings { get; init; }
+
+	/// <summary>Column change only: the cases it deactivates (or would, or that wait for the user's yes).</summary>
+	[JsonPropertyName("deactivatedCases")]
+	public List<DynamicCaseDeactivatedCase> DeactivatedCases { get; init; }
+
+	/// <summary>Column change only: the object's other settings rows, which the change leaves as they are.</summary>
+	[JsonPropertyName("otherRows")]
+	public List<DynamicCaseSettingsRow> OtherRows { get; init; }
 
 	/// <summary>The link row added for an inactive member that had none, which the case designer needs to open it;
 	/// absent when it had one.</summary>
@@ -562,9 +659,18 @@ public sealed class ModifyDynamicCaseResult {
 	[JsonPropertyName("runningInstances")]
 	public DynamicCaseRunningInstances RunningInstances { get; init; }
 
-	/// <summary>The object's settings row when a first filter sets its filter column; absent otherwise.</summary>
+	/// <summary>The object's settings row when a first filter sets its filter column, or the rows a column change
+	/// writes with the previous and the new columns; absent otherwise.</summary>
 	[JsonPropertyName("settings")]
 	public DynamicCaseSettings Settings { get; init; }
+
+	/// <summary>Column change only: the cases it deactivates (or would, or that wait for the user's yes).</summary>
+	[JsonPropertyName("deactivatedCases")]
+	public List<DynamicCaseDeactivatedCase> DeactivatedCases { get; init; }
+
+	/// <summary>Column change only: the object's other settings rows, which the change leaves as they are.</summary>
+	[JsonPropertyName("otherRows")]
+	public List<DynamicCaseSettingsRow> OtherRows { get; init; }
 
 	/// <summary>The link row added for an inactive member that had none, which the case designer needs to open it;
 	/// absent when it had one.</summary>

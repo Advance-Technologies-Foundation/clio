@@ -517,4 +517,130 @@ public sealed class ModifyDynamicCaseToolTests {
 		refused.ExitCode.Should().NotBe(0, because: "a new filter and its removal contradict each other");
 		TextOf(refused).Should().Contain("invalid-request", because: "the refusal carries a stable code");
 	}
+
+	private const string ObjectIdentity = "\"environment-name\":\"dev\",\"entity-schema-name\":\" UsrOrder \"";
+
+	[Test]
+	[Category("Unit")]
+	[Description("A column change maps stage-column, filter-column, package-name, deactivate-cases and dry-run onto the options, trimmed, and is read as a column change.")]
+	public void ModifyDynamicCase_ShouldMapAColumnChange_ToTheResolvedCommand() {
+		// Arrange
+		ModifyDynamicCaseArgs args = Args("{" + ObjectIdentity + ",\"stage-column\":\" UsrStage \","
+			+ "\"filter-column\":\" UsrType \",\"package-name\":\" Custom \",\"deactivate-cases\":true,\"dry-run\":true}");
+
+		// Act
+		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "an object with new columns is a valid column change");
+		ModifyDynamicCaseOptions options = _resolved.Captured!;
+		options.EntitySchemaName.Should().Be("UsrOrder", because: "the object is forwarded trimmed");
+		options.StageColumn.Should().Be("UsrStage", because: "the new stage column is forwarded trimmed");
+		options.FilterColumn.Should().Be("UsrType", because: "the new filter column is forwarded trimmed");
+		options.PackageName.Should().Be("Custom", because: "the binding target is forwarded trimmed");
+		options.DeactivateCases.Should().BeTrue(because: "the user's yes is passed through");
+		options.DryRun.Should().BeTrue(because: "a dry run is passed through");
+		options.IsColumnChange.Should().BeTrue(because: "a new column makes the call a column change");
+		options.CaseName.Should().BeNull(because: "a column change names no case");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A blank filter-column is the request to clear the filter column: it reaches the options as an empty string, never as null, and deactivate-cases defaults to false.")]
+	public void ModifyDynamicCase_ShouldForwardABlankFilterColumn_AsTheRequestToClearIt() {
+		// Arrange
+		ModifyDynamicCaseArgs args = Args("{" + ObjectIdentity + ",\"filter-column\":\"  \"}");
+
+		// Act
+		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "clearing the filter column is a valid column change");
+		_resolved.Captured!.FilterColumn.Should().BeEmpty(because: "an empty filter column clears it");
+		_resolved.Captured.StageColumn.Should().BeNull(because: "the stage column is kept when not named");
+		_resolved.Captured.DeactivateCases.Should().BeFalse(because: "the user's yes is never assumed");
+		_resolved.Captured.IsColumnChange.Should().BeTrue(because: "clearing the filter column is a column change");
+	}
+
+	[TestCase("\"package-name\":\"Custom\"")]
+	[TestCase("\"deactivate-cases\":true")]
+	[Category("Unit")]
+	[Description("package-name and deactivate-cases belong to a column change: without stage-column or filter-column they are refused invalid-request before the command runs.")]
+	public void ModifyDynamicCase_ShouldRefuseColumnChangeArguments_OutsideAColumnChange(string argument) {
+		// Arrange
+		ModifyDynamicCaseArgs args = Args("{" + Identity + "," + argument + "}");
+
+		// Act
+		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0, because: "the argument has no meaning for a change of a case");
+		TextOf(result).Should().Contain("invalid-request", because: "the refusal carries a stable code")
+			.And.Contain("stage-column or filter-column", because: "the refusal names what the argument goes with");
+		_resolver.DidNotReceive().Resolve<ModifyDynamicCaseCommand>(Arg.Any<ModifyDynamicCaseOptions>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An explicit deactivate-cases=false without a column is not a column change and not refused: the call goes on as a change of the case.")]
+	public void ModifyDynamicCase_ShouldNotRefuseAFalseDeactivateCases_OutsideAColumnChange() {
+		// Arrange
+		ModifyDynamicCaseArgs args = Args("{" + Identity + ",\"deactivate-cases\":false}");
+
+		// Act
+		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "a no is no column-change request");
+		_resolved.Captured!.IsColumnChange.Should().BeFalse(because: "no column was named");
+		_resolved.Captured.DeactivateCases.Should().BeFalse(because: "the user's yes is never assumed");
+	}
+
+	[TestCase("\"environment-name\":\"dev\",\"case-name\":\"UsrOrderCase\",\"stage-column\":\"UsrStage\"",
+		"name the object by entity-schema-name")]
+	[TestCase("\"environment-name\":\"dev\",\"case-uid\":\"8a6c1f4e-0000-0000-0000-000000000001\","
+		+ "\"entity-schema-name\":\"UsrOrder\",\"filter-column\":\"UsrType\"", "name the object by entity-schema-name")]
+	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"stages\":[\"New\"]", "sent alone")]
+	[TestCase(ObjectIdentity + ",\"filter-column\":\"UsrType\",\"caption\":\"Orders\"", "sent alone")]
+	[TestCase(ObjectIdentity + ",\"filter-column\":\"UsrType\",\"remove-filter\":true", "sent alone")]
+	[TestCase(ObjectIdentity + ",\"filter-column\":\"UsrType\",\"enabled\":false", "sent alone")]
+	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"confirm-running-instances\":true", "sent alone")]
+	[TestCase(ObjectIdentity + ",\"stage-column\":\"  \"", "stage-column cannot be cleared")]
+	[TestCase(ObjectIdentity + ",\"stage-column\":\"UsrStage\",\"package-name\":\" \"", "package-name cannot be empty")]
+	[Category("Unit")]
+	[Description("A column change names the object only, goes alone, never clears the stage column and never sends a blank package: each is refused invalid-request before the command runs.")]
+	public void ModifyDynamicCase_ShouldRefuseAWrongColumnChange(string arguments, string reason) {
+		// Arrange
+		ModifyDynamicCaseArgs args = Args("{" + arguments + "}");
+
+		// Act
+		CommandExecutionResult result = _tool.ModifyDynamicCase(args);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0, because: "the column change is malformed");
+		TextOf(result).Should().Contain("invalid-request", because: "the refusal carries a stable code")
+			.And.Contain(reason, because: "the refusal says what to fix");
+		_resolver.DidNotReceive().Resolve<ModifyDynamicCaseCommand>(Arg.Any<ModifyDynamicCaseOptions>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The description, the column arguments and the unknown-key hint name the column change and its consent, so an agent finds them without the guide.")]
+	public void ModifyDynamicCase_ShouldDescribeTheColumnChange() {
+		// Arrange
+		string description = Description();
+
+		// Act
+		string deactivate = ParameterDescription("deactivate-cases");
+
+		// Assert
+		description.Should().Contain("stage-column").And.Contain("filter-column")
+			.And.Contain("deactivation-confirmation-required", because: "the description names the change and its refusal");
+		deactivate.Should().StartWith("Column change only. LEAVE IT OUT",
+			because: "the consent flag is never set by the agent on its own");
+		ParameterDescription("filter-column").Should().Contain("\"\" clears it", because: "clearing is a documented form");
+		ModifyDynamicCaseTool.ValidArgsHint.Should().Contain("stage-column").And.Contain("filter-column")
+			.And.Contain("package-name").And.Contain("deactivate-cases",
+				because: "an unknown key is answered with every valid argument");
+	}
 }

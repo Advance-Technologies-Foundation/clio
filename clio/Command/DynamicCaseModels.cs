@@ -436,6 +436,56 @@ public sealed class DynamicCaseSettings {
 	/// <summary>True when the call sets the filter column on a row that had none (planned, on a dry run).</summary>
 	[JsonPropertyName("filterColumnSet")]
 	public bool? FilterColumnSet { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column before the call; absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("previousStageColumnName")]
+	public string PreviousStageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column after the call (as it would be, on a
+	/// dry run); absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("stageColumnName")]
+	public string StageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the filter column before the call; absent when the row named
+	/// none, and outside a column change. Present with <see cref="FilterColumnName"/> absent means it was cleared.
+	/// </summary>
+	[JsonPropertyName("previousFilterColumnName")]
+	public string PreviousFilterColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the settings rows the call wrote (or would write), the object's
+	/// own row and its portal (SSP) twin when it has one; absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("rows")]
+	public List<DynamicCaseWrittenSettingsRow> Rows { get; init; }
+
+	/// <summary>Any other member the package reports on the settings, passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
+}
+
+/// <summary>One settings row a column change writes, as the package reports it.</summary>
+public sealed class DynamicCaseWrittenSettingsRow {
+	/// <summary>The <c>SysDcmSettings</c> row Id.</summary>
+	[JsonPropertyName("sysDcmSettingsId")]
+	public string SysDcmSettingsId { get; init; }
+
+	/// <summary>Which row it is: the object's own row (<c>main</c>) or its portal twin (<c>ssp</c>).</summary>
+	[JsonPropertyName("role")]
+	public string Role { get; init; }
+
+	/// <summary>What the call did to the row: for example <c>created</c>, <c>updated</c> or <c>planned</c>.</summary>
+	[JsonPropertyName("status")]
+	public string Status { get; init; }
+
+	/// <summary>Any other member the package reports on the row, passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 }
 
 /// <summary>What one written artifact needs before it takes effect.</summary>

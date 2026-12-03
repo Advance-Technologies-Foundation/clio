@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Clio.Command;
 using Clio.Common;
 using Clio.Package;
@@ -1042,6 +1045,158 @@ public sealed class DynamicCaseServiceTests {
 		_session.Received(1).Modify(Arg.Is<ModifyCaseRequest>(request =>
 			request.ConfirmStageRecords == null && request.ConfirmValueRename == null
 			&& request.ConfirmAllRecords == null));
+	}
+
+	[Test]
+	[Description("A column change reaches ModifyCase's object mode under the D.2 wire keys: packageName, stageColumn, an empty filterColumn kept as the request to clear it, and deactivateCases; the case keys stay out.")]
+	public void Modify_ShouldSendAColumnChange_UnderTheObjectModeKeys() {
+		// Arrange
+		ModifyCaseRequest sent = null;
+		_session.Modify(Arg.Do<ModifyCaseRequest>(request => sent = request)).Returns(
+			new DynamicCaseReply<ModifyCaseResponse>(DynamicCaseReplyKind.Envelope,
+				new ModifyCaseResponse { Success = true, Outcome = "planned" }, null));
+		ModifyDynamicCaseOptions options = new() {
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", FilterColumn = "",
+			PackageName = "Custom", DeactivateCases = true, DryRun = true
+		};
+
+		// Act
+		_service.Modify(options);
+
+		// Assert
+		JsonObject wire = JsonNode.Parse(JsonSerializer.Serialize(sent, new JsonSerializerOptions {
+			DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+		}))!.AsObject();
+		wire["entitySchemaName"]!.GetValue<string>().Should().Be("UsrOrder", because: "object mode names the object");
+		wire["stageColumn"]!.GetValue<string>().Should().Be("UsrStage", because: "the new stage column is sent");
+		wire["filterColumn"]!.GetValue<string>().Should().BeEmpty(because: "an empty filter column clears it and must reach the package");
+		wire["packageName"]!.GetValue<string>().Should().Be("Custom", because: "the binding target is sent");
+		wire["deactivateCases"]!.GetValue<bool>().Should().BeTrue(because: "the user's yes is sent");
+		wire["validateOnly"]!.GetValue<bool>().Should().BeTrue(because: "a dry run is sent as validateOnly");
+		wire.ContainsKey("caseName").Should().BeFalse(because: "a column change names no case");
+		wire.ContainsKey("stages").Should().BeFalse(because: "a column change sends no stages");
+	}
+
+	[Test]
+	[Description("A modify of a case sends none of the column-change keys, so a package without the object mode never sees them.")]
+	public void Modify_ShouldLeaveTheColumnChangeKeysOut_ForAChangeOfACase() {
+		// Arrange
+		ModifyCaseRequest sent = null;
+		_session.Modify(Arg.Do<ModifyCaseRequest>(request => sent = request)).Returns(
+			new DynamicCaseReply<ModifyCaseResponse>(DynamicCaseReplyKind.Envelope,
+				new ModifyCaseResponse { Success = true, Outcome = "planned" }, null));
+
+		// Act
+		_service.Modify(ModifyOptions(dryRun: true));
+
+		// Assert
+		sent.PackageName.Should().BeNull(because: "no binding target was named");
+		sent.StageColumn.Should().BeNull(because: "the stage column is not changed");
+		sent.FilterColumn.Should().BeNull(because: "the filter column is not changed");
+		sent.DeactivateCases.Should().BeNull(because: "a yes not given is an absent key, not false");
+	}
+
+	[Test]
+	[Description("A column change without the user's yes sends no deactivateCases key at all, so the package answers with the cases to confirm instead of reading a false.")]
+	public void Modify_ShouldLeaveDeactivateCasesOut_WhenAColumnChangeHasNoYes() {
+		// Arrange
+		ModifyCaseRequest sent = null;
+		_session.Modify(Arg.Do<ModifyCaseRequest>(request => sent = request)).Returns(
+			new DynamicCaseReply<ModifyCaseResponse>(DynamicCaseReplyKind.Envelope,
+				new ModifyCaseResponse { Success = true, Outcome = "planned" }, null));
+
+		// Act
+		_service.Modify(new ModifyDynamicCaseOptions {
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", DryRun = true
+		});
+
+		// Assert
+		sent.DeactivateCases.Should().BeNull(because: "a yes not given is an absent key, not false");
+		sent.FilterColumn.Should().BeNull(because: "a filter column not named is kept, not cleared");
+	}
+
+	[TestCase("{\"success\":true,\"outcome\":\"unchanged\",\"case\":null}")]
+	[TestCase("{\"success\":true,\"outcome\":\"planned\",\"settings\":{\"sysDcmSettingsId\":\"r1\"}}")]
+	[TestCase("{\"success\":false,\"outcome\":\"refused\",\"errorCode\":\"case-ambiguous\",\"errorMessage\":\"Two cases.\"}")]
+	[Description("A package before the object mode drops the column keys and answers a change of a case: a success without the column-change parts, or case-ambiguous. A column change refuses that answer as process-builder-without-column-change naming the version it needs, so it never reads as done.")]
+	public void Modify_ShouldRefuseAColumnChange_AnsweredAsAChangeOfACase(string answer) {
+		// Arrange
+		_session.Modify(Arg.Any<ModifyCaseRequest>()).Returns(new DynamicCaseReply<ModifyCaseResponse>(
+			DynamicCaseReplyKind.Envelope, JsonSerializer.Deserialize<ModifyCaseResponse>(answer)!, null));
+
+		// Act
+		ModifyDynamicCaseResult result = _service.Modify(new ModifyDynamicCaseOptions {
+			Environment = Env, EntitySchemaName = "UsrOrder", FilterColumn = "UsrType"
+		});
+
+		// Assert
+		result.Success.Should().BeFalse(because: "nothing was changed");
+		result.Outcome.Should().Be(DynamicCaseModifyOutcomes.Refused, because: "the package predates the column change");
+		result.ErrorCode.Should().Be(DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange,
+			because: "the code names a package that is behind, not a wrong request");
+		result.ErrorMessage.Should().Contain(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
+			because: "the message names the version that carries the column change");
+	}
+
+	[Test]
+	[Description("The same success without column-change parts is passed through for a change of a case: the guard applies to column changes only.")]
+	public void Modify_ShouldPassAnUnchangedCaseThrough_WhenItIsNotAColumnChange() {
+		// Arrange
+		_session.Modify(Arg.Any<ModifyCaseRequest>()).Returns(new DynamicCaseReply<ModifyCaseResponse>(
+			DynamicCaseReplyKind.Envelope, new ModifyCaseResponse { Success = true, Outcome = "unchanged" }, null));
+
+		// Act
+		ModifyDynamicCaseResult result = _service.Modify(ModifyOptions());
+
+		// Assert
+		result.Success.Should().BeTrue(because: "an unchanged case is a success");
+		result.Outcome.Should().Be(DynamicCaseModifyOutcomes.Unchanged, because: "the outcome is passed through");
+	}
+
+	[Test]
+	[Description("The column change's answer is passed through: settings with the previous and new columns, the rows and bindings, deactivatedCases with read-only and running counts, otherRows, notes, and the deactivation-confirmation-required refusal; a member the model does not name survives in extension data.")]
+	public void Modify_ShouldPassTheColumnChangeAnswerThrough() {
+		// Arrange
+		const string answer = "{\"success\":false,\"outcome\":\"refused\",\"errorCode\":\"deactivation-confirmation-required\","
+			+ "\"errorMessage\":\"Ask the user.\",\"settings\":{\"previousStageColumnName\":\"UsrStatus\","
+			+ "\"stageColumnName\":\"UsrStage\",\"previousFilterColumnName\":\"UsrType\",\"bindings\":[\"SysDcmSettings_1\"],"
+			+ "\"rows\":[{\"sysDcmSettingsId\":\"r1\",\"role\":\"main\",\"status\":\"planned\",\"portal\":false}]},"
+			+ "\"deactivatedCases\":[{\"caseName\":\"UsrOrderCase\",\"packageName\":\"Custom\",\"readOnly\":false,"
+			+ "\"runningInstances\":3,\"caption\":\"Orders\"}],"
+			+ "\"otherRows\":[{\"sysDcmSettingsId\":\"r2\",\"stageColumnName\":\"UsrStatus\",\"hasFilterColumn\":false,"
+			+ "\"reason\":\"section row\"}],\"notes\":[\"n1\"]}";
+		ModifyCaseResponse response = JsonSerializer.Deserialize<ModifyCaseResponse>(answer)!;
+		_session.Modify(Arg.Any<ModifyCaseRequest>()).Returns(new DynamicCaseReply<ModifyCaseResponse>(
+			DynamicCaseReplyKind.Envelope, response, null));
+
+		// Act
+		ModifyDynamicCaseResult result = _service.Modify(new ModifyDynamicCaseOptions {
+			Environment = Env, EntitySchemaName = "UsrOrder", StageColumn = "UsrStage", FilterColumn = ""
+		});
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a refusal is not a success");
+		result.ErrorCode.Should().Be(DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired,
+			because: "the package's code is passed through");
+		result.Settings.PreviousStageColumnName.Should().Be("UsrStatus", because: "the previous stage column is shown");
+		result.Settings.StageColumnName.Should().Be("UsrStage", because: "the new stage column is shown");
+		result.Settings.PreviousFilterColumnName.Should().Be("UsrType", because: "the previous filter column is shown");
+		result.Settings.FilterColumnName.Should().BeNull(because: "a cleared filter column is absent");
+		result.Settings.Rows.Should().ContainSingle(because: "one row is written").Which.Role.Should().Be("main",
+			because: "the row says which one it is");
+		result.Settings.Rows[0].ExtensionData.Should().ContainKey("portal",
+			because: "a member of a written row the model does not name is passed through");
+		result.Settings.Bindings.Should().Equal(["SysDcmSettings_1"], because: "the bindings are passed through");
+		result.DeactivatedCases.Should().ContainSingle(because: "one case waits for the user's yes");
+		result.DeactivatedCases[0].RunningInstances.Should().Be(3, because: "the running cases are shown to the user");
+		result.DeactivatedCases[0].ExtensionData.Should().ContainKey("caption",
+			because: "a member the model does not name is passed through");
+		result.OtherRows.Should().ContainSingle(because: "the row left as it is is named")
+			.Which.ExtensionData.Should().ContainKey("reason", because: "its unnamed members are passed through");
+		result.Notes.Should().Equal(["n1"], because: "the notes are passed through");
+		JsonObject document = JsonNode.Parse(JsonSerializer.Serialize(result))!.AsObject();
+		document["deactivatedCases"]![0]!["caption"]!.GetValue<string>().Should().Be("Orders",
+			because: "the result document carries the unnamed member on to the agent");
 	}
 
 	[Test]

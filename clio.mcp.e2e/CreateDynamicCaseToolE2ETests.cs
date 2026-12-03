@@ -74,6 +74,12 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	/// </summary>
 	private const string StageValueBindingPackageVersion = "1.6.6.232";
 
+	/// <summary>
+	/// The first CrtProcessBuilder whose ModifyCase carries the object mode, a change of the object's stage or filter
+	/// column (ENG-106401). Not a clio floor yet: until the cut ships, a test that needs it is ignored on an older package.
+	/// </summary>
+	private const string ColumnChangePackageVersion = "1.6.6.245";
+
 	/// <summary>The member only a describe result document carries; it has no outcome.</summary>
 	private const string DescribeMarker = "cases";
 
@@ -269,6 +275,106 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		(await SettingsRowsAsync(context)).GetArrayLength().Should().Be(settingsBefore,
 			because: "a refusal writes no settings row");
 	}
+
+	[Test]
+	[Description("The column-change arguments are bound over stdio and a malformed column change is refused invalid-request by clio before any server call: package-name without a column, a column change that names a case, a cleared stage column, and a column change sent with a case change. Nothing is written.")]
+	[AllureName("modify-dynamic-case refuses a malformed column change")]
+	public async Task ModifyDynamicCase_ShouldRefuseAMalformedColumnChange_AndWriteNothing() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		int settingsBefore = (await SettingsRowsAsync(context)).GetArrayLength();
+		(Dictionary<string, object?> Call, string Reason)[] calls = [
+			(new() { ["entity-schema-name"] = Entity, ["package-name"] = Package }, "go with stage-column or filter-column"),
+			(new() { ["case-name"] = Entity + "Case", ["stage-column"] = StageColumn },
+				"name the object by entity-schema-name"),
+			(new() { ["entity-schema-name"] = Entity, ["stage-column"] = "" }, "stage-column cannot be cleared"),
+			(new() { ["entity-schema-name"] = Entity, ["filter-column"] = FilterColumn, ["caption"] = "E2E" }, "sent alone"),
+			// An empty filter-column must survive the stdio binding as "": only then is it a column change, which the
+			// caption next to it makes clio refuse as one.
+			(new() { ["entity-schema-name"] = Entity, ["filter-column"] = "", ["caption"] = "E2E" }, "sent alone")
+		];
+
+		// Act
+		List<(CallToolResult Result, string Reason)> results = [];
+		foreach ((Dictionary<string, object?> call, string reason) in calls) {
+			call["environment-name"] = context.EnvironmentName;
+			call["dry-run"] = true;
+			results.Add((await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, call), reason));
+		}
+
+		// Assert
+		foreach ((CallToolResult result, string reason) in results) {
+			ShouldBeRefused(result, "clio refuses a malformed column change before it reaches the package");
+			LogText(result).Should().Contain("[invalid-request]", because: "clio names the stable code")
+				.And.Contain(reason, because: "the refusal names the rule the call broke");
+		}
+		(await SettingsRowsAsync(context)).GetArrayLength().Should().Be(settingsBefore,
+			because: "a refusal writes no settings row");
+	}
+
+	[Test]
+	[Description("A filter-column change on an object with an enabled case, as the Cases page does it: without deactivate-cases the dry run is refused deactivation-confirmation-required and names the case in deactivatedCases; with it the dry run answers planned with the new filter column in settings and the case in deactivatedCases, and nothing is written: the case stays enabled.")]
+	[AllureName("modify-dynamic-case plans a filter-column change and asks before deactivating")]
+	// Explicit until the bundled CrtProcessBuilder carries the object mode: the ProcessDesigner lane installs the
+	// bundled archive and fails, rather than ignores, a test whose package floor is above it. Drop this with the rebundle.
+	[Explicit("Needs CrtProcessBuilder " + DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion
+		+ ", above the bundled archive until the ENG-106401 rebundle.")]
+	public async Task ModifyDynamicCase_ShouldPlanAColumnChange_AndAskBeforeDeactivating() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync(ColumnChangePackageVersion);
+		JsonObject? created = null;
+		try {
+			CallToolResult createCall = await CallAsync(context, WithoutBar());
+			IgnoreWhenProcessBuilderIsBehind(ToolText(createCall), MinimumPackageVersion);
+			created = ResultOf(createCall);
+			ShouldHaveLanded(createCall, "the seeded object takes a case");
+			string caseName = CaseNameOf(created);
+			// The settings row outlives the cases on it, so an earlier run may have set its filter column already; the
+			// other Contact lookup of every object makes this a change whichever one is stored.
+			string filterColumn = Text(created["settings"]!.AsObject(), "filterColumnName") == FilterColumn
+				? "ModifiedBy"
+				: FilterColumn;
+			Dictionary<string, object?> columnChange = new() {
+				["environment-name"] = context.EnvironmentName,
+				["entity-schema-name"] = Entity,
+				["filter-column"] = filterColumn,
+				["package-name"] = Package,
+				["dry-run"] = true
+			};
+
+			// Act
+			CallToolResult unconfirmed = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, columnChange);
+			if (Text(ResultOf(unconfirmed), "errorCode") == DynamicCaseColumnChangeCodes.ProcessBuilderWithoutColumnChange) {
+				ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(
+					$"The stand's CrtProcessBuilder predates the column change ({ColumnChangePackageVersion}).");
+			}
+			columnChange["deactivate-cases"] = true;
+			CallToolResult planned = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, columnChange);
+
+			// Assert
+			ShouldBeRefusedOnce(unconfirmed, "a column change deactivates the case, so the user agrees first");
+			JsonObject refusal = ResultOf(unconfirmed);
+			Text(refusal, "errorCode").Should().Be("deactivation-confirmation-required",
+				because: "the code names the yes that is missing");
+			DeactivatedNames(refusal).Should().Contain(caseName, because: "the refusal lists the cases to show the user");
+			ShouldHaveLanded(planned, "with the user's yes the dry run plans the change");
+			JsonObject plan = ResultOf(planned);
+			Text(plan, "outcome").Should().Be("planned", because: "a dry run writes nothing");
+			Text(plan["settings"]!.AsObject(), "filterColumnName").Should().Be(filterColumn,
+				because: "settings shows the filter column the row would name");
+			DeactivatedNames(plan).Should().Contain(caseName, because: "the plan names the case it would deactivate");
+			JsonObject after = await DescribeCaseAsync(context, created);
+			after["enabled"]!.GetValue<bool>().Should().BeTrue(because: "a dry run deactivates nothing");
+		} finally {
+			await CleanUpAsync(context, created, null, null, string.Empty);
+		}
+	}
+
+	private static List<string> DeactivatedNames(JsonObject result) =>
+		[.. (result["deactivatedCases"] as JsonArray ?? []).Select(item => Text(item!.AsObject(), "caseName")!)];
 
 	[Test]
 	[Description("describe-dynamic-case by object reads the case create wrote: one case, enabled, the stages in the UsrPosition order, no running case and no stage group.")]

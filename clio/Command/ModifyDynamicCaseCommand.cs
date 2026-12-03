@@ -57,6 +57,32 @@ public sealed class ModifyDynamicCaseOptions : EnvironmentOptions {
 
 	/// <summary>Run every check and return the planned change without writing anything.</summary>
 	public bool DryRun { get; set; }
+
+	/// <summary>
+	/// Column change only: the package the object's settings row is re-bound into; <see langword="null"/> leaves the
+	/// choice to the package.
+	/// </summary>
+	public string PackageName { get; set; }
+
+	/// <summary>Column change only: the object's new stage column; <see langword="null"/> keeps it.</summary>
+	public string StageColumn { get; set; }
+
+	/// <summary>
+	/// Column change only: the object's new filter column, <see cref="string.Empty"/> to clear it;
+	/// <see langword="null"/> keeps it.
+	/// </summary>
+	public string FilterColumn { get; set; }
+
+	/// <summary>Column change only: the user's yes to deactivating the cases the change leaves on the old column.</summary>
+	public bool DeactivateCases { get; set; }
+
+	/// <summary>
+	/// True when the call changes the object's stage or filter column (the object mode of <c>ModifyCase</c>) rather
+	/// than a case. An older package drops the column keys as unknown and answers a plain case change, which
+	/// <see cref="IDynamicCaseService.Modify"/> turns into a refusal (see
+	/// <see cref="DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion"/>).
+	/// </summary>
+	public bool IsColumnChange => StageColumn is not null || FilterColumn is not null;
 }
 
 /// <summary>
@@ -82,7 +108,7 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 				throw new InvalidOperationException("environment-name is required and cannot be empty.");
 			}
 			ModifyDynamicCaseResult result = dynamicCaseService.Modify(options);
-			Report(result);
+			Report(result, options.IsColumnChange ? options.EntitySchemaName?.Trim() : null);
 			return result.Success ? 0 : 1;
 		} catch (Exception exception) {
 			logger.WriteError(exception.Message);
@@ -92,7 +118,12 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 
 	/// <summary>The one-line verdict of an outcome, the sentence an agent repeats to the user.</summary>
 	/// <param name="result">The result document.</param>
-	internal static string Verdict(ModifyDynamicCaseResult result) {
+	/// <param name="columnChangeObject">The object whose stage or filter column the call changes; <see langword="null"/>
+	/// for a change of a case.</param>
+	internal static string Verdict(ModifyDynamicCaseResult result, string columnChangeObject = null) {
+		if (columnChangeObject is not null) {
+			return ColumnChangeVerdict(result, columnChangeObject);
+		}
 		string name = result.Case?.SchemaName ?? "the case";
 		return result.Outcome switch {
 			DynamicCaseModifyOutcomes.Planned => $"Dry run: the change to '{name}' is planned as the diff shows."
@@ -109,8 +140,28 @@ public class ModifyDynamicCaseCommand(IDynamicCaseService dynamicCaseService, IL
 		};
 	}
 
-	private void Report(ModifyDynamicCaseResult result) {
-		string verdict = Verdict(result) + DynamicCaseWarningsHint.For(result.Warnings, beforeAnyWrite: true);
+	// A column change has no case block: it names the object, and what it did is in settings and deactivatedCases.
+	private static string ColumnChangeVerdict(ModifyDynamicCaseResult result, string entitySchemaName) {
+		int deactivated = result.DeactivatedCases?.Count ?? 0;
+		return result.Outcome switch {
+			DynamicCaseModifyOutcomes.Planned => $"Dry run: the case column change of '{entitySchemaName}' is planned as "
+				+ $"settings shows; it deactivates {deactivated} case(s) (deactivatedCases)." + NothingWritten,
+			DynamicCaseModifyOutcomes.Modified => $"The case columns of '{entitySchemaName}' changed as settings shows; "
+				+ $"{deactivated} case(s) deactivated (deactivatedCases).",
+			DynamicCaseModifyOutcomes.Unchanged => $"The case columns of '{entitySchemaName}' already match the request; "
+				+ "nothing was written.",
+			DynamicCaseModifyOutcomes.FailedRestored => $"The column change failed [{result.ErrorCode}] and the settings "
+				+ $"and the cases were restored as they were: {result.ErrorMessage}",
+			DynamicCaseModifyOutcomes.FailedLeftover => $"The column change failed [{result.ErrorCode}] and could not be "
+				+ $"fully undone: {result.ErrorMessage} Left behind: {string.Join("; ", result.Leftovers ?? [])}.",
+			DynamicCaseModifyOutcomes.Unknown => result.ErrorMessage,
+			_ => DynamicCaseRefusalVerdict.For(result.ErrorCode, result.ErrorMessage, NothingWritten)
+		};
+	}
+
+	private void Report(ModifyDynamicCaseResult result, string columnChangeObject) {
+		string verdict = Verdict(result, columnChangeObject)
+			+ DynamicCaseWarningsHint.For(result.Warnings, beforeAnyWrite: true);
 		if (result.Success) {
 			logger.WriteInfo(verdict);
 		} else {
