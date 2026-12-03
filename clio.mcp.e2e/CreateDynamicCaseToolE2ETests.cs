@@ -238,7 +238,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 	}
 
 	[Test]
-	[Description("The filter arguments are bound over stdio and refused before any write: deactivate-unfiltered without a filter and filter with remove-filter as invalid-request by clio, a filter on a text column as filter-column-name-invalid by the server.")]
+	[Description("The filter arguments are bound over stdio and refused before any write: deactivate-unfiltered without a filter and filter with remove-filter as invalid-request by clio, a filter on a text column as filter-column-invalid by the server.")]
 	[AllureName("create-dynamic-case and modify-dynamic-case refuse wrong filter arguments")]
 	public async Task DynamicCase_ShouldRefuseWrongFilterArguments_AndWriteNothing() {
 		// Arrange
@@ -268,7 +268,7 @@ public sealed class CreateDynamicCaseToolE2ETests {
 		ShouldBeRefused(deactivateAlone, "deactivate-unfiltered disables a case only to let a filtered one start");
 		LogText(deactivateAlone).Should().Contain("[invalid-request]", because: "clio names the stable code");
 		ShouldBeRefusedOnce(textFilter, "a filter column must be a lookup of the object");
-		Text(ResultOf(textFilter), "errorCode").Should().Be("filter-column-name-invalid", because: "the code names the reason");
+		Text(ResultOf(textFilter), "errorCode").Should().Be("filter-column-invalid", because: "the code names the reason");
 		ShouldBeRefused(filterAndRemove, "a filter and its removal contradict each other");
 		LogText(filterAndRemove).Should().Contain("[invalid-request]", because: "clio names the stable code");
 		(await CaseSchemaRowsAsync(context)).GetArrayLength().Should().Be(casesBefore, because: "a refusal writes nothing");
