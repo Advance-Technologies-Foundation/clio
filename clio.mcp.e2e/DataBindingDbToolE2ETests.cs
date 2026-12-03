@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -194,6 +194,79 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			because: "the folder must describe the database binding, not a newly generated one");
 		string dataJson = await File.ReadAllTextAsync(Path.Combine(bindingDirectoryPath, "data.json"));
 		dataJson.Should().ContainEquivalentOf(rowId, because: "data.json carries the stored row of the binding");
+	}
+
+	[Test]
+	[Description("Keeps the stored 'update on install' mark on a binding column when upsert-data-binding-row-db re-saves the binding, so a row upsert into a binding written by the case designer or the case tools does not stop an install from renaming the value on the target environment.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureTag(UpsertRowDbToolName)]
+	[AllureName("upsert-data-binding-row-db keeps the stored update-on-install mark")]
+	[AllureDescription("Creates a Lookup binding with one row through create-data-binding-db, marks its Name column 'update on install' in SysPackageSchemaDataColumn with odata-update (as the case tools do for a renamed stage value), upserts a second row with upsert-data-binding-row-db, and verifies with odata-read that the re-saved binding still marks Name and still keys on Id.")]
+	public async Task UpsertDataBindingRowDb_Should_Keep_Stored_Force_Update_Mark() {
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string bindingName = $"UsrForceKeepE2E{arrangeContext.PackageName}";
+		CommandExecutionActResult createResult = await ActCommandAsync(
+			arrangeContext,
+			CreateDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = "Lookup",
+				["binding-name"] = bindingName,
+				["rows"] = $"[{{\"values\":{{\"Name\":\"E2E force keep {arrangeContext.PackageName}\"}}}}]"
+			});
+		AssertCommandExitCode(createResult, 0, "the binding must exist before its column is marked");
+		string registrationId = await ReadSingleIdAsync(arrangeContext, "SysPackageSchemaData", "Name", bindingName);
+		string nameColumnId = (await ReadBindingColumnAsync(arrangeContext, registrationId, "Name"))
+			.GetProperty("Id").GetString()!;
+		CommandExecutionActResult markResult = await ActCommandAsync(
+			arrangeContext,
+			ODataUpdateToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["entity"] = "SysPackageSchemaDataColumn",
+				["id"] = nameColumnId,
+				["data"] = new Dictionary<string, object?> { ["IsForceUpdate"] = true },
+				["confirm"] = true
+			});
+		ODataWriteResponse markResponse = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(markResult.CallResult);
+		markResponse.Success.Should().BeTrue(
+			because: $"the Name column must be marked 'update on install' before the upsert. Error: {markResponse.Error}");
+
+		// Act
+		CommandExecutionActResult upsertResult = await ActCommandAsync(
+			arrangeContext,
+			UpsertRowDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName,
+				["values"] = $"{{\"Id\":\"{System.Guid.NewGuid()}\",\"Name\":\"E2E force keep second {arrangeContext.PackageName}\"}}"
+			});
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ReadDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName
+			});
+		System.Text.Json.JsonElement nameColumn = await ReadBindingColumnAsync(arrangeContext, registrationId, "Name");
+		System.Text.Json.JsonElement idColumn = await ReadBindingColumnAsync(arrangeContext, registrationId, "Id");
+
+		// Assert
+		AssertToolCallSucceeded(upsertResult);
+		AssertCommandExitCode(upsertResult, 0, "upsert-data-binding-row-db should add the row and re-save the binding");
+		AssertCommandExitCode(readResult, 0, "read-data-binding-db must read the re-saved binding");
+		AssertOutputContains(readResult, "rows:    2",
+			"the upsert must have re-saved the binding with both rows, so the marks below come from that re-save");
+		nameColumn.GetProperty("Id").GetString().Should().NotBe(nameColumnId,
+			because: "SaveSchema rewrites the column rows, so the mark below was written by the re-save, not left over");
+		nameColumn.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(
+			because: "the re-save must keep the stored 'update on install' mark on Name");
+		idColumn.GetProperty("IsKey").GetBoolean().Should().BeTrue(
+			because: "the binding must still key on Id");
 	}
 
 	[Test]
@@ -686,6 +759,33 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			"the refusal must say the setting is SecureText so the caller ships only its definition");
 		AssertCommandExitCode(readResult, 1,
 			"the refused call must not leave a SysSettingsValue binding behind in the package");
+	}
+
+	/// <summary>Reads one stored column of a binding registration, with its key and "update on install" marks.</summary>
+	private static async Task<System.Text.Json.JsonElement> ReadBindingColumnAsync(
+		DataBindingDbArrangeContext arrangeContext, string registrationId, string columnName) {
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ODataReadToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["entity"] = "SysPackageSchemaDataColumn",
+				["select"] = new[] { "Id", "ColumnName", "IsKey", "IsForceUpdate" },
+				["filters"] = new {
+					all = new object[] {
+						new { field = "SysPackageSchemaDataId", op = "eq", value = registrationId },
+						new { field = "ColumnName", op = "eq", value = columnName }
+					}
+				},
+				["top"] = 2
+			});
+		ODataReadResponse response = EntitySchemaStructuredResultParser.Extract<ODataReadResponse>(readResult.CallResult);
+		response.Success.Should().BeTrue(
+			because: $"odata-read of the binding's {columnName} column must succeed. Error: {response.Error}");
+		System.Text.Json.JsonElement rows = response.Value!.Value;
+		rows.GetArrayLength().Should().Be(1,
+			because: $"the binding stores exactly one {columnName} column");
+		return rows[0];
 	}
 
 	private static async Task<string> ReadSingleIdAsync(

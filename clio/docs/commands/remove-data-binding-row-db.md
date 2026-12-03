@@ -29,6 +29,9 @@ Fetches bound rows via GetBoundSchemaData to locate the target row.
 Deletes the entity record via DeleteQuery.
 When rows remain, rebuilds SaveSchema metadata from the primary key plus the columns
 present in the remaining bound rows.
+A re-save of an existing binding keeps what it already stores: its install type and, for the
+columns it still delivers, its key columns and "update on install" marks (for example the mark
+on Name that the case designer or the case tools set on a stage value binding).
 On a SysSettingsValue binding, a remaining row of a SecureText setting refuses the
 removal before anything is deleted, so its secret never ships.
 When no rows remain, deletes the binding schema data record via DeletePackageSchemaDataRequest.

@@ -43,6 +43,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	private string _saveSchemaResponseJson = """{"success":true}""";
 	private string _deletePackageSchemaDataResponseJson = """{"success":true}""";
 	private string _settingValueTypesJson = NoSettingRowsJson;
+	private string _storedColumnsJson = NoSettingRowsJson;
 	private const string NoSettingRowsJson = """{"rows":[],"success":true}""";
 	private const string SecureTextSettingRowsJson = """{"rows":[{"Code":"UsrApiKey","ValueTypeName":"SecureText"}],"success":true}""";
 	private static readonly Guid SettingId = Guid.Parse("6a3b2c1d-0e9f-4a8b-9c7d-112233445566");
@@ -66,6 +67,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		_saveSchemaResponseJson = """{"success":true}""";
 		_deletePackageSchemaDataResponseJson = """{"success":true}""";
 		_settingValueTypesJson = NoSettingRowsJson;
+		_storedColumnsJson = NoSettingRowsJson;
 		_fileDesignModeStateReader.GetIsFileDesignModeEnabled().Returns(false);
 	}
 
@@ -413,6 +415,45 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		_logger.Received(1).WriteError(Arg.Is<string>(message =>
 			message.Contains("UsrApiKey") && message.Contains("SecureText") && message.Contains("SysSettings_<Code>")));
 		AssertNoRemoteWrite();
+	}
+
+	[Test]
+	[Description("Keeps the 'update on install' mark the case tools stored on Name when upsert-data-binding-row-db re-saves the binding, and reads that mark before it updates the row, so a failed read cannot leave an updated row behind a stale binding.")]
+	public void UpsertDataBindingRowDb_Should_Keep_Stored_Force_Update_Mark_Read_Before_The_Row_Write() {
+		// Arrange
+		_existingEntityNamesJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}","Name":"Existing row"}],"success":true}""";
+		_storedColumnsJson = """
+			{"success":true,"rows":[
+				{"ColumnName":"Id","IsKey":true,"IsForceUpdate":false},
+				{"ColumnName":"Name","IsKey":false,"IsForceUpdate":true}
+			]}
+			""";
+		UpsertDataBindingRowDbOptions options = new() {
+			Environment = "dev",
+			PackageName = PackageName,
+			BindingName = "SysSettings",
+			ValuesJson = $$"""{"Id":"{{ExistingRowId}}","Name":"Renamed row"}"""
+		};
+
+		// Act
+		int result = _upsertCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the upsert of an existing row must succeed");
+		List<(string Url, string Body)> posts = _applicationClient.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(IApplicationClient.ExecutePostRequest))
+			.Select(call => ((string)call.GetArguments()[0], (string)call.GetArguments()[1]))
+			.ToList();
+		int columnRead = posts.FindIndex(post => post.Body.Contains("\"rootSchemaName\":\"SysPackageSchemaDataColumn\""));
+		int rowWrite = posts.FindIndex(post => post.Url.Contains("UpdateQuery") || post.Url.Contains("InsertQuery"));
+		columnRead.Should().BeGreaterThan(-1, because: "the stored marks must be read");
+		columnRead.Should().BeLessThan(rowWrite, because: "the stored marks are read before the row changes");
+		string saveBody = posts.Single(post => post.Url.Contains("SaveSchema")).Body;
+		using JsonDocument document = JsonDocument.Parse(saveBody);
+		document.RootElement.GetProperty("columns").EnumerateArray()
+			.Single(column => column.GetProperty("name").GetString() == "Name")
+			.GetProperty("isForceUpdate").GetBoolean()
+			.Should().BeTrue(because: "the re-save must keep the stored mark on Name");
 	}
 
 	[Test]
@@ -1990,6 +2031,11 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
 			requestBody.Contains("\"rootSchemaName\":\"SysPackage\",", StringComparison.Ordinal)) {
 			return $$"""{"success":true,"rows":[{"Name":"{{PackageName}}","UId":"{{PackageUId}}","InstallType":0}]}""";
+		}
+
+		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
+			requestBody.Contains("\"rootSchemaName\":\"SysPackageSchemaDataColumn\"", StringComparison.Ordinal)) {
+			return _storedColumnsJson;
 		}
 
 		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
