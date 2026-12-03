@@ -81,7 +81,8 @@ exempt from the startup autoupdate (`Program.ShouldSkipUpdateCheck`), so a lint 
 publisher or swaps the request guide mid-run. A file that does not parse is a `syntax-error` finding (exit 0), not a
 failed run, so the toolkit still gets the other files' findings. `repeated-block-in-module` compares functions of at
 most `MaxComparedBlockSteps` steps and stops at `MaxComparedStepPairs` per module, smallest functions first: a huge
-module can miss a repeat among its largest functions, by design, to keep validate-page and module saves interactive.
+module can miss a repeat among its largest functions in validate-page and module saves, by design, to keep them
+interactive. `lint-page` (uncapped) applies neither bound, so it stays complete against the toolkit's `nearcopy.mjs`.
 The guide half is a regex (`crt.\w+Request`) over the published guide TEXT in clio-knowledge, so
 rewording that guide so it stops naming a request makes clio report the request as undocumented.
 `request-without-sender` runs only in `lint-page` (`PageLintOptions.Modules` set): `validate-page`

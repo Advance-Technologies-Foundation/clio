@@ -295,6 +295,9 @@ internal class PageBodyAstLinterPortedRulesTests {
 		+ "{ \"operation\": \"insert\", \"path\": [\"dataSources\"], \"propertyName\": \"MainDS\", "
 		+ "\"values\": { \"type\": \"crt.EntityDataSource\", \"config\": { \"entitySchemaName\": \"Account\" } } }]",
 		TestName = "insert of a renamed primary data source")]
+	[TestCase("[{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\", \"config\"], "
+		+ "\"values\": { \"entitySchemaName\": \"Account\" } }]",
+		TestName = "merge into the primary data source's config")]
 	[Description("The page's object is read from every model-config diff shape that defines the primary data source")]
 	public void Lint_ShouldReadPageObject_FromDataSourceDiffOperations(string modelConfigDiff) {
 		// Arrange
@@ -588,6 +591,23 @@ internal class PageBodyAstLinterPortedRulesTests {
 			because: "the small functions are compared first, within the budget, so the real repeat is still reported");
 		findings.Should().NotContain(f => ((string[])f.Data["functions"]).Contains("huge1"),
 			because: "a function of more than " + PageBodyAstLinter.MaxComparedBlockSteps + " steps is not compared");
+	}
+
+	[TestCase(true, true, TestName = "lint-page (uncapped): complete, the long repeat is reported")]
+	[TestCase(false, false, TestName = "validation and saves (capped): bounded, the long repeat is not compared")]
+	[Description("Two functions with the same 2,001 calls in order are a repeat; the uncapped lint-page path compares them, the bounded interactive path does not")]
+	public void LintModule_ShouldCompareFunctionsOverTheStepBound_OnlyWhenUncapped(bool uncapped, bool reported) {
+		// Arrange
+		int steps = PageBodyAstLinter.MaxComparedBlockSteps + 1;
+		string body = Module(LongFunction("first", steps) + LongFunction("second", steps) + "return { first, second };");
+
+		// Act
+		List<PageBodyLintFinding> findings = ModuleFindings(body, PageBodyAstLinter.RuleRepeatedBlockInModule,
+			new PageLintOptions {Uncapped = uncapped});
+
+		// Assert
+		findings.Any(f => ((string[])f.Data["functions"]).SequenceEqual(new[] {"first", "second"})).Should().Be(reported,
+			because: "lint-page must find every repeat the toolkit finds; only the interactive paths are bounded");
 	}
 
 	[Test]

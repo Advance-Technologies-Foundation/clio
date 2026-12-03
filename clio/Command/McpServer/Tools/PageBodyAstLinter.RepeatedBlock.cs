@@ -31,6 +31,7 @@ internal static partial class PageBodyAstLinter {
 	// Bounds on the in-order comparison (a longest common subsequence, steps x steps per pair), so the rule stays fast on
 	// interactive validation and module saves. A function of more steps than this is not compared: a block that long is
 	// no helper candidate. Past the per-module budget of compared step pairs, the remaining functions are not compared.
+	// The uncapped run (`lint-page`) applies neither bound: it must find every repeat the toolkit finds.
 	internal const int MaxComparedBlockSteps = 2_000;
 	internal const long MaxComparedStepPairs = 20_000_000;
 
@@ -50,7 +51,7 @@ internal static partial class PageBodyAstLinter {
 	private sealed record StepFacts(string Name, Node Anchor, Node Function, HashSet<string> Set, List<string> Plain);
 
 	private static void CheckRepeatedBlocks(Node moduleBody, LintFindingBudget budget) {
-		foreach (List<StepFacts> group in RepeatedBlocks(moduleBody)) {
+		foreach (List<StepFacts> group in RepeatedBlocks(moduleBody, budget.Uncapped)) {
 			string members = string.Join(", ", group.Select(f => $"`{f.Name}` (line {f.Anchor.Location.Start.Line})"));
 			budget.TryAdd(RuleRepeatedBlockInModule, group[0].Anchor,
 				() => $"{members} each write out the same block with other values. Extract one helper that takes those "
@@ -63,16 +64,17 @@ internal static partial class PageBodyAstLinter {
 	// Groups of two or more functions that each hold the same block, built around their smallest function: every
 	// other member holds every distinct step of it and its steps in their order (MinBlockOrder). A function nested in
 	// another, or one that calls the other, is not a repeat of it.
-	private static List<List<StepFacts>> RepeatedBlocks(Node moduleBody) {
+	private static List<List<StepFacts>> RepeatedBlocks(Node moduleBody, bool uncapped) {
+		int maxSteps = uncapped ? int.MaxValue : MaxComparedBlockSteps;
 		List<StepFacts> items = DescendantsAndSelf(moduleBody)
 			.Select(node => (Anchor: node, Named: NamedFunctionOf(node)))
 			.Where(x => x.Named.Name is not null)
 			.Select(x => StepFactsOf(x.Named.Name, x.Anchor, x.Named.Fn))
-			.Where(f => f.Set.Count >= MinBlockSteps && f.Plain.Count <= MaxComparedBlockSteps
+			.Where(f => f.Set.Count >= MinBlockSteps && f.Plain.Count <= maxSteps
 				&& f.Set.Count(step => !GenericSteps.Contains(step)) >= MinBlockOwnSteps)
 			.OrderBy(f => f.Set.Count).ThenBy(f => f.Anchor.Start).ToList();
 		List<List<StepFacts>> groups = new();
-		long pairsLeft = MaxComparedStepPairs;
+		long pairsLeft = uncapped ? long.MaxValue : MaxComparedStepPairs;
 		foreach (StepFacts item in items) {
 			List<List<StepFacts>> joined = groups.Where(group => SameBlock(group[0], item, ref pairsLeft)).ToList();
 			foreach (List<StepFacts> group in joined) {

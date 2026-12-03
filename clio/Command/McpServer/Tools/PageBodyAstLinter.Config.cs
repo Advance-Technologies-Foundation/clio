@@ -203,8 +203,9 @@ internal static partial class PageBodyAstLinter {
 
 	// The page's own object: the `entitySchemaName` of its primary data source (`primaryDataSourceName`, default PDS).
 	// The data source is found in every shape a model config writes it: as a property named after it (`modelConfig`,
-	// or a merge at `["dataSources"]`), as an insert at `["dataSources"]` with `propertyName` naming it, or as a merge
-	// at `["dataSources", "<name>"]`; in the last two the definition is the operation's `values`.
+	// or a merge at `["dataSources"]`), as an insert at `["dataSources"]` with `propertyName` naming it, as a merge at
+	// `["dataSources", "<name>"]` (the definition is the operation's `values`), or as a merge at
+	// `["dataSources", "<name>", "config"]` (the operation's `values` is the config itself).
 	private static string PageEntityOf(IReadOnlyList<Property> configSections) {
 		List<Node> modelNodes = configSections
 			.Where(p => TryGetStaticPropertyName(p) is "modelConfig" or "modelConfigDiff")
@@ -215,26 +216,30 @@ internal static partial class PageBodyAstLinter {
 			?? DefaultPrimaryDataSource;
 		IEnumerable<ObjectExpression> named = modelNodes.OfType<Property>()
 			.Where(p => TryGetStaticPropertyName(p) == primary).Select(p => p.Value).OfType<ObjectExpression>();
-		IEnumerable<ObjectExpression> operated = modelNodes.OfType<ObjectExpression>()
-			.Where(operation => DataSourceOperationTarget(operation) == primary)
-			.Select(operation => ValueOf(operation, "values")).OfType<ObjectExpression>();
-		return named.Concat(operated)
-			.Select(source => ValueOf(source, "config") is ObjectExpression config
-				? StringValueOf(config, "entitySchemaName") : null)
+		List<(ObjectExpression Values, bool IsConfig)> operated = modelNodes.OfType<ObjectExpression>()
+			.Select(operation => (Target: DataSourceOperationTarget(operation), Values: ValueOf(operation, "values")))
+			.Where(x => x.Target.Name == primary && x.Values is ObjectExpression)
+			.Select(x => ((ObjectExpression)x.Values, x.Target.IsConfig)).ToList();
+		IEnumerable<ObjectExpression> configs = named.Concat(operated.Where(x => !x.IsConfig).Select(x => x.Values))
+			.Select(source => ValueOf(source, "config")).OfType<ObjectExpression>()
+			.Concat(operated.Where(x => x.IsConfig).Select(x => x.Values));
+		return configs.Select(config => StringValueOf(config, "entitySchemaName"))
 			.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
 	}
 
 	// The data source a model-config diff operation defines: `propertyName` of an operation at `["dataSources"]`, or
-	// the second step of an operation at `["dataSources", "<name>"]`. Null for any other operation.
-	private static string DataSourceOperationTarget(ObjectExpression operation) {
+	// the second step of an operation at `["dataSources", "<name>"]`; `IsConfig` when the path goes on to `"config"`,
+	// so the operation's values are the data source's config. A null name for any other operation.
+	private static (string Name, bool IsConfig) DataSourceOperationTarget(ObjectExpression operation) {
 		if (ValueOf(operation, "path") is not ArrayExpression path
 			|| path.Elements.FirstOrDefault() is not Literal {Value: "dataSources"}) {
-			return null;
+			return (null, false);
 		}
 		return path.Elements.Count switch {
-			1 => StringValueOf(operation, "propertyName"),
-			2 => (path.Elements[1] as Literal)?.Value as string,
-			_ => null
+			1 => (StringValueOf(operation, "propertyName"), false),
+			2 => ((path.Elements[1] as Literal)?.Value as string, false),
+			3 when path.Elements[2] is Literal {Value: "config"} => ((path.Elements[1] as Literal)?.Value as string, true),
+			_ => (null, false)
 		};
 	}
 
