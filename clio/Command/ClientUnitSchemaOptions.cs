@@ -331,16 +331,19 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 	}
 
 	// An explicit layer is loaded and saved by UId, so it must be checked to BE a layer of the named client unit
-	// schema: a UId copied from another schema would otherwise receive this body.
+	// schema: a UId copied from another schema would otherwise receive this body. The same UId can also be stored in
+	// several packages, and the designer service loads it by UId alone, so a schema-only target is exact only while
+	// one package holds that UId; a shared UId is refused here — checksum or not — and needs target-package-uid.
 	private bool TryVerifyTargetSchema(
 		ClientUnitSchemaUpdateOptions options,
 		out string schemaUId,
 		out ClientUnitSchemaUpdateResponse response) {
 		schemaUId = null;
 		string targetUId = options.TargetSchemaUId.Trim();
-		(JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
-			_applicationClient, _serviceUrlBuilder, targetUId, (NameColumn, NameColumn));
-		if (row is null) {
+		(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
+			_applicationClient, _serviceUrlBuilder, targetUId,
+			(NameColumn, NameColumn), (PackageUIdColumn, PackageUIdColumnPath));
+		if (rows is null) {
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
@@ -350,13 +353,24 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			};
 			return false;
 		}
-		string actualName = row[NameColumn]?.ToString();
-		if (!string.Equals(actualName, options.SchemaName, StringComparison.OrdinalIgnoreCase)) {
+		JToken otherSchemaRow = rows.FirstOrDefault(row =>
+			!string.Equals(row[NameColumn]?.ToString(), options.SchemaName, StringComparison.OrdinalIgnoreCase));
+		if (otherSchemaRow is not null) {
+			string actualName = otherSchemaRow[NameColumn]?.ToString();
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
 				Error = $"target-schema-uid '{targetUId}' is a layer of schema '{actualName}', not '{options.SchemaName}'. " +
 					"Nothing was written."
+			};
+			return false;
+		}
+		if (ClientUnitSchemaLayerRows.Pick(rows, null) is null) {
+			response = new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"target-schema-uid '{targetUId}' is stored in more than one package, so it does not name one " +
+					$"layer of schema '{options.SchemaName}'. Pass target-package-uid instead. Nothing was written."
 			};
 			return false;
 		}

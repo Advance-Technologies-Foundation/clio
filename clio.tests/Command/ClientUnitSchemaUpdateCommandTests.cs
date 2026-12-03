@@ -774,6 +774,28 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		_saveRequestBody.Should().BeNull(because: "nothing is written");
 	}
 
+	[TestCase(null)]
+	[TestCase("custom-1")]
+	[Description("AC2: a target-schema-uid stored in two packages does not name one layer, so the write is refused before the designer load and the save, with or without a checksum.")]
+	public void TryUpdateSchema_ShouldRefuse_WhenTheTargetSchemaUIdIsSharedByTwoPackages(string checksum) {
+		// Arrange
+		_byUIdRows = new Queue<string>([SharedUIdRowsJson(baseChecksum: "base-1", customChecksum: "custom-1")]);
+		var options = new ClientUnitSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "define('new');", TargetSchemaUId = TopUId, ExpectedChecksum = checksum
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the designer would save whichever package's layer it loads");
+		response.Conflict.Should().BeFalse(because: "an ambiguous target is a caller error, not an external edit");
+		response.Error.Should().Contain("more than one package", because: "the refusal says why the target is ambiguous");
+		response.Error.Should().Contain("target-package-uid", because: "the refusal names the selector to use instead");
+		_getSchemaRequestBody.Should().BeNull(because: "the refusal happens before the layer is loaded");
+		_saveRequestBody.Should().BeNull(because: "nothing is written");
+	}
+
 	[TestCase("", null, null)]
 	[TestCase("   ", null, null)]
 	[TestCase(null, "", null)]
