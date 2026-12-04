@@ -179,6 +179,10 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		_fileGate = fileGate;
 	}
 
+	// A design-package UId read from a local file in canonical GUID form, or null when it is not a GUID.
+	private static string ToCanonicalPackageUId(string designPackageUId) =>
+		Guid.TryParse(designPackageUId, out Guid packageUId) ? packageUId.ToString("D") : null;
+
 	/// <inheritdoc />
 	public (string MetaFilePath, bool RefreshBaseline, string Warning) TryArm(PageUpdateOptions options, string outputDirectory) {
 		// A caller-pinned checksum (CLI --expected-checksum, MCP `checksum`) is honored verbatim: it wins
@@ -254,8 +258,11 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 				: $"External-modification detection is DISARMED for '{options.SchemaName}': the .clio-pages "
 					+ $"baseline location could not be resolved ({failureDetail}).");
 		}
-		PageBaselineInfo baseline = PageBaselineStore.TryReadBaseline(
+		// The whole model is read, not just the baseline block: an absence baseline is bound to the design
+		// package get-page resolved, which only the page block records.
+		PageMetaFileModel meta = PageBaselineStore.TryReadMetaFile(
 			_fileSystem, _fileGate, metaFilePath, out string readWarning);
+		PageBaselineInfo baseline = meta?.Baseline;
 		// ACCUMULATE, never `??=` into one slot. The discovery warnings and the pinned-save trace describe
 		// DIFFERENT facts and co-occur on exactly the path where the pin is least trustworthy:
 		// TryReadBaseline sets readWarning only when .clio-pages/meta.json exists but cannot be read or
@@ -302,6 +309,10 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// genuine identity change is still refused - the content differs, so the checksum comparison
 		// reports checksum-mismatch instead (issue #1320).
 		options.ExpectedSchemaAbsent = !baseline.EditableSchemaExists && !callerPinnedChecksum;
+		// The absence marker describes one design package. Carried in canonical form (it comes from a local
+		// file) so that a require-checksum save can refuse a destination the agent never read.
+		options.ExpectedSchemaAbsentDesignPackageUId =
+			options.ExpectedSchemaAbsent ? ToCanonicalPackageUId(meta.Page?.DesignPackageUId) : null;
 		if (callerPinnedChecksum) {
 			// The explicit checksum wins the comparison, so it is left untouched. The matching on-disk
 			// baseline must still move forward after the save: report armed so RefreshOrDrop persists the
@@ -397,6 +408,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// schema's identity into the schema-name-keyed baseline, refusing the next ordinary save too.
 		options.ExpectedSchemaUId = null;
 		options.ExpectedSchemaAbsent = false;
+		options.ExpectedSchemaAbsentDesignPackageUId = null;
 		// Read the on-disk baseline for a PINNED save too. Its checksum must not arm anything - the pin is
 		// the stronger, explicitly supplied witness and keeps governing the conflict check - but its schema
 		// identity is what tells the command, after the target is resolved, whether this write landed on
@@ -435,9 +447,7 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 		// up both in the comparison and in a warning the caller reads.
 		bool baselineRecordedNoEditableSchema = baselineMatchesEnvironment && !baseline.EditableSchemaExists;
 		string recordedDesignPackageUId =
-			baselineRecordedNoEditableSchema && Guid.TryParse(meta.Page?.DesignPackageUId, out Guid designPackage)
-				? designPackage.ToString("D")
-				: null;
+			baselineRecordedNoEditableSchema ? ToCanonicalPackageUId(meta.Page?.DesignPackageUId) : null;
 		if (recordedDesignPackageUId is not null && string.IsNullOrWhiteSpace(options.TargetSchemaUId)) {
 			options.ConditionalBaselineDesignPackageUId = recordedDesignPackageUId;
 			return CarryConditionalBaseline(options, metaFilePath, baseline, callerPinnedChecksum, selectorWarnings,
