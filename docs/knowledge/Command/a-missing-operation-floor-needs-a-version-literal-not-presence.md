@@ -8,6 +8,7 @@ applies-to:
   - clio/Command/ModifyDynamicCaseCommand.cs
   - clio/Command/ModifyDynamicCaseAsNewVersionCommand.cs
   - clio/Command/SetActiveDynamicCaseVersionCommand.cs
+  - clio/Command/DynamicCaseChangeModels.cs
   - clio.tests/Command/ProcessDesignerRequiresPackageAttributeTests.cs
 ticket: ENG-94374
 date: 2026-09-06
