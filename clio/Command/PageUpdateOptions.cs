@@ -119,6 +119,22 @@
 		public bool Force { get; set; }
 
 		/// <summary>
+		/// Gets or sets a value indicating whether the save must be checked against a checksum. When set, a save
+		/// with no baseline (neither an expected checksum nor a recorded "no editable schema yet" baseline) and a
+		/// schema whose server-side <c>SysSchema.Checksum</c> is blank are refused with a conflict instead of
+		/// being let through unchecked, and the checksum is read again immediately before the save request.
+		/// Cannot be combined with <see cref="Force"/>.
+		/// </summary>
+		/// <remarks>
+		/// The Creatio designer save (<c>ClientUnitSchemaDesignerService/SaveSchema</c>) takes no precondition,
+		/// so no save is atomic with its check. The re-read narrows the remaining window to the time between
+		/// that read and the server applying the save (one request round trip); a save landing inside that window
+		/// is still overwritten.
+		/// </remarks>
+		[Option("require-checksum", Required = false, HelpText = "Refuse the save with a conflict when no checksum baseline is available or the server checksum is blank, and re-check the checksum immediately before saving. Cannot be combined with --force")]
+		public bool RequireChecksum { get; set; }
+
+		/// <summary>
 		/// Gets or sets the editable schema UId recorded in the baseline. MCP-internal: populated
 		/// from <c>.clio-pages/{schema}/meta.json</c> by the MCP layer; not exposed as a CLI option
 		/// because it only makes sense together with the on-disk baseline.
@@ -131,6 +147,19 @@
 		/// <see cref="ExpectedSchemaUId"/>.
 		/// </summary>
 		public bool ExpectedSchemaAbsent { get; set; }
+
+		/// <summary>
+		/// Gets or sets the design package the <see cref="ExpectedSchemaAbsent"/> marker was recorded for: the
+		/// <c>meta.json</c> <c>page.designPackageUId</c> that <c>get-page</c> resolved. MCP-internal.
+		/// </summary>
+		/// <remarks>
+		/// An absence marker says only that THIS package had no editable schema when the agent read the page.
+		/// Under <see cref="RequireChecksum"/> a save whose resolved design package differs, or whose recorded
+		/// package is unknown, is refused as <c>checksum-missing</c>: the final absence query would prove only
+		/// that the other package is empty, not that the agent read the destination it writes into. The
+		/// default path does not consult it.
+		/// </remarks>
+		internal string? ExpectedSchemaAbsentDesignPackageUId { get; set; }
 
 		/// <summary>
 		/// Gets or sets the editable schema UId the on-disk baseline was captured for, when a
@@ -205,6 +234,12 @@
 		internal bool? ConflictCheckApplied { get; set; }
 
 		/// <summary>
+		/// Gets or sets the concurrency guarantee a <see cref="RequireChecksum"/> save got, one of the
+		/// <c>PageUpdateResponse.ConflictGuarantee*</c> values, or <c>null</c> when none was established.
+		/// </summary>
+		internal string? ConflictGuarantee { get; set; }
+
+		/// <summary>
 		/// Gets or sets a value indicating whether the save request was sent and no parsed reply came back, so
 		/// the write may have landed.
 		/// </summary>
@@ -259,6 +294,11 @@
 		/// design package while the package-choice check is on (ENG-105680).
 		/// </summary>
 		internal const string PackageChoiceReplaceRefusedMarker = "package-choice-replace-refused";
+
+		/// <summary>The refusal of a save that sets both <c>require-checksum</c> and <c>force</c>.</summary>
+		internal const string RequireChecksumWithForceError =
+			"require-checksum and force cannot be combined: force skips the checksum check that require-checksum " +
+			"demands. Pass only one of them.";
 
 		private readonly IApplicationClient _applicationClient;
 		private readonly IServiceUrlBuilder _serviceUrlBuilder;
@@ -336,6 +376,7 @@
 		/// <returns><c>true</c> when the page was updated successfully; otherwise <c>false</c>.</returns>
 		public bool TryUpdatePage(PageUpdateOptions options, out PageUpdateResponse response) {
 			options.ConflictCheckApplied = null;
+			options.ConflictGuarantee = null;
 			options.ResolvedWriteTarget = null;
 			bool succeeded = TryUpdatePageCore(options, out response);
 			response?.MarkConflictCheck(options.ConflictCheckApplied);
@@ -445,6 +486,7 @@
 			out PageUpdateResponse response) {
 			prepared = null;
 			if (!TryLoadSchemaForSave(options.SchemaName, context, out JObject schemaToSave, out response)) return false;
+			context.SavedSchemaPackageUId = ReadDtoPackageUId(schemaToSave);
 			if (!TryResolveBodyToWrite(schemaToSave, options, context.SchemaType, out string bodyToWrite,
 				out PageAppendProjection projection, out response)) return false;
 			if (!TryValidatePlacementSlots(bodyToWrite, IsAppendMode(options), out response)) return false;
@@ -703,9 +745,11 @@
 				};
 				return false;
 			}
+			if (!TryRecheckChecksumBeforeSave(options, context, out response)) return false;
 			if (!TrySaveSchemaConvergingOnConcurrentCreate(prepared.Schema, options, context, out response,
 				out string convergenceWarning)) return false;
 			response = CreateSuccessResponse(options, dryRun: false, prepared.RegisteredKeys, prepared.UpdatedKeys);
+			response.ConflictGuarantee = options.ConflictGuarantee;
 			// The save reports the same projection: a caller who skipped the dry run has no other place to
 			// learn what the merge did.
 			response.AppendProjection = prepared.Projection;
@@ -1049,6 +1093,10 @@
 			options.ExpectedChecksum = options.ConditionalBaselineChecksum;
 			options.ExpectedSchemaUId = options.ConditionalBaselineSchemaUId;
 			options.ExpectedSchemaAbsent = options.ConditionalBaselineSchemaAbsent;
+			// A package-matched absence baseline is bound to that package by the match itself.
+			if (options.ConditionalBaselineSchemaAbsent) {
+				options.ExpectedSchemaAbsentDesignPackageUId = options.ConditionalBaselineDesignPackageUId;
+			}
 		}
 
 		private static string DescribeResolvedTarget(EditableSchemaContext context) {
@@ -1079,19 +1127,27 @@
 			options.ConflictCheckApplied = false;
 			if (options.Force) return true;
 			bool hasChecksum = !string.IsNullOrWhiteSpace(options.ExpectedChecksum);
-			if (!hasChecksum && !options.ExpectedSchemaAbsent) return true;
-			options.ConflictCheckApplied = true;
-			if (options.ExpectedSchemaAbsent) {
-				if (context.IsCreateReplacing) return true;
-				response = CreateConflictResponse(options, new PageConflictDetails {
-					Reason = PageConflictReasons.SchemaCreatedExternally,
-					// Echoed so the refusal is diagnosable: it tells the caller which baseline the
-					// verdict was formed against instead of leaving "modified outside this session"
-					// as the only clue.
-					ExpectedChecksum = options.ExpectedChecksum,
-					ActualSchemaUId = context.EditableSchemaUId
+			// A baseline that names an editable schema but recorded a blank checksum (get-page of an unpublished
+			// schema) is still a baseline: under require-checksum it runs the server comparison, which reports
+			// checksum-unavailable while the server checksum is blank. Refusing it as checksum-missing told the
+			// agent to re-run get-page, which returns the same blank checksum - a loop.
+			bool blankChecksumBaseline = options.RequireChecksum && !hasChecksum && !options.ExpectedSchemaAbsent
+				&& !string.IsNullOrWhiteSpace(options.ExpectedSchemaUId);
+			if (!hasChecksum && !options.ExpectedSchemaAbsent && !blankChecksumBaseline) {
+				if (!options.RequireChecksum) return true;
+				// Checked after the conditional baseline was promoted, so a selector that resolved elsewhere (and
+				// therefore discarded the baseline) is refused too. Reported as an applied check: the save was
+				// checked and refused, and AC2 requires a conflict rather than conflictCheck: not-applied.
+				options.ConflictCheckApplied = true;
+				response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+					Reason = PageConflictReasons.ChecksumMissing,
+					ActualSchemaUId = context.IsCreateReplacing ? null : context.EditableSchemaUId
 				});
 				return false;
+			}
+			options.ConflictCheckApplied = true;
+			if (options.ExpectedSchemaAbsent) {
+				return TryCheckAbsenceBaseline(options, context, out response);
 			}
 			if (context.IsCreateReplacing) {
 				response = CreateConflictResponse(options, new PageConflictDetails {
@@ -1111,9 +1167,80 @@
 				});
 				return false;
 			}
-			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
-				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
-				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			return TryCompareWithServerChecksum(options, context, out response);
+		}
+
+		/// <summary>
+		/// Checks a save whose baseline recorded "no editable schema of the page yet" against the resolved target.
+		/// </summary>
+		/// <returns><c>true</c> when the save may go on; <c>false</c> with a conflict response otherwise.</returns>
+		private static bool TryCheckAbsenceBaseline(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			if (!context.IsCreateReplacing) {
+				response = CreateConflictResponse(options, new PageConflictDetails {
+					Reason = PageConflictReasons.SchemaCreatedExternally,
+					// Echoed so the refusal is diagnosable: it tells the caller which baseline the
+					// verdict was formed against instead of leaving "modified outside this session"
+					// as the only clue.
+					ExpectedChecksum = options.ExpectedChecksum,
+					ActualSchemaUId = context.EditableSchemaUId
+				});
+				return false;
+			}
+			// Under require-checksum the absence marker counts only for the design package it was
+			// recorded for. Accepting it for another package let the final absence query prove that
+			// package B is empty while the agent had read package A, and the save reported
+			// absence-checked for a destination nobody read.
+			if (options.RequireChecksum
+				&& !SchemaUIdsMatch(options.ExpectedSchemaAbsentDesignPackageUId, context.DesignPackageUId)) {
+				response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+					Reason = PageConflictReasons.ChecksumMissing
+				});
+				response.Error = BuildAbsenceBaselinePackageMismatchMessage(options, context);
+				return false;
+			}
+			return true;
+		}
+
+		/// <summary>
+		/// Reads the editable schema's current <c>SysSchema.Checksum</c> and compares it with
+		/// <see cref="PageUpdateOptions.ExpectedChecksum"/>.
+		/// </summary>
+		/// <remarks>
+		/// A blank server checksum (for example an unpublished schema) is "checksum unavailable", not proof of an
+		/// external edit. Without <see cref="PageUpdateOptions.RequireChecksum"/> the check fails open: reporting a
+		/// conflict there is misleading and loops the agent, so the save proceeds as unchecked. With it the save is
+		/// refused with <see cref="PageConflictReasons.ChecksumUnavailable"/>, whose message says that a retry
+		/// cannot succeed.
+		/// </remarks>
+		/// <returns><c>true</c> when the write may proceed; <c>false</c> with a conflict response otherwise.</returns>
+		private bool TryCompareWithServerChecksum(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			(JToken row, string queryError, bool notFound) = options.RequireChecksum
+				? QueryStrictChecksumRow(options, context, out response)
+				: PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+					_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+					(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			if (response is not null) return false;
+			if (row is null && options.RequireChecksum && !notFound) {
+				// A failed read - including a success without a rows array, which the strict read treats as
+				// failed - proves nothing about the schema. Reporting it as schema-deleted-externally, as the
+				// default path still does, would send the agent to re-read a page that was never deleted; under
+				// require-checksum it is a plain failure that nothing was written.
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = $"Could not read the checksum of page schema '{options.SchemaName}' ({queryError}), so " +
+						"require-checksum refused the save and nothing was written. Retry the same call."
+				};
+				return false;
+			}
 			if (row is null) {
 				response = CreateConflictResponse(options, new PageConflictDetails {
 					Reason = PageConflictReasons.SchemaDeletedExternally,
@@ -1124,9 +1251,16 @@
 			}
 			string actualChecksum = row[ChecksumColumnName]?.ToString();
 			if (string.IsNullOrWhiteSpace(actualChecksum)) {
-				// Fail open: a present row with a NULL/blank Checksum (e.g. an unpublished schema) means
-				// "checksum unavailable", not proof of an external edit. Reporting a conflict here is
-				// misleading and loops the agent — skip the check, consistent with the fail-toward-no-check contract.
+				if (options.RequireChecksum) {
+					response = CreateChecksumRequirementConflict(options, new PageConflictDetails {
+						Reason = PageConflictReasons.ChecksumUnavailable,
+						ExpectedChecksum = options.ExpectedChecksum,
+						ExpectedSchemaUId = options.ExpectedSchemaUId ?? context.EditableSchemaUId,
+						ActualSchemaUId = context.EditableSchemaUId,
+						ModifiedOn = row[ModifiedOnColumnName]?.ToString()
+					});
+					return false;
+				}
 				options.ConflictCheckApplied = false;
 				return true;
 			}
@@ -1142,6 +1276,151 @@
 				return false;
 			}
 			return true;
+		}
+
+		/// <summary>
+		/// Reads the <c>SysSchema</c> row a require-checksum save compares: the row of the schema UId in the package
+		/// the save writes to. The same UId can be stored in several packages, and a UId-only read returns whichever
+		/// row comes first, so an edit to the row being overwritten could leave the compared checksum unchanged.
+		/// One row is taken as is; with several, the row in the saved DTO's package (or, before the DTO is loaded,
+		/// the design package) is taken, and the save is refused when no single row matches.
+		/// </summary>
+		/// <returns>
+		/// The row; or <c>null</c> with <c>notFound</c> = <c>true</c> when no row exists; or <c>null</c> with an error
+		/// when the read failed; or <c>null</c> with <paramref name="response"/> set when the target is ambiguous.
+		/// </returns>
+		private (JToken row, string error, bool notFound) QueryStrictChecksumRow(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			(JArray rows, string queryError) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUIdStrict(
+				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			if (rows is null) return (null, queryError, false);
+			if (rows.Count == 0) return (null, $"Schema '{context.EditableSchemaUId}' not found", true);
+			if (rows.Count == 1) return (rows[0], null, false);
+			string packageUId = context.SavedSchemaPackageUId ?? context.DesignPackageUId;
+			List<JToken> matches = string.IsNullOrWhiteSpace(packageUId)
+				? []
+				: rows.Where(row => SchemaUIdsMatch(
+					row[PageSchemaMetadataHelper.SchemaPackageUIdColumn]?.ToString(), packageUId)).ToList();
+			if (matches.Count == 1) return (matches[0], null, false);
+			response = new PageUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"Page schema '{options.SchemaName}' (UId {context.EditableSchemaUId}) is stored in " +
+					$"{rows.Count} packages, and require-checksum could not tell which of them this save overwrites" +
+					(string.IsNullOrWhiteSpace(packageUId) ? string.Empty : $" (target package {packageUId})") +
+					", so it refused the save and nothing was written. A retry returns the same refusal."
+			};
+			return (null, null, false);
+		}
+
+		private static string ReadDtoPackageUId(JObject schema) {
+			string packageUId = (schema?["package"] as JObject)?["uId"]?.ToString();
+			return string.IsNullOrWhiteSpace(packageUId) ? null : packageUId;
+		}
+
+		/// <summary>
+		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save, compares the server checksum again right
+		/// before the save request, after validation and the write preparation (which for <c>append</c> fetches
+		/// the schema) have run, and records the guarantee the save gets.
+		/// </summary>
+		/// <remarks>
+		/// The designer save (<c>ClientUnitSchemaDesignerService/SaveSchema</c>) accepts no precondition and runs
+		/// in no transaction a caller can hold, so no clio-side check is atomic with it. This read narrows the
+		/// window from "the whole validation and preparation" to one request round trip; a save that lands inside
+		/// it is still overwritten, and a post-save read cannot detect that because this save erases the
+		/// evidence. A save that creates a new replacing schema has no checksum to re-read: its absence in the
+		/// design package is queried again instead (<see cref="TryRecheckAbsenceBeforeSave"/>), with the same
+		/// one-round-trip window.
+		/// </remarks>
+		/// <returns><c>true</c> when the save may be sent; <c>false</c> with a conflict response otherwise.</returns>
+		private bool TryRecheckChecksumBeforeSave(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			if (!options.RequireChecksum || options.ConflictCheckApplied != true) return true;
+			if (context.IsCreateReplacing) {
+				if (!TryRecheckAbsenceBeforeSave(options, context, out response)) return false;
+				options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
+				return true;
+			}
+			if (!TryCompareWithServerChecksum(options, context, out response)) return false;
+			options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave;
+			return true;
+		}
+
+		/// <summary>
+		/// For a <see cref="PageUpdateOptions.RequireChecksum"/> save that creates a new replacing schema, queries
+		/// the design package again right before the save request: a schema with the page name created there
+		/// since the target was resolved is reported as <see cref="PageConflictReasons.SchemaCreatedExternally"/>,
+		/// and a failed query refuses the save rather than passing as "still absent".
+		/// </summary>
+		/// <returns><c>true</c> when the schema is still absent; <c>false</c> with a failure response otherwise.</returns>
+		private bool TryRecheckAbsenceBeforeSave(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			(string existingUId, string queryError) = PageSchemaMetadataHelper.QueryExistingSchemaInPackageStrict(
+				_applicationClient, _serviceUrlBuilder, context.SchemaName, context.DesignPackageUId);
+			if (queryError is not null) {
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = $"Could not check that page schema '{options.SchemaName}' is still absent from the target " +
+						$"package ({queryError}), so require-checksum refused the save and nothing was written. " +
+						"Retry the same call."
+				};
+				return false;
+			}
+			if (existingUId is null) return true;
+			response = CreateConflictResponse(options, new PageConflictDetails {
+				Reason = PageConflictReasons.SchemaCreatedExternally,
+				ExpectedChecksum = options.ExpectedChecksum,
+				ActualSchemaUId = existingUId
+			});
+			return false;
+		}
+
+		/// <summary>
+		/// Builds the refusal of a <see cref="PageUpdateOptions.RequireChecksum"/> save that cannot be checked.
+		/// Its message differs from the external-modification one on purpose: "re-run get-page and retry" does
+		/// not resolve a missing or unavailable checksum, and following it loops the agent.
+		/// </summary>
+		private static PageUpdateResponse CreateChecksumRequirementConflict(
+				PageUpdateOptions options, PageConflictDetails details) {
+			PageUpdateResponse response = CreateConflictResponse(options, details);
+			response.Error = details.Reason == PageConflictReasons.ChecksumUnavailable
+				? $"Page schema '{options.SchemaName}' has no checksum on the server, so require-checksum cannot check " +
+					"this save and nothing was written. Retrying returns the same conflict. Save the page once in the " +
+					"Freedom UI designer (or compile the configuration) so the server records a checksum, then re-run " +
+					"get-page and retry; or, only after the user accepts an unchecked write, retry without require-checksum."
+				: $"require-checksum is set but no checksum baseline is available for page schema '{options.SchemaName}', " +
+					"so nothing was written. Re-run get-page and pass its editable.checksum as checksum " +
+					"(CLI: --expected-checksum), then retry. A target-package-uid / target-schema-uid that resolves to a " +
+					"different schema than the one get-page read has no baseline either.";
+			return response;
+		}
+
+		/// <summary>
+		/// Builds the require-checksum refusal for an absence baseline that does not describe the design package
+		/// the save resolved to, or does not name any package.
+		/// </summary>
+		private static string BuildAbsenceBaselinePackageMismatchMessage(
+				PageUpdateOptions options, EditableSchemaContext context) {
+			string recorded = string.IsNullOrWhiteSpace(options.ExpectedSchemaAbsentDesignPackageUId)
+				? "does not name the design package it was captured for"
+				: $"was captured for design package {options.ExpectedSchemaAbsentDesignPackageUId}";
+			string resolved = string.IsNullOrWhiteSpace(context.DesignPackageUId)
+				? "the package this save resolves to"
+				: $"design package {context.DesignPackageUId}, where this save would create the replacing schema";
+			return $"require-checksum is set, but the recorded \"no editable schema yet\" baseline for page schema " +
+				$"'{options.SchemaName}' {recorded}, so it does not cover {resolved}. Nothing was written. Re-run " +
+				"get-page for this page so the baseline describes the package being written, then retry.";
 		}
 
 		private static PageUpdateResponse CreateConflictResponse(PageUpdateOptions options, PageConflictDetails details) =>
@@ -1170,8 +1449,11 @@
 			if (!baselineInPlay) return;
 			response.SavedSchemaUId = context.EditableSchemaUId;
 			try {
-				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+				// Under require-checksum the new baseline is read from the row this save wrote, not from
+				// whichever row of a UId stored in several packages a UId-only read returns first.
+				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdInPackage(
 					_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+					options.RequireChecksum ? context.SavedSchemaPackageUId : null,
 					(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
 				if (row is null) return;
 				response.NewChecksum = row[ChecksumColumnName]?.ToString();
@@ -1608,6 +1890,13 @@
 			public string SchemaName { get; set; }
 			public string EditableSchemaUId { get; set; }
 			public string DesignPackageUId { get; set; }
+			/// <summary>
+			/// The package UId of the schema DTO this write sends to <c>SaveSchema</c> (its <c>package.uId</c>),
+			/// once the DTO is loaded; <c>null</c> before that or when the DTO names none. A require-checksum
+			/// comparison uses it to pick the row being overwritten when the schema UId is stored in several
+			/// packages.
+			/// </summary>
+			public string SavedSchemaPackageUId { get; set; }
 			public bool IsCreateReplacing { get; set; }
 			public string ParentSchemaUId { get; set; }
 			public string ParentSchemaName { get; set; }
@@ -1781,8 +2070,12 @@
 			// and the checksum read run only after it succeeded, and a refused save ends the call. So its refusal
 			// is recorded as the refusal of the call's sole write - except the convergence retry's
 			// (TrySaveSchemaConvergingOnConcurrentCreate), which is the call's second write.
+			// A require-checksum save is never replayed after a re-login: the replay would reach the server after
+			// the last checksum or absence read, so an edit committed while the session was renewed would be
+			// overwritten under the reported guarantee. The expired-session answer fails the call instead.
 			(JObject saveResponse, SiteHttpResponse answer) = PageSchemaMetadataHelper.PostDesignerRequest(
-				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite);
+				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite,
+				replayAllowed: !options.RequireChecksum);
 			options.SaveOutcomeUnknown = false;
 			if (saveResponse["success"]?.Value<bool>() ?? false) {
 				TryResetScriptCache();
@@ -1823,7 +2116,9 @@
 		/// A caller that saved against the baseline "the design package holds no schema of the page" (conflict check
 		/// applied, no <c>force</c>) gets the conflict a sequential save would give instead
 		/// (<see cref="PageConflictReasons.SchemaCreatedExternally"/>): the schema is looked up once more right before
-		/// the create, and a refused create that finds the schema is not retried. An <c>append</c> without
+		/// the create, and a refused create that finds the schema is not retried. Under <c>require-checksum</c> that
+		/// last read is the strict absence query of <see cref="TryRecheckAbsenceBeforeSave"/>, so no further lookup
+		/// runs between it and the save. An <c>append</c> without
 		/// <c>force</c> is treated the same way, because it merged its fragment into an empty body. Without that
 		/// baseline in <c>replace</c> mode, or with <c>force</c>, the later writer wins, as with two such saves of an
 		/// existing schema. The one window left is the other writer's insert committing between that last lookup and
@@ -1838,7 +2133,12 @@
 			// another writer created meanwhile, it would replace that writer's operations instead of adding to them.
 			bool absenceExpected = context.IsCreateReplacing && !options.Force
 				&& (options.ConflictCheckApplied == true || IsAppendMode(options));
-			if (absenceExpected && FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
+			// A require-checksum create already ran the strict absence query (TryRecheckAbsenceBeforeSave), which
+			// refuses an inconclusive read. That query stays the last read before SaveSchema: a second, lenient lookup
+			// here would widen the window, and its discarded errors would let a failed read pass as "still absent".
+			bool strictAbsenceChecked = options.ConflictGuarantee == PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
+			if (absenceExpected && !strictAbsenceChecked
+				&& FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
 				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
 				return false;
 			}
@@ -1956,6 +2256,9 @@
 		private static PageUpdateResponse ValidateRequiredFields(PageUpdateOptions options) {
 			if (string.IsNullOrWhiteSpace(options.SchemaName)) {
 				return new PageUpdateResponse { Success = false, Error = "schemaName is required" };
+			}
+			if (options.RequireChecksum && options.Force) {
+				return new PageUpdateResponse { Success = false, Error = RequireChecksumWithForceError };
 			}
 			if (string.IsNullOrWhiteSpace(options.Body)) {
 				return new PageUpdateResponse {
