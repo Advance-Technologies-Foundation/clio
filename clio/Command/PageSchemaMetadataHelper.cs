@@ -48,6 +48,8 @@ namespace Clio.Command {
 		private const string ByNameFilterKey = "byName";
 		private const string ByUIdFilterKey = "byUId";
 		private const string SysPackageNameColumnPath = "SysPackage.Name";
+		private const string SysPackageUIdColumnPath = "SysPackage.UId";
+		private const string SchemaMetadataQueryFailedMessage = "Failed to query schema metadata";
 		private const string PackageNameColumn = "PackageName";
 		private const int ComparisonTypeEqual = 3;
 
@@ -289,7 +291,7 @@ namespace Clio.Command {
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, schemaName)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName)),
-					("byPackage", BuildEqFilter("SysPackage.UId", 0, packageUId))),
+					("byPackage", BuildEqFilter(SysPackageUIdColumnPath, 0, packageUId))),
 				[ColumnsKey] = BuildUIdColumnSelection(),
 				[RowCountKey] = 1
 			};
@@ -552,7 +554,7 @@ namespace Clio.Command {
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
-				return (null, "Failed to query schema metadata");
+				return (null, SchemaMetadataQueryFailedMessage);
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaUId}' not found in package '{packageName}'");
 			return (rows[0], null);
@@ -615,7 +617,7 @@ namespace Clio.Command {
 			if (transportError is not null)
 				return (null, transportError, false);
 			if (!success)
-				return (null, "Failed to query schema metadata", false);
+				return (null, SchemaMetadataQueryFailedMessage, false);
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaUId}' not found", true);
 			return (rows[0], null, false);
@@ -646,7 +648,7 @@ namespace Clio.Command {
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
-				return (null, "Failed to query schema metadata");
+				return (null, SchemaMetadataQueryFailedMessage);
 			return rows.Count == 0 ? (null, $"Schema '{schemaUId}' not found in package '{packageUId}'") : (rows[0], null);
 		}
 
@@ -666,13 +668,13 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaUId,
 			params (string alias, string path)[] columns) {
-			(string alias, string path)[] withPackage = [.. columns, (SchemaPackageUIdColumn, "SysPackage.UId")];
+			(string alias, string path)[] withPackage = [.. columns, (SchemaPackageUIdColumn, SysPackageUIdColumnPath)];
 			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, -1, withPackage);
 			var (rows, success, transportError) = ExecuteSelectQuery(
 				applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
 			if (transportError is not null)
 				return (null, transportError);
-			return success ? (rows, null) : (null, "Failed to query schema metadata");
+			return success ? (rows, null) : (null, SchemaMetadataQueryFailedMessage);
 		}
 
 		/// <summary>Alias of the package UId column in <see cref="QuerySysSchemaRowsByUIdStrict"/> rows.</summary>
@@ -691,7 +693,7 @@ namespace Clio.Command {
 				(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))
 			};
 			if (!string.IsNullOrWhiteSpace(packageUId))
-				filters.Add(("bySchemaPackage", BuildEqFilter("SysPackage.UId", 0, packageUId)));
+				filters.Add(("bySchemaPackage", BuildEqFilter(SysPackageUIdColumnPath, 0, packageUId)));
 			return new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup([.. filters]),
@@ -753,7 +755,7 @@ namespace Clio.Command {
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, addonSchemaName)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath), ("PackageUId", "SysPackage.UId")),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath), ("PackageUId", SysPackageUIdColumnPath)),
 				[RowCountKey] = -1
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
@@ -873,7 +875,7 @@ namespace Clio.Command {
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
-				return (null, "Failed to query schema metadata");
+				return (null, SchemaMetadataQueryFailedMessage);
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaName}' not found");
 			return (rows, null);
