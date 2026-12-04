@@ -32,6 +32,33 @@ not what you want.
 By default clio creates web and mobile pages. Set --with-mobile-pages false
 when the new section must stay web-only.
 
+### Target package
+
+Creatio always creates the section, its pages and its data bindings in the
+application's **current** package, which is not necessarily its primary package
+(`AppManager.GetOrInitAppCurrentPackage`): for the `BaseApplication` app the
+`CurrentPackageId` package; otherwise an editable package linked as current, else
+the single editable primary package, else the single editable package; with no
+editable package the platform creates a new one and makes it current. Editable means
+the package's maintainer equals the `Maintainer` system setting and its install type
+is 0. Any package id sent with the insert is ignored, so clio no longer sends one.
+
+The output reports the landing package from the section's `SysModuleEntity_<Code>`
+data binding. If the binding cannot be found, a warning accompanies the predicted
+package when available. With no prediction, creation still succeeds with empty
+package fields and no entity or page readback. The output also warns when Creatio
+created a new package. Applications without a primary package are supported.
+
+To require a package, pass `--package-name` (MCP `package-name`). clio predicts the
+package read-only (`SysPackageInInstalledApp`, `SysPackage` and system settings; it
+never calls `GetAppCurrentPackage`, which initializes the current package). When the
+prediction is not the named package, or the outcome is not deterministic (several
+editable candidates, or a new package would be created), the command refuses before
+any change and names the package the platform would use. clio never changes the
+application's current package: make the package current in the Application Hub first.
+clio checks the prediction again just before submitting the insert. Creatio chooses
+the package server-side, so a later switch can still result in a landing-package warning.
+
 **Create sections in one application sequentially, not in parallel.** Each
 section insert is a long (~90–100 second) backend operation, so overlapping
 inserts against the same application contend server-side and abort with a
@@ -88,6 +115,10 @@ clio create-app-section [options]
                                  The stored caption is localized server-side
                                  under the connected user's profile.
 
+--package-name                   Package the section must land in. Refused
+                                 before any change when it is not the
+                                 application's current package.
+
 --Environment            -e      Environment name. Required.
 ```
 
@@ -95,11 +126,11 @@ clio create-app-section [options]
 
 The command prints structured JSON that includes:
 
-- application identity and primary package metadata
+- application identity and landing package information (`PackageUId`, `PackageName`; also `Section.PackageId` when available)
 - created section identity and resolved entity schema name
 - resolved entity summary when available
 - created page summaries when available
-- `Warnings` when the menu cache of clio's session could not be cleared
+- `Warnings` for an unconfirmed landing package, a newly created package, a mismatch with `--package-name`, or a failed menu cache reset
 - `NextStep` — how to refresh an open browser tab that still shows the old menu after a reload
 
 ## Example
@@ -113,6 +144,9 @@ create a section bound to the existing Account entity in the selected applicatio
 
 clio create-app-section --application-code UsrSalesApp --caption "Visits" --with-mobile-pages false -e dev
 create a web-only section with automatically resolved icon metadata
+
+clio create-app-section --application-code Packages --caption "Orders" --package-name UsrOrders -e dev
+create a section only if UsrOrders is the package Creatio will use; refuse otherwise
 ```
 
 ## Notes

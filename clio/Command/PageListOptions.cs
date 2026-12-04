@@ -357,7 +357,7 @@ namespace Clio.Command {
 				throw new InvalidOperationException($"Application '{appCode}' did not return an id.");
 			}
 			string packagesResponseJson = _applicationClient.ExecutePostRequest(
-				_serviceUrlBuilder.Build("ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages"),
+				_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationPackages),
 				JsonConvert.SerializeObject(applicationId));
 			var packagesResponse = JObject.Parse(packagesResponseJson);
 			if (!(packagesResponse[SuccessKey]?.Value<bool>() ?? false)) {

@@ -41,7 +41,7 @@ clio get-app-info [options]
 
 The command prints:
 - Application name, code, and version
-- Primary package name
+- Package name: the primary package, or the editable current package when the application has no primary package
 - Entity list with column counts (when present)
 
 With --json the full JSON response is printed.
@@ -83,6 +83,11 @@ clio get-app-info --code UsrOrdersApp --json -e dev
 ## Notes
 
 - At least one of --code or --id must be provided.
+- Entities and pages come from the primary package when available. For the base application, the
+  fallback is the package from `CurrentPackageId`. For other applications, it is the editable
+  current link (matching `Maintainer` with install type 0). If several editable links are current,
+  clio uses the sole primary among them when one exists. `PackageRole` (MCP `package-role`) is
+  `primary` or `current`. An application with neither fails with an error naming both.
 - Both --code and --id may be provided simultaneously; the service uses whichever is available.
 
 ## Reporting Bugs

@@ -781,6 +781,14 @@ internal static class ToolContractCatalog {
 	private const string PackageNameDescription = "Target package name.";
 	private const string PrimaryPackageIdentifierDescription = "Primary package identifier.";
 	private const string PrimaryPackageNameDescription = "Primary package name.";
+	private const string SectionPackageIdentifierDescription =
+		"Identifier of the package the section was created in, read from the SysModuleEntity_<Code> data binding. If the binding cannot be found, a warning accompanies the predicted identifier or an empty field when there is no prediction.";
+	private const string SectionPackageNameDescription =
+		"Name of the package the section was created in, or the predicted name if the binding cannot be found. Empty when neither identifies a package. See `warnings` for package details.";
+	private const string AppInfoPackageIdentifierDescription =
+		"Identifier of the package entities and pages were read from: the primary package, or the current package when the application has no primary package. For the base application the fallback uses CurrentPackageId (see `package-role`).";
+	private const string AppInfoPackageNameDescription =
+		"Name of the package entities and pages were read from (see `package-role`).";
 	private const string RuleFieldName = "rule";
 	private const string RulesFieldName = "rules";
 	private const string SectionCodeFieldName = "section-code";
@@ -2219,7 +2227,8 @@ internal static class ToolContractCatalog {
 					Field(DescriptionFieldName, StringType, "Optional section description."),
 					Field("entity-schema-name", StringType, "Optional existing entity schema name. When provided, the section reuses that entity. The object must exist (validated before creation, with a clear error otherwise); several sections may target the same object, so reuse is allowed."),
 					Field("code", StringType, "Optional explicit section code (Latin identifier). When omitted, the code is generated from the caption; required when the caption has no Latin letters or digits — for a non-Latin caption such as 'Контакти' pass an English code like 'Contacts'."),
-					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages in addition to web pages.")
+					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages in addition to web pages."),
+					Field(PackageNameFieldName, StringType, "Optional package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or the outcome cannot be predicted (several editable candidates, or a new package would be created), the call is refused before any change and the error names the package the platform would use. clio never changes the application's current package: make the package current in the Application Hub first.")
 				],
 				Validators: [
 					new ToolContractValidator(
@@ -2243,8 +2252,8 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field(PackageUIdFieldName, StringType, PrimaryPackageIdentifierDescription),
-				Field(PackageNameFieldName, StringType, PrimaryPackageNameDescription),
+				Field(PackageUIdFieldName, StringType, SectionPackageIdentifierDescription),
+				Field(PackageNameFieldName, StringType, SectionPackageNameDescription),
 				Field(ApplicationIdFieldName, StringType, InstalledApplicationIdentifierDescription),
 				Field(ApplicationNameFieldName, StringType, InstalledApplicationDisplayNameDescription),
 				Field(ApplicationCodeFieldName, StringType, InstalledApplicationCodeDescription),
@@ -3294,8 +3303,9 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field(PackageUIdFieldName, StringType, PrimaryPackageIdentifierDescription),
-				Field(PackageNameFieldName, StringType, PrimaryPackageNameDescription),
+				Field(PackageUIdFieldName, StringType, AppInfoPackageIdentifierDescription),
+				Field(PackageNameFieldName, StringType, AppInfoPackageNameDescription),
+				Field("package-role", StringType, "Which package was read: `primary`, or `current` when the application has no primary package and its editable current package was read instead. An application with neither fails with an error naming both."),
 				Field("canonical-main-entity-name", StringType, "Canonical main entity name."),
 				Field(ApplicationIdFieldName, StringType, InstalledApplicationIdentifierDescription),
 				Field(ApplicationNameFieldName, StringType, InstalledApplicationDisplayNameDescription),
