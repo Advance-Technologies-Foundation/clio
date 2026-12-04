@@ -277,4 +277,84 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 		_printed.Should().ContainSingle(entry => entry.Kind == "error" && entry.Text == "boom",
 			because: "the exception text is the error");
 	}
+
+	private int RunColumnChange(ModifyDynamicCaseResult result) {
+		_service.Modify(Arg.Any<ModifyDynamicCaseOptions>()).Returns(result);
+		return _command.Execute(new ModifyDynamicCaseOptions {
+			Environment = "sandbox", EntitySchemaName = "UsrOrder", StageColumnName = "UsrStage"
+		});
+	}
+
+	private static ModifyDynamicCaseResult ColumnResult(string outcome, string errorCode = null) =>
+		new() {
+			Success = DynamicCaseModifyOutcomes.IsSuccess(outcome),
+			Outcome = outcome,
+			ErrorCode = errorCode,
+			ErrorMessage = errorCode is null ? null : "Ask the user.",
+			Settings = new DynamicCaseSettings { PreviousStageColumnName = "UsrStatus", StageColumnName = "UsrStage" },
+			DeactivatedCases = [new DynamicCaseDeactivatedCase { CaseName = "UsrOrderCase", RunningInstances = 2 }],
+			Leftovers = [],
+			Notes = [],
+			Warnings = []
+		};
+
+	[TestCase(DynamicCaseModifyOutcomes.Planned, "Dry run: the case column change of 'UsrOrder'", "would deactivate 1 case(s)")]
+	[TestCase(DynamicCaseModifyOutcomes.Modified, "The case columns of 'UsrOrder' changed", "1 case(s) deactivated")]
+	[TestCase(DynamicCaseModifyOutcomes.Unchanged, "The case columns of 'UsrOrder' already match", "nothing was written")]
+	[Description("A column change has no case block, so its success verdict names the object and the number of cases it deactivates; exit 0 and the document follows.")]
+	public void Execute_ShouldNameTheObject_WhenAColumnChangeSucceeds(string outcome, string first, string second) {
+		// Arrange
+		ModifyDynamicCaseResult result = ColumnResult(outcome);
+
+		// Act
+		int exitCode = RunColumnChange(result);
+
+		// Assert
+		exitCode.Should().Be(0, because: $"{outcome} is a success");
+		VerdictKind().Should().Be("info", because: "a success is not printed as an error");
+		Verdict().Should().Contain(first, because: "the verdict names the object")
+			.And.Contain(second, because: "the verdict names how many cases were deactivated");
+		JsonNode.Parse(_printed[1].Text)!["settings"]!["stageColumnName"]!.GetValue<string>().Should().Be("UsrStage",
+			because: "the result document carries the new column");
+	}
+
+	[TestCase(DynamicCaseModifyOutcomes.FailedRestored, "The column change failed [write-failed]", "restored as they were")]
+	[TestCase(DynamicCaseModifyOutcomes.FailedLeftover, "The column change failed [write-failed]", "Left behind: row r1.")]
+	[Description("A failed column change: exit 1 and an error verdict that says the column change failed and whether it was undone, with what was left behind.")]
+	public void Execute_ShouldReportAFailedColumnChange(string outcome, string first, string second) {
+		// Arrange
+		ModifyDynamicCaseResult failed = ColumnResult(outcome, "write-failed");
+		ModifyDynamicCaseResult result = new() {
+			Success = false, Outcome = failed.Outcome, ErrorCode = failed.ErrorCode, ErrorMessage = failed.ErrorMessage,
+			Settings = failed.Settings, DeactivatedCases = failed.DeactivatedCases, Leftovers = ["row r1"],
+			Notes = [], Warnings = []
+		};
+
+		// Act
+		int exitCode = RunColumnChange(result);
+
+		// Assert
+		exitCode.Should().Be(1, because: "a failure is not a success");
+		VerdictKind().Should().Be("error", because: "a failure is printed as an error");
+		Verdict().Should().Contain(first, because: "the verdict says the column change failed and why")
+			.And.Contain(second, because: "the verdict says whether it was undone and what is left");
+	}
+
+	[Test]
+	[Description("deactivation-confirmation-required: exit 1 and the usual refusal verdict; the cases to show the user travel in the document's deactivatedCases.")]
+	public void Execute_ShouldReportTheDeactivationRefusal_WithTheCasesInTheDocument() {
+		// Arrange
+		ModifyDynamicCaseResult result = ColumnResult(DynamicCaseModifyOutcomes.Refused,
+			DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired);
+
+		// Act
+		int exitCode = RunColumnChange(result);
+
+		// Assert
+		exitCode.Should().Be(1, because: "a refusal is not a success");
+		Verdict().Should().Be("Refused [deactivation-confirmation-required]" + ErrorMessagePointer
+			+ " Nothing was written.", because: "the verdict names the code and points at the reason");
+		JsonNode.Parse(_printed[1].Text)!["deactivatedCases"]![0]!["runningInstances"]!.GetValue<int>().Should().Be(2,
+			because: "the cases and their running cases are what the agent shows the user");
+	}
 }
