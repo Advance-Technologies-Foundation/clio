@@ -104,7 +104,7 @@ public class ModifyDynamicCaseTool(
 		 + "and package-name (required: where the settings rows are bound) with stage-column-name and/or filter-column-name "
 		 + "(\"\" clears the filter column), sent alone; it writes the object's settings row and its portal twins and "
 		 + "DEACTIVATES every enabled case of the object on another column, except one linked only to its other "
-		 + "settings rows (otherRows), and no case is rebuilt: make the new ones afterwards. A dry "
+		 + "settings rows (otherRows), and no case is rebuilt: make the new ones afterwards, or enable again a disabled case the notes name. A dry "
 		 + "run lists those cases in deactivatedCases; show them to the user. A write without deactivate-cases is "
 		 + "refused " + DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired
 		 + "; set it only after their yes. No settings row is "

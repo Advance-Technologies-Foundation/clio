@@ -101,11 +101,13 @@ public static class DynamicCaseChangeRequirement {
 	/// fail-closed backstop for the path on which convergence only warns, an unreadable or suffixed bundled version.
 	/// The numbers 1.6.6.245-1.6.6.249 were cut by ENG-106719 without the object mode. 1.6.6.250-1.6.6.252 carry it,
 	/// but their undo leaves the <c>Enabled</c> user property it made on a case of a read-only package, and they count a
-	/// section row the Cases page created as an object-form row, refusing such an object <c>settings-conflict</c>; so
-	/// the floor is 1.6.6.253. The guard fixture's capability probe
+	/// section row the Cases page created as an object-form row, refusing such an object <c>settings-conflict</c>.
+	/// 1.6.6.253-1.6.6.256 do the column change, but the guidance relies on what 1.6.6.256 added and 1.6.6.257 completed: a column named by its
+	/// caption, the plan shown before a read-only package is refused, and the warning of a missing package dependency;
+	/// so the floor is 1.6.6.257. The guard fixture's capability probe
 	/// (<c>BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor</c>) checks the bytes, not the number.
 	/// </remarks>
-	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.253";
+	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.257";
 }
 
 /// <summary>
