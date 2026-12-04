@@ -26,8 +26,9 @@ backstop for the path on which convergence only warns (an unreadable or suffixed
 on a branch without the object mode, so a floor of 249 was satisfied by an archive that cannot do the column change,
 and convergence saw equal versions and offered no update. 1.6.6.250-1.6.6.252 carry the object mode but leave an `Enabled` user property behind on an undo and refuse an
 object with a page-created section row as `settings-conflict`; 1.6.6.253-1.6.6.255 work, but lack the caption names,
-the plan before a read-only refusal and the dependency warning that the guidance tells the agent to use, so the floor
-is 1.6.6.256 - the cut the guidance is written against, not merely the first one with the types. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
+the plan before a read-only refusal and the dependency warning that the guidance tells the agent to use, and 1.6.6.256
+has them with a dependency check of the object alone and no dotted captions, so the floor
+is 1.6.6.257 - the cut the guidance is written against, not merely the first one with the types. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
 reads the archive's bytes for the object mode's wire keys on `ModifyCaseRequest` / `ModifyCaseResponse` and its
 named types (this branch's own burned 1.6.6.249 carried the types under other keys); keep it when the floor moves, and move the floor
 only to a cut that contains the work.
