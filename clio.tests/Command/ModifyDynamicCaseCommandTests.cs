@@ -312,7 +312,8 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 		// Assert
 		exitCode.Should().Be(0, because: $"{outcome} is a success");
 		VerdictKind().Should().Be("info", because: "a success is not printed as an error");
-		Verdict().Should().Contain(first).And.Contain(second, because: "the verdict names the object and the count");
+		Verdict().Should().Contain(first, because: "the verdict names the object")
+			.And.Contain(second, because: "the verdict names how many cases were deactivated");
 		JsonNode.Parse(_printed[1].Text)!["settings"]!["stageColumnName"]!.GetValue<string>().Should().Be("UsrStage",
 			because: "the result document carries the new column");
 	}
@@ -335,7 +336,8 @@ public sealed class ModifyDynamicCaseCommandTests : BaseClioModuleTests {
 		// Assert
 		exitCode.Should().Be(1, because: "a failure is not a success");
 		VerdictKind().Should().Be("error", because: "a failure is printed as an error");
-		Verdict().Should().Contain(first).And.Contain(second, because: "the verdict says what failed and what is left");
+		Verdict().Should().Contain(first, because: "the verdict says the column change failed and why")
+			.And.Contain(second, because: "the verdict says whether it was undone and what is left");
 	}
 
 	[Test]

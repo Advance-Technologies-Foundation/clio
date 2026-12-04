@@ -635,13 +635,17 @@ public sealed class ModifyDynamicCaseToolTests {
 		string deactivate = ParameterDescription("deactivate-cases");
 
 		// Assert
-		description.Should().Contain("stage-column-name").And.Contain("filter-column-name")
-			.And.Contain("deactivation-confirmation-required", because: "the description names the change and its refusal");
+		description.Should().Contain("stage-column-name", because: "the description names the stage column argument")
+			.And.Contain("filter-column-name", because: "the description names the filter column argument")
+			.And.Contain(DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired,
+				because: "the description names the refusal that asks for the user's yes");
 		deactivate.Should().StartWith("Column change only. LEAVE IT OUT",
 			because: "the consent flag is never set by the agent on its own");
 		ParameterDescription("filter-column-name").Should().Contain("\"\" clears it", because: "clearing is a documented form");
-		ModifyDynamicCaseTool.ValidArgsHint.Should().Contain("stage-column-name").And.Contain("filter-column-name")
-			.And.Contain("package-name").And.Contain("deactivate-cases",
-				because: "an unknown key is answered with every valid argument");
+		ModifyDynamicCaseTool.ValidArgsHint
+			.Should().Contain("stage-column-name", because: "an unknown key is answered with every valid argument")
+			.And.Contain("filter-column-name", because: "an unknown key is answered with every valid argument")
+			.And.Contain("package-name", because: "an unknown key is answered with every valid argument")
+			.And.Contain("deactivate-cases", because: "an unknown key is answered with every valid argument");
 	}
 }
