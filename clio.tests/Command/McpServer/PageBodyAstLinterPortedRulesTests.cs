@@ -89,6 +89,23 @@ internal class PageBodyAstLinterPortedRulesTests {
 		findings.Should().BeEmpty(because: "a 0 ms yield, a wait before no read and a message-driven wait are not fixed waits before a read");
 	}
 
+	[TestCase("setTimeout(() => request.$context.loadData(), 1e309);", TestName = "setTimeout with an infinite delay")]
+	[TestCase("setTimeout(() => request.$context.loadData(), 2147483648);", TestName = "setTimeout with a delay over the timer maximum")]
+	[TestCase("const WAIT = 1e309;\nsetTimeout(() => request.$context.loadData(), WAIT);", TestName = "setTimeout with a name bound to an infinite delay")]
+	[TestCase("await new Promise((resolve) => setTimeout(resolve, 1e309));\nawait request.$context.loadData();", TestName = "awaited sleep with an infinite delay")]
+	[Description("A delay that is not finite or is over the timer maximum (2147483647 ms) fires at once in a browser, like 0 ms, "
+		+ "so it is no fixed wait; reporting it would also put a non-finite number into the finding's data")]
+	public void Lint_ShouldNotReportFixedWait_WhenTheDelayFiresAtOnce(string handlerBody) {
+		// Arrange
+		string body = Page("[" + Handler("crt.HandleViewModelInitRequest", handlerBody) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFixedWaitBeforeRead);
+
+		// Assert
+		findings.Should().BeEmpty(because: "a timer with such a delay runs at once, so nothing waits a fixed time");
+	}
+
 	[Test]
 	[Description("A setTimeout callback that reads after a constant delay is reported")]
 	public void Lint_ShouldReportFixedWait_WhenSetTimeoutCallbackReads() {
@@ -681,7 +698,7 @@ internal class PageBodyAstLinterPortedRulesTests {
 
 	[Test]
 	[Description("The save-path entry points (update-page, sync-pages, update-client-unit-schema) report the new warnings, "
-		+ "skip undocumented-platform-api and do not run request-without-sender")]
+		+ "skip undocumented-platform-api when they have no documented list and do not run request-without-sender")]
 	public void SavePathLint_ShouldReportNewWarnings_WithoutTheListOrModuleDependentRules() {
 		// Arrange
 		const string send = "await sdk.HandlerChainService.instance.process({ type: \"crt.SecretInternalRequest\", $context: request.$context });";
@@ -699,13 +716,13 @@ internal class PageBodyAstLinterPortedRulesTests {
 		// Assert
 		pageRules.Should().Contain(PageBodyAstLinter.RuleFixedWaitBeforeRead, because: "the ported rules run on every save");
 		pageRules.Should().NotContain(PageBodyAstLinter.RuleUndocumentedPlatformApi,
-			because: "the save paths load no documented list, so the rule is skipped");
+			because: "without a documented list (the default options) the rule is skipped");
 		pageRules.Should().NotContain(PageBodyAstLinter.RuleRequestWithoutSender,
 			because: "the save paths do not know the page's modules, which may send the request");
 		isModule.Should().BeTrue(because: "the module body is a client module");
 		moduleRules.Should().Contain(PageBodyAstLinter.RuleFixedWaitBeforeRead, because: "modules get the ported rules too");
 		moduleRules.Should().NotContain(PageBodyAstLinter.RuleUndocumentedPlatformApi,
-			because: "update-client-unit-schema loads no documented list either");
+			because: "without a documented list the module rule is skipped too");
 	}
 
 	#endregion

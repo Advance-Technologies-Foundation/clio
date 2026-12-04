@@ -330,6 +330,50 @@ public sealed class PageUpdateToolTests {
 		await mobileCatalog.DidNotReceive().LoadAsync(ComponentRegistryClient.LatestVersion, Arg.Any<CancellationToken>());
 	}
 
+	[TestCase(true, "8.3.4.1234", VersionResolutionSource.Environment, true,
+		TestName = "update-page: version resolved and its list cached, the undocumented request is reported")]
+	[TestCase(false, "8.3.4.1234", VersionResolutionSource.Environment, true,
+		TestName = "update-page with validate false: the list of the resolved version is still used")]
+	[TestCase(true, "latest", VersionResolutionSource.LatestFallback, false,
+		TestName = "update-page: version not resolved, another version's list is not used")]
+	[Description("AC-5: update-page warns on a crt request the target version does not document, when that version's "
+		+ "request list is in the local cache, as validate-page does")]
+	public async Task UpdatePage_ShouldWarnOnUndocumentedRequest_WhenTheTargetVersionListIsCached(
+		bool validate, string resolvedVersion, VersionResolutionSource source, bool expectWarning) {
+		// Arrange
+		EnvironmentSettings registeredSettings = new() { Uri = "https://registered.example.com" };
+		_commandResolver.Resolve<EnvironmentSettings>(Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
+			.Returns(registeredSettings);
+		IOwnedPlatformVersionResolver resolver = Substitute.For<IOwnedPlatformVersionResolver>();
+		resolver.ResolveAsync(Arg.Any<CancellationToken>()).Returns(new PlatformVersionResolution(resolvedVersion, source));
+		_resolverFactory.Create(registeredSettings).Returns(resolver);
+		IDocumentedRequestCatalog documented = TestDocumentedRequests.Of("crt.OpenPageRequest");
+		PageUpdateTool tool = new(
+			_command, Substitute.For<ILogger>(), _commandResolver, Substitute.For<IMobileComponentInfoCatalog>(),
+			_webComponentCatalog, Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(),
+			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), _resolverFactory,
+			Substitute.For<ISettingsRepository>(), documented);
+		string body = ValidBody.Replace("/**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/",
+			"/**SCHEMA_HANDLERS*/[{request:'usr.Run',handler:async (request, next)=>{ "
+			+ "await request.$context.executeRequest({ type: 'crt.SecretRequest' }); return next?.handle(request); }}]"
+			+ "/**SCHEMA_HANDLERS*/");
+		PageUpdateArgs args = new(SchemaName, body, Validate: validate) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the rule is advisory and never rejects a save: {response.Error}");
+		string[] undocumented = (response.Warnings ?? []).Where(w => w.Contains(PageBodyAstLinter.RuleUndocumentedPlatformApi)).ToArray();
+		if (expectWarning) {
+			undocumented.Should().ContainSingle(because: "the target version's cached list does not document crt.SecretRequest");
+			await documented.Received(1).LoadCachedAsync(resolvedVersion, Arg.Any<CancellationToken>());
+		} else {
+			undocumented.Should().BeEmpty(because: "without the target version's list nothing can be called undocumented");
+			await documented.DidNotReceive().LoadCachedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+		}
+	}
+
 	[Test]
 	[Description("AC-03: mixed header + explicit environment-name input is rejected by the resolver's HasExplicitCredentialArgs guard before any named-tenant lookup — the version probe never calls the resolver factory with a named registered environment's stored credentials, and fails soft to 'latest' instead of blocking the write.")]
 	public async Task UpdatePage_ShouldRejectProbeBeforeNamedTenantLookup_WhenMixedHeaderAndEnvironmentName() {

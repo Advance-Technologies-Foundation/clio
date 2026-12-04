@@ -74,7 +74,9 @@ public class ClientUnitSchemaUpdateToolTests {
 		public ClientUnitSchemaUpdateResponse ResponseToReturn { get; init; }
 
 		public FakeClientUnitSchemaUpdateCommand()
-			: base(Substitute.For<IApplicationClient>(), Substitute.For<IServiceUrlBuilder>(), ConsoleLogger.Instance) {
+			: base(Substitute.For<IApplicationClient>(), Substitute.For<IServiceUrlBuilder>(), ConsoleLogger.Instance,
+				new EnvironmentSettings(), Substitute.For<IPlatformVersionResolverFactory>(),
+				Substitute.For<IDocumentedRequestCatalog>()) {
 		}
 
 		public override bool TryUpdateSchema(

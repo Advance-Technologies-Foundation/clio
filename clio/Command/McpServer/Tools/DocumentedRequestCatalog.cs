@@ -25,6 +25,30 @@ public interface IDocumentedRequestCatalog {
 	Task<DocumentedRequestList> LoadCachedAsync(string platformVersion, CancellationToken cancellationToken = default);
 }
 
+/// <summary>The lint options of a save path (update-page, update-client-unit-schema).</summary>
+internal static class SaveLintOptions {
+
+	/// <summary>
+	/// The options a save lints with: the cached documented requests of the target environment's platform version, so
+	/// <c>undocumented-platform-api</c> warns on save as validate-page does. The default (the rule is skipped) when the
+	/// version is unknown (null, or the <c>latest</c> fallback of a failed probe: checking another version's list would
+	/// warn on requests the target documents) or its list is not cached. Reads the cache only, never the network.
+	/// </summary>
+	/// <param name="catalog">The documented request catalog; null skips the rule.</param>
+	/// <param name="targetVersion">The resolved platform version of the target environment.</param>
+	/// <param name="cancellationToken">Cancels the cache read.</param>
+	internal static async Task<PageLintOptions> ForTargetAsync(IDocumentedRequestCatalog catalog, string targetVersion,
+		CancellationToken cancellationToken = default) {
+		if (catalog is null || string.IsNullOrWhiteSpace(targetVersion)
+			|| string.Equals(targetVersion.Trim(), ComponentRegistryClient.LatestVersion, StringComparison.OrdinalIgnoreCase)) {
+			return PageLintOptions.Default;
+		}
+		DocumentedRequestList documented =
+			await catalog.LoadCachedAsync(targetVersion, cancellationToken).ConfigureAwait(false);
+		return documented.Names is null ? PageLintOptions.Default : new PageLintOptions {DocumentedRequests = documented.Names};
+	}
+}
+
 /// <summary>
 /// The documented request names, or the reason there are none. <see cref="Names"/> is null exactly when
 /// <see cref="SkipReason"/> is set.

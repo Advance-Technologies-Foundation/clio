@@ -190,6 +190,32 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 	}
 
 	[Test]
+	[Description("A module whose timer delay is not a finite number (1e309) still prints a report that parses as JSON, "
+		+ "with the findings of the other files in it")]
+	public void Execute_ShouldPrintParseableReport_WhenADelayIsNotFinite() {
+		// Arrange
+		string infinite = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "infinite.js");
+		FileSystem.AddFile(infinite, new MockFileData("define(\"UsrInfinite\", [], function() {\n"
+			+ "  function run(request) { setTimeout(() => request.$context.loadData(), 1e309); }\n"
+			+ "  return { run };\n});"));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Modules = [infinite, _modulePath]});
+
+		// Assert
+		exitCode.Should().Be(0, because: "the run produced a report");
+		_logger.DidNotReceive().WriteError(Arg.Any<string>());
+		JsonElement[] findings = PrintedReport().GetProperty("findings").EnumerateArray().ToArray();
+		findings.Should().NotContain(f => f.GetProperty("file").GetString() == infinite
+				&& f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFixedWaitBeforeRead,
+			because: "an infinite delay fires at once, so it is no fixed wait");
+		findings.Should().Contain(f => f.GetProperty("rule").GetString() == PageBodyAstLinter.RuleFixedWaitBeforeRead
+				&& f.GetProperty("file").GetString() == _modulePath,
+			because: "the findings of the other module are not lost");
+	}
+
+	[Test]
 	[Description("A page passed with --module is linted as a page, so its findings carry page sections, not `module`")]
 	public void Execute_ShouldLintPagePassedAsModule_AsAPage() {
 		// Arrange

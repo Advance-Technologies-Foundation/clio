@@ -91,7 +91,10 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 	/// <summary>The rule id of a file that is not valid JavaScript: one error finding at the parser's location.</summary>
 	public const string RuleSyntaxError = "syntax-error";
 
+	// Named float literals let a non-finite number in a finding's data print as "Infinity" instead of throwing and
+	// losing the whole report; no rule puts one there today.
 	private static readonly JsonSerializerOptions JsonOptions = new() {
+		NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
 		WriteIndented = true,
 		Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
 	};

@@ -10,6 +10,8 @@ applies-to:
   - clio/Command/McpServer/Tools/DocumentedRequestCatalog.cs
   - clio/Command/McpServer/Tools/PageValidateTool.cs
   - clio/Command/McpServer/Tools/ComponentRegistryClient.cs
+  - clio/Command/McpServer/Tools/PageUpdateTool.cs
+  - clio/Command/ClientUnitSchemaOptions.cs
 ticket: ENG-108577
 date: 2026-12-02
 ---
@@ -70,7 +72,10 @@ order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` ob
 (delay, record id, attributes, request name), and the toolkit decides the severity from it, so a
 severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
 reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
-passed) when either is missing; it runs in `validate-page` and `lint-page`, the save paths load no list.
+passed) when either is missing; it runs in `validate-page`, `lint-page`, `update-page` and
+`update-client-unit-schema` (not `sync-pages`). The two saves use the list of the version the target environment
+resolves to, and skip the rule when that probe falls back to `latest`, because another version's list would warn on
+requests the target documents.
 Both read the registry from the local cache only, for exactly the version asked (never the CDN, never
 `latest` in its place): an advisory rule must not make `validate-page` wait on the network before its
 syntax diagnostics, and must not check a page against another version's requests. An uncached version
@@ -89,7 +94,9 @@ rewording that guide so it stops naming a request makes clio report the request 
 and the save paths do not know the page's modules, which may send the request. `lint-page` prints all findings uncapped for the toolkit to consume; the
 save paths keep the per-rule caps. Known divergences: clio follows page-local functions for
 `field-change-saves-record`, treats a function declaration as named in `paged-read-loop`, and counts
-any string literal of the page or its modules as a sender in `request-without-sender`.
+any string literal of the page or its modules as a sender in `request-without-sender`. `fixed-wait-before-read` skips a
+delay that is not finite, at most 0 or over 2147483647 ms: a browser timer runs it at once, and a non-finite number
+in a finding's `data` cannot be written as JSON (`lint-page` would lose the whole report).
 The conformance corpus `clio.tests/Command/McpServer/Fixtures/lint-conformance/` pins the expected
 findings of all 21 rules on synthetic fixtures; port a changed toolkit fixture there.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own

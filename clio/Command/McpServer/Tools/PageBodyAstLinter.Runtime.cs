@@ -77,8 +77,13 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
+	// The largest delay a browser timer keeps; a larger one, or one that is not a finite number, fires at once.
+	private const double MaxTimerDelayMs = int.MaxValue;
+
 	private static void ReportWait(Node at, string what, (double Ms, string Text) delay, LintFindingBudget budget) {
-		if (delay.Ms == 0) {
+		// A timer runs a delay of 0, below 0, over the maximum or not finite at once: that is a yield, not a fixed wait.
+		// Skipping it also keeps a non-finite number out of the finding's data, which JSON cannot carry.
+		if (!double.IsFinite(delay.Ms) || delay.Ms <= 0 || delay.Ms > MaxTimerDelayMs) {
 			return;
 		}
 		budget.TryAdd(RuleFixedWaitBeforeRead, at,
