@@ -677,17 +677,34 @@ namespace Clio.Command {
 			return success ? (rows, null) : (null, SchemaMetadataQueryFailedMessage);
 		}
 
+		/// <summary>
+		/// Queries every client unit <c>SysSchema</c> row of a schema <c>UId</c>. The same UId can be stored in
+		/// several packages, so a caller that must read the layer of one package picks the row by its package.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>At least one row, or <c>null</c> with a non-empty error when the query fails or no row matches.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByUId(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) {
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, AllRows, columns);
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, SchemaMetadataQueryFailedMessage);
+			return rows.Count == 0 ? (null, $"Schema '{schemaUId}' not found") : (rows, null);
+		}
+
 		/// <summary>Alias of the package UId column in <see cref="QuerySysSchemaRowsByUIdStrict"/> rows.</summary>
 		internal const string SchemaPackageUIdColumn = "PackageUId";
 
 		private static JObject BuildSysSchemaByUIdQuery(string schemaUId, string packageUId, int rowCount,
 			(string alias, string path)[] columns) {
-			var columnsItems = new JObject();
-			foreach ((string alias, string path) in columns) {
-				columnsItems[alias] = new JObject {
-					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
-				};
-			}
 			var filters = new List<(string key, JObject filter)> {
 				(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
 				(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))
@@ -697,7 +714,7 @@ namespace Clio.Command {
 			return new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup([.. filters]),
-				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
+				[ColumnsKey] = BuildColumnSelection(columns),
 				[RowCountKey] = rowCount
 			};
 		}
