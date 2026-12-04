@@ -1087,7 +1087,7 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("A version floor proves nothing once two branches cut numbers: ENG-106719 cut 1.6.6.245-1.6.6.249 without the object mode of ModifyCase. So when the bundled archive meets the column change's floor, the bytes must carry the object mode itself: the deactivation contract, the column changer and the handler's call into it, each a named type or call, never a field name.")]
+	[Description("A version floor proves nothing once two branches cut numbers: another branch cut 1.6.6.245-1.6.6.249 without the object mode of ModifyCase, and a burned cut carried it under other wire keys. So when the bundled archive meets the column change's floor, the bytes must carry the object mode itself: the four request keys clio sends and the two answer members it reads, on ModifyCaseRequest and ModifyCaseResponse, the deactivation contract, the column changer and the handler's call into it.")]
 	public void BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor() {
 		// Arrange
 		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
@@ -1101,13 +1101,26 @@ public class BundledProcessBuilderPackageTests {
 		// Assert
 		meetsTheFloor.Should().BeTrue(
 			because: "clio must never demand a version it does not carry, and the floor is what the gate enforces");
-		// Each probe was run both ways: 0 in ENG-106719's 1.6.6.249 archive, 1 in 1.6.6.252. Since 1.6.6.252 the
-		// handler reaches the changer through its injected field, so the call probe names that field.
+		// Each probe was run both ways: absent from ENG-106719's 1.6.6.249 archive, present in 1.6.6.252. The key
+		// probes also fail this branch's burned 1.6.6.249 (e5271722), which shipped the object mode under
+		// stageColumn / filterColumn: that cut passes every type probe, and the package refuses clio's keys as
+		// unknown-keys - exactly what the floor exists to prevent.
+		foreach (string key in new[] { "packageName", "stageColumnName", "filterColumnName", "deactivateCases" }) {
+			DeclaresMemberOn(archive, "ModifyCaseRequest", key).Should().BeTrue(
+				because: $"clio sends {key} in a column change, and a package whose ModifyCaseRequest does not declare "
+					+ "it refuses the call as unknown-keys");
+		}
+		foreach (string member in new[] { "deactivatedCases", "otherRows" }) {
+			DeclaresMemberOn(archive, "ModifyCaseResponse", member).Should().BeTrue(
+				because: $"clio reads {member} from the column change's answer");
+		}
 		CountUncommentedOccurrences(archive, "class CaseDeactivationInfo").Should().Be(1,
 			because: "the deactivatedCases contract is a named type only the object mode ships");
-		CountUncommentedOccurrences(archive, "class CaseColumnChanger").Should().Be(1,
+		CountUncommentedOccurrences(archive, "class CaseColumnChanger ").Should().Be(1,
 			because: "the column changer is the object mode's implementation");
-		CountUncommentedOccurrences(archive, "_columnChanger.CheckShape(request)").Should().Be(1,
+		// The receiver is left out on purpose: 1.6.6.250 and 1.6.6.251 called the static CaseColumnChanger.CheckShape,
+		// 1.6.6.252 an injected field, and a rename of either is not a contract change.
+		CountUncommentedOccurrences(archive, ".CheckShape(request)").Should().Be(1,
 			because: "ModifyCase must route a column change into the changer, or the type ships unused");
 	}
 
