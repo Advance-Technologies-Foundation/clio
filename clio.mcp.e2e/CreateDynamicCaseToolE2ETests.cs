@@ -344,14 +344,21 @@ public sealed class CreateDynamicCaseToolE2ETests {
 			CallToolResult planned = await ProcessDesignerE2EArrange.CallToolAsync(context,
 				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, columnChange);
 			IgnoreWhenProcessBuilderIsBehind(ToolText(planned), ColumnChangePackageVersion);
+			// The package refuses the write below only when the plan deactivates a case. A plan that lists none would
+			// make it a real write of the shared sandbox's settings rows, which the cleanup does not put back, so the
+			// write is sent only once the plan has listed this run's case.
+			ShouldHaveLanded(planned, "a dry run needs no yes: it lists the cases the write would deactivate");
+			JsonObject plan = ResultOf(planned);
+			if (Text(plan, "outcome") != "planned" || !DeactivatedNames(plan).Contains(caseName)) {
+				Assert.Fail($"The dry run did not list {caseName} to deactivate, so the unconfirmed write would change "
+					+ $"the settings rows of {Entity}; it was not sent. The server said: {LogText(planned)}");
+			}
 			// A write without the user's yes: refused before anything is written, so the stand keeps its columns.
 			columnChange["dry-run"] = false;
 			CallToolResult unconfirmed = await ProcessDesignerE2EArrange.CallToolAsync(context,
 				ModifyDynamicCaseTool.ModifyDynamicCaseToolName, columnChange);
 
 			// Assert
-			ShouldHaveLanded(planned, "a dry run needs no yes: it lists the cases the write would deactivate");
-			JsonObject plan = ResultOf(planned);
 			Text(plan, "outcome").Should().Be("planned", because: "a dry run writes nothing");
 			JsonObject planSettings = plan["settings"]!.AsObject();
 			Text(planSettings, "status").Should().Be("planned", because: "the rows are not written on a dry run");
