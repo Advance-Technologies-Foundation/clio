@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -73,7 +74,17 @@ public sealed class ClientUnitSchemaUpdateTool(
 	public ClientUnitSchemaUpdateResponse UpdateSchema(
 		[Description("Parameters: schema-name (required); one of body or body-file (required); checksum, target-schema-uid or target-package-uid, require-checksum, dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required]
-		ClientUnitSchemaUpdateArgs args) {
+		ClientUnitSchemaUpdateArgs args,
+		RequestContext<CallToolRequestParams> requestContext = null) {
+		string? nullArgument = FindExplicitNullGuardArgument(requestContext?.Params?.Arguments);
+		if (nullArgument is not null) {
+			return new ClientUnitSchemaUpdateResponse {
+				Success = false,
+				SchemaName = args.SchemaName,
+				Error = $"{nullArgument} was passed as null. Pass a value, or omit the argument for an unguarded write. " +
+					"Nothing was written."
+			};
+		}
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, ArgumentAliases, ".", ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
@@ -109,6 +120,34 @@ public sealed class ClientUnitSchemaUpdateTool(
 			}
 			return response;
 		});
+	}
+
+	// Guard and target arguments whose explicit JSON null is refused: the binder maps a present null and an absent
+	// key to the same null member, so a forwarded null checksum would silently drop the comparison and a null target
+	// would fall back to the default top layer.
+	private static readonly string[] NullRefusedArguments = ["checksum", "target-schema-uid", "target-package-uid"];
+
+	/// <summary>
+	/// The guard or target argument the raw call arguments carry as an explicit JSON <c>null</c>.
+	/// </summary>
+	/// <remarks>
+	/// Read from the raw arguments because the binder cannot tell a present <c>null</c> from an absent key. The
+	/// binder matches names case-insensitively, so this does too.
+	/// </remarks>
+	/// <param name="arguments">The call's raw arguments; <c>null</c> for a call made in process.</param>
+	/// <returns>The argument's name as sent, or <c>null</c> when none of them is an explicit null.</returns>
+	internal static string? FindExplicitNullGuardArgument(IDictionary<string, JsonElement>? arguments) {
+		if (arguments is null || !arguments.TryGetValue("args", out JsonElement argsElement)
+			|| argsElement.ValueKind != JsonValueKind.Object) {
+			return null;
+		}
+		foreach (JsonProperty property in argsElement.EnumerateObject()) {
+			if (property.Value.ValueKind == JsonValueKind.Null
+				&& NullRefusedArguments.Any(name => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))) {
+				return property.Name;
+			}
+		}
+		return null;
 	}
 }
 

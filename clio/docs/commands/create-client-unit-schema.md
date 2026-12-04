@@ -27,6 +27,10 @@ first guarded write, read the module with `get-client-unit-schema`, base the edi
 and pass the `schemaUId` and `checksum` from that read to `update-client-unit-schema` as
 `--target-schema-uid` and `--expected-checksum`.
 
+The CLI prints the response as JSON with PascalCase keys (`SchemaUId`, `PackageUId`, `Checksum`);
+the `create-client-unit-schema` MCP tool returns the same fields camelCase (`schemaUId`,
+`packageUId`, `checksum`).
+
 ## Synopsis
 
 ```bash

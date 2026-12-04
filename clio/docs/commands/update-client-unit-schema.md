@@ -57,8 +57,9 @@ checksum is refused with reason `checksum-missing`, and a layer with a blank ser
 checksum with reason `checksum-unavailable`. A dry run performs the same check. Over MCP, an unknown or misspelled argument (for
 example the CLI name `expected-checksum`) is refused before any read or write, so a
 checksum is never silently dropped. A checksum or target passed blank (empty or
-whitespace only) is refused before any request too: omit the argument for an
-unguarded write instead.
+whitespace only) is refused before any request too, and so is an MCP `checksum`,
+`target-schema-uid` or `target-package-uid` sent as an explicit JSON `null`: omit the
+argument for an unguarded write instead.
 
 The same schema UId can be stored in several packages, each row with its own
 checksum. A guarded write (dry run included) therefore loads the layer first and

@@ -1,7 +1,15 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -158,6 +166,60 @@ public class ClientUnitSchemaUpdateToolTests {
 		commandResolver.DidNotReceiveWithAnyArgs().Resolve<ClientUnitSchemaUpdateCommand>(default);
 		resolvedCommand.CapturedOptions.Should().BeNull(because: "the refusal happens before any read or write");
 		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A checksum or target sent as an explicit JSON null over the wire is refused before dispatch: the binder maps it to the same null as an omitted key, so it would otherwise drop the comparison or fall back to the default layer. Nothing is resolved or saved.")]
+	[TestCase("checksum")]
+	[TestCase("target-schema-uid")]
+	[TestCase("target-package-uid")]
+	public async Task UpdateSchema_Should_Refuse_Explicit_Null_Guard_Argument_On_The_Wire(string argumentName) {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeClientUnitSchemaUpdateCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<ClientUnitSchemaUpdateCommand>(Arg.Any<ClientUnitSchemaUpdateOptions>())
+			.Returns(resolvedCommand);
+		ClientUnitSchemaUpdateTool tool = new(new FakeClientUnitSchemaUpdateCommand(), ConsoleLogger.Instance, commandResolver);
+		using JsonDocument raw = JsonDocument.Parse(
+			$"{{\"schema-name\":\"UsrHelper\",\"body\":\"var x = 1;\",\"environment-name\":\"dev\",\"{argumentName}\":null}}");
+		Dictionary<string, JsonElement> arguments = new() { ["args"] = raw.RootElement.Clone() };
+		RequestContext<CallToolRequestParams> context =
+			McpRequestContextTestFactory.CreateCallToolContext(ClientUnitSchemaUpdateTool.ToolName, arguments);
+		MethodInfo method = typeof(ClientUnitSchemaUpdateTool).GetMethod(
+			nameof(ClientUnitSchemaUpdateTool.UpdateSchema), BindingFlags.Public | BindingFlags.Instance)!;
+		McpServerTool mcpTool = McpServerTool.Create(method, tool);
+
+		// Act
+		CallToolResult result = await mcpTool.InvokeAsync(context, CancellationToken.None);
+
+		// Assert
+		string text = string.Join(" ", result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+		text.Should().Contain($"{argumentName} was passed as null",
+			because: "the refusal names the argument sent as null so the caller can pass a value or omit it");
+		text.Should().Contain("\"success\":false", because: "an explicit null guard or target argument is refused");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<ClientUnitSchemaUpdateCommand>(default);
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "the refusal happens before any read or write");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An omitted guard argument, one with a value, and an explicit null on an argument that is not a guard or target are not mistaken for a refused explicit null (AC4).")]
+	[TestCase("{\"schema-name\":\"UsrHelper\",\"body\":\"var x = 1;\"}")]
+	[TestCase("{\"schema-name\":\"UsrHelper\",\"body\":\"var x = 1;\",\"checksum\":\"c1\"}")]
+	[TestCase("{\"schema-name\":\"UsrHelper\",\"body\":\"var x = 1;\",\"dry-run\":null}")]
+	public void FindExplicitNullGuardArgument_Should_Not_Fire_For_Absent_Or_Valued_Guards(string json) {
+		// Arrange
+		using JsonDocument raw = JsonDocument.Parse(json);
+		Dictionary<string, JsonElement> arguments = new() { ["args"] = raw.RootElement.Clone() };
+
+		// Act
+		string found = ClientUnitSchemaUpdateTool.FindExplicitNullGuardArgument(arguments);
+
+		// Assert
+		found.Should().BeNull(because: "only a checksum or target argument sent as null is refused");
 	}
 
 	private sealed class FakeClientUnitSchemaUpdateCommand : ClientUnitSchemaUpdateCommand {

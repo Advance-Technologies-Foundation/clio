@@ -89,6 +89,25 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 	}
 
 	[Test]
+	[Description("ENG-108458: the CLI prints the create response with Json.NET's PascalCase keys - Checksum next to SchemaUId and PackageUId - as create-client-unit-schema.md documents; the camelCase keys belong to the MCP tool.")]
+	public void Execute_ShouldPrintChecksumWithPascalCaseKey_LikeTheOtherCliKeys() {
+		// Arrange
+		_byUIdResponse = () => """{"success": true, "rows": [{"Checksum": "3f1c0a9e"}]}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the create succeeded");
+		_logger.Received(1).WriteInfo(Arg.Is<string>(line =>
+			line.Contains("\"Checksum\":\"3f1c0a9e\"", StringComparison.Ordinal)
+			&& line.Contains("\"SchemaUId\":", StringComparison.Ordinal)
+			&& line.Contains("\"PackageUId\":", StringComparison.Ordinal)
+			&& !line.Contains("\"checksum\"", StringComparison.Ordinal)));
+	}
+
+	[Test]
 	[Description("ENG-108458 S3: a successful create returns the SysSchema.Checksum the by-UId read reports for the new schema.")]
 	public void TryCreate_ShouldReturnChecksum_WhenByUIdReadReturnsIt() {
 		// Arrange
