@@ -410,11 +410,13 @@ public sealed class BuildCaseCaseInfo {
 
 /// <summary>The settings row and the link row a case needs; the same shape in the server answer and the result.</summary>
 public sealed class DynamicCaseSettings {
-	/// <summary><c>created</c>, <c>reused</c> or <c>planned</c>; the undo order depends on it.</summary>
+	/// <summary><c>created</c>, <c>reused</c> or <c>planned</c>; the undo order depends on it. On a
+	/// <c>modify-dynamic-case</c> column change: <c>changed</c>, <c>planned</c> (a dry run, and a refusal awaiting the
+	/// user's yes) or <c>unchanged</c>.</summary>
 	[JsonPropertyName("status")]
 	public string Status { get; init; }
 
-	/// <summary>The <c>SysDcmSettings</c> row Id.</summary>
+	/// <summary>The <c>SysDcmSettings</c> row Id; on a column change, the object-form row.</summary>
 	[JsonPropertyName("sysDcmSettingsId")]
 	public string SysDcmSettingsId { get; init; }
 
@@ -436,6 +438,37 @@ public sealed class DynamicCaseSettings {
 	/// <summary>True when the call sets the filter column on a row that had none (planned, on a dry run).</summary>
 	[JsonPropertyName("filterColumnSet")]
 	public bool? FilterColumnSet { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column before the call; absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("previousStageColumnName")]
+	public string PreviousStageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column after the call (as it would be, on a
+	/// dry run); absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("stageColumnName")]
+	public string StageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the filter column before the call; absent when the row named
+	/// none, and outside a column change. Present with <see cref="FilterColumnName"/> absent means it was cleared.
+	/// </summary>
+	[JsonPropertyName("previousFilterColumnName")]
+	public string PreviousFilterColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the portal (SSP) twin rows written together with
+	/// <see cref="SysDcmSettingsId"/>, the object-form row; absent when the object has none.
+	/// </summary>
+	[JsonPropertyName("sspSysDcmSettingsIds")]
+	public List<string> SspSysDcmSettingsIds { get; init; }
+
+	/// <summary>Any other member the package reports on the settings, passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 }
 
 /// <summary>What one written artifact needs before it takes effect.</summary>

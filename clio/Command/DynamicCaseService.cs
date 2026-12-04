@@ -32,7 +32,9 @@ public interface IDynamicCaseService {
 
 	/// <summary>
 	/// Changes an existing case in place (or plans the change on a dry run) and returns the server's answer with the
-	/// designer link. Never throws for an expected refusal or failure: each is an outcome of the document, and a
+	/// designer link; in object mode (<see cref="ModifyDynamicCaseOptions.IsColumnChange"/>) changes the object's stage
+	/// or filter column instead, and the answer carries <c>settings</c>, <c>deactivatedCases</c> and <c>otherRows</c>
+	/// with no case block. Never throws for an expected refusal or failure: each is an outcome of the document, and a
 	/// write whose reply could not be read is <see cref="DynamicCaseModifyOutcomes.Unknown"/>.
 	/// </summary>
 	/// <param name="options">The call; the tool has already normalized and checked its arguments.</param>
@@ -232,14 +234,19 @@ public sealed class DynamicCaseService(
 			ConfirmValueRename = options.ConfirmValueRename ? true : null,
 			ConfirmAllRecords = options.ConfirmAllRecords ? true : null,
 			ValidateOnly = options.DryRun,
-			Filter = FilterPatch(options.RemoveFilter, options.Filter)
+			Filter = FilterPatch(options.RemoveFilter, options.Filter),
+			PackageName = NullIfBlank(options.PackageName),
+			StageColumnName = NullIfBlank(options.StageColumnName),
+			// An empty filter column is the request to clear it, so it is sent as "" and never dropped as blank.
+			FilterColumnName = options.FilterColumnName?.Trim(),
+			DeactivateCases = options.DeactivateCases ? true : null
 		};
 		DynamicCaseReply<ModifyCaseResponse> reply;
 		using (IDynamicCaseSession session = buildCaseClient.OpenSession(options.Environment)) {
 			reply = session.Modify(request);
 		}
 		if (reply.Kind != DynamicCaseReplyKind.Envelope) {
-			return ModifyFault(options.DryRun, reply);
+			return ModifyFault(options.DryRun, options.IsColumnChange, reply);
 		}
 		ModifyCaseResponse response = reply.Response;
 		// An answer without an outcome is read as what its success flag says, so a refusal never passes as a write.
@@ -253,6 +260,8 @@ public sealed class DynamicCaseService(
 			Diff = response.Diff,
 			RunningInstances = response.RunningInstances,
 			Settings = response.Settings,
+			DeactivatedCases = response.DeactivatedCases,
+			OtherRows = response.OtherRows,
 			LinkRow = response.LinkRow,
 			Obligations = response.Obligations,
 			Leftovers = response.Leftovers ?? [],
@@ -826,7 +835,8 @@ public sealed class DynamicCaseService(
 		};
 	}
 
-	private static ModifyDynamicCaseResult ModifyFault(bool dryRun, DynamicCaseReply<ModifyCaseResponse> reply) {
+	private static ModifyDynamicCaseResult ModifyFault(bool dryRun, bool columnChange,
+		DynamicCaseReply<ModifyCaseResponse> reply) {
 		(string errorCode, string message) = CaseChangeFault("ModifyCase", "modify-dynamic-case", reply.Kind,
 			reply.Detail, "Nothing was written.");
 		if (message is null && !dryRun) {
@@ -836,9 +846,14 @@ public sealed class DynamicCaseService(
 				Success = false,
 				Outcome = DynamicCaseModifyOutcomes.Unknown,
 				ErrorCode = DynamicCaseErrorCodes.RequestFailed,
-				ErrorMessage = "ModifyCase returned a response clio could not read, so whether the case was changed is "
-					+ "UNKNOWN. Re-run this call with dry-run=true before deciding what to do: its diff shows what is "
-					+ "still to change, and a dry run writes nothing. "
+				ErrorMessage = (columnChange
+						? "ModifyCase returned a response clio could not read, so whether the object's case columns were "
+							+ "changed and its cases deactivated is UNKNOWN. Re-run this call with dry-run=true before "
+							+ "deciding what to do: its settings (status planned or unchanged) and deactivatedCases show "
+							+ "what is still to change, and a dry run writes nothing. "
+						: "ModifyCase returned a response clio could not read, so whether the case was changed is "
+							+ "UNKNOWN. Re-run this call with dry-run=true before deciding what to do: its diff shows what "
+							+ "is still to change, and a dry run writes nothing. ")
 					+ $"The server said: {reply.Detail}",
 				Leftovers = [],
 				Notes = [],
