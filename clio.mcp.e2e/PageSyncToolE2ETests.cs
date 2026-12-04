@@ -530,6 +530,84 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			because: "a refused write must leave the stand untouched — this is the assertion the dry-run scenario cannot make");
 	}
 
+	[Test]
+	[Description("ENG-108457 AC2/AC4: live, a sync-pages page with require-checksum and no checksum baseline is refused with a per-page checksum-missing conflict and the stored page is not changed.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages require-checksum refuses a page with no checksum baseline")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: get-page captures the body, sync-pages saves a changed body with per-page require-checksum, no checksum and an empty .clio-pages anchor, and must return conflict:true / checksum-missing / conflict-check applied; a re-read must show the body unchanged.")]
+	public async Task PageSyncTool_Should_Refuse_Page_When_RequireChecksum_And_No_Baseline() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping the sync-pages require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string emptyAnchorDir = Directory.CreateTempSubdirectory("clio-e2e-sync-require-").FullName;
+		try {
+			PageGetResponse baseline = await ReadSavePageAsync(context, environmentName);
+			baseline.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{SavePage}'. Error: {baseline.Error}");
+			string originalBody = await File.ReadAllTextAsync(baseline.Files.BodyFile);
+			string changedBody = originalBody.Replace(
+				"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+				"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"remove\",\"name\":\"UsrE2ERequireChecksumProbe\"}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+			changedBody.Should().NotBe(originalBody,
+				because: "the seeded page must carry an empty viewConfigDiff, or the unchanged-body assertion proves nothing");
+
+			// Act
+			CallToolResult syncResult = await context.Session.CallToolAsync(
+				ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["pages"] = new[] {
+							new Dictionary<string, object?> {
+								["schema-name"] = SavePage,
+								["body"] = changedBody,
+								["require-checksum"] = true
+							}
+						},
+						["environment-name"] = environmentName,
+						["output-directory"] = emptyAnchorDir,
+						["validate"] = false
+					}
+				},
+				context.CancellationTokenSource.Token);
+			PageSyncResponse response = EntitySchemaStructuredResultParser.Extract<PageSyncResponse>(syncResult);
+			PageGetResponse readback = await ReadSavePageAsync(context, environmentName);
+
+			// Assert
+			response.Pages.Should().ContainSingle(because: "one page was submitted");
+			response.Pages[0].Success.Should().BeFalse(because: "require-checksum forbids a save with nothing to compare with");
+			response.Pages[0].Conflict.Should().BeTrue(
+				because: $"the refusal must be a per-page conflict. Error: {response.Pages[0].Error}");
+			response.Pages[0].ConflictDetails!.Reason.Should().Be("checksum-missing",
+				because: "neither a per-page checksum nor a .clio-pages baseline was available");
+			response.Pages[0].ConflictCheck.Should().Be("applied",
+				because: "AC2: a conflict, not conflict-check: not-applied");
+			readback.Success.Should().BeTrue(because: $"the page must still be readable. Error: {readback.Error}");
+			(await File.ReadAllTextAsync(readback.Files.BodyFile)).Should().Be(originalBody,
+				because: "a refused page must leave the stand untouched");
+		} finally {
+			try { Directory.Delete(emptyAnchorDir, recursive: true); } catch { /* best-effort temp cleanup */ }
+		}
+	}
+
+	private static async Task<PageGetResponse> ReadSavePageAsync(ArrangeContext context, string environmentName) {
+		CallToolResult result = await context.Session.CallToolAsync(
+			PageGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = SavePage,
+					["environment-name"] = environmentName
+				}
+			},
+			context.CancellationTokenSource.Token);
+		return EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
+	}
+
 	/// <summary>Saves one body to <c>SavePage</c> through the real (non-dry-run) sync-pages path.</summary>
 	private static Task<CallToolResult> SyncBodyAsync(ArrangeContext context, string environmentName,
 		string body) =>

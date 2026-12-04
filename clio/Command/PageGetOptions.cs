@@ -427,10 +427,13 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 			return new PageEditableSchemaInfo { EditableSchemaExists = false };
 		}
 		try {
-			(Newtonsoft.Json.Linq.JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+			// Scoped to the editable schema's own package: the same UId can be stored in several packages, and
+			// a UId-only read could record another package's checksum as this page's baseline.
+			(Newtonsoft.Json.Linq.JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdInPackage(
 				_applicationClient,
 				_serviceUrlBuilder,
 				editableSchema.UId,
+				editableSchema.PackageUId,
 				("Checksum", "Checksum"),
 				("ModifiedOn", "ModifiedOn"));
 			if (row is null) {

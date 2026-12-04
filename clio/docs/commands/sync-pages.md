@@ -126,6 +126,7 @@ Each entry in the `pages` array must have:
 | `optional-properties` | No | JSON array of `{key, value}` objects merged into the schema's `optionalProperties` |
 | `checksum` | No | The `editable.checksum` from the `get-page` this page's edit is based on. Becomes the authoritative conflict baseline for **this page** |
 | `force` | No | Skip the external-modification (checksum) conflict check for this page and deliberately overwrite out-of-band changes. Default `false` |
+| `require-checksum` | No | Make the conflict check mandatory for this page: no baseline → `checksum-missing` conflict, blank server checksum → `checksum-unavailable` conflict, and the checksum is re-read right before the save. Not atomic. Cannot be combined with `force`. Default `false` |
 
 ## Example
 
@@ -293,6 +294,16 @@ Each page result carries `conflict-check`: `applied` when the page was compared 
 conflicted page included), `not-applied` when it was saved without that comparison (no baseline,
 `force: true`, or no checksum on the server). It is omitted when the page failed before its target was
 resolved.
+
+A page with `require-checksum: true` is refused instead of being saved unchecked: per-page
+`conflict: true` with `conflict-details.reason` `checksum-missing` (no baseline) or
+`checksum-unavailable` (no checksum on the server). Neither goes away on a plain retry. Its checksum
+is also read again immediately before its save request; this narrows, but does not close, the window
+in which another save is overwritten, because Creatio's designer save accepts no precondition. A saved
+`require-checksum` page reports `conflict-guarantee`: `recheck-before-save`, or `absence-checked` when
+it created the replacing schema the baseline recorded as absent (that absence is also queried again
+right before the save). See
+[update-page](update-page.md#mandatory-check---require-checksum) for the full contract.
 
 ## Pages customized in more than one package
 
