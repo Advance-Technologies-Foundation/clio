@@ -178,7 +178,7 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 			// The same schema UId can be stored in several packages, each row with its own checksum: the checksum is
 			// returned only when its row matches the package of the loaded body, and omitted otherwise.
 			string loadedPackageUId = NullIfBlank(schema["package"]?["uId"]?.ToString());
-			JToken layerRow = ClientUnitSchemaLayerRows.Pick(layerRows, loadedPackageUId);
+			ClientUnitSchemaLayerRows.TryPick(layerRows, loadedPackageUId, out JToken layerRow);
 			string checksum = NullIfBlank(layerRow?["Checksum"]?.ToString());
 			string packageUId = NullIfBlank(layerRow?["PackageUId"]?.ToString()) ?? loadedPackageUId;
 			response = new GetClientUnitSchemaResponse {
@@ -230,8 +230,8 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 		}
 	}
 
-	// Best-effort read of the checksum and owning package of every row of the UId: a failed lookup leaves the two
-	// fields out instead of failing the read.
+	// Best-effort read of the checksum and owning package of every row of the UId: a failed lookup returns no rows,
+	// which leaves the two fields out instead of failing the read.
 	private JArray ReadLayerRows(string schemaUId) {
 		try {
 			(JArray rows, _) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
@@ -239,7 +239,7 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				("Checksum", "Checksum"), ("PackageUId", "SysPackage.UId"));
 			return rows;
 		} catch (Exception) {
-			return null;
+			return new JArray();
 		}
 	}
 

@@ -365,7 +365,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			};
 			return false;
 		}
-		if (ClientUnitSchemaLayerRows.Pick(rows, null) is null) {
+		if (!ClientUnitSchemaLayerRows.TryPick(rows, null, out _)) {
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
@@ -448,8 +448,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 		}
 		// The checksum must belong to the same UId AND package as the layer about to be saved: another package's
 		// row of the same UId has its own checksum.
-		JToken row = ClientUnitSchemaLayerRows.Pick(rows, packageUId);
-		if (row is null) {
+		if (!ClientUnitSchemaLayerRows.TryPick(rows, packageUId, out JToken row)) {
 			response = new ClientUnitSchemaUpdateResponse {
 				Success = false,
 				SchemaName = options.SchemaName,
@@ -546,8 +545,7 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 			(JArray rows, _) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
 				_applicationClient, _serviceUrlBuilder, schemaUId,
 				(ChecksumColumn, ChecksumColumn), (PackageUIdColumn, PackageUIdColumnPath));
-			JToken row = ClientUnitSchemaLayerRows.Pick(rows, packageUId);
-			if (row is null) {
+			if (!ClientUnitSchemaLayerRows.TryPick(rows, packageUId, out JToken row)) {
 				response.PackageUId = packageUId;
 				return;
 			}
@@ -675,20 +673,24 @@ internal static class ClientUnitSchemaLayerRows {
 	internal const string PackageUIdColumn = "PackageUId";
 
 	/// <summary>
-	/// Returns the row of <paramref name="packageUId"/>; when no package is known, the row only when every row
-	/// belongs to one package. Returns <c>null</c> when no row matches or the match is ambiguous.
+	/// Finds the row of <paramref name="packageUId"/>; when no package is known, the row only when every row
+	/// belongs to one package. Finds nothing when no row matches or the match is ambiguous.
 	/// </summary>
 	/// <param name="rows">The rows of one schema UId; may be <c>null</c>.</param>
 	/// <param name="packageUId">The package of the layer, or <c>null</c> when it is not known.</param>
-	/// <returns>The matching row, or <c>null</c>.</returns>
-	internal static JToken Pick(JArray rows, string packageUId) {
+	/// <param name="row">The matching row, or <c>null</c> when nothing matches.</param>
+	/// <returns><c>true</c> when one row matches.</returns>
+	internal static bool TryPick(JArray rows, string packageUId, out JToken row) {
+		row = null;
 		if (rows is null || rows.Count == 0) {
-			return null;
+			return false;
 		}
 		if (Guid.TryParse(packageUId, out Guid package)) {
-			return rows.FirstOrDefault(row => NormalizePackage(row) == package.ToString("D"));
+			row = rows.FirstOrDefault(candidate => NormalizePackage(candidate) == package.ToString("D"));
+		} else if (rows.Select(NormalizePackage).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1) {
+			row = rows[0];
 		}
-		return rows.Select(NormalizePackage).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? rows[0] : null;
+		return row is not null;
 	}
 
 	private static string NormalizePackage(JToken row) {
