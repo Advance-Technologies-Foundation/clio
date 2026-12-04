@@ -238,7 +238,7 @@ DESCRIPTION
     deliberately overwrite. After a successful save the on-disk baseline is
     refreshed automatically, so consecutive updates in the same session do not
     false-conflict. A small race window between the check and the save remains
-	(last write wins). With no applicable baseline, no explicit checksum and no
+	(last write wins; --require-checksum narrows it, see below). With no applicable baseline, no explicit checksum and no
 	--force, the write proceeds unchecked and the response warns that detection
 	did not run and why.
 
@@ -257,6 +257,23 @@ DESCRIPTION
 	compared with a baseline and "not-applied" when the write was let through
 	without that comparison. It is omitted when the save failed before its target
 	was resolved.
+
+	--require-checksum makes the check mandatory. A save with no baseline (no
+	--expected-checksum and no applicable .clio-pages baseline, or a "no editable
+	schema yet" baseline recorded for a different design package than the one the
+	save would create the schema in) is refused with
+	conflictDetails.reason "checksum-missing", and a schema whose server checksum
+	is blank (for example an unpublished schema) with "checksum-unavailable",
+	instead of being saved with conflictCheck "not-applied". Neither conflict goes
+	away on a plain retry. The checksum is also read again immediately before the
+	save request, so an edit made while update-page validated and prepared the
+	body is refused too. This is NOT atomic: Creatio's designer save accepts no
+	precondition, so an edit that lands between that last read and the save is
+	still overwritten. A successful save reports conflictGuarantee
+	"recheck-before-save", or "absence-checked" when it created the replacing
+	schema the baseline recorded as absent (that absence is queried again right
+	before the save, too). --require-checksum cannot be combined with --force.
+	Without it the behaviour above is unchanged.
 
 	WRITE MODES:
     --mode replace (default) saves the body verbatim. --mode append loads the
@@ -452,6 +469,13 @@ OPTIONS
     --force                            Skip the external-modification check
                                        and deliberately overwrite out-of-band
                                        changes
+
+    --require-checksum                 Refuse the save with a conflict when no
+                                       checksum baseline is available or the
+                                       server checksum is blank, and re-check
+                                       the checksum immediately before saving.
+                                       Not atomic. Cannot be combined with
+                                       --force
 
     --remove-resources                 JSON array of resource keys to remove
                                        from the page's own localizableStrings;

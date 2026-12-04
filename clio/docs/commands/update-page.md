@@ -296,7 +296,8 @@ designer), the save is blocked and the response carries a structured conflict:
   "conflict": true,
   "conflictDetails": {
     "reason": "checksum-mismatch",          // or schema-created-externally |
-                                            //    schema-deleted-externally | schema-uid-mismatch
+                                            //    schema-deleted-externally | schema-uid-mismatch |
+                                            //    checksum-missing | checksum-unavailable (--require-checksum)
     "expectedChecksum": "…", "actualChecksum": "…",
     "expectedSchemaUId": "…", "actualSchemaUId": "…",
     "modifiedOn": "…"                       // informational only
@@ -318,6 +319,45 @@ write to another schema, or a schema with no checksum on the server. A successfu
 `not-applied` may have overwritten someone else's change; for a missing baseline and for a selector,
 `warnings` name the cause. The field is
 omitted when the save failed before its target was resolved.
+
+### Mandatory check (`--require-checksum`)
+
+`--require-checksum` (MCP: `require-checksum`, per page in `sync-pages`) turns the unchecked
+cases into refusals:
+
+| Situation | Without the option | With `--require-checksum` |
+|---|---|---|
+| No baseline: no `--expected-checksum` and no applicable `.clio-pages` baseline (including a selector that sent the write to another schema) | saves, `conflictCheck: not-applied` | conflict `checksum-missing`, nothing written |
+| The `.clio-pages` baseline recorded no editable schema for one design package, and the save would create the replacing schema in another one (or the baseline names no package) | saves, `conflictCheck: applied` | conflict `checksum-missing`, nothing written; re-run `get-page` |
+| The server stores no checksum for the schema (for example an unpublished schema) | saves, `conflictCheck: not-applied` | conflict `checksum-unavailable`, nothing written |
+| Checksum changed while update-page validated and prepared the body | saved over the change | conflict `checksum-mismatch`, nothing written |
+
+Neither `checksum-missing` nor `checksum-unavailable` goes away on a plain retry: pass the
+`editable.checksum` from `get-page`, or, for `checksum-unavailable`, save the page once in the
+designer so the server records a checksum. Retrying without the option is an unchecked write
+and needs the user's agreement.
+
+With the option, the checksum is read a second time **immediately before** the save request.
+This narrows the window, it does not close it: Creatio's designer `SaveSchema` accepts no
+precondition and runs in no transaction a caller can hold, so no save is atomic with its check.
+An edit that lands between that last read and the save is still overwritten. The save request is
+never re-sent after a re-login: when the session has expired, clio signs in again and the call
+fails instead of sending the save a second time. Re-read the page with `get-page` and retry.
+Both reads compare the `SysSchema` row in the package the save writes to: when the schema UId is
+stored in several packages and none of them is that package, the save is refused and nothing is
+written; a retry returns the same refusal.
+
+A successful `--require-checksum` save reports the guarantee it got in `conflictGuarantee`
+(`conflict-guarantee` per page in `sync-pages`):
+
+- `recheck-before-save` — the checksum still matched right before the save request.
+- `absence-checked` — the save created the replacing schema that the baseline recorded as absent;
+  absence was checked when the target was resolved and queried again immediately before the save
+  request (a schema with the page name created in the target package meanwhile is refused as
+  `schema-created-externally`). The same last-round-trip window applies.
+
+`--require-checksum` cannot be combined with `--force`. Without the option every response is
+exactly as described above.
 
 Successful saves may also return `warnings`. When `success` is true every entry is
 informational only — the schema save already succeeded, so never retry on a warning. A
@@ -347,7 +387,7 @@ baseline that may be stale or anchored to a different directory and would then r
 conflict that never happened. After a successful save with an armed baseline the on-disk
 baseline is refreshed automatically, so consecutive updates in the same session do not
 false-conflict. A small race window between the check and the save remains (last write
-wins). A save with `--target-package-uid` / `--target-schema-uid` uses the `.clio-pages`
+wins; `--require-checksum` narrows it, see "Mandatory check"). A save with `--target-package-uid` / `--target-schema-uid` uses the `.clio-pages`
 baseline only when the target resolves to the page that baseline describes (see below).
 A save with no applicable baseline (no prior `get-page`, an unreadable `meta.json`, a
 baseline captured for another environment or anchor), no explicit checksum and no `--force`
@@ -376,11 +416,8 @@ unchanged — checksum, schema UId and absent marker are all armed from disk.
 
 Two scope limits worth knowing before you rely on the pin:
 
-- **`sync-pages` does not accept a checksum** — a standing scope limit of this change, not a
-  defect on this page. It is the canonical page write path and `update-page` is documented as the
-  fallback, but `PageSyncPageInput` has no `checksum` member, so every `sync-pages` write
-  compares against the `.clio-pages` baseline and has `--force` as its only escape. The
-  remedy on this page is `update-page`-only.
+- **`sync-pages` takes the pin per page.** Each page item accepts its own `checksum` (and
+  `require-checksum`); a page without one compares against the `.clio-pages` baseline.
 - **A selector is not by itself a redirect.** `get-page` has no target arguments, so the
   `.clio-pages` baseline, and any `checksum` copied out of a `get-page` response, describes the
   schema clio resolves automatically. When `update-page` is called with `--target-package-uid` or
@@ -690,6 +727,12 @@ checksum differs
 
 --force                            Skip the external-modification check and
 deliberately overwrite out-of-band changes
+
+--require-checksum                 Refuse the save with a conflict when no
+checksum baseline is available or the server
+checksum is blank, and re-check the checksum
+immediately before saving. Not atomic. Cannot
+be combined with --force
 
 --remove-resources                 JSON array of resource keys to remove from
 the page's own localizableStrings. Requires
