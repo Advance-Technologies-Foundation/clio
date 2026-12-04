@@ -48,6 +48,23 @@ public sealed class GetClientUnitSchemaResponse {
 	[System.Text.Json.Serialization.JsonPropertyName("packageName")]
 	public string PackageName { get; set; }
 
+	/// <summary>
+	/// UId of the package that owns the returned layer — the value <c>update-client-unit-schema</c> accepts as
+	/// <c>target-package-uid</c>. Best-effort: omitted when it could not be read.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonPropertyName("packageUId")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string PackageUId { get; set; }
+
+	/// <summary>
+	/// <c>SysSchema.Checksum</c> of the returned layer — pass it unchanged as <c>checksum</c> to
+	/// <c>update-client-unit-schema</c> to refuse the write if the layer changed since this read. Best-effort: omitted
+	/// when the server has none or it could not be read.
+	/// </summary>
+	[System.Text.Json.Serialization.JsonPropertyName("checksum")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string Checksum { get; set; }
+
 	[System.Text.Json.Serialization.JsonPropertyName("caption")]
 	public string Caption { get; set; }
 
@@ -142,6 +159,11 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				response = new GetClientUnitSchemaResponse { Success = false, Error = uIdError };
 				return false;
 			}
+			// The checksum is read BEFORE the body: a save landing between the two reads then leaves the returned
+			// checksum older than the body, which costs at most a spurious conflict on the next guarded write. Read
+			// after the body, the same race would hand out a checksum newer than the body, and that write would
+			// silently overwrite the save.
+			JArray layerRows = ReadLayerRows(schemaUId);
 			(JObject schema, string loadError) = SchemaDesignerHelper.LoadSchema(
 				_applicationClient, _serviceUrlBuilder, schemaUId, Kind, options.SchemaName, options.FullHierarchy);
 			if (loadError != null) {
@@ -153,11 +175,19 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 				schema, () => _captionCultureResolver.ResolveOrDefault(_environmentSettings));
 			string packageName = schema["package"]?["name"]?.ToString();
 			string schemaName = schema["name"]?.ToString() ?? options.SchemaName;
+			// The same schema UId can be stored in several packages, each row with its own checksum: the checksum is
+			// returned only when its row matches the package of the loaded body, and omitted otherwise.
+			string loadedPackageUId = NullIfBlank(schema["package"]?["uId"]?.ToString());
+			ClientUnitSchemaLayerRows.TryPick(layerRows, loadedPackageUId, out JToken layerRow);
+			string checksum = NullIfBlank(layerRow?["Checksum"]?.ToString());
+			string packageUId = NullIfBlank(layerRow?["PackageUId"]?.ToString()) ?? loadedPackageUId;
 			response = new GetClientUnitSchemaResponse {
 				Success = true,
 				SchemaName = schemaName,
 				SchemaUId = schemaUId,
 				PackageName = packageName,
+				PackageUId = packageUId,
+				Checksum = checksum,
 				Caption = caption,
 				BodyLength = body.Length,
 				FullHierarchy = options.FullHierarchy
@@ -199,6 +229,21 @@ public class GetClientUnitSchemaCommand : Command<GetClientUnitSchemaOptions> {
 			return false;
 		}
 	}
+
+	// Best-effort read of the checksum and owning package of every row of the UId: a failed lookup returns no rows,
+	// which leaves the two fields out instead of failing the read.
+	private JArray ReadLayerRows(string schemaUId) {
+		try {
+			(JArray rows, _) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUId(
+				_applicationClient, _serviceUrlBuilder, schemaUId,
+				("Checksum", "Checksum"), ("PackageUId", "SysPackage.UId"));
+			return rows;
+		} catch (Exception) {
+			return new JArray();
+		}
+	}
+
+	private static string NullIfBlank(string value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
 	// An explicit --schema-uid targets that exact layer as given; otherwise the name resolves deterministically to
 	// the top (most-derived) layer. Neither supplied is a caller error, not a lookup miss.
