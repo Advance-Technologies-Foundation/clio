@@ -73,18 +73,18 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>243b5455</c>, the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>f3c2fc6f</c>, the
 	/// compile-marker restamp on the branch <c>feature/ENG-106401-dcm-column-change</c>; the descriptor stamp is its
-	/// child <c>e8d98650</c>). That branch carries ENG-106401's object mode of <c>ModifyCase</c> (<c>c86ae538</c>,
+	/// child <c>5b388b47</c>). That branch carries ENG-106401's object mode of <c>ModifyCase</c> (<c>c86ae538</c>,
 	/// <c>49eea83a</c>, the pre-PR review fixes <c>013dc0f7</c>, the key rename to <c>stageColumnName</c> /
-	/// <c>filterColumnName</c> <c>5bd3d663</c>, the reworded note and confirmation <c>200cb61a</c>, and the review round
-	/// <c>c392458c</c> to <c>ee431e9e</c>: the undo removes the <c>Enabled</c> user property it made, texts that called a
-	/// stage column change unsupported point to it, the column change reuses the package's helpers and family-root rule,
-	/// the dry run's confirmation note, and <c>CaseColumnChanger</c> split into an injected planner, writer and
-	/// coordinator) with <c>main</c> merged in at <c>2722ad91</c>, so it also carries everything ENG-106719 shipped
-	/// through 1.6.6.249 (<c>8dcbbf57</c>). 1.6.6.250 (<c>a50a7b86</c>) and 1.6.6.251 (<c>c71dcea5</c>) are this branch's
-	/// previous cuts; this branch's own earlier 1.6.6.249 (<c>e5271722</c>) is burned: ENG-106719 merged a different
-	/// archive under that number.
+	/// <c>filterColumnName</c> <c>5bd3d663</c>, the reworded note and confirmation <c>200cb61a</c>, the review round
+	/// <c>c392458c</c> to <c>ee431e9e</c>, and the final-review fixes <c>e1cb3332</c> to <c>02274f07</c>: an object-form
+	/// row names the object and no section, a rights check that cannot run refuses, the undo snapshot is read without
+	/// rights, <c>settings-not-found</c> points at the Cases page when the object has section rows, and tests for the
+	/// column writes) with <c>main</c> merged in at <c>2722ad91</c>, so it also carries everything ENG-106719 shipped
+	/// through 1.6.6.249 (<c>8dcbbf57</c>). 1.6.6.250 (<c>a50a7b86</c>), 1.6.6.251 (<c>c71dcea5</c>) and 1.6.6.252
+	/// (<c>243b5455</c>) are this branch's previous cuts and reached only test stands; this branch's own earlier
+	/// 1.6.6.249 (<c>e5271722</c>) is burned: ENG-106719 merged a different archive under that number.
 	/// This cut is a HAND cut by the script's recipe: the package branch committed the descriptor stamp itself, so the
 	/// script would have refused the version it already carried. The marker-restamp commit was exported with
 	/// <c>git -c core.autocrlf=false -c core.eol=lf archive</c>, the descriptor of its child stamp commit overlaid in
@@ -109,14 +109,15 @@ public class BundledProcessBuilderPackageTests {
 	/// <c>deactivateCases</c>), which writes the object-form settings row and its portal twins and deactivates the cases
 	/// left on another column, only with the user's yes. It is a mode of an existing operation, not a new one: the
 	/// service surface is unchanged, 13 operations and 6 design-gate call sites, counted in the shipped archive by the
-	/// guards below. Over 1.6.6.250 it changes no part of the answer's contract (the undo of the <c>Enabled</c> user
-	/// property, wording, the dry run's confirmation note and an internal split of <c>CaseColumnChanger</c>), so the
-	/// column-change floor stays at 1.6.6.250; the split moved no gate, the counts below are unchanged. What earlier cuts
-	/// carried is in this file's git history.
+	/// guards below. 1.6.6.250-1.6.6.252 carried the same object mode, but their undo left the <c>Enabled</c> user
+	/// property behind and they counted a section row the Cases page created as an object-form row; this cut fixes both,
+	/// so the column-change floor is 1.6.6.253. The answer's contract is unchanged, and the gate and operation counts
+	/// below were recounted in this archive and are unchanged. What earlier cuts carried is in this file's git
+	/// history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8153 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the stamp commit <c>e8d98650</c>, whose sources are the producing commit's.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8170 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the stamp commit <c>5b388b47</c>, whose sources are the producing commit's.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -198,7 +199,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"D36A2822B088196537CB9639503EBAE89C22FCC6066CB6081F69DEE84DD960D5";
+		"2D3224078124C7005634E2105DAECECF4C1004A38188816218C110F91A4851C9";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -226,7 +227,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.252";
+	private const string ExpectedArchiveVersion = "1.6.6.253";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -239,7 +240,7 @@ public class BundledProcessBuilderPackageTests {
 	/// commit, and the version and stamp come from the descriptor restamp the script wrote, committed right after.
 	/// 1.6.6.171 is a hand cut from the stamp commit again, and 1.6.6.172, 1.6.6.173, 1.6.6.179, 1.6.6.180, 1.6.6.184,
 	/// 1.6.6.185 and 1.6.6.186 are script cuts. 1.6.6.188 (<c>7510a0dd</c>), 1.6.6.189 (<c>ddba99a8</c>) and 1.6.6.190 (<c>1f5cc5a4</c>),
-	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222, 1.6.6.227, 1.6.6.230, 1.6.6.244, 1.6.6.245, 1.6.6.246, 1.6.6.247, 1.6.6.248, 1.6.6.249 and 1.6.6.250 are script cuts naming the marker restamp, and 1.6.6.232, 1.6.6.233, 1.6.6.235 to 1.6.6.243, 1.6.6.251 and 1.6.6.252 hand cuts by the script's recipe (the marker-restamp commit the tag <c>crtprocessbuilder-&lt;version&gt;</c> names, exported with the descriptor of its child stamp commit overlaid in CRLF: <c>dd896b28</c> for 1.6.6.232, <c>4e09c5db</c> for 1.6.6.233, <c>b5479047</c> for 1.6.6.235, <c>d00db37e</c> for 1.6.6.236, <c>09806112</c> for 1.6.6.237, <c>1ca7ab4b</c> for 1.6.6.238, <c>97c6246b</c> for 1.6.6.239, <c>242d9c5c</c> for 1.6.6.240, <c>fb46047d</c> for 1.6.6.241, <c>263e7dcb</c> for 1.6.6.242, <c>06c9096d</c> for 1.6.6.243, <c>ca190784</c> for 1.6.6.251, <c>e8d98650</c> for 1.6.6.252; 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.242 reached no release); 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
+	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222, 1.6.6.227, 1.6.6.230, 1.6.6.244, 1.6.6.245, 1.6.6.246, 1.6.6.247, 1.6.6.248, 1.6.6.249 and 1.6.6.250 are script cuts naming the marker restamp, and 1.6.6.232, 1.6.6.233, 1.6.6.235 to 1.6.6.243, 1.6.6.251, 1.6.6.252 and 1.6.6.253 hand cuts by the script's recipe (the marker-restamp commit the tag <c>crtprocessbuilder-&lt;version&gt;</c> names, exported with the descriptor of its child stamp commit overlaid in CRLF: <c>dd896b28</c> for 1.6.6.232, <c>4e09c5db</c> for 1.6.6.233, <c>b5479047</c> for 1.6.6.235, <c>d00db37e</c> for 1.6.6.236, <c>09806112</c> for 1.6.6.237, <c>1ca7ab4b</c> for 1.6.6.238, <c>97c6246b</c> for 1.6.6.239, <c>242d9c5c</c> for 1.6.6.240, <c>fb46047d</c> for 1.6.6.241, <c>263e7dcb</c> for 1.6.6.242, <c>06c9096d</c> for 1.6.6.243, <c>ca190784</c> for 1.6.6.251, <c>e8d98650</c> for 1.6.6.252, <c>5b388b47</c> for 1.6.6.253; 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.242 reached no release); 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
 	/// number from the package's restamp <c>632e1f22</c> (after the gate-1 fixes, the noJob and misfire follow-ups,
 	/// the check of kept timers before a modify save or an activation, the gate-3 fixes and the core-reuse changes, stored dates read as the scheduler reads them and the fixes of their review, the leading-zero nW / L-nW refusal, and the second review round (the held-trigger kept-timer check, an echoed once start, the shifted year step); both <c>ModifiedOnUtc</c> values moved). The earlier cuts,
 	/// <c>50784731</c>, <c>b282c77d</c>, <c>a1b02353</c>, <c>7c14a526</c>, <c>24e2dfbb</c>, <c>4f338365</c>, <c>1313a72c</c>, <c>6ed95468</c>, <c>41aa113f</c>, <c>13ab3dc4</c> and <c>e0e6d48c</c>, reached only the author's own test stands.
@@ -250,7 +251,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "243b5455a2f93991019a83a39e0a6fe21b8bcf27";
+	private const string ExpectedProducingCommit = "f3c2fc6fdb4be1f035a3de6867d9dda1a90412e7";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -276,7 +277,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796331323000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796367721000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -291,7 +292,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796331322000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796367714000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1101,7 +1102,7 @@ public class BundledProcessBuilderPackageTests {
 		// Assert
 		meetsTheFloor.Should().BeTrue(
 			because: "clio must never demand a version it does not carry, and the floor is what the gate enforces");
-		// Each probe was run both ways: absent from ENG-106719's 1.6.6.249 archive, present in 1.6.6.252. The key
+		// Each probe was run both ways: absent from ENG-106719's 1.6.6.249 archive, present in 1.6.6.253. The key
 		// probes also fail this branch's burned 1.6.6.249 (e5271722), which shipped the object mode under
 		// stageColumn / filterColumn: that cut passes every type probe, and the package refuses clio's keys as
 		// unknown-keys - exactly what the floor exists to prevent.
@@ -1119,7 +1120,7 @@ public class BundledProcessBuilderPackageTests {
 		CountUncommentedOccurrences(archive, "class CaseColumnChanger ").Should().Be(1,
 			because: "the column changer is the object mode's implementation");
 		// The receiver is left out on purpose: 1.6.6.250 and 1.6.6.251 called the static CaseColumnChanger.CheckShape,
-		// 1.6.6.252 an injected field, and a rename of either is not a contract change.
+		// 1.6.6.252 and later an injected field, and a rename of either is not a contract change.
 		CountUncommentedOccurrences(archive, ".CheckShape(request)").Should().Be(1,
 			because: "ModifyCase must route a column change into the changer, or the type ships unused");
 	}

@@ -19,11 +19,14 @@ property-level cliogate literals on computed flags.
 
 **Why it is this way** — an older package refuses the four object-mode keys as `unknown-keys`. That refusal names
 neither CrtProcessBuilder nor `install-process-builder`, so without the gate the agent reads a package that is
-behind as a wrong request. A class-level floor would lock every case change behind the column change's archive.
+behind as a wrong request. Convergence usually refuses such an environment first; the literal is the fail-closed
+backstop for the path on which convergence only warns (an unreadable or suffixed bundled version). A class-level floor would lock every case change behind the column change's archive.
 
 **What breaks if you ignore it** — the version number alone proves nothing here: ENG-106719 cut 1.6.6.245-1.6.6.249
 on a branch without the object mode, so a floor of 249 was satisfied by an archive that cannot do the column change,
-and convergence saw equal versions and offered no update. The floor is 1.6.6.250, the re-cut from the merged tree. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
+and convergence saw equal versions and offered no update. 1.6.6.250-1.6.6.252 carry the object mode but leave an `Enabled` user property behind on an undo and refuse an
+object with a page-created section row as `settings-conflict`, so the floor is 1.6.6.253 - a working cut, not merely
+the first one with the types. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
 reads the archive's bytes for the object mode's wire keys on `ModifyCaseRequest` / `ModifyCaseResponse` and its
 named types (this branch's own burned 1.6.6.249 carried the types under other keys); keep it when the floor moves, and move the floor
 only to a cut that contains the work.

@@ -96,12 +96,16 @@ public static class DynamicCaseChangeRequirement {
 	/// </summary>
 	/// <remarks>
 	/// It has to be a literal and not presence of the package: an older package refuses the four keys as
-	/// <c>unknown-keys</c>, which names neither the package nor the install, so the gate is the only place that can say
-	/// "your package is behind". The numbers 1.6.6.245-1.6.6.249 were cut by ENG-106719 without the object mode, so
-	/// the floor names the re-cut that carries it, and the guard fixture's capability probe
+	/// <c>unknown-keys</c>, which names neither the package nor the install. Convergence usually answers first (an
+	/// environment below the bundled version is refused before this requirement is read); the literal is the
+	/// fail-closed backstop for the path on which convergence only warns, an unreadable or suffixed bundled version.
+	/// The numbers 1.6.6.245-1.6.6.249 were cut by ENG-106719 without the object mode. 1.6.6.250-1.6.6.252 carry it,
+	/// but their undo leaves the <c>Enabled</c> user property it made on a case of a read-only package, and they count a
+	/// section row the Cases page created as an object-form row, refusing such an object <c>settings-conflict</c>; so
+	/// the floor is 1.6.6.253. The guard fixture's capability probe
 	/// (<c>BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor</c>) checks the bytes, not the number.
 	/// </remarks>
-	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.250";
+	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.253";
 }
 
 /// <summary>

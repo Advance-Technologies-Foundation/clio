@@ -197,7 +197,7 @@ namespace Clio.Tests
         }
 
         [Test]
-        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind. The floor is 1.6.6.250, the first cut that carries the object mode: another branch cut 1.6.6.245-1.6.6.249 without it.")]
+        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind. The floor is 1.6.6.253: another branch cut 1.6.6.245-1.6.6.249 without the object mode, and 1.6.6.250-1.6.6.252 carry it with a faulty undo and object-form row check.")]
         public void ModifyDynamicCaseOptions_ShouldDeclareTheColumnChangeFloor_OnItsColumnChangeFlag()
         {
             // Arrange
@@ -210,8 +210,8 @@ namespace Clio.Tests
             // Assert
             requirement.Should().NotBeNull(
                 because: "a column change sent to an older package is refused without naming the install");
-            requirement!.Version.Should().Be("1.6.6.250",
-                because: "1.6.6.250 is the first archive that carries the object mode of ModifyCase");
+            requirement!.Version.Should().Be("1.6.6.253",
+                because: "1.6.6.253 is the first archive whose object mode of ModifyCase undoes cleanly and reads only object-form rows");
             requirement.Version.Should().Be(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
                 because: "the tool description names the same constant the gate enforces");
             requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
