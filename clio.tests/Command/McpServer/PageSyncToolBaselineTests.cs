@@ -86,6 +86,11 @@ public sealed class PageSyncToolBaselineTests
 				Arg.Is<string>(url => url.Contains("SaveSchema")),
 				Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns("""{"success": true}""");
+		// A require-checksum save is sent non-replayable (ENG-108457 review).
+		applicationClient.ExecuteNonReplayablePostRequest(
+				Arg.Is<string>(url => url.Contains("SaveSchema")),
+				Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true}""");
 		return new PageUpdateCommand(
 			applicationClient, serviceUrlBuilder, Substitute.For<ILogger>(), Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(), CreateHierarchyClient(), viewConfigApplierFactory: () => Substitute.For<IJsonDiffApplier>());
 	}
@@ -514,6 +519,9 @@ public sealed class PageSyncToolBaselineTests
 			because: "the caller must learn the pair is invalid, not see a conflict it cannot resolve");
 		response.Pages[1].Success.Should().BeTrue(because: "one refused page must not stop the rest of the batch");
 		applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.Contains("SaveSchema")),
+			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			Arg.Is<string>(url => url.Contains("SaveSchema")),
 			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}

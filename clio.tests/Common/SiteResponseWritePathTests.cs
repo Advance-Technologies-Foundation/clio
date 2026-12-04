@@ -387,6 +387,22 @@ public sealed class SiteResponseWritePathTests {
 		_capture.Last.Should().BeNull(because: "whether a JSON answer is a refusal is the caller's decision");
 	}
 
+	[TestCase(true, TestName = "PageDesigner_ShouldAllowReplay_ByDefault")]
+	[TestCase(false, TestName = "PageDesigner_ShouldForbidReplay_WhenTheCallerAsksForIt")]
+	[Description("ENG-108457 review: a designer request sent with replayAllowed: false reaches the transport as a non-replayable POST, so an expired session never re-sends it")]
+	public void PageDesigner_ShouldPassTheReplayRuleToTheTransport(bool replayAllowed) {
+		// Arrange
+		IApplicationClient client = KeepingClient(new SiteHttpResponse(200, ServiceRefusal));
+
+		// Act
+		PageSchemaMetadataHelper.PostDesignerRequest(client, "http://local/x", "{}", replayAllowed: replayAllowed);
+
+		// Assert
+		((IStatusPreservingApplicationClient)client).Received(1).SendKeepingStatus(SiteRequestVerb.Post,
+			"http://local/x", "{}", Arg.Any<int>(), PageSchemaMetadataHelper.DesignerRequestAttempts, Arg.Any<int>(),
+			replayAllowed);
+	}
+
 	#endregion
 
 	#region Tests: restart-by-environment-name

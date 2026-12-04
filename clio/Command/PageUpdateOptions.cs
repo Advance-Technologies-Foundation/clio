@@ -2012,8 +2012,12 @@
 			// and the checksum read run only after it succeeded, and a refused save ends the call. So its refusal
 			// is recorded as the refusal of the call's sole write - except the convergence retry's
 			// (TrySaveSchemaConvergingOnConcurrentCreate), which is the call's second write.
+			// A require-checksum save is never replayed after a re-login: the replay would reach the server after
+			// the last checksum or absence read, so an edit committed while the session was renewed would be
+			// overwritten under the reported guarantee. The expired-session answer fails the call instead.
 			(JObject saveResponse, SiteHttpResponse answer) = PageSchemaMetadataHelper.PostDesignerRequest(
-				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite);
+				_applicationClient, saveUrl, schemaToSave.ToString(Formatting.None), soleWrite: soleWrite,
+				replayAllowed: !options.RequireChecksum);
 			options.SaveOutcomeUnknown = false;
 			if (saveResponse["success"]?.Value<bool>() ?? false) {
 				TryResetScriptCache();

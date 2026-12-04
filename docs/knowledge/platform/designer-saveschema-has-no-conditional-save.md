@@ -15,7 +15,9 @@ in (checked in the creatio-core checkout of 2026-11). The strongest clio-side gu
 the `require-checksum` re-read of `SysSchema.Checksum` immediately before the save request
 (`conflictGuarantee: recheck-before-save`); an edit that lands inside that last round trip is still
 overwritten. A save that creates a new replacing schema re-queries the schema's absence in the target
-package at the same point (`absence-checked`), with the same last-round-trip window.
+package at the same point (`absence-checked`), with the same last-round-trip window. That save request is
+sent non-replayable: an expired-session answer re-authenticates but does not send the save again, because the
+replay would reach the server after the last read and widen the window past the reported guarantee.
 
 **Why it is this way** — the precondition would have to live on the server. A ClioGate endpoint that
 locks the `SysSchema` row, compares and then saves was considered and rejected: the schema manager

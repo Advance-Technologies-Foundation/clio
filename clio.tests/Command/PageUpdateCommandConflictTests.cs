@@ -115,6 +115,10 @@ public sealed class PageUpdateCommandConflictTests
 		_applicationClient.ExecutePostRequest(
 				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns("""{"success": true}""");
+		// A require-checksum save is sent non-replayable (ENG-108457 review).
+		_applicationClient.ExecuteNonReplayablePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": true}""");
 	}
 
 	private static IPageDesignerHierarchyClient CreateHierarchyClient(bool isCreateReplacing = false) {
@@ -829,6 +833,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "nothing was modified externally, and the external-modification advice would loop the agent");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -855,6 +861,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "a blind retry cannot succeed and the message must say so");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -879,6 +887,8 @@ public sealed class PageUpdateCommandConflictTests
 			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byUId")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -900,7 +910,35 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the save was compared with its baseline");
 		response.NewChecksum.Should().Be("fresh-after-save",
 			because: "the post-save refresh still runs after the re-check");
-		_applicationClient.Received(1).ExecutePostRequest(
+		_applicationClient.Received(1).ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: a require-checksum save is never replayed after a re-login. When the save request meets an expired session, the call fails after that single request: no second SaveSchema is sent without a fresh checksum read, and no conflictGuarantee is reported.")]
+	public void TryUpdatePage_ShouldFailWithoutReplayingTheSave_WhenRequireChecksumAndTheSaveMeetsAnExpiredSession() {
+		// Arrange
+		StubChecksumRowSequence("baseline-checksum", "baseline-checksum", "fresh-after-save");
+		// What a non-replayable request hands back after the client signed in again: the login page it got.
+		_applicationClient.ExecuteNonReplayablePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("<html><body><form action=\"/Login/NuiLogin.aspx\"></form></body></html>");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the save met an expired session and must not be reported as saved");
+		response.Success.Should().BeFalse(because: "nothing confirms the save");
+		response.ConflictGuarantee.Should().BeNull(
+			because: "a guarantee is reported only for a save that succeeded right after its last read");
+		_applicationClient.Received(1).ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -919,6 +957,10 @@ public sealed class PageUpdateCommandConflictTests
 		response.ConflictGuarantee.Should().BeNull(because: "the field belongs to require-checksum saves only");
 		_applicationClient.Received(2).ExecutePostRequest(
 			SelectQueryUrl, Arg.Is<string>(body => body.Contains("byUId")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.Received(1).ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -953,6 +995,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.Error.Should().Contain("cannot be combined", because: "the caller must learn which options clash");
 		response.Conflict.Should().BeFalse(because: "this is invalid input, not an external modification");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -999,6 +1043,11 @@ public sealed class PageUpdateCommandConflictTests
 			.Do(call => requests.Add(call.ArgAt<string>(0) == SelectQueryUrl && call.ArgAt<string>(1).Contains("byPackage")
 				? "byPackage"
 				: call.ArgAt<string>(0)));
+		// The strict save itself is sent non-replayable.
+		_applicationClient
+			.When(client => client.ExecuteNonReplayablePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()))
+			.Do(call => requests.Add(call.ArgAt<string>(0)));
 		PageUpdateCommand command = CreateReplacingCommand();
 		PageUpdateOptions options = CreateOptions(expectedSchemaAbsent: true);
 		options.ExpectedSchemaAbsentDesignPackageUId = ReplacingDesignPackageUId;
@@ -1043,6 +1092,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the caller must see both the recorded and the resolved package");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -1065,6 +1116,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.Error.Should().Contain("does not name the design package",
 			because: "the caller must learn why the recorded baseline does not apply");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -1117,6 +1170,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the details must name the schema that appeared");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -1142,6 +1197,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.Error.Should().Contain("Retry the same call",
 			because: "the caller must learn that a plain retry is the right reaction");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -1173,6 +1230,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.Error.Should().Contain("Retry the same call",
 			because: "the caller must learn that a plain retry is the right reaction");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -1231,6 +1290,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the baseline exists; it is the server that has no checksum");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -1274,6 +1335,8 @@ public sealed class PageUpdateCommandConflictTests
 			because: "the caller must learn that a plain retry is the right reaction");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[TestCase("""{"success": true}""")]
@@ -1302,6 +1365,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.Error.Should().Contain("Retry the same call",
 			because: "the caller must learn that a plain retry is the right reaction");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -1348,6 +1413,8 @@ public sealed class PageUpdateCommandConflictTests
 		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.SchemaDeletedExternally,
 			because: "the re-read query succeeded and returned no row");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 }

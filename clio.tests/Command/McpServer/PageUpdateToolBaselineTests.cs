@@ -513,6 +513,8 @@ public sealed class PageUpdateToolBaselineTests
 		response.ConflictGuarantee.Should().BeNull(because: "the guarantee describes a save, and a dry run saves nothing");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]

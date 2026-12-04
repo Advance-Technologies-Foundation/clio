@@ -471,10 +471,16 @@ namespace Clio.Command {
 		/// <param name="soleWrite">Whether this request is the call's sole write, so a non-JSON refusal is recorded
 		/// through <see cref="SiteResponseCapture.RecordRefusalOfSoleWrite"/>; the caller guarantees what that
 		/// method requires. The request is always sent with a single attempt.</param>
+		/// <param name="replayAllowed">Whether an expired-session answer may re-send the request after signing in
+		/// again; <see langword="false"/> for a save whose pre-save check must not be bypassed by a replay (a
+		/// <c>require-checksum</c> save): the session is refreshed, the expired-session answer is returned, and the
+		/// request is not sent again.</param>
 		/// <returns>The parsed answer, and the answer as sent back for the caller to record when it refuses.</returns>
 		internal static (JObject Parsed, SiteHttpResponse Answer) PostDesignerRequest(IApplicationClient client,
-			string url, string body, bool recordRefusal = true, bool soleWrite = false) {
-			SiteHttpResponse answer = SiteCall.Post(client, url, body, maxAttempts: DesignerRequestAttempts);
+			string url, string body, bool recordRefusal = true, bool soleWrite = false, bool replayAllowed = true) {
+			SiteHttpResponse answer = replayAllowed
+				? SiteCall.Post(client, url, body, maxAttempts: DesignerRequestAttempts)
+				: SiteCall.NonReplayablePost(client, url, body, maxAttempts: DesignerRequestAttempts);
 			try {
 				return (JObject.Parse(answer.Body ?? string.Empty), answer);
 			}
