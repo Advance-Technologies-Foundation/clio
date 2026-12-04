@@ -343,6 +343,9 @@ precondition and runs in no transaction a caller can hold, so no save is atomic 
 An edit that lands between that last read and the save is still overwritten. The save request is
 never re-sent after a re-login: when the session has expired, clio signs in again and the call
 fails instead of sending the save a second time. Re-read the page with `get-page` and retry.
+Both reads compare the `SysSchema` row in the package the save writes to: when the schema UId is
+stored in several packages and none of them is that package, the save is refused and nothing is
+written; a retry returns the same refusal.
 
 A successful `--require-checksum` save reports the guarantee it got in `conflictGuarantee`
 (`conflict-guarantee` per page in `sync-pages`):

@@ -18,6 +18,9 @@ overwritten. A save that creates a new replacing schema re-queries the schema's 
 package at the same point (`absence-checked`), with the same last-round-trip window. That save request is
 sent non-replayable: an expired-session answer re-authenticates but does not send the save again, because the
 replay would reach the server after the last read and widen the window past the reported guarantee.
+The re-read compares the row in the package the save writes to (the saved DTO's `package.uId`): a UId can be
+stored in several packages, and a UId-only read could compare another package's row while the save overwrites
+this one.
 
 **Why it is this way** — the precondition would have to live on the server. A ClioGate endpoint that
 locks the `SysSchema` row, compares and then saves was considered and rejected: the schema manager

@@ -891,6 +891,91 @@ public sealed class PageUpdateCommandConflictTests
 			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
+	private void StubSavedDtoPackage(string packageUId) {
+		_applicationClient.ExecutePostRequest(
+				GetSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success": true, "schema": {"body": "old body", "name": "{{SchemaName}}", "package": {"uId": "{{packageUId}}"} } }""");
+	}
+
+	private void StubTwoPackageChecksumRows(string otherChecksum, string savedFirst, params string[] savedRest) {
+		string Rows(string saved) =>
+			$$"""{"success": true, "rows": [{"Checksum": "{{otherChecksum}}", "ModifiedOn": "2026-06-12T09:00:00", "PackageUId": "other-pkg-uid"}, {"Checksum": "{{saved}}", "ModifiedOn": "2026-06-12T09:00:00", "PackageUId": "test-pkg-uid"}]}""";
+		_applicationClient.ExecutePostRequest(
+				SelectQueryUrl,
+				Arg.Is<string>(body => body.Contains("byUId")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(Rows(savedFirst), System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(savedRest, Rows)));
+	}
+
+	[Test]
+	[Description("ENG-108457 review: when the schema UId is stored in several packages, require-checksum compares the row in the package the save writes to. An edit to that row is a conflict even though the first row by UId keeps the baseline checksum.")]
+	public void TryUpdatePage_ShouldReturnConflict_WhenRequireChecksumAndOnlyTheSavedPackageRowChanged() {
+		// Arrange
+		StubSavedDtoPackage("test-pkg-uid");
+		StubTwoPackageChecksumRows("baseline-checksum", "baseline-checksum", "changed-by-someone-else");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the row the save would overwrite changed after the first check");
+		response.Conflict.Should().BeTrue(because: "the re-check must report the external edit as a conflict");
+		response.ConflictDetails.Reason.Should().Be(PageConflictReasons.ChecksumMismatch,
+			because: "the saved package's row no longer carries the baseline checksum");
+		response.ConflictDetails.ActualChecksum.Should().Be("changed-by-someone-else",
+			because: "the comparison must read the saved package's row, not the first row by UId");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: with the schema UId stored in several packages, a require-checksum save whose own package row still matches is saved with the recheck-before-save guarantee.")]
+	public void TryUpdatePage_ShouldSaveWithRecheckGuarantee_WhenRequireChecksumAndTheSavedPackageRowStillMatches() {
+		// Arrange
+		StubSavedDtoPackage("test-pkg-uid");
+		StubTwoPackageChecksumRows("other-package-checksum", "baseline-checksum", "baseline-checksum");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the row in the saved package matched on both reads");
+		response.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeRecheckBeforeSave,
+			because: "the comparison read the row the save overwrites");
+		_applicationClient.Received(1).ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("ENG-108457 review: when the schema UId is stored in several packages and none of them is the package the save writes to, require-checksum refuses the save instead of comparing an arbitrary row.")]
+	public void TryUpdatePage_ShouldRefuseAndNotSave_WhenRequireChecksumAndTheSavedRowIsAmbiguous() {
+		// Arrange
+		StubSavedDtoPackage("third-pkg-uid");
+		StubTwoPackageChecksumRows("baseline-checksum", "baseline-checksum", "baseline-checksum");
+		PageUpdateOptions options = CreateOptions(expectedChecksum: "baseline-checksum");
+		options.RequireChecksum = true;
+
+		// Act
+		bool result = _command.TryUpdatePage(options, out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "no single row is the one the save would overwrite");
+		response.Success.Should().BeFalse(because: "nothing was written");
+		response.Error.Should().Contain("stored in 2 packages",
+			because: "the message must say why the save was refused");
+		response.ConflictGuarantee.Should().BeNull(because: "no guarantee applies to a refused save");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecuteNonReplayablePostRequest(
+			SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
 	[Test]
 	[Description("ENG-108457: a require-checksum save whose checksum still matches right before the save request succeeds and reports the recheck-before-save guarantee.")]
 	public void TryUpdatePage_ShouldSaveAndReportRecheckGuarantee_WhenRequireChecksumAndChecksumStillMatches() {

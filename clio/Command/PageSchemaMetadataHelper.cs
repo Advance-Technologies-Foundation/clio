@@ -609,20 +609,7 @@ namespace Clio.Command {
 			string schemaUId,
 			bool requireRowsArray,
 			params (string alias, string path)[] columns) {
-			var columnsItems = new JObject();
-			foreach ((string alias, string path) in columns) {
-				columnsItems[alias] = new JObject {
-					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
-				};
-			}
-			var query = new JObject {
-				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(
-					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
-					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))),
-				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
-				[RowCountKey] = 1
-			};
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, 1, columns);
 			var (rows, success, transportError) = ExecuteSelectQuery(
 				applicationClient, serviceUrlBuilder, query, requireRowsArray);
 			if (transportError is not null)
@@ -632,6 +619,85 @@ namespace Clio.Command {
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaUId}' not found", true);
 			return (rows[0], null, false);
+		}
+
+		/// <summary>
+		/// Same as <see cref="QuerySysSchemaRowByUId"/>, scoped to the package that holds the row when
+		/// <paramref name="packageUId"/> is known: the same schema UId can be stored in several packages, and
+		/// the UId-only query returns whichever row comes first. A blank <paramref name="packageUId"/> falls back
+		/// to the UId-only query.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="packageUId">UId of the package that holds the row, or blank when unknown.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The first matching row, or <c>null</c> with a non-empty error.</returns>
+		internal static (JToken row, string error) QuerySysSchemaRowByUIdInPackage(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			string packageUId,
+			params (string alias, string path)[] columns) {
+			if (string.IsNullOrWhiteSpace(packageUId))
+				return QuerySysSchemaRowByUId(applicationClient, serviceUrlBuilder, schemaUId, columns);
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, packageUId, 1, columns);
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, "Failed to query schema metadata");
+			return rows.Count == 0 ? (null, $"Schema '{schemaUId}' not found in package '{packageUId}'") : (rows[0], null);
+		}
+
+		/// <summary>
+		/// Returns EVERY client unit <c>SysSchema</c> row with the given UId, each with the UId of the package that
+		/// holds it in the <see cref="SchemaPackageUIdColumn"/> column. Strict: a successful response without a
+		/// <c>rows</c> array is a failed query. A require-checksum comparison uses it to compare the row that the
+		/// save overwrites rather than the first row a UId-only query happens to return.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The rows (possibly empty), or <c>null</c> with a non-empty error when the query failed.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByUIdStrict(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) {
+			(string alias, string path)[] withPackage = [.. columns, (SchemaPackageUIdColumn, "SysPackage.UId")];
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, -1, withPackage);
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
+			if (transportError is not null)
+				return (null, transportError);
+			return success ? (rows, null) : (null, "Failed to query schema metadata");
+		}
+
+		/// <summary>Alias of the package UId column in <see cref="QuerySysSchemaRowsByUIdStrict"/> rows.</summary>
+		internal const string SchemaPackageUIdColumn = "PackageUId";
+
+		private static JObject BuildSysSchemaByUIdQuery(string schemaUId, string packageUId, int rowCount,
+			(string alias, string path)[] columns) {
+			var columnsItems = new JObject();
+			foreach ((string alias, string path) in columns) {
+				columnsItems[alias] = new JObject {
+					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
+				};
+			}
+			var filters = new List<(string key, JObject filter)> {
+				(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
+				(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))
+			};
+			if (!string.IsNullOrWhiteSpace(packageUId))
+				filters.Add(("bySchemaPackage", BuildEqFilter("SysPackage.UId", 0, packageUId)));
+			return new JObject {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup([.. filters]),
+				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
+				[RowCountKey] = rowCount
+			};
 		}
 
 		/// <summary>

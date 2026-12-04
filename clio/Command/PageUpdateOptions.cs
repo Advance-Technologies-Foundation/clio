@@ -486,6 +486,7 @@
 			out PageUpdateResponse response) {
 			prepared = null;
 			if (!TryLoadSchemaForSave(options.SchemaName, context, out JObject schemaToSave, out response)) return false;
+			context.SavedSchemaPackageUId = ReadDtoPackageUId(schemaToSave);
 			if (!TryResolveBodyToWrite(schemaToSave, options, context.SchemaType, out string bodyToWrite,
 				out PageAppendProjection projection, out response)) return false;
 			if (!TryValidatePlacementSlots(bodyToWrite, IsAppendMode(options), out response)) return false;
@@ -1221,9 +1222,12 @@
 				EditableSchemaContext context,
 				out PageUpdateResponse response) {
 			response = null;
-			(JToken row, string queryError, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
-				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId, options.RequireChecksum,
-				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			(JToken row, string queryError, bool notFound) = options.RequireChecksum
+				? QueryStrictChecksumRow(options, context, out response)
+				: PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+					_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+					(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			if (response is not null) return false;
 			if (row is null && options.RequireChecksum && !notFound) {
 				// A failed read - including a success without a rows array, which the strict read treats as
 				// failed - proves nothing about the schema. Reporting it as schema-deleted-externally, as the
@@ -1272,6 +1276,50 @@
 				return false;
 			}
 			return true;
+		}
+
+		/// <summary>
+		/// Reads the <c>SysSchema</c> row a require-checksum save compares: the row of the schema UId in the package
+		/// the save writes to. The same UId can be stored in several packages, and a UId-only read returns whichever
+		/// row comes first, so an edit to the row being overwritten could leave the compared checksum unchanged.
+		/// One row is taken as is; with several, the row in the saved DTO's package (or, before the DTO is loaded,
+		/// the design package) is taken, and the save is refused when no single row matches.
+		/// </summary>
+		/// <returns>
+		/// The row; or <c>null</c> with <c>notFound</c> = <c>true</c> when no row exists; or <c>null</c> with an error
+		/// when the read failed; or <c>null</c> with <paramref name="response"/> set when the target is ambiguous.
+		/// </returns>
+		private (JToken row, string error, bool notFound) QueryStrictChecksumRow(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			response = null;
+			(JArray rows, string queryError) = PageSchemaMetadataHelper.QuerySysSchemaRowsByUIdStrict(
+				_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+				(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
+			if (rows is null) return (null, queryError, false);
+			if (rows.Count == 0) return (null, $"Schema '{context.EditableSchemaUId}' not found", true);
+			if (rows.Count == 1) return (rows[0], null, false);
+			string packageUId = context.SavedSchemaPackageUId ?? context.DesignPackageUId;
+			List<JToken> matches = string.IsNullOrWhiteSpace(packageUId)
+				? []
+				: rows.Where(row => SchemaUIdsMatch(
+					row[PageSchemaMetadataHelper.SchemaPackageUIdColumn]?.ToString(), packageUId)).ToList();
+			if (matches.Count == 1) return (matches[0], null, false);
+			response = new PageUpdateResponse {
+				Success = false,
+				SchemaName = options.SchemaName,
+				Error = $"Page schema '{options.SchemaName}' (UId {context.EditableSchemaUId}) is stored in " +
+					$"{rows.Count} packages, and require-checksum could not tell which of them this save overwrites" +
+					(string.IsNullOrWhiteSpace(packageUId) ? string.Empty : $" (target package {packageUId})") +
+					", so it refused the save and nothing was written. A retry returns the same refusal."
+			};
+			return (null, null, false);
+		}
+
+		private static string ReadDtoPackageUId(JObject schema) {
+			string packageUId = (schema?["package"] as JObject)?["uId"]?.ToString();
+			return string.IsNullOrWhiteSpace(packageUId) ? null : packageUId;
 		}
 
 		/// <summary>
@@ -1401,8 +1449,11 @@
 			if (!baselineInPlay) return;
 			response.SavedSchemaUId = context.EditableSchemaUId;
 			try {
-				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+				// Under require-checksum the new baseline is read from the row this save wrote, not from
+				// whichever row of a UId stored in several packages a UId-only read returns first.
+				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdInPackage(
 					_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
+					options.RequireChecksum ? context.SavedSchemaPackageUId : null,
 					(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
 				if (row is null) return;
 				response.NewChecksum = row[ChecksumColumnName]?.ToString();
@@ -1839,6 +1890,13 @@
 			public string SchemaName { get; set; }
 			public string EditableSchemaUId { get; set; }
 			public string DesignPackageUId { get; set; }
+			/// <summary>
+			/// The package UId of the schema DTO this write sends to <c>SaveSchema</c> (its <c>package.uId</c>),
+			/// once the DTO is loaded; <c>null</c> before that or when the DTO names none. A require-checksum
+			/// comparison uses it to pick the row being overwritten when the schema UId is stored in several
+			/// packages.
+			/// </summary>
+			public string SavedSchemaPackageUId { get; set; }
 			public bool IsCreateReplacing { get; set; }
 			public string ParentSchemaUId { get; set; }
 			public string ParentSchemaName { get; set; }
