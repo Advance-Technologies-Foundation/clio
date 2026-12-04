@@ -13,7 +13,9 @@ date: 2026-12-03
 own, `DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion`, declared as a PROPERTY-level
 `[RequiresPackage]` on the computed flag `ModifyDynamicCaseOptions.IsColumnChange`. `RequiredPackageChecker` reads
 the flag off the options instance, so the floor fires only for a stage or filter column change; a change of a case
-keeps the shared case-change floor. It is the first real property-level literal in clio.
+keeps the shared case-change floor. It is the first property-level literal against CrtProcessBuilder; the
+mechanism itself is not new - `ManageAccessOptions`, `ManageLicenseOptions` and `ManageRoleOptions` already carry
+property-level cliogate literals on computed flags.
 
 **Why it is this way** — an older package refuses the four object-mode keys as `unknown-keys`. That refusal names
 neither CrtProcessBuilder nor `install-process-builder`, so without the gate the agent reads a package that is
@@ -22,5 +24,6 @@ behind as a wrong request. A class-level floor would lock every case change behi
 **What breaks if you ignore it** — the version number alone proves nothing here: ENG-106719 cut 1.6.6.245-1.6.6.249
 on a branch without the object mode, so a floor of 249 was satisfied by an archive that cannot do the column change,
 and convergence saw equal versions and offered no update. The floor is 1.6.6.250, the re-cut from the merged tree. `BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor`
-reads the archive's bytes for named types of the object mode; keep it when the floor moves, and move the floor
+reads the archive's bytes for the object mode's wire keys on `ModifyCaseRequest` / `ModifyCaseResponse` and its
+named types (this branch's own burned 1.6.6.249 carried the types under other keys); keep it when the floor moves, and move the floor
 only to a cut that contains the work.
