@@ -26,7 +26,9 @@ shared floor, `DynamicCaseChangeRequirement.MinimumProcessBuilderVersion`. `Modi
 and `SetActiveDynamicCaseVersionOptions` are the same case for `ModifyCaseAsNewVersion` and `SetActiveCaseVersion`
 (ENG-106400), on that same shared floor; describe and modify moved with them because what they advertise moved
 (`versions`, an inactive member by name), and a floor below the archive that carries it would let an older package
-answer describe without `versions`, which reads as "this case has no versions".
+answer describe without `versions`, which reads as "this case has no versions". The column change of
+`modify-dynamic-case` has a floor of its own, on a property: see
+`column-change-floor-sits-on-a-property-and-is-proved-by-a-probe.md`.
 
 **Why it is this way** — the presence-only form exists so the convergence rule (`IBundledPackageConvergence`)
 can own "keep the environment current" without a literal restating that policy where it cannot track the
