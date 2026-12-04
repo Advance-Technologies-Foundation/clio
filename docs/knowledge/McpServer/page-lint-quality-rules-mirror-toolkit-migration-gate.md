@@ -11,7 +11,6 @@ applies-to:
   - clio/Command/McpServer/Tools/PageValidateTool.cs
   - clio/Command/McpServer/Tools/ComponentRegistryClient.cs
   - clio/Command/McpServer/Tools/PageUpdateTool.cs
-  - clio/Command/ClientUnitSchemaOptions.cs
 ticket: ENG-108577
 date: 2026-12-02
 ---
@@ -72,10 +71,11 @@ order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` ob
 (delay, record id, attributes, request name), and the toolkit decides the severity from it, so a
 severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
 reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
-passed) when either is missing; it runs in `validate-page`, `lint-page`, `update-page` and
-`update-client-unit-schema` (not `sync-pages`). The two saves use the list of the version the target environment
-resolves to, and skip the rule when that probe falls back to `latest`, because another version's list would warn on
-requests the target documents.
+passed) when either is missing; it runs in `validate-page`, `lint-page` and `update-page` with validation on.
+`update-page` reuses the version its validation already resolved and never probes for the lint: a version endpoint
+that stalls must not hold up the confirmation of a save. So `update-page` with validation off and
+`update-client-unit-schema` (no version is known during that save) skip the rule, as does a probe that fell back to
+`latest`, because another version's list would warn on requests the target documents. `sync-pages` skips it too.
 Both read the registry from the local cache only, for exactly the version asked (never the CDN, never
 `latest` in its place): an advisory rule must not make `validate-page` wait on the network before its
 syntax diagnostics, and must not check a page against another version's requests. An uncached version

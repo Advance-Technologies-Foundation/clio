@@ -3,7 +3,6 @@ namespace Clio.Command;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using CommandLine;
@@ -41,23 +40,14 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly ILogger _logger;
-	private readonly EnvironmentSettings _environmentSettings;
-	private readonly IPlatformVersionResolverFactory _resolverFactory;
-	private readonly IDocumentedRequestCatalog _documentedRequests;
 
 	public ClientUnitSchemaUpdateCommand(
 		IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder,
-		ILogger logger,
-		EnvironmentSettings environmentSettings,
-		IPlatformVersionResolverFactory resolverFactory,
-		IDocumentedRequestCatalog documentedRequests) {
+		ILogger logger) {
 		_applicationClient = applicationClient;
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_logger = logger;
-		_environmentSettings = environmentSettings;
-		_resolverFactory = resolverFactory;
-		_documentedRequests = documentedRequests;
 	}
 
 	public virtual bool TryUpdateSchema(
@@ -205,28 +195,16 @@ public class ClientUnitSchemaUpdateCommand : Command<ClientUnitSchemaUpdateOptio
 	/// it. Empty when the body is not a client module (or does not parse) or breaks no rule; the lint never blocks the
 	/// save.
 	/// </summary>
-	internal static List<string> ClientModuleLintWarnings(string body, PageLintOptions lintOptions) {
-		PageBodyAstLinter.TryLintClientModuleBody(body, lintOptions, out IReadOnlyList<PageBodyLintFinding> findings);
+	internal static List<string> ClientModuleLintWarnings(string body) {
+		PageBodyAstLinter.TryLintClientModuleBody(body, out IReadOnlyList<PageBodyLintFinding> findings);
 		return findings.Select(PageBodyAstLinter.FormatFinding).ToList();
 	}
 
-	// The documented requests of the target environment's version, so undocumented-platform-api warns on save.
-	// Fail-soft: a version probe that fails leaves the rule skipped and never fails the save.
-	private PageLintOptions LoadLintOptions() {
-		try {
-			using IOwnedPlatformVersionResolver resolver = _resolverFactory.CreateOwned(_environmentSettings);
-			PlatformVersionResolution resolution = resolver.ResolveAsync(CancellationToken.None).GetAwaiter().GetResult();
-			return SaveLintOptions.ForTargetAsync(_documentedRequests, resolution?.ResolvedVersion).GetAwaiter().GetResult();
-		} catch (Exception) {
-			return PageLintOptions.Default;
-		}
-	}
-
 	// The body is linted only for a response that reports success: a save that fails returns before any lint work.
-	private ClientUnitSchemaUpdateResponse CreateSuccessResponse(
+	private static ClientUnitSchemaUpdateResponse CreateSuccessResponse(
 		ClientUnitSchemaUpdateOptions options,
 		bool dryRun) {
-		List<string> warnings = ClientModuleLintWarnings(options.Body, LoadLintOptions());
+		List<string> warnings = ClientModuleLintWarnings(options.Body);
 		return new ClientUnitSchemaUpdateResponse {
 			Success = true,
 			SchemaName = options.SchemaName,

@@ -19,7 +19,7 @@ namespace Clio.Command.McpServer.Tools;
 	Justification = "DI composition root: update-page requires eleven constructor-injected collaborators, among "
 		+ "them the persisted-resource-key reader that keeps the label-resource rescue to one schema "
 		+ "read per (environment, schema) across this tool's gate and the command-level gate, and the documented "
-		+ "request catalog the save-time lint reads. A parameter "
+		+ "request catalog the save-time lint reads with the version validation resolves. A parameter "
 		+ "object would obscure the tool's injected contract; this mirrors the S107 suppression on PageSyncTool.")]
 public sealed class PageUpdateTool(
 	PageUpdateCommand command,
@@ -236,11 +236,11 @@ public sealed class PageUpdateTool(
 		// with neither the content chain nor the baseline/conflict guard.
 		IReadOnlyList<string> validationWarnings =
 			args.Validate == false && args.Force == true ? [ForceValidateAdvisory] : null;
-		// One probe serves both the version-scoped validation and the save-time lint's documented requests.
-		string? requestedVersion = options.Validate || documentedRequests is not null
-			? await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false)
-			: null;
+		// The lint reuses the version the validation resolves; it never probes on its own, so with validation off
+		// the version is unknown and undocumented-platform-api is skipped rather than delaying the save.
+		string? requestedVersion = null;
 		if (options.Validate) {
+			requestedVersion = await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false);
 			(PageUpdateResponse validationFailure, IReadOnlyList<string> bodyValidationWarnings) = ValidateBody(options, requestedVersion);
 			if (validationFailure != null)
 				return (WithEscapeHatchHint(validationFailure), null, null);

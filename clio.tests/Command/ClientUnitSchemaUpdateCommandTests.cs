@@ -2,10 +2,7 @@ namespace Clio.Tests.Command;
 
 using System;
 using System.IO;
-using System.Linq;
-using System.Threading;
 using Clio.Command;
-using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,8 +43,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	private IApplicationClient _applicationClient;
 	private IServiceUrlBuilder _serviceUrlBuilder;
 	private ILogger _logger;
-	private IPlatformVersionResolverFactory _resolverFactory;
-	private IDocumentedRequestCatalog _documentedRequests;
+	private Clio.Command.McpServer.Tools.IPlatformVersionResolverFactory _resolverFactory;
 	private ClientUnitSchemaUpdateCommand _command;
 	private string _getSchemaRequestBody;
 	private string _saveRequestBody;
@@ -78,14 +74,12 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		_applicationClient = Substitute.For<IApplicationClient>();
 		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_logger = Substitute.For<ILogger>();
-		// No reachable environment by default: the version falls back to latest and undocumented-platform-api is skipped.
-		_resolverFactory = Substitute.For<IPlatformVersionResolverFactory>();
-		_documentedRequests = Substitute.For<IDocumentedRequestCatalog>();
+		// Registered only so a test can prove the save never reaches for a version probe.
+		_resolverFactory = Substitute.For<Clio.Command.McpServer.Tools.IPlatformVersionResolverFactory>();
+		containerBuilder.AddSingleton(_resolverFactory);
 		containerBuilder.AddSingleton(_applicationClient);
 		containerBuilder.AddSingleton(_serviceUrlBuilder);
 		containerBuilder.AddSingleton(_logger);
-		containerBuilder.AddSingleton(_resolverFactory);
-		containerBuilder.AddSingleton(_documentedRequests);
 	}
 
 	// Name-aware fake Creatio: routes each POST by URL, capturing the GetSchema/SaveSchema request payloads.
@@ -162,29 +156,19 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		(_saveRequestBody is not null).Should().Be(!dryRun, because: "the lint changes nothing about whether the body is saved");
 	}
 
-	[TestCase("8.3.4", VersionResolutionSource.Environment, true, true,
-		TestName = "version resolved and its list cached: the undocumented request is reported")]
-	[TestCase("8.3.4", VersionResolutionSource.Environment, false, false,
-		TestName = "version resolved, list not cached: the rule is skipped")]
-	[TestCase("latest", VersionResolutionSource.LatestFallback, true, false,
-		TestName = "version not resolved: another version's list is not used")]
-	[Description("AC-5: a module save warns on a crt request the target version does not document, when that version's "
-		+ "request list is in the local cache, as validate-page does")]
-	public void TryUpdateSchema_ShouldWarnOnUndocumentedRequest_WhenTheTargetVersionListIsCached(
-		string resolvedVersion, VersionResolutionSource source, bool cached, bool expectWarning) {
+	[Test]
+	[Description("update-client-unit-schema knows no platform version during the save, so it never probes one (a "
+		+ "stalled version endpoint cannot hold up the confirmation) and skips undocumented-platform-api")]
+	public void TryUpdateSchema_ShouldNotProbeTheVersion_AndSkipUndocumentedRequests() {
 		// Arrange
-		IOwnedPlatformVersionResolver resolver = Substitute.For<IOwnedPlatformVersionResolver>();
-		resolver.ResolveAsync(Arg.Any<CancellationToken>()).Returns(new PlatformVersionResolution(resolvedVersion, source));
-		_resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(resolver);
-		_documentedRequests.LoadCachedAsync("8.3.4", Arg.Any<CancellationToken>()).Returns(cached
-			? new DocumentedRequestList(new System.Collections.Generic.HashSet<string> {"crt.OpenPageRequest"}, null)
-			: new DocumentedRequestList(null, "not cached in this test"));
-		_documentedRequests.LoadCachedAsync(ComponentRegistryClient.LatestVersion, Arg.Any<CancellationToken>())
-			.Returns(new DocumentedRequestList(new System.Collections.Generic.HashSet<string> {"crt.OpenPageRequest"}, null));
+		Clio.Command.McpServer.Tools.IOwnedPlatformVersionResolver stalled =
+			Substitute.For<Clio.Command.McpServer.Tools.IOwnedPlatformVersionResolver>();
+		stalled.ResolveAsync(Arg.Any<System.Threading.CancellationToken>())
+			.Returns(new System.Threading.Tasks.TaskCompletionSource<Clio.Command.McpServer.Tools.PlatformVersionResolution>().Task);
+		_resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(stalled);
 		const string body = "define(\"UsrHelper\", [\"@creatio-devkit/common\"], function(sdk) {\n"
 			+ "async function run(request) {\n"
-			+ "  await request.$context.executeRequest({ type: \"crt.SecretRequest\" });\n"
-			+ "  await request.$context.executeRequest({ type: \"crt.OpenPageRequest\" });\n}\n"
+			+ "  await request.$context.executeRequest({ type: \"crt.SecretRequest\" });\n}\n"
 			+ "return { run };\n});";
 		var options = new ClientUnitSchemaUpdateOptions { SchemaName = "UsrHelper", Body = body };
 
@@ -192,30 +176,10 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
 
 		// Assert
-		result.Should().BeTrue(because: "an advisory finding never blocks the save");
-		string[] undocumented = (response.Warnings ?? []).Where(w => w.Contains(PageBodyAstLinter.RuleUndocumentedPlatformApi)).ToArray();
-		if (expectWarning) {
-			undocumented.Should().ContainSingle(because: "the target version's cached list does not document crt.SecretRequest")
-				.Which.Should().Contain("crt.SecretRequest", because: "the warning names the undocumented request");
-		} else {
-			undocumented.Should().BeEmpty(because: "without the target version's list nothing can be called undocumented");
-		}
-		_documentedRequests.DidNotReceive().LoadCachedAsync(ComponentRegistryClient.LatestVersion, Arg.Any<CancellationToken>());
-	}
-
-	[Test]
-	[Description("A version probe that throws leaves undocumented-platform-api skipped and does not fail the save")]
-	public void TryUpdateSchema_ShouldSave_WhenTheVersionProbeFails() {
-		// Arrange
-		_resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(_ => throw new InvalidOperationException("unreachable"));
-		var options = new ClientUnitSchemaUpdateOptions { SchemaName = "UsrHelper", Body = "define('new');" };
-
-		// Act
-		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
-
-		// Assert
-		result.Should().BeTrue(because: "the lint is advisory, so a failed probe never fails the save");
-		response.Error.Should().BeNull(because: "the probe failure is not an error of the save");
+		result.Should().BeTrue(because: "the save completes without a version");
+		(response.Warnings ?? []).Should().NotContain(w => w.Contains("undocumented-platform-api"),
+			because: "without a known version nothing can be called undocumented");
+		_resolverFactory.DidNotReceive().Create(Arg.Any<EnvironmentSettings>());
 	}
 
 	[TestCase(true)]

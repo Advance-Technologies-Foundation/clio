@@ -332,12 +332,12 @@ public sealed class PageUpdateToolTests {
 
 	[TestCase(true, "8.3.4.1234", VersionResolutionSource.Environment, true,
 		TestName = "update-page: version resolved and its list cached, the undocumented request is reported")]
-	[TestCase(false, "8.3.4.1234", VersionResolutionSource.Environment, true,
-		TestName = "update-page with validate false: the list of the resolved version is still used")]
+	[TestCase(false, "8.3.4.1234", VersionResolutionSource.Environment, false,
+		TestName = "update-page with validate false: no version is resolved, so the rule is skipped")]
 	[TestCase(true, "latest", VersionResolutionSource.LatestFallback, false,
 		TestName = "update-page: version not resolved, another version's list is not used")]
-	[Description("AC-5: update-page warns on a crt request the target version does not document, when that version's "
-		+ "request list is in the local cache, as validate-page does")]
+	[Description("AC-5: update-page warns on a crt request the target version does not document, when the version its "
+		+ "validation resolved has a cached request list, as validate-page does; it never probes the version for the lint")]
 	public async Task UpdatePage_ShouldWarnOnUndocumentedRequest_WhenTheTargetVersionListIsCached(
 		bool validate, string resolvedVersion, VersionResolutionSource source, bool expectWarning) {
 		// Arrange
@@ -372,6 +372,35 @@ public sealed class PageUpdateToolTests {
 			undocumented.Should().BeEmpty(because: "without the target version's list nothing can be called undocumented");
 			await documented.DidNotReceive().LoadCachedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
 		}
+		_resolverFactory.Received(validate ? 1 : 0).Create(Arg.Any<EnvironmentSettings>());
+	}
+
+	[Test]
+	[Description("A version endpoint that never answers cannot hold up an update-page save with validation off: the "
+		+ "save-time lint does not probe the version, it skips undocumented-platform-api")]
+	public async Task UpdatePage_ShouldNotWaitForTheVersionProbe_WhenValidationIsOff() {
+		// Arrange
+		IOwnedPlatformVersionResolver stalled = Substitute.For<IOwnedPlatformVersionResolver>();
+		stalled.ResolveAsync(Arg.Any<CancellationToken>())
+			.Returns(new TaskCompletionSource<PlatformVersionResolution>().Task);
+		_resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(stalled);
+		_commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(new EnvironmentSettings { Uri = "https://stalled.example.com" });
+		IDocumentedRequestCatalog documented = TestDocumentedRequests.Of("crt.OpenPageRequest");
+		PageUpdateTool tool = new(
+			_command, Substitute.For<ILogger>(), _commandResolver, Substitute.For<IMobileComponentInfoCatalog>(),
+			_webComponentCatalog, Substitute.For<IPageBaselineGuard>(), new PersistedResourceKeyReader(),
+			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), _resolverFactory,
+			Substitute.For<ISettingsRepository>(), documented);
+		PageUpdateArgs args = new(SchemaName, ValidBody, Validate: false) { EnvironmentName = "sandbox" };
+
+		// Act
+		Task<PageUpdateResponse> save = tool.UpdatePage(args);
+		Task finished = await Task.WhenAny(save, Task.Delay(System.TimeSpan.FromSeconds(30)));
+
+		// Assert
+		finished.Should().BeSameAs(save, because: "the save must not wait on a version endpoint that never answers");
+		(await save).Success.Should().BeTrue(because: $"the body is saved: {(await save).Error}");
+		_resolverFactory.DidNotReceive().Create(Arg.Any<EnvironmentSettings>());
 	}
 
 	[Test]

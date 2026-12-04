@@ -315,6 +315,11 @@ internal class PageBodyAstLinterPortedRulesTests {
 	[TestCase("[{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\", \"config\"], "
 		+ "\"values\": { \"entitySchemaName\": \"Account\" } }]",
 		TestName = "merge into the primary data source's config")]
+	[TestCase("[{ \"operation\": \"merge\", \"path\": [\"dataSources\"], \"values\": { \"PDS\": { "
+		+ "\"type\": \"crt.EntityDataSource\", \"config\": { \"entitySchemaName\": \"Contact\" } } } }, "
+		+ "{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\", \"config\"], "
+		+ "\"values\": { \"entitySchemaName\": \"Account\" } }]",
+		TestName = "a later merge into the config overrides an earlier Contact definition")]
 	[Description("The page's object is read from every model-config diff shape that defines the primary data source")]
 	public void Lint_ShouldReadPageObject_FromDataSourceDiffOperations(string modelConfigDiff) {
 		// Arrange
@@ -326,6 +331,24 @@ internal class PageBodyAstLinterPortedRulesTests {
 		// Assert
 		findings.Should().ContainSingle(because: "the diff makes Account the page's object, and the filter pins one Account");
 		findings[0].Data["recordId"].Should().Be(RecordId, because: "the finding names the pinned record");
+	}
+
+	[Test]
+	[Description("The model diff applies in order: an Account definition overridden by a later merge into the config "
+		+ "that sets Contact leaves Contact as the page's object, so an Account record is no pin")]
+	public void Lint_ShouldUseTheLastPageObject_WhenALaterDiffOverridesIt() {
+		// Arrange
+		const string modelConfigDiff = "[{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\"], "
+			+ "\"values\": { \"config\": { \"entitySchemaName\": \"Account\" } } }, "
+			+ "{ \"operation\": \"merge\", \"path\": [\"dataSources\", \"PDS\", \"config\"], "
+			+ "\"values\": { \"entitySchemaName\": \"Contact\" } }]";
+		string body = Page(viewConfigDiff: Widget(Filter("Account")), modelConfigDiff: modelConfigDiff);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleWidgetFilterPinnedRecord);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the later merge makes Contact the page's object, so an Account record is a fixed filter");
 	}
 
 	[Test]

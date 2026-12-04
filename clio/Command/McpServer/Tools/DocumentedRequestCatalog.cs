@@ -29,10 +29,11 @@ public interface IDocumentedRequestCatalog {
 internal static class SaveLintOptions {
 
 	/// <summary>
-	/// The options a save lints with: the cached documented requests of the target environment's platform version, so
-	/// <c>undocumented-platform-api</c> warns on save as validate-page does. The default (the rule is skipped) when the
-	/// version is unknown (null, or the <c>latest</c> fallback of a failed probe: checking another version's list would
-	/// warn on requests the target documents) or its list is not cached. Reads the cache only, never the network.
+	/// The options a save lints with: the cached documented requests of the platform version the save already
+	/// resolved, so <c>undocumented-platform-api</c> warns on save as validate-page does. The default (the rule is
+	/// skipped) when the version is unknown (null, or the <c>latest</c> fallback of a failed probe: checking another
+	/// version's list would warn on requests the target documents) or its list is not cached. Reads the cache only,
+	/// never the network, and never probes the version itself: the advisory rule must not delay a save.
 	/// </summary>
 	/// <param name="catalog">The documented request catalog; null skips the rule.</param>
 	/// <param name="targetVersion">The resolved platform version of the target environment.</param>
