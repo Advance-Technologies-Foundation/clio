@@ -105,7 +105,8 @@ public class ModifyDynamicCaseTool(
 		 + "(\"\" clears the filter column), sent alone; it writes the object's settings row and its portal twins and "
 		 + "DEACTIVATES every active case on another column (no case is rebuilt: make the new ones afterwards). A dry "
 		 + "run lists those cases in deactivatedCases; show them to the user. A write without deactivate-cases is "
-		 + "refused deactivation-confirmation-required; set it only after their yes. No settings row is "
+		 + "refused " + DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired
+		 + "; set it only after their yes. No settings row is "
 		 + "settings-not-found (use create-dynamic-case). A column change requires CrtProcessBuilder "
 		 + DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion + " or later; everything else requires "
 		 + DynamicCaseChangeRequirement.MinimumProcessBuilderVersion
@@ -365,7 +366,7 @@ public sealed record ModifyDynamicCaseArgs(
 	[property: Description("Column change only. LEAVE IT OUT unless the user said yes to deactivating the cases the "
 		+ "column change leaves on another column; never set it on your own. A dry run lists those cases and their "
 		+ "running cases in deactivatedCases without it; a write without it is refused "
-		+ "(deactivation-confirmation-required) with the same list.")]
+		+ "(" + DynamicCaseColumnChangeCodes.DeactivationConfirmationRequired + ") with the same list.")]
 	bool? DeactivateCases = null) {
 
 	/// <summary>
