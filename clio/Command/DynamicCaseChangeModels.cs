@@ -103,8 +103,8 @@ public static class DynamicCaseChangeRequirement {
 	/// but their undo leaves the <c>Enabled</c> user property it made on a case of a read-only package, and they count a
 	/// section row the Cases page created as an object-form row, refusing such an object <c>settings-conflict</c>.
 	/// 1.6.6.253-1.6.6.255 do the column change, but the guidance relies on what 1.6.6.256 adds: a column named by its
-	/// caption, the offer to enable a disabled case already on the new columns instead of building a copy, and the plan
-	/// shown before a read-only package is refused; so the floor is 1.6.6.256. The guard fixture's capability probe
+	/// caption, the plan shown before a read-only package is refused, and the warning of a missing package dependency;
+	/// so the floor is 1.6.6.256. The guard fixture's capability probe
 	/// (<c>BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor</c>) checks the bytes, not the number.
 	/// </remarks>
 	public const string ColumnChangeMinimumProcessBuilderVersion = "1.6.6.256";

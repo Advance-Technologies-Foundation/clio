@@ -121,14 +121,14 @@ public class BundledProcessBuilderPackageTests {
 	/// service surface is unchanged, 13 operations and 6 design-gate call sites, counted in the shipped archive by the
 	/// guards below. 1.6.6.250-1.6.6.252 carried the same object mode, but their undo left the <c>Enabled</c> user
 	/// property behind and they counted a section row the Cases page created as an object-form row; this cut fixes both,
-	/// so the column-change floor was 1.6.6.253. 1.6.6.256 adds the switch-back offer, caption names and the plan before a
-	/// read-only refusal, which the guidance relies on, so the floor is 1.6.6.256. The answer's contract is unchanged, and the gate and operation counts
+	/// so the column-change floor was 1.6.6.253. 1.6.6.256 adds caption names, the plan before a read-only refusal and the
+	/// dependency warning, which the guidance relies on, so the floor is 1.6.6.256. The answer's contract is unchanged, and the gate and operation counts
 	/// below were recounted in this archive and are unchanged. What earlier cuts carried is in this file's git
 	/// history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8178 passed, 0 failed, on
-	/// <c>dev-nf</c> and <c>dev-n8</c>, on the fix commit <c>1cd12402</c>, whose sources are the producing commit's.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8180 passed, 0 failed, on
+	/// <c>dev-nf</c> and <c>dev-n8</c>, on the fix commit <c>79dc0d35</c>, whose sources are the producing commit's.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
