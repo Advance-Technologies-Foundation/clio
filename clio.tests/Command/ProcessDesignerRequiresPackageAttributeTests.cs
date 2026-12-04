@@ -197,7 +197,7 @@ namespace Clio.Tests
         }
 
         [Test]
-        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind. The floor is 1.6.6.250, the first cut that carries the object mode: ENG-106719 cut 1.6.6.245-1.6.6.249 without it.")]
+        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind. The floor is 1.6.6.250, the first cut that carries the object mode: another branch cut 1.6.6.245-1.6.6.249 without it.")]
         public void ModifyDynamicCaseOptions_ShouldDeclareTheColumnChangeFloor_OnItsColumnChangeFlag()
         {
             // Arrange
