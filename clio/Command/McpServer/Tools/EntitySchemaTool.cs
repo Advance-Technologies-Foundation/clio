@@ -592,8 +592,8 @@ public sealed class GetEntitySchemaPropertiesTool(
 	[Description("Returns structured properties for a remote Creatio entity schema. "
 		+ "Omit package-name for the MERGED/EFFECTIVE view (columns from all packages) — use this for column discovery; "
 		+ "an empty column list from a single-package read does NOT prove a column is absent. "
-		+ "Supply package-name to inspect one package layer and to read schema-level fields that the merged view returns as null "
-		+ "(parent-schema-name, indexes-count, ssp-available, use-record-deactivation, use-deny-record-rights, use-live-editing) "
+		+ "Supply package-name to read the layer's use-live-editing (Enable live data update), parent-schema-name, indexes-count, "
+		+ "ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view, "
 		+ "and the authoritative primary-color-column-name (merged may miss it). virtual=true means no database table. "
 		+ "Set required-only=true to return only columns marked required in schema metadata; column counts remain unfiltered. "
 		+ "This does not evaluate dynamic business rules or whether a required column has a default value.")]
@@ -629,7 +629,7 @@ public sealed class SetEntitySchemaPropertiesTool(
 	internal const string SetEntitySchemaPropertiesToolName = "set-entity-schema-properties";
 
 	/// <summary>
-	/// Sets schema-level properties (currently the primary-display column) on a remote entity schema.
+	/// Sets schema-level properties on a remote entity schema.
 	/// </summary>
 	[McpServerTool(Name = SetEntitySchemaPropertiesToolName, ReadOnly = false, Destructive = true,
 		Idempotent = true, OpenWorld = false)]
@@ -645,12 +645,15 @@ public sealed class SetEntitySchemaPropertiesTool(
 		+ "primary-color-column (the own or inherited Color-typed column Freedom UI colors records from, e.g. lookup "
 		+ "values; a non-Color column is refused) and title-localizations (the SCHEMA caption, per culture). The ONLY way to rename an existing schema's caption "
 		+ "— update-entity-schema is per-COLUMN — which is what fixes a duplicate caption breaking a "
-		+ "[#Lookup.<Caption>.<Value>#] process macro. Also accepts is-db-view to map to a separately provisioned SQL view; it does not convert tables or change is-virtual. Saved and published; these properties do not appear in the OData "
+		+ "[#Lookup.<Caption>.<Value>#] process macro. Also accepts is-db-view to map to a separately provisioned SQL view; it does not convert tables or change is-virtual. "
+		+ "Set use-live-editing for Enable live data update, which makes open pages automatically reread their record when it changes; "
+		+ "it writes the selected package layer only, so another installed package can still turn it on. "
+		+ "Saved and published; these properties do not appear in the OData "
 		+ "contract, so setting them never triggers an OData entities rebuild. The write is verified by readback — a "
 		+ "target that does not persist the value is reported as an error rather than a silent no-op. "
-		+ "Read the values back with get-entity-schema-properties.")]
+		+ "Read the values back with get-entity-schema-properties and package-name.")]
 	public CommandExecutionResult SetEntitySchemaProperties(
-		[Description("Parameters: environment-name, package-name, schema-name (all required); primary-display-column, primary-color-column, title-localizations, and is-db-view optional, one required")] [Required]
+		[Description("Required: environment-name, package-name, schema-name. Supply at least one of primary-display-column, primary-color-column, title-localizations, is-db-view or use-live-editing.")] [Required]
 		SetEntitySchemaPropertiesArgs args) {
 		try {
 			// This tool is not resident, so no call reaches it through the flat-argument classifier, and the
@@ -659,7 +662,7 @@ public sealed class SetEntitySchemaPropertiesTool(
 			string? argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(
 				args.ExtensionData,
 				"Valid: environment-name, package-name, schema-name, primary-display-column, "
-				+ "primary-color-column, title-localizations, is-db-view. Nothing was saved.");
+				+ "primary-color-column, title-localizations, is-db-view, use-live-editing. Nothing was saved.");
 			if (argumentError is not null) {
 				throw new ArgumentException(argumentError);
 			}
@@ -670,6 +673,7 @@ public sealed class SetEntitySchemaPropertiesTool(
 				PrimaryDisplayColumn = args.PrimaryDisplayColumn,
 				PrimaryColorColumn = args.PrimaryColorColumn,
 				IsDBView = args.IsDBView,
+				UseLiveEditing = args.UseLiveEditing,
 				ParsedTitleLocalizations = args.TitleLocalizations is { Count: > 0 }
 					? args.TitleLocalizations
 					: null
@@ -1484,6 +1488,7 @@ public sealed record GetEntitySchemaPropertiesArgs(
 /// <summary>
 /// Arguments for the <c>set-entity-schema-properties</c> MCP tool.
 /// </summary>
+/// <param name="UseLiveEditing">Enable live data update. Omission preserves the current value.</param>
 public sealed record SetEntitySchemaPropertiesArgs(
 	string EnvironmentName,
 	string PackageName,
@@ -1503,7 +1508,11 @@ public sealed record SetEntitySchemaPropertiesArgs(
 
 	[property: JsonPropertyName("primary-color-column")]
 	[property: Description("Column name (own or inherited) to set as the schema's color column - the column Freedom UI colors records (e.g. lookup values) from. It must be of type Color; a text column, even one named Color, is refused.")]
-	string? PrimaryColorColumn = null
+	string? PrimaryColorColumn = null,
+
+	[property: JsonPropertyName("use-live-editing")]
+	[property: Description("Optional. Set Enable live data update. When true, open pages automatically reread the record when it changes. Omit to preserve the current value.")]
+	bool? UseLiveEditing = null
 ) : EntitySchemaTargetArgsBase(EnvironmentName, PackageName, SchemaName) {
 	/// <summary>
 	/// Captures unsupported arguments so the tool can reject them with the valid field names instead of

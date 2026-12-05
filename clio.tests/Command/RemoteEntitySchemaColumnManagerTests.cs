@@ -3942,6 +3942,78 @@ internal class RemoteEntitySchemaColumnManagerTests
 			.WithMessage("*Database-view flag was not persisted*", because: "the failure must identify the property that failed readback");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Saves either explicit live data update value and returns it in the package-scoped read.")]
+	public void SetSchemaProperties_ShouldPersistUseLiveEditing_WhenSupplied(bool requested) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = !requested;
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = requested
+		});
+
+		// Assert
+		_savedSchema.UseLiveEditing.Should().Be(requested,
+			because: "the designer save must carry the explicit boolean value");
+		_logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteInfo))
+			.Select(call => call.GetArguments().FirstOrDefault()).Should()
+			.Contain($"Enable live data update set to '{requested}' for schema 'UsrVehicle'.",
+				because: "the command must report the verified flag update");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Preserves the current live data update flag when another schema property is supplied on its own.")]
+	public void SetSchemaProperties_ShouldPreserveUseLiveEditing_WhenOmitted(bool current) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = current;
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", IsDBView = true
+		});
+
+		// Assert
+		_savedSchema.UseLiveEditing.Should().Be(current,
+			because: "changing a different property must preserve either value of the designer flag");
+	}
+
+	[Test]
+	[Description("Rejects a successful designer response when reloading the schema returns a different live data update value.")]
+	public void SetSchemaProperties_ShouldThrow_WhenUseLiveEditingDoesNotPersist() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+				Success = true,
+				Schema = _savedSchema is null
+					? _loadedSchema
+					: CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+						inheritedColumns: [], primaryDisplayColumn: null)
+			});
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(
+				because: "a successful save response is insufficient if the designer reload disagrees")
+			.WithMessage("*Enable live data update flag was not persisted*",
+				because: "the error must name the property that failed verification");
+	}
+
 	[Test]
 	[Description("TC-U-30: set-entity-schema-properties with a title culture that is not a SysCulture row fails before the designer save, naming the Languages section and the available cultures (ENG-90576 story 3).")]
 	public void Execute_ShouldFailBeforeSave_WhenTitleLocalizationCultureIsAbsent() {

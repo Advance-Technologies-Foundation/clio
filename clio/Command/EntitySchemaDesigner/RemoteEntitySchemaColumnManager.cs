@@ -201,6 +201,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (options.IsDBView.HasValue) {
 			schema.IsDBView = options.IsDBView.Value;
 		}
+		if (options.UseLiveEditing.HasValue) {
+			schema.UseLiveEditing = options.UseLiveEditing.Value;
+		}
 		string requestedColumnName = string.IsNullOrWhiteSpace(options.PrimaryDisplayColumn)
 			? null
 			: options.PrimaryDisplayColumn.Trim();
@@ -244,6 +247,14 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 					$"Database-view flag was not persisted for schema '{schema.Name}'.");
 			}
 			_logger.WriteInfo($"Database-view flag set to '{options.IsDBView.Value}' for schema '{schema.Name}'.");
+		}
+		if (options.UseLiveEditing.HasValue) {
+			if (reloadedSchema.UseLiveEditing != options.UseLiveEditing.Value) {
+				throw new EntitySchemaDesignerException(
+					$"Enable live data update flag was not persisted for schema '{schema.Name}'.");
+			}
+			_logger.WriteInfo(
+				$"Enable live data update set to '{options.UseLiveEditing.Value}' for schema '{schema.Name}'.");
 		}
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(
