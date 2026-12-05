@@ -16,9 +16,10 @@ namespace Clio.Command.McpServer.Tools;
 
 [McpServerToolType]
 [SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-	Justification = "DI composition root: update-page requires ten constructor-injected collaborators, the "
-		+ "tenth being the persisted-resource-key reader that keeps the label-resource rescue to one schema "
-		+ "read per (environment, schema) across this tool's gate and the command-level gate. A parameter "
+	Justification = "DI composition root: update-page requires eleven constructor-injected collaborators, among "
+		+ "them the persisted-resource-key reader that keeps the label-resource rescue to one schema "
+		+ "read per (environment, schema) across this tool's gate and the command-level gate, and the documented "
+		+ "request catalog the save-time lint reads with the version validation resolves. A parameter "
 		+ "object would obscure the tool's injected contract; this mirrors the S107 suppression on PageSyncTool.")]
 public sealed class PageUpdateTool(
 	PageUpdateCommand command,
@@ -30,7 +31,8 @@ public sealed class PageUpdateTool(
 	IPersistedResourceKeyReader persistedResourceKeyReader,
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IPlatformVersionResolverFactory? resolverFactory = null,
-	ISettingsRepository? settingsRepository = null)
+	ISettingsRepository? settingsRepository = null,
+	IDocumentedRequestCatalog? documentedRequests = null)
 	: BaseTool<PageUpdateOptions>(command, logger, commandResolver) {
 
 	// BaseTool takes these two and exposes neither, so read them from fields: reading the primary-constructor
@@ -240,8 +242,11 @@ public sealed class PageUpdateTool(
 		// with neither the content chain nor the baseline/conflict guard.
 		IReadOnlyList<string> validationWarnings =
 			args.Validate == false && args.Force == true ? [ForceValidateAdvisory] : null;
+		// The lint reuses the version the validation resolves; it never probes on its own, so with validation off
+		// the version is unknown and undocumented-platform-api is skipped rather than delaying the save.
+		string? requestedVersion = null;
 		if (options.Validate) {
-			string? requestedVersion = await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false);
+			requestedVersion = await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false);
 			(PageUpdateResponse validationFailure, IReadOnlyList<string> bodyValidationWarnings) = ValidateBody(options, requestedVersion);
 			if (validationFailure != null)
 				return (WithEscapeHatchHint(validationFailure), null, null);
@@ -252,7 +257,9 @@ public sealed class PageUpdateTool(
 			validationWarnings = MergeWarnings(
 				validationWarnings, MergeWarnings(bodyValidationWarnings, runProcessWarnings));
 		}
-		(PageUpdateResponse lintFailure, IReadOnlyList<string> lintWarnings) = RunAstLintPass(parsedAst);
+		PageLintOptions lintOptions = await SaveLintOptions
+			.ForTargetAsync(documentedRequests, requestedVersion, cancellationToken).ConfigureAwait(false);
+		(PageUpdateResponse lintFailure, IReadOnlyList<string> lintWarnings) = RunAstLintPass(parsedAst, lintOptions);
 		if (lintFailure != null)
 			return (lintFailure, null, null);
 		return (null, validationWarnings, lintWarnings);
@@ -391,11 +398,12 @@ public sealed class PageUpdateTool(
 	// non-null when at least one Error-severity finding triggered; the
 	// returned Warnings list carries any Warning-severity findings on the
 	// success path.
-	private static (PageUpdateResponse Failure, IReadOnlyList<string> Warnings) RunAstLintPass(Script parsedAst) {
+	private static (PageUpdateResponse Failure, IReadOnlyList<string> Warnings) RunAstLintPass(Script parsedAst,
+		PageLintOptions lintOptions) {
 		if (parsedAst is null) {
 			return (null, Array.Empty<string>());
 		}
-		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst);
+		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst, lintOptions);
 		IReadOnlyList<PageBodyLintFinding> errors =
 			findings.Where(f => f.Severity == LintSeverity.Error).ToArray();
 		if (errors.Count > 0) {

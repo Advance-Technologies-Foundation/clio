@@ -49,6 +49,7 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 	private IApplicationClient _applicationClient;
 	private IServiceUrlBuilder _serviceUrlBuilder;
 	private ILogger _logger;
+	private Clio.Command.McpServer.Tools.IPlatformVersionResolverFactory _resolverFactory;
 	private ClientUnitSchemaUpdateCommand _command;
 	private string _getSchemaRequestBody;
 	private string _saveRequestBody;
@@ -107,6 +108,9 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		_applicationClient = Substitute.For<IApplicationClient>();
 		_serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		_logger = Substitute.For<ILogger>();
+		// Registered only so a test can prove the save never reaches for a version probe.
+		_resolverFactory = Substitute.For<Clio.Command.McpServer.Tools.IPlatformVersionResolverFactory>();
+		containerBuilder.AddSingleton(_resolverFactory);
 		containerBuilder.AddSingleton(_applicationClient);
 		containerBuilder.AddSingleton(_serviceUrlBuilder);
 		containerBuilder.AddSingleton(_logger);
@@ -198,6 +202,32 @@ internal class ClientUnitSchemaUpdateCommandTests : BaseCommandTests<ClientUnitS
 		response.Warnings.Should().ContainSingle(w => w.Contains("numeric-comparison-type"),
 			because: "the module's bare `comparisonType: 3` is reported the way validate-page reports it");
 		(_saveRequestBody is not null).Should().Be(!dryRun, because: "the lint changes nothing about whether the body is saved");
+	}
+
+	[Test]
+	[Description("update-client-unit-schema knows no platform version during the save, so it never probes one (a "
+		+ "stalled version endpoint cannot hold up the confirmation) and skips undocumented-platform-api")]
+	public void TryUpdateSchema_ShouldNotProbeTheVersion_AndSkipUndocumentedRequests() {
+		// Arrange
+		Clio.Command.McpServer.Tools.IOwnedPlatformVersionResolver stalled =
+			Substitute.For<Clio.Command.McpServer.Tools.IOwnedPlatformVersionResolver>();
+		stalled.ResolveAsync(Arg.Any<System.Threading.CancellationToken>())
+			.Returns(new System.Threading.Tasks.TaskCompletionSource<Clio.Command.McpServer.Tools.PlatformVersionResolution>().Task);
+		_resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(stalled);
+		const string body = "define(\"UsrHelper\", [\"@creatio-devkit/common\"], function(sdk) {\n"
+			+ "async function run(request) {\n"
+			+ "  await request.$context.executeRequest({ type: \"crt.SecretRequest\" });\n}\n"
+			+ "return { run };\n});";
+		var options = new ClientUnitSchemaUpdateOptions { SchemaName = "UsrHelper", Body = body };
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out ClientUnitSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the save completes without a version");
+		(response.Warnings ?? []).Should().NotContain(w => w.Contains("undocumented-platform-api"),
+			because: "without a known version nothing can be called undocumented");
+		_resolverFactory.DidNotReceive().Create(Arg.Any<EnvironmentSettings>());
 	}
 
 	[TestCase(true)]

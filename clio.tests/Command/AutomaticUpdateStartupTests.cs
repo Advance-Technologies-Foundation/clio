@@ -84,7 +84,8 @@ public sealed class AutomaticUpdateStartupTests {
 	[TestCase("mcp-server")]
 	[TestCase("mcp")]
 	[TestCase("mcp-http")]
-	[Description("Skips automatic updates while an explicit command changes knowledge or toolkit files, and for every MCP host verb, which must never replace its own binaries.")]
+	[TestCase("lint-page")]
+	[Description("Skips automatic updates while an explicit command changes knowledge or toolkit files, for every MCP host verb, which must never replace its own binaries, and for the offline lint-page.")]
 	public void RunStartupUpdateCheck_ShouldSkipUpdate_WhenCommandMutatesUpdateTarget(string command) {
 		// Arrange
 		ISettingsRepository settings = Substitute.For<ISettingsRepository>();
@@ -96,6 +97,33 @@ public sealed class AutomaticUpdateStartupTests {
 		// Assert
 		settings.DidNotReceive().TryScheduleAutoupdate(
 			Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>());
+	}
+
+	[Test]
+	[Description("The real CLI entry runs lint-page with every update due and starts no clio, knowledge or toolkit update, so an offline lint never reaches the publisher.")]
+	public void ExecuteCommands_ShouldNotStartUpdates_ForLintPage_WhenUpdatesAreDue() {
+		// Arrange
+		ISettingsRepository settings = Substitute.For<ISettingsRepository>();
+		settings.TryScheduleAutoupdate(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>()).Returns(true);
+		settings.IsAutoupdateDue(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>()).Returns(true);
+		IAppUpdater appUpdater = Substitute.For<IAppUpdater>();
+		IKnowledgeSourceManagementService knowledge = Substitute.For<IKnowledgeSourceManagementService>();
+		ISkillInstallService toolkit = Substitute.For<ISkillInstallService>();
+		string missingPage = Path.Combine(Path.GetTempPath(), $"clio-lint-{Guid.NewGuid():N}", "body.js");
+
+		// Act
+		int exitCode = Program.ExecuteCommands(["lint-page", "--page", missingPage], services => services
+			.AddSingleton(settings)
+			.AddSingleton(appUpdater)
+			.AddSingleton(knowledge)
+			.AddSingleton(toolkit));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the command ran and reported the missing page file");
+		settings.DidNotReceive().TryScheduleAutoupdate(Arg.Any<AutoUpdateTarget>(), Arg.Any<DateTimeOffset>());
+		appUpdater.DidNotReceive().UpdateInBackgroundAsync();
+		knowledge.DidNotReceive().Update(Arg.Any<string>());
+		toolkit.DidNotReceive().Update(Arg.Any<string>(), Arg.Any<string>());
 	}
 
 	[Test]

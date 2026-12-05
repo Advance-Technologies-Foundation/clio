@@ -494,6 +494,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`update-page`](docs/commands/update-page.md) - Update Freedom UI page body and en-US resource values; validates parent references and warns to capture workspace resources before pushing. MCP page lint also warns about code removed by Designer saves and rejects direct calls to factory helpers; use client modules in SCHEMA_DEPS, `page-update`
 <a id="localize-page"></a>
 - [`localize-page`](docs/commands/localize-page.md) - Add or update translations of a Freedom UI page's captions in one culture without changing other cultures; report-only when no values are supplied
+<a id="lint-page"></a>
+- [`lint-page`](docs/commands/lint-page.md) - Lint a Freedom UI page body and its client modules offline, with no environment, and print every finding as JSON with its stable rule id and data
 <a id="create-page"></a>
 <a id="page-create"></a>
 - [`create-page`](docs/commands/create-page.md) - Create a new Freedom UI page from a supported template, `page-create`

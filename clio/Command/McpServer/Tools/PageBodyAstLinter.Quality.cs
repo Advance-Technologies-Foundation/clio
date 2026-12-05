@@ -57,12 +57,14 @@ internal static partial class PageBodyAstLinter {
 
 	#region Entry point
 
-	private static void CheckCodeQuality(HashSet<Node> sections, LintFindingBudget budget) {
+	private static void CheckCodeQuality(HashSet<Node> sections, PageLintOptions options, LintFindingBudget budget) {
 		Dictionary<string, List<NamedFunction>> helpersByShape = new(StringComparer.Ordinal);
 		foreach (Property section in sections.OfType<Property>()) {
+			Dictionary<string, NumericBinding> numericNames = NumericBindings(section.Value);
 			CheckSectionNode(section.Value, new QualityScope(IsElementId: false, InModule: false, InConstantData: false,
-				NumericNames: NumericBindings(section.Value)), depth: 0, budget);
+				NumericNames: numericNames), depth: 0, budget);
 			CheckRightsReads(section.Value, budget);
+			CheckRuntimeCode(section.Value, numericNames, options, budget);
 			if (TryGetStaticPropertyName(section) == "handlers" && section.Value is ArrayExpression handlers) {
 				foreach (Node entry in handlers.Elements) {
 					if (entry is ObjectExpression handlerEntry && TryGetHandlerFunction(handlerEntry, out IFunction handler)) {
@@ -83,12 +85,17 @@ internal static partial class PageBodyAstLinter {
 	/// rule asks for. Returns false, with no findings, when the script is not a client module, so the caller can lint it
 	/// as a page instead.
 	/// </summary>
-	public static bool TryLintClientModule(Script ast, out IReadOnlyList<PageBodyLintFinding> findings) {
+	public static bool TryLintClientModule(Script ast, out IReadOnlyList<PageBodyLintFinding> findings) =>
+		TryLintClientModule(ast, PageLintOptions.Default, out findings);
+
+	/// <summary><see cref="TryLintClientModule(Script, out IReadOnlyList{PageBodyLintFinding})"/> with options.</summary>
+	public static bool TryLintClientModule(Script ast, PageLintOptions options,
+		out IReadOnlyList<PageBodyLintFinding> findings) {
 		if (ast is null || FindModuleFactory(ast) is not { } factory) {
 			findings = [];
 			return false;
 		}
-		findings = LintModuleFactory(factory);
+		findings = LintModuleFactory(factory, options ?? PageLintOptions.Default);
 		return true;
 	}
 
@@ -97,21 +104,38 @@ internal static partial class PageBodyAstLinter {
 	/// markers (a page), has no <c>define</c>, does not parse, or is not a client module. validate-page and
 	/// update-client-unit-schema both decide through it, so they agree on what a client module is.
 	/// </summary>
-	public static bool TryLintClientModuleBody(string body, out IReadOnlyList<PageBodyLintFinding> findings) {
+	public static bool TryLintClientModuleBody(string body, out IReadOnlyList<PageBodyLintFinding> findings) =>
+		TryLintClientModuleBody(body, PageLintOptions.Default, out findings);
+
+	/// <summary>
+	/// <see cref="TryLintClientModuleBody(string, out IReadOnlyList{PageBodyLintFinding})"/> with options.
+	/// </summary>
+	public static bool TryLintClientModuleBody(string body, PageLintOptions options,
+		out IReadOnlyList<PageBodyLintFinding> findings) {
 		findings = [];
-		return !string.IsNullOrEmpty(body)
-			&& !body.Contains("/**SCHEMA_", StringComparison.Ordinal)
-			&& body.Contains(DefineGlobalName, StringComparison.Ordinal)
+		return IsClientModuleBody(body)
 			&& PageBodySyntaxValidator.ValidateAndParse(body, out Script ast).IsValid
-			&& TryLintClientModule(ast, out findings);
+			&& TryLintClientModule(ast, options, out findings);
 	}
 
-	private static IReadOnlyList<PageBodyLintFinding> LintModuleFactory(IFunction factory) {
-		LintFindingBudget budget = new();
+	/// <summary>
+	/// True when the text reads as a client module rather than a page: it calls <c>define</c> and carries no
+	/// page-schema markers. A page that lost its markers is still told apart after parsing (<see cref="FindModuleFactory"/>).
+	/// </summary>
+	private static bool IsClientModuleBody(string body) =>
+		!string.IsNullOrEmpty(body)
+		&& !body.Contains("/**SCHEMA_", StringComparison.Ordinal)
+		&& body.Contains(DefineGlobalName, StringComparison.Ordinal);
+
+	private static IReadOnlyList<PageBodyLintFinding> LintModuleFactory(IFunction factory, PageLintOptions options) {
+		LintFindingBudget budget = new(options.Uncapped);
+		Dictionary<string, NumericBinding> numericNames = NumericBindings(factory.Body);
 		CheckSectionNode(factory.Body, new QualityScope(IsElementId: false, InModule: true, InConstantData: false,
-			NumericNames: NumericBindings(factory.Body)), depth: 0, budget);
+			NumericNames: numericNames), depth: 0, budget);
 		CheckSequentialAwaits(factory.Body, depth: 0, budget);
 		CheckRightsReads((Node)factory.Body, budget);
+		CheckRuntimeCode(factory.Body, numericNames, options, budget);
+		CheckRepeatedBlocks(factory.Body, budget);
 		budget.AppendSummaries();
 		return budget.Findings;
 	}
@@ -379,7 +403,8 @@ internal static partial class PageBodyAstLinter {
 					node.Location.Start.Line, node.Location.Start.Column + 1,
 					() => $"Record id `{text}` is hard-coded in page code; read it from the project's constants "
 						+ "module (declared in SCHEMA_DEPS) or a system setting, so the reference has a name and one "
-						+ "place to change.");
+						+ "place to change.",
+					() => RecordIdData(text, count: 1));
 				break;
 		}
 		bool elementObject = node is ObjectExpression obj && IsElementObject(obj);
@@ -713,7 +738,8 @@ internal static partial class PageBodyAstLinter {
 					+ "Read-only setting in the Freedom Designer writes a fixed value over every binding to the same attribute "
 					+ "(MCP guide: page-modification-overview, \"What survives an Interface Designer save\"). Keep read-only "
 					+ "that page logic decides out of such a binding (MCP guide: business-rules, \"Conditions a page rule "
-					+ "cannot express\"), or check the field after any Designer edit.");
+					+ "cannot express\"), or check the field after any Designer edit.",
+				Data(("element", name), ("binding", binding.Trim())));
 		}
 		foreach (Node child in node.ChildNodes) {
 			CheckReadonlyBindings(child, node is ArrayExpression ? null : name, depth + 1, budget);

@@ -2,8 +2,17 @@
 description: The page-lint code-quality rule ids and thresholds are duplicated on purpose in the CAADT toolkit's Classic-to-Freedom migration engine, which blocks on them; change both sides together
 applies-to:
   - clio/Command/McpServer/Tools/PageBodyAstLinter.Quality.cs
-ticket: ENG-107270
-date: 2026-11-25
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.Runtime.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.Config.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.FieldChange.cs
+  - clio/Command/McpServer/Tools/PageBodyAstLinter.RepeatedBlock.cs
+  - clio/Command/LintPageCommand.cs
+  - clio/Command/McpServer/Tools/DocumentedRequestCatalog.cs
+  - clio/Command/McpServer/Tools/PageValidateTool.cs
+  - clio/Command/McpServer/Tools/ComponentRegistryClient.cs
+  - clio/Command/McpServer/Tools/PageUpdateTool.cs
+ticket: ENG-108577
+date: 2026-12-02
 ---
 
 **What is true** — the twelve code-quality rules of `PageBodyAstLinter.Quality.cs`
@@ -53,6 +62,43 @@ once in the source and never assigned counts; a name declared twice, with `let`/
 as a number. `sdk.ComparisonType.Equal` is bound nowhere in the source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path
 (`DataService/` at its start or after a `/`) and a read of the Classic `Terrasoft` global (`Terrasoft.x`,
 `globalThis.Terrasoft`, `window.Terrasoft`, `self.Terrasoft`).
+Nine more toolkit gate rules were ported in ENG-108577 under the same ids, all warnings here:
+`fixed-wait-before-read`, `undocumented-platform-api`, `unchecked-write-result`, `paged-read-loop`
+(`PageBodyAstLinter.Runtime.cs`), `widget-filter-pinned-record`, `generated-id-not-unique`,
+`request-without-sender` (`.Config.cs`), `field-change-saves-record` (`.FieldChange.cs`) and
+`repeated-block-in-module` (`.RepeatedBlock.cs`, the toolkit's near-copy thresholds: 9 steps, 5 own,
+order 0.8, size ratio 2.5). clio only DETECTS: every finding carries a `data` object with the facts
+(delay, record id, attributes, request name), and the toolkit decides the severity from it, so a
+severity change is a toolkit-only change but a detection change is not. `undocumented-platform-api`
+reads the request registry plus the `page-schema-handlers-requests` guide and is SKIPPED (never
+passed) when either is missing; it runs in `validate-page`, `lint-page` and `update-page` with validation on.
+`update-page` reuses the version its validation already resolved and never probes for the lint: a version endpoint
+that stalls must not hold up the confirmation of a save. So `update-page` with validation off and
+`update-client-unit-schema` (no version is known during that save) skip the rule, as does a probe that fell back to
+`latest`, because another version's list would warn on requests the target documents. `sync-pages` skips it too.
+Both read the registry from the local cache only, for exactly the version asked (never the CDN, never
+`latest` in its place): an advisory rule must not make `validate-page` wait on the network before its
+syntax diagnostics, and must not check a page against another version's requests. An uncached version
+skips the rule until `clio component-registry-refresh --version <x.y.z>` caches it. The cache-only read skips the
+`CLIO_REQUEST_REGISTRY_LOCAL_FILE` override on purpose: it is one file for every version, so it cannot prove the
+version the check compares. `lint-page` is also
+exempt from the startup autoupdate (`Program.ShouldSkipUpdateCheck`), so a lint never contacts the
+publisher or swaps the request guide mid-run. A file that does not parse is a `syntax-error` finding (exit 0), not a
+failed run, so the toolkit still gets the other files' findings. `repeated-block-in-module` compares functions of at
+most `MaxComparedBlockSteps` steps and stops at `MaxComparedStepPairs` per module, smallest functions first: a huge
+module can miss a repeat among its largest functions in validate-page and module saves, by design, to keep them
+interactive. `lint-page` (uncapped) applies neither bound, so it stays complete against the toolkit's `nearcopy.mjs`.
+The guide half is a regex (`crt.\w+Request`) over the published guide TEXT in clio-knowledge, so
+rewording that guide so it stops naming a request makes clio report the request as undocumented.
+`request-without-sender` runs only in `lint-page` (`PageLintOptions.Modules` set): `validate-page`
+and the save paths do not know the page's modules, which may send the request. `lint-page` prints all findings uncapped for the toolkit to consume; the
+save paths keep the per-rule caps. Known divergences: clio follows page-local functions for
+`field-change-saves-record`, treats a function declaration as named in `paged-read-loop`, and counts
+any string literal of the page or its modules as a sender in `request-without-sender`. `fixed-wait-before-read` skips a
+delay that is not finite, at most 0 or over 2147483647 ms: a browser timer runs it at once, and a non-finite number
+in a finding's `data` cannot be written as JSON (`lint-page` would lose the whole report).
+The conformance corpus `clio.tests/Command/McpServer/Fixtures/lint-conformance/` pins the expected
+findings of all 21 rules on synthetic fixtures; port a changed toolkit fixture there.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 
