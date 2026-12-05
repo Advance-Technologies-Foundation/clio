@@ -2334,6 +2334,35 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("ENG-107381: the create-app-section contract documents the optional package-name precondition and reports the landing package instead of a primary package; get-app-info documents package-role.")]
+	public void ToolContractGet_ShouldDescribePackageTargeting_WhenCreateAppSectionAndGetAppInfoAreRequested() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
+			ApplicationGetInfoTool.ApplicationGetInfoToolName
+		]));
+
+		// Assert
+		ToolContractDefinition create = result.Tools!.Single(contract =>
+			contract.Name == ApplicationSectionCreateTool.ApplicationSectionCreateToolName);
+		create.InputSchema.Properties.Single(field => field.Name == "package-name").Description
+			.Should().Contain("current package",
+				because: "the argument is only satisfiable when it names the application's current package");
+		create.InputSchema.Required.Should().NotContain("package-name", because: "package-name is optional");
+		create.OutputContract.Fields.Single(field => field.Name == "package-name").Description
+			.Should().Contain("created in",
+				because: "the output package is where the section landed, not the app's primary package");
+		ToolContractDefinition getInfo = result.Tools!.Single(contract =>
+			contract.Name == ApplicationGetInfoTool.ApplicationGetInfoToolName);
+		getInfo.OutputContract.Fields.Select(field => field.Name).Should().Contain("package-role",
+			because: "get-app-info reports whether the primary or the current package was read");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns the canonical existing-app section-create contract with selector rules, scalar validation, defaults, and preferred flow guidance.")]
 	public void ToolContractGet_Should_Return_ApplicationSectionCreate_Contract() {
 		// Arrange

@@ -38,6 +38,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 	private ApplicationSectionCreateService _sut = null!;
 	private ILogger _logger = null!;
 	private ICaptionCultureResolver _captionCultureResolver = null!;
+	private IAppTargetPackageResolver _appTargetPackageResolver = null!;
 
 	[SetUp]
 	public void SetUp() {
@@ -68,7 +69,34 @@ public sealed class ApplicationSectionCreateServiceTests {
 			.Returns("en-US");
 		_captionCultureResolver.Resolve(Arg.Any<EnvironmentSettings>(), Arg.Any<string>())
 			.Returns("en-US");
+		_appTargetPackageResolver = Substitute.For<IAppTargetPackageResolver>();
+		ConfigureDefaultPackageCollaborators();
 		_sut = CreateSutWithResolver(_captionCultureResolver);
+	}
+
+	// ENG-107381: the service resolves the app identity through FindApplicationId, predicts the target package
+	// through IAppTargetPackageResolver, loads the package-scoped GetApplicationInfo overloads, and reads the
+	// landing package from the SysModuleEntity_<Code> binding. The defaults below keep every pre-existing test on
+	// its original stubs: the scoped overloads forward to the unscoped stub the test arranged.
+	private void ConfigureDefaultPackageCollaborators() {
+		_applicationInfoService.FindApplicationId(Arg.Any<string>(), Arg.Any<string>())
+			.Returns(callInfo => new InstalledAppSummary("app-id", callInfo.ArgAt<string>(1), "Orders App", "8.3.0"));
+		_applicationInfoService.FindApplicationId(Arg.Any<EnvironmentSettings>(), Arg.Any<string>())
+			.Returns(callInfo => new InstalledAppSummary("app-id", callInfo.ArgAt<string>(1), "Orders App", "8.3.0"));
+		_applicationInfoService.GetApplicationInfo(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+				Arg.Any<AppPackageReference>())
+			.Returns(callInfo => _applicationInfoService.GetApplicationInfo(
+				callInfo.ArgAt<string>(0), callInfo.ArgAt<string?>(1), callInfo.ArgAt<string?>(2)));
+		_applicationInfoService.GetApplicationInfo(Arg.Any<EnvironmentSettings>(), Arg.Any<string?>(),
+				Arg.Any<string?>(), Arg.Any<AppPackageReference>())
+			.Returns(callInfo => _applicationInfoService.GetApplicationInfo(
+				callInfo.ArgAt<EnvironmentSettings>(0), callInfo.ArgAt<string?>(1), callInfo.ArgAt<string?>(2)));
+		_appTargetPackageResolver.Predict(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<ISysSettingsManager>(), Arg.Any<string>())
+			.Returns(new AppTargetPackagePrediction(AppTargetPackageKind.Primary, "pkg-uid", "UsrOrdersApp", []));
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(new AppPackageReference("pkg-uid", "UsrOrdersApp"));
 	}
 
 	[TearDown]
@@ -597,6 +625,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 			resolver,
 			new SectionCreateSerializationGuard(_logger),
 			_navigationCacheResetter,
+			_appTargetPackageResolver,
 			// No-op delay seam: run the contention backoff and settle/poll loops instantly under test.
 			contentionDelay: _ => { });
 	}
@@ -624,6 +653,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 			_captionCultureResolver,
 			new SectionCreateSerializationGuard(_logger),
 			_navigationCacheResetter,
+			_appTargetPackageResolver,
 			contentionDelay: contentionDelay,
 			recoveryTimestampProvider: recoveryTimestampProvider);
 	}
@@ -645,6 +675,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 			_captionCultureResolver,
 			new SectionCreateSerializationGuard(logger),
 			_navigationCacheResetter,
+			_appTargetPackageResolver,
 			// No-op delay seam: run the contention backoff and settle/poll loops instantly under test.
 			contentionDelay: _ => { });
 	}
@@ -759,6 +790,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 			_captionCultureResolver,
 			guard,
 			_navigationCacheResetter,
+			_appTargetPackageResolver,
 			// No-op delay seam: run the contention backoff and settle/poll loops instantly under test.
 			contentionDelay: _ => { });
 	}
@@ -2018,6 +2050,288 @@ public sealed class ApplicationSectionCreateServiceTests {
 
 	private int? _capturedInsertTimeout;
 
+	private void ArrangePrediction(AppTargetPackagePrediction prediction) =>
+		_appTargetPackageResolver.Predict(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<ISysSettingsManager>(), Arg.Any<string>())
+			.Returns(prediction);
+
+	// NSubstitute assertions take no reason; the refusal tests document theirs in the [Description].
+	private void AssertNoSectionInsertWasSent() =>
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal)
+				&& body.Contains("\"columnValues\"", StringComparison.Ordinal)),
+			Arg.Any<int>());
+
+	[Test]
+	[Description("ENG-107381 CAP-01: a package-name that is not the package the platform would use is refused before any insert, and the error names the predicted package and says clio does not switch the current package.")]
+	public void CreateSection_ShouldRefuseBeforeInsert_WhenRequestedPackageIsNotPredicted() {
+		// Arrange
+		SetUpCommonReadMocks();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.Current, "cur-uid", "UsrEng107381", []));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "Work" };
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", request);
+
+		// Assert
+		action.Should().Throw<InvalidOperationException>()
+			.Where(exception => exception.Message.Contains("'Work'", StringComparison.Ordinal)
+					&& exception.Message.Contains("'UsrEng107381'", StringComparison.Ordinal)
+					&& exception.Message.Contains("does not change an application's current package", StringComparison.Ordinal),
+				because: "the refusal must name the requested package, the package the platform uses, and the Application Hub precondition");
+		AssertNoSectionInsertWasSent();
+	}
+
+	[Test]
+	[Description("Refuses a requested package without sending an insert when the predicted package changes during preparation.")]
+	public void CreateSection_ShouldRefuseBeforeInsert_WhenPredictedPackageChangesDuringPreparation() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_appTargetPackageResolver.Predict(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<ISysSettingsManager>(), Arg.Any<string>())
+			.Returns(
+				new AppTargetPackagePrediction(AppTargetPackageKind.Current, "pkg-uid", "UsrOrdersApp", []),
+				new AppTargetPackagePrediction(AppTargetPackageKind.Current, "other-uid", "UsrOther", []));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "UsrOrdersApp" };
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", request);
+
+		// Assert
+		action.Should().Throw<InvalidOperationException>(because: "the fresh prediction no longer matches the requested package")
+			.WithMessage("*cannot be created in package 'UsrOrdersApp'*would use package 'UsrOther'*",
+				because: "the second check must report the same refusal as the first check with the updated package");
+		_applicationInfoService.Received(1).GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			new AppPackageReference("pkg-uid", "UsrOrdersApp"));
+		AssertNoSectionInsertWasSent();
+	}
+
+	[Test]
+	[Description("ENG-107381 CAP-01: a package-name is refused before any insert when the platform would create a new package, and the error says so.")]
+	public void CreateSection_ShouldRefuseBeforeInsert_WhenPlatformWouldCreateNewPackage() {
+		// Arrange
+		SetUpCommonReadMocks();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.NewPackage, null, null, []));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "Work" };
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", request);
+
+		// Assert
+		action.Should().Throw<InvalidOperationException>()
+			.WithMessage("*new package would be created*",
+				because: "a non-deterministic outcome can never satisfy a named package");
+		AssertNoSectionInsertWasSent();
+		_applicationInfoService.DidNotReceiveWithAnyArgs().GetApplicationInfo(
+			default(string)!, default, default, default(AppPackageReference)!);
+	}
+
+	[Test]
+	[Description("ENG-107381 CAP-01: an ambiguous prediction refuses a package-name and lists the candidate packages.")]
+	public void CreateSection_ShouldRefuseBeforeInsert_WhenPredictionIsAmbiguous() {
+		// Arrange
+		SetUpCommonReadMocks();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.Ambiguous, null, null,
+			["UsrAlpha", "UsrBeta"]));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "UsrAlpha" };
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", request);
+
+		// Assert
+		action.Should().Throw<InvalidOperationException>()
+			.Where(exception => exception.Message.Contains("'UsrAlpha', 'UsrBeta'", StringComparison.Ordinal),
+				because: "the caller must see every package the platform could pick");
+		AssertNoSectionInsertWasSent();
+	}
+
+	[Test]
+	[Description("ENG-107381: a package-name equal (case-insensitively) to the predicted package is accepted; the insert body carries no PackageId, and the before snapshot is scoped to the predicted package.")]
+	public void CreateSection_ShouldCreateWithoutPackageId_WhenRequestedPackageIsPredicted() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		string? insertBody = null;
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal)
+					&& body.Contains("\"columnValues\"", StringComparison.Ordinal)
+					&& !body.Contains("\"filters\"", StringComparison.Ordinal)),
+				Arg.Any<int>())
+			.Returns(callInfo => {
+				insertBody = callInfo.ArgAt<string>(1);
+				return """{"success":true}""";
+			});
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "usrordersapp" };
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", request);
+
+		// Assert
+		insertBody.Should().NotBeNull(because: "a matching package-name must not block the insert");
+		insertBody.Should().NotContain("\"PackageId\"",
+			because: "the platform ignores PackageId on the insert, so clio no longer pretends to choose the package");
+		result.PackageName.Should().Be("UsrOrdersApp", because: "the section landed in the predicted package");
+		result.Warnings.Should().BeNullOrEmpty(because: "nothing unexpected happened");
+		_applicationInfoService.Received().GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			new AppPackageReference("pkg-uid", "UsrOrdersApp"));
+	}
+
+	[Test]
+	[Description("ENG-107381 CAP-02: the result reports the package read from the SysModuleEntity_<Code> binding, and the section's package-id is that package's UId, not the empty readback value.")]
+	public void CreateSection_ShouldReportLandingPackage_WhenBindingNamesIt() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				"UsrOrders", Arg.Any<string>(), "pkg-uid", Arg.Any<int>())
+			.Returns(new AppPackageReference("land-uid", "UsrEng107381"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.PackageUId.Should().Be("land-uid", because: "the binding is the ground truth for where the section landed");
+		result.PackageName.Should().Be("UsrEng107381", because: "the binding is the ground truth for where the section landed");
+		result.Section.PackageId.Should().Be("land-uid",
+			because: "the ApplicationSection readback returns an empty PackageId, so the binding's package is reported instead");
+		_applicationInfoService.Received().GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			new AppPackageReference("land-uid", "UsrEng107381"));
+	}
+
+	[Test]
+	[Description("ENG-107381 CAP-02: an app with no editable package is created against an empty before snapshot, and the result warns that Creatio created a new package.")]
+	public void CreateSection_ShouldWarnAboutCreatedPackage_WhenPredictionIsNewPackage() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.NewPackage, null, null, []));
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(new AppPackageReference("new-uid", "UsrPackagesApp"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.PackageName.Should().Be("UsrPackagesApp", because: "the new package holds the section's bindings");
+		result.Warnings.Should().Contain(warning => warning.Contains("created package 'UsrPackagesApp'", StringComparison.Ordinal),
+			because: "the caller must learn that the platform created a package as a side effect");
+		_applicationInfoService.Received(1).GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			Arg.Any<AppPackageReference>());
+	}
+
+	[Test]
+	[Description("ENG-107381: when Creatio stores a section code different from the one clio sent (a platform-entity section stores the entity name, ENG-88782), the landing package is found through SysModuleEntity_<stored code>.")]
+	public void CreateSection_ShouldFindLandingPackageByStoredCode_WhenStoredCodeDiffersFromSentCode() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal) &&
+					body.Contains("\"SectionSchemaUId\"", StringComparison.Ordinal)),
+				Arg.Any<int>())
+			.Returns("""{"success":true,"rows":[{"Id":"section-id","ApplicationId":"app-id","Caption":"Orders","Code":"Contact","Description":null,"EntitySchemaName":"UsrOrders","PackageId":"00000000-0000-0000-0000-000000000000","SectionSchemaUId":"s","LogoId":"icon-id","IconBackground":null,"ClientTypeId":null}]}""");
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns((AppPackageReference?)null);
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				"Contact", Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(new AppPackageReference("stored-uid", "UsrStored"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.PackageName.Should().Be("UsrStored",
+			because: "the binding is named after the code Creatio stored, which is read back before the lookup");
+		result.Warnings.Should().BeNullOrEmpty(because: "the landing package was confirmed, not guessed");
+	}
+
+	[Test]
+	[Description("ENG-107381: when the section's binding never appears, the last poll attempt reports the predicted package with a warning instead of failing a committed create.")]
+	public void CreateSection_ShouldReportPredictedPackageWithWarning_WhenBindingIsNeverFound() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns((AppPackageReference?)null);
+		_applicationInfoService.GetApplicationInfo("sandbox", null, "UsrOrdersApp").Returns(CreateBeforeInfo());
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.PackageName.Should().Be("UsrOrdersApp", because: "the predicted package is the best available answer");
+		result.Warnings.Should().Contain(warning => warning.Contains("could not be confirmed", StringComparison.Ordinal),
+			because: "the caller must know the reported package is a prediction, not a readback");
+	}
+
+	[Test]
+	[Description("A committed section create succeeds with a warning and clears the navigation cache when neither prediction nor the binding identifies a landing package.")]
+	public void CreateSection_ShouldSucceedWithoutPackage_WhenPredictionIsAmbiguousAndBindingIsNeverFound() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.Ambiguous, null, null,
+			["UsrAlpha", "UsrBeta"]));
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns((AppPackageReference?)null);
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.Section.Code.Should().Be("UsrOrders", because: "the committed section is still returned");
+		result.PackageUId.Should().BeEmpty(because: "the landing package could not be identified");
+		result.PackageName.Should().BeEmpty(because: "no package name could be confirmed or predicted");
+		result.Section.PackageId.Should().BeNull(because: "the section readback cannot identify its package either");
+		result.Entity.Should().BeNull(because: "the package-scoped entity was not loaded");
+		result.Pages.Should().BeEmpty(because: "the package-scoped pages were not loaded");
+		result.Warnings.Should().Contain(warning => warning.Contains("Section 'UsrOrders' was created", StringComparison.Ordinal)
+				&& warning.Contains("binding 'SysModuleEntity_UsrOrders' was not found", StringComparison.Ordinal)
+				&& warning.Contains("could not be confirmed", StringComparison.Ordinal),
+			because: "the caller must know the section exists even though its binding and package could not be confirmed");
+		_applicationInfoService.DidNotReceiveWithAnyArgs().GetApplicationInfo(
+			default(string)!, default, default, default(AppPackageReference)!);
+		_navigationCacheResetter.Received(1).TryReset(_applicationClient, _environmentSettings);
+	}
+
+	[Test]
+	[Description("ENG-107381: when the section lands in a package other than the requested package-name (the current package changed between prediction and insert), the committed create succeeds with a warning saying so.")]
+	public void CreateSection_ShouldWarn_WhenSectionLandsOutsideRequestedPackage() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(new AppPackageReference("other-uid", "UsrOther"));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "UsrOrdersApp" };
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", request);
+
+		// Assert
+		result.PackageName.Should().Be("UsrOther", because: "the binding says where the section really is");
+		result.Warnings.Should().Contain(warning => warning.Contains("not in the requested package 'UsrOrdersApp'", StringComparison.Ordinal),
+			because: "the section exists and cannot be moved, so the mismatch is reported rather than thrown");
+	}
+
+	[Test]
+	[Description("ENG-107381: the settings-based overload predicts and reads app identity through the settings-based overloads only, never the name-based ones.")]
+	public void CreateSection_ShouldUseSettingsBasedReads_WhenCalledWithEnvironmentSettings() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		_applicationInfoService.GetApplicationInfo(_environmentSettings, null, "UsrOrdersApp")
+			.Returns(CreateBeforeInfo());
+
+		// Act
+		_ = _sut.CreateSection(_environmentSettings, CreateReuseEntityRequest());
+
+		// Assert
+		_applicationInfoService.Received(1).FindApplicationId(_environmentSettings, "UsrOrdersApp");
+		_applicationInfoService.DidNotReceiveWithAnyArgs().FindApplicationId(default(string)!, default!);
+		_applicationInfoService.DidNotReceiveWithAnyArgs().GetApplicationInfo(
+			default(string)!, default, default, default(AppPackageReference)!);
+	}
+
 	private static ApplicationSectionCreateRequest CreateReuseEntityRequest() =>
 		new(
 			"UsrOrdersApp",
@@ -3047,6 +3361,7 @@ public sealed class ApplicationSectionCreateServiceTests {
 			// The REAL guard drives the full guard → commit path under genuine concurrency.
 			new SectionCreateSerializationGuard(new NullLogger()),
 			_navigationCacheResetter,
+			collaborators,
 			// No-op delay seam so the contention backoff/settle loops add no wall-clock time.
 			contentionDelay: _ => { });
 
@@ -3218,7 +3533,27 @@ public sealed class ApplicationSectionCreateServiceTests {
 	// ISettingsRepository is never consulted.
 	private sealed class ConcurrencyCollaborators(IOwnedApplicationClient client, ApplicationInfoResult applicationInfo)
 		: IApplicationClientFactory, IServiceUrlBuilderFactory, IServiceUrlBuilder, ICaptionCultureResolver,
-			IApplicationInfoService {
+			IApplicationInfoService, IAppTargetPackageResolver {
+		private AppPackageReference Package => new(applicationInfo.PackageUId, applicationInfo.PackageName);
+
+		public AppTargetPackagePrediction Predict(IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder, ISysSettingsManager sysSettingsManager, string applicationId) =>
+			new(AppTargetPackageKind.Primary, Package.UId, Package.Name, []);
+
+		public AppPackageReference? FindEditableCurrentPackage(IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder, ISysSettingsManager sysSettingsManager, string applicationId) =>
+			Package;
+
+		public AppPackageReference? FindSectionPackage(IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder, string sectionCode, string applicationId, string? preferredPackageUId,
+			int requestTimeout = Timeout.Infinite) => Package;
+
+		public ApplicationInfoResult GetApplicationInfo(string environmentName, string? id, string? code,
+			AppPackageReference package) => applicationInfo;
+
+		public ApplicationInfoResult GetApplicationInfo(EnvironmentSettings environmentSettings, string? id,
+			string? code, AppPackageReference package) => applicationInfo;
+
 		public IApplicationClient CreateClient(EnvironmentSettings environment) => client;
 
 		public IApplicationClient CreateEnvironmentClient(EnvironmentSettings environment) => client;
@@ -3251,10 +3586,10 @@ public sealed class ApplicationSectionCreateServiceTests {
 			string? code) => applicationInfo;
 
 		public InstalledAppSummary FindApplicationId(string environmentName, string code) =>
-			throw new NotSupportedException();
+			new(applicationInfo.ApplicationId!, code, applicationInfo.ApplicationName!, applicationInfo.ApplicationVersion);
 
 		public InstalledAppSummary FindApplicationId(EnvironmentSettings environmentSettings, string code) =>
-			throw new NotSupportedException();
+			new(applicationInfo.ApplicationId!, code, applicationInfo.ApplicationName!, applicationInfo.ApplicationVersion);
 	}
 }
 
