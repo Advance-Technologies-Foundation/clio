@@ -410,7 +410,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="find-entity-schema"></a>
 - [`find-entity-schema`](docs/commands/find-entity-schema.md) - Find entity schemas in a Creatio environment by name, pattern, or UId
 <a id="get-entity-schema-properties"></a>
-- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema (`--required-only` filters required columns; omit `--package` for the merged all-packages view, including custom columns from other packages)
+- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema. Omit `--package` to discover columns across all packages. Supply it to read `use-live-editing`. Use `--required-only` to filter required columns.
 <a id="get-entity-connections"></a>
 <a id="entity-connections-get"></a>
 - [`get-entity-connections`](docs/commands/get-entity-connections.md) - Read an object's Connections (ordered lookup columns shown by the Freedom UI Connections component), `entity-connections-get`
@@ -419,7 +419,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="set-entity-connections"></a>
 - [`update-entity-connections`](docs/commands/update-entity-connections.md) - Set an object's Connections to a full ordered list of lookup columns (writes the EntityConnections add-on), `entity-connections-set`, `set-entity-connections`
 <a id="set-entity-schema-properties"></a>
-- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties (the database-view flag, primary-display column, color column, and schema caption per culture via `--title` / `--title-localizations`) on a remote Creatio entity schema
+- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties on a remote Creatio entity schema, including the database-view flag, Enable live data update (`--use-live-editing`), primary-display and color columns, and localized captions.
 <a id="get-process-signature"></a>
 <a id="gps"></a>
 - [`get-process-signature`](docs/commands/get-process-signature.md) - Read the parameter signature (codes, types, direction) of a Creatio business process, `gps`
