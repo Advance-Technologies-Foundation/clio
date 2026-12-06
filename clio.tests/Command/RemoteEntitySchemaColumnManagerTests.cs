@@ -4010,7 +4010,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 		// Assert
 		act.Should().Throw<EntitySchemaDesignerException>(
 				because: "a successful save response is insufficient if the designer reload disagrees")
-			.WithMessage("*Enable live data update flag was not persisted*",
+			.WithMessage("*Enable live data update was not persisted*",
 				because: "the error must name the property that failed verification");
 	}
 
