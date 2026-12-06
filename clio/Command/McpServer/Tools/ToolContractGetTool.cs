@@ -5733,8 +5733,10 @@ internal static class ToolContractCatalog {
 			GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 			"Returns a structured summary of entity schema metadata for read-before-write inspection and read-back verification. " +
 			"Omit package-name to read the merged/effective schema with columns from ALL packages (recommended for column " +
-			"discovery); supply it only to inspect a single package layer's slice, which reports that layer's own columns and " +
-			"treats everything else as inherited. Set required-only=true to return only columns marked required in schema metadata; " +
+			"discovery). Supply package-name to inspect one package layer. It reports that layer's own columns and " +
+			"treats the rest as inherited. Layer properties include use-live-editing (Enable live data update), parent-schema-name, " +
+			"indexes-count, ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view. " +
+			"Set required-only=true to return only columns marked required in schema metadata; " +
 			"schema column counts remain unfiltered. Dynamic business rules and default values are not evaluated.",
 			// package-name is NOT required here: the emitted tool schema makes it optional and its own text
 			// recommends omitting it for column discovery. Spelling it as required in the curated contract is
@@ -5748,7 +5750,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType,
 						"Optional target package name. Omit to read the merged/effective schema with columns from ALL " +
-						"packages (recommended for column discovery). Supply only to inspect a single package layer's slice."),
+						"packages (recommended for column discovery). Supply to inspect one package layer and read use-live-editing."),
 					Field(SchemaNameFieldName, StringType, EntitySchemaNameDescription),
 					Field("required-only", BooleanType, "Optional, default false. Return only columns whose required metadata is true; schema column counts remain unfiltered.")
 				]),

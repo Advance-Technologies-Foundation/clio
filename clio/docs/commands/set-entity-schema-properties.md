@@ -30,6 +30,12 @@ Supported properties:
 - **`--is-db-view`** — explicitly set or clear the native database-view flag.
   SQL view provisioning remains separate; omission preserves the current flag.
 
+- **`--use-live-editing`** sets **Enable live data update** in the Object Designer's
+  Behavior group. When enabled, a record change signals every open page for that record.
+  Pages opened after the change reread the record automatically. Pass `true` to enable
+  or `false` to disable; omission preserves the current value. The setting takes effect
+  after saving without a compile or restart. Writes the selected package layer only; another installed package can still turn it on, so false here does not guarantee it is off.
+
 - **`--primary-display-column`** — the column shown as the record's display value in
   lookups and links. The target may be an **own** or an **inherited** column and is
   resolved by name to its column UId before saving. clio uses the modern designer
@@ -64,7 +70,9 @@ clear error rather than reporting a silent success.
 ```bash
 --package                  Target package name (required; writes are package-scoped)
 --schema-name              Entity schema name (required)
---is-db-view <true|false>   Set or clear the database-view flag (optional)
+--is-db-view <true|false>  Set or clear the database-view flag (optional)
+--use-live-editing <true|false>
+                           Set or clear Enable live data update (optional)
 --primary-display-column   Column name (own or inherited) to set as the
                            primary-display column (optional)
 --primary-color-column     Column name (own or inherited, of type Color) to set
@@ -76,7 +84,7 @@ clear error rather than reporting a silent success.
                            this override > the connected user's profile culture > en-US
 
 At least one settable property (--primary-display-column, --primary-color-column,
---is-db-view, --title or
+--is-db-view, --use-live-editing, --title or
 --title-localizations) is required. --title and --title-localizations are
 mutually exclusive: supplying both is rejected, because the write applies the
 map only and the scalar would be dropped silently.
@@ -103,13 +111,16 @@ clio set-entity-schema-properties -e dev --package Custom --schema-name UsrTicke
 # Color the values of a lookup from its Color-typed column
 clio set-entity-schema-properties -e dev --package Custom --schema-name UsrTicketStatus --primary-color-column UsrColor
 
+# Enable automatic refresh on open pages for this entity
+clio set-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle --use-live-editing true
+
 # Rename the schema caption so a process lookup macro stops colliding with another schema
 clio set-entity-schema-properties -e dev --package Custom --schema-name labLanguage --title-localizations '{"en-US":"Mention language"}'
 ```
 
 ## Notes
 
-- Read the set values back with `get-entity-schema-properties`.
+- Read the set values back with `get-entity-schema-properties` and `--package`.
 - The change is published automatically; no compile needed. Neither the primary-display column,
   the color column nor the schema caption changes the OData contract, so setting them does not trigger an OData
   entities rebuild.

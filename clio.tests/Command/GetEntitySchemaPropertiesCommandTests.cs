@@ -91,6 +91,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 		_columnManager.Received(1).GetSchemaProperties(options);
 		_logger.Received(1).WriteInfo("Entity schema properties");
 		_logger.Received(1).WriteInfo("Parent schema: BaseEntity");
+		_logger.Received(1).WriteInfo("Use live editing: true");
 		_logger.Received(1).WriteInfo("Own columns");
 		_logger.Received(1).WriteInfo("Inherited columns");
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
@@ -129,7 +130,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 			false,
 			false,
 			false,
-			false,
+			null,
 			[
 				new EntitySchemaPropertyColumnInfo(
 					"UsrColumn40",
@@ -149,6 +150,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 		// Assert
 		result.Should().Be(0, because: "omitting the package must be a valid request that returns the merged schema");
 		_columnManager.Received(1).GetSchemaProperties(options);
+		_logger.Received(1).WriteInfo($"Use live editing: {GetEntitySchemaPropertiesCommand.MergedLiveEditingHint}");
 	}
 
 	[Test]

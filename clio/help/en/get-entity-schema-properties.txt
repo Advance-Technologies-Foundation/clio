@@ -19,6 +19,9 @@ DESCRIPTION
     including every schema-level field (parent schema name, indexes, SSP availability,
     and the remaining schema flags). This is the canonical verification path after
     create-entity-schema.
+    With --package, use-live-editing ("Enable live data update") reflects only that
+    layer, and another installed package can enable it for the object. Merged mode
+    reports the flag as null, displayed as <unknown: read with --package> in the CLI.
 
 OPTIONS
     --package              Optional target package name. Omit for the merged all-packages
@@ -36,7 +39,7 @@ EXAMPLES
     # Read the merged/effective schema (all packages) - recommended for column discovery
     clio get-entity-schema-properties -e dev --schema-name Account
 
-    # Read a single package layer's slice
+    # Read a single package layer's slice, including Enable live data update
     clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle
 
     # Read only required columns

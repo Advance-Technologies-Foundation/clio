@@ -236,6 +236,27 @@ public sealed class EmittedSchemaRequiredContractTests {
 				"package-name that switches the tool from 49 own columns to 0");
 		curated.InputSchema.Properties.Should().Contain(field => field.Name == "package-name",
 			because: "the single-package-layer read stays available, it is simply no longer mandatory");
+		curated.Description.Should().ContainAll(new[] { "use-live-editing", "package-name" },
+			because: "the discovery contract must identify the flag as a package-layer value");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The setter advertises use-live-editing under its kebab-case name without requiring it in the emitted MCP schema.")]
+	public void SetEntitySchemaProperties_Should_AdvertiseUseLiveEditing_AsOptional() {
+		// Arrange
+		const string argumentName = "use-live-editing";
+		using JsonDocument emitted =
+			EmittedSchemaProbe.EmittedInputSchema(SetEntitySchemaPropertiesTool.SetEntitySchemaPropertiesToolName);
+
+		// Act
+		JsonElement argsSchema = EmittedSchemaProbe.EffectiveArgumentSchema(emitted.RootElement);
+
+		// Assert
+		EmittedSchemaProbe.Advertises(argsSchema, argumentName).Should().BeTrue(
+			because: "the emitted contract must expose the same kebab-case name as the CLI");
+		EmittedSchemaProbe.RequiredNames(argsSchema).Should().NotContain(argumentName,
+			because: "older clients must be able to set other properties without specifying live data update");
 	}
 
 	[Test]
