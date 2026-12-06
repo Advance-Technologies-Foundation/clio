@@ -181,7 +181,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         try {
             AppTargetPackagePrediction prediction = Predict(client, serviceUrlBuilder, sysSettingsManager, applicationId);
             return prediction.Kind is AppTargetPackageKind.BaseApplicationCurrent or AppTargetPackageKind.Current
-                ? new AppPackageReference(prediction.PackageUId!, prediction.PackageName!)
+                ? new AppPackageReference(prediction.PackageUId, prediction.PackageName)
                 : null;
         } catch (InvalidOperationException) {
             return null;
@@ -222,13 +222,12 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         HashSet<string> appPackageUIds = ReadAppPackageLinks(client, serviceUrlBuilder, applicationId, requestTimeout)
             .Select(link => link.PackageUId)
             .Where(uId => !string.IsNullOrWhiteSpace(uId))
-            .Select(uId => uId!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(preferredPackageUId)) {
             appPackageUIds.Add(preferredPackageUId);
         }
 
-        rows = rows.Where(row => appPackageUIds.Contains(row.PackageUId!)).ToList();
+        rows = rows.Where(row => appPackageUIds.Contains(row.PackageUId)).ToList();
         if (rows.Count == 0) {
             return null;
         }
@@ -236,7 +235,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         BindingRow chosen = rows.FirstOrDefault(row =>
                 string.Equals(row.PackageUId, preferredPackageUId, StringComparison.OrdinalIgnoreCase))
             ?? rows[0];
-        return new AppPackageReference(chosen.PackageUId!, chosen.PackageName!);
+        return new AppPackageReference(chosen.PackageUId, chosen.PackageName);
     }
 
     private static bool IsBaseApplication(ISysSettingsManager sysSettingsManager, string applicationId) {
@@ -298,7 +297,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
 
     private static AppTargetPackagePrediction Ambiguous(IEnumerable<AppPackageLinkRow> rows) =>
         new(AppTargetPackageKind.Ambiguous, null, null,
-            rows.Select(row => row.PackageName!).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList());
+            rows.Select(row => row.PackageName).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList());
 
     private static List<AppPackageLinkRow> ReadAppPackageLinks(IApplicationClient client,
         IServiceUrlBuilder serviceUrlBuilder, string applicationId, int requestTimeout = Timeout.Infinite) {

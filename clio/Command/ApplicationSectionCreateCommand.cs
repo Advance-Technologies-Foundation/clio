@@ -401,7 +401,7 @@ public sealed class ApplicationSectionCreateService(
 			EnsureRequestedPackageIsPredicted(request, prediction);
 			beforeInfo = prediction.IsDeterministic
 				? loadApplicationInfo(null, request.ApplicationCode,
-					new AppPackageReference(prediction.PackageUId!, prediction.PackageName!))
+					new AppPackageReference(prediction.PackageUId, prediction.PackageName))
 				: new ApplicationInfoResult(string.Empty, string.Empty, [], [], application.Id, application.Name,
 					application.Code, application.Version);
 			resolvedRequest = ResolveRequest(
@@ -1475,28 +1475,11 @@ public sealed class ApplicationSectionCreateService(
 				string? entitySchemaName = string.IsNullOrWhiteSpace(createdSection.EntitySchemaName)
 					? request.EntitySchemaName
 					: createdSection.EntitySchemaName;
-				// Without a deterministic prediction the before-snapshot is empty. That is exact for a new package, but
-				// an existing landing package already holds entities and pages, so keep only the section's own ones.
-				bool beforeSnapshotIsEmpty = !prediction.IsDeterministic
-					&& prediction.Kind != AppTargetPackageKind.NewPackage;
-				ApplicationEntityInfoResult? entity = landingPackage is null
-					? null
-					: ResolveEntity(afterInfo, beforeInfo,
-						beforeSnapshotIsEmpty && string.IsNullOrWhiteSpace(entitySchemaName)
-							? request.SectionCode
-							: entitySchemaName);
-				IReadOnlyList<PageListItem> createdPages = landingPackage is null ? [] : ResolveCreatedPages(beforeInfo, afterInfo);
-				if (landingPackage is not null && beforeSnapshotIsEmpty) {
-					string[] pagePrefixes = new[] { createdSection.Code, request.SectionCode }
-						.Where(code => !string.IsNullOrWhiteSpace(code))
-						.Select(code => code + "_")
-						.ToArray();
-					createdPages = createdPages
-						.Where(page => pagePrefixes.Any(prefix =>
-							page.SchemaName?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true))
-						.ToList();
-				}
+				ApplicationEntityInfoResult? entity = null;
+				IReadOnlyList<PageListItem> createdPages = [];
 				if (landingPackage is not null) {
+					(entity, createdPages) = ResolveCreatedContent(beforeInfo, afterInfo, prediction,
+						request.SectionCode, createdSection.Code, entitySchemaName);
 					AddLandingPackageWarnings(request, prediction, landingPackage, warnings);
 				}
 				return new ApplicationSectionCreateResult(
@@ -1535,6 +1518,38 @@ public sealed class ApplicationSectionCreateService(
 	}
 
 	/// <summary>
+	/// Resolves the entity and pages the section created in its landing package.
+	/// </summary>
+	private static (ApplicationEntityInfoResult? Entity, IReadOnlyList<PageListItem> Pages) ResolveCreatedContent(
+		ApplicationInfoResult beforeInfo,
+		ApplicationInfoResult afterInfo,
+		AppTargetPackagePrediction prediction,
+		string requestedSectionCode,
+		string? storedSectionCode,
+		string? entitySchemaName) {
+		// Without a deterministic prediction the before-snapshot is empty. That is exact for a new package, but
+		// an existing landing package already holds entities and pages, so keep only the section's own ones.
+		bool beforeSnapshotIsEmpty = !prediction.IsDeterministic
+			&& prediction.Kind != AppTargetPackageKind.NewPackage;
+		string? entityName = beforeSnapshotIsEmpty && string.IsNullOrWhiteSpace(entitySchemaName)
+			? requestedSectionCode
+			: entitySchemaName;
+		ApplicationEntityInfoResult? entity = ResolveEntity(afterInfo, beforeInfo, entityName);
+		IReadOnlyList<PageListItem> createdPages = ResolveCreatedPages(beforeInfo, afterInfo);
+		if (!beforeSnapshotIsEmpty) {
+			return (entity, createdPages);
+		}
+		string[] pagePrefixes = new[] { storedSectionCode, requestedSectionCode }
+			.Where(code => !string.IsNullOrWhiteSpace(code))
+			.Select(code => code + "_")
+			.ToArray();
+		return (entity, createdPages
+			.Where(page => pagePrefixes.Any(prefix =>
+				page.SchemaName?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true))
+			.ToList());
+	}
+
+	/// <summary>
 	/// Finds the package the section landed in from its <c>SysModuleEntity_&lt;Code&gt;</c> data binding. On the
 	/// last poll attempt a missing binding produces a warning and returns the predicted package when available,
 	/// or <see langword="null"/> when the package is unknown. The section is already committed in either case.
@@ -1552,7 +1567,6 @@ public sealed class ApplicationSectionCreateService(
 		IServiceUrlBuilder urlBuilder = serviceUrlBuilderFactory.Create(environmentSettings);
 		IEnumerable<string> sectionCodes = new[] { request.SectionCode, storedSectionCode }
 			.Where(code => !string.IsNullOrWhiteSpace(code))
-			.Select(code => code!)
 			.Distinct(StringComparer.OrdinalIgnoreCase);
 		foreach (string sectionCode in sectionCodes) {
 			AppPackageReference? landingPackage = appTargetPackageResolver.FindSectionPackage(
