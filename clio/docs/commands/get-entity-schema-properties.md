@@ -37,7 +37,7 @@ There are two modes, selected by the presence of `--package`:
 
 When you supply `--package`, `use-live-editing` (**Enable live data update**) reports
 the selected layer's value, and another installed package can switch it on for the
-object. Merged mode reports the flag as `null`, displayed as `<unknown>` in the CLI.
+object. Merged mode reports the flag as `null`, displayed as `<unknown: read with --package>` in the CLI.
 For MCP, supply `package-name`.
 
 This is the canonical verification path after create-entity-schema.

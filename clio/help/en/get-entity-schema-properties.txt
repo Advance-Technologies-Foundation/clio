@@ -21,7 +21,7 @@ DESCRIPTION
     create-entity-schema.
     With --package, use-live-editing ("Enable live data update") reflects only that
     layer, and another installed package can enable it for the object. Merged mode
-    reports the flag as null, displayed as <unknown> in the CLI.
+    reports the flag as null, displayed as <unknown: read with --package> in the CLI.
 
 OPTIONS
     --package              Optional target package name. Omit for the merged all-packages
