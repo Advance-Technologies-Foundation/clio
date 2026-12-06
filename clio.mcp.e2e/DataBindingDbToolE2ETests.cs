@@ -773,7 +773,7 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 				["select"] = new[] { "Id", "ColumnName", "IsKey", "IsForceUpdate" },
 				["filters"] = new {
 					all = new object[] {
-						new { field = "SysPackageSchemaDataId", op = "eq", value = registrationId },
+						new { field = "SysPackageSchemaData/Id", op = "eq", value = registrationId },
 						new { field = "ColumnName", op = "eq", value = columnName }
 					}
 				},
