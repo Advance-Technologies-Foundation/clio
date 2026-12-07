@@ -294,13 +294,18 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 		+ "\tpublic class OrderHelper { }\n"
 		+ "}\n";
 
+	// OrderHelper.cs on disk, and the command.
+	private (string SchemaPath, LintPageCommand Command) ArrangeSchema() {
+		string schemaPath = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "OrderHelper.cs");
+		FileSystem.AddFile(schemaPath, new MockFileData(SchemaBody));
+		return (schemaPath, Container.GetRequiredService<LintPageCommand>());
+	}
+
 	[Test]
 	[Description("lint-page lints a C# schema without an environment and prints its findings in the page findings' JSON (ENG-108584 AC-3)")]
 	public void Execute_ShouldPrintSchemaFindings_AsJson() {
 		// Arrange
-		string schemaPath = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "OrderHelper.cs");
-		FileSystem.AddFile(schemaPath, new MockFileData(SchemaBody));
-		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+		(string schemaPath, LintPageCommand command) = ArrangeSchema();
 
 		// Act
 		int exitCode = command.Execute(new LintPageOptions {Schemas = [schemaPath], Prefix = "Usr"});
@@ -327,9 +332,7 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 	[Description("Without --prefix the prefix rule is skipped and listed under skipped with its reason (ENG-108584 AC-6)")]
 	public void Execute_ShouldSkipPrefixRule_WhenNoPrefix() {
 		// Arrange
-		string schemaPath = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "OrderHelper.cs");
-		FileSystem.AddFile(schemaPath, new MockFileData(SchemaBody));
-		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+		(string schemaPath, LintPageCommand command) = ArrangeSchema();
 
 		// Act
 		int exitCode = command.Execute(new LintPageOptions {Schemas = [schemaPath]});

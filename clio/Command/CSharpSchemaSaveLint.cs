@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 
@@ -17,7 +16,7 @@ public interface ICSharpSchemaSaveLint {
 	/// <param name="schemaName">The schema's name.</param>
 	/// <param name="body">The C# body to save; null lints the name only (a schema created from the platform template).</param>
 	/// <returns>One warning per finding, formatted like <c>update-page</c>'s lint warnings, and one more when the prefix
-	/// rule could not run; empty when there is nothing to report. Never null.</returns>
+	/// rule could not run; null when there is nothing to report, so a response can omit its warnings field.</returns>
 	IReadOnlyList<string> Lint(string schemaName, string body);
 }
 
@@ -60,7 +59,7 @@ public sealed class CSharpSchemaSaveLint : ICSharpSchemaSaveLint {
 				+ "not checked for the project prefix. Check them offline with "
 				+ "`clio lint-page --schema <Schema>.cs --prefix <prefix>`.");
 		}
-		return warnings;
+		return warnings.Count > 0 ? warnings : null;
 	}
 
 	// The prefix, or null and why the prefix rule cannot run. A failed or slow read never fails the save: it only costs
@@ -71,24 +70,20 @@ public sealed class CSharpSchemaSaveLint : ICSharpSchemaSaveLint {
 		}
 		string prefix;
 		try {
-			Task<string> read = Task.Run(() =>
-				SysSettingCodes.ReadSchemaNamePrefix(_sysSettingsManagerFactory(_environmentSettings)));
-			if (Task.WaitAny([read], _readBudget) < 0) {
-				_ = read.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+			if (!SysSettingCodes.TryReadSchemaNamePrefixWithinBudget(_sysSettingsManagerFactory, _environmentSettings,
+					_readBudget, out prefix)) {
 				return (null, $"reading the SchemaNamePrefix system setting timed out after {_readBudget.TotalSeconds:0.##} seconds");
 			}
-			prefix = read.GetAwaiter().GetResult();
 		} catch (Exception exception)
-			when (SysSettingCodes.ClassifyReadFailure(exception) != SchemaNamePrefixReadFailure.Cancelled) {
-			// By category, never the raw text: a sys-setting read can surface a login page or a token in its message.
-			return (null, SysSettingCodes.ClassifyReadFailure(exception) switch {
-				SchemaNamePrefixReadFailure.Network => "a network error stopped the SchemaNamePrefix system setting read",
-				SchemaNamePrefixReadFailure.Authentication => "an authentication error stopped the SchemaNamePrefix system setting read",
-				_ => "the SchemaNamePrefix system setting could not be read"
-			});
+			when (SysSettingCodes.ClassifyReadFailure(exception) is var failure
+				&& failure != SchemaNamePrefixReadFailure.Cancelled) {
+			return (null, SysSettingCodes.DescribeReadFailure(failure));
 		}
-		return string.IsNullOrWhiteSpace(prefix)
-			? (null, "the environment's SchemaNamePrefix system setting is empty")
-			: (prefix, null);
+		if (string.IsNullOrEmpty(prefix)) {
+			return (null, "the environment's SchemaNamePrefix system setting is empty");
+		}
+		return SchemaNamePrefixResolver.IsValidPrefix(prefix)
+			? (prefix, null)
+			: (null, "the environment's SchemaNamePrefix system setting is not a valid identifier prefix");
 	}
 }

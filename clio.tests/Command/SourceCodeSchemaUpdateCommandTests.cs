@@ -36,16 +36,8 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema").Returns(GetSchemaUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/SaveSchema").Returns(SaveSchemaUrl);
-		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger, UsrPrefixLint());
+		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger, TestCSharpSchemaSaveLint.WithPrefix(TestBase));
 	}
-
-	// A real save lint against an environment whose SchemaNamePrefix is Usr (ENG-108584).
-	private static CSharpSchemaSaveLint UsrPrefixLint() {
-		ISysSettingsManager sysSettings = Substitute.For<ISysSettingsManager>();
-		sysSettings.GetSysSettingValueByCode(SysSettingCodes.SchemaNamePrefix).Returns("Usr");
-		return new CSharpSchemaSaveLint(new EnvironmentSettings {Uri = TestBase}, _ => sysSettings);
-	}
-
 
 	[Test]
 	public void TryUpdateSchema_Rejects_Missing_Schema_Name() {

@@ -124,10 +124,8 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 		}
 		List<LintPageFinding> findings = new();
 		List<LintPageSkippedRule> skipped = new();
-		if (hasPage || modulePaths.Count > 0) {
-			if (!LintJavaScript(options, modulePaths, findings, skipped)) {
-				return 1;
-			}
+		if ((hasPage || modulePaths.Count > 0) && !LintJavaScript(options, modulePaths, findings, skipped)) {
+			return 1;
 		}
 		if (schemaPaths.Count > 0 && !LintSchemas(schemaPaths, options.Prefix, findings, skipped)) {
 			return 1;
@@ -144,16 +142,15 @@ public sealed class LintPageCommand(IFileSystem fileSystem, IDocumentedRequestCa
 	// report says so, because a report without it would read as "every name carries the prefix".
 	private bool LintSchemas(List<string> paths, string prefix, List<LintPageFinding> findings,
 		List<LintPageSkippedRule> skipped) {
-		string trimmedPrefix = prefix?.Trim();
 		foreach (string path in paths) {
 			if (!TryReadText(path, out string source)) {
 				return false;
 			}
 			string schemaName = System.IO.Path.GetFileNameWithoutExtension(path);
-			findings.AddRange(CSharpSchemaLinter.Lint(schemaName, source, trimmedPrefix)
+			findings.AddRange(CSharpSchemaLinter.Lint(schemaName, source, prefix)
 				.Select(f => ToFinding(path, "schema", f)));
 		}
-		if (string.IsNullOrEmpty(trimmedPrefix)) {
+		if (string.IsNullOrWhiteSpace(prefix)) {
 			skipped.Add(new LintPageSkippedRule(CSharpSchemaLinter.RuleSchemaPrefix,
 				"no --prefix given: pass the environment's SchemaNamePrefix to check the schema and type names"));
 		}

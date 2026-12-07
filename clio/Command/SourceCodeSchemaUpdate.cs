@@ -65,8 +65,7 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 				return false;
 			}
 			// Linted before the dry-run answer, so a dry run shows what the save would warn about.
-			IReadOnlyList<string> lintWarnings = _saveLint.Lint(options.SchemaName, options.Body);
-			IReadOnlyList<string> warnings = lintWarnings.Count > 0 ? lintWarnings : null;
+			IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, options.Body);
 			if (options.DryRun) {
 				response = CreateSuccessResponse(options, dryRun: true, warnings);
 				return true;

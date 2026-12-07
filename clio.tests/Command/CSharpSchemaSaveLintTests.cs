@@ -71,17 +71,18 @@ public sealed class CSharpSchemaSaveLintTests {
 		IReadOnlyList<string> warnings = lint.Lint("UsrHelper", "namespace Terrasoft.Configuration { public class UsrHelper { } }");
 
 		// Assert
-		warnings.Should().BeEmpty(because: "nothing is wrong, and an empty list lets the save omit the warnings field");
+		warnings.Should().BeNull(because: "nothing is wrong, so the save omits its warnings field");
 	}
 
 	private static IEnumerable<TestCaseData> SkipCases() {
 		yield return new TestCaseData((Func<string>)(() => ""), "is empty").SetName("empty SchemaNamePrefix");
+		yield return new TestCaseData((Func<string>)(() => "1x"), "not a valid identifier prefix").SetName("invalid SchemaNamePrefix");
 		yield return new TestCaseData((Func<string>)(() => throw new HttpRequestException("secret-token in body")),
-			"network error").SetName("network failure");
+			"Network error").SetName("network failure");
 		yield return new TestCaseData((Func<string>)(() => throw new UnauthorizedAccessException("login page")),
-			"authentication error").SetName("authentication failure");
+			"Authentication error").SetName("authentication failure");
 		yield return new TestCaseData((Func<string>)(() => throw new InvalidOperationException("odd")),
-			"could not be read").SetName("other failure");
+			"Failed to read").SetName("other failure");
 	}
 
 	[TestCaseSource(nameof(SkipCases))]

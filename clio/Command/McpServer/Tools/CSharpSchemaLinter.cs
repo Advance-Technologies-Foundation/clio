@@ -313,6 +313,10 @@ internal static class CSharpSchemaLinter {
 
 	private static readonly Regex Synchronized = Re(@"MethodImplOptions\.Synchronized");
 
+	// The guards whose code is the `{ … }` block after them.
+	private static readonly (Regex Pattern, string How)[] BlockGuards =
+		[(LockStatement, "lock"), (Synchronized, "MethodImplOptions.Synchronized")];
+
 	private static readonly Regex MethodHeader = Re(@"\b([A-Za-z_]\w*)\s*\([^;{}()]*(?:\([^;{}()]*\)[^;{}()]*)*\)\s*\{");
 
 	private static readonly Regex Call = Re(@"\b([A-Za-z_]\w*)\s*\(");
@@ -335,11 +339,15 @@ internal static class CSharpSchemaLinter {
 		string code = tokens.Code;
 		int[] writes = SettingWrite.Matches(code).Select(m => m.Index).ToArray();
 		IReadOnlyList<Guard> guards = GuardedRanges(code);
-		Dictionary<string, CodeRange> methods = MethodBodies(code);
-		List<(Guard Guard, List<CodeRange> Ranges)> writing = guards
-			.Select(g => (Guard: g, Ranges: CoveredRanges(code, g, methods)))
-			.Where(g => g.Ranges.Any(r => writes.Any(at => at > r.Start && at < r.End)))
-			.ToList();
+		// The method bodies are only needed to follow a guard to a setting write; most schemas have neither.
+		List<(Guard Guard, List<CodeRange> Ranges)> writing = [];
+		if (guards.Count > 0 && writes.Length > 0) {
+			Dictionary<string, CodeRange> methods = MethodBodies(code);
+			writing = guards
+				.Select(g => (Guard: g, Ranges: CoveredRanges(code, g, methods)))
+				.Where(g => g.Ranges.Any(r => writes.Any(at => at > r.Start && at < r.End)))
+				.ToList();
+		}
 		(Guard Guard, List<CodeRange> Ranges) stepping = writing.FirstOrDefault(g => StepsNumber(code, g.Ranges));
 		if (stepping.Guard is not null) {
 			return [CounterFinding(tokens, stepping.Guard.Start,
@@ -378,34 +386,46 @@ internal static class CSharpSchemaLinter {
 
 	// The first static numeric field that is incremented somewhere in the schema.
 	private static Match StaticCounter(string code) {
+		MatchCollection fields = StaticNumber.Matches(code);
+		if (fields.Count == 0) {
+			return null;
+		}
 		HashSet<string> incremented = Incremented.Matches(code)
 			.Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value)
 			.ToHashSet(StringComparer.Ordinal);
-		return StaticNumber.Matches(code).FirstOrDefault(m => incremented.Contains(m.Groups[1].Value));
+		return fields.FirstOrDefault(m => incremented.Contains(m.Groups[1].Value));
 	}
 
+	// A step outside a `for (…)` header, which steps a loop variable, not a counter.
 	private static bool StepsNumber(string code, IEnumerable<CodeRange> ranges) =>
-		ranges.Any(r => CounterStep.IsMatch(ForHeader.Replace(code[r.Start..r.End], string.Empty)));
+		ranges.Any(r => {
+			List<Match> forHeaders = MatchesIn(ForHeader, code, r).ToList();
+			return MatchesIn(CounterStep, code, r)
+				.Any(step => !forHeaders.Any(h => step.Index >= h.Index && step.Index < h.Index + h.Length));
+		});
+
+	// The matches of `pattern` inside `range`, without copying it out of `code`.
+	private static IEnumerable<Match> MatchesIn(Regex pattern, string code, CodeRange range) {
+		for (Match m = pattern.Match(code, range.Start, range.End - range.Start); m.Success; m = m.NextMatch()) {
+			yield return m;
+		}
+	}
 
 	// The code each in-process guard covers: a `lock (…) { … }` block, `Monitor.Enter` up to `Monitor.Exit`, a method
 	// marked `MethodImplOptions.Synchronized`.
 	private static IReadOnlyList<Guard> GuardedRanges(string code) {
 		List<Guard> guards = [];
-		foreach (Match m in LockStatement.Matches(code)) {
-			int open = code.IndexOf('{', m.Index);
-			if (open != -1) {
-				guards.Add(new Guard(m.Index, BlockEnd(code, open), "lock"));
+		foreach ((Regex pattern, string how) in BlockGuards) {
+			foreach (Match m in pattern.Matches(code)) {
+				int open = code.IndexOf('{', m.Index);
+				if (open != -1) {
+					guards.Add(new Guard(m.Index, BlockEnd(code, open), how));
+				}
 			}
 		}
 		foreach (Match m in MonitorEnter.Matches(code)) {
 			int exit = code.IndexOf("Monitor.Exit", m.Index, StringComparison.Ordinal);
 			guards.Add(new Guard(m.Index, exit == -1 ? code.Length : exit, "Monitor.Enter"));
-		}
-		foreach (Match m in Synchronized.Matches(code)) {
-			int open = code.IndexOf('{', m.Index);
-			if (open != -1) {
-				guards.Add(new Guard(m.Index, BlockEnd(code, open), "MethodImplOptions.Synchronized"));
-			}
 		}
 		return guards.OrderBy(g => g.Start).ToList();
 	}
@@ -429,7 +449,7 @@ internal static class CSharpSchemaLinter {
 		List<CodeRange> ranges = [new CodeRange(guard.Start, guard.End)];
 		HashSet<string> seen = new(StringComparer.Ordinal);
 		for (int i = 0; i < ranges.Count; i++) {
-			foreach (Match m in Call.Matches(code[ranges[i].Start..ranges[i].End])) {
+			foreach (Match m in MatchesIn(Call, code, ranges[i])) {
 				if (methods.TryGetValue(m.Groups[1].Value, out CodeRange body) && seen.Add(m.Groups[1].Value)) {
 					ranges.Add(body);
 				}

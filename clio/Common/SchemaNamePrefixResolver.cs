@@ -206,7 +206,8 @@ public class SchemaNamePrefixResolver : ISchemaNamePrefixResolver {
 		_logger.WriteInfo($"Reading the SchemaNamePrefix system setting from {_environmentSettings.Uri}...");
 		string prefix;
 		try {
-			if (!TryReadWithinBudget(out prefix)) {
+			if (!SysSettingCodes.TryReadSchemaNamePrefixWithinBudget(_sysSettingsManagerFactory,
+				_environmentSettings, _readBudget, out prefix)) {
 				_logger.WriteWarning(
 					"Timed out reading the SchemaNamePrefix system setting from "
 					+ $"{_environmentSettings.Uri} after {_readBudget.TotalSeconds:0.##} seconds. The "
@@ -225,7 +226,8 @@ public class SchemaNamePrefixResolver : ISchemaNamePrefixResolver {
 			// a sys-setting read surfaces the server's own response body, which can carry a login page,
 			// a redirect carrying a token or a connection string, and this message reaches MCP clients.
 			_logger.WriteWarning(
-				$"{DescribeReadFailure(exception)} from {_environmentSettings.Uri}. The generated schema "
+				$"{SysSettingCodes.DescribeReadFailure(SysSettingCodes.ClassifyReadFailure(exception))} from "
+				+ $"{_environmentSettings.Uri}. The generated schema "
 				+ $"gets no prefix. {ConsequenceMessage} {SupplyPrefixMessage}");
 			return string.Empty;
 		}
@@ -250,44 +252,6 @@ public class SchemaNamePrefixResolver : ISchemaNamePrefixResolver {
 			+ $"{_environmentSettings.Uri}.");
 		return prefix;
 	}
-
-	/// <summary>
-	/// Runs the environment read under a finite wall-clock budget.
-	/// </summary>
-	/// <param name="prefix">Value read, when the read finished within budget.</param>
-	/// <returns><see langword="false"/> when the budget expired first.</returns>
-	/// <remarks>
-	/// The budget is enforced by waiting, not by a cancellation token, on purpose: an expiry that
-	/// surfaced as an <see cref="OperationCanceledException"/> would be indistinguishable from a caller
-	/// cancelling the command, and <see cref="ReadFromEnvironment"/> must degrade for the first and stop
-	/// for the second. <see cref="Task.WaitAny(Task[], TimeSpan)"/> rather than
-	/// <see cref="Task.Wait(TimeSpan)"/> because Wait raises an <see cref="AggregateException"/> for a
-	/// task that faulted inside the budget, which would hide the real exception type from the caller's
-	/// catch filter; the awaiter rethrow below preserves it.
-	/// A read that overruns is abandoned rather than aborted - a thread cannot be interrupted safely -
-	/// and its eventual fault is observed so it cannot resurface as an unhandled exception.
-	/// </remarks>
-	private bool TryReadWithinBudget(out string prefix) {
-		// The factory itself is part of the read: it can build a connection for the environment.
-		Task<string> readTask = Task.Run(() =>
-			SysSettingCodes.ReadSchemaNamePrefix(_sysSettingsManagerFactory(_environmentSettings)));
-		if (Task.WaitAny([readTask], _readBudget) < 0) {
-			_ = readTask.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-			prefix = string.Empty;
-			return false;
-		}
-		prefix = readTask.GetAwaiter().GetResult();
-		return true;
-	}
-
-	private static string DescribeReadFailure(Exception exception) =>
-		SysSettingCodes.ClassifyReadFailure(exception) switch {
-			SchemaNamePrefixReadFailure.Network =>
-				"Network error reading the SchemaNamePrefix system setting",
-			SchemaNamePrefixReadFailure.Authentication =>
-				"Authentication error reading the SchemaNamePrefix system setting",
-			_ => "Failed to read the SchemaNamePrefix system setting"
-		};
 
 	#endregion
 

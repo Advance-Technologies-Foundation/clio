@@ -129,7 +129,7 @@ namespace Clio.Command {
 				if (body != null) {
 					schema["body"] = body;
 				}
-				IReadOnlyList<string> warnings = Warnings(_saveLint.Lint(options.SchemaName, body));
+				IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, body);
 				string saveError = SchemaDesignerHelper.SaveSchema(
 					_applicationClient, _serviceUrlBuilder, schema, Kind, out bool outcomeUnknown);
 				if (saveError != null) {
@@ -191,9 +191,6 @@ namespace Clio.Command {
 				Error = $"Could not check whether schema '{schemaName}' already exists: {existing.Error}"
 			};
 		}
-
-		private static IReadOnlyList<string> Warnings(IReadOnlyList<string> warnings) =>
-			warnings is {Count: > 0} ? warnings : null;
 
 		public override int Execute(SourceCodeSchemaCreateOptions options) {
 			bool success = TryCreate(options, out SourceCodeSchemaCreateResponse response);
