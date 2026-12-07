@@ -1568,17 +1568,25 @@ public sealed class ApplicationSectionCreateService(
 		IEnumerable<string> sectionCodes = new[] { request.SectionCode, storedSectionCode }
 			.Where(code => !string.IsNullOrWhiteSpace(code))
 			.Distinct(StringComparer.OrdinalIgnoreCase);
-		foreach (string sectionCode in sectionCodes) {
-			AppPackageReference? landingPackage = appTargetPackageResolver.FindSectionPackage(
-				client,
-				urlBuilder,
-				sectionCode,
-				request.ApplicationId,
-				request.PredictedPackageUId,
-				readbackTimeout);
-			if (landingPackage is not null) {
-				return landingPackage;
+		string? readFailure = null;
+		try {
+			foreach (string sectionCode in sectionCodes) {
+				AppPackageReference? landingPackage = appTargetPackageResolver.FindSectionPackage(
+					client,
+					urlBuilder,
+					sectionCode,
+					request.ApplicationId,
+					request.PredictedPackageUId,
+					readbackTimeout);
+				if (landingPackage is not null) {
+					return landingPackage;
+				}
 			}
+		} catch (Exception readException) when (isLastAttempt) {
+			// The binding lookup reads the same SysPackage* tables a tolerated prediction failure can come from
+			// (restricted SysPackageInInstalledApp). The section is already committed, so on the last attempt a
+			// read failure is reported like a missing binding instead of failing the create.
+			readFailure = RootCauseMessage(readException);
 		}
 
 		string bindingName = AppTargetPackageResolver.SectionEntityBindingPrefix + request.SectionCode;
@@ -1587,7 +1595,10 @@ public sealed class ApplicationSectionCreateService(
 				$"Data binding '{bindingName}' of section '{request.SectionCode}' was not found yet.");
 		}
 
-		string warning = $"Section '{request.SectionCode}' was created, but its data binding '{bindingName}' was not found, so "
+		string bindingState = readFailure is null
+			? "was not found"
+			: $"could not be read ({readFailure})";
+		string warning = $"Section '{request.SectionCode}' was created, but its data binding '{bindingName}' {bindingState}, so "
 			+ "the package it landed in could not be confirmed";
 		if (!string.IsNullOrWhiteSpace(request.PredictedPackageUId)
 			&& !string.IsNullOrWhiteSpace(request.PredictedPackageName)) {

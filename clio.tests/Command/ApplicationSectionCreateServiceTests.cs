@@ -2296,6 +2296,34 @@ public sealed class ApplicationSectionCreateServiceTests {
 	}
 
 	[Test]
+	[Description("ENG-107381: when both the prediction and the post-insert binding lookup fail to read the restricted SysPackage* tables, the committed create succeeds with a warning instead of a readback failure.")]
+	public void CreateSection_ShouldSucceedWithWarning_WhenPredictionAndBindingReadbackBothFail() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePredictionFailure(new InvalidOperationException("SelectQuery failed: Access denied to SysPackageInInstalledApp"));
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns<AppPackageReference?>(_ =>
+				throw new InvalidOperationException("SelectQuery failed: Access denied to SysPackageInInstalledApp"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.Section.Code.Should().Be("UsrOrders", because: "the section is committed, so the create must not fail");
+		result.PackageUId.Should().BeEmpty(because: "neither the prediction nor the binding identified a package");
+		result.PackageName.Should().BeEmpty(because: "no package name could be confirmed or predicted");
+		result.Warnings.Should().Contain(warning => warning.Contains("could not be predicted", StringComparison.Ordinal),
+			because: "the failed prediction is still reported");
+		result.Warnings.Should().Contain(warning =>
+				warning.Contains("binding 'SysModuleEntity_UsrOrders' could not be read", StringComparison.Ordinal)
+				&& warning.Contains("Access denied to SysPackageInInstalledApp", StringComparison.Ordinal)
+				&& warning.Contains("could not be confirmed", StringComparison.Ordinal),
+			because: "the caller must learn the binding read failed and the package is unconfirmed");
+		_navigationCacheResetter.Received(1).TryReset(_applicationClient, _environmentSettings);
+	}
+
+	[Test]
 	[Description("ENG-107381: when the section lands in a package other than the requested package-name (the current package changed between prediction and insert), the committed create succeeds with a warning saying so.")]
 	public void CreateSection_ShouldWarn_WhenSectionLandsOutsideRequestedPackage() {
 		// Arrange
