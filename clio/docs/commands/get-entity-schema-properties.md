@@ -35,10 +35,17 @@ There are two modes, selected by the presence of `--package`:
   layer's slice plus **every** schema-level field (parent schema name, indexes,
   SSP availability, and the other schema flags).
 
-When you supply `--package`, `use-live-editing` (**Enable live data update**) reports
-the selected layer's value, and another installed package can switch it on for the
-object. Merged mode reports the flag as `null`, displayed as `<unknown: read with --package>` in the CLI.
-For MCP, supply `package-name`.
+Merged mode reports the effective `use-live-editing` (**Enable live data update**),
+the value the runtime uses, at the cost of one extra designer read
+(`EntitySchemaDesignerService.svc/GetSchema` with `useFullHierarchy`). A package layer
+can switch the flag on but never off: the platform stores it only as `true`, and a
+layer that does not store it inherits the layer below. The merged value is `null`,
+displayed as `<unknown: the site did not return the full-hierarchy value>` in the CLI,
+when that read fails or the site does not compose the full package hierarchy
+(`Feature-AutoAddPackageDependencies` off).
+
+When you supply `--package`, `use-live-editing` reports the selected layer as its own
+dependencies see it, which can be `false` while the effective value is `true`.
 
 This is the canonical verification path after create-entity-schema.
 Structured output includes `virtual`, which is `true` when the schema has no physical database table.
@@ -97,8 +104,8 @@ from the schema summary object
   the by-name runtime endpoint and are emitted as `null` in this mode (so a
   programmatic consumer can distinguish "unavailable" from a genuine value rather
   than reading a misleading `false`/`0`): `parent-schema-name`, `indexes-count`,
-  `ssp-available`, `use-record-deactivation`, `use-deny-record-rights`, and
-  `use-live-editing`.
+  `ssp-available`, `use-record-deactivation`, and `use-deny-record-rights`.
+  `use-live-editing` is resolved separately (see above).
   Supply `--package` to read those authoritative values from a single package layer
 - the color column (`primary-color-column-name`; CLI: `Primary color column:`) is the
   `Color`-typed column Freedom UI colors records from, for example lookup values; `null`

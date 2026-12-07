@@ -17,6 +17,15 @@ internal interface IRemoteEntitySchemaDesignerClient
 	BoolResponse CheckUniqueSchemaName(string managerName, string schemaName, Guid excludeUId, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto> GetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto>? TryGetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
+
+	/// <summary>
+	/// Reads the Enable live data update flag of an entity schema composed over the full package hierarchy,
+	/// the composition the runtime uses.
+	/// </summary>
+	/// <param name="schemaUId">UId of the schema, as the by-name runtime read returns it.</param>
+	/// <param name="options">Remote command options identifying the target environment.</param>
+	/// <returns>The answer, or <see langword="null"/> when the server answers with markup instead of JSON.</returns>
+	DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId, RemoteCommandOptions options);
 	SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options);
 	BaseResponse SaveSchemaDbStructure(Guid schemaUId, RemoteCommandOptions options);
 
@@ -138,6 +147,18 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		string url = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignItem);
 		return TryPostToUrl<GetSchemaDesignItemRequestDto, DesignerResponse<EntityDesignSchemaDto>>(url, request,
 			options, "GetSchemaDesignItem");
+	}
+
+	public DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId,
+		RemoteCommandOptions options) {
+		string url = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema);
+		GetEntitySchemaDesignSchemaRequestDto request = new() {
+			SchemaUId = schemaUId,
+			UseFullHierarchy = true,
+			Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
+		};
+		return TryPostToUrl<GetEntitySchemaDesignSchemaRequestDto, DesignerResponse<EntitySchemaLiveEditingDto>>(url,
+			request, options, "GetSchema");
 	}
 
 	public SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options) {

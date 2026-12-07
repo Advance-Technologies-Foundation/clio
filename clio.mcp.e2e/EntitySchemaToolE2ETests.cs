@@ -263,7 +263,7 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Toggles Enable live data update through MCP, verifies package-scoped readback, and checks that the merged read reports null.")]
+	[Description("Toggles Enable live data update through MCP, verifies package-scoped readback, and checks that the merged read reports the same effective value.")]
 	[AllureTag(SetSchemaToolName)]
 	[AllureTag(ReadSchemaToolName)]
 	[AllureName("Set entity schema properties toggles Enable live data update")]
@@ -292,8 +292,9 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		AssertIncludesInfoMessage(execution, "the setter must report the update");
 		AllureApi.Step("Verify the package-scoped read returns the saved flag", () =>
 			after.UseLiveEditing.Should().Be(requested, because: "the designer must return the changed value"));
-		AllureApi.Step("Verify the merged read reports the flag as unavailable", () =>
-			merged.UseLiveEditing.Should().BeNull(because: "the by-name runtime endpoint omits the flag"));
+		AllureApi.Step("Verify the merged read reports the effective flag", () =>
+			merged.UseLiveEditing.Should().Be(requested,
+				because: "the fixture schema has a single package layer, so its full-hierarchy value is the value just saved"));
 	}
 
 	[Category("McpE2E.Sandbox")]

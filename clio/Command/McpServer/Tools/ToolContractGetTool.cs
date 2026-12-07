@@ -5734,8 +5734,10 @@ internal static class ToolContractCatalog {
 			"Returns a structured summary of entity schema metadata for read-before-write inspection and read-back verification. " +
 			"Omit package-name to read the merged/effective schema with columns from ALL packages (recommended for column " +
 			"discovery). Supply package-name to inspect one package layer. It reports that layer's own columns and " +
-			"treats the rest as inherited. Layer properties include use-live-editing (Enable live data update), parent-schema-name, " +
+			"treats the rest as inherited. Layer properties include parent-schema-name, " +
 			"indexes-count, ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view. " +
+			"The merged view returns the effective use-live-editing (Enable live data update) the runtime uses, or null " +
+			"when the site cannot prove it; a package layer can switch that flag on but never off. " +
 			"Set required-only=true to return only columns marked required in schema metadata; " +
 			"schema column counts remain unfiltered. Dynamic business rules and default values are not evaluated.",
 			// package-name is NOT required here: the emitted tool schema makes it optional and its own text
@@ -5750,7 +5752,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType,
 						"Optional target package name. Omit to read the merged/effective schema with columns from ALL " +
-						"packages (recommended for column discovery). Supply to inspect one package layer and read use-live-editing."),
+						"packages (recommended for column discovery), including the effective use-live-editing. Supply to inspect one package layer."),
 					Field(SchemaNameFieldName, StringType, EntitySchemaNameDescription),
 					Field("required-only", BooleanType, "Optional, default false. Return only columns whose required metadata is true; schema column counts remain unfiltered.")
 				]),

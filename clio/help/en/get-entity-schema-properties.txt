@@ -19,9 +19,15 @@ DESCRIPTION
     including every schema-level field (parent schema name, indexes, SSP availability,
     and the remaining schema flags). This is the canonical verification path after
     create-entity-schema.
-    With --package, use-live-editing ("Enable live data update") reflects only that
-    layer, and another installed package can enable it for the object. Merged mode
-    reports the flag as null, displayed as <unknown: read with --package> in the CLI.
+    Merged mode reports the effective use-live-editing ("Enable live data update"),
+    the value the runtime uses, at the cost of one extra designer read. A package layer
+    can switch the flag on but never off: the platform stores it only as true, and a
+    layer that does not store it inherits the layer below. The merged value is null,
+    displayed as <unknown: the site did not return the full-hierarchy value> in the
+    CLI, when that read fails or the site does not compose the full package hierarchy
+    (Feature-AutoAddPackageDependencies off).
+    With --package, use-live-editing reflects only that layer as its own dependencies
+    see it, which can be false while the effective value is true.
 
 OPTIONS
     --package              Optional target package name. Omit for the merged all-packages
@@ -64,7 +70,8 @@ NOTES
       authoritative). A few fields are not exposed by the by-name runtime endpoint and are
       reported as null in this mode (so a machine consumer can tell "unavailable" apart from
       a real value, and the CLI prints <unknown>): parent schema name, indexes count, SSP
-      availability, use record deactivation, use deny record rights, and use live editing.
+      availability, use record deactivation, and use deny record rights. Use live
+      editing is resolved separately (see above).
       Supply --package to read those authoritative values from a single package layer
     - the color column (primary-color-column-name; CLI: "Primary color column:") is the
       Color-typed column Freedom UI colors records from, for example lookup values; null when
