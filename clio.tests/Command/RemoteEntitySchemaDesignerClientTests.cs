@@ -58,6 +58,30 @@ internal class RemoteEntitySchemaDesignerClientTests
 			Arg.Any<int>());
 	}
 
+	[Test]
+	[Description("Uses the caller's timeout for the best-effort GetSchema request when it is shorter than the 20-second ceiling.")]
+	public void TryGetFullHierarchyLiveEditing_UsesCallerTimeout_WhenShorterThanCeiling() {
+		// Arrange
+		const int callerTimeoutMilliseconds = 5_000;
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("{\"success\":true,\"schema\":{\"name\":\"Account\",\"useLiveEditing\":false,\"isFullHierarchyDesignSchema\":true,\"columns\":[]}}");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(Guid.NewGuid(),
+				new RemoteCommandOptions { TimeOut = callerTimeoutMilliseconds });
+
+		// Assert
+		response.Should().NotBeNull(because: "a JSON answer must be returned to the caller");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Any<string>(),
+			callerTimeoutMilliseconds,
+			1,
+			Arg.Any<int>());
+	}
+
 	private static bool IsFullHierarchyRequestFor(string body, Guid schemaUId) {
 		Newtonsoft.Json.Linq.JObject request = Newtonsoft.Json.Linq.JObject.Parse(body);
 		return request.Value<string>("schemaUId") == schemaUId.ToString()

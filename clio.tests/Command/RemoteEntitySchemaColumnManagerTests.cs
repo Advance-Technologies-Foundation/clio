@@ -2308,6 +2308,39 @@ internal class RemoteEntitySchemaColumnManagerTests
 		result.Columns.Should().NotBeEmpty(because: "the merged columns must still be returned");
 	}
 
+	[Test]
+	[Description("Does not swallow an aggregate from the full-hierarchy read that wraps an expired session or a failure outside the best-effort set.")]
+	[TestCaseSource(nameof(FullHierarchyAggregatesThatMustPropagate))]
+	public void GetSchemaProperties_Throws_WhenFullHierarchyAggregateHoldsNonBestEffortFailure(AggregateException failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		Action act = () => _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<AggregateException>(
+			because: "an aggregate is degraded to an unknown flag only when every inner failure is a best-effort read failure");
+	}
+
+	private static IEnumerable<TestCaseData> FullHierarchyAggregatesThatMustPropagate() {
+		yield return new TestCaseData(new AggregateException(
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionAlone");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionMixedWithTimeout");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new NotSupportedException("Unexpected failure.")))
+			.SetArgDisplayNames("NonBestEffortFailureMixedWithTimeout");
+	}
+
 	private static IEnumerable<Exception> FullHierarchyTransportFailures() {
 		yield return new System.Threading.Tasks.TaskCanceledException("The request timed out.");
 		yield return new HttpRequestException("Connection refused.");
@@ -2353,15 +2386,17 @@ internal class RemoteEntitySchemaColumnManagerTests
 	public void GetSchemaProperties_DoesNotReadFullHierarchy_WhenPackageIsSupplied() {
 		// Arrange
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = true;
 		SetupLoadedSchema();
 		GetEntitySchemaPropertiesOptions options = new() {
 			SchemaName = "UsrVehicle", Package = "UsrPkg", ResolveEffectiveLiveEditing = true
 		};
 
 		// Act
-		_ = _manager.GetSchemaProperties(options);
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(options);
 
 		// Assert
+		result.UseLiveEditing.Should().BeTrue(because: "a package-scoped read reports the layer's own flag");
 		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
 	}
 

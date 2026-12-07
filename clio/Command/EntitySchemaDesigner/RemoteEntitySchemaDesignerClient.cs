@@ -158,8 +158,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			UseFullHierarchy = true,
 			Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
 		};
-		// Best effort: one attempt under a short ceiling, so a slow full-hierarchy composition cannot spend the
-		// merged read's own budget (the MCP read deadline) on a field the caller can live without.
+		// Best effort: one attempt under a short ceiling. This read runs after the merged runtime read and adds up to
+		// 20 s to it; it is not aware of the caller's remaining budget (the MCP read deadline), so the ceiling keeps
+		// that extra cost small for a field the caller can live without.
 		return TryPostToUrl<GetEntitySchemaDesignSchemaRequestDto, DesignerResponse<EntitySchemaLiveEditingDto>>(url,
 			request, options, "GetSchema", maxAttempts: 1,
 			timeoutMilliseconds: Math.Min(options.TimeOut, FullHierarchyLiveEditingTimeoutMilliseconds));
