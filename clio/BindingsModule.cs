@@ -610,6 +610,7 @@ public class BindingsModule {
 		services.AddTransient<GetEntityConnectionsCommand>();
 		services.AddTransient<UpdateEntityConnectionsCommand>();
 		services.AddTransient<PageTemplatesListCommand>();
+		services.AddTransient<ICSharpSchemaSaveLint, CSharpSchemaSaveLint>();
 		services.AddTransient<SourceCodeSchemaCreateCommand>();
 		services.AddTransient<SourceCodeSchemaUpdateCommand>();
 		services.AddTransient<GetSourceCodeSchemaCommand>();

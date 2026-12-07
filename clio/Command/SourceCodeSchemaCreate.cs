@@ -1,5 +1,6 @@
 namespace Clio.Command {
 	using System;
+	using System.Collections.Generic;
 	using Clio.Common;
 	using CommandLine;
 	using Newtonsoft.Json;
@@ -39,6 +40,14 @@ namespace Clio.Command {
 		public string PackageUId { get; set; }
 		public string Caption { get; set; }
 		public string Error { get; set; }
+
+		/// <summary>
+		/// Gets or sets the lint findings of the saved body (the rules of <c>lint-page --schema</c>), one formatted line each;
+		/// null when there are none, and then omitted from the JSON. They never fail the save.
+		/// </summary>
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public IReadOnlyList<string> Warnings { get; set; }
 	}
 
 	public class SourceCodeSchemaCreateCommand : Command<SourceCodeSchemaCreateOptions> {
@@ -49,16 +58,19 @@ namespace Clio.Command {
 		private readonly IServiceUrlBuilder _serviceUrlBuilder;
 		private readonly ILogger _logger;
 		private readonly Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver _captionCultureResolver;
+		private readonly ICSharpSchemaSaveLint _saveLint;
 
 		public SourceCodeSchemaCreateCommand(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			ILogger logger,
-			Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver captionCultureResolver) {
+			Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver captionCultureResolver,
+			ICSharpSchemaSaveLint saveLint) {
 			_applicationClient = applicationClient;
 			_serviceUrlBuilder = serviceUrlBuilder;
 			_logger = logger;
 			_captionCultureResolver = captionCultureResolver;
+			_saveLint = saveLint;
 		}
 
 		public bool TryCreate(SourceCodeSchemaCreateOptions options, out SourceCodeSchemaCreateResponse response) {
@@ -117,6 +129,7 @@ namespace Clio.Command {
 				if (body != null) {
 					schema["body"] = body;
 				}
+				IReadOnlyList<string> warnings = Warnings(_saveLint.Lint(options.SchemaName, body));
 				string saveError = SchemaDesignerHelper.SaveSchema(
 					_applicationClient, _serviceUrlBuilder, schema, Kind, out bool outcomeUnknown);
 				if (saveError != null) {
@@ -124,7 +137,8 @@ namespace Clio.Command {
 						Success = false,
 						Error = outcomeUnknown
 							? $"{saveError} {SchemaDesignerHelper.SaveOutcomeUnknownNote}"
-							: saveError
+							: saveError,
+						Warnings = warnings
 					};
 					LogFailure(response.Error);
 					return false;
@@ -137,7 +151,8 @@ namespace Clio.Command {
 					SchemaUId = schemaUId,
 					PackageName = options.PackageName,
 					PackageUId = packageUId,
-					Caption = caption
+					Caption = caption,
+					Warnings = warnings
 				};
 				return true;
 			} catch (Exception ex) {
@@ -176,6 +191,9 @@ namespace Clio.Command {
 				Error = $"Could not check whether schema '{schemaName}' already exists: {existing.Error}"
 			};
 		}
+
+		private static IReadOnlyList<string> Warnings(IReadOnlyList<string> warnings) =>
+			warnings is {Count: > 0} ? warnings : null;
 
 		public override int Execute(SourceCodeSchemaCreateOptions options) {
 			bool success = TryCreate(options, out SourceCodeSchemaCreateResponse response);

@@ -38,8 +38,16 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/SaveSchema")
 			.Returns(SaveSchemaUrl);
 		_command = new SourceCodeSchemaCreateCommand(_applicationClient, _serviceUrlBuilder, _logger,
-			Substitute.For<Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver>());
+			Substitute.For<Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver>(), UsrPrefixLint());
 	}
+
+	// A real save lint against an environment whose SchemaNamePrefix is Usr (ENG-108584).
+	private static CSharpSchemaSaveLint UsrPrefixLint() {
+		ISysSettingsManager sysSettings = Substitute.For<ISysSettingsManager>();
+		sysSettings.GetSysSettingValueByCode(SysSettingCodes.SchemaNamePrefix).Returns("Usr");
+		return new CSharpSchemaSaveLint(new EnvironmentSettings {Uri = TestBase}, _ => sysSettings);
+	}
+
 
 	[TestCase(null, null, "schema-name is required; package-name is required")]
 	[TestCase(" ", "\t", "schema-name is required; package-name is required")]
@@ -258,5 +266,53 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 				"the caller must be told the check failed rather than that the schema is absent")
 			.And.Contain("SelectQuery", "the caller must learn which request could not be answered");
 		_applicationClient.Received(0).ExecutePostRequest(CreateNewSchemaUrl, Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("Creating a schema whose body uses System.Web succeeds and returns a csharp-netframework-api warning (ENG-108584 AC-1)")]
+	public void TryCreate_ShouldCreateAndWarn_WhenBodyUsesSystemWeb() {
+		// Arrange
+		var selectResponses = new Queue<string>([
+			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}"""
+		]);
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(_ => selectResponses.Dequeue());
+		_applicationClient.ExecutePostRequest(CreateNewSchemaUrl, Arg.Any<string>()).Returns(SchemaPayloadJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		var options = new SourceCodeSchemaCreateOptions {
+			SchemaName = "UsrMyHelper",
+			PackageName = "Custom",
+			Body = "using System.Web;\nnamespace Terrasoft.Configuration { public class UsrMyHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryCreate(options, out SourceCodeSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a lint finding is a warning and never blocks the create");
+		response.Warnings.Should().ContainSingle(because: "only the using is framework-only")
+			.Which.Should().Contain("csharp-netframework-api", because: "the warning carries the toolkit's rule id");
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Is<string>(s => s.Contains("System.Web")));
+	}
+
+	[Test]
+	[Description("A schema created from the platform template with a prefixed name gives no warnings (ENG-108584)")]
+	public void TryCreate_ShouldNotWarn_ForTemplateSchemaWithPrefixedName() {
+		// Arrange
+		var selectResponses = new Queue<string>([
+			$$"""{"success": true, "rows": [{"UId": "{{PackageUId}}"}]}""",
+			"""{"success": true, "rows": []}"""
+		]);
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(_ => selectResponses.Dequeue());
+		_applicationClient.ExecutePostRequest(CreateNewSchemaUrl, Arg.Any<string>()).Returns(SchemaPayloadJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		var options = new SourceCodeSchemaCreateOptions {SchemaName = "UsrMyHelper", PackageName = "Custom"};
+
+		// Act
+		bool result = _command.TryCreate(options, out SourceCodeSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the create is unchanged");
+		response.Warnings.Should().BeNull(because: "the name carries the prefix and there is no body to lint");
 	}
 }

@@ -1,6 +1,7 @@
 namespace Clio.Command;
 
 using System;
+using System.Collections.Generic;
 using Clio.Common;
 using CommandLine;
 using Newtonsoft.Json;
@@ -30,14 +31,17 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly ILogger _logger;
+	private readonly ICSharpSchemaSaveLint _saveLint;
 
 	public SourceCodeSchemaUpdateCommand(
 		IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder,
-		ILogger logger) {
+		ILogger logger,
+		ICSharpSchemaSaveLint saveLint) {
 		_applicationClient = applicationClient;
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_logger = logger;
+		_saveLint = saveLint;
 	}
 
 	public bool TryUpdateSchema(
@@ -60,8 +64,11 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 				response = new SourceCodeSchemaUpdateResponse { Success = false, Error = resolveError };
 				return false;
 			}
+			// Linted before the dry-run answer, so a dry run shows what the save would warn about.
+			IReadOnlyList<string> lintWarnings = _saveLint.Lint(options.SchemaName, options.Body);
+			IReadOnlyList<string> warnings = lintWarnings.Count > 0 ? lintWarnings : null;
 			if (options.DryRun) {
-				response = CreateSuccessResponse(options, dryRun: true);
+				response = CreateSuccessResponse(options, dryRun: true, warnings);
 				return true;
 			}
 			(JObject schemaToSave, string loadError) = SchemaDesignerHelper.LoadSchema(
@@ -80,11 +87,12 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 					Success = false,
 					Error = outcomeUnknown
 						? $"{saveError} {SchemaDesignerHelper.SaveOutcomeUnknownNote}"
-						: saveError
+						: saveError,
+					Warnings = warnings
 				};
 				return false;
 			}
-			response = CreateSuccessResponse(options, dryRun: false);
+			response = CreateSuccessResponse(options, dryRun: false, warnings);
 			return true;
 		}
 		catch (Exception ex) {
@@ -101,12 +109,14 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 
 	private static SourceCodeSchemaUpdateResponse CreateSuccessResponse(
 		SourceCodeSchemaUpdateOptions options,
-		bool dryRun) {
+		bool dryRun,
+		IReadOnlyList<string> warnings) {
 		return new SourceCodeSchemaUpdateResponse {
 			Success = true,
 			SchemaName = options.SchemaName,
 			BodyLength = options.Body.Length,
-			DryRun = dryRun
+			DryRun = dryRun,
+			Warnings = warnings
 		};
 	}
 }
@@ -132,4 +142,13 @@ public sealed class SourceCodeSchemaUpdateResponse {
 	[JsonProperty("error")]
 	[System.Text.Json.Serialization.JsonPropertyName("error")]
 	public string Error { get; set; }
+
+	/// <summary>
+	/// Gets or sets the lint findings of the body (the rules of <c>lint-page --schema</c>), one formatted line each; null
+	/// when there are none. They never fail the save.
+	/// </summary>
+	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
+	[System.Text.Json.Serialization.JsonPropertyName("warnings")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string> Warnings { get; set; }
 }

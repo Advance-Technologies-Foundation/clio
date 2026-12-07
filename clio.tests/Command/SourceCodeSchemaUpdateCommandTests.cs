@@ -36,8 +36,16 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 		_serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns(SelectQueryUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/GetSchema").Returns(GetSchemaUrl);
 		_serviceUrlBuilder.Build("ServiceModel/SourceCodeSchemaDesignerService.svc/SaveSchema").Returns(SaveSchemaUrl);
-		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger);
+		_command = new SourceCodeSchemaUpdateCommand(_applicationClient, _serviceUrlBuilder, _logger, UsrPrefixLint());
 	}
+
+	// A real save lint against an environment whose SchemaNamePrefix is Usr (ENG-108584).
+	private static CSharpSchemaSaveLint UsrPrefixLint() {
+		ISysSettingsManager sysSettings = Substitute.For<ISysSettingsManager>();
+		sysSettings.GetSysSettingValueByCode(SysSettingCodes.SchemaNamePrefix).Returns("Usr");
+		return new CSharpSchemaSaveLint(new EnvironmentSettings {Uri = TestBase}, _ => sysSettings);
+	}
+
 
 	[Test]
 	public void TryUpdateSchema_Rejects_Missing_Schema_Name() {
@@ -149,5 +157,51 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 
 		result.Should().BeFalse();
 		response.Error.Should().Be("compile error");
+	}
+
+	[Test]
+	[Description("Saving a body that uses System.Web succeeds and returns a csharp-netframework-api warning (ENG-108584 AC-1)")]
+	public void TryUpdateSchema_ShouldSaveAndWarn_WhenBodyUsesSystemWeb() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		var options = new SourceCodeSchemaUpdateOptions {
+			SchemaName = "UsrHelper",
+			Body = "using System.Web;\nnamespace Terrasoft.Configuration { public class UsrHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "a lint finding is a warning and never blocks the save");
+		response.Warnings.Should().ContainSingle(because: "only the using is framework-only")
+			.Which.Should().Contain("csharp-netframework-api", because: "the warning carries the toolkit's rule id");
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>());
+		Newtonsoft.Json.JsonConvert.SerializeObject(response).Should().Contain("\"warnings\":[",
+			because: "the CLI prints the response JSON, warnings included");
+	}
+
+	[Test]
+	[Description("A dry run returns the warnings the save would give, and a clean body gives no warnings field (ENG-108584)")]
+	public void TryUpdateSchema_DryRun_ShouldReturnWarnings() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(SchemaFoundJson);
+		var dirty = new SourceCodeSchemaUpdateOptions {
+			SchemaName = "UsrHelper", Body = "public class Helper { object C => HttpContext.Current; }", DryRun = true
+		};
+		var clean = new SourceCodeSchemaUpdateOptions {SchemaName = "UsrHelper", Body = "// dry", DryRun = true};
+
+		// Act
+		_command.TryUpdateSchema(dirty, out SourceCodeSchemaUpdateResponse dirtyResponse);
+		_command.TryUpdateSchema(clean, out SourceCodeSchemaUpdateResponse cleanResponse);
+
+		// Assert
+		dirtyResponse.Warnings.Should().HaveCount(2, because: "the unprefixed class and HttpContext.Current are both reported");
+		cleanResponse.Warnings.Should().BeNull(because: "no finding means no warnings field");
+		Newtonsoft.Json.JsonConvert.SerializeObject(cleanResponse).Should().NotContain("warnings",
+			because: "the field is omitted when empty, so existing callers see the response they saw before");
+		_applicationClient.DidNotReceive().ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>());
 	}
 }
