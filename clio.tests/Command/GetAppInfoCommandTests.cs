@@ -63,6 +63,23 @@ public sealed class GetAppInfoCommandTests : BaseCommandTests<GetAppInfoOptions>
 	}
 
 	[Test]
+	[Description("ENG-107381: the summary names the package role, so an app read from its current package (no primary package) is not mistaken for its primary package.")]
+	public void Execute_ShouldPrintPackageRole_WhenResultCarriesRole()
+	{
+		// Arrange
+		GetAppInfoOptions options = new() { Environment = "dev", Code = "Packages" };
+		_service.GetApplicationInfo("dev", null, "Packages")
+			.Returns(BuildResult() with { PackageName = "UsrCurrent", PackageRole = ApplicationInfoService.CurrentPackageRole });
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the current-package fallback is a successful read");
+		_logger.Received(1).WriteInfo("Package: UsrCurrent (current)");
+	}
+
+	[Test]
 	[Description("Returns failure exit code and logs an error when neither code nor id is supplied.")]
 	public void Execute_Should_Return_Failure_When_Neither_Code_Nor_Id_Provided()
 	{

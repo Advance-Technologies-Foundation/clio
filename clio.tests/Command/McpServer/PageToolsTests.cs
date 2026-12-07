@@ -994,7 +994,7 @@ public class PageToolsTests
 		var serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		var logger = Substitute.For<ILogger>();
 		serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns("http://test/url");
-		serviceUrlBuilder.Build("ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages").Returns("http://test/packages");
+		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationPackages).Returns("http://test/packages");
 		applicationClient.ExecutePostRequest(
 			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(

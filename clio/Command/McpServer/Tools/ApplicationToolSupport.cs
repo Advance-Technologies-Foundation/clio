@@ -48,7 +48,8 @@ internal static class ApplicationToolResultMapper {
 				.ToList(),
 			result.SchemaNamePrefix,
 			Warnings: result.Warnings is { Count: > 0 } ? result.Warnings : null,
-			NextStep: result.NextStep);
+			NextStep: result.NextStep,
+			PackageRole: result.PackageRole);
 	}
 
 	public static ApplicationSectionContextResponse Map(ApplicationSectionCreateResult result) {
