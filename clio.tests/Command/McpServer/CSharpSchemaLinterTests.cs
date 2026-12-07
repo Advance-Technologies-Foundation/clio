@@ -1,0 +1,343 @@
+using System.Collections.Generic;
+using System.Linq;
+using Clio.Command.McpServer.Tools;
+using FluentAssertions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.McpServer;
+
+/// <summary>
+/// The C# source-schema rules ported from the migration toolkit's <c>engine/csharp.mjs</c> (ENG-108584): each rule with
+/// cases that report and cases that stay silent, the toolkit's rule ids, and the <see cref="PageBodyLintFinding.Data"/>
+/// the toolkit decides severity from.
+/// </summary>
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "McpServer")]
+internal class CSharpSchemaLinterTests {
+
+	private static List<PageBodyLintFinding> Findings(string source, string rule, string schemaName = "UsrHelper",
+		string prefix = "Usr") =>
+		CSharpSchemaLinter.Lint(schemaName, source, prefix).Where(f => f.Rule == rule).ToList();
+
+	private static string Schema(string members, string usings = "using System;") =>
+		usings + "\nnamespace Terrasoft.Configuration\n{\n\tpublic class UsrHelper\n\t{\n" + members + "\n\t}\n}\n";
+
+	[Test]
+	[Description("The rule ids are the toolkit's, so a finding maps one-to-one onto the toolkit gate's rows")]
+	public void RuleIds_ShouldEqualTheToolkitIds() {
+		// Arrange
+		string[] toolkitIds = ["csharp-netframework-api", "csharp-schema-prefix", "csharp-in-process-counter"];
+
+		// Act
+		string[] ids = [CSharpSchemaLinter.RuleNetFrameworkApi, CSharpSchemaLinter.RuleSchemaPrefix,
+			CSharpSchemaLinter.RuleInProcessCounter];
+
+		// Assert
+		ids.Should().Equal(toolkitIds, because: "clio detects and the toolkit decides severity by these ids");
+	}
+
+	#region csharp-netframework-api
+
+	[TestCase("using System.Web;", "System.Web", 1, 1)]
+	[TestCase("using System.Web.Mvc;", "System.Web", 1, 1)]
+	[TestCase("using Ctx = System.Web.HttpContext;", "System.Web", 1, 1)]
+	[Description("A using of System.Web, alias form included, is one finding on its line")]
+	public void NetFrameworkApi_ShouldReport_SystemWebUsing(string usings, string api, int line, int column) {
+		// Arrange
+		string source = Schema("\t\tpublic void Run() { }", usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleNetFrameworkApi);
+
+		// Assert
+		findings.Should().ContainSingle(because: "one line holds one framework-only reference, however many patterns match it");
+		findings[0].Line.Should().Be(line, because: "the using is on the first line");
+		findings[0].Column.Should().Be(column, because: "the finding points at the start of the using");
+		findings[0].Severity.Should().Be(LintSeverity.Warning, because: "clio detects, the caller decides severity");
+		findings[0].Data["api"].Should().Be(api, because: "the toolkit reads which API was found from data");
+	}
+
+	[TestCase("var user = HttpContext.Current.User;", "HttpContext.Current")]
+	[TestCase("var path = HttpRuntime.AppDomainAppPath;", "HttpRuntime")]
+	[TestCase("var t = typeof(System.Runtime.Remoting.ObjectHandle);", "System.Runtime.Remoting")]
+	[TestCase("var t = typeof(System.EnterpriseServices.ServicedComponent);", "System.EnterpriseServices")]
+	[TestCase("var d = AppDomain.CreateDomain(\"x\");", "AppDomain.CreateDomain")]
+	[TestCase("var c = System.Web.HttpContext.Current;", "System.Web")]
+	[Description("Each .NET Framework-only API in code is reported with its name")]
+	public void NetFrameworkApi_ShouldReport_FrameworkOnlyApi(string statement, string api) {
+		// Arrange
+		string source = Schema("\t\tpublic void Run() {\n\t\t\t" + statement + "\n\t\t}");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleNetFrameworkApi);
+
+		// Assert
+		findings.Should().ContainSingle(because: $"`{statement}` does not compile on .NET 8");
+		findings[0].Data["api"].Should().Be(api, because: "the first pattern that matches on the line names the API");
+		findings[0].Line.Should().Be(7, because: "the statement is on line 7 of the schema");
+	}
+
+	[TestCase("using System.Web.Http.Abstractions;")]
+	[TestCase("using Terrasoft.Web.Http.Abstractions;")]
+	[Description("The cross-runtime HTTP abstractions are not framework-only")]
+	public void NetFrameworkApi_ShouldNotReport_HttpAbstractions(string usings) {
+		// Arrange
+		string source = Schema("\t\tpublic void Run() { var c = HttpContextAccessor.GetInstance(); }", usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleNetFrameworkApi);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the abstractions compile on .NET Framework and .NET 8 alike");
+	}
+
+	[Test]
+	[Description("A framework-only name in a comment or a string literal is no reference")]
+	public void NetFrameworkApi_ShouldNotReport_CommentsAndStrings() {
+		// Arrange
+		string source = Schema(
+			"\t\t// HttpContext.Current is gone on .NET 8\n"
+			+ "\t\t/* using System.Web; */\n"
+			+ "\t\tprivate const string Note = \"System.Web.HttpContext\";\n"
+			+ "\t\tprivate const string Verbatim = @\"HttpRuntime.Cache \"\" and more\";\n"
+			+ "\t\tprivate const string Raw = \"\"\"\n AppDomain.CreateDomain \n\"\"\";\n"
+			+ "\t\tprivate const char Quote = '\"';\n"
+			+ "\t\tprivate string Interpolated(int n) => $\"System.EnterpriseServices {n}\";");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleNetFrameworkApi);
+
+		// Assert
+		findings.Should().BeEmpty(because: "comments and string literals are blanked out of the code the rules read");
+	}
+
+	[Test]
+	[Description("A finding after a multi-line string still carries the line of the source")]
+	public void NetFrameworkApi_ShouldKeepLineNumbers_AfterMultiLineLiterals() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration {\n"
+			+ "\tpublic class UsrHelper {\n"
+			+ "\t\tprivate const string Text = @\"one\n two\n three\";\n"
+			+ "\t\t/* a\n b */ public object Run() => HttpContext.Current;\n"
+			+ "\t}\n}\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleNetFrameworkApi);
+
+		// Assert
+		findings.Should().ContainSingle(because: "HttpContext.Current is used once");
+		findings[0].Line.Should().Be(7, because: "the blanked literal and comment keep their line breaks");
+		findings[0].Column.Should().Be(30, because: "the blanked text keeps every column too");
+	}
+
+	#endregion
+
+	#region csharp-schema-prefix
+
+	[Test]
+	[Description("A schema whose name lacks the prefix is reported at line 0 with the name and the prefix")]
+	public void SchemaPrefix_ShouldReport_UnprefixedSchemaName() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration { public class UsrOrderHelper { } }";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix, schemaName: "OrderHelper");
+
+		// Assert
+		findings.Should().ContainSingle(because: "only the schema name lacks the prefix");
+		findings[0].Line.Should().Be(0, because: "the finding is about the name, not a place in the body");
+		findings[0].Data.Should().Contain("kind", "schema").And.Contain("name", "OrderHelper").And.Contain("prefix", "Usr");
+	}
+
+	[Test]
+	[Description("Every unprefixed type at namespace level is reported; nested and non-public types are not")]
+	public void SchemaPrefix_ShouldReport_UnprefixedNamespaceLevelTypes() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration\n{\n"
+			+ "\tpublic class OrderService { private class Inner { } protected class Other { } }\n"
+			+ "\tpublic interface IOrderReader { }\n"
+			+ "\tpublic enum OrderState { New }\n"
+			+ "\tpublic record struct OrderKey(int Id);\n"
+			+ "\tpublic class UsrGood<T> where T : class { }\n"
+			+ "\tpublic interface IUsrReader { }\n"
+			+ "\tpublic interface UsrIWriter { }\n"
+			+ "}\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix);
+
+		// Assert
+		findings.Select(f => (string)f.Data["name"]).Should().Equal(["OrderService", "IOrderReader", "OrderState", "OrderKey"],
+			because: "nested, private, generic-constraint and prefixed declarations (an interface after its I too) are not reported");
+		findings.Select(f => (string)f.Data["kind"]).Should().Equal(["class", "interface", "enum", "record struct"],
+			because: "the kind is the declaration keyword, whitespace collapsed");
+		findings[0].Line.Should().Be(3, because: "OrderService is declared on line 3");
+		findings[0].Column.Should().Be(9, because: "the finding points at the declaration keyword");
+	}
+
+	[Test]
+	[Description("A file-scoped namespace puts its types at namespace level too, and the prefix matches case-insensitively")]
+	public void SchemaPrefix_ShouldReadFileScopedNamespace_AndMatchCaseInsensitively() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration;\npublic class DwOrder { }\npublic class Dwelling { }\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix, "DwHelper", "dw");
+
+		// Assert
+		findings.Select(f => (string)f.Data["name"]).Should().Equal(["Dwelling"],
+			because: "DwOrder carries `dw` (a capital follows), Dwelling does not (a lower-case letter follows)");
+	}
+
+	[TestCase(null)]
+	[TestCase("")]
+	[TestCase("  ")]
+	[Description("No prefix skips the rule: nothing can be called unprefixed")]
+	public void SchemaPrefix_ShouldBeSkipped_WhenNoPrefix(string prefix) {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration { public class Helper { } }";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix, "Helper", prefix);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the caller reports the rule as skipped instead");
+	}
+
+	[Test]
+	[Description("A prefixed schema with prefixed types reports nothing, and an empty body lints the name only")]
+	public void SchemaPrefix_ShouldNotReport_PrefixedSchema() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration { public class UsrHelper { } internal enum UsrState { A } }";
+
+		// Act
+		List<PageBodyLintFinding> prefixed = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix);
+		List<PageBodyLintFinding> emptyBody = Findings(null, CSharpSchemaLinter.RuleSchemaPrefix, "Helper");
+
+		// Assert
+		prefixed.Should().BeEmpty(because: "the schema and its types carry the prefix");
+		emptyBody.Should().ContainSingle(because: "an empty body still has a name to check")
+			.Which.Data["kind"].Should().Be("schema", because: "the name is the only thing to lint");
+	}
+
+	#endregion
+
+	#region csharp-in-process-counter
+
+	private const string Usings = "using System; using System.Threading; using Terrasoft.Core;";
+
+	[Test]
+	[Description("A system-setting counter stepped inside a lock is a blocking (non-advisory) finding at the lock")]
+	public void InProcessCounter_ShouldReport_LockedSettingCounter() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic int Next(UserConnection uc) {\n"
+			+ "\t\t\tlock (Sync) {\n"
+			+ "\t\t\t\tint value = Terrasoft.Core.Configuration.SysSettings.GetValue(uc, \"UsrNumber\", 0) + 1;\n"
+			+ "\t\t\t\tTerrasoft.Core.Configuration.SysSettings.SetValue(uc, \"UsrNumber\", value);\n"
+			+ "\t\t\t\treturn value;\n"
+			+ "\t\t\t}\n\t\t}", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the lock keeps a setting counter unique on one server only");
+		findings[0].Line.Should().Be(8, because: "the finding points at the lock");
+		findings[0].Data.Should().Contain("advisory", false).And.Contain("guard", "lock");
+	}
+
+	[Test]
+	[Description("A lock around a call into the schema's own method that steps and writes the setting is followed")]
+	public void InProcessCounter_ShouldFollowCalls_IntoOwnMethods() {
+		// Arrange
+		string source = Schema(
+			"\t\t[MethodImpl(MethodImplOptions.Synchronized)]\n"
+			+ "\t\tpublic int Next(UserConnection uc) { return TakeNext(uc); }\n"
+			+ "\t\tprivate int TakeNext(UserConnection uc) {\n"
+			+ "\t\t\tint value = (int)CoreSysSettings.GetValue(uc, \"UsrNumber\");\n"
+			+ "\t\t\tvalue++;\n"
+			+ "\t\t\tCoreSysSettings.SetValue(uc, \"UsrNumber\", value);\n"
+			+ "\t\t\treturn value;\n\t\t}", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the synchronized method guards what TakeNext writes")
+			.Which.Data.Should().Contain("advisory", false).And.Contain("guard", "MethodImplOptions.Synchronized");
+	}
+
+	[Test]
+	[Description("A static numeric field incremented is a counter on its own, through Interlocked too")]
+	public void InProcessCounter_ShouldReport_IncrementedStaticField() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static long _last;\n"
+			+ "\t\tpublic long Next() => Interlocked.Increment(ref _last);", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "Interlocked is atomic on one server only")
+			.Which.Data.Should().Contain("advisory", false).And.Contain("guard", "static field").And.Contain("field", "_last");
+		findings[0].Line.Should().Be(6, because: "the finding points at the field");
+	}
+
+	[Test]
+	[Description("A guarded setting write that steps no number is advisory")]
+	public void InProcessCounter_ShouldBeAdvisory_WhenGuardedWriteStepsNoNumber() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic void Enable(UserConnection uc) {\n"
+			+ "\t\t\tlock (Sync) { SysSettings.SetValue(uc, \"UsrFeatureOn\", true); }\n"
+			+ "\t\t\tfor (int i = 0; i < 3; i++) { }\n\t\t}", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "a guarded write may still be a counter kept unique by the lock")
+			.Which.Data.Should().Contain("advisory", true).And.Contain("guard", "lock");
+	}
+
+	[Test]
+	[Description("A lock and a setting write that never meet are advisory")]
+	public void InProcessCounter_ShouldBeAdvisory_WhenLockAndWriteNeverMeet() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic void Touch() { Monitor.Enter(Sync); try { } finally { Monitor.Exit(Sync); } }\n"
+			+ "\t\tpublic void Save(UserConnection uc) { SysSettings.SetValue(uc, \"UsrLast\", 1); }", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the lock may guard something else, so it is only noted")
+			.Which.Data.Should().Contain("advisory", true).And.Contain("guard", "Monitor.Enter");
+	}
+
+	[Test]
+	[Description("A lock with no setting write and a static field never incremented report nothing")]
+	public void InProcessCounter_ShouldNotReport_WithoutCounter() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static int _limit = 10;\n"
+			+ "\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic int Read() { lock (Sync) { return _limit; } }\n"
+			+ "\t\t// SysSettings.SetValue(uc, \"UsrNumber\", _limit++);", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().BeEmpty(because: "nothing is kept unique in-process: the only write and increment are in a comment");
+	}
+
+	#endregion
+}
