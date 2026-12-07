@@ -143,10 +143,12 @@ public sealed class EntitySchemaToolTests {
 			because: "update-entity-schema must document that inherited columns support a caption/description override");
 	}
 
-	[Test]
+	[TestCase(true)]
+	[TestCase(false)]
+	[TestCase(null)]
 	[Category("Unit")]
-	[Description("Maps set-entity-schema-properties arguments into the environment-resolved command options.")]
-	public void SetEntitySchemaProperties_Should_Map_All_Arguments() {
+	[Description("Maps set-entity-schema-properties arguments into environment-resolved command options, including an explicit or omitted live data update value.")]
+	public void SetEntitySchemaProperties_Should_Map_All_Arguments(bool? useLiveEditing) {
 		// Arrange
 		FakeSetEntitySchemaPropertiesCommand defaultCommand = new();
 		FakeSetEntitySchemaPropertiesCommand resolvedCommand = new();
@@ -162,7 +164,7 @@ public sealed class EntitySchemaToolTests {
 			"UsrVehicle",
 			PrimaryDisplayColumn: "UsrName",
 			TitleLocalizations: new Dictionary<string, string> { ["en-US"] = "Vehicle" }, IsDBView: false,
-			PrimaryColorColumn: "UsrColor"));
+			PrimaryColorColumn: "UsrColor", UseLiveEditing: useLiveEditing));
 
 		// Assert
 		result.ExitCode.Should().Be(0,
@@ -183,12 +185,15 @@ public sealed class EntitySchemaToolTests {
 			because: "the primary-color-column argument (ENG-90714) must be forwarded to the command");
 		resolvedCommand.CapturedOptions.IsDBView.Should().BeFalse(
 			because: "an explicit false must survive MCP argument mapping");
+		resolvedCommand.CapturedOptions.UseLiveEditing.Should().Be(useLiveEditing,
+			because: "the setter must distinguish either explicit value from an omitted MCP argument");
 		// This assertion is the entire test for the AC-3 hop from the MCP title-localizations argument to
 		// SetEntitySchemaPropertiesOptions.ParsedTitleLocalizations. Deleting the mapping expression in
 		// EntitySchemaTool.SetEntitySchemaProperties must make this test red.
 		resolvedCommand.CapturedOptions.ParsedTitleLocalizations.Should().NotBeNull(
 			because: "the title-localizations argument must be forwarded as the parsed caption map");
-		resolvedCommand.CapturedOptions.ParsedTitleLocalizations!.Should().ContainKey("en-US")
+		resolvedCommand.CapturedOptions.ParsedTitleLocalizations!.Should().ContainKey("en-US",
+				because: "the requested caption culture must reach the command")
 			.WhoseValue.Should().Be("Vehicle",
 				because: "the caption for each supplied culture must reach the command unchanged");
 	}

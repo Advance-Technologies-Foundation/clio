@@ -35,6 +35,11 @@ There are two modes, selected by the presence of `--package`:
   layer's slice plus **every** schema-level field (parent schema name, indexes,
   SSP availability, and the other schema flags).
 
+When you supply `--package`, `use-live-editing` (**Enable live data update**) reports
+the selected layer's value, and another installed package can switch it on for the
+object. Merged mode reports the flag as `null`, displayed as `<unknown: read with --package>` in the CLI.
+For MCP, supply `package-name`.
+
 This is the canonical verification path after create-entity-schema.
 Structured output includes `virtual`, which is `true` when the schema has no physical database table.
 
@@ -63,7 +68,7 @@ clio get-entity-schema-properties -e dev --schema-name Account
 # Read only required columns
 clio get-entity-schema-properties -e dev --schema-name Contact --required-only
 
-# Read a single package layer's slice
+# Read a single package layer's slice, including Enable live data update
 clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle
 ```
 

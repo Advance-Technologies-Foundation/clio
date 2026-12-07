@@ -201,6 +201,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (options.IsDBView.HasValue) {
 			schema.IsDBView = options.IsDBView.Value;
 		}
+		if (options.UseLiveEditing.HasValue) {
+			schema.UseLiveEditing = options.UseLiveEditing.Value;
+		}
 		string requestedColumnName = string.IsNullOrWhiteSpace(options.PrimaryDisplayColumn)
 			? null
 			: options.PrimaryDisplayColumn.Trim();
@@ -238,13 +241,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		EnsureColumnReferencePersisted(requestedColorColumnName, reloadedSchema.PrimaryColorColumn,
 			"Color column", "color column", schema.Name);
 		VerifySchemaCaption(reloadedSchema, requestedTitles, options.SchemaName);
-		if (options.IsDBView.HasValue) {
-			if (reloadedSchema.IsDBView != options.IsDBView.Value) {
-				throw new EntitySchemaDesignerException(
-					$"Database-view flag was not persisted for schema '{schema.Name}'.");
-			}
-			_logger.WriteInfo($"Database-view flag set to '{options.IsDBView.Value}' for schema '{schema.Name}'.");
-		}
+		VerifySchemaFlagPersisted(options.IsDBView, reloadedSchema.IsDBView, "Database-view flag", schema.Name);
+		VerifySchemaFlagPersisted(options.UseLiveEditing, reloadedSchema.UseLiveEditing,
+			"Enable live data update", schema.Name);
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(
 				$"Primary-display column set to '{requestedColumnName}' for schema '{options.SchemaName}'.");
@@ -259,6 +258,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			_logger.WriteInfo(
 				$"Schema caption set to '{localization.Value}' ({localization.Key}) for schema '{options.SchemaName}'.");
 		}
+	}
+
+	/// <summary>
+	/// Verifies that a requested schema-level flag survived the save, then reports it. The designer accepts the
+	/// payload whether or not the target persists the flag, so only the readback proves the change.
+	/// </summary>
+	private void VerifySchemaFlagPersisted(bool? requested, bool persisted, string flagCaption, string schemaName) {
+		if (!requested.HasValue) {
+			return;
+		}
+		if (persisted != requested.Value) {
+			throw new EntitySchemaDesignerException(
+				$"{flagCaption} was not persisted for schema '{schemaName}'.");
+		}
+		_logger.WriteInfo($"{flagCaption} set to '{requested.Value}' for schema '{schemaName}'.");
 	}
 
 	/// <summary>

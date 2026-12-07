@@ -24,7 +24,7 @@ public class SetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	/// </summary>
 	internal const string NoPropertyToSetError =
 		"At least one schema property to set is required " +
-		"(for example --primary-display-column, --primary-color-column, --is-db-view, --title or --title-localizations).";
+		"(for example --primary-display-column, --primary-color-column, --is-db-view, --use-live-editing, --title or --title-localizations).";
 
 	/// <summary>
 	/// Single source of truth for the "--title together with --title-localizations" rejection.
@@ -86,6 +86,13 @@ public class SetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	public bool? IsDBView { get; set; }
 
 	/// <summary>
+	/// Gets or sets the designer's Enable live data update flag. Omission preserves its current value.
+	/// </summary>
+	[Option("use-live-editing", Required = false,
+		HelpText = "Set Enable live data update (true or false). When enabled, open pages automatically reread the record when it changes. Writes the selected package layer only. Omit to preserve the current value.")]
+	public bool? UseLiveEditing { get; set; }
+
+	/// <summary>
 	/// Gets or sets the new schema caption for a single culture. Mutually exclusive with
 	/// <see cref="TitleLocalizations"/>; supplying both is rejected by
 	/// <see cref="SetEntitySchemaPropertiesCommand.ValidateOptions"/>.
@@ -128,15 +135,15 @@ public class SetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	/// <see cref="SetEntitySchemaPropertiesCommand.ValidateOptions"/> populates the map before checking.
 	/// </remarks>
 	internal bool HasAnyPropertyToSet =>
-		IsDBView.HasValue || !string.IsNullOrWhiteSpace(PrimaryDisplayColumn)
+		IsDBView.HasValue || UseLiveEditing.HasValue || !string.IsNullOrWhiteSpace(PrimaryDisplayColumn)
 		|| !string.IsNullOrWhiteSpace(PrimaryColorColumn)
 		|| !string.IsNullOrWhiteSpace(Title)
 		|| ParsedTitleLocalizations is { Count: > 0 };
 }
 
 /// <summary>
-/// Sets schema-level properties (the primary-display column, the color column and the schema caption per culture) on a remote entity schema through the
-/// Entity Schema Designer save pipeline, then verifies the change was persisted.
+/// Sets schema-level properties on a remote entity schema through the Entity Schema Designer
+/// save pipeline, then verifies the changes were persisted.
 /// </summary>
 public class SetEntitySchemaPropertiesCommand : Command<SetEntitySchemaPropertiesOptions>
 {
