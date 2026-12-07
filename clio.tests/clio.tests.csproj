@@ -94,6 +94,8 @@
     <Compile Remove="Examples\WebFarm\Node1-Main\**" />
     <Compile Remove="Examples\WebFarm\Node1-Main\ErrorPage.aspx" />
     <Compile Remove="samplefiles\**\*.cs" />
+    <!-- C# source-schema lint fixtures are data, not test code (ENG-108584). -->
+    <Compile Remove="Command\McpServer\Fixtures\**\*.cs" />
     <Compile Remove="testbin\**" />
     <Compile Remove="testobj\**" />
 

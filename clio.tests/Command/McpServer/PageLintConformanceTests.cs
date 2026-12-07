@@ -17,7 +17,8 @@ namespace Clio.Tests.Command.McpServer;
 /// Conformance corpus for the page lint rules the CAADT migration gate mirrors (ENG-108577, AC-6). Each folder of
 /// <c>Fixtures/lint-conformance</c> is one rule: a synthetic <c>page.js</c> and/or <c>module.js</c>, and an
 /// <c>expected.json</c> with every finding <c>lint-page</c> must print for them, no more and no less. A rule changed on
-/// one side shows up here as a changed finding list, not as a silent disagreement with the toolkit.
+/// one side shows up here as a changed finding list, not as a silent disagreement with the toolkit. A C# rule's folder
+/// (ENG-108584) holds one <c>&lt;Schema&gt;.cs</c>, linted as <c>--schema</c> with the <c>prefix</c> of its expected.json.
 /// </summary>
 [TestFixture]
 [Category("Unit")]
@@ -38,7 +39,8 @@ public sealed class PageLintConformanceTests {
 		PageBodyAstLinter.RuleUncheckedWriteResult, PageBodyAstLinter.RulePagedReadLoop,
 		PageBodyAstLinter.RuleWidgetFilterPinnedRecord, PageBodyAstLinter.RuleGeneratedIdNotUnique,
 		PageBodyAstLinter.RuleRequestWithoutSender, PageBodyAstLinter.RuleFieldChangeSavesRecord,
-		PageBodyAstLinter.RuleRepeatedBlockInModule
+		PageBodyAstLinter.RuleRepeatedBlockInModule, CSharpSchemaLinter.RuleNetFrameworkApi,
+		CSharpSchemaLinter.RuleSchemaPrefix, CSharpSchemaLinter.RuleInProcessCounter
 	];
 
 	// One finding as the corpus compares it; Data is the finding's `data` as sorted compact JSON, so a changed fact the
@@ -47,7 +49,8 @@ public sealed class PageLintConformanceTests {
 
 	private sealed record CorpusFinding(string Rule, string File, int Line, string Section, JsonElement? Data);
 
-	private sealed record CorpusCase(List<string> DocumentedRequests, List<CorpusFinding> Findings);
+	// Prefix: the --prefix a C# fixture is linted with (ENG-108584).
+	private sealed record CorpusCase(List<string> DocumentedRequests, List<CorpusFinding> Findings, string Prefix);
 
 	private static string Canonical(JsonElement? data) =>
 		data is {ValueKind: JsonValueKind.Object} value
@@ -123,7 +126,12 @@ public sealed class PageLintConformanceTests {
 		CorpusCase expected = JsonSerializer.Deserialize<CorpusCase>(
 			File.ReadAllText(Path.Combine(folder, "expected.json")), ReadOptions);
 		MockFileSystem fileSystem = new();
-		LintPageOptions options = new();
+		LintPageOptions options = new() {Prefix = expected.Prefix};
+		string[] schemas = Directory.GetFiles(folder, "*.cs").Select(Path.GetFileName).ToArray();
+		foreach (string schema in schemas) {
+			fileSystem.AddFile(schema, new MockFileData(File.ReadAllText(Path.Combine(folder, schema))));
+		}
+		options.Schemas = schemas;
 		foreach (string file in new[] {"page.js", "module.js"}.Where(f => File.Exists(Path.Combine(folder, f)))) {
 			fileSystem.AddFile(file, new MockFileData(File.ReadAllText(Path.Combine(folder, file))));
 			if (file == "page.js") {
@@ -144,7 +152,7 @@ public sealed class PageLintConformanceTests {
 		int exitCode = command.Execute(options);
 
 		// Assert
-		exitCode.Should().Be(0, because: "the fixtures are valid JavaScript");
+		exitCode.Should().Be(0, because: "the fixtures are valid JavaScript and C#");
 		using JsonDocument report = JsonDocument.Parse(printed);
 		ExpectedFinding[] actual = report.RootElement.GetProperty("findings").EnumerateArray()
 			.Select(f => new ExpectedFinding(f.GetProperty("rule").GetString(), f.GetProperty("file").GetString(),

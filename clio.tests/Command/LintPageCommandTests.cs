@@ -286,4 +286,96 @@ public sealed class LintPageCommandTests : BaseCommandTests<LintPageOptions> {
 		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("missing-module.js")));
 		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
 	}
+
+	private const string SchemaBody =
+		"using System.Web;\n"
+		+ "namespace Terrasoft.Configuration\n"
+		+ "{\n"
+		+ "\tpublic class OrderHelper { }\n"
+		+ "}\n";
+
+	[Test]
+	[Description("lint-page lints a C# schema without an environment and prints its findings in the page findings' JSON (ENG-108584 AC-3)")]
+	public void Execute_ShouldPrintSchemaFindings_AsJson() {
+		// Arrange
+		string schemaPath = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "OrderHelper.cs");
+		FileSystem.AddFile(schemaPath, new MockFileData(SchemaBody));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Schemas = [schemaPath], Prefix = "Usr"});
+
+		// Assert
+		exitCode.Should().Be(0, because: "findings are the result, not a failure");
+		JsonElement report = PrintedReport();
+		JsonElement[] findings = report.GetProperty("findings").EnumerateArray().ToArray();
+		findings.Select(f => (f.GetProperty("rule").GetString(), f.GetProperty("line").GetInt32())).Should().Equal(
+			[(CSharpSchemaLinter.RuleSchemaPrefix, 0), (CSharpSchemaLinter.RuleSchemaPrefix, 4),
+				(CSharpSchemaLinter.RuleNetFrameworkApi, 1)],
+			because: "the schema named after its file and its class lack the prefix, and the using is framework-only");
+		findings.Should().OnlyContain(f => f.GetProperty("file").GetString() == schemaPath
+				&& f.GetProperty("section").GetString() == "schema" && f.GetProperty("severity").GetString() == "warning",
+			because: "C# findings carry the file as passed, the `schema` section and the warning severity");
+		findings[0].GetProperty("data").GetProperty("name").GetString().Should().Be("OrderHelper",
+			because: "the schema name is the file name without its extension");
+		report.GetProperty("skipped").GetArrayLength().Should().Be(0,
+			because: "a schema-only run skips nothing: the request list is a page rule's input and a prefix was given");
+		_documented.DidNotReceive().LoadCachedAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
+	}
+
+	[Test]
+	[Description("Without --prefix the prefix rule is skipped and listed under skipped with its reason (ENG-108584 AC-6)")]
+	public void Execute_ShouldSkipPrefixRule_WhenNoPrefix() {
+		// Arrange
+		string schemaPath = FileSystem.Path.Combine(FileSystem.Directory.GetCurrentDirectory(), "OrderHelper.cs");
+		FileSystem.AddFile(schemaPath, new MockFileData(SchemaBody));
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Schemas = [schemaPath]});
+
+		// Assert
+		exitCode.Should().Be(0, because: "a skipped rule is reported, not a failure");
+		JsonElement report = PrintedReport();
+		report.GetProperty("findings").EnumerateArray().Select(f => f.GetProperty("rule").GetString())
+			.Should().Equal([CSharpSchemaLinter.RuleNetFrameworkApi], because: "the other rules still run");
+		JsonElement skipped = report.GetProperty("skipped").EnumerateArray().Single();
+		skipped.GetProperty("rule").GetString().Should().Be(CSharpSchemaLinter.RuleSchemaPrefix,
+			because: "a report without the rule must not read as every name carrying the prefix");
+		skipped.GetProperty("reason").GetString().Should().Contain("--prefix", because: "the reason names the way out");
+	}
+
+	[Test]
+	[Description("A missing --schema file fails the run with one error and prints no report (ENG-108584 AC-7)")]
+	public void Execute_ShouldFail_WhenSchemaFileIsMissing() {
+		// Arrange
+		LintPageCommand command = Container.GetRequiredService<LintPageCommand>();
+
+		// Act
+		int exitCode = command.Execute(new LintPageOptions {Page = _pagePath, Schemas = ["UsrMissing.cs"], Prefix = "Usr"});
+
+		// Assert
+		exitCode.Should().Be(1, because: "a report without a schema the caller passed would miss its findings silently");
+		_logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("UsrMissing.cs")));
+		_logger.DidNotReceive().WriteLine(Arg.Any<string>());
+	}
+
+	[TestCase("lint-page --schema A.cs --prefix Usr --schema B.cs", TestName = "repeated --schema")]
+	[TestCase("lint-page --schema A.cs B.cs --prefix Usr", TestName = "one --schema with several paths")]
+	[Description("The CLI accepts --schema repeated once per schema, as well as several paths after one --schema")]
+	public void Parse_ShouldCollectEverySchema_WhenSchemaIsRepeated(string commandLine) {
+		// Arrange
+		string[] args = commandLine.Split(' ');
+		LintPageOptions options = null;
+
+		// Act
+		ParserResult<LintPageOptions> result = Parser.Default.ParseArguments<LintPageOptions>(
+			Program.NormalizeCommandLineArgs(args).Skip(1));
+		result.WithParsed(parsed => options = parsed);
+
+		// Assert
+		result.Tag.Should().Be(ParserResultType.Parsed, because: "a caller passes one --schema per schema file");
+		options.Schemas.Should().Equal(["A.cs", "B.cs"], because: "every schema path reaches the command, in order");
+		options.Prefix.Should().Be("Usr", because: "the other options are left as they were");
+	}
 }
