@@ -1,0 +1,13 @@
+{
+  "findings": [
+    {
+      "rule": "fixed-wait-before-read",
+      "file": "page.js",
+      "line": 10,
+      "section": "handlers",
+      "data": {
+        "delayMs": 1500
+      }
+    }
+  ]
+}

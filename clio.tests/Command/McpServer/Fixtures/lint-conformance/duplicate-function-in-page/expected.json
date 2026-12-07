@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "duplicate-function-in-page",
+      "file": "page.js",
+      "line": 18,
+      "section": "handlers"
+    }
+  ]
+}

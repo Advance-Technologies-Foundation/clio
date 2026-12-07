@@ -316,6 +316,7 @@ internal sealed class CommandHelpCatalog {
 			"update-client-unit-schema",
 			"update-page",
 			"localize-page",
+			"lint-page",
 			"run",
 			"save-state",
 			"show-package-file-content",

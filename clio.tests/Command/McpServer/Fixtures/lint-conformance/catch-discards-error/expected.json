@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "catch-discards-error",
+      "file": "page.js",
+      "line": 12,
+      "section": "handlers"
+    }
+  ]
+}
