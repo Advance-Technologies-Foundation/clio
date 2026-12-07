@@ -120,6 +120,37 @@ public sealed class CSharpSchemaSaveLintTests {
 	}
 
 	[Test]
+	[Description("A cancelled prefix read is not degraded to a skip warning: the cancellation stops the save")]
+	public void Lint_ShouldRethrow_WhenPrefixReadIsCancelled() {
+		// Arrange
+		CSharpSchemaSaveLint lint = LintWith(() => throw new OperationCanceledException());
+
+		// Act
+		Action act = () => lint.Lint("UsrHelper", SystemWebBody);
+
+		// Assert
+		act.Should().Throw<OperationCanceledException>(because: "only a failed or slow read degrades; a cancellation is the caller's");
+	}
+
+	[Test]
+	[Description("A linter failure (a regex timeout, a heuristic bug) gives one skip warning instead of failing the save")]
+	public void Lint_ShouldWarn_WhenLinterThrows() {
+		// Arrange
+		ISysSettingsManager manager = Substitute.For<ISysSettingsManager>();
+		manager.GetSysSettingValueByCode(SysSettingCodes.SchemaNamePrefix).Returns("Usr");
+		CSharpSchemaSaveLint lint = new(Environment, _ => manager, TimeSpan.FromSeconds(5),
+			(_, _, _) => throw new System.Text.RegularExpressions.RegexMatchTimeoutException());
+
+		// Act
+		IReadOnlyList<string> warnings = lint.Lint("UsrHelper", SystemWebBody);
+
+		// Assert
+		warnings.Should().ContainSingle(because: "the save goes on with one notice that the body was not checked")
+			.Which.Should().Contain("C# lint skipped", because: "the caller learns the lint did not run")
+			.And.Contain(nameof(System.Text.RegularExpressions.RegexMatchTimeoutException), because: "the notice names the failure kind");
+	}
+
+	[Test]
 	[Description("With no environment resolved, the prefix rule is skipped and no read is attempted")]
 	public void Lint_ShouldSkipPrefixRule_WithoutEnvironment() {
 		// Arrange

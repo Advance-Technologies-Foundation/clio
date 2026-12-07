@@ -249,8 +249,11 @@ internal static class CSharpSchemaLinter {
 					}
 				}
 			}
+			// The modifiers of this declaration only: the text after the last statement or block boundary on its line, so a
+			// `private` member earlier on a one-line body does not hide a public type after it.
 			int lineStart = code.LastIndexOf('\n', Math.Max(0, m.Index - 1)) + 1;
-			string lead = code[lineStart..m.Index];
+			int boundary = code.LastIndexOfAny([';', '{', '}'], Math.Max(0, m.Index - 1), m.Index - lineStart);
+			string lead = code[(Math.Max(lineStart, boundary + 1))..m.Index];
 			string before = code[Math.Max(0, m.Index - 40)..m.Index];
 			if (NonPublicLead.IsMatch(lead) || ConstraintLead.IsMatch(before) || depth > namespaces.Count) {
 				continue;
@@ -300,8 +303,11 @@ internal static class CSharpSchemaLinter {
 
 	private static readonly Regex StaticNumber = Re(@"\bstatic\s+(?:volatile\s+)?(?:int|long|uint|ulong)\s+([A-Za-z_]\w*)");
 
-	// A name incremented in place: `x++`, `x += …`, `++x`, or handed to `Interlocked` as `ref x`.
-	private static readonly Regex Incremented = Re(@"\b([A-Za-z_]\w*)(?:\+\+|\s*\+=)|\+\+\s*([A-Za-z_]\w*)|\bref\s+([A-Za-z_]\w*)");
+	// A name incremented in place: `x++`, `x += …`, `++x`, or `Interlocked.Increment/Decrement/Add(ref x …)`. Only those
+	// Interlocked calls count: a flag set with `Interlocked.Exchange(ref x, 1)` or read with `Volatile.Read(ref x)` is not a
+	// counter. The toolkit's csharp.mjs takes any `ref x` (a false positive there, ENG-108584 review).
+	private static readonly Regex Incremented = Re(
+		@"\b([A-Za-z_]\w*)(?:\+\+|\s*\+=)|\+\+\s*([A-Za-z_]\w*)|\bInterlocked\.(?:Increment|Decrement|Add)\s*\(\s*ref\s+([A-Za-z_]\w*)");
 
 	private static readonly Regex CounterStep = Re(@"\+\+|\+=|\+\s*\d|Interlocked\.(?:Increment|Add)\b");
 

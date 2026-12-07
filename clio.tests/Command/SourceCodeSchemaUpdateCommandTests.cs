@@ -176,6 +176,28 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 	}
 
 	[Test]
+	[Description("A failed save still returns the lint warnings of the body it tried to save (ENG-108584)")]
+	public void TryUpdateSchema_ShouldReturnWarnings_WhenSaveFails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>())
+			.Returns("""{"success": false, "errorInfo": {"message": "compile error"}}""");
+		var options = new SourceCodeSchemaUpdateOptions {
+			SchemaName = "UsrHelper",
+			Body = "using System.Web;\nnamespace Terrasoft.Configuration { public class UsrHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the server rejected the save");
+		response.Warnings.Should().ContainSingle(because: "the findings help explain or fix the rejected body")
+			.Which.Should().Contain("csharp-netframework-api", because: "the System.Web using is reported");
+	}
+
+	[Test]
 	[Description("A dry run returns the warnings the save would give, and a clean body gives no warnings field (ENG-108584)")]
 	public void TryUpdateSchema_DryRun_ShouldReturnWarnings() {
 		// Arrange

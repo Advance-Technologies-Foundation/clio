@@ -177,6 +177,20 @@ internal class CSharpSchemaLinterTests {
 	}
 
 	[Test]
+	[Description("A private member earlier on a one-line body does not hide an unprefixed public type after it")]
+	public void SchemaPrefix_ShouldReport_PublicTypeAfterPrivateMemberOnSameLine() {
+		// Arrange
+		string source = "namespace N { public class UsrA { private int _x; } public class Helper { } }";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix);
+
+		// Assert
+		findings.Should().ContainSingle(because: "only the modifiers right before a declaration decide whether it is public")
+			.Which.Data.Should().Contain("name", "Helper");
+	}
+
+	[Test]
 	[Description("A file-scoped namespace puts its types at namespace level too, and the prefix matches case-insensitively")]
 	public void SchemaPrefix_ShouldReadFileScopedNamespace_AndMatchCaseInsensitively() {
 		// Arrange
@@ -320,6 +334,21 @@ internal class CSharpSchemaLinterTests {
 		// Assert
 		findings.Should().ContainSingle(because: "the lock may guard something else, so it is only noted")
 			.Which.Data.Should().Contain("advisory", true).And.Contain("guard", "Monitor.Enter");
+	}
+
+	[TestCase("public void Done() { Interlocked.Exchange(ref _done, 1); }")]
+	[TestCase("public bool Once() => Interlocked.CompareExchange(ref _done, 1, 0) == 0;")]
+	[TestCase("public bool IsDone() => Volatile.Read(ref _done) == 1;")]
+	[Description("A static flag handed by ref to a call that does not increment it is no counter")]
+	public void InProcessCounter_ShouldNotReport_StaticFlagPassedByRef(string member) {
+		// Arrange
+		string source = Schema("\t\tprivate static int _done;\n\t\t" + member, Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().BeEmpty(because: "only Interlocked.Increment, Decrement and Add step a number through ref");
 	}
 
 	[Test]

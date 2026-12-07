@@ -282,6 +282,28 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	}
 
 	[Test]
+	[Description("A failed save still returns the lint warnings, and the lint runs before the server-side create (ENG-108584)")]
+	public void TryCreate_ShouldReturnWarnings_WhenSaveFails() {
+		// Arrange
+		ArrangeSuccessfulCreate();
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>())
+			.Returns("""{"success": false, "errorInfo": {"message": "compile error"}}""");
+		var options = new SourceCodeSchemaCreateOptions {
+			SchemaName = "UsrMyHelper",
+			PackageName = "Custom",
+			Body = "using System.Web;\nnamespace Terrasoft.Configuration { public class UsrMyHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryCreate(options, out SourceCodeSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the server rejected the save");
+		response.Warnings.Should().ContainSingle(because: "the findings help explain or fix the rejected body")
+			.Which.Should().Contain("csharp-netframework-api", because: "the System.Web using is reported");
+	}
+
+	[Test]
 	[Description("A schema created from the platform template with a prefixed name gives no warnings (ENG-108584)")]
 	public void TryCreate_ShouldNotWarn_ForTemplateSchemaWithPrefixedName() {
 		// Arrange

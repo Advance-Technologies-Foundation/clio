@@ -31,6 +31,7 @@ public sealed class CSharpSchemaSaveLint : ICSharpSchemaSaveLint {
 	private readonly EnvironmentSettings _environmentSettings;
 	private readonly Func<EnvironmentSettings, ISysSettingsManager> _sysSettingsManagerFactory;
 	private readonly TimeSpan _readBudget;
+	private readonly Func<string, string, string, IReadOnlyList<PageBodyLintFinding>> _linter;
 
 	/// <summary>Initializes the lint for the environment the save command resolved.</summary>
 	/// <param name="environmentSettings">The environment the schema is saved to.</param>
@@ -39,21 +40,28 @@ public sealed class CSharpSchemaSaveLint : ICSharpSchemaSaveLint {
 		Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory)
 		: this(environmentSettings, sysSettingsManagerFactory, TimeSpan.FromSeconds(DefaultReadBudgetSeconds)) { }
 
-	/// <summary>Initializes the lint with an explicit read budget, so a test can prove the timeout branch quickly.</summary>
+	/// <summary>Initializes the lint with an explicit read budget and linter, so a test can prove the timeout and the
+	/// linter-failure branches quickly.</summary>
 	internal CSharpSchemaSaveLint(EnvironmentSettings environmentSettings,
-		Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory, TimeSpan readBudget) {
+		Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory, TimeSpan readBudget,
+		Func<string, string, string, IReadOnlyList<PageBodyLintFinding>> linter = null) {
 		_environmentSettings = environmentSettings;
 		_sysSettingsManagerFactory = sysSettingsManagerFactory
 			?? throw new ArgumentNullException(nameof(sysSettingsManagerFactory));
 		_readBudget = readBudget;
+		_linter = linter ?? CSharpSchemaLinter.Lint;
 	}
 
 	/// <inheritdoc />
 	public IReadOnlyList<string> Lint(string schemaName, string body) {
 		(string prefix, string skipReason) = ReadPrefix();
-		List<string> warnings = CSharpSchemaLinter.Lint(schemaName, body, prefix)
-			.Select(PageBodyAstLinter.FormatFinding)
-			.ToList();
+		List<string> warnings;
+		try {
+			warnings = _linter(schemaName, body, prefix).Select(PageBodyAstLinter.FormatFinding).ToList();
+		} catch (Exception exception) when (exception is not OperationCanceledException) {
+			// The lint only feeds warnings: a regex timeout or a heuristic bug costs the lint, never the save.
+			return [$"C# lint skipped: the linter failed ({exception.GetType().Name}), so the body was not checked."];
+		}
 		if (skipReason is not null) {
 			warnings.Add($"{CSharpSchemaLinter.RuleSchemaPrefix} skipped: {skipReason}, so the schema and type names were "
 				+ "not checked for the project prefix. Check them offline with "

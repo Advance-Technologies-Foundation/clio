@@ -24,8 +24,10 @@ dropped. The schema-name finding has line 0, as in the toolkit. The rules run on
 `lint-page --schema`. The save reads the prefix from the environment's `SchemaNamePrefix` within 15 s;
 an empty, failed or slow read skips `csharp-schema-prefix` with one warning, never a default prefix.
 `csharp-guid-literal` and `csharp-duplicate-listener` stay in the toolkit only: they need the run's
-other schemas. One deliberate difference: a `using System.Web.Http.Abstractions;` is not reported here
-(the toolkit's using pattern would report it).
+other schemas. Two deliberate differences, both false positives of the toolkit's patterns: a
+`using System.Web.Http.Abstractions;` is not reported here, and a static field counts as incremented
+through `ref` only in `Interlocked.Increment/Decrement/Add` (the toolkit takes any `ref x`, so a flag set
+with `Interlocked.Exchange` or read with `Volatile.Read` becomes a counter there).
 
 **Why it is this way** — one detection for every flow that saves server code, not only the migration,
 while the migration keeps deciding what blocks its gate.
