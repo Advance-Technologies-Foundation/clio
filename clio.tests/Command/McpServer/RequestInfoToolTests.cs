@@ -1081,6 +1081,9 @@ public sealed class RequestInfoToolTests {
 				ComponentRegistrySource.Cdn));
 		}
 
+		public Task<ComponentRegistryFetchResult?> TryGetCachedAsync(string version, CancellationToken cancellationToken = default) =>
+			Task.FromResult<ComponentRegistryFetchResult?>(null);
+
 		public Task<bool> RefreshAsync(string version, CancellationToken cancellationToken = default) {
 			return Task.FromResult(false);
 		}

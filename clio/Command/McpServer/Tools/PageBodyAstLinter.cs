@@ -87,19 +87,28 @@ internal static partial class PageBodyAstLinter {
 	/// <summary>
 	/// Walks the AST once and accumulates findings for every rule that triggers.
 	/// </summary>
-	public static IReadOnlyList<PageBodyLintFinding> Lint(Script ast) {
+	public static IReadOnlyList<PageBodyLintFinding> Lint(Script ast) => Lint(ast, PageLintOptions.Default);
+
+	/// <summary>
+	/// <see cref="Lint(Script)"/> with the inputs only some callers have: the documented request names, the page's
+	/// object, the client modules the page imports, and whether the report is capped.
+	/// </summary>
+	public static IReadOnlyList<PageBodyLintFinding> Lint(Script ast, PageLintOptions options) {
 		if (ast is null) {
 			return Array.Empty<PageBodyLintFinding>();
 		}
-		LintFindingBudget budget = new();
+		options ??= PageLintOptions.Default;
+		LintFindingBudget budget = new(options.Uncapped);
 		Visit(ast, default, depth: 0, budget);
 		HashSet<Node> factories = new(NodeReferenceComparer.Instance);
 		CollectFactoryFunctions(ast, factories, depth: 0);
 		HashSet<Node> sections = new(NodeReferenceComparer.Instance);
 		CollectSectionProperties(ast, factories, sections, depth: 0);
 		CheckUndefinedSectionCalls(ast, factories, sections, budget);
-		CheckCodeQuality(sections, budget);
+		CheckCodeQuality(sections, options, budget);
 		CheckDesignerReadonlyBindings(factories, budget);
+		CheckPageConfig(ast, factories, options, budget);
+		CheckFieldChangeSaves(ast, factories, options, budget);
 		budget.AppendSummaries();
 		return budget.Findings;
 	}
@@ -381,7 +390,10 @@ internal static partial class PageBodyAstLinter {
 	/// wide body cannot allocate the long interpolated strings it will never show; what does not fit is
 	/// counted and collapses into one summary finding per rule.
 	/// </summary>
-	private sealed class LintFindingBudget {
+	private sealed class LintFindingBudget(bool uncapped = false) {
+
+		/// <summary>True for <c>lint-page</c>, which hands every finding to its caller.</summary>
+		public bool Uncapped => uncapped;
 
 		private readonly List<PageBodyLintFinding> _findings = new();
 		private readonly Dictionary<string, int> _reported = new(StringComparer.Ordinal);
@@ -398,6 +410,10 @@ internal static partial class PageBodyAstLinter {
 		/// </summary>
 		private bool TryReserve(string rule, LintSeverity severity, int line, int column){
 			_reported.TryGetValue(rule, out int reported);
+			if (uncapped) {
+				_reported[rule] = reported + 1;
+				return true;
+			}
 			bool fitsOverall = severity == LintSeverity.Error || _findings.Count < MaxFindingsTotal;
 			if (!fitsOverall || reported >= MaxFindingsPerRule) {
 				RecordSuppressed(rule, severity, line, column);
@@ -408,8 +424,9 @@ internal static partial class PageBodyAstLinter {
 		}
 
 		/// <summary>Adds a finding whose slot was already claimed with <see cref="TryReserve"/>.</summary>
-		private void AddReserved(string rule, LintSeverity severity, int line, int column, string message) =>
-			_findings.Add(new PageBodyLintFinding(rule, severity, line, column, message));
+		private void AddReserved(string rule, LintSeverity severity, int line, int column, string message,
+			IReadOnlyDictionary<string, object> data = null) =>
+			_findings.Add(new PageBodyLintFinding(rule, severity, line, column, message, data));
 
 		/// <summary>
 		/// Reserves and adds in one step. <paramref name="message"/> is a factory on purpose: it runs only
@@ -421,6 +438,23 @@ internal static partial class PageBodyAstLinter {
 				AddReserved(rule, severity, line, column, message());
 			}
 		}
+
+		/// <summary>
+		/// <see cref="TryAdd(string, LintSeverity, int, int, Func{string})"/> for a finding that carries
+		/// <see cref="PageBodyLintFinding.Data"/>; both factories run only when the finding is kept.
+		/// </summary>
+		public void TryAdd(string rule, LintSeverity severity, int line, int column,
+			Func<string> message, Func<IReadOnlyDictionary<string, object>> data){
+			if (TryReserve(rule, severity, line, column)) {
+				AddReserved(rule, severity, line, column, message(), data());
+			}
+		}
+
+		/// <summary>Adds a finding at a node's start.</summary>
+		public void TryAdd(string rule, Node at, Func<string> message,
+			Func<IReadOnlyDictionary<string, object>> data = null) =>
+			TryAdd(rule, LintSeverity.Warning, at.Location.Start.Line, at.Location.Start.Column + 1, message,
+				data ?? (() => null));
 
 		/// <summary>Counts one finding that will not be shown, and remembers where it sat.</summary>
 		private void RecordSuppressed(string rule, LintSeverity severity, int line, int column){
@@ -598,9 +632,10 @@ internal static partial class PageBodyAstLinter {
 	private readonly record struct OmittedCallLocation(int Line, int Column);
 
 	/// <summary>
-	/// Accumulates the rule's findings so the dedupe and the cap apply across the whole walk.
+	/// Accumulates the rule's findings so the dedupe and the cap apply across the whole walk. Uncapped
+	/// (<c>lint-page</c>) reports every distinct name; the cap applies to validate-page and the save paths only.
 	/// </summary>
-	private sealed class UndefinedCallBudget {
+	private sealed class UndefinedCallBudget(bool uncapped = false) {
 
 		private readonly HashSet<string> _omitted = new(StringComparer.Ordinal);
 		private readonly HashSet<string> _reported = new(StringComparer.Ordinal);
@@ -628,7 +663,7 @@ internal static partial class PageBodyAstLinter {
 				OmittedOccurrenceCount++;
 				return false;
 			}
-			if (_reported.Count >= MaxUndefinedSectionCallNames) {
+			if (!uncapped && _reported.Count >= MaxUndefinedSectionCallNames) {
 				// Bounded on purpose. This set exists only to count DISTINCT omitted names for the one summary
 				// line, and a generated page can carry tens of thousands of them: 50,000 distinct names retained
 				// about 2.94 MB and 100,000 about 6.07 MB while the response still returned 21 findings. Past the
@@ -695,7 +730,7 @@ internal static partial class PageBodyAstLinter {
 			unconditional: true);
 		DeclareBlockNames(ast.Body, scriptScope, depth: 0, assignmentsAlwaysRun: true);
 		CheckDesignerUnsafeFactoryStatements(factories, budget);
-		SectionScanState state = new(globalScope, factories, sections, budget, new UndefinedCallBudget());
+		SectionScanState state = new(globalScope, factories, sections, budget, new UndefinedCallBudget(budget.Uncapped));
 		ScanForUndefinedSectionCalls(ast, scriptScope, insideSection: false, depth: 0, strict,
 			unconditional: true, state);
 		if (state.DistinctNameBudget.OmittedOccurrenceCount > 0
@@ -1410,25 +1445,9 @@ internal static partial class PageBodyAstLinter {
 	//     request — is not seen, since detecting it needs inter-procedural data-flow analysis, so such a scoped
 	//     handler is still warned. The proxy trades these residuals for catching the common shapes.
 	private static void CheckUnscopedAttributeChangeHandler(ObjectExpression obj, int depth, LintFindingBudget budget) {
-		Property requestProp = null;
-		Property handlerProp = null;
-		foreach (Node element in obj.Properties) {
-			// Accept BOTH init properties (`handler: (r, n) => {}`) AND shorthand methods
-			// (`async handler(r, n) {}`) — TryGetInitProperty rejects methods, which would MISS the genuine
-			// bug when `handler` is written as a shorthand method.
-			if (!TryGetEntryProperty(element, out Property prop, out string key)) {
-				continue;
-			}
-			if (key == "request") {
-				requestProp = prop;
-			} else if (key == "handler") {
-				handlerProp = prop;
-			}
-		}
-		if (requestProp?.Value is not Literal { Value: "crt.HandleViewModelAttributeChangeRequest" }) {
-			return;
-		}
-		if (handlerProp?.Value is not IFunction handlerFn) {
+		// Accepts BOTH init properties (`handler: (r, n) => {}`) AND shorthand methods (`async handler(r, n) {}`): a
+		// method-form `handler` is legitimate, and missing it would miss the genuine bug.
+		if (!TryReadAttributeChangeHandler(obj, out Property requestProp, out IFunction handlerFn)) {
 			return;
 		}
 		bool referencesAttributeName = false;
@@ -1690,9 +1709,15 @@ internal enum LintSeverity {
 /// One finding emitted by <see cref="PageBodyAstLinter"/>. Line and column are
 /// 1-based, consistent with <see cref="PageBodySyntaxValidationResult"/>.
 /// </summary>
+/// <remarks>
+/// <see cref="Data"/> carries the facts a caller decides severity from (the toolkit's migration gate maps a rule's
+/// severity from them): for example the record id and its count of a <c>guid-literal-data-reference</c>. Null when the
+/// rule records none. The text surfaces (validate-page, the save warnings) render only the message.
+/// </remarks>
 internal readonly record struct PageBodyLintFinding(
 	string Rule,
 	LintSeverity Severity,
 	int Line,
 	int Column,
-	string Message);
+	string Message,
+	IReadOnlyDictionary<string, object> Data = null);

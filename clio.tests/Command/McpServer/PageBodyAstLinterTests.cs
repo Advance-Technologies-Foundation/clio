@@ -309,6 +309,27 @@ internal class PageBodyAstLinterTests {
 			because: "the operator has to know the report is partial and by how much");
 	}
 
+	[Test]
+	[Description("Uncapped (lint-page) lists every distinct undeclared name with its location and adds no summary")]
+	public void Lint_ShouldListEveryUndefinedCallName_WhenUncapped() {
+		// Arrange
+		int total = PageBodyAstLinter.MaxUndefinedSectionCallNames * 3;
+		string manyNames = string.Concat(Enumerable.Range(0, total).Select(i => $"broken{i}(); "));
+		string body =
+			"define(\"X\", [], function() { return { handlers: [{ request: \"crt.HandleViewModelInitRequest\", " +
+			"handler: async (request, next) => { " + manyNames + "return next?.handle(request); } }], " +
+			"converters: {}, validators: {} }; });";
+
+		// Act
+		List<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(ParseOrThrow(body), new PageLintOptions {Uncapped = true})
+			.Where(f => f.Rule == PageBodyAstLinter.RuleUndefinedSectionCall).ToList();
+
+		// Assert
+		findings.Should().HaveCount(total, because: "lint-page hands every undeclared call's location to its caller");
+		findings.Should().NotContain(f => f.Message.Contains("further"),
+			because: "nothing is omitted, so there is no summary finding");
+	}
+
 	[TestCase("try { } catch (handleIt) { handleIt(); }", TestName = "catch clause parameter")]
 	[TestCase("for (const step of []) { step(); }", TestName = "for-of loop head")]
 	[TestCase("if (true) { var later = function() { return 1; }; } later();", TestName = "var hoisted out of a block")]
