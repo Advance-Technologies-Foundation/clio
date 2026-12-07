@@ -230,10 +230,17 @@ jobs:
           }
 
           $reportedVersionText = "$reportedVersion".Trim()
-          $reportedVersionMatch = [regex]::Match($reportedVersionText, "\d+\.\d+\.\d+\.\d+")
+          # `clio info --clio` also prints the auto-updater's notices on the same stream, e.g.
+          # "Tool 'clio' (version '8.1.0.164') is already installed. [INF] - clio:   8.1.0.166" or
+          # "[INF] - clio:   8.1.0.165 Tool 'clio' was successfully updated from version ... to ...".
+          # The first version number in the text is therefore NOT reliably the packaged one (it made
+          # the 8.1.0.166 release fail with "got '8.1.0.164'"). Anchor on the "clio:" label, which
+          # prefixes only the version the tool reports about itself.
+          $reportedVersionMatch = [regex]::Match($reportedVersionText, "clio:\s*(?<v>\d+\.\d+\.\d+\.\d+)")
           if (-not $reportedVersionMatch.Success) {
-            throw "Packaged tool did not contain a semantic version. Output: '$reportedVersionText'."
+            throw "Packaged tool did not report a 'clio: X.Y.Z.W' version. Output: '$reportedVersionText'."
           }
+          $reportedVersionMatch = $reportedVersionMatch.Groups['v']
 
           if ($reportedVersionMatch.Value -ne $version) {
             throw "Packaged tool version mismatch. Expected '$version', got '$($reportedVersionMatch.Value)' from '$reportedVersionText'."
