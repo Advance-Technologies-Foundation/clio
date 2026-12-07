@@ -72,6 +72,7 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 
 	public override int Execute(GetEntitySchemaPropertiesOptions options) {
 		try {
+			options.ResolveEffectiveLiveEditing = true;
 			EntitySchemaPropertiesInfo properties = GetSchemaProperties(options);
 			WriteSchemaProperties(properties, string.IsNullOrWhiteSpace(options.Package));
 			return 0;
@@ -83,7 +84,6 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 
 	internal virtual EntitySchemaPropertiesInfo GetSchemaProperties(GetEntitySchemaPropertiesOptions options) {
 		Validate(options);
-		options.ResolveEffectiveLiveEditing = true;
 		EntitySchemaPropertiesInfo properties = _columnManager.GetSchemaProperties(options);
 		return options.RequiredOnly
 			? properties with { Columns = properties.Columns?.Where(column => column.Required).ToArray() ?? [] }
@@ -151,8 +151,8 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 	}
 
 	/// <summary>
-	/// The merged runtime read cannot carry Enable live data update, so a bare <c>&lt;unknown&gt;</c> there
-	/// would leave the user without a way to get the value; point at the package-scoped read instead.
+	/// A merged read reports Enable live data update as unknown only when the full-hierarchy read could not prove
+	/// it, so a bare <c>&lt;unknown&gt;</c> there would hide why; name the reason instead.
 	/// </summary>
 	private static string FormatLiveEditing(bool? value, bool isMergedRead) {
 		return !value.HasValue && isMergedRead ? MergedLiveEditingHint : FormatBoolean(value);

@@ -3,6 +3,8 @@ description: Enable live data update (useLiveEditing) is OR across package layer
 applies-to:
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaColumnManager.cs
   - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaDesignerClient.cs
+  - clio/Command/EntitySchemaDesigner/EntitySchemaDesignerDtos.cs
+  - clio/Command/SetEntitySchemaPropertiesCommand.cs
   - clio/Command/GetEntitySchemaPropertiesCommand.cs
 ticket: ENG-108906
 date: 2026-12-07

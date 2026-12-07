@@ -2289,6 +2289,48 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read times out or the transport fails.")]
+	[TestCaseSource(nameof(FullHierarchyTransportFailures))]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyTransportFails(Exception failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a timed-out or unreachable extra read leaves the flag unknown instead of failing the merged read");
+		result.Columns.Should().NotBeEmpty(because: "the merged columns must still be returned");
+	}
+
+	private static IEnumerable<Exception> FullHierarchyTransportFailures() {
+		yield return new System.Threading.Tasks.TaskCanceledException("The request timed out.");
+		yield return new HttpRequestException("Connection refused.");
+		yield return new AggregateException(new System.Threading.Tasks.TaskCanceledException("The request timed out."));
+	}
+
+	[Test]
+	[Description("Skips the full-hierarchy read and reports unknown live editing when the runtime read returned no schema UId.")]
+	public void GetSchemaProperties_SkipsFullHierarchyRead_WhenRuntimeSchemaUIdIsEmpty() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema() with { UId = Guid.Empty });
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(because: "without a schema UId there is nothing to read the full hierarchy for");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[Test]
 	[Description("Does not swallow an expired session during the full-hierarchy read.")]
 	public void GetSchemaProperties_Throws_WhenFullHierarchyReadFindsExpiredSession() {
 		// Arrange

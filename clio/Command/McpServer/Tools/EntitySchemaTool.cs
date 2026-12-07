@@ -610,7 +610,8 @@ public sealed class GetEntitySchemaPropertiesTool(
 			Environment = args.EnvironmentName,
 			Package = args.PackageName,
 			SchemaName = args.SchemaName,
-			RequiredOnly = args.RequiredOnly
+			RequiredOnly = args.RequiredOnly,
+			ResolveEffectiveLiveEditing = true
 		};
 
 		GetEntitySchemaPropertiesCommand resolvedCommand = ResolveCommand<GetEntitySchemaPropertiesCommand>(options);

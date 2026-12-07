@@ -28,7 +28,56 @@ internal class RemoteEntitySchemaDesignerClientTests
 			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc");
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignItem)
 			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchemaDesignItem");
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema)
+			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
 		_client = new RemoteEntitySchemaDesignerClient(_applicationClient, new JsonConverter(), _serviceUrlBuilder);
+	}
+
+	[Test]
+	[Description("Posts one best-effort GetSchema request by schema UId with useFullHierarchy and maps the live-editing flag and the full-hierarchy marker from the answer.")]
+	public void TryGetFullHierarchyLiveEditing_PostsFullHierarchyRequestAndMapsTheAnswer() {
+		// Arrange
+		Guid schemaUId = Guid.Parse("25d7c1ab-1de0-4501-b402-02e0e5a72d6e");
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("{\"success\":true,\"schema\":{\"name\":\"Account\",\"useLiveEditing\":true,\"useFullHierarchy\":true,\"isFullHierarchyDesignSchema\":true,\"columns\":[]}}");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(schemaUId, new RemoteCommandOptions());
+
+		// Assert
+		response!.Schema.UseLiveEditing.Should().BeTrue(because: "useLiveEditing from the answer must reach the caller");
+		response.Schema.IsFullHierarchyDesignSchema.Should().BeTrue(
+			because: "the full-hierarchy marker decides whether a false answer can be trusted");
+		_applicationClient.Received(1).ExecutePostRequest(
+			"http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchema",
+			Arg.Is<string>(body => IsFullHierarchyRequestFor(body, schemaUId)),
+			RemoteEntitySchemaDesignerClient.FullHierarchyLiveEditingTimeoutMilliseconds,
+			1,
+			Arg.Any<int>());
+	}
+
+	private static bool IsFullHierarchyRequestFor(string body, Guid schemaUId) {
+		Newtonsoft.Json.Linq.JObject request = Newtonsoft.Json.Linq.JObject.Parse(body);
+		return request.Value<string>("schemaUId") == schemaUId.ToString()
+			&& request.Value<bool>("useFullHierarchy");
+	}
+
+	[Test]
+	[Description("Returns null instead of throwing when the GetSchema endpoint answers with an HTML page.")]
+	public void TryGetFullHierarchyLiveEditing_ReturnsNull_WhenServerAnswersWithMarkup() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("<html><body>Request Error</body></html>");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(Guid.NewGuid(), new RemoteCommandOptions());
+
+		// Assert
+		response.Should().BeNull(because: "a site that cannot answer the full-hierarchy read leaves the flag unknown");
 	}
 
 	[Test]

@@ -45,7 +45,7 @@ EXAMPLES
     # Read the merged/effective schema (all packages) - recommended for column discovery
     clio get-entity-schema-properties -e dev --schema-name Account
 
-    # Read a single package layer's slice, including Enable live data update
+    # Read a single package layer's slice (its own use-live-editing, not the effective value)
     clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle
 
     # Read only required columns
@@ -70,9 +70,9 @@ NOTES
       authoritative). A few fields are not exposed by the by-name runtime endpoint and are
       reported as null in this mode (so a machine consumer can tell "unavailable" apart from
       a real value, and the CLI prints <unknown>): parent schema name, indexes count, SSP
-      availability, use record deactivation, and use deny record rights. Use live
-      editing is resolved separately (see above).
+      availability, use record deactivation, and use deny record rights.
       Supply --package to read those authoritative values from a single package layer
+      Use live editing is resolved separately (see above).
     - the color column (primary-color-column-name; CLI: "Primary color column:") is the
       Color-typed column Freedom UI colors records from, for example lookup values; null when
       the schema has none. In the merged view it comes from the runtime schema and has not yet

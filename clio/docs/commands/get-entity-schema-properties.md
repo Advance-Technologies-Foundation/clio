@@ -75,7 +75,7 @@ clio get-entity-schema-properties -e dev --schema-name Account
 # Read only required columns
 clio get-entity-schema-properties -e dev --schema-name Contact --required-only
 
-# Read a single package layer's slice, including Enable live data update
+# Read a single package layer's slice (its own use-live-editing, not the effective value)
 clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle
 ```
 
@@ -105,8 +105,8 @@ from the schema summary object
   programmatic consumer can distinguish "unavailable" from a genuine value rather
   than reading a misleading `false`/`0`): `parent-schema-name`, `indexes-count`,
   `ssp-available`, `use-record-deactivation`, and `use-deny-record-rights`.
-  `use-live-editing` is resolved separately (see above).
   Supply `--package` to read those authoritative values from a single package layer
+  `use-live-editing` is resolved separately (see above).
 - the color column (`primary-color-column-name`; CLI: `Primary color column:`) is the
   `Color`-typed column Freedom UI colors records from, for example lookup values; `null`
   when the schema has none. In the merged view it comes from the runtime schema and has not

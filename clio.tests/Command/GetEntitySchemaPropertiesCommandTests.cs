@@ -155,6 +155,24 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 	}
 
 	[Test]
+	[Description("Leaves the effective live-editing read off when an internal caller (sync-schemas convergence) uses GetSchemaProperties for columns only.")]
+	public void GetSchemaProperties_DoesNotRequestEffectiveLiveEditing_WhenCalledInternally() {
+		// Arrange
+		GetEntitySchemaPropertiesOptions options = new() {
+			SchemaName = "Account"
+		};
+
+		// Act
+		_ = _command.GetSchemaProperties(options);
+
+		// Assert
+		options.ResolveEffectiveLiveEditing.Should().BeFalse(
+			because: "only the CLI entry point and the MCP tool pay for the extra full-hierarchy read");
+		_columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(received =>
+			!received.ResolveEffectiveLiveEditing));
+	}
+
+	[Test]
 	[Description("Prints the effective Enable live data update value a merged read resolved, instead of the unknown hint.")]
 	public void Execute_PrintsEffectiveLiveEditing_WhenMergedReadResolvesIt() {
 		// Arrange

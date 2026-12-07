@@ -701,13 +701,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			if (schema == null) {
 				return null;
 			}
-			return schema.UseLiveEditing || schema.IsFullHierarchyDesignSchema ? schema.UseLiveEditing : null;
-		} catch (Exception exception) when (exception is not SessionExpiredServiceResponseException
-			and (InvalidOperationException
-				or HttpRequestException
-				or TaskCanceledException
-				or JsonException
-				or Newtonsoft.Json.JsonException)) {
+			return (schema.UseLiveEditing || schema.IsFullHierarchyDesignSchema) ? schema.UseLiveEditing : null;
+		} catch (Exception exception) when (IsBestEffortReadFailure(exception)) {
 			_logger.WriteDebug($"Effective Enable live data update could not be read: {exception.Message}");
 			return null;
 		}
@@ -735,6 +730,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or TaskCanceledException) {
 			throw new EntitySchemaDesignerException(exception.Message, exception);
 		}
+	}
+
+	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
+	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
+	private static bool IsBestEffortReadFailure(Exception exception) {
+		if (exception is AggregateException aggregate) {
+			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
+			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);
+		}
+		return exception is not SessionExpiredServiceResponseException
+			and (InvalidOperationException
+				or HttpRequestException
+				or TaskCanceledException
+				or JsonException
+				or Newtonsoft.Json.JsonException);
 	}
 
 	private static EntitySchemaPropertyColumnInfo MapRuntimePropertyColumn(RuntimeEntitySchemaColumnResult column) {

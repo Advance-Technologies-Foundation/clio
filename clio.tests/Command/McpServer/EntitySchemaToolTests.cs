@@ -342,6 +342,8 @@ public sealed class EntitySchemaToolTests {
 		// Assert
 		commandResolver.Received(1).Resolve<GetEntitySchemaPropertiesCommand>(Arg.Is<GetEntitySchemaPropertiesOptions>(
 			options => options.Environment == "dev" && options.Package == null && options.SchemaName == "Account"));
+		columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(
+			options => options.ResolveEffectiveLiveEditing));
 	}
 
 	[Test]
