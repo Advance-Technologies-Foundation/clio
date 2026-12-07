@@ -98,7 +98,8 @@ any string literal of the page or its modules as a sender in `request-without-se
 delay that is not finite, at most 0 or over 2147483647 ms: a browser timer runs it at once, and a non-finite number
 in a finding's `data` cannot be written as JSON (`lint-page` would lose the whole report).
 The conformance corpus `clio.tests/Command/McpServer/Fixtures/lint-conformance/` pins the expected
-findings of all 21 rules on synthetic fixtures; port a changed toolkit fixture there.
+findings of all 21 page rules (and of the three C# source-schema rules, see
+`csharp-schema-lint-mirrors-toolkit-csharp-engine.md`) on synthetic fixtures; port a changed toolkit fixture there.
 Nothing shares code between the two: the toolkit engine parses the built page itself with its own
 vendored acorn.
 

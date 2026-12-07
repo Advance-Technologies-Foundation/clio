@@ -22,6 +22,15 @@ When both are provided, --body-file takes precedence.
 
 Use --dry-run to validate and resolve the schema without saving.
 
+Before the save the body is linted with the C# rules of `lint-page --schema`
+(`csharp-netframework-api`, `csharp-schema-prefix`, `csharp-in-process-counter`), the prefix
+read from the environment's `SchemaNamePrefix` system setting. Findings never stop the save:
+they come back in the response's `warnings` list, one line each
+(`line <n>, column <n>: <rule> — <message>`; the schema-name finding is at line 0), and the
+field is omitted when there are none. When the prefix cannot be read in 15 seconds, fails, or is
+empty, `csharp-schema-prefix` is skipped and one more warning says why.
+A dry run returns the same warnings, so the body can be checked without saving it.
+
 ## Synopsis
 
 ```bash

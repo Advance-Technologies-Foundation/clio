@@ -15,7 +15,7 @@ namespace Clio.Command;
 /// Options for the <c>lint-page</c> command.
 /// </summary>
 [Verb("lint-page",
-	HelpText = "Lint a Freedom UI page body and its client modules offline and print every finding as JSON")]
+	HelpText = "Lint a Freedom UI page body, its client modules and C# source-code schemas offline and print every finding as JSON")]
 public sealed class LintPageOptions {
 
 	/// <summary>Gets or sets the path of the page body file (the <c>body.js</c> get-page writes).</summary>
