@@ -298,6 +298,93 @@ public sealed class AppTargetPackageResolverTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("A blank or unparseable CurrentPackageId setting on the base application cannot be predicted: Predict throws AppTargetPackageNotPredictableException and FindEditableCurrentPackage returns null.")]
+	[TestCase("")]
+	[TestCase("not-a-guid")]
+	[TestCase("00000000-0000-0000-0000-000000000000")]
+	public void Predict_ShouldThrowNotPredictable_WhenBaseApplicationCurrentPackageIdIsBlank(string currentPackageId) {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("BaseApplication").Returns(ApplicationId);
+		_sysSettingsManager.GetSysSettingValueByCode("CurrentPackageId").Returns(currentPackageId);
+		RespondToSelects();
+
+		// Act
+		Action predict = () => Predict();
+		AppPackageReference? package = _sut.FindEditableCurrentPackage(_client, _serviceUrlBuilder,
+			_sysSettingsManager, ApplicationId);
+
+		// Assert
+		predict.Should().Throw<AppTargetPackageNotPredictableException>(
+				because: "a setting that names no package leaves nothing to predict")
+			.WithMessage("*CurrentPackageId*does not point at a package*");
+		package.Should().BeNull(because: "get-app-info reports a missing current package, not a crash");
+		_requestBodies.Should().BeEmpty(because: "nothing is read when the setting names no package");
+	}
+
+	[Test]
+	[Description("A CurrentPackageId setting on the base application that points at a missing package cannot be predicted: Predict throws AppTargetPackageNotPredictableException and FindEditableCurrentPackage returns null.")]
+	public void Predict_ShouldThrowNotPredictable_WhenBaseApplicationCurrentPackageIdIsNotFound() {
+		// Arrange
+		const string currentPackageUId = "a00051f4-cde3-4f3f-b08e-c5ad1a5c735a";
+		_sysSettingsManager.GetSysSettingValueByCode("BaseApplication").Returns(ApplicationId);
+		_sysSettingsManager.GetSysSettingValueByCode("CurrentPackageId").Returns(currentPackageUId);
+		RespondToSelects(sysPackageRows: "[]");
+
+		// Act
+		Action predict = () => Predict();
+		AppPackageReference? package = _sut.FindEditableCurrentPackage(_client, _serviceUrlBuilder,
+			_sysSettingsManager, ApplicationId);
+
+		// Assert
+		predict.Should().Throw<AppTargetPackageNotPredictableException>(
+				because: "the setting points at a package that does not exist")
+			.WithMessage($"*{currentPackageUId}*was not found*");
+		package.Should().BeNull(because: "get-app-info reports a missing current package, not a crash");
+	}
+
+	[Test]
+	[Description("FindEditableCurrentPackage lets a failed SysPackageInInstalledApp read propagate instead of reporting it as no editable current package.")]
+	public void FindEditableCurrentPackage_ShouldPropagateReadFailure_WhenPackageLinkReadFails() {
+		// Arrange
+		_client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":false,"errorInfo":{"message":"Access denied to SysPackageInInstalledApp"}}""");
+
+		// Act
+		Action act = () => _sut.FindEditableCurrentPackage(_client, _serviceUrlBuilder, _sysSettingsManager,
+			ApplicationId);
+
+		// Assert
+		InvalidOperationException exception = act.Should().Throw<InvalidOperationException>(
+				because: "a failed read must not look like an application without an editable current package")
+			.Which;
+		exception.Should().NotBeOfType<AppTargetPackageNotPredictableException>(
+			because: "only a configuration that names no package is reported as unpredictable");
+		exception.Message.Should().Contain("Access denied", because: "the read failure reaches the caller unchanged");
+	}
+
+	[Test]
+	[Description("Several editable primary packages without an editable current link make the prediction ambiguous and list them; FindEditableCurrentPackage returns null.")]
+	public void Predict_ShouldBeAmbiguous_WhenSeveralEditablePrimaryPackagesQualify() {
+		// Arrange
+		RespondToSelects(links: Links(
+			Link("b-uid", "UsrBeta", primary: true),
+			Link("a-uid", "UsrAlpha", primary: true),
+			Link("c-uid", "UsrGamma")));
+
+		// Act
+		AppTargetPackagePrediction prediction = Predict();
+		AppPackageReference? package = _sut.FindEditableCurrentPackage(_client, _serviceUrlBuilder,
+			_sysSettingsManager, ApplicationId);
+
+		// Assert
+		prediction.Kind.Should().Be(AppTargetPackageKind.Ambiguous,
+			because: "the platform picks the first editable primary package in storage order");
+		prediction.Candidates.Should().Equal(["UsrAlpha", "UsrBeta"],
+			because: "only the primary packages are candidates, the non-primary editable package is not");
+		package.Should().BeNull(because: "an ambiguous outcome is not an editable current package");
+	}
+
+	[Test]
 	[Description("FindSectionPackage uses the supplied timeout for the SysModuleEntity_<Code> binding and app-package link reads and returns the package that ships the binding.")]
 	public void FindSectionPackage_ShouldReturnBindingPackage_WhenBindingExists() {
 		// Arrange

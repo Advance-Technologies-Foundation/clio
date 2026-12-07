@@ -2332,6 +2332,180 @@ public sealed class ApplicationSectionCreateServiceTests {
 			default(string)!, default, default, default(AppPackageReference)!);
 	}
 
+	private void ArrangePredictionFailure(Exception predictionException) =>
+		_appTargetPackageResolver.Predict(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<ISysSettingsManager>(), Arg.Any<string>())
+			.Returns<AppTargetPackagePrediction>(_ => throw predictionException);
+
+	[Test]
+	[Description("ENG-107381: without package-name a failed, non-retryable prediction does not block the create: the section is created against an empty before-snapshot, and the result warns that the package could not be predicted.")]
+	public void CreateSection_ShouldCreateWithWarning_WhenPredictionFailsWithoutPackageName() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePredictionFailure(new InvalidOperationException("SelectQuery failed: Access denied to SysPackageInInstalledApp"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.Section.Code.Should().Be("UsrOrders", because: "a failed prediction must not block the section create");
+		result.PackageName.Should().Be("UsrOrdersApp", because: "the package is reported from the section's data binding");
+		result.Warnings.Should().Contain(warning => warning.Contains("could not be predicted", StringComparison.Ordinal)
+				&& warning.Contains("Access denied to SysPackageInInstalledApp", StringComparison.Ordinal),
+			because: "the caller must learn why the package was not predicted");
+		// Only the after-snapshot of the landing package is loaded; the before-snapshot is the empty one.
+		_applicationInfoService.Received(1).GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			Arg.Any<AppPackageReference>());
+		_applicationInfoService.Received(1).GetApplicationInfo("sandbox", null, "UsrOrdersApp",
+			new AppPackageReference("pkg-uid", "UsrOrdersApp"));
+	}
+
+	[Test]
+	[Description("ENG-107381: with package-name a failed prediction is a refusal before any insert, because the requested package cannot be confirmed.")]
+	public void CreateSection_ShouldRefuseBeforeInsert_WhenPredictionFailsWithPackageName() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePredictionFailure(new InvalidOperationException("SelectQuery failed: Access denied to SysPackageInInstalledApp"));
+		ApplicationSectionCreateRequest request = CreateReuseEntityRequest() with { PackageName = "UsrOrdersApp" };
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", request);
+
+		// Assert
+		InvalidOperationException exception = action.Should().Throw<InvalidOperationException>(
+				because: "a package-name that cannot be checked against the platform's choice must not be inserted")
+			.Which;
+		exception.Should().NotBeOfType<ApplicationSectionCreateException>(
+			because: "the prediction failure itself is rethrown, not wrapped as a retryable preparation failure");
+		exception.Message.Should().Contain("Access denied to SysPackageInInstalledApp",
+			because: "the caller must see why the requested package could not be checked");
+		AssertNoSectionInsertWasSent();
+		_applicationInfoService.DidNotReceiveWithAnyArgs().GetApplicationInfo(
+			default(string)!, default, default, default(AppPackageReference)!);
+	}
+
+	[Test]
+	[Description("ENG-107381: a retryable prediction failure (a timeout) is not downgraded to a warning: it fails as a side-effect-free preparation failure before any insert.")]
+	public void CreateSection_ShouldFailAsPreparationFailure_WhenPredictionFailsWithRetryableError() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePredictionFailure(new WebException("The operation has timed out.", WebExceptionStatus.Timeout));
+
+		// Act
+		Action action = () => _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		action.Should().Throw<ApplicationSectionCreateException>(
+				because: "a transient failure must be retried by the caller, not hidden behind a warning")
+			.Where(exception => exception.FailureClass == ApplicationSectionCreateFailureClass.CreatioTimeout
+				&& exception.SectionCreated == false
+				&& exception.Message.Contains("preparation step failed", StringComparison.Ordinal));
+		AssertNoSectionInsertWasSent();
+	}
+
+	[Test]
+	[Description("ENG-107381: with an ambiguous prediction the before-snapshot is empty, so the result keeps only the section's own <code>_ pages and finds the section entity by the section code, not the first entity of the landing package.")]
+	public void CreateSection_ShouldReturnOnlySectionContent_WhenPredictionIsAmbiguousAndBindingIsFound() {
+		// Arrange
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.Ambiguous, null, null,
+			["UsrAlpha", "UsrBeta"]));
+		SetUpNewEntityCreateWithoutEntityReadback();
+		AppPackageReference landingPackage = new("land-uid", "UsrAlpha");
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(landingPackage);
+		_applicationInfoService.GetApplicationInfo("sandbox", null, "UsrOrdersApp", landingPackage)
+			.Returns(new ApplicationInfoResult(
+				"land-uid", "UsrAlpha",
+				[
+					new ApplicationEntityInfoResult("existing-entity-uid", "UsrInvoices", "Invoices", []),
+					new ApplicationEntityInfoResult("entity-uid", "UsrOrders", "Orders", [])
+				],
+				[
+					new PageListItem { SchemaName = "UsrInvoices_FormPage", UId = "page-existing", PackageName = "UsrAlpha" },
+					new PageListItem { SchemaName = "UsrOrders_FormPage", UId = "page-form", PackageName = "UsrAlpha" },
+					new PageListItem { SchemaName = "UsrOrders_ListPage", UId = "page-list", PackageName = "UsrAlpha" }
+				],
+				"app-id", "Orders App", "UsrOrdersApp", "8.3.0"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateNewEntityRequest() with {
+			Code = "UsrOrders"
+		});
+
+		// Assert
+		result.PackageName.Should().Be("UsrAlpha", because: "the binding names the landing package");
+		result.Entity.Should().NotBeNull(because: "the section entity is in the landing package");
+		result.Entity!.Name.Should().Be("UsrOrders",
+			because: "the empty before-snapshot cannot tell entities apart, so the section code names the entity");
+		result.Pages.Select(page => page.SchemaName).Should().BeEquivalentTo(
+			["UsrOrders_FormPage", "UsrOrders_ListPage"],
+			because: "pre-existing pages of the landing package are not the section's pages");
+	}
+
+	[Test]
+	[Description("ENG-107381: with a NewPackage prediction the empty before-snapshot is exact, so every page of the new package is reported without the <code>_ prefix filter.")]
+	public void CreateSection_ShouldReturnAllPagesOfNewPackage_WhenPredictionIsNewPackage() {
+		// Arrange
+		SetUpSuccessfulCreateWithReadbackCapture();
+		ArrangePrediction(new AppTargetPackagePrediction(AppTargetPackageKind.NewPackage, null, null, []));
+		AppPackageReference landingPackage = new("new-uid", "UsrPackagesApp");
+		_appTargetPackageResolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(),
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(landingPackage);
+		_applicationInfoService.GetApplicationInfo("sandbox", null, "UsrOrdersApp", landingPackage)
+			.Returns(new ApplicationInfoResult(
+				"new-uid", "UsrPackagesApp",
+				[new ApplicationEntityInfoResult("entity-uid", "UsrOrders", "Orders", [])],
+				[
+					new PageListItem { SchemaName = "UsrOrders_FormPage", UId = "page-form", PackageName = "UsrPackagesApp" },
+					new PageListItem { SchemaName = "UsrPackagesApp_Home", UId = "page-home", PackageName = "UsrPackagesApp" }
+				],
+				"app-id", "Orders App", "UsrOrdersApp", "8.3.0"));
+
+		// Act
+		ApplicationSectionCreateResult result = _sut.CreateSection("sandbox", CreateReuseEntityRequest());
+
+		// Assert
+		result.Entity!.Name.Should().Be("UsrOrders", because: "the reused entity is named by the request");
+		result.Pages.Select(page => page.SchemaName).Should().BeEquivalentTo(
+			["UsrOrders_FormPage", "UsrPackagesApp_Home"],
+			because: "everything in a package the platform just created was created by this section");
+	}
+
+	private void SetUpNewEntityCreateWithoutEntityReadback() {
+		_applicationClient.ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"SysAppIcons\"", StringComparison.Ordinal)))
+			.Returns("""{"success":true,"rows":[{"Id":"11111111-1111-1111-1111-111111111111"}]}""");
+		_applicationClient.ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"SysSchema\"", StringComparison.Ordinal)))
+			.Returns("""{"success":true,"rows":[]}""");
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal)
+					&& body.Contains("\"columnValues\"", StringComparison.Ordinal)
+					&& !body.Contains("\"filters\"", StringComparison.Ordinal)),
+				Arg.Any<int>())
+			.Returns("""{"success":true}""");
+		// The readback carries no EntitySchemaName, so the result must find the entity without it.
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal)
+					&& body.Contains("\"SectionSchemaUId\"", StringComparison.Ordinal)),
+				Arg.Any<int>())
+			.Returns("""{"success":true,"rows":[{"Id":"section-id","ApplicationId":"app-id","Caption":"Orders","Code":"UsrOrders","Description":"Order workspace","EntitySchemaName":null,"PackageId":"00000000-0000-0000-0000-000000000000","SectionSchemaUId":"section-schema-uid","LogoId":"icon-id","IconBackground":null,"ClientTypeId":null}]}""");
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"ApplicationSection\"", StringComparison.Ordinal)
+					&& body.Contains("\"columnValues\"", StringComparison.Ordinal)
+					&& body.Contains("\"IconBackground\"", StringComparison.Ordinal)
+					&& body.Contains("\"filters\"", StringComparison.Ordinal)),
+				Arg.Any<int>())
+			.Returns("""{"success":true}""");
+	}
+
 	private static ApplicationSectionCreateRequest CreateReuseEntityRequest() =>
 		new(
 			"UsrOrdersApp",

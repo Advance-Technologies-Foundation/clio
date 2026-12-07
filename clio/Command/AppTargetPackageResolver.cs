@@ -72,6 +72,32 @@ public sealed record AppTargetPackagePrediction(
 }
 
 /// <summary>
+/// The target package cannot be predicted from the environment's configuration, for example because the
+/// <c>CurrentPackageId</c> system setting is blank or points at a missing package. A failed read of the environment
+/// is not this exception: it keeps its own type, so callers can tell "no answer" from "the read failed".
+/// </summary>
+public sealed class AppTargetPackageNotPredictableException : InvalidOperationException {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AppTargetPackageNotPredictableException"/> class.
+    /// </summary>
+    public AppTargetPackageNotPredictableException() { }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AppTargetPackageNotPredictableException"/> class.
+    /// </summary>
+    /// <param name="message">Why the package cannot be predicted.</param>
+    public AppTargetPackageNotPredictableException(string message) : base(message) { }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AppTargetPackageNotPredictableException"/> class.
+    /// </summary>
+    /// <param name="message">Why the package cannot be predicted.</param>
+    /// <param name="innerException">The exception that caused this one.</param>
+    public AppTargetPackageNotPredictableException(string message, Exception innerException)
+        : base(message, innerException) { }
+}
+
+/// <summary>
 /// Predicts, without side effects, which package Creatio writes new application content into, and finds the
 /// package a created section actually landed in.
 /// </summary>
@@ -101,6 +127,8 @@ public interface IAppTargetPackageResolver {
     /// <param name="sysSettingsManager">System-settings reader of the same environment.</param>
     /// <param name="applicationId">Installed application identifier.</param>
     /// <returns>The predicted current package, or <see langword="null"/> when no current package can be resolved.</returns>
+    /// <exception cref="InvalidOperationException">A read of the environment failed; it is not reported as
+    /// "no current package".</exception>
     AppPackageReference? FindEditableCurrentPackage(IApplicationClient client, IServiceUrlBuilder serviceUrlBuilder,
         ISysSettingsManager sysSettingsManager, string applicationId);
 
@@ -183,7 +211,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
             return prediction.Kind is AppTargetPackageKind.BaseApplicationCurrent or AppTargetPackageKind.Current
                 ? new AppPackageReference(prediction.PackageUId, prediction.PackageName)
                 : null;
-        } catch (InvalidOperationException) {
+        } catch (AppTargetPackageNotPredictableException) {
             return null;
         }
     }
@@ -250,7 +278,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         IServiceUrlBuilder serviceUrlBuilder, ISysSettingsManager sysSettingsManager) {
         string currentPackageUId = sysSettingsManager.GetSysSettingValueByCode(CurrentPackageSettingCode);
         if (!Guid.TryParse(currentPackageUId, out Guid packageUId) || packageUId == Guid.Empty) {
-            throw new InvalidOperationException(
+            throw new AppTargetPackageNotPredictableException(
                 $"The application is the base application, and the {CurrentPackageSettingCode} system setting does not "
                 + "point at a package, so the target package cannot be predicted.");
         }
@@ -272,7 +300,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
                 ]));
         PackageRow? row = response.Rows.FirstOrDefault(candidate => !string.IsNullOrWhiteSpace(candidate.Name));
         if (row is null) {
-            throw new InvalidOperationException(
+            throw new AppTargetPackageNotPredictableException(
                 $"The {CurrentPackageSettingCode} system setting points at package '{packageUId}', which was not found.");
         }
 
