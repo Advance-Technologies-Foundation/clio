@@ -263,6 +263,41 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("Toggles Enable live data update through MCP, verifies package-scoped readback, and checks that the merged read reports null.")]
+	[AllureTag(SetSchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureName("Set entity schema properties toggles Enable live data update")]
+	[AllureDescription("Changes only use-live-editing on a sandbox schema and reads the new value back from its package layer.")]
+	public async Task SetEntitySchemaProperties_Should_ReportUseLiveEditing_WhenReadWithPackage() {
+		// Arrange
+		await using EntitySchemaArrangeContext context = await ArrangeSharedSchemaAsync();
+		EntitySchemaPropertiesInfo before = await ActGetSchemaPropertiesAsync(context);
+		bool requested = before.UseLiveEditing != true;
+
+		// Act
+		CallToolResult setResult = await AllureApi.Step("Set only the live data update flag", () =>
+			CallSetEntitySchemaPropertiesAsync(context.Session, context.EnvironmentName, context.PackageName,
+				context.SchemaName, context.CancellationTokenSource.Token, useLiveEditing: requested));
+		EntitySchemaPropertiesInfo after = await ActGetSchemaPropertiesAsync(context);
+		EntitySchemaPropertiesInfo merged = await AllureApi.Step("Read the merged schema without a package", async () =>
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+				await CallGetSchemaPropertiesAsync(context.Session, context.EnvironmentName, null,
+					context.SchemaName, context.CancellationTokenSource.Token)));
+
+		// Assert
+		AllureApi.Step("Verify the setter succeeded over MCP", () =>
+			setResult.IsError.Should().NotBeTrue(because: "a valid flag-only call must succeed at the MCP boundary"));
+		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(setResult);
+		AssertCommandSucceeded(execution, "the flag-only update must save and verify successfully");
+		AssertIncludesInfoMessage(execution, "the setter must report the update");
+		AllureApi.Step("Verify the package-scoped read returns the saved flag", () =>
+			after.UseLiveEditing.Should().Be(requested, because: "the designer must return the changed value"));
+		AllureApi.Step("Verify the merged read reports the flag as unavailable", () =>
+			merged.UseLiveEditing.Should().BeNull(because: "the by-name runtime endpoint omits the flag"));
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("ENG-90714: refuses a text column as the color column, because the platform colors records only from a Color-typed column.")]
 	[AllureTag(SetSchemaToolName)]
 	[AllureName("Set entity schema properties refuses a non-Color color column")]
@@ -2303,7 +2338,8 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		CancellationToken cancellationToken,
 		string? primaryDisplayColumn = null,
 		IReadOnlyDictionary<string, string>? titleLocalizations = null, bool? isDBView = null,
-		string? primaryColorColumn = null) {
+		string? primaryColorColumn = null,
+		bool? useLiveEditing = null) {
 		IReadOnlyCollection<string> reachableToolNames = await session.ListReachableToolNamesAsync(cancellationToken);
 		reachableToolNames.Should().Contain(SetEntitySchemaPropertiesTool.SetEntitySchemaPropertiesToolName,
 			because: "the set-entity-schema-properties MCP tool must be discoverable via the get-tool-contract compact index before the end-to-end call can be executed");
@@ -2321,6 +2357,9 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		}
 		if (isDBView.HasValue) {
 			args["is-db-view"] = isDBView.Value;
+		}
+		if (useLiveEditing.HasValue) {
+			args["use-live-editing"] = useLiveEditing.Value;
 		}
 		if (titleLocalizations is { Count: > 0 }) {
 			args["title-localizations"] = titleLocalizations;

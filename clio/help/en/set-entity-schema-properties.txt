@@ -27,6 +27,12 @@ DESCRIPTION
                                from it.
     --is-db-view <true|false>  Set the database-view flag; omit to preserve metadata.
                               SQL views are provisioned separately; tables are not converted.
+    --use-live-editing         Sets "Enable live data update" in the Object Designer's Behavior
+                               group. When true, pages opened after the change reread the
+                               record automatically. Takes effect after save without a compile
+                               or restart. Writes the selected package layer only: another
+                               installed package can still turn it on, so false does not
+                               guarantee it is off.
     --title /                  The SCHEMA caption. This is the only command that can rename
     --title-localizations      an existing entity schema's caption; update-entity-schema
                                applies COLUMN operations and its title-localizations is a
@@ -48,6 +54,9 @@ OPTIONS
                                column (optional)
     --primary-color-column     Column name (own or inherited, of type Color) to set as the
                                color column (optional)
+    --use-live-editing <true|false>
+                               Set or clear "Enable live data update" (optional).
+                               Omission preserves the current value.
     --title                    New schema caption for the effective caption culture (optional)
     --title-localizations      New schema caption per culture as JSON, e.g.
                                '{"en-US":"Mention language"}' (optional)
@@ -55,7 +64,7 @@ OPTIONS
                                this override > the connected user's profile culture > en-US
 
     At least one settable property (--primary-display-column, --primary-color-column,
-    --is-db-view, --title or
+    --is-db-view, --use-live-editing, --title or
     --title-localizations) is required. --title and --title-localizations are
     mutually exclusive: supplying both is rejected, because the write applies the
     map only and the scalar would be dropped silently.
@@ -76,11 +85,14 @@ EXAMPLES
     # Color the values of a lookup from its Color-typed column
     clio set-entity-schema-properties -e dev --package Custom --schema-name UsrTicketStatus --primary-color-column UsrColor
 
+    # Enable automatic refresh on open pages for this entity
+    clio set-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle --use-live-editing true
+
     # Rename the schema caption so it stops colliding with another schema's caption
     clio set-entity-schema-properties -e dev --package Custom --schema-name labLanguage --title-localizations '{"en-US":"Mention language"}'
 
 NOTES
-    - read the set values back with get-entity-schema-properties
+    - read the set values back with get-entity-schema-properties and --package
     - the change is published automatically; no compile needed. Neither the primary-display column,
       the color column nor the schema caption changes the OData contract, so setting them does not trigger an
       OData entities rebuild
