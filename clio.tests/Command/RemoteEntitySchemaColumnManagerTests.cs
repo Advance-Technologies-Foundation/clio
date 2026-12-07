@@ -2195,7 +2195,209 @@ internal class RemoteEntitySchemaColumnManagerTests
 		result.UseDenyRecordRights.Should().BeNull(
 			because: "use-deny-record-rights is not exposed by the by-name runtime endpoint, so it must be null rather than a plausible false");
 		result.UseLiveEditing.Should().BeNull(
-			because: "use-live-editing is not exposed by the by-name runtime endpoint, so it must be null rather than a plausible false");
+			because: "a caller that did not ask for the effective live-editing flag must not get a guessed value");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[TestCase(true, false, true)]
+	[TestCase(true, true, true)]
+	[TestCase(false, true, false)]
+	[Description("Resolves the effective Enable live data update flag from one full-hierarchy designer read of the runtime schema UId: true is final, false is trusted only when the site confirms it composed the full hierarchy.")]
+	public void GetSchemaProperties_ResolvesEffectiveLiveEditing_WhenMergedReadRequestsIt(bool useLiveEditing,
+		bool isFullHierarchy, bool expected) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto {
+					UseLiveEditing = useLiveEditing, IsFullHierarchyDesignSchema = isFullHierarchy
+				}
+			});
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().Be(expected,
+			because: "no package layer can switch the flag off once a lower layer switched it on, so true is final and false needs the full-hierarchy confirmation");
+		_designerClient.Received(1).TryGetFullHierarchyLiveEditing(AccountSchemaUId,
+			Arg.Any<Clio.Command.RemoteCommandOptions>());
+	}
+
+	[Test]
+	[Description("Reports unknown (null) instead of false when the site answers false without composing the full hierarchy, as it does with Feature-AutoAddPackageDependencies off.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenSiteDidNotComposeFullHierarchy() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto { UseLiveEditing = false, IsFullHierarchyDesignSchema = false }
+			});
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a single-layer false can hide a true from another layer, so reporting it would be a silently wrong value");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read answers with markup.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyReadReturnsMarkup() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns((Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>?)null);
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a site that cannot answer the extra read leaves the flag unknown, never false");
+		result.Columns.Should().NotBeEmpty(
+			because: "the merged read itself must still succeed when the extra read is unavailable");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read fails.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyReadFails() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new InvalidOperationException("GetSchema failed: access denied."));
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a failed extra read must degrade the flag to unknown instead of failing the whole merged read");
+		result.Name.Should().Be("Account",
+			because: "the merged read result must still be returned");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read times out or the transport fails.")]
+	[TestCaseSource(nameof(FullHierarchyTransportFailures))]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyTransportFails(Exception failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a timed-out or unreachable extra read leaves the flag unknown instead of failing the merged read");
+		result.Columns.Should().NotBeEmpty(because: "the merged columns must still be returned");
+	}
+
+	[Test]
+	[Description("Does not swallow an aggregate from the full-hierarchy read that wraps an expired session or a failure outside the best-effort set.")]
+	[TestCaseSource(nameof(FullHierarchyAggregatesThatMustPropagate))]
+	public void GetSchemaProperties_Throws_WhenFullHierarchyAggregateHoldsNonBestEffortFailure(AggregateException failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		Action act = () => _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<AggregateException>(
+			because: "an aggregate is degraded to an unknown flag only when every inner failure is a best-effort read failure");
+	}
+
+	private static IEnumerable<TestCaseData> FullHierarchyAggregatesThatMustPropagate() {
+		yield return new TestCaseData(new AggregateException(
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionAlone");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionMixedWithTimeout");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new NotSupportedException("Unexpected failure.")))
+			.SetArgDisplayNames("NonBestEffortFailureMixedWithTimeout");
+	}
+
+	private static IEnumerable<Exception> FullHierarchyTransportFailures() {
+		yield return new System.Threading.Tasks.TaskCanceledException("The request timed out.");
+		yield return new HttpRequestException("Connection refused.");
+		yield return new AggregateException(new System.Threading.Tasks.TaskCanceledException("The request timed out."));
+	}
+
+	[Test]
+	[Description("Skips the full-hierarchy read and reports unknown live editing when the runtime read returned no schema UId.")]
+	public void GetSchemaProperties_SkipsFullHierarchyRead_WhenRuntimeSchemaUIdIsEmpty() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema() with { UId = Guid.Empty });
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(because: "without a schema UId there is nothing to read the full hierarchy for");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[Test]
+	[Description("Does not swallow an expired session during the full-hierarchy read.")]
+	public void GetSchemaProperties_Throws_WhenFullHierarchyReadFindsExpiredSession() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new SessionExpiredServiceResponseException("Session expired."));
+
+		// Act
+		Action act = () => _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<SessionExpiredServiceResponseException>(
+			because: "an authentication failure is not an unknown flag and must reach the caller");
+	}
+
+	[Test]
+	[Description("Never makes the full-hierarchy read on a package-scoped read, which returns the layer's own flag.")]
+	public void GetSchemaProperties_DoesNotReadFullHierarchy_WhenPackageIsSupplied() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = true;
+		SetupLoadedSchema();
+		GetEntitySchemaPropertiesOptions options = new() {
+			SchemaName = "UsrVehicle", Package = "UsrPkg", ResolveEffectiveLiveEditing = true
+		};
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(options);
+
+		// Assert
+		result.UseLiveEditing.Should().BeTrue(because: "a package-scoped read reports the layer's own flag");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
 	}
 
 	[Test]

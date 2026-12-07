@@ -410,7 +410,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="find-entity-schema"></a>
 - [`find-entity-schema`](docs/commands/find-entity-schema.md) - Find entity schemas in a Creatio environment by name, pattern, or UId
 <a id="get-entity-schema-properties"></a>
-- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema. Omit `--package` to discover columns across all packages. Supply it to read `use-live-editing`. Use `--required-only` to filter required columns.
+- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema. Omit `--package` to discover columns across all packages. Merged mode reports the effective `use-live-editing`; supply `--package` to read one layer. Use `--required-only` to filter required columns.
 <a id="get-entity-connections"></a>
 <a id="entity-connections-get"></a>
 - [`get-entity-connections`](docs/commands/get-entity-connections.md) - Read an object's Connections (ordered lookup columns shown by the Freedom UI Connections component), `entity-connections-get`

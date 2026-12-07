@@ -546,7 +546,13 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		/// <summary>
 		///     Lists the packages of an installed application (ApplicationPackagesService GetApplicationPackages).
 		/// </summary>
-		GetApplicationPackages = 140
+		GetApplicationPackages = 140,
+
+		/// <summary>
+		///     Reads an entity schema by UId as the designer composes it (EntitySchemaDesignerService GetSchema);
+		///     with <c>useFullHierarchy</c> it is composed over every installed package, as the runtime sees it.
+		/// </summary>
+		GetEntitySchemaDesignSchema = 141
 
 	}
 
@@ -664,6 +670,7 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CreatePackage, "ServiceModel/PackageService.svc/CreatePackage"},
 		{KnownRoute.CreatePackageInApp, "ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp"},
 		{KnownRoute.GetApplicationPackages, "ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages"},
+		{KnownRoute.GetEntitySchemaDesignSchema, "ServiceModel/EntitySchemaDesignerService.svc/GetSchema"},
 		{KnownRoute.GetConfigurationData, "/rest/ConfigurationDataService/GetData"},
 		{KnownRoute.LastCompilationResult, "api/ConfigurationStatus/GetLastCompilationResult"},
 		{KnownRoute.GetAvailableThemes, "ServiceModel/ThemeService.svc/GetAvailableThemes"},
