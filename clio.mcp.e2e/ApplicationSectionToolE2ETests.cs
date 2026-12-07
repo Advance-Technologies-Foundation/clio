@@ -552,6 +552,83 @@ public sealed class ApplicationSectionToolE2ETests {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("ENG-107381: create-app-section with a package-name that is not the package the platform would use is refused before any insert, names the requested package and the Application Hub precondition, and creates no section.")]
+	[AllureFeature(SectionCreateToolName)]
+	[AllureTag(SectionCreateToolName)]
+	[AllureName("Application section create refuses a package-name the platform would not use")]
+	[AllureDescription("Uses the real clio MCP server to call create-app-section with a package-name that cannot be the application's current package, verifies the structured refusal, then lists the application's sections to prove nothing was created.")]
+	public async Task ApplicationSectionCreate_WithPackageNameNotCurrent_Should_Refuse_Without_Creating_Section() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive create-app-section test.");
+		}
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string? environmentName = settings.Sandbox.EnvironmentName;
+		if (string.IsNullOrWhiteSpace(environmentName)) {
+			Assert.Ignore("Configure McpE2E:Sandbox:EnvironmentName to point at the seeded sandbox before running this test.");
+		}
+
+		string requestedPackage = $"UsrNotCurrent{Guid.NewGuid():N}"[..25];
+		string caption = $"E2E Pkg {Guid.NewGuid():N}"[..20];
+		using CancellationTokenSource cancellationTokenSource = new(TimeSpan.FromMinutes(3));
+		McpServerSession session = await GetOrStartSharedSessionAsync(settings, cancellationTokenSource.Token);
+		await SeededApplicationResolver.ResolveOrIgnoreAsync(
+			session, cancellationTokenSource.Token, environmentName!, ApplicationCode);
+
+		// Act
+		CallToolResult callResult = await session.CallToolAsync(
+			SectionCreateToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["application-code"] = ApplicationCode,
+					["caption"] = caption,
+					["entity-schema-name"] = "Contact",
+					["package-name"] = requestedPackage
+				}
+			},
+			cancellationTokenSource.Token);
+		ApplicationSectionContextResponseEnvelope response = ApplicationResultParser.ExtractSectionCreate(callResult);
+		string? returnedSectionCode = response.Section?.Code;
+		RecordCreatedSection(returnedSectionCode, environmentName);
+		CallToolResult listResult = await session.CallToolAsync(
+			SectionListToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["application-code"] = ApplicationCode
+				}
+			},
+			cancellationTokenSource.Token);
+		ApplicationSectionListContextResponseEnvelope listResponse = ApplicationResultParser.ExtractSectionList(listResult);
+		ApplicationSectionEnvelope? createdSection = listResponse.Sections
+			?.FirstOrDefault(section => string.Equals(section.Caption, caption, StringComparison.Ordinal));
+		if (!string.Equals(createdSection?.Code, returnedSectionCode, StringComparison.OrdinalIgnoreCase)) {
+			RecordCreatedSection(createdSection?.Code, environmentName);
+		}
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: $"the refusal is a structured failure, not an MCP-level error. Actual: {DescribeCallResult(callResult)}");
+		response.Success.Should().BeFalse(
+			because: "a package that is not the application's current package can never receive the section");
+		response.Error.Should().Contain(requestedPackage,
+			because: "the refusal must name the requested package");
+		response.Error.Should().Contain("current package",
+			because: "the refusal must say clio does not switch the application's current package");
+		listResult.IsError.Should().NotBeTrue(
+			because: $"listing the application's sections must complete over MCP. Actual: {DescribeCallResult(listResult)}");
+		listResponse.Success.Should().BeTrue(
+			because: "only a successful list-app-sections response can prove the section is absent");
+		listResponse.Sections.Should().NotBeNull(
+			because: "the successful response must contain the application's section list");
+		createdSection.Should().BeNull(
+			because: "the refusal happens before the insert, so no section with this caption may exist");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("Creates a section with a non-Latin caption and no explicit code, and verifies create-app-section returns an actionable failure that asks for an explicit code instead of the opaque 'InsertQuery failed.' message. Reproduces ENG-91212: a Cyrillic caption (\"Контакти\") produced an invalid non-ASCII section code that Creatio silently rejected.")]
 	[AllureFeature(SectionCreateToolName)]
 	[AllureTag(SectionCreateToolName)]

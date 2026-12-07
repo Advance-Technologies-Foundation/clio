@@ -261,6 +261,12 @@ internal class ServiceUrlBuilderCommandTests
 				ServiceUrlBuilder.KnownRoute.CreatePackageInApp,
 				"https://localhost/ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp");
 			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/0/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
 				ServiceUrlBuilder.KnownRoute.GetConfigurationData,
 				"https://localhost/0/rest/ConfigurationDataService/GetData");
 			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",

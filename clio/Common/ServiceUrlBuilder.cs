@@ -541,7 +541,12 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		/// <summary>
 		///     Removes an SSO provider by code: its own stream at the provider first, unless the call is local only.
 		/// </summary>
-		SsoSecurityEventsRemoveProvider = 139
+		SsoSecurityEventsRemoveProvider = 139,
+
+		/// <summary>
+		///     Lists the packages of an installed application (ApplicationPackagesService GetApplicationPackages).
+		/// </summary>
+		GetApplicationPackages = 140
 
 	}
 
@@ -658,6 +663,7 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.SsoSecurityEventsRemoveProvider, "/rest/SsoSecurityEventsSettingsService/RemoveProvider"},
 		{KnownRoute.CreatePackage, "ServiceModel/PackageService.svc/CreatePackage"},
 		{KnownRoute.CreatePackageInApp, "ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp"},
+		{KnownRoute.GetApplicationPackages, "ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages"},
 		{KnownRoute.GetConfigurationData, "/rest/ConfigurationDataService/GetData"},
 		{KnownRoute.LastCompilationResult, "api/ConfigurationStatus/GetLastCompilationResult"},
 		{KnownRoute.GetAvailableThemes, "ServiceModel/ThemeService.svc/GetAvailableThemes"},
