@@ -392,11 +392,12 @@ public sealed class DynamicCaseDeactivatedCase {
 	[JsonPropertyName("caseName")]
 	public string CaseName { get; init; }
 
-	/// <summary>The package the case is in.</summary>
+	/// <summary>The package of the case's active version.</summary>
 	[JsonPropertyName("packageName")]
 	public string PackageName { get; init; }
 
-	/// <summary>True when that package does not accept changes; the case is deactivated all the same.</summary>
+	/// <summary>True when that package does not accept changes, so <c>modify-dynamic-case</c> cannot enable the case
+	/// again through it; the case is deactivated all the same.</summary>
 	[JsonPropertyName("readOnly")]
 	public bool? ReadOnly { get; init; }
 
