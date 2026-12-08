@@ -65,9 +65,7 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 				return false;
 			}
 			// Linted before the dry-run answer, so a dry run shows what the save would warn about.
-			// No findings leave the response's warnings null, so its JSON omits the field.
-			IReadOnlyList<string> findings = _saveLint.Lint(options.SchemaName, options.Body);
-			IReadOnlyList<string> warnings = findings is { Count: > 0 } ? findings : null;
+			IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, options.Body);
 			if (options.DryRun) {
 				response = CreateSuccessResponse(options, dryRun: true, warnings);
 				return true;
@@ -146,10 +144,15 @@ public sealed class SourceCodeSchemaUpdateResponse {
 
 	/// <summary>
 	/// Gets or sets the lint findings of the body (the rules of <c>lint-page --schema</c>), one formatted line each; null
-	/// when there are none. They never fail the save.
+	/// when there are none (an empty list is stored as null), and then omitted from the JSON. They never fail the save.
 	/// </summary>
 	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
 	[System.Text.Json.Serialization.JsonPropertyName("warnings")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-	public IReadOnlyList<string> Warnings { get; set; }
+	public IReadOnlyList<string> Warnings {
+		get => _warnings;
+		set => _warnings = value is { Count: > 0 } ? value : null;
+	}
+
+	private IReadOnlyList<string> _warnings;
 }

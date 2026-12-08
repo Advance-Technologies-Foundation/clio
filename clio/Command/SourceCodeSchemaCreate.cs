@@ -43,11 +43,17 @@ namespace Clio.Command {
 
 		/// <summary>
 		/// Gets or sets the lint findings of the saved body (the rules of <c>lint-page --schema</c>), one formatted line each;
-		/// null when there are none, and then omitted from the JSON. They never fail the save.
+		/// null when there are none (an empty list is stored as null), and then omitted from the JSON. They never fail the
+		/// save.
 		/// </summary>
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-		public IReadOnlyList<string> Warnings { get; set; }
+		public IReadOnlyList<string> Warnings {
+			get => _warnings;
+			set => _warnings = value is { Count: > 0 } ? value : null;
+		}
+
+		private IReadOnlyList<string> _warnings;
 	}
 
 	public class SourceCodeSchemaCreateCommand : Command<SourceCodeSchemaCreateOptions> {
@@ -117,9 +123,7 @@ namespace Clio.Command {
 				}
 				// Linted before CreateNewSchema: it needs only the name and body, so its prefix read (bounded) or a cancellation
 				// never lands between the server-side create and the save of the body.
-				// No findings leave the response's warnings null, so its JSON omits the field.
-				IReadOnlyList<string> findings = _saveLint.Lint(options.SchemaName, body);
-				IReadOnlyList<string> warnings = findings is { Count: > 0 } ? findings : null;
+				IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, body);
 				string caption = string.IsNullOrWhiteSpace(options.Caption) ? options.SchemaName : options.Caption.Trim();
 				LogStep(ref stepNumber, totalSteps, $"Creating schema '{options.SchemaName}' in package '{options.PackageName}'");
 				(JObject schema, string createError) = SchemaDesignerHelper.CreateNewSchema(
