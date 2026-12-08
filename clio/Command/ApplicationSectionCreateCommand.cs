@@ -48,6 +48,10 @@ public sealed class CreateAppSectionOptions : EnvironmentOptions {
 	[Option("caption-culture", Required = false, HelpText = "Override the culture used when displaying the created section caption (e.g. en-US, uk-UA). Precedence: this override > the connected user's profile culture > en-US. The stored section caption itself is localized server-side under the connected user's profile.")]
 	public string? CaptionCulture { get; set; }
 
+	/// <summary>Gets or sets the optional package that must match the predicted target before section creation.</summary>
+	[Option("package-name", Required = false, HelpText = "Package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or cannot be predicted, the command refuses before any change. clio never changes the application's current package.")]
+	public string? PackageName { get; set; }
+
 	public bool WithMobilePages {
 		get => string.Equals(WithMobilePagesValue ?? "true", "true", StringComparison.OrdinalIgnoreCase);
 		set => WithMobilePagesValue = value ? "true" : "false";
@@ -148,6 +152,7 @@ public sealed class ApplicationSectionCreateService(
 	ICaptionCultureResolver captionCultureResolver,
 	ISectionCreateSerializationGuard sectionCreateSerializationGuard,
 	INavigationCacheResetter navigationCacheResetter,
+	IAppTargetPackageResolver appTargetPackageResolver,
 	Action<TimeSpan>? contentionDelay = null,
 	Func<long>? recoveryTimestampProvider = null)
 	: IApplicationSectionCreateService {
@@ -298,7 +303,8 @@ public sealed class ApplicationSectionCreateService(
 			environmentSettings,
 			request,
 			overrideCulture => captionCultureResolver.Resolve(cultureOptions, overrideCulture),
-			(id, code) => applicationInfoService.GetApplicationInfo(environmentName, id, code),
+			code => applicationInfoService.FindApplicationId(environmentName, code),
+			(id, code, package) => applicationInfoService.GetApplicationInfo(environmentName, id, code, package),
 			insertTimeoutMsOverride,
 			readbackTimeoutMsOverride,
 			enableContentionRetry,
@@ -326,7 +332,8 @@ public sealed class ApplicationSectionCreateService(
 			environmentSettings,
 			request,
 			overrideCulture => captionCultureResolver.Resolve(environmentSettings, overrideCulture),
-			(id, code) => applicationInfoService.GetApplicationInfo(environmentSettings, id, code),
+			code => applicationInfoService.FindApplicationId(environmentSettings, code),
+			(id, code, package) => applicationInfoService.GetApplicationInfo(environmentSettings, id, code, package),
 			insertTimeoutMsOverride,
 			readbackTimeoutMsOverride,
 			enableContentionRetry,
@@ -338,7 +345,8 @@ public sealed class ApplicationSectionCreateService(
 		EnvironmentSettings environmentSettings,
 		ApplicationSectionCreateRequest request,
 		Func<string?, string> resolveCaptionCulture,
-		Func<string?, string?, ApplicationInfoResult> loadApplicationInfo,
+		Func<string, InstalledAppSummary> findApplication,
+		Func<string?, string?, AppPackageReference, ApplicationInfoResult> loadApplicationInfo,
 		int? insertTimeoutMsOverride,
 		int? readbackTimeoutMsOverride,
 		bool enableContentionRetry,
@@ -358,23 +366,63 @@ public sealed class ApplicationSectionCreateService(
 		ISysSettingsManager sysSettingsManager = sysSettingsManagerFactory(environmentSettings);
 		ApplicationInfoResult beforeInfo;
 		ResolvedApplicationSectionCreateRequest resolvedRequest;
+		AppTargetPackagePrediction prediction;
+		string? predictionWarning = null;
 		string requestBody;
 		try {
 			string schemaNamePrefix = SysSettingCodes.ReadSchemaNamePrefix(sysSettingsManager);
 			logger.WriteInfo($"Loading application info for '{request.ApplicationCode}'...");
 			reportStage?.Invoke("loading application info");
-			beforeInfo = loadApplicationInfo(null, request.ApplicationCode);
+			InstalledAppSummary application = findApplication(request.ApplicationCode);
+			if (string.IsNullOrWhiteSpace(application?.Id)) {
+				throw new InvalidOperationException($"Application '{request.ApplicationCode}' not found.");
+			}
+
+			string sectionCode = ResolveSectionCode(request, schemaNamePrefix);
+			// ENG-107381: Creatio ignores any PackageId on the insert and puts the section into the application's
+			// current package (AppManager.GetOrInitAppCurrentPackage). Predict that package read-only, refuse
+			// before any change when it is not the requested one, and snapshot it for the entity/page diff.
+			try {
+				prediction = appTargetPackageResolver.Predict(
+					client,
+					serviceUrlBuilderFactory.Create(environmentSettings),
+					sysSettingsManager,
+					application.Id);
+			} catch (Exception predictionException) when (string.IsNullOrWhiteSpace(request.PackageName)
+				&& ClassifyInsertFailure(predictionException) is null) {
+				// Without package-name the prediction only feeds the before-snapshot, so a failed prediction
+				// (restricted SysPackageInInstalledApp read, missing CurrentPackageId) must not block creation.
+				prediction = new AppTargetPackagePrediction(AppTargetPackageKind.Ambiguous, null, null, []);
+				predictionWarning =
+					$"The package Creatio would use for section '{sectionCode}' could not be predicted "
+					+ $"({RootCauseMessage(predictionException)}); the package is reported from the section's data binding.";
+			}
+
+			EnsureRequestedPackageIsPredicted(request, prediction);
+			beforeInfo = prediction.IsDeterministic
+				? loadApplicationInfo(null, request.ApplicationCode,
+					new AppPackageReference(prediction.PackageUId, prediction.PackageName))
+				: new ApplicationInfoResult(string.Empty, string.Empty, [], [], application.Id, application.Name,
+					application.Code, application.Version);
 			resolvedRequest = ResolveRequest(
 				request,
-				beforeInfo,
+				application,
+				sectionCode,
+				prediction,
 				client,
-				environmentSettings,
-				schemaNamePrefix);
+				environmentSettings);
 			requestBody = JsonSerializer.Serialize(BuildInsertBody(resolvedRequest), JsonOptions);
 			if (string.IsNullOrWhiteSpace(resolvedRequest.EntitySchemaName)) {
 				CheckEntitySchemaDoesNotExist(client, environmentSettings, resolvedRequest.SectionCode, request.Caption);
 			} else {
 				CheckEntitySchemaExists(client, environmentSettings, resolvedRequest.EntitySchemaName, request.Caption);
+			}
+
+			if (!string.IsNullOrWhiteSpace(request.PackageName)) {
+				// Re-check right before the insert, after the preparation reads. Creatio still picks the package
+				// server-side, so a switch after this check is possible; the landing-package warning reports it.
+				EnsureRequestedPackageIsPredicted(request, appTargetPackageResolver.Predict(
+					client, serviceUrlBuilderFactory.Create(environmentSettings), sysSettingsManager, application.Id));
 			}
 		} catch (Exception exception) {
 			// Preparation reads happen before the destructive insert, so any classified failure here
@@ -386,7 +434,6 @@ public sealed class ApplicationSectionCreateService(
 
 			throw BuildPreparationFailure(request, preparationFailureClass.Value, exception);
 		}
-		logger.BeginSpinner($"Creating section '{resolvedRequest.Caption}' ({resolvedRequest.SectionCode})...");
 		int insertTimeoutMs = ResolveInsertTimeoutMilliseconds(insertTimeoutMsOverride);
 		// The CLI path leaves readbackTimeoutMsOverride null and keeps the patient Timeout.Infinite
 		// default; the MCP/background path passes a finite per-request budget so a wedged readback
@@ -431,7 +478,12 @@ public sealed class ApplicationSectionCreateService(
 			environmentSettings,
 			effectiveCultureName,
 			loadApplicationInfo,
+			prediction,
 			readbackTimeoutMs);
+		if (predictionWarning is not null) {
+			created = created with { Warnings = [predictionWarning, .. created.Warnings ?? []] };
+		}
+
 		// The section insert clears no server cache, so the session that sent it would keep serving a menu
 		// without the new section (ENG-101680).
 		string? cacheResetWarning = navigationCacheResetter.TryReset(client, environmentSettings);
@@ -479,6 +531,7 @@ public sealed class ApplicationSectionCreateService(
 		int insertTimeoutMs,
 		TimeSpan serializationWait,
 		bool contentionRetryEnabled) {
+		logger.BeginSpinner($"Creating section '{resolvedRequest.Caption}' ({resolvedRequest.SectionCode})...");
 		// Insert #1 — the guard wraps ONLY this destructive insert; it is released the moment the insert
 		// returns (or throws) so NOTHING read-only runs while the lock is held. In particular, on a Creatio
 		// timeout the guard is released FIRST and the bounded read-only recovery poll then runs OUTSIDE it (see
@@ -718,13 +771,41 @@ public sealed class ApplicationSectionCreateService(
 		}
 	}
 
+	/// <summary>
+	/// Refuses, before any change, a <c>package-name</c> the platform will not put the section into: Creatio always
+	/// uses the application's current package, and clio never switches it (ENG-107381).
+	/// </summary>
+	/// <param name="request">Section creation request.</param>
+	/// <param name="prediction">Read-only prediction of the package the platform will use.</param>
+	private static void EnsureRequestedPackageIsPredicted(
+		ApplicationSectionCreateRequest request,
+		AppTargetPackagePrediction prediction) {
+		if (string.IsNullOrWhiteSpace(request.PackageName)) {
+			return;
+		}
+
+		string requestedPackage = request.PackageName.Trim();
+		if (prediction.IsDeterministic
+			&& string.Equals(prediction.PackageName, requestedPackage, StringComparison.OrdinalIgnoreCase)) {
+			return;
+		}
+
+		throw new InvalidOperationException(
+			$"Section '{request.Caption}' was not created in application '{request.ApplicationCode}': it cannot be "
+			+ $"created in package '{requestedPackage}'. Creatio creates a section in the application's current "
+			+ $"package, and for this application the platform would use {prediction.Describe()}. clio does not "
+			+ $"change an application's current package: make '{requestedPackage}' the current package of the "
+			+ "application in the Application Hub first, then retry, or omit package-name to accept the package "
+			+ "the platform uses.");
+	}
+
 	private ResolvedApplicationSectionCreateRequest ResolveRequest(
 		ApplicationSectionCreateRequest request,
-		ApplicationInfoResult applicationInfo,
+		InstalledAppSummary application,
+		string sectionCode,
+		AppTargetPackagePrediction prediction,
 		IApplicationClient client,
-		EnvironmentSettings environmentSettings,
-		string schemaNamePrefix) {
-		string sectionCode = ResolveSectionCode(request, schemaNamePrefix);
+		EnvironmentSettings environmentSettings) {
 		string iconBackground = string.IsNullOrWhiteSpace(request.IconBackground)
 		? GenerateRandomHexColor()
 		: request.IconBackground.Trim();
@@ -732,12 +813,12 @@ public sealed class ApplicationSectionCreateService(
 		string iconId = ResolveRandomIconId(client, environmentSettings);
 		return new ResolvedApplicationSectionCreateRequest(
 			Guid.NewGuid().ToString(),
-			applicationInfo.ApplicationId ?? throw new InvalidOperationException("Application id was not returned by get-app-info."),
-			applicationInfo.ApplicationName ?? string.Empty,
-			applicationInfo.ApplicationCode ?? string.Empty,
-			applicationInfo.ApplicationVersion,
-			applicationInfo.PackageUId,
-			applicationInfo.PackageName,
+			application.Id,
+			application.Name ?? string.Empty,
+			application.Code ?? string.Empty,
+			application.Version,
+			prediction.IsDeterministic ? prediction.PackageUId : null,
+			prediction.IsDeterministic ? prediction.PackageName : null,
 			request.Caption.Trim(),
 			sectionCode,
 			request.Description?.Trim(),
@@ -745,7 +826,8 @@ public sealed class ApplicationSectionCreateService(
 			request.WithMobilePages,
 			iconId,
 			iconBackground,
-			request.WithMobilePages ? null : WebClientTypeId);
+			request.WithMobilePages ? null : WebClientTypeId,
+			string.IsNullOrWhiteSpace(request.PackageName) ? null : request.PackageName.Trim());
 	}
 
 	private void CheckEntitySchemaDoesNotExist(
@@ -1367,13 +1449,14 @@ public sealed class ApplicationSectionCreateService(
 		IApplicationClient client,
 		EnvironmentSettings environmentSettings,
 		string effectiveCultureName,
-		Func<string?, string?, ApplicationInfoResult> loadApplicationInfo,
+		Func<string?, string?, AppPackageReference, ApplicationInfoResult> loadApplicationInfo,
+		AppTargetPackagePrediction prediction,
 		int readbackTimeout = Timeout.Infinite) {
 		Exception? lastError = null;
 		for (int attempt = 1; attempt <= PollAttempts; attempt++) {
 			try {
 				logger.WriteInfo($"Waiting for section '{request.SectionCode}' to be ready... (attempt {attempt}/{PollAttempts})");
-				ApplicationInfoResult afterInfo = loadApplicationInfo(null, request.ApplicationCode);
+				List<string> warnings = [];
 				ApplicationSectionRecord createdSection = GetSectionRecord(
 					client,
 					environmentSettings,
@@ -1382,15 +1465,26 @@ public sealed class ApplicationSectionCreateService(
 					request.SectionCode,
 					entitySchemaName: request.EntitySchemaName,
 					requestTimeout: readbackTimeout);
+				AppPackageReference? landingPackage = ResolveLandingPackage(
+					client, environmentSettings, request, createdSection.Code, attempt == PollAttempts, warnings,
+					readbackTimeout);
+				ApplicationInfoResult afterInfo = landingPackage is null
+					? beforeInfo
+					: loadApplicationInfo(null, request.ApplicationCode, landingPackage);
 				SetIconBackground(client, environmentSettings, createdSection, request.IconBackground, readbackTimeout);
 				string? entitySchemaName = string.IsNullOrWhiteSpace(createdSection.EntitySchemaName)
 					? request.EntitySchemaName
 					: createdSection.EntitySchemaName;
-				ApplicationEntityInfoResult? entity = ResolveEntity(afterInfo, beforeInfo, entitySchemaName);
-				IReadOnlyList<PageListItem> createdPages = ResolveCreatedPages(beforeInfo, afterInfo);
+				ApplicationEntityInfoResult? entity = null;
+				IReadOnlyList<PageListItem> createdPages = [];
+				if (landingPackage is not null) {
+					(entity, createdPages) = ResolveCreatedContent(beforeInfo, afterInfo, prediction,
+						request.SectionCode, createdSection.Code, entitySchemaName);
+					AddLandingPackageWarnings(request, prediction, landingPackage, warnings);
+				}
 				return new ApplicationSectionCreateResult(
-					afterInfo.PackageUId,
-					afterInfo.PackageName,
+					landingPackage?.UId ?? string.Empty,
+					landingPackage?.Name ?? string.Empty,
 					afterInfo.ApplicationId ?? request.ApplicationId,
 					afterInfo.ApplicationName ?? request.ApplicationName,
 					afterInfo.ApplicationCode ?? request.ApplicationCode,
@@ -1401,13 +1495,15 @@ public sealed class ApplicationSectionCreateService(
 						ResolveLocalizedCaption(createdSection.Caption, request.Caption, effectiveCultureName),
 						createdSection.Description,
 						entitySchemaName,
-						createdSection.PackageId,
+						// The ApplicationSection readback returns an empty PackageId (ENG-107381).
+						landingPackage?.UId,
 						createdSection.SectionSchemaUId,
 						createdSection.LogoId,
 						request.IconBackground,
 						createdSection.ClientTypeId),
 					entity,
-					createdPages);
+					createdPages,
+					warnings.Count > 0 ? warnings : null);
 			} catch (Exception exception) {
 				lastError = exception;
 				if (attempt < PollAttempts) {
@@ -1419,6 +1515,118 @@ public sealed class ApplicationSectionCreateService(
 		throw new InvalidOperationException(
 			$"Section '{request.SectionCode}' was created but its metadata could not be loaded after {PollAttempts} attempts. Last error: {lastError!.Message}",
 			lastError);
+	}
+
+	/// <summary>
+	/// Resolves the entity and pages the section created in its landing package.
+	/// </summary>
+	private static (ApplicationEntityInfoResult? Entity, IReadOnlyList<PageListItem> Pages) ResolveCreatedContent(
+		ApplicationInfoResult beforeInfo,
+		ApplicationInfoResult afterInfo,
+		AppTargetPackagePrediction prediction,
+		string requestedSectionCode,
+		string? storedSectionCode,
+		string? entitySchemaName) {
+		// Without a deterministic prediction the before-snapshot is empty. That is exact for a new package, but
+		// an existing landing package already holds entities and pages, so keep only the section's own ones.
+		bool beforeSnapshotIsEmpty = !prediction.IsDeterministic
+			&& prediction.Kind != AppTargetPackageKind.NewPackage;
+		string? entityName = beforeSnapshotIsEmpty && string.IsNullOrWhiteSpace(entitySchemaName)
+			? requestedSectionCode
+			: entitySchemaName;
+		ApplicationEntityInfoResult? entity = ResolveEntity(afterInfo, beforeInfo, entityName);
+		IReadOnlyList<PageListItem> createdPages = ResolveCreatedPages(beforeInfo, afterInfo);
+		if (!beforeSnapshotIsEmpty) {
+			return (entity, createdPages);
+		}
+		string[] pagePrefixes = new[] { storedSectionCode, requestedSectionCode }
+			.Where(code => !string.IsNullOrWhiteSpace(code))
+			.Select(code => code + "_")
+			.ToArray();
+		return (entity, createdPages
+			.Where(page => pagePrefixes.Any(prefix =>
+				page.SchemaName?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true))
+			.ToList());
+	}
+
+	/// <summary>
+	/// Finds the package the section landed in from its <c>SysModuleEntity_&lt;Code&gt;</c> data binding. On the
+	/// last poll attempt a missing binding produces a warning and returns the predicted package when available,
+	/// or <see langword="null"/> when the package is unknown. The section is already committed in either case.
+	/// </summary>
+	private AppPackageReference? ResolveLandingPackage(
+		IApplicationClient client,
+		EnvironmentSettings environmentSettings,
+		ResolvedApplicationSectionCreateRequest request,
+		string? storedSectionCode,
+		bool isLastAttempt,
+		List<string> warnings,
+		int readbackTimeout) {
+		// The stored code can differ from the code sent (for a platform entity Creatio stores the entity name,
+		// ENG-88782), so the binding is looked up by the code clio sent first, then by the stored code.
+		IServiceUrlBuilder urlBuilder = serviceUrlBuilderFactory.Create(environmentSettings);
+		IEnumerable<string> sectionCodes = new[] { request.SectionCode, storedSectionCode }
+			.Where(code => !string.IsNullOrWhiteSpace(code))
+			.Distinct(StringComparer.OrdinalIgnoreCase);
+		string? readFailure = null;
+		try {
+			foreach (string sectionCode in sectionCodes) {
+				AppPackageReference? landingPackage = appTargetPackageResolver.FindSectionPackage(
+					client,
+					urlBuilder,
+					sectionCode,
+					request.ApplicationId,
+					request.PredictedPackageUId,
+					readbackTimeout);
+				if (landingPackage is not null) {
+					return landingPackage;
+				}
+			}
+		} catch (Exception readException) when (isLastAttempt) {
+			// The binding lookup reads the same SysPackage* tables a tolerated prediction failure can come from
+			// (restricted SysPackageInInstalledApp). The section is already committed, so on the last attempt a
+			// read failure is reported like a missing binding instead of failing the create.
+			readFailure = RootCauseMessage(readException);
+		}
+
+		string bindingName = AppTargetPackageResolver.SectionEntityBindingPrefix + request.SectionCode;
+		if (!isLastAttempt) {
+			throw new InvalidOperationException(
+				$"Data binding '{bindingName}' of section '{request.SectionCode}' was not found yet.");
+		}
+
+		string bindingState = readFailure is null
+			? "was not found"
+			: $"could not be read ({readFailure})";
+		string warning = $"Section '{request.SectionCode}' was created, but its data binding '{bindingName}' {bindingState}, so "
+			+ "the package it landed in could not be confirmed";
+		if (!string.IsNullOrWhiteSpace(request.PredictedPackageUId)
+			&& !string.IsNullOrWhiteSpace(request.PredictedPackageName)) {
+			warnings.Add($"{warning}; reporting the predicted package '{request.PredictedPackageName}'.");
+			return new AppPackageReference(request.PredictedPackageUId, request.PredictedPackageName);
+		}
+
+		warnings.Add($"{warning}.");
+		return null;
+	}
+
+	private static void AddLandingPackageWarnings(
+		ResolvedApplicationSectionCreateRequest request,
+		AppTargetPackagePrediction prediction,
+		AppPackageReference landingPackage,
+		List<string> warnings) {
+		if (prediction.Kind == AppTargetPackageKind.NewPackage) {
+			warnings.Add(
+				$"Application '{request.ApplicationCode}' had no editable package, so Creatio created package "
+				+ $"'{landingPackage.Name}' for section '{request.SectionCode}' and made it the application's current package.");
+		}
+
+		if (!string.IsNullOrWhiteSpace(request.RequestedPackageName)
+			&& !string.Equals(request.RequestedPackageName, landingPackage.Name, StringComparison.OrdinalIgnoreCase)) {
+			warnings.Add(
+				$"Section '{request.SectionCode}' was created in package '{landingPackage.Name}', not in the requested "
+				+ $"package '{request.RequestedPackageName}'. The section exists; clio cannot move it to another package.");
+		}
 	}
 
 	private void SetIconBackground(
@@ -1606,7 +1814,6 @@ public sealed class ApplicationSectionCreateService(
 				SelectQueryHelper.TextDataValueType,
 				request.Caption),
 			[ApplicationIdJsonField] = CreateParameterExpression(SelectQueryHelper.GuidDataValueType, request.ApplicationId),
-			[PackageIdField] = CreateParameterExpression(SelectQueryHelper.GuidDataValueType, request.PackageUId),
 			[LogoIdField] = CreateParameterExpression(SelectQueryHelper.GuidDataValueType, request.IconId),
 			["IconBackground"] = CreateParameterExpression(SelectQueryHelper.TextDataValueType, request.IconBackground),
 			["Type"] = CreateParameterExpression(SelectQueryHelper.IntDataValueType, SectionTypeNormal),
@@ -1860,8 +2067,8 @@ public sealed class ApplicationSectionCreateService(
 		string ApplicationName,
 		string ApplicationCode,
 		string? ApplicationVersion,
-		string PackageUId,
-		string PackageName,
+		string? PredictedPackageUId,
+		string? PredictedPackageName,
 		string Caption,
 		string SectionCode,
 		string? Description,
@@ -1869,7 +2076,8 @@ public sealed class ApplicationSectionCreateService(
 		bool WithMobilePages,
 		string IconId,
 		string IconBackground,
-		string? ClientTypeId);
+		string? ClientTypeId,
+		string? RequestedPackageName);
 }
 
 /// <summary>
@@ -1898,7 +2106,8 @@ public sealed class CreateAppSectionCommand(
 					options.WithMobilePages,
 					options.IconBackground,
 					options.CaptionCulture,
-					options.Code));
+					options.Code,
+					options.PackageName));
 			foreach (string warning in result.Warnings ?? []) {
 				logger.WriteWarning(warning);
 			}
@@ -1930,6 +2139,9 @@ public sealed class CreateAppSectionCommand(
 /// <param name="WithMobilePages">Whether to create mobile pages.</param>
 /// <param name="IconBackground">Optional icon background color in #RRGGBB format. Defaults to a random color when omitted.</param>
 /// <param name="Code">Optional explicit section code (Latin identifier). When omitted, the code is generated from the caption.</param>
+/// <param name="PackageName">Optional package the section must land in. When the platform would use another package,
+/// or the outcome cannot be predicted, creation is refused before any change; the application's current package is
+/// never switched.</param>
 public sealed record ApplicationSectionCreateRequest(
 	string ApplicationCode,
 	string Caption,
@@ -1938,13 +2150,15 @@ public sealed record ApplicationSectionCreateRequest(
 	bool WithMobilePages = true,
 	string? IconBackground = null,
 	string? CaptionCulture = null,
-	string? Code = null);
+	string? Code = null,
+	string? PackageName = null);
 
 /// <summary>
 /// Structured result for existing-app section creation.
 /// </summary>
-/// <param name="PackageUId">Primary package identifier.</param>
-/// <param name="PackageName">Primary package name.</param>
+/// <param name="PackageUId">Identifier of the landing package from the data binding or prediction. Empty when
+/// neither identifies a package.</param>
+/// <param name="PackageName">Name of the reported package, or empty when no package could be identified.</param>
 /// <param name="ApplicationId">Installed application identifier.</param>
 /// <param name="ApplicationName">Installed application display name.</param>
 /// <param name="ApplicationCode">Installed application code.</param>
@@ -1976,7 +2190,7 @@ public sealed record ApplicationSectionCreateResult(
 /// <param name="Caption">Section caption.</param>
 /// <param name="Description">Optional section description.</param>
 /// <param name="EntitySchemaName">Target entity schema name.</param>
-/// <param name="PackageId">Package identifier used for the section.</param>
+/// <param name="PackageId">Identifier (UId) of the reported package, when available.</param>
 /// <param name="SectionSchemaUId">Generated section schema identifier when available.</param>
 /// <param name="IconId">Resolved icon identifier.</param>
 /// <param name="IconBackground">Resolved icon background color.</param>

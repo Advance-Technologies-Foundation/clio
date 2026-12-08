@@ -102,6 +102,28 @@ register missing child-schema localizableStrings before saving. Pass
 --resources when you need explicit captions, or let clio derive captions
 automatically for missing Usr* keys.
 
+A body-only save carries every stored resource entry forward, so restoring an
+older body does not remove resource keys added since. To undo resource
+registrations you added, pass `--remove-resources` (MCP `remove-resources`) with
+a JSON array of keys, for example `["UsrAddedButton_caption"]`. The save removes
+those entries, every culture of each, from the page's own `localizableStrings`
+and lists them in `removedResourceKeys`. The removal is always checksum-guarded:
+
+- it always requires an explicit checksum - `--expected-checksum` (MCP
+  `checksum`), the `editable.checksum` of the get-page the change is based on;
+  the `.clio-pages` baseline does not replace it - and refuses `--force`;
+- it is refused when the conflict check did not compare the page with the
+  checksum (the server returned no checksum, or the editable schema does not
+  exist yet);
+- it is refused when the saved body still references a key (the same save
+  would register a `Usr*` key again or render the raw key) or when
+  `--resources` also passes it.
+
+A requested key that is not registered on the page itself (already removed,
+never added, or inherited from a parent schema) is a warning, so a repeated
+compensation still succeeds. Send the body you want stored - for a rollback, the
+restored body. A dry run lists the keys the save would remove.
+
 Use --optional-properties to merge custom key-value pairs into the schema's
 `optionalProperties` array (for example to set `entitySchemaName`).
 
@@ -274,7 +296,8 @@ designer), the save is blocked and the response carries a structured conflict:
   "conflict": true,
   "conflictDetails": {
     "reason": "checksum-mismatch",          // or schema-created-externally |
-                                            //    schema-deleted-externally | schema-uid-mismatch
+                                            //    schema-deleted-externally | schema-uid-mismatch |
+                                            //    checksum-missing | checksum-unavailable (--require-checksum)
     "expectedChecksum": "…", "actualChecksum": "…",
     "expectedSchemaUId": "…", "actualSchemaUId": "…",
     "modifiedOn": "…"                       // informational only
@@ -296,6 +319,45 @@ write to another schema, or a schema with no checksum on the server. A successfu
 `not-applied` may have overwritten someone else's change; for a missing baseline and for a selector,
 `warnings` name the cause. The field is
 omitted when the save failed before its target was resolved.
+
+### Mandatory check (`--require-checksum`)
+
+`--require-checksum` (MCP: `require-checksum`, per page in `sync-pages`) turns the unchecked
+cases into refusals:
+
+| Situation | Without the option | With `--require-checksum` |
+|---|---|---|
+| No baseline: no `--expected-checksum` and no applicable `.clio-pages` baseline (including a selector that sent the write to another schema) | saves, `conflictCheck: not-applied` | conflict `checksum-missing`, nothing written |
+| The `.clio-pages` baseline recorded no editable schema for one design package, and the save would create the replacing schema in another one (or the baseline names no package) | saves, `conflictCheck: applied` | conflict `checksum-missing`, nothing written; re-run `get-page` |
+| The server stores no checksum for the schema (for example an unpublished schema) | saves, `conflictCheck: not-applied` | conflict `checksum-unavailable`, nothing written |
+| Checksum changed while update-page validated and prepared the body | saved over the change | conflict `checksum-mismatch`, nothing written |
+
+Neither `checksum-missing` nor `checksum-unavailable` goes away on a plain retry: pass the
+`editable.checksum` from `get-page`, or, for `checksum-unavailable`, save the page once in the
+designer so the server records a checksum. Retrying without the option is an unchecked write
+and needs the user's agreement.
+
+With the option, the checksum is read a second time **immediately before** the save request.
+This narrows the window, it does not close it: Creatio's designer `SaveSchema` accepts no
+precondition and runs in no transaction a caller can hold, so no save is atomic with its check.
+An edit that lands between that last read and the save is still overwritten. The save request is
+never re-sent after a re-login: when the session has expired, clio signs in again and the call
+fails instead of sending the save a second time. Re-read the page with `get-page` and retry.
+Both reads compare the `SysSchema` row in the package the save writes to: when the schema UId is
+stored in several packages and none of them is that package, the save is refused and nothing is
+written; a retry returns the same refusal.
+
+A successful `--require-checksum` save reports the guarantee it got in `conflictGuarantee`
+(`conflict-guarantee` per page in `sync-pages`):
+
+- `recheck-before-save` — the checksum still matched right before the save request.
+- `absence-checked` — the save created the replacing schema that the baseline recorded as absent;
+  absence was checked when the target was resolved and queried again immediately before the save
+  request (a schema with the page name created in the target package meanwhile is refused as
+  `schema-created-externally`). The same last-round-trip window applies.
+
+`--require-checksum` cannot be combined with `--force`. Without the option every response is
+exactly as described above.
 
 Successful saves may also return `warnings`. When `success` is true every entry is
 informational only — the schema save already succeeded, so never retry on a warning. A
@@ -325,7 +387,7 @@ baseline that may be stale or anchored to a different directory and would then r
 conflict that never happened. After a successful save with an armed baseline the on-disk
 baseline is refreshed automatically, so consecutive updates in the same session do not
 false-conflict. A small race window between the check and the save remains (last write
-wins). A save with `--target-package-uid` / `--target-schema-uid` uses the `.clio-pages`
+wins; `--require-checksum` narrows it, see "Mandatory check"). A save with `--target-package-uid` / `--target-schema-uid` uses the `.clio-pages`
 baseline only when the target resolves to the page that baseline describes (see below).
 A save with no applicable baseline (no prior `get-page`, an unreadable `meta.json`, a
 baseline captured for another environment or anchor), no explicit checksum and no `--force`
@@ -354,11 +416,8 @@ unchanged — checksum, schema UId and absent marker are all armed from disk.
 
 Two scope limits worth knowing before you rely on the pin:
 
-- **`sync-pages` does not accept a checksum** — a standing scope limit of this change, not a
-  defect on this page. It is the canonical page write path and `update-page` is documented as the
-  fallback, but `PageSyncPageInput` has no `checksum` member, so every `sync-pages` write
-  compares against the `.clio-pages` baseline and has `--force` as its only escape. The
-  remedy on this page is `update-page`-only.
+- **`sync-pages` takes the pin per page.** Each page item accepts its own `checksum` (and
+  `require-checksum`); a page without one compares against the `.clio-pages` baseline.
 - **A selector is not by itself a redirect.** `get-page` has no target arguments, so the
   `.clio-pages` baseline, and any `checksum` copied out of a `get-page` response, describes the
   schema clio resolves automatically. When `update-page` is called with `--target-package-uid` or
@@ -388,6 +447,25 @@ A `checksum-mismatch` response returns the server's current value as
 `checksum` is **not** a resolution — it silently discards the out-of-band change exactly
 like `--force`, and needs the same explicit confirmation from the user. Re-run `get-page`
 and re-apply your edit on the fresh body instead.
+
+## First save into a design package
+
+When the design package holds no replacing schema of the page yet, `update-page` creates
+one. Its UId is derived from the design package UId and the page name, so every clio
+process creates the SAME schema: two first saves that run at the same time end with one
+replacing schema in the package, not two. A save made against the `get-page` baseline
+"no schema in the design package" (no `--force`) that finds the schema created by the
+other save meanwhile gets the `schema-created-externally` conflict, exactly as a later
+sequential save would. A `--mode append` save without `--force` gets the same conflict:
+it merged its fragment into an empty body, so saving it into the other save's schema would
+replace that save's operations instead of adding to them; read the page again with
+`get-page` and append once more. In `replace` mode without that baseline, or with
+`--force`, the later save wins, as two such saves of an existing schema do: if the platform
+refuses the overlapping create because the other save created that schema first,
+`update-page` sends the save once more into it and says so in `warnings`. A refused create that then finds its schema cannot tell the other save's insert from its own insert that committed but was reported as failed, so the conflict and the warning say both.
+
+A replacing schema created by an older clio keeps its own (random) UId; it is found by
+name and updated as before.
 
 ## Pages customized in more than one package
 
@@ -578,14 +656,17 @@ Three consequences worth knowing:
 The same `appendProjection` is returned on a real append save, for the caller who skipped the dry
 run.
 
-`appendProjection` speaks for `viewConfigDiff` only. The sibling `*_DIFF` arrays are merged by
-appending and never lose an entry silently: a non-empty section the stored body has no marker pair
-for is rejected with an error (use `--mode replace`), so they have no loss to report. Handlers are **not**
-covered: they are matched by their top-level `request`, and your handler takes the place of the first
+The operation counts and lists of `appendProjection` speak for `viewConfigDiff` only. The sibling
+`*_DIFF` arrays are merged by appending and never lose an entry silently: a non-empty section the stored
+body has no marker pair for is rejected with an error (use `--mode replace`), so they have no loss to
+report. Handlers are matched by their top-level `request`, and your handler takes the place of the first
 current handler with that `request` — so a current body that carries one `request` twice keeps neither
 copy and your fragment contributes one. Only a fragment that is not a valid JavaScript array falls back
-to matching every `request` in its text, and is appended at the end. Check the handlers section by hand
-when that shape is possible.
+to matching every `request` in its text, and is appended at the end. Either way,
+`appendProjection.removedHandlers` lists each `request` whose current handlers were removed, with
+`removedCount` and `hadDuplicates`. One removed handler is the usual re-save of that handler.
+`hadDuplicates: true` is a real loss: several handlers for one request are legal and all of them run, so
+re-add the ones you still need.
 
 Append requires the **diff form**. A full-config body — the `SCHEMA_VIEW_MODEL_CONFIG` /
 `SCHEMA_MODEL_CONFIG` markers (mobile: top-level `viewModelConfig` / `modelConfig`) instead
@@ -647,6 +728,16 @@ checksum differs
 --force                            Skip the external-modification check and
 deliberately overwrite out-of-band changes
 
+--require-checksum                 Refuse the save with a conflict when no
+checksum baseline is available or the server
+checksum is blank, and re-check the checksum
+immediately before saving. Not atomic. Cannot
+be combined with --force
+
+--remove-resources                 JSON array of resource keys to remove from
+the page's own localizableStrings. Requires
+--expected-checksum and refuses --force
+
 --target-package-uid               Explicit target package UId for the replacing
 schema (overrides automatic design-package
 resolution). A redirected save skips only the
@@ -684,6 +775,9 @@ save the edited raw Freedom UI body to the registered dev environment
 
 clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --resources "{\"UsrDetailsTab_caption\":\"Details\"}" -e dev
 save the page and register the missing child-schema localizable string
+
+clio update-page --schema-name UsrTodo_FormPage --body-file original-body.js --remove-resources "[\"UsrAddedButton_caption\"]" --expected-checksum 5f1c0e8a -e dev
+restore the original body and remove the resource key added since, only while the page checksum is still 5f1c0e8a
 
 clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --optional-properties "[{\"key\":\"entitySchemaName\",\"value\":\"UsrTodo\"}]" -e dev
 save the page and merge custom optional properties into the schema

@@ -188,7 +188,11 @@ public sealed record ApplicationSectionCreateArgs(
 
 	[property: JsonPropertyName("name-localizations")]
 	[property: Description("Rejected. create-app-section is scalar-only and does not accept localization maps.")]
-	IReadOnlyDictionary<string, string>? NameLocalizations = null
+	IReadOnlyDictionary<string, string>? NameLocalizations = null,
+
+	[property: JsonPropertyName("package-name")]
+	[property: Description("Optional package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or cannot be predicted, the call is refused before any change and the error names the package the platform would use. clio never changes the application's current package — make the package current in the Application Hub first.")]
+	string? PackageName = null
 );
 
 /// <summary>

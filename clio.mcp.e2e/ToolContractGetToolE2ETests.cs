@@ -290,6 +290,74 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("Over the real stdio server, tools/list and get-tool-contract describe list-pages items, and the pages fields of create-app and get-app-info, as client-unit schemas of several kinds with the kind confirmed by get-page (ENG-108051 AC-1, AC-2).")]
+	[AllureTag(ToolContractGetTool.ToolName)]
+	[AllureTag(PageListTool.ToolName)]
+	[AllureName("list-pages and app pages fields describe client-unit schema kinds")]
+	[AllureDescription("Reads tools/list and the full contracts over stdio; no environment and no Creatio call.")]
+	public async Task ListPages_Descriptions_Should_Describe_Client_Unit_Schema_Kinds_As_Agent_Sees_Them() {
+		// Arrange
+		await using var context = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		IList<McpClientTool> tools = await context.Session.ListToolsAsync(context.CancellationTokenSource.Token);
+		ToolContractGetResponse response = await CallAsync(
+			context.Session,
+			context.CancellationTokenSource.Token,
+			new Dictionary<string, object?> {
+				["detail"] = ToolContractShortForm.FullDetail,
+				["tool-names"] = new[] {
+					PageListTool.ToolName,
+					ApplicationGetInfoTool.ApplicationGetInfoToolName,
+					ApplicationCreateTool.ApplicationCreateToolName
+				}
+			});
+
+		// Assert
+		McpClientTool listPagesTool = tools.Single(tool => tool.Name == PageListTool.ToolName);
+		AssertDescribesClientUnitSchemaKinds(listPagesTool.Description ?? string.Empty, "the tools/list description of list-pages");
+		AllureApi.Step("Assert the contracts are served", () =>
+			response.Success.Should().BeTrue(because: "the list-pages, get-app-info and create-app contracts are served"));
+		ToolContractDefinition listPagesContract = response.Tools!.Single(tool => tool.Name == PageListTool.ToolName);
+		AssertDescribesClientUnitSchemaKinds(listPagesContract.Description, "the list-pages contract summary");
+		foreach (string toolName in new[] {
+			ApplicationGetInfoTool.ApplicationGetInfoToolName,
+			ApplicationCreateTool.ApplicationCreateToolName
+		}) {
+			string pagesDescription = response.Tools!.Single(tool => tool.Name == toolName)
+				.OutputContract.Fields.Single(field => field.Name == "pages").Description;
+			AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field");
+		}
+	}
+
+	// One Allure step per requirement, so the report names the requirement that failed.
+	private static void AssertDescribesClientUnitSchemaKinds(string text, string surface) {
+		(string Phrase, string Requirement)[] required = [
+			("Freedom UI web and mobile pages", "names both Freedom UI page kinds"),
+			("Classic modules and details", "says Classic schemas come back too"),
+			("No item carries a type field", "says the kind cannot be read from the item"),
+			("get-page", "names get-page as the source of the page kind"),
+			("page.schema-type", "names the get-page field that carries the page kind"),
+			("unknown", "names the unknown schema-type case"),
+			("a failed read leaves the type unconfirmed", "says an unknown or failed read confirms nothing"),
+			("separate output-directory", "says to classify in a separate output-directory so get-page keeps in-place edits"),
+			("clio-run", "names clio-run as the route to get-client-unit-schema"),
+			("get-client-unit-schema", "says how to inspect a Classic schema"),
+			("uId as schema-uid", "maps the item uId to schema-uid")
+		];
+		AllureApi.Step($"Assert {surface} no longer says every item is a Freedom UI page", () =>
+			text.Should().NotContain("Lists Freedom UI pages",
+				because: $"{surface} must no longer claim every item is a Freedom UI page"));
+		AllureApi.Step($"Assert {surface} warns that get-page replaces the local page copy", () =>
+			text.Should().ContainEquivalentOf("get-page replaces .clio-pages",
+				because: $"{surface} must warn that the get-page type check can discard in-place edits"));
+		foreach ((string phrase, string requirement) in required) {
+			AllureApi.Step($"Assert {surface} {requirement}", () =>
+				text.Should().Contain(phrase, because: $"{surface} must say this: {requirement}"));
+		}
+	}
+
+	[Test]
 	[AllureTag(ToolContractGetTool.ToolName)]
 	[AllureName("get-tool-contract tool is advertised by the MCP server")]
 	public async Task ToolContractGet_Should_Be_Listed_By_Mcp_Server() {

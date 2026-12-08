@@ -408,6 +408,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			because: "a loss from the server body must be named in the envelope, not left for the caller to derive from the counts");
 		projectionField.Description.Should().Contain("collapsedIncomingOperations",
 			because: "the caller-side loss channel must reach an agent end-to-end through the real MCP transport, per the AGENTS.md MCP e2e rule");
+		projectionField.Description.Should().Contain("removedHandlers",
+			because: "ENG-107305: handlers removed by the append merge are reported, and an agent must know where to look");
 		projectionField.Description.Should().Contain("viewConfigDiffApplied",
 			because: "the case where every count describes a discarded array is the one that makes a confident projection dangerous");
 	}
@@ -460,6 +462,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			because: "the fragment's single entry introduces a new identity rather than replacing one");
 		response.AppendProjection.ViewConfigDiffApplied.Should().BeTrue(
 			because: "a seeded diff-form page carries the marker pair, so the merged array would reach the written body");
+		response.AppendProjection.RemovedHandlers.Should().NotBeNull(
+				because: "ENG-107305: the handler channel survives MCP serialization as an array, never as an absent field")
+			.And.BeEmpty(because: "the fragment carries no handlers, so no current handler is removed");
 
 		// Assert the dry run wrote nothing, read back over the same transport
 		string bodyAfter = await ReadRawBodyAsync(arrangeContext, environmentName, savePage);
@@ -625,6 +630,55 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("A code-quality finding (a catch block that only logs) reaches the update-page response as a warning over the real MCP transport and does not reject the call.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page carries code-quality warnings without rejecting the save")]
+	[AllureDescription("Reads the seeded page ClioMcp_BlankPageToSave, submits an append fragment whose handler wraps a save in a catch block that only calls console.error, with dry-run=true, and verifies the structured response is successful and carries the catch-log-only warning. Then re-reads the page and asserts the stored body is unchanged. Non-destructive by construction: a dry run never reaches TrySaveSchema.")]
+	public async Task PageUpdateTool_Should_Warn_On_Code_Quality_Without_Rejecting() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+		const string savePage = SeededBlankPage.SchemaName;
+		string bodyBefore = await ReadRawBodyAsync(arrangeContext, environmentName, savePage);
+		string fragment = "define(\"" + savePage + "\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
+			"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
+			"viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/[]/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, " +
+			"modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[]/**SCHEMA_MODEL_CONFIG_DIFF*/, " +
+			"handlers: /**SCHEMA_HANDLERS*/[{request:\"usr.ClioE2EQualityProbe\",handler:async (request, next)=>{ " +
+			"try { await request.$context.save(); } catch (e) { console.error(e); } return next?.handle(request); }}]/**SCHEMA_HANDLERS*/, " +
+			"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, " +
+			"validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+		// Act
+		CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = savePage,
+					["body"] = fragment,
+					["mode"] = "append",
+					["dry-run"] = true,
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		PageUpdateResponse response =
+			EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(updateResult);
+
+		// Assert
+		updateResult.IsError.Should().NotBeTrue(
+			because: "an append dry run against a seeded diff-form page is a structured read, not a transport error");
+		response.Success.Should().BeTrue(
+			because: $"code-quality rules are warnings and must not reject the save. Error: {response.Error}");
+		response.Warnings.Should().Contain(warning => warning.Contains(PageBodyAstLinter.RuleCatchLogOnly),
+			because: "the save-time lint must tell the agent the catch block swallows the error");
+		string bodyAfter = await ReadRawBodyAsync(arrangeContext, environmentName, savePage);
+		bodyAfter.Should().Be(bodyBefore, because: "a dry run must not write the page");
+	}
+
+	[Test]
 	[Description("GitHub #1753: a modelConfigDiff merge into a single value makes the Creatio runtime throw, so update-page rejects the real save. On a dry run the same merge must be listed in `warnings` as breaking the page, over the real MCP transport.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page dry run warns about a config merge that breaks the page")]
@@ -771,6 +825,65 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		after.Should().Be(before, because: "a dry run never saves the proposed replacement");
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("ENG-107305: an append dry run of a grid that binds selectionState carries the grid-selection-without-write-back warning over the real MCP transport only when _selectionOptions is missing, and never rejects the call.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page warns about a grid selection that is never written back")]
+	[AllureDescription("Submits, with mode=append and dry-run=true, a fragment that inserts a DataGrid with selectionState (and, in one case, _selectionOptions.attribute) on ClioMcp_BlankPageToSave and declares the bound attribute. Verifies the call succeeds and the warning appears only without the write-back. Non-destructive: a dry run never saves.")]
+	public async Task PageUpdateTool_Should_Warn_On_Grid_Selection_Without_WriteBack(bool hasWriteBack) {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+		const string savePage = SeededBlankPage.SchemaName;
+		string fragment = BuildGridSelectionFragment(savePage, hasWriteBack);
+
+		// Act
+		CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = savePage,
+					["body"] = fragment,
+					["mode"] = "append",
+					["dry-run"] = true,
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		PageUpdateResponse response = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(updateResult);
+
+		// Assert
+		updateResult.IsError.Should().NotBeTrue(because: "an append dry run is a structured read, not a transport error");
+		response.Success.Should().BeTrue(because: $"the grid-selection rule is a warning and never rejects. Error: {response.Error}");
+		bool warned = (response.Warnings ?? []).Any(warning => warning.Contains("grid-selection-without-write-back"));
+		warned.Should().Be(!hasWriteBack,
+			because: "only a grid without _selectionOptions.attribute never writes its selection back");
+	}
+
+	/// <summary>Builds an append fragment inserting a DataGrid that binds selectionState, with or without the write-back.</summary>
+	internal static string BuildGridSelectionFragment(string schemaName, bool hasWriteBack) =>
+		"define(\"" + schemaName + "\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
+		"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/" + GridSelectionViewConfigDiff(hasWriteBack) + "/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
+		"viewModelConfigDiff: /**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/" + GridSelectionViewModelConfigDiff + "/**SCHEMA_VIEW_MODEL_CONFIG_DIFF*/, " +
+		"modelConfigDiff: /**SCHEMA_MODEL_CONFIG_DIFF*/[]/**SCHEMA_MODEL_CONFIG_DIFF*/, " +
+		"handlers: /**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/, " +
+		"converters: /**SCHEMA_CONVERTERS*/{}/**SCHEMA_CONVERTERS*/, " +
+		"validators: /**SCHEMA_VALIDATORS*/{}/**SCHEMA_VALIDATORS*/ }; });";
+
+	/// <summary>A viewConfigDiff inserting the probe DataGrid that binds selectionState.</summary>
+	internal static string GridSelectionViewConfigDiff(bool hasWriteBack) =>
+		"[{\"operation\":\"insert\",\"name\":\"UsrClioE2EGridProbe\",\"parentName\":\"MainContainer\",\"propertyName\":\"items\",\"index\":0," +
+		"\"values\":{\"type\":\"crt.DataGrid\",\"selectionState\":\"$UsrClioE2EGridProbe_SelectionState\"" +
+		(hasWriteBack ? ",\"_selectionOptions\":{\"attribute\":\"UsrClioE2EGridProbe_SelectionState\"}" : string.Empty) +
+		"}}]";
+
+	/// <summary>Declares the attribute the probe grid's selectionState binds, so only the write-back differs.</summary>
+	internal const string GridSelectionViewModelConfigDiff =
+		"[{\"operation\":\"merge\",\"path\":[\"attributes\"],\"values\":{\"UsrClioE2EGridProbe_SelectionState\":{}}}]";
+
 	/// <summary>Builds a minimal diff-form append fragment adding one uniquely named container.</summary>
 	private static string BuildAppendFragment(string schemaName) =>
 		"define(\"" + schemaName + "\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ { return { " +
@@ -882,6 +995,60 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		} finally {
 			TryDeleteDirectory(baselineDir);
 			TryDeleteDirectory(readbackDir);
+		}
+	}
+
+	[TestCase("Name", false)]
+	[TestCase("NameTypo", true)]
+	[Description("ENG-95270: an update-page dry run checks the widget's stored ESQ filter against the environment's entity schemas over the real MCP transport. A filter on a column the widget's schema does not have is reported as a finding that would block the save; the same widget with an existing column produces no finding.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page dry run checks widget filters against the entity schema")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: submits, as a dry run, an indicator widget whose data.providing.filters.filter compares a Contact column, once with an existing column and once with a misspelled one, and asserts that only the misspelled one yields the 'Widget filter would block the save' warning naming the filter leaf.")]
+	public async Task PageUpdateTool_DryRun_Should_Check_Widget_Filters_Against_The_Entity_Schema(string columnPath, bool expectFinding) {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping the seeded-page widget-filter dry run.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		_seededPageLease = await SeededBlankPage.LeaseAsync(arrangeContext.Session, environmentName);
+		const string savePage = SeededBlankPage.SchemaName;
+		string widget = """
+			[{"operation":"insert","name":"UsrFilteredIndicator","parentName":"MainContainer","propertyName":"items","index":0,
+			  "values":{"type":"crt.IndicatorWidget","config":{"title":"$Resources.Strings.UsrFilteredIndicator_title","data":{"providing":{
+			    "attribute":"UsrFilteredIndicator_Data","schemaName":"Contact",
+			    "aggregation":{"column":{"orderDirection":0,"orderPosition":-1,"isVisible":true,
+			      "expression":{"expressionType":1,"functionType":2,"aggregationType":1,"aggregationEvalType":2,
+			        "functionArgument":{"expressionType":0,"columnPath":"Id"}}}},
+			    "filters":{"filter":{"filterType":6,"isEnabled":true,"logicalOperation":0,"rootSchemaName":"Contact","items":{
+			      "nameIsSet":{"filterType":2,"comparisonType":2,"isEnabled":true,"isNull":false,
+			        "leftExpression":{"expressionType":0,"columnPath":"__COLUMN__"}}}},"filterAttributes":[]}},
+			    "formatting":{"type":"number","decimalSeparator":".","decimalPrecision":0,"thousandSeparator":","}}}}}]
+			""".Replace("__COLUMN__", columnPath);
+		string body = SeededBlankPage.BuildBlankBody().Replace(
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+			"/**SCHEMA_VIEW_CONFIG_DIFF*/" + widget + "/**SCHEMA_VIEW_CONFIG_DIFF*/");
+		string outputDir = Directory.CreateTempSubdirectory("clio-e2e-widget-filter-").FullName;
+		try {
+			// Act
+			PageUpdateResponse response = await UpdatePageAsync(arrangeContext, savePage, body, environmentName, outputDir,
+				resources: """{"UsrFilteredIndicator_title":"Contacts"}""", dryRun: true);
+
+			// Assert
+			response.Success.Should().BeTrue(because: $"a dry run reports instead of refusing. Error: {response.Error}");
+			IEnumerable<string> findings = (response.Warnings ?? []).Where(w => w.StartsWith("Widget filter would block the save"));
+			if (expectFinding) {
+				findings.Should().ContainSingle(
+						because: "a filter on a column Contact does not have breaks the widget at runtime, so the save would be refused")
+					.Which.Should().Contain("UsrFilteredIndicator.values.config.data.providing.filters.filter.items.nameIsSet.leftExpression.columnPath",
+						because: "the finding must name the exact filter leaf the agent has to fix");
+			} else {
+				findings.Should().BeEmpty(because: "Contact.Name exists, so the filter fits the schema");
+			}
+		} finally {
+			TryDeleteDirectory(outputDir);
 		}
 	}
 
@@ -1442,7 +1609,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		response.Success.Should().BeFalse(
 			because: "update-page should reject handlers that invent request.viewModel accessors");
 		response.Error.Should().Contain("request.viewModel")
-			.And.Contain("page-schema-handlers")
+			.And.Contain("page-schema-handlers-context")
 			.And.Contain("canonical clio handler examples")
 			.And.Contain("request.value")
 			.And.Contain("request.$context",
@@ -1872,6 +2039,255 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 				because: $"after reloading the baseline the retry must succeed and restore the seed body. Error: {retryResponse.Error}");
 			retryResponse.Conflict.Should().BeFalse(
 				because: "the refreshed baseline matches the server state, so no conflict remains");
+		} finally {
+			TryDeleteDirectory(sessionDir);
+			TryDeleteDirectory(outOfBandDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-108457: the served update-page contract exposes the opt-in require-checksum argument and states that it is not atomic, over the real MCP surface.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page contract exposes require-checksum")]
+	[AllureDescription("Fetches the update-page contract via get-tool-contract over the real clio MCP server and asserts the served input schema carries require-checksum with its conflict reasons and the not-atomic caveat.")]
+	public async Task PageUpdateTool_Contract_Should_Expose_RequireChecksum() {
+		// Arrange
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult contractResult = await arrangeContext.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = new[] { ToolName }
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		ToolContractGetResponse contracts =
+			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
+
+		// Assert
+		ToolContractDefinition contract = contracts.Tools!.Single(definition => definition.Name == ToolName);
+		contract.InputSchema.Properties.Should().Contain(field => field.Name == "require-checksum",
+			because: "an agent that edits a shared page needs a way to refuse an unchecked save (ENG-108457)");
+		string description = contract.InputSchema.Properties.Single(field => field.Name == "require-checksum").Description;
+		description.Should().Contain("checksum-unavailable",
+			because: "the contract must name the conflict a blank server checksum now produces");
+		description.Should().ContainEquivalentOf("not atomic",
+			because: "the contract must not promise more than the platform allows");
+	}
+
+	[Test]
+	[Description("ENG-108457 AC2/AC4: live, a require-checksum dry run with no checksum baseline is refused with a checksum-missing conflict instead of being let through with conflictCheck: not-applied, while the same dry run without the flag still succeeds (AC3).")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a save with no checksum baseline")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave, from an empty .clio-pages anchor and with no checksum argument: a dry-run update-page with require-checksum must fail with conflict:true / checksum-missing and conflictCheck: applied; the same dry run without require-checksum must succeed with conflictCheck: not-applied. Non-destructive: only dry runs reach the stand.")]
+	public async Task PageUpdateTool_Should_Refuse_Unchecked_Save_When_RequireChecksum_And_No_Baseline() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string savePage = SeededBlankPage.SchemaName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-require-read-").FullName;
+		string emptyAnchorDir = Directory.CreateTempSubdirectory("clio-e2e-require-empty-").FullName;
+		try {
+			PageGetResponse getResponse = await GetPageAsync(arrangeContext, savePage, environmentName, readDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{savePage}'. Error: {getResponse.Error}");
+			string body = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+
+			// Act
+			PageUpdateResponse required = await UpdatePageAsync(
+				arrangeContext, savePage, body, environmentName, emptyAnchorDir, dryRun: true, requireChecksum: true);
+			PageUpdateResponse unrequired = await UpdatePageAsync(
+				arrangeContext, savePage, body, environmentName, emptyAnchorDir, dryRun: true);
+
+			// Assert
+			required.Success.Should().BeFalse(because: "require-checksum forbids a save that has nothing to compare with");
+			required.Conflict.Should().BeTrue(because: "the refusal must travel as a machine-readable conflict");
+			required.ConflictDetails.Reason.Should().Be("checksum-missing",
+				because: "neither a checksum argument nor a .clio-pages baseline was available");
+			required.ConflictCheck.Should().Be("applied",
+				because: "AC2: a conflict, not conflictCheck: not-applied");
+			unrequired.Success.Should().BeTrue(
+				because: $"AC3: without require-checksum the unchecked dry run proceeds as before. Error: {unrequired.Error}");
+			unrequired.ConflictCheck.Should().Be("not-applied",
+				because: "AC3: the default still reports the unchecked save");
+		} finally {
+			TryDeleteDirectory(readDir);
+			TryDeleteDirectory(emptyAnchorDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-108457 AC2/AC4 review: live, a page whose server checksum is verified blank, with a get-page baseline for that same page, is refused under require-checksum as checksum-unavailable and the stored page is left unchanged. The test that runs from an empty anchor stops at checksum-missing before any server checksum is read, so it cannot see this branch regress to an unchecked save.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a page whose server checksum is blank")]
+	[AllureDescription("On the configured sandbox: (1) page-create makes a disposable blank page in Custom; (2) get-page captures its baseline; (3) execute-sql-script blanks SysSchema.Checksum of that page and a SELECT verifies it is blank; (4) a real (not dry-run) update-page from the baseline anchor with the baseline checksum and require-checksum must fail with conflict:true / checksum-unavailable; (5) get-page proves the stored body does not carry the probe container.")]
+	public async Task PageUpdateTool_Should_Refuse_Save_As_ChecksumUnavailable_When_RequireChecksum_And_Server_Checksum_Is_Blank() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping the blank-checksum require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string schemaName = "UsrReqCs" + Guid.NewGuid().ToString("N")[..12];
+		await using var context = Arrange(TimeSpan.FromMinutes(5));
+		string sessionDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-session-").FullName;
+		string verifyDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-verify-").FullName;
+		string sqlDir = Directory.CreateTempSubdirectory("clio-e2e-require-blank-sql-").FullName;
+		try {
+			CallToolResult created = await context.Session.CallToolAsync(PageCreateTool.ToolName,
+				new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName, ["template"] = "BlankPageTemplate",
+					["package-name"] = "Custom", ["environment-name"] = environmentName
+				} }, context.CancellationTokenSource.Token);
+			EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(created).Success.Should().BeTrue(
+				because: "a disposable page keeps the blanked checksum away from every shared page");
+			PageGetResponse getResponse = await GetPageAsync(context, schemaName, environmentName, sessionDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the new page '{schemaName}'. Error: {getResponse.Error}");
+			string originalBody = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+			string? baselineChecksum = getResponse.Editable?.Checksum;
+			string? schemaUId = getResponse.Editable?.EditableSchemaUId;
+			baselineChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the baseline must hold a checksum, so the refusal comes from the blank server value and not from a missing baseline");
+			Guid.TryParse(schemaUId, out _).Should().BeTrue(
+				because: "the editable schema UId selects the row whose checksum is blanked");
+			await ExecuteSqlAsync(context, environmentName,
+				$"UPDATE \"SysSchema\" SET \"Checksum\" = '' WHERE \"UId\" = '{schemaUId}'", destination: null);
+			string checksumFile = Path.Combine(sqlDir, "checksum.json");
+			await ExecuteSqlAsync(context, environmentName,
+				$"SELECT \"Checksum\" AS value FROM \"SysSchema\" WHERE \"UId\" = '{schemaUId}'", checksumFile);
+			using (JsonDocument checksumRows = JsonDocument.Parse(await File.ReadAllTextAsync(checksumFile))) {
+				checksumRows.RootElement.GetArrayLength().Should().Be(1,
+					because: "the SELECT must find the page row the UPDATE blanked");
+				JsonElement value = checksumRows.RootElement[0].GetProperty("value");
+				(value.ValueKind == JsonValueKind.Null || string.IsNullOrWhiteSpace(value.GetString())).Should().BeTrue(
+					because: "the server checksum must be verified blank before the save is attempted");
+			}
+
+			// Act
+			PageUpdateResponse response = await UpdatePageAsync(
+				context, schemaName, BodyWithContainer(originalBody, "UsrE2ERequireBlankContainer"),
+				environmentName, sessionDir, checksum: baselineChecksum, requireChecksum: true);
+			PageGetResponse afterRefusal = await GetPageAsync(context, schemaName, environmentName, verifyDir);
+			string bodyAfterRefusal = await File.ReadAllTextAsync(afterRefusal.Files.BodyFile);
+
+			// Assert
+			response.Success.Should().BeFalse(because: "AC2: require-checksum forbids a save it cannot check");
+			response.Conflict.Should().BeTrue(
+				because: $"the refusal must travel as a machine-readable conflict. Error: {response.Error}");
+			response.ConflictDetails.Reason.Should().Be("checksum-unavailable",
+				because: "a baseline exists, so the refusal must name the blank server checksum");
+			response.ConflictGuarantee.Should().BeNull(because: "no guarantee is reported for a save that was not sent");
+			bodyAfterRefusal.Should().NotContain("UsrE2ERequireBlankContainer",
+				because: "the refused save must leave the stored page unchanged");
+		} finally {
+			// The page carries a deliberately blanked SysSchema.Checksum, so it must not stay on the shared stand.
+			await TryDeleteDisposablePageAsync(settings, schemaName, environmentName);
+			TryDeleteDirectory(sessionDir);
+			TryDeleteDirectory(verifyDir);
+			TryDeleteDirectory(sqlDir);
+		}
+	}
+
+	private static async Task TryDeleteDisposablePageAsync(
+			McpE2ESettings settings, string schemaName, string environmentName) {
+		// Best effort: a failed cleanup must not hide the test's own outcome. The package guard keeps the delete
+		// on the disposable layer this test created in Custom.
+		try {
+			using CancellationTokenSource cleanupCts = new(TimeSpan.FromMinutes(2));
+			ClioCliCommandResult deleted = await ClioCliCommandRunner.RunAsync(
+				settings,
+				["delete-schema", schemaName, "--remote", "--package-name", "Custom", "-e", environmentName],
+				cancellationToken: cleanupCts.Token);
+			if (deleted.ExitCode != 0) {
+				TestContext.Progress.WriteLine(
+					$"Cleanup of the disposable page '{schemaName}' failed (exit {deleted.ExitCode}): "
+					+ $"{deleted.StandardOutput} {deleted.StandardError}");
+			}
+		} catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException
+			or System.ComponentModel.Win32Exception or IOException) {
+			TestContext.Progress.WriteLine($"Cleanup of the disposable page '{schemaName}' failed: {exception.Message}");
+		}
+	}
+
+	private static async Task ExecuteSqlAsync(
+			ArrangeContext context, string environmentName, string sql, string? destination) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = environmentName,
+			["script"] = sql
+		};
+		if (destination is not null) {
+			args["view"] = "json";
+			args["destination-path"] = destination;
+			args["silent"] = true;
+		}
+		CallToolResult result = await context.Session.CallToolAsync(ExecuteSqlScriptTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = args }, context.CancellationTokenSource.Token);
+		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(result);
+		result.IsError.Should().NotBeTrue(because: $"the SQL step must not fail at the MCP transport: {sql}");
+		execution.ExitCode.Should().Be(0, because: $"the SQL step must succeed: {sql}. Output: " +
+			string.Join(" | ", (execution.Output ?? []).Select(message => $"{message.MessageType}: {message.Value}")));
+	}
+
+	[Test]
+	[Description("ENG-108457 AC1/AC4: live, with require-checksum an edit committed between the agent's get-page and its save makes the save fail with a checksum-mismatch conflict and nothing is overwritten; a save on a fresh checksum succeeds and reports conflictGuarantee recheck-before-save. This covers the option's wiring over the real server; the narrower check-to-save window cannot be hit from a test and is covered by the unit tests of the pre-save re-check.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page require-checksum refuses a stale save and reports its guarantee")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: (1) get-page captures the checksum; (2) an out-of-band update-page from another anchor changes the page; (3) update-page with the stale checksum and require-checksum must fail with conflict:true / checksum-mismatch, and the page must still hold the out-of-band body; (4) after a fresh get-page, the same save with its checksum must succeed with conflictGuarantee recheck-before-save, restoring the seed body. The check-to-save window itself cannot be hit deterministically from a test; unit tests cover the re-check.")]
+	public async Task PageUpdateTool_Should_Refuse_Stale_Save_And_Report_Guarantee_When_RequireChecksum() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive update-page require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		_seededPageLease = await SeededBlankPage.LeaseAsync(arrangeContext.Session, environmentName);
+		const string savePage = SeededBlankPage.SchemaName;
+		string sessionDir = Directory.CreateTempSubdirectory("clio-e2e-require-session-").FullName;
+		string outOfBandDir = Directory.CreateTempSubdirectory("clio-e2e-require-oob-").FullName;
+		try {
+			PageGetResponse getResponse = await GetPageAsync(arrangeContext, savePage, environmentName, sessionDir);
+			getResponse.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{savePage}'. Error: {getResponse.Error}");
+			string originalBody = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+			string staleChecksum = getResponse.Editable.Checksum;
+			staleChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the seeded page must have a server checksum for require-checksum to compare with");
+			PageUpdateResponse outOfBandResponse = await UpdatePageAsync(
+				arrangeContext, savePage, BodyWithContainer(originalBody, "UsrE2ERequireOobContainer"),
+				environmentName, outOfBandDir);
+			outOfBandResponse.Success.Should().BeTrue(
+				because: $"the simulated out-of-band save must succeed to set up the conflict. Error: {outOfBandResponse.Error}");
+
+			// Act
+			PageUpdateResponse staleResponse = await UpdatePageAsync(
+				arrangeContext, savePage, originalBody, environmentName, sessionDir,
+				checksum: staleChecksum, requireChecksum: true);
+			PageGetResponse afterRefusal = await GetPageAsync(arrangeContext, savePage, environmentName, sessionDir);
+			string bodyAfterRefusal = await File.ReadAllTextAsync(afterRefusal.Files.BodyFile);
+			PageUpdateResponse freshResponse = await UpdatePageAsync(
+				arrangeContext, savePage, originalBody, environmentName, sessionDir,
+				checksum: afterRefusal.Editable.Checksum, requireChecksum: true);
+
+			// Assert
+			staleResponse.Success.Should().BeFalse(because: "AC1: the page changed after the agent read it");
+			staleResponse.Conflict.Should().BeTrue(
+				because: $"the refusal must be a machine-readable conflict. Error: {staleResponse.Error}");
+			staleResponse.ConflictDetails.Reason.Should().Be("checksum-mismatch",
+				because: "the out-of-band save bumped SysSchema.Checksum");
+			bodyAfterRefusal.Should().Contain("UsrE2ERequireOobContainer",
+				because: "AC1: the refused save must not overwrite the out-of-band edit");
+			freshResponse.Success.Should().BeTrue(
+				because: $"a save on the fresh checksum must go through. Error: {freshResponse.Error}");
+			freshResponse.ConflictGuarantee.Should().Be("recheck-before-save",
+				because: "the response must state which guarantee the save got");
 		} finally {
 			TryDeleteDirectory(sessionDir);
 			TryDeleteDirectory(outOfBandDir);
@@ -2580,7 +2996,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		string? checksum = null,
 		string? resources = null,
 		string? targetPackageUId = null,
-		bool? dryRun = null) {
+		bool? dryRun = null,
+		bool? requireChecksum = null) {
 		Dictionary<string, object?> args = new() {
 			["schema-name"] = schemaName,
 			["body"] = body,
@@ -2595,6 +3012,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		}
 		if (dryRun == true) {
 			args["dry-run"] = true;
+		}
+		if (requireChecksum == true) {
+			args["require-checksum"] = true;
 		}
 		if (!string.IsNullOrWhiteSpace(mode)) {
 			args["mode"] = mode;

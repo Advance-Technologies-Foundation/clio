@@ -522,6 +522,7 @@ public class BindingsModule {
 		services.AddTransient<IBusinessRuleLookupReferenceValidator, BusinessRuleLookupReferenceValidator>();
 		services.AddTransient<IBusinessRuleValidator, BusinessRuleValidator>();
 		services.AddTransient<IEntityBusinessRuleSchemaProvider, EntityBusinessRuleSchemaProvider>();
+		services.AddTransient<Clio.Command.Filters.IWidgetFilterValidator, Clio.Command.Filters.WidgetFilterValidator>();
 		services.AddTransient<IEntityBusinessRuleAttributeProvider, EntityBusinessRuleAttributeProvider>();
 		services.AddTransient<IEntityBusinessRuleService, EntityBusinessRuleService>();
 		services.AddTransient<IPageBusinessRuleSchemaProvider, PageBusinessRuleSchemaProvider>();
@@ -559,6 +560,8 @@ public class BindingsModule {
 		services.AddTransient<CreateDynamicCaseCommand>();
 		services.AddTransient<DescribeDynamicCaseCommand>();
 		services.AddTransient<ModifyDynamicCaseCommand>();
+		services.AddTransient<ModifyDynamicCaseAsNewVersionCommand>();
+		services.AddTransient<SetActiveDynamicCaseVersionCommand>();
 		services.AddTransient<IApplicationSectionGetListService, ApplicationSectionGetListService>();
 		services.AddTransient<GetAppSectionsCommand>();
 		services.AddTransient<IdentityProviderListCommand>();
@@ -579,6 +582,7 @@ public class BindingsModule {
 		services.AddTransient<PageUpdateCommand>();
 		services.AddTransient<LocalizePageCommand>();
 		services.AddTransient<ILocalizePageService, LocalizePageCommand>();
+		services.AddTransient<LintPageCommand>();
 		services.AddTransient<Clio.Command.Localization.ICreatioCultureCatalog, Clio.Command.Localization.CreatioCultureCatalog>();
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
@@ -688,6 +692,7 @@ public class BindingsModule {
 		services.AddSingleton<IThemePaletteAdvisor, ThemePaletteAdvisor>();
 		services.AddSingleton<IRequestInfoCatalog, RequestInfoCatalog>();
 		services.AddSingleton<IMobileRequestInfoCatalog, MobileRequestInfoCatalog>();
+		services.AddSingleton<IDocumentedRequestCatalog, DocumentedRequestCatalog>();
 		services.AddSingleton<IWebToMobilePageConversionRulesRegistryClient>(sp => new WebToMobilePageConversionRulesRegistryClient(
 			sp.GetRequiredService<IHttpClientFactory>(),
 			ComponentRegistryCacheStore.WithSubdirectory(
@@ -967,6 +972,7 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
 		services.AddTransient<IODataFileContract, ODataFileContract>();
+		services.AddTransient<IODataWriteVerifier, ODataWriteVerifier>();
 		services.AddTransient<IMcpOutputFileWriter, McpOutputFileWriter>();
 		services.AddTransient<ODataReadTool>();
 		services.AddTransient<ODataReadToFileTool>();
@@ -1010,6 +1016,7 @@ public class BindingsModule {
 		services.AddSingleton<ICreatioArtifactMergeService, CreatioArtifactMergeService>();
 		services.AddTransient<CreatioArtifactMergeCommand>();
 		services.AddTransient<DeletePackageCommand>();
+		services.AddTransient<IPackageDeletionPreflight, PackageDeletionPreflight>();
 		services.AddTransient<GetPkgListCommand>();
 		services.AddTransient<RestoreWorkspaceCommand>();
 		services.AddTransient<CreateWorkspaceCommand>();
@@ -1403,6 +1410,13 @@ public class BindingsModule {
 		services.AddTransient<RegenerateIdentitySigningKeyCommand>();
 		services.AddTransient<CheckAuthCodeFlowCommand>();
 		services.AddTransient<RegisterSsoProviderCommand>();
+		services.AddTransient<GetSsoSecurityEventsCommand>();
+		services.AddTransient<EnableSsoSecurityEventsCommand>();
+		services.AddTransient<DisableSsoSecurityEventsCommand>();
+		services.AddTransient<SendSsoSecurityTestEventCommand>();
+		services.AddTransient<SetSsoSecurityEventsAddressCommand>();
+		services.AddTransient<UpdateSsoProviderCommand>();
+		services.AddTransient<RemoveSsoProviderCommand>();
 		services.AddTransient<IMssql, Mssql>();
 		services.AddTransient<IPostgres, Postgres>();
 		services.AddSingleton<CommandHelpCatalog>();

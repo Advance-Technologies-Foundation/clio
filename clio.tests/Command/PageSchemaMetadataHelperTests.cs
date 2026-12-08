@@ -150,6 +150,72 @@ public sealed class PageSchemaMetadataHelperTests
 	}
 
 	[Test]
+	[Description("QuerySysSchemaRowByUIdWithStatus must flag notFound when the query succeeds with zero rows, so callers need not match the error text (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldFlagNotFound_WhenNoRowMatches() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
+			.Returns("""{"success": true, "rows": []}""");
+
+		// Act
+		(JToken row, string error, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "no row exists for the requested UId");
+		notFound.Should().BeTrue(because: "a successful query with no row means the schema does not exist");
+		error.Should().NotBeNullOrWhiteSpace(because: "the error text is kept for callers that report it");
+	}
+
+	[Test]
+	[Description("QuerySysSchemaRowByUIdWithStatus must not flag notFound when the query itself fails (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldNotFlagNotFound_WhenQueryFails() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>())
+			.Returns("""{"success": false}""");
+
+		// Act
+		(JToken row, string error, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "a failed query cannot yield a row");
+		notFound.Should().BeFalse(because: "a failed query proves nothing about the schema's existence");
+		error.Should().Be("Failed to query schema metadata", because: "the error text must stay the same as before");
+	}
+
+	[TestCase("""{"success": true}""")]
+	[TestCase("""{"success": true, "rows": null}""")]
+	[Description("The strict QuerySysSchemaRowByUIdWithStatus must treat a success without a rows array as a failed query, not as a missing schema, so require-checksum does not report schema-deleted-externally from a malformed response (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldNotFlagNotFound_WhenStrictAndTheRowsArrayIsMissing(string response) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(response);
+
+		// Act
+		(JToken row, string error, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, true, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "a response without rows cannot yield a row");
+		notFound.Should().BeFalse(because: "a malformed response proves nothing about the schema's existence");
+		error.Should().Contain("without a rows array", because: "the error must name what was wrong with the response");
+	}
+
+	[Test]
+	[Description("The default QuerySysSchemaRowByUIdWithStatus keeps reading a success without a rows array as no matching row, so callers outside require-checksum are unchanged (ENG-108457 review).")]
+	public void QuerySysSchemaRowByUIdWithStatus_ShouldFlagNotFound_WhenNotStrictAndTheRowsArrayIsMissing() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+
+		// Act
+		(JToken row, string _, bool notFound) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+			_applicationClient, _serviceUrlBuilder, SchemaUId, ("Checksum", "Checksum"));
+
+		// Assert
+		row.Should().BeNull(because: "a response without rows cannot yield a row");
+		notFound.Should().BeTrue(because: "the lenient read keeps its earlier behaviour");
+	}
+
+	[Test]
 	[Description("QuerySysSchemaRow asks for one row and returns the first one, so get-page and get-page-hierarchy keep reading a single name-lookup row (ENG-106817).")]
 	public void QuerySysSchemaRow_ShouldAskForOneRowAndReturnTheFirst_WhenRowsComeBack() {
 		// Arrange

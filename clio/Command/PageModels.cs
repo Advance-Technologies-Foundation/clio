@@ -796,15 +796,11 @@ public sealed class PageParameterInfo {
 /// the only way an append loses an operation, and that was false.
 /// </para>
 /// <para>
-/// Scoped to <c>viewConfigDiff</c> deliberately: it is the only section merged by operation identity,
-/// and the only one this projection speaks for. The sibling <c>*_DIFF</c> arrays append
-/// unconditionally, so they cannot lose a current entry. Handlers are a different case and NOT covered
-/// — say so rather than implying otherwise: converters key on property name and replace, but
-/// <c>MergeHandlersRaw</c> drops EVERY current handler whose <c>request</c> appears in the fragment, so
-/// a current body carrying that request twice keeps neither and the fragment contributes one. That is
-/// the same shape of quiet loss this projection exists to report, in a section it does not read.
-/// Widening it means giving the raw handler-text merge a structured identity first; until then,
-/// reporting zeros for handlers would read as coverage.
+/// The operation counts and lists speak for <c>viewConfigDiff</c> only: it is the only section merged by
+/// operation identity. The sibling <c>*_DIFF</c> arrays append unconditionally, so they cannot lose a
+/// current entry. Handlers have their own channel, <see cref="RemovedHandlers"/> (ENG-107305): the merge
+/// removes EVERY current handler whose <c>request</c> the fragment declares, and several handlers for one
+/// request are legal and all run, so a current body carrying that request twice loses code.
 /// </para>
 /// </remarks>
 [DataContract]
@@ -959,6 +955,44 @@ public sealed class PageAppendProjection {
 	[Newtonsoft.Json.JsonIgnore]
 	[System.Text.Json.Serialization.JsonIgnore]
 	public IReadOnlyList<string> SupersededDropWarnings { get; init; }
+
+	/// <summary>
+	/// Gets one entry per request whose CURRENT handlers the fragment removed, in current-body order (ENG-107305).
+	/// Empty when no fragment request matches a current handler.
+	/// </summary>
+	/// <remarks>
+	/// One replaced handler is the ordinary re-save of a handler. <see cref="PageAppendRemovedHandler.HadDuplicates"/>
+	/// marks the real loss: the current body chained several handlers for the request, all of which ran, and
+	/// the fragment replaced every one of them.
+	/// </remarks>
+	[DataMember(Name = "removedHandlers")]
+	[JsonProperty("removedHandlers")]
+	[JsonPropertyName("removedHandlers")]
+	public IReadOnlyList<PageAppendRemovedHandler> RemovedHandlers { get; init; } = [];
+}
+
+/// <summary>
+/// One request whose current handlers an append merge removed.
+/// </summary>
+/// <param name="Request">The handler <c>request</c> the fragment declares, for example <c>crt.SaveRecordRequest</c>.</param>
+/// <param name="RemovedCount">How many current handlers declared that request and were removed.</param>
+[DataContract]
+public sealed record PageAppendRemovedHandler(
+	[property: DataMember(Name = "request")]
+	[property: JsonProperty("request")]
+	[property: JsonPropertyName("request")]
+	string Request,
+	[property: DataMember(Name = "removedCount")]
+	[property: JsonProperty("removedCount")]
+	[property: JsonPropertyName("removedCount")]
+	int RemovedCount) {
+
+	/// <summary>
+	/// Gets whether the current body declared the request more than once, so code that ran was lost.
+	/// </summary>
+	[JsonProperty("hadDuplicates")]
+	[JsonPropertyName("hadDuplicates")]
+	public bool HadDuplicates => RemovedCount > 1;
 }
 
 /// <summary>
@@ -1041,6 +1075,33 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[JsonPropertyName("conflictCheck")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public string ConflictCheck { get; set; }
+
+	/// <summary>
+	/// Value of <see cref="ConflictGuarantee"/> when the server checksum was read again immediately before the
+	/// save request and still matched the baseline. Not atomic: the Creatio designer save takes no
+	/// precondition, so a save that lands between that read and this one is still overwritten.
+	/// </summary>
+	public const string ConflictGuaranteeRecheckBeforeSave = "recheck-before-save";
+
+	/// <summary>
+	/// Value of <see cref="ConflictGuarantee"/> when the save created a new replacing schema and the baseline
+	/// recorded that none existed: absence was checked when the target was resolved and queried again
+	/// immediately before the save request. Not atomic either: a schema created between that query and the
+	/// save is not detected.
+	/// </summary>
+	public const string ConflictGuaranteeAbsenceChecked = "absence-checked";
+
+	/// <summary>
+	/// Gets or sets which concurrency guarantee a <c>require-checksum</c> save got (ENG-108457):
+	/// <see cref="ConflictGuaranteeRecheckBeforeSave"/> or <see cref="ConflictGuaranteeAbsenceChecked"/>.
+	/// Omitted when <c>require-checksum</c> was not set, on a dry run and on a failed save.
+	/// </summary>
+	[DataMember(Name = "conflictGuarantee")]
+	[JsonProperty("conflictGuarantee", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("conflictGuarantee")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string ConflictGuarantee { get; set; }
+
 	/// <summary>
 	/// Gets or sets a value indicating whether the request succeeded.
 	/// </summary>
@@ -1107,6 +1168,16 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[JsonPropertyName("updatedResourceKeys")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public List<string> UpdatedResourceKeys { get; set; }
+
+	/// <summary>
+	/// Gets or sets the keys whose registrations the <c>remove-resources</c> argument removed (or, on a dry run, would
+	/// remove) from the page's own <c>localizableStrings</c>; <c>null</c> when nothing was removed.
+	/// </summary>
+	[DataMember(Name = "removedResourceKeys")]
+	[JsonProperty("removedResourceKeys", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("removedResourceKeys")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public List<string> RemovedResourceKeys { get; set; }
 
 	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("warnings")]
@@ -1208,7 +1279,8 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 }
 
 /// <summary>
-/// Machine-readable reason codes for external-modification conflicts. Serialized verbatim in
+/// Machine-readable reason codes for page-save conflicts: external modifications, and the saves
+/// <c>require-checksum</c> refuses because they cannot be checked. Serialized verbatim in
 /// <see cref="PageConflictDetails.Reason"/>.
 /// </summary>
 public static class PageConflictReasons {
@@ -1223,6 +1295,18 @@ public static class PageConflictReasons {
 
 	/// <summary>The editable schema resolved to a different UId than the baseline recorded.</summary>
 	public const string SchemaUIdMismatch = "schema-uid-mismatch";
+
+	/// <summary>
+	/// <c>require-checksum</c> was set but the save had no baseline to compare with: no expected checksum and no
+	/// recorded "no editable schema yet" baseline (ENG-108457).
+	/// </summary>
+	public const string ChecksumMissing = "checksum-missing";
+
+	/// <summary>
+	/// <c>require-checksum</c> was set but the server stores no checksum for the editable schema (for example an
+	/// unpublished schema), so the save cannot be checked (ENG-108457).
+	/// </summary>
+	public const string ChecksumUnavailable = "checksum-unavailable";
 }
 
 /// <summary>

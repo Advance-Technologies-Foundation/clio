@@ -41,7 +41,8 @@ public sealed record ApplicationContextResponse(
 	[property: JsonPropertyName("dataforge")] ApplicationDataForgeResult? DataForge = null,
 	[property: JsonPropertyName("error")] string? Error = null,
 	[property: JsonPropertyName("warnings")] IReadOnlyList<string>? Warnings = null,
-	[property: JsonPropertyName("next-step")] string? NextStep = null);
+	[property: JsonPropertyName("next-step")] string? NextStep = null,
+	[property: JsonPropertyName("package-role")] string? PackageRole = null);
 
 /// <summary>
 /// Structured existing-app section creation envelope returned by application section MCP tools.

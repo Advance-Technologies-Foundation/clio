@@ -261,6 +261,18 @@ internal class ServiceUrlBuilderCommandTests
 				ServiceUrlBuilder.KnownRoute.CreatePackageInApp,
 				"https://localhost/ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp");
 			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/0/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/0/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
 				ServiceUrlBuilder.KnownRoute.GetConfigurationData,
 				"https://localhost/0/rest/ConfigurationDataService/GetData");
 			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
@@ -370,6 +382,20 @@ internal class ServiceUrlBuilderCommandTests
 			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
 				ServiceUrlBuilder.KnownRoute.ModifyCase,
 				"http://localhost/rest/ProcessDesignService/ModifyCase");
+			// modify-dynamic-case-as-new-version and set-active-dynamic-case-version post here; a wrong path answers 404
+			// and reads as a package that predates the operations.
+			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.ModifyCaseAsNewVersion,
+				"http://localhost/0/rest/ProcessDesignService/ModifyCaseAsNewVersion");
+			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.ModifyCaseAsNewVersion,
+				"http://localhost/rest/ProcessDesignService/ModifyCaseAsNewVersion");
+			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.SetActiveCaseVersion,
+				"http://localhost/0/rest/ProcessDesignService/SetActiveCaseVersion");
+			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.SetActiveCaseVersion,
+				"http://localhost/rest/ProcessDesignService/SetActiveCaseVersion");
 		}
 	}
 

@@ -459,6 +459,57 @@ public sealed class ApplicationToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("ENG-107381: maps the optional MCP package-name argument into the section-create request so the service can refuse a package the platform would not use.")]
+	public void ApplicationSectionCreate_ShouldForwardPackageName_WhenPackageNameIsProvided() {
+		// Arrange
+		IApplicationSectionCreateService applicationSectionCreateService = Substitute.For<IApplicationSectionCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(resolvedSettings);
+		applicationSectionCreateService.CreateSection(resolvedSettings, Arg.Any<ApplicationSectionCreateRequest>(),
+				Arg.Any<int?>(), Arg.Any<int?>(), Arg.Any<bool>(), Arg.Any<Action<string>>())
+			.Returns(_ => throw new InvalidOperationException("refused: package 'Work' is not the current package"));
+		ApplicationSectionCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationSectionCreateService);
+
+		// Act
+		ApplicationSectionContextResponse result = tool.ApplicationSectionCreate(new ApplicationSectionCreateArgs(
+			ApplicationCode: "Packages",
+			Caption: "Orders",
+			EnvironmentName: "sandbox",
+			PackageName: "Work"), null, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+
+		// Assert
+		applicationSectionCreateService.Received(1).CreateSection(
+			resolvedSettings,
+			Arg.Is<ApplicationSectionCreateRequest>(request => request.PackageName == "Work"),
+			Arg.Any<int?>(),
+			Arg.Any<int?>(),
+			Arg.Any<bool>(),
+			Arg.Any<Action<string>>());
+		result.Success.Should().BeFalse(because: "the service refusal must surface as a failed envelope");
+		result.Error.Should().Contain("'Work'", because: "the refusal message is passed through verbatim");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-107381: the get-app-info envelope carries package-role, so a caller can tell a primary package from the current-package fallback.")]
+	public void ApplicationToolResultMapper_ShouldMapPackageRole_WhenApplicationInfoHasRole() {
+		// Arrange
+		ApplicationInfoResult info = new("cur-uid", "UsrCurrent", [], [], "app-id", "Packages", "Packages", "1.0",
+			PackageRole: ApplicationInfoService.CurrentPackageRole);
+
+		// Act
+		ApplicationContextResponse response = ApplicationToolResultMapper.Map(info);
+		string json = System.Text.Json.JsonSerializer.Serialize(response);
+
+		// Assert
+		response.PackageRole.Should().Be("current", because: "the role is mapped from the application info result");
+		json.Should().Contain("\"package-role\":\"current\"", because: "the MCP field is kebab-case");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns a structured error envelope when section-create omits application-code.")]
 	public void ApplicationSectionCreate_Should_Return_Error_When_ApplicationCode_Is_Missing() {
 		// Arrange

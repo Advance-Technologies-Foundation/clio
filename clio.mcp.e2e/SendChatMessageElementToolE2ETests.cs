@@ -51,11 +51,12 @@ public sealed class SendChatMessageElementToolE2ETests {
 	private const string ModifyToolName = ModifyBusinessProcessTool.ModifyBusinessProcessToolName;
 
 	/// <summary>
-	/// The CrtProcessBuilder the fixture runs against: the first cut that ships the <c>chatMessage</c> block. Below it
-	/// every case is Ignored, because an older package does not declare the block and refuses it as an unknown key.
-	/// Raise it when a case starts asserting newer package behaviour, not on every rebundle.
+	/// The CrtProcessBuilder the fixture runs against. The <c>chatMessage</c> block arrived in 1.6.6.186, but the pin is
+	/// the create/modify floor this clio enforces (1.6.6.187, the timer start): below it clio refuses create and modify,
+	/// so a lower pin would fail the cases instead of Ignoring them. Raise it with that floor or when a case starts
+	/// asserting newer package behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.186";
+	private const string MinimumPackageVersion = "1.6.6.187";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Send chat message element";
@@ -83,6 +84,9 @@ public sealed class SendChatMessageElementToolE2ETests {
 	/// reuses it instead of adding another.
 	/// </summary>
 	private const string FixtureChannelName = "Clio e2e chat channel";
+
+	/// <summary>The chat queue OmnichannelMessaging seeds; the fixture puts its channel there when the stand has it.</summary>
+	private const string SeededChatQueueName = "All agents";
 
 	#region Methods: Tests - create and describe
 
@@ -595,15 +599,20 @@ public sealed class SendChatMessageElementToolE2ETests {
 			? name.GetString()!
 			: string.Empty;
 
-	/// <summary>Switches the fixture's own, deactivated channel back on instead of creating a second one.</summary>
+	/// <summary>
+	/// Switches the fixture's own, deactivated channel back on instead of creating a second one. The queue is set too:
+	/// a channel kept from an older build may have none, and the Channel business rule that requires it is enforced on
+	/// inserts on trunk 10.3 (an update was not measured, so the queue is sent defensively).
+	/// </summary>
 	private static async Task<(string Id, string Name)> ReactivateChannelAsync(ProcessDesignerArrangeContext context,
 			string id) {
+		string queueId = await ChatQueueIdAsync(context);
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, ODataUpdateTool.ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["entity"] = "Channel",
 				["id"] = id,
-				["data"] = new Dictionary<string, object?> { ["IsActive"] = true },
+				["data"] = new Dictionary<string, object?> { ["IsActive"] = true, ["ChatQueueId"] = queueId },
 				["confirm"] = true
 			});
 		ToolText(result).Should().Contain("\"success\":true",
@@ -613,19 +622,23 @@ public sealed class SendChatMessageElementToolE2ETests {
 
 	/// <summary>
 	/// Creates an active SMS channel without messenger settings - enough for every build, describe and failure-path
-	/// case, and unable to send anything (the provider client fails before any message leaves).
+	/// case, and unable to send anything (the provider client fails before any message leaves). It is put in a chat
+	/// queue: on trunk 10.3 (first seen on 10.3.1265) the server enforces the Channel business rule "Queue: Make
+	/// element required" on an OData insert and refuses a channel without a queue with HTTP 500 (see the knowledge
+	/// record a-chat-channel-insert-needs-a-chat-queue-on-10-3-trunk).
 	/// </summary>
 	private static async Task<(string Id, string Name)> CreateChannelAsync(ProcessDesignerArrangeContext context) {
 		string id = Guid.NewGuid().ToString();
 		string name = FixtureChannelName;
+		string queueId = await ChatQueueIdAsync(context);
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context, ODataCreateTool.ToolName,
 			new Dictionary<string, object?> {
 				["environment-name"] = context.EnvironmentName,
 				["entity"] = "Channel",
 				["rows"] = new[] {
 					new Dictionary<string, object?> {
-						["Id"] = id, ["Name"] = name, ["ProviderId"] = SmsProviderId, ["IsActive"] = true,
-						["Source"] = "clio-mcp-e2e"
+						["Id"] = id, ["Name"] = name, ["ProviderId"] = SmsProviderId, ["ChatQueueId"] = queueId,
+						["IsActive"] = true, ["Source"] = "clio-mcp-e2e"
 					}
 				}
 			});
@@ -633,6 +646,28 @@ public sealed class SendChatMessageElementToolE2ETests {
 			because: "the stand has no active channel, so the fixture creates one; the reply was: {0}",
 			ToolText(result));
 		return (id, name);
+	}
+
+	/// <summary>
+	/// The id of a chat queue for the fixture's channel: the queue OmnichannelMessaging seeds ("All agents"), or the
+	/// first queue by name when a stand renamed or removed it. A stand without any queue fails the arrange loudly rather
+	/// than skipping, so a lost seed does not turn the chat cases silently green.
+	/// </summary>
+	private static async Task<string> ChatQueueIdAsync(ProcessDesignerArrangeContext context) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("ChatQueue",
+			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
+				new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")
+			], [], rowCount: 50), "the chat queues");
+		string? id = rows.EnumerateArray()
+			.OrderBy(row => NameOf(row) == SeededChatQueueName ? 0 : 1)
+			.ThenBy(NameOf, StringComparer.Ordinal)
+			.Select(row => row.GetProperty("Id").GetString())
+			.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+		id.Should().NotBeNull(
+			because: "a Channel write needs a ChatQueue and OmnichannelMessaging seeds one ('All agents') on '{0}'",
+			context.EnvironmentName);
+		return id!;
 	}
 
 	/// <summary>The name of a message template of the given type; ignores the test when the stand has none.</summary>

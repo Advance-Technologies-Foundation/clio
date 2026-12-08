@@ -788,6 +788,49 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The default create-page-business-rules contract lookup keeps the rejected condition attributes whole, so an agent that does not ask for detail=full still learns what the page validator rejects.")]
+	public void ToolContractGet_CreatePageBusinessRules_Default_Detail_Should_Keep_Rejected_Attributes() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(
+			new ToolContractGetArgs([CreatePageBusinessRuleTool.BusinessRuleCreateToolName], "short"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "create-page-business-rules must resolve to a curated contract");
+		result.Tools!.Single().InputSchema.Properties.Single(field => field.Name == "rules").Description.Should()
+			.Contain(PageBusinessRuleContractText.RejectedConditionAttributes,
+				because: "the rejected half is worded as a duty, which the short form keeps whole");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The create-page-business-rules contract states the accepted and rejected condition attributes the page validator enforces and no longer forbids '<data source>.<column>' paths such as PDS.Priority, which the validator accepts.")]
+	public void ToolContractGet_CreatePageBusinessRules_Should_Match_Page_Validator_Attributes() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(
+			new ToolContractGetArgs([CreatePageBusinessRuleTool.BusinessRuleCreateToolName], ToolContractShortForm.FullDetail));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "create-page-business-rules must resolve to a curated contract");
+		ToolContractDefinition entry = result.Tools!.Single();
+		entry.InputSchema.Properties.Single(field => field.Name == "rules").Description.Should()
+			.Contain(PageBusinessRuleContractText.ConditionAttributes,
+				because: "the contract must state the same accepted and rejected attributes as the tool description")
+			.And.NotContain("not datasource paths like PDS.Priority",
+				because: "the page validator accepts '<data source>.<column>' paths");
+		entry.AntiPatterns!.Should().NotContain(pattern => pattern.Pattern.Contains("PDS.Priority", StringComparison.Ordinal),
+			because: "a '<data source>.<column>' path is accepted, so it is no anti-pattern");
+		entry.AntiPatterns!.Should().Contain(pattern => pattern.Pattern.Contains("virtual view-model attribute", StringComparison.Ordinal),
+			because: "the anti-pattern names the attributes the page validator actually rejects");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("GitHub #1150: the curated update-page contract states that an append dry run projects the merge and returns appendProjection, and declares that field in the output envelope. update-page is non-resident, so this curated entry — not the tool's [Description] attribute — is the whole description an agent reads.")]
 	public void ToolContractGet_Should_State_That_An_Append_DryRun_Projects_The_Merge() {
 		// Arrange
@@ -2291,6 +2334,35 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("ENG-107381: the create-app-section contract documents the optional package-name precondition and reports the landing package instead of a primary package; get-app-info documents package-role.")]
+	public void ToolContractGet_ShouldDescribePackageTargeting_WhenCreateAppSectionAndGetAppInfoAreRequested() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
+			ApplicationGetInfoTool.ApplicationGetInfoToolName
+		]));
+
+		// Assert
+		ToolContractDefinition create = result.Tools!.Single(contract =>
+			contract.Name == ApplicationSectionCreateTool.ApplicationSectionCreateToolName);
+		create.InputSchema.Properties.Single(field => field.Name == "package-name").Description
+			.Should().Contain("current package",
+				because: "the argument is only satisfiable when it names the application's current package");
+		create.InputSchema.Required.Should().NotContain("package-name", because: "package-name is optional");
+		create.OutputContract.Fields.Single(field => field.Name == "package-name").Description
+			.Should().Contain("created in",
+				because: "the output package is where the section landed, not the app's primary package");
+		ToolContractDefinition getInfo = result.Tools!.Single(contract =>
+			contract.Name == ApplicationGetInfoTool.ApplicationGetInfoToolName);
+		getInfo.OutputContract.Fields.Select(field => field.Name).Should().Contain("package-role",
+			because: "get-app-info reports whether the primary or the current package was read");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns the canonical existing-app section-create contract with selector rules, scalar validation, defaults, and preferred flow guidance.")]
 	public void ToolContractGet_Should_Return_ApplicationSectionCreate_Contract() {
 		// Arrange
@@ -2745,6 +2817,80 @@ public sealed class ToolContractGetToolTests {
 			because: "remove-data-binding-row-db should document the last-row lifecycle cleanup");
 		removeContract.InputSchema.Properties.Should().Contain(field => field.Name == "key-value",
 			because: "remove-data-binding-row-db should continue advertising the canonical key-value parameter name");
+	}
+
+	private static void AssertDescribesClientUnitSchemaKinds(string text, string surface) {
+		text.Should().Contain("client-unit (JavaScript) schemas",
+			because: $"{surface} must say the items are client-unit schemas, not only Freedom UI pages (ENG-108051)");
+		text.Should().Contain("Freedom UI web and mobile pages",
+			because: $"{surface} must name both Freedom UI page kinds the query returns");
+		text.Should().Contain("Classic modules and details",
+			because: $"{surface} must say Classic schemas come back too, as the SR-01570906 Classic detail did");
+		text.Should().Contain("No item carries a type field",
+			because: $"{surface} must say an agent cannot read the kind from the item");
+		text.Should().Contain("get-page",
+			because: $"{surface} must name get-page as the authoritative source of the page kind");
+		text.Should().Contain("page.schema-type",
+			because: $"{surface} must name the get-page field that carries the page kind");
+		text.Should().Contain("unknown",
+			because: $"{surface} must name the unknown schema-type case");
+		text.Should().Contain("a failed read leaves the type unconfirmed",
+			because: $"{surface} must say an unknown or failed get-page read does not confirm a Freedom UI page");
+		text.Should().ContainEquivalentOf("get-page replaces .clio-pages",
+			because: $"{surface} must warn that the get-page type check replaces the local page copy (review F1)");
+		text.Should().Contain("separate output-directory",
+			because: $"{surface} must say how to classify without losing in-place edits (review F1)");
+		text.Should().Contain("get-client-unit-schema",
+			because: $"{surface} must say how to inspect a Classic schema from the listed item");
+		text.Should().Contain("clio-run",
+			because: $"{surface} must give the route to get-client-unit-schema, which is not in tools/list (review F2)");
+		text.Should().Contain("uId as schema-uid",
+			because: $"{surface} must say which item field feeds get-client-unit-schema");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The list-pages description served by tools/list and its get-tool-contract summary describe the results as client-unit schemas of several kinds and name where the kind is confirmed (ENG-108051 AC-1).")]
+	public void ListPages_Description_And_Contract_Should_Describe_Client_Unit_Schema_Kinds() {
+		// Arrange
+		ToolContractGetTool tool = new();
+		string residentDescription = typeof(PageListTool)
+			.GetMethod(nameof(PageListTool.ListPages))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!
+			.Description;
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([PageListTool.ToolName]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the list-pages contract is registered by clio MCP");
+		ToolContractDefinition contract = result.Tools!.Single();
+		residentDescription.Should().NotContain("Lists Freedom UI pages",
+			because: "tools/list must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(residentDescription, "the resident list-pages description");
+		contract.Description.Should().NotContain("Lists Freedom UI pages",
+			because: "the curated contract must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(contract.Description, "the list-pages contract summary");
+	}
+
+	[TestCase(ApplicationCreateTool.ApplicationCreateToolName)]
+	[TestCase(ApplicationGetInfoTool.ApplicationGetInfoToolName)]
+	[Category("Unit")]
+	[Description("The pages field of the create-app and get-app-info contracts, read through the same query as list-pages, describes the items the same way (ENG-108051 AC-2).")]
+	public void Application_Contract_Pages_Field_Should_Describe_Client_Unit_Schema_Kinds(string toolName) {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([toolName]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: $"the {toolName} contract is registered by clio MCP");
+		string pagesDescription = result.Tools!.Single().OutputContract.Fields
+			.Single(field => field.Name == "pages").Description;
+		pagesDescription.Should().NotContain("Freedom UI pages using",
+			because: $"the {toolName} pages field must no longer claim every item is a Freedom UI page");
+		AssertDescribesClientUnitSchemaKinds(pagesDescription, $"the {toolName} pages field");
 	}
 
 	[Test]
@@ -4761,7 +4907,7 @@ public sealed class ToolContractGetToolTests {
 		"Recompiles a registered Creatio environment and forces a runtime reload.",
 		TestName = "PurposePinned_CompileCreatio_ComesFromTheCuratedContract")]
 	[TestCase(ValidateProcessGraphTool.ToolName,
-		"Checks a planned Creatio business-process graph against the BPMN connection rules before you build it.",
+		"Validates a process graph.",
 		TestName = "PurposePinned_ValidateProcessGraph")]
 	[Description("Each tool whose compact-index one-liner ENG-96389 examined advertises that exact purpose, so reverting a single description fails here instead of hiding behind the uniqueness guard.")]
 	public void GetToolContracts_ShouldAdvertiseTheRepairedPurpose_WhenCompactIndexIsBuilt(

@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "sequential-independent-awaits",
+      "file": "page.js",
+      "line": 10,
+      "section": "handlers"
+    }
+  ]
+}

@@ -412,6 +412,40 @@ internal sealed class EntitySchemaColumnValueMaskingSettingsDto
 	public string AdminOperationCode { get; set; }
 }
 
+/// <summary>
+/// Request for <c>EntitySchemaDesignerService.GetSchema</c>: one schema by UId, optionally composed over the full
+/// package hierarchy.
+/// </summary>
+internal sealed class GetEntitySchemaDesignSchemaRequestDto
+{
+	[JsonProperty("schemaUId")]
+	public Guid SchemaUId { get; set; }
+
+	[JsonProperty("useFullHierarchy")]
+	public bool UseFullHierarchy { get; set; }
+
+	[JsonProperty("cultures")]
+	public List<string> Cultures { get; set; } = [];
+}
+
+/// <summary>
+/// The two fields of a <c>GetSchema</c> answer the merged read needs. Deliberately not
+/// <see cref="EntityDesignSchemaDto"/>: that type is also the save payload, and the full answer is ~200 KB.
+/// </summary>
+internal sealed class EntitySchemaLiveEditingDto
+{
+	[JsonProperty("useLiveEditing")]
+	public bool UseLiveEditing { get; set; }
+
+	/// <summary>
+	/// <see langword="true"/> only when the platform actually composed the schema over the full package hierarchy.
+	/// It stays <see langword="false"/> when the site ignores <c>useFullHierarchy</c> (setting
+	/// <c>Feature-AutoAddPackageDependencies</c> off) and answers with the requested layer alone.
+	/// </summary>
+	[JsonProperty("isFullHierarchyDesignSchema")]
+	public bool IsFullHierarchyDesignSchema { get; set; }
+}
+
 internal sealed class GetSchemaDesignItemRequestDto
 {
 	[JsonProperty("name")]

@@ -361,7 +361,8 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 		string packageName = ResolvePackageName(settings);
 		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
 		// Intentional destructive fixture: Contact in Custom is the canonical sandbox target.
-		// There is no business-rule delete action yet, so each run writes a uniquely captioned rule and verifies readback.
+		// The rule makes Contact.Name read-only, which the platform enforces on OData/DataService saves,
+		// so it is deleted in finally - otherwise every later Contact write on the shared stand is refused.
 		string caption = $"MCP E2E Contact entity {Guid.NewGuid():N}";
 
 		// Act
@@ -377,27 +378,128 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact entity rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single Contact rule should be created in the configured Creatio sandbox");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated internal rule name");
-		await BusinessRuleAddonReadback.AssertEntityRuleExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			"Contact",
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionReadonlyElement",
-			["Name"],
-			"Name",
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact entity rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single Contact rule should be created in the configured Creatio sandbox");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated internal rule name");
+			await BusinessRuleAddonReadback.AssertEntityRuleExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"Terrasoft.Core.BusinessRules.Models.Actions.BusinessRuleActionReadonlyElement",
+				["Name"],
+				"Name",
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
+		}
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("ENG-95270: an apply-static-filter rule is checked on the environment before it is saved, and the result says how many records of the target lookup its filter keeps.")]
+	[AllureTag(ToolName)]
+	[AllureName("Entity business-rule MCP tools report the static filter's match count on create and update")]
+	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Calls create-entity-business-rules for Contact with an apply-static-filter on the Account lookup (accounts whose name starts with 'A'), then update-entity-business-rules for the same rule by name, and verifies both save the rule and carry filterMatchCount from the environment.")]
+	public async Task BusinessRuleCreate_Should_Report_Static_Filter_Match_Count_In_Creatio() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping destructive apply-static-filter create-entity-business-rule test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string packageName = ResolvePackageName(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		string caption = $"MCP E2E static filter {Guid.NewGuid():N}";
+
+		Dictionary<string, object?> StaticFilterRule(string? name) {
+			Dictionary<string, object?> rule = new Dictionary<string, object?> {
+				["caption"] = caption,
+				["condition"] = new Dictionary<string, object?> {
+					["logicalOperation"] = "AND",
+					["conditions"] = Array.Empty<object>()
+				},
+				["actions"] = new object[] {
+					new Dictionary<string, object?> {
+						["type"] = "apply-static-filter",
+						["targetAttribute"] = "Account",
+						["filter"] = new Dictionary<string, object?> {
+							["logicalOperation"] = "AND",
+							["filters"] = new object[] {
+								new Dictionary<string, object?> {
+									["columnPath"] = "Name",
+									["comparisonType"] = "START_WITH",
+									["value"] = "A"
+								}
+							}
+						}
+					}
+				}
+			};
+			if (name is not null) {
+				rule["name"] = name;
+			}
+			return rule;
+		}
+
+		// Act
+		CallToolResult callResult = await CallAsync(ToolName, StaticFilterRule(null));
+		BusinessRuleBatchResponse? batchResponse = null;
+		string? ruleName = null;
+
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+			ruleName = batchResponse.Results.FirstOrDefault()?.RuleName;
+			CallToolResult updateResult = ruleName is null
+				? callResult
+				: await CallAsync(UpdateEntityBusinessRuleTool.ToolName, StaticFilterRule(ruleName));
+			BusinessRuleBatchResponse updateResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(updateResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid static-filter rule returns the structured batch-create response");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the environment ran the filter, so the rule is saved");
+			batchResponse.Results.Should().ContainSingle(
+					because: "the batch holds one rule")
+				.Which.FilterMatchCount.Should().NotBeNull(
+					because: "the filter was run on the environment before saving, and its count is reported");
+			ruleName.Should().NotBeNullOrWhiteSpace(because: "the created rule's name is the update key");
+			updateResult.IsError.Should().NotBeTrue(
+				because: "updating the same rule by name returns the structured batch response");
+			updateResponse.Succeeded.Should().Be(1, because: "the updated filter still runs on the environment");
+			updateResponse.Results.Should().ContainSingle(because: "the update batch holds one rule")
+				.Which.FilterMatchCount.Should().NotBeNull(
+					because: "update-entity-business-rules runs the same check and must report its count, not a silent success");
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse, ruleName);
+		}
+
+		Task<CallToolResult> CallAsync(string tool, Dictionary<string, object?> rule) =>
+			arrangeContext.Session.CallToolAsync(
+				tool,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["entity-schema-name"] = "Contact",
+						["rules"] = new object[] { rule }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -431,28 +533,34 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact system-variable rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single Contact system-variable rule should be created in the configured Creatio sandbox");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated internal rule name");
-		await BusinessRuleAddonReadback.AssertEntityRuleSysValueConditionExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			"Contact",
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"Owner",
-			"CurrentUserContact",
-			"Lookup",
-			"Contact",
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact system-variable rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single Contact system-variable rule should be created in the configured Creatio sandbox");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated internal rule name");
+			await BusinessRuleAddonReadback.AssertEntityRuleSysValueConditionExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"Owner",
+				"CurrentUserContact",
+				"Lookup",
+				"Contact",
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
+		}
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -486,28 +594,34 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact role-gate rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single Contact role-gate rule should be created in the configured Creatio sandbox");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated internal rule name");
-		await BusinessRuleAddonReadback.AssertEntityRuleRoleGateConditionExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			"Contact",
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"CurrentUserRoles",
-			11,
-			RoleGateRoleId,
-			"SysAdminUnit",
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact role-gate rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single Contact role-gate rule should be created in the configured Creatio sandbox");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated internal rule name");
+			await BusinessRuleAddonReadback.AssertEntityRuleRoleGateConditionExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"CurrentUserRoles",
+				11,
+				RoleGateRoleId,
+				"SysAdminUnit",
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
+		}
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -541,30 +655,36 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "a valid Contact apply-filter rule should return the structured batch-create response, not an MCP error");
-		batchResponse.Succeeded.Should().Be(1,
-			because: "the single apply-filter parent rule should be created in the configured Creatio sandbox (clear/populate children are generated server-side and are not separate batch items)");
-		batchResponse.Failed.Should().Be(0,
-			because: "no rule in the batch should fail when the apply-filter payload is valid");
-		batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "the per-rule result should report success and the generated parent rule name");
-		await BusinessRuleAddonReadback.AssertEntityApplyFilterRuleFamilyExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			"Contact",
-			McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
-			"City",
-			"Country",
-			"Country",
-			null,
-			expectClearChild: true,
-			expectPopulateChild: true,
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "a valid Contact apply-filter rule should return the structured batch-create response, not an MCP error");
+			batchResponse.Succeeded.Should().Be(1,
+				because: "the single apply-filter parent rule should be created in the configured Creatio sandbox (clear/populate children are generated server-side and are not separate batch items)");
+			batchResponse.Failed.Should().Be(0,
+				because: "no rule in the batch should fail when the apply-filter payload is valid");
+			batchResponse.Results.Should().ContainSingle(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "the per-rule result should report success and the generated parent rule name");
+			await BusinessRuleAddonReadback.AssertEntityApplyFilterRuleFamilyExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				McpCommandExecutionParser.ExtractBusinessRuleName(batchResponse),
+				"City",
+				"Country",
+				"Country",
+				null,
+				expectClearChild: true,
+				expectPopulateChild: true,
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, caption, batchResponse);
+		}
 	}
 
 	[Category("McpE2E.NoEnvironment")]
@@ -1307,44 +1427,119 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse createResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(createResult);
+		BusinessRuleBatchResponse? createResponse = null;
+		bool deleted = false;
 
-		// Assert - create
-		createResponse.Succeeded.Should().Be(1,
-			because: "the apply-filter rule with both flags true should be created in the configured Creatio sandbox");
+		try {
+			createResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(createResult);
 
-		// Act - read back the created rule
-		BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
-			arrangeContext.Session, environmentName, packageName, "Contact", arrangeContext.CancellationTokenSource.Token);
-		BusinessRule model = readResponse.Rules.Single(rule =>
-			string.Equals(rule.Name, ruleName, StringComparison.OrdinalIgnoreCase));
+			// Assert - create
+			createResponse.Succeeded.Should().Be(1,
+				because: "the apply-filter rule with both flags true should be created in the configured Creatio sandbox");
 
-		// Assert - the flags must survive the create → persist → read round-trip even though the
-		// platform drops the designer flags from the persisted action (derived from child rules)
-		ApplyFilterBusinessRuleAction action = model.Actions.OfType<ApplyFilterBusinessRuleAction>().Single();
-		action.ClearValue.Should().BeTrue(
-			because: "clearValue true was sent on create and its autogenerated child rule proves the behavior");
-		action.PopulateValue.Should().BeTrue(
-			because: "populateValue true was sent on create and its autogenerated child rule proves the behavior");
+			// Act - read back the created rule
+			BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
+				arrangeContext.Session, environmentName, packageName, "Contact", arrangeContext.CancellationTokenSource.Token);
+			BusinessRule model = readResponse.Rules.Single(rule =>
+				string.Equals(rule.Name, ruleName, StringComparison.OrdinalIgnoreCase));
 
-		// Act - delete to clean up (cascade removes the autogenerated children)
-		CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
-			DeleteEntityBusinessRuleTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = environmentName,
-					["package-name"] = packageName,
-					["entity-schema-name"] = "Contact",
-					["rule-names"] = new object[] { ruleName }
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse deleteResponse =
-			EntitySchemaStructuredResultParser.Extract<BusinessRuleBatchResponse>(deleteResult);
+			// Assert - the flags must survive the create → persist → read round-trip even though the
+			// platform drops the designer flags from the persisted action (derived from child rules)
+			ApplyFilterBusinessRuleAction action = model.Actions.OfType<ApplyFilterBusinessRuleAction>().Single();
+			action.ClearValue.Should().BeTrue(
+				because: "clearValue true was sent on create and its autogenerated child rule proves the behavior");
+			action.PopulateValue.Should().BeTrue(
+				because: "populateValue true was sent on create and its autogenerated child rule proves the behavior");
 
-		// Assert - delete
-		deleteResponse.Succeeded.Should().Be(1,
-			because: "the round-trip rule should be removed so the sandbox stays clean");
+			// Act - delete to clean up (cascade removes the autogenerated children)
+			CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
+				DeleteEntityBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["entity-schema-name"] = "Contact",
+						["rule-names"] = new object[] { ruleName }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRuleBatchResponse deleteResponse =
+				EntitySchemaStructuredResultParser.Extract<BusinessRuleBatchResponse>(deleteResult);
+			deleted = deleteResponse.Succeeded == 1;
+
+			// Assert - delete
+			deleteResponse.Succeeded.Should().Be(1,
+				because: "the round-trip rule should be removed so the sandbox stays clean");
+		} finally {
+			// Delete even when an assertion failed: a leftover apply-filter rule on Contact is enforced on
+			// every later Contact save of the shared stand.
+			if (!deleted) {
+				await DeleteContactRulesAsync(arrangeContext, environmentName, packageName,
+					$"MCP E2E filter diag {suffix}", createResponse, ruleName);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Deletes the Contact rules a sandbox test created, whatever the test's outcome.
+	/// </summary>
+	/// <remarks>
+	/// Since Creatio 10.3.1265 the platform runs object business rules inside OData and DataService saves
+	/// (core ENG-106108), so a rule left on the shared out-of-the-box Contact entity refuses later Contact
+	/// writes of other fixtures - for example a "Name read-only" rule fails every odata-create that sets Name.
+	/// Cleanup is best effort: a failure is reported on the progress channel and never masks the test result.
+	/// When the create response could not be read, the rule name is unknown, so the rules are found by their
+	/// caption, which every test makes unique with a GUID.
+	/// </remarks>
+	private static async Task DeleteContactRulesAsync(ArrangeContext arrangeContext, string environmentName,
+			string packageName, string caption, BusinessRuleBatchResponse? createResponse,
+			params string?[] knownRuleNames) {
+		// Own budget: the test's token may already be cancelled by its timeout, which is exactly when
+		// the rule most needs deleting.
+		using CancellationTokenSource cleanupTimeout = new(TimeSpan.FromMinutes(2));
+		string[] ruleNames = [];
+		try {
+			ruleNames = (createResponse?.Results ?? [])
+				.Select(result => result.RuleName)
+				.Concat(knownRuleNames)
+				.Where(ruleName => !string.IsNullOrWhiteSpace(ruleName))
+				.Select(ruleName => ruleName!)
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToArray();
+			if (ruleNames.Length == 0) {
+				BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
+					arrangeContext.Session, environmentName, packageName, "Contact", cleanupTimeout.Token);
+				ruleNames = readResponse.Rules
+					.Where(rule => string.Equals(rule.Caption, caption, StringComparison.Ordinal)
+						&& !string.IsNullOrWhiteSpace(rule.Name))
+					.Select(rule => rule.Name!)
+					.ToArray();
+			}
+			if (ruleNames.Length == 0) {
+				return;
+			}
+			CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
+				DeleteEntityBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["entity-schema-name"] = "Contact",
+						["rule-names"] = ruleNames
+					}
+				},
+				cleanupTimeout.Token);
+			BusinessRuleBatchResponse deleteResponse =
+				EntitySchemaStructuredResultParser.Extract<BusinessRuleBatchResponse>(deleteResult);
+			if (deleteResponse.Succeeded != ruleNames.Length) {
+				await TestContext.Progress.WriteLineAsync(
+					$"Contact rule cleanup deleted {deleteResponse.Succeeded} of {ruleNames.Length}: {string.Join(", ", ruleNames)}");
+			}
+		} catch (Exception exception) {
+			PayloadDumpReader.DeleteIfPresent(exception.Message);
+			await TestContext.Progress.WriteLineAsync(
+				$"Contact rule cleanup failed for {string.Join(", ", ruleNames)}: {exception.Message}");
+		}
 	}
 
 	private static async Task<BusinessRulesReadResponse> ReadEntityRulesAsync(

@@ -169,7 +169,7 @@ public sealed class ODataCreateClientIdTests {
 		// Assert
 		response.Created.Should().Be(3);
 		fixture.Client.Received(1).ExecuteGetRequest(MetadataUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
-		fixture.ReadBackUrls.Should().BeEmpty(because: "a created row needs no read-back");
+		fixture.ReadBackUrls.Should().BeEmpty(because: "a created row needs no read-back by clio's Id");
 	}
 
 	[Test]
@@ -364,6 +364,37 @@ public sealed class ODataCreateClientIdTests {
 	}
 
 	[Test]
+	[Description("With verify on (the default), a created row with an empty answer the read-back by clio's Id does not confirm is counted unchecked, and the key warning comes before the read-back's own")]
+	public void Create_ShouldCountAnUnconfirmedEmptyAnswerUnchecked_AfterTheKeyWarning_WhenVerifyIsOn() {
+		// Arrange
+		const string GlobexId = "22222222-2222-2222-2222-222222222222";
+		Fixture fixture = new(Csdl("Edm.Guid"), postAnswers: ["", $"{{\"Id\":\"{GlobexId}\"}}"],
+			readBack: url => url.Contains("$filter=")
+				? $"{{\"value\":[{{\"Id\":\"{GlobexId}\",\"Name\":\"Globex\"}}]}}"
+				: NotFoundAnswer);
+
+		// Act
+		ODataCreateBatchResponse response = fixture.Create("[{\"Name\":\"Acme\"},{\"Name\":\"Globex\"}]", verify: null);
+
+		// Assert
+		response.Created.Should().Be(2);
+		ODataRowResult acme = response.Results[0];
+		fixture.ReadBackUrls[0].Should().Be(
+			$"{CollectionUrl}({fixture.SentBodies.First().GetProperty("Id").GetString()})?$select=Id",
+			because: "the empty answer is checked by the Id clio sent before the row is reported");
+		acme.Id.Should().BeNull(because: "nothing shows the record carries the Id clio sent");
+		acme.Verified.Should().BeFalse(because: "a row with no Id cannot be read back and compared");
+		acme.VerificationNote.Should().Contain("did not return the created record's Id");
+		response.Results[1].Verified.Should().BeTrue(because: "the row answered with its Id is read back and matches");
+		response.Unchecked.Should().Be(1);
+		response.Diverged.Should().Be(0);
+		response.Warnings.Should().HaveCount(2);
+		response.Warnings[0].Should().Contain("another Id", because: "the batch's own key note comes first");
+		response.Warnings[1].Should().Contain("not checked against the stored values",
+			because: "the read-back's note on the unchecked row follows");
+	}
+
+	[Test]
 	[Description("Through the status-keeping client: a 500 with an empty body is unknown, and when the read-back finds the record the guidance quotes the status without clio's own advice")]
 	public void Create_ShouldQuoteOnlyTheSitesAnswer_WhenAnEmpty500RowIsFoundByTheReadBack() {
 		// Arrange
@@ -412,6 +443,39 @@ public sealed class ODataCreateClientIdTests {
 		((IStatusPreservingApplicationClient)fixture.Client).Received(1).SendKeepingStatus(SiteRequestVerb.Post,
 			CollectionUrl, Arg.Is<string>(body => body.Contains($"\"Id\":\"{row.Id}\"")), Arg.Any<int>(), 1,
 			Arg.Any<int>(), false);
+	}
+
+	[Test]
+	[Description("With verify on (the default), a row settled as created by the read-back by clio's Id is then read back with the batch and compared like any created row")]
+	public void Create_ShouldReadARowSettledBySentIdBackAgain_WhenVerifyIsOn() {
+		// Arrange
+		Fixture fixture = new(Csdl("Edm.Guid"), postAnswer: DuplicateKeyAnswer, readBack: url => url.Contains("$filter=")
+			? $"{{\"value\":[{{\"Id\":\"{FilteredId(url)}\",\"Name\":\"Acme\"}}]}}"
+			: Found(url));
+
+		// Act
+		ODataCreateBatchResponse response = fixture.Create("[{\"Name\":\"Acme\"}]", verify: null);
+
+		// Assert
+		ODataRowResult row = response.Results.Single();
+		row.RecordCreated.Should().BeTrue(because: "the read-back by the sent Id found the record");
+		row.Verified.Should().BeTrue(because: "the comparison read-back after the batch checks a settled row too");
+		row.Diverged.Should().BeNull(because: "the stored Name is the one sent");
+		response.Diverged.Should().Be(0);
+		response.Unchecked.Should().Be(0);
+		fixture.ReadBackUrls.Should().HaveCount(2);
+		fixture.ReadBackUrls[0].Should().Be($"{CollectionUrl}({row.Id})?$select=Id",
+			because: "the row is settled by its sent Id first, inside the batch");
+		fixture.ReadBackUrls[1].Should().StartWith($"{CollectionUrl}?$filter=",
+			because: "the comparison read-back runs after the batch, on every created row");
+	}
+
+	// The one Id a single-record $filter names, as the verifier writes it: Id eq <guid>, escaped.
+	private static string FilteredId(string url) {
+		const string FilterParameter = "$filter=";
+		string filter = Uri.UnescapeDataString(
+			url[(url.IndexOf(FilterParameter, StringComparison.Ordinal) + FilterParameter.Length)..].Split('&')[0]);
+		return filter[(filter.LastIndexOf(' ') + 1)..];
 	}
 
 	/// <summary>
@@ -470,7 +534,8 @@ public sealed class ODataCreateClientIdTests {
 			}
 			_tool = new ODataCreateTool(resolver, new OperationCorrelationIdProvider(),
 				new ODataFileContract(Substitute.For<System.IO.Abstractions.IFileSystem>(),
-					new MockConfinedFileAccess(Substitute.For<System.IO.Abstractions.IFileSystem>())));
+					new MockConfinedFileAccess(Substitute.For<System.IO.Abstractions.IFileSystem>())),
+				new ODataWriteVerifier());
 		}
 
 		internal IApplicationClient Client { get; }
@@ -481,15 +546,18 @@ public sealed class ODataCreateClientIdTests {
 
 		internal List<string> ReadBackUrls { get; } = [];
 
-		internal ODataCreateBatchResponse Create(string rows) =>
+		// The comparison read-back after the batch (verify) is off unless a test turns it on: these tests count only the
+		// read-back by clio's own Id. Create_ShouldReadARowSettledBySentIdBackAgain_WhenVerifyIsOn covers the two together.
+		internal ODataCreateBatchResponse Create(string rows, bool? verify = false) =>
 			_tool.Create(new ODataCreateArgs {
-				EnvironmentName = "dev", Entity = "Account", Rows = JsonDocument.Parse(rows).RootElement.Clone()
+				EnvironmentName = "dev", Entity = "Account", Rows = JsonDocument.Parse(rows).RootElement.Clone(),
+				Verify = verify
 			});
 
 		// The rows go as the synonym "payload", which the tool accepts and names in a warning.
 		internal ODataCreateBatchResponse CreateAsPayload(string rows) =>
 			_tool.Create(new ODataCreateArgs {
-				EnvironmentName = "dev", Entity = "Account",
+				EnvironmentName = "dev", Entity = "Account", Verify = false,
 				ExtensionData = new Dictionary<string, JsonElement> {
 					["payload"] = JsonDocument.Parse(rows).RootElement.Clone()
 				}
