@@ -65,7 +65,7 @@ The other writes stay exposed:
 - odata-update can run update-time processes twice.
 
 The real fix is a per-request opt-out in creatio.client. That is a change to creatio.client and a version bump in
-clio.
+clio. The design record of the client-sent `Id` is `spec/adr/adr-odata-create-client-id.md`.
 
 **What breaks if you ignore it.** Reading a write that clio "never replays" as sent once. Two rows from one
 odata-create call, or two restarts, would then look impossible and go undiagnosed.
