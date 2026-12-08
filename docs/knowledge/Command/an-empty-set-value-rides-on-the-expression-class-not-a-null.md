@@ -36,6 +36,9 @@ An omitted `value` and an explicit JSON `null` are also one input, not two:
 environment, so it is reused verbatim - including emitting **no** `referenceSchemaName`, which the
 ordinary `Const` branch does emit. `ClearableSetValueDataValueTypeNames` holds Lookup only for the
 same reason: the expression is not Lookup-specific, but no other type has a recorded runtime result.
+Both sides read that set - the validator gates on it and the converter refuses a type outside it - because
+the emitter would otherwise stamp the Lookup type onto whatever column the validator had just let
+through, and the two live in different classes on different calls.
 
 **What breaks if you ignore it** — every failure here is silent. Carry emptiness as a null `value`
 and `WhenWritingNull` deletes it, so the rule saves as "no value" and the field is never cleared.

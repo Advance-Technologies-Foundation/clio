@@ -1316,7 +1316,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 		string environmentName = await ResolveReachableEnvironmentAsync(settings);
 		string packageName = ResolvePackageName(settings);
 		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		// Intentional destructive fixture: Contact in Custom is the canonical sandbox target. Object business
+		// rules run inside OData and DataService saves, so both rules are deleted in finally - a rule left on
+		// Contact makes every later Contact write on the shared stand fail.
 		string captionPrefix = $"MCP E2E paired lookup {Guid.NewGuid():N}";
+		string clearCaption = $"{captionPrefix} clear";
 
 		// Act
 		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
@@ -1328,51 +1332,38 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 					["entity-schema-name"] = "Contact",
 					["rules"] = new object[] {
 						CreateSetLookupRule($"{captionPrefix} set"),
-						CreateClearLookupRule($"{captionPrefix} clear")
+						CreateClearLookupRule(clearCaption)
 					}
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+		BusinessRuleBatchResponse? batchResponse = null;
 
-		// Assert
-		callResult.IsError.Should().NotBeTrue(
-			because: "clearing a lookup is a valid set-values payload and should return the structured batch-create response");
-		batchResponse.Succeeded.Should().Be(2,
-			because: "both halves of the set-then-clear pattern should be created in one call - the half this ticket was opened for is the clear");
-		batchResponse.Failed.Should().Be(0,
-			because: "an empty lookup constant should no longer be refused by validation");
-		batchResponse.Results.Should().OnlyContain(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
-			because: "each per-rule result should report success and the generated internal rule name the readback and cleanup need");
-		// The clear rule is the second entry of the batch; a reordering would surface as a readback miss, not silence.
-		string clearRuleName = batchResponse.Results[1].RuleName!;
-		await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
-			settings,
-			environmentName,
-			packageName,
-			"Contact",
-			clearRuleName,
-			["Account", "Owner"],
-			arrangeContext.CancellationTokenSource.Token);
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
 
-		// Act - delete to clean up
-		CallToolResult deleteResult = await arrangeContext.Session.CallToolAsync(
-			DeleteEntityBusinessRuleTool.ToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
-					["environment-name"] = environmentName,
-					["package-name"] = packageName,
-					["entity-schema-name"] = "Contact",
-					["rule-names"] = batchResponse.Results.Select(result => result.RuleName!).ToArray()
-				}
-			},
-			arrangeContext.CancellationTokenSource.Token);
-		BusinessRuleBatchResponse deleteResponse =
-			EntitySchemaStructuredResultParser.Extract<BusinessRuleBatchResponse>(deleteResult);
-
-		// Assert - delete
-		deleteResponse.Succeeded.Should().Be(2,
-			because: "both rules this test created should be removed so the sandbox stays clean");
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "clearing a lookup is a valid set-values payload and should return the structured batch-create response");
+			batchResponse.Succeeded.Should().Be(2,
+				because: "both halves of the set-then-clear pattern should be created in one call - the half this ticket was opened for is the clear");
+			batchResponse.Failed.Should().Be(0,
+				because: "an empty lookup constant should no longer be refused by validation");
+			batchResponse.Results.Should().OnlyContain(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "each per-rule result should report success and the generated internal rule name the readback and cleanup need");
+			// The clear rule is the second entry of the batch; a reordering would surface as a readback miss, not silence.
+			string clearRuleName = batchResponse.Results[1].RuleName!;
+			await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				clearRuleName,
+				["Account", "Owner"],
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, clearCaption, batchResponse);
+		}
 	}
 
 	private static IReadOnlyDictionary<string, object?> CreateSetLookupRule(string caption) =>
