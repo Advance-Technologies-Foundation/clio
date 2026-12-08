@@ -6,20 +6,20 @@ Development commands
 
 ## Name
 
-lint-page - Lint a Freedom UI page body and its client modules offline and print every finding as JSON
+lint-page - Lint a Freedom UI page body, its client modules and C# source-code schemas offline and print every finding as JSON
 
 ## Synopsis
 
 ```bash
-lint-page [--page <body.js>] [--module <module.js> ...] [--platform-version <x.y.z>] [--entity <name>] [--list-page]
+lint-page [--page <body.js>] [--module <module.js> ...] [--platform-version <x.y.z>] [--entity <name>] [--list-page] [--schema <Schema.cs> ...] [--prefix <prefix>]
 ```
 
 ## Description
 
 Runs the page linter of validate-page, update-page and sync-pages on local
 files, with no Creatio environment. Pass the page body get-page wrote
-(body.js), the client module files it imports, or both. At least one file
-is required.
+(body.js), the client module files it imports, C# source-code schema files,
+or any mix of them. At least one file is required.
 
 Every finding is printed, with no per-rule or per-page cap, each with its
 stable rule id, its severity, the page section it is in (handlers,
@@ -53,6 +53,19 @@ paged-read-loop, widget-filter-pinned-record, generated-id-not-unique,
 request-without-sender, field-change-saves-record, repeated-block-in-module.
 Their severity in validate-page is unchanged; the new rules are warnings.
 
+C# source-code schemas (`--schema`) are linted with the rules create-schema and
+update-schema run on save, all warnings: `csharp-netframework-api` (`System.Web`
+except `System.Web.Http.Abstractions`, `HttpContext.Current`, `HttpRuntime`,
+`System.Runtime.Remoting`, `System.EnterpriseServices`, `AppDomain.CreateDomain`: not
+available on .NET 8), `csharp-schema-prefix` (the schema, named after its file, and
+every type declared at namespace level carry `--prefix`; an interface may carry it
+after its `I`; the schema-name finding is at line 0) and `csharp-in-process-counter`
+(a counter in a system setting or a static field kept unique by `lock`, `Monitor`,
+`Interlocked` or `MethodImplOptions.Synchronized` inside one process; `data.advisory`
+is true when the guard may protect something else). Their section is `schema`.
+Comments and string literals are not read. Without `--prefix`, `csharp-schema-prefix`
+is listed under "skipped".
+
 Output (stdout, JSON):
 
 ```json
@@ -73,6 +86,8 @@ cliogate and an environment are not required.
 | `--platform-version` | Platform version, for example `8.3.1`, whose request registry lists the documented requests, read from the local cache only. Latest when omitted. |
 | `--entity` | Entity the page opens records of. Read from the page's primary data source when omitted. Used by `widget-filter-pinned-record`. |
 | `--list-page` | The page is a list page: it opens no record, so a widget filtered to a record of its own entity is not reported as pinned. |
+| `--schema` | Path of a C# source-code schema file, named after the schema (`UsrOrderService.cs`). Repeat it for several schemas (`--schema A.cs --schema B.cs`); several paths after one `--schema` work too. |
+| `--prefix` | Schema-name prefix the C# schemas and their types must carry, the environment's `SchemaNamePrefix` (for example `Usr`). `csharp-schema-prefix` is skipped when omitted. |
 
 ## Exit Codes
 
@@ -93,6 +108,12 @@ Lint a page together with two of its client modules:
 
 ```bash
 clio lint-page --page body.js --module UsrAppModule.js --module UsrAppHelpers.js --platform-version 8.3.1
+```
+
+Lint two C# source-code schemas against the prefix `Usr`:
+
+```bash
+clio lint-page --schema UsrOrderService.cs --schema UsrOrderNumbers.cs --prefix Usr
 ```
 
 ## Notes

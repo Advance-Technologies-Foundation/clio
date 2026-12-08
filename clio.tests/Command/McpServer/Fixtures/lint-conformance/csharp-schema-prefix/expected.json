@@ -1,0 +1,26 @@
+{
+  "prefix": "Usr",
+  "findings": [
+    {
+      "rule": "csharp-schema-prefix",
+      "file": "OrderNumbers.cs",
+      "line": 0,
+      "section": "schema",
+      "data": { "kind": "schema", "name": "OrderNumbers", "prefix": "Usr" }
+    },
+    {
+      "rule": "csharp-schema-prefix",
+      "file": "OrderNumbers.cs",
+      "line": 5,
+      "section": "schema",
+      "data": { "kind": "interface", "name": "IOrderNumbers", "prefix": "Usr" }
+    },
+    {
+      "rule": "csharp-schema-prefix",
+      "file": "OrderNumbers.cs",
+      "line": 12,
+      "section": "schema",
+      "data": { "kind": "class", "name": "OrderNumbers", "prefix": "Usr" }
+    }
+  ]
+}
