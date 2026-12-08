@@ -37,7 +37,9 @@ hides a real change, so a match that only an unknown fact could confirm is `Unco
 same GUID in another letter case or the same instant written another way when the column type is unknown
 (in a text column it is another value), and a date-only literal whose stored instant is midnight in SOME
 zone - the read-back does not know the server's zone, and noon UTC is both UTC+12:00 midnight and a rule's
-noon. `odata-create` loads `$metadata` (once per batch, only while the budget covers it) only when such an
-untyped match occurs, because the multi-megabyte CSDL is not worth reading for a batch that matches
-literally. A batch read-back GET is waited for with the remaining budget, not trusted to its own timeout:
-the synchronous GET re-signs-in and replays itself on an expired session with the timeout it was given.
+noon. The `odata-create` read-back loads `$metadata` (once per batch, only while the budget covers it) only when
+such an untyped match occurs, because the multi-megabyte CSDL is not worth reading for a batch that matches
+literally. A batch that already read it up front (for a date-time literal, or for the key type of an entity
+whose rows have no `Id`) compares with that map. A batch read-back GET is waited for with the remaining budget,
+not trusted to its own timeout: the synchronous GET re-signs-in and replays itself on an expired session with the
+timeout it was given.
