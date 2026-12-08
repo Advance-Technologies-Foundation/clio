@@ -2065,10 +2065,8 @@ public sealed class ODataCreateToolTests {
 		(ODataCreateTool tool, IApplicationClient client) = ReadBackFixture(_ => throw new InvalidOperationException("no read-back expected"));
 
 		// Act
-		// The row brings its Id: a row without one makes the batch read $metadata for the key type, a GET that is not a read-back.
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
-			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Id\":\"" + FirstCreatedId + "\",\"Name\":\"a\"}]"),
-			Verify = false
+			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Name\":\"a\"}]"), Verify = false
 		});
 
 		// Assert

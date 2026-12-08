@@ -228,8 +228,8 @@ public sealed class ODataWriteVerificationE2ETests {
 	[Test]
 	[AllureTag(ODataCreateTool.ToolName)]
 	[AllureName("odata-create with verify=false sends no read-back")]
-	[AllureDescription("Runs odata-create with verify=false against the divergence stub and verifies no collection read by Id follows the POST and the response carries no verification members.")]
-	[Description("verify=false turns the create read-back off: no $filter read follows the POST.")]
+	[AllureDescription("Runs odata-create with verify=false against the divergence stub and verifies the row is POSTed without an Id of clio's, no $metadata, keyed or collection read by Id follows, and the response carries no verification members.")]
+	[Description("verify=false turns the create read-back off and sends the row as written: no Id of clio's, no $metadata read for the key type, no read by Id after the POST.")]
 	public async Task ODataCreate_Should_Not_Read_Back_When_Verify_Is_False() {
 		// Arrange
 		await using ODataPreWriteStand stand = await AllureApi.Step("Start the divergence stub and the MCP session",
@@ -264,5 +264,15 @@ public sealed class ODataWriteVerificationE2ETests {
 			requests.Should().NotContain(request => request.Method == "GET"
 					&& request.Url.Contains($"/odata/{Entity}?$filter=", StringComparison.Ordinal),
 				because: "verify=false must not read the created row"));
+		AllureApi.Step("Assert the row is sent as written and nothing else is read", () => {
+			requests.Should().Contain(request => request.Method == "POST"
+					&& request.Url.EndsWith($"/odata/{Entity}", StringComparison.Ordinal)
+					&& request.Body != null && !request.Body.Contains("\"Id\"", StringComparison.Ordinal),
+				because: "verify=false sends the row without an Id of clio's");
+			requests.Should().NotContain(request => request.Method == "GET"
+					&& (request.Url.Contains("/odata/$metadata", StringComparison.Ordinal)
+						|| request.Url.Contains($"/odata/{Entity}(", StringComparison.Ordinal)),
+				because: "verify=false reads neither $metadata for the key type nor a record by an Id");
+		});
 	}
 }

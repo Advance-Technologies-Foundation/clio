@@ -147,17 +147,19 @@ public sealed record ODataRowResult {
 
 	/// <summary>
 	/// Gets the Id clio generated and sent with a row that had none, when the row's result is unknown
-	/// (<see cref="RecordCreated"/> is <see langword="null"/>).
+	/// (<see cref="RecordCreated"/> is <see langword="null"/>). Absent with verify=false, for an Id the caller chose, for
+	/// an entity keyed on another type, and once the batch saw that the site does not keep a sent Id.
 	/// </summary>
 	/// <remarks>
 	/// A re-send of the row with this Id should not create the record twice: if the earlier send was applied, Creatio
-	/// is expected to refuse the re-send as a duplicate key (not yet measured on a stand). A row clio found by reading the record back is a created row and
-	/// carries it as <see cref="Id"/> instead.
+	/// is expected to refuse the re-send as a duplicate key (not yet measured on a stand). A row clio found by reading
+	/// the record back is a created row and carries it as <see cref="Id"/> instead.
 	/// </remarks>
 	[JsonPropertyName("sent-id")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("The Id clio generated and sent with this row, present when record-created is null. Re-send the "
-		+ "row only with this Id: if the earlier send was applied, Creatio is expected to refuse it as a duplicate key.")]
+	[Description("The Id clio generated and sent with this row, on a row whose record-created is null. Read the row "
+		+ "back by it and by the values sent, and re-send it only if neither read finds it, and only with this Id: if "
+		+ "the earlier send was applied, Creatio is expected to refuse it as a duplicate key (not yet measured on a stand).")]
 	public string? SentId { get; init; }
 
 	/// <summary>Gets the failure reason when the row was not inserted.</summary>

@@ -100,6 +100,11 @@ public class BindingsModule {
 	private static readonly Clio.Theming.IGoogleFontsAvailabilityCache SharedGoogleFontsAvailabilityCache =
 		new Clio.Theming.GoogleFontsAvailabilityCache(TimeProvider.System);
 
+	// One for the process, like the Google Fonts memo: the MCP resolver builds a container per tenant and the session
+	// cache evicts them, so a per-container cache would read the multi-megabyte $metadata again for every tenant and
+	// after every eviction. Its key, the collection URL, names the service, so sharing it across tenants is safe.
+	private static readonly IODataKeyTypeCache SharedODataKeyTypeCache = new ODataKeyTypeCache();
+
 	public BindingsModule(IFileSystem fileSystem = null){
 		_fileSystem = fileSystem;
 	}
@@ -973,6 +978,7 @@ public class BindingsModule {
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
 		services.AddTransient<IODataFileContract, ODataFileContract>();
 		services.AddTransient<IODataWriteVerifier, ODataWriteVerifier>();
+		services.AddSingleton(SharedODataKeyTypeCache);
 		services.AddTransient<IMcpOutputFileWriter, McpOutputFileWriter>();
 		services.AddTransient<ODataReadTool>();
 		services.AddTransient<ODataReadToFileTool>();
@@ -1925,6 +1931,9 @@ public class BindingsModule {
 					// cleanly, so the auto-scan WOULD register it — as a transient, and which registration
 					// won would then depend on declaration order rather than on intent.
 					|| implementedInterface == typeof(IBundledPackageCatalog)
+					// odata-create's key-type cache is registered explicitly as a SINGLETON: as a transient each
+					// call would get an empty cache and read the multi-megabyte $metadata again for every batch.
+					|| implementedInterface == typeof(IODataKeyTypeCache)
 					// Knowledge services use explicit singleton registrations because they retain immutable
 					// runtime snapshots, source locks, and transport clients across MCP requests.
 					|| implementedInterface.Namespace == typeof(Command.McpServer.Knowledge.IKnowledgeBundleRuntime).Namespace

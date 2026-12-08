@@ -425,7 +425,7 @@ answer.) The proof needs all three of these:
 | `update-page`; `sync-pages`, per page | one save (reads before it; cache reset and checksum read only after it succeeds) | `none` when the save is refused without processing |
 | `create-page` | one save (template, catalog and hierarchy reads before it) | `none` when the save is refused without processing |
 | `odata-update` | one PATCH (`$metadata` reads before it) | `none` when the PATCH is refused without processing |
-| `odata-create`, per row | one POST per row, never replayed by clio (`$metadata` read before the first one when a row has no `Id`; a read-back GET by clio's `Id` after an unknown answer) | `none` (`record-created: false`) when the row is refused without processing or rejected while Creatio reads the body |
+| `odata-create`, per row | one POST per row, never replayed by clio (with `verify`: `$metadata` read before the first one when a row has no `Id`, its key type is not remembered and no read of it failed in the last five minutes, and a read-back GET by clio's `Id` after an unknown answer) | `none` (`record-created: false`) when the row is refused without processing or rejected while Creatio reads the body |
 | `create-business-process` | one BuildProcess | `none` when BuildProcess is refused without processing |
 | `delete-data-binding-db` | one binding delete | `none` when the delete is refused without processing |
 | `delete-pkg-remote` | one package delete, after read-only pre-flight reads | `none` when the delete is refused without processing or before the request was sent; `unknown` when no answer came back (timeout) |
@@ -444,16 +444,19 @@ it has no per-request way to turn this off. Usually the first send was refused b
 always: a handler that redirects or answers 401 after working, or a gateway that answers 403 after the backend ran,
 leaves a write that the second send repeats. This has not been seen on Creatio. What it means per tool:
 
-- `odata-create` sends its own `Id` with a row that has none, when `$metadata` declares the entity's `Id` a GUID
-  (a batch with such a row reads `$metadata` once). A second send of that row is expected to be refused as a duplicate key, and
-  a row whose result is then unknown is read back by that `Id`: found makes it a created row (`success` and
+- `odata-create` (with `verify`, the default) sends its own `Id` with a row that has none, when `$metadata`
+  declares the entity's `Id` a GUID. The key type is read in the first batch of an entity with such a row and
+  remembered, per site and entity, for the life of the process. A read that failed is tried again after five
+  minutes, or sooner by a batch that reads `$metadata` for a date-time literal; a document without the entity is
+  read again at the next batch. A second send of that row is expected to be refused as a duplicate key, and a row
+  whose result is then unknown is read back by that `Id`: found makes it a created row (`success` and
   `record-created: true`; the failed answer stays in `site-response` when the site answered, and in
-  `retry-guidance`); otherwise it stays `null` and adds
-  `sent-id`, and a re-send of the row with that `Id` should not create it twice. A row with an `Id` the caller chose,
-  or an entity keyed on another type, is sent as written and keeps the risk. If Creatio answers a created row with
-  another `Id`, the later rows of the batch go without one, no row keeps `sent-id`, and the batch's `warnings`
-  say so. That Creatio keeps
-  a sent `Id` and refuses a repeated one as a duplicate key has not been measured on a stand yet.
+  `retry-guidance`); otherwise it stays `null` and adds `sent-id`, and a re-send of the row with that `Id` should
+  not create it twice. A row with an `Id` the caller chose, a call with `verify=false`, or an entity keyed on
+  another type, is sent as written and keeps the risk. If Creatio answers a created row with another `Id`, the
+  later rows of the batch go without one, no row keeps `sent-id`, and the batch's `warnings` say so. That Creatio
+  keeps a sent `Id` and refuses a repeated one as a duplicate key has not been measured on a stand yet, so the
+  guidance also asks to read the row back by the values sent before a re-send.
 - `restart`, `create-business-process` (BuildProcess) and `odata-update` (update-time business processes) can
   run twice; page and schema saves, `odata-delete` and binding deletes end in the same state.
 

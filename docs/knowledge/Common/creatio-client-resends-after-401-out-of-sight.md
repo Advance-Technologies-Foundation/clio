@@ -4,6 +4,7 @@ applies-to:
   - clio/Common/CreatioClientAdapter.cs
   - clio/Common/ReauthExecutor.cs
   - clio/Command/McpServer/Tools/ODataCreateTool.cs
+  - clio/Command/McpServer/Tools/ODataKeyTypeCache.cs
 date: 2026-11-19
 ---
 
@@ -35,10 +36,14 @@ handler runs. But it can have been in these cases:
 
 This has not been seen on Creatio.
 
-**What clio does about it.** `odata-create` sends its own `Id` (a new GUID) with a row that has none, but only
-when `$metadata` declares the entity's `Id` as `Edm.Guid`, because some entities key on a number or a text. A
-second send of that row is then expected to be refused as a duplicate key. A row whose result is then unknown is read back by
-that `Id`:
+**What clio does about it.** `odata-create` sends its own `Id` (a new GUID) with a row that has none, unless the
+call sets `verify=false`, and only when `$metadata` declares the entity's `Id` as `Edm.Guid`, because some
+entities key on a number or a text. The key type is remembered per entity for the life of the process, so only
+the first batch of an entity reads the multi-megabyte CSDL for it. A read that failed is remembered for five
+minutes: the batches in that time send their rows as written, unless a date-time literal makes one read the CSDL
+anyway and the read succeeds. A CSDL without the entity is not remembered, because publishing the schema adds it;
+a misspelled entity name therefore costs a read per batch, before a POST that fails anyway. A second send of that
+row is then expected to be refused as a duplicate key. A row whose result is then unknown is read back by that `Id`:
 - found means the row was created, because no other request carries that `Id`. The row is reported as a
   success; the failed answer stays in `site-response` when the site answered, and in `retry-guidance`;
 - anything else (not found, or the read failed) keeps the result unknown and adds `sent-id`. A re-send with

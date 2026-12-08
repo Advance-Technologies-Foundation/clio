@@ -3099,7 +3099,7 @@ internal static class ToolContractCatalog {
 				ODataCreateTool.RowCountLimitDescription,
 				"The batch is bounded in wall-clock time as well as row count: rows are POSTed sequentially, and once the batch budget is spent the first row that was not attempted is reported with record-created=false and the reason, and no further row is sent.",
 				"Binary columns (file or image Data, Edm.Stream in $metadata) cannot be written through OData. Use upload-file for a file attached to a record and upload-image for an image.",
-				"A row without an Id is sent with an Id clio generates when $metadata declares the entity's Id a GUID (a batch with such a row reads $metadata once). creatio.client sends a request again after a 401, a sign-in redirect or a 403 while the sign-in changed, without telling clio; with its own Id, such a second send of the row is expected to be refused as a duplicate key (not yet measured on a stand) instead of creating a second record. If Creatio answers a created row with another Id, the later rows of the batch go without one, no row keeps sent-id, and a warning says so."
+				"With verify (the default), a row without an Id is sent with an Id clio generates when $metadata declares the entity's Id a GUID (the first such batch of an entity in a clio process reads $metadata once; a failed read is tried again after five minutes, or sooner by a batch that reads $metadata for a date-time literal); verify=false sends it as written. creatio.client sends a request again after a 401, a sign-in redirect or a 403 while the sign-in changed, without telling clio; with its own Id, such a second send of the row is expected to be refused as a duplicate key (not yet measured on a stand) instead of creating a second record. If Creatio answers a created row with another Id, the later rows of the batch go without one, no row keeps sent-id, and a warning says so."
 			]);
 	}
 
@@ -7649,7 +7649,7 @@ internal static class ToolContractCatalog {
 		+ ReadBackScopeDescription;
 
 	private const string ODataCreateVerifyDescription =
-		"Optional, default true: read the created rows back by Id after the batch (batched GETs of up to 16 Ids within the batch time budget) and report each row's divergences; the batch's unchecked counts the created rows the read-back did not check. false skips it; a row sent with clio's own Id is still read by that Id when its answer is unknown or empty. "
+		"Optional, default true: read the created rows back by Id after the batch (batched GETs of up to 16 Ids within the batch time budget) and report each row's divergences; the batch's unchecked counts the created rows the read-back did not check. false skips it and sends the rows as written: no Id is added to a row without one, and no record is read back. "
 		+ ReadBackScopeDescription;
 
 	private static ToolOutputContract ODataCreateBatchOutput() {
@@ -7669,7 +7669,7 @@ internal static class ToolContractCatalog {
 					"Failed rows whose side effect could NOT be verified (a subset of 'failed'). Non-zero means the "
 					+ "batch must not be blindly re-sent."),
 				Field(ResultsFieldName, ArrayType,
-					"Per-row outcomes for every attempted row; each item has index, success, id, sent-id, error, diagnostic, "
+					"Per-row outcomes for every attempted row; each item has index, success, id, error, diagnostic, "
 					+ "record-created (true inserted / false definitely not inserted / null UNKNOWN) and, when "
 					+ "record-created is null, Creatio rejected the row before writing it, or a failed row was found by its sent Id, retry-guidance. "
 					+ "Creatio rejects a row while reading the request body - an unknown column, a value of the "
@@ -7678,8 +7678,9 @@ internal static class ToolContractCatalog {
 					+ "but may already have written the row - verify with odata-read before re-sending, a retry "
 					+ "duplicates it. A row sent with clio's Id whose result is unknown is read back by that Id: found "
 					+ "makes it a created row (success and record-created true; the failed answer is in site-response "
-					+ "when the site answered, and in retry-guidance); otherwise it stays null and adds sent-id - re-send "
-					+ "it only with that Id, never without it. "
+					+ "when the site answered, and in retry-guidance); otherwise it stays null and adds sent-id - read it "
+					+ "back by that Id and by the values sent, and re-send it only if neither read finds it, only with that "
+					+ "Id, never without it. "
 					+ "A failed row the site answered also carries site-response. "
 					+ "A created row also carries verified (absent when verify=false), diverged and verification-note from the read-back after the batch. "
 					+ ODataWriteForeignKeyHintDescription),

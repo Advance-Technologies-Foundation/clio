@@ -205,13 +205,20 @@ internal static class ODataFieldValidation {
 	/// <param name="client">The environment-scoped application client.</param>
 	/// <param name="urlBuilder">The environment-scoped URL builder.</param>
 	/// <param name="entity">The OData entity set name.</param>
+	/// <param name="entityAbsent">
+	/// <see langword="true"/> when the CSDL was read and declares entity types, but none for <paramref name="entity"/>:
+	/// the site answered, and a schema published later can add it, so the answer is not worth remembering.
+	/// </param>
 	internal static IReadOnlyDictionary<string, string>? TryGetPropertyTypes(
 		IApplicationClient client,
 		IServiceUrlBuilder urlBuilder,
-		string entity) {
+		string entity,
+		out bool entityAbsent) {
+		entityAbsent = false;
 		try {
 			EntityMetadata metadata = FetchMetadata(
 				client, urlBuilder, entity, OptionalMetadataTimeoutMs, OptionalMetadataAttempts);
+			entityAbsent = metadata.EntityAbsent;
 			return metadata.Resolved ? metadata.PropertyTypes : null;
 		} catch (Exception) {
 			// The type map is an optimization for the value guard, never a precondition of the write:
@@ -235,7 +242,8 @@ internal static class ODataFieldValidation {
 		string? UnverifiedDetail,
 		bool DepthExceeded = false,
 		bool EmptyBody = false,
-		EntityShape? Shape = null);
+		EntityShape? Shape = null,
+		bool EntityAbsent = false);
 
 	/// <summary>
 	/// GETs the SERVICE-ROOT <c>odata/$metadata</c> document and parses the CSDL for the entity's
@@ -322,8 +330,11 @@ internal static class ODataFieldValidation {
 						+ "properties could not be established.",
 						DepthExceeded: true);
 				}
+				// A document with entity types but not this one is a real CSDL without the entity; an HTML page parses
+				// to no types at all.
 				return new EntityMetadata(false, [], [], null,
-					"the OData metadata response did not contain a type definition for the entity.");
+					"the OData metadata response did not contain a type definition for the entity.",
+					EntityAbsent: allTypes.Count > 0);
 			} catch (Exception) {
 				return new EntityMetadata(false, [], [], null,
 					SensitiveErrorTextRedactor.Redact(CreatioResponseError.DescribeNonJsonResponse(body)));

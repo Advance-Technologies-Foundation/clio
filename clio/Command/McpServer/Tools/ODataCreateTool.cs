@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.ComponentModel.DataAnnotations;
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -20,7 +19,9 @@ public sealed class ODataCreateTool(
 	IToolCommandResolver commandResolver,
 	IOperationCorrelationIdProvider correlationIds,
 	IODataFileContract fileContract,
-	IODataWriteVerifier writeVerifier) {
+	IODataWriteVerifier writeVerifier,
+	IODataKeyTypeCache? keyTypes = null,
+	TimeProvider? time = null) {
 
 	//File I/O is behaviour, so it arrives through DI rather than being reached statically: that is what lets
 	//a failure-path test substitute a file-contract fake instead of driving the production write plumbing.
@@ -29,6 +30,16 @@ public sealed class ODataCreateTool(
 
 	private readonly IODataWriteVerifier _writeVerifier =
 		writeVerifier ?? throw new ArgumentNullException(nameof(writeVerifier));
+
+	//The process-wide key-type cache: one shared instance, registered in BindingsModule, so a batch reads $metadata
+	//for the key type only on an entity's first batch in the process. A tool built without one reads it for every batch.
+	private readonly IODataKeyTypeCache? _keyTypes = keyTypes;
+
+	/// <summary>The key-type cache this tool was given, so a DI test can check it is the shared one.</summary>
+	internal IODataKeyTypeCache? KeyTypes => _keyTypes;
+
+	//The batch clock. A test passes its own to run a batch out of time without waiting five minutes.
+	private readonly TimeProvider _time = time ?? TimeProvider.System;
 
 	internal const string ToolName = "odata-create";
 
@@ -163,7 +174,8 @@ public sealed class ODataCreateTool(
 			? "did not get the record back by that Id: it may not exist, the read may have failed, or a write still "
 				+ "in progress may land later. "
 			: "had no time left in the batch to read it back. ")
-		+ "Read it back by that Id (odata-read) and re-send it only if it is absent, and only with \"Id\": \""
+		+ "Read it back by that Id (odata-read) and also by the values you sent: whether Creatio keeps a sent Id is "
+		+ "not yet measured on a stand. Re-send it only if neither read finds it, and only with \"Id\": \""
 		+ sentId + "\" added, never without it. A re-send refused as a duplicate key means the record exists: do "
 		+ "not re-send it again.";
 
@@ -231,9 +243,9 @@ public sealed class ODataCreateTool(
 		"summary's 'diverged' counts such rows. A failed read-back never fails a row: verified=false with verification-note, " +
 		"and the summary's 'unchecked' counts the created rows the read-back did not check - read it beside 'diverged', " +
 		"which covers only the checked rows. " +
-		"A value an asynchronous business process changes later is not seen. verify=false skips this comparison read-back; " +
-		"a row sent with clio's own Id is still read by that Id when its answer is unknown or empty. " +
-		"A row without an Id is sent with an Id clio generates when $metadata declares the entity's Id a GUID: " +
+		"A value an asynchronous business process changes later is not seen. verify=false skips it and sends the rows as " +
+		"written: no Id is added and no record is read back. " +
+		"With verify, a row without an Id is sent with an Id clio generates when $metadata declares the entity's Id a GUID: " +
 		"creatio.client sends a request again after a 401, a sign-in redirect or a 403 while the sign-in changed, " +
 		"without telling clio, and such a " +
 		"second send is then expected to be refused as a duplicate key (not yet measured on a stand) instead of " +
@@ -251,7 +263,8 @@ public sealed class ODataCreateTool(
 		"state. A row sent with clio's Id whose result is unknown is read back by it: found makes it a created row " +
 		"(success and record-created true; the failed answer is in site-response when the site answered, and in " +
 		"retry-guidance); " +
-		"otherwise it stays null and adds 'sent-id' - re-send it only with that Id, never without. " +
+		"otherwise it stays null and adds 'sent-id' - read it back by that Id and by the values sent, and re-send it " +
+		"only if neither read finds it, only with that Id, never without. " +
 		"A response this tool returns - success or failure - carries a correlation-id, which matches this call to clio's own log lines; " +
 		"an exception that escapes the batch is answered by the MCP error envelope instead and carries none. " +
 		"Call get-tool-contract for odata-create to see usage examples and discovery workflow hints.")]
@@ -347,26 +360,29 @@ public sealed class ODataCreateTool(
 		}
 
 		// The metadata read is at most ONE per batch: the service-root CSDL is a multi-megabyte document.
-		// It is read up front when some row has no Id, for the key type, or carries a date-time-shaped literal,
-		// for the value guard; otherwise only after the first row Creatio rejects in model binding, to name a
-		// binary column. Only a batch whose rows all bring their Id and insert never pays for it. It never
-		// validates field NAMES, so an unresolved metadata endpoint must never fail the insert: no Id is then
-		// generated, the guard falls back to the literal's shape alone, and a rejected row keeps the generic
-		// explanation. The batch clock starts before it, so the read counts against the batch budget.
+		// It is read up front when a row carries a date-time-shaped literal, for the value guard, or when, with verify,
+		// some row has no Id and the entity's key type is not remembered yet (nor did a read of it fail a few minutes ago); otherwise only after the first row Creatio
+		// rejects in model binding, to name a binary column. It never validates field NAMES, so an unresolved metadata
+		// endpoint must never fail the insert: no Id is then generated, the guard falls back to the literal's shape
+		// alone, and a rejected row keeps the generic explanation. The batch clock starts after the up-front read, so
+		// the read does not shorten the budget of the POSTs and the read-back after them.
 		string entity = args.Entity.Trim();
-		RowBatch batch = new(client, urlBuilder.Build(ODataKeyFormatter.CollectionPath(entity)),
-			id => urlBuilder.Build(ODataKeyFormatter.KeyPath(entity, id)),
-			new(() => ODataFieldValidation.TryGetPropertyTypes(client, urlBuilder, entity)));
-		bool someRowHasNoKey = rows.EnumerateArray().Any(NeedsKey);
-		if (someRowHasNoKey || rows.EnumerateArray().Any(ODataDateTimeGuard.HasZoneLessCandidate)) {
-			_ = batch.PropertyTypes.Value;
+		string collectionUrl = urlBuilder.Build(ODataKeyFormatter.CollectionPath(entity));
+		bool entityAbsent = false;
+		Lazy<IReadOnlyDictionary<string, string>> propertyTypes =
+			new(() => ODataFieldValidation.TryGetPropertyTypes(client, urlBuilder, entity, out entityAbsent));
+		if (rows.EnumerateArray().Any(ODataDateTimeGuard.HasZoneLessCandidate)) {
+			_ = propertyTypes.Value;
 		}
-		// A row without a key gets one only when the entity's Id is declared a GUID: generating one for a number or a
-		// text key would make the row fail, and an unreadable $metadata leaves the key type unknown.
-		batch.GenerateKeys = someRowHasNoKey && batch.PropertyTypes.Value is { } types
-			&& types.TryGetValue(KeyColumn, out string? keyType) && keyType == GuidEdmType;
+		// clio's own Id, and the reads that settle a row by it, come with verify: verify=false sends every row as written
+		// and reads no record back, as odata-create did before it sent its own Id.
+		bool verify = args.Verify != false;
+		bool generateKeys = verify && rows.EnumerateArray().Any(NeedsKey)
+			&& KeyIsGuid(collectionUrl, propertyTypes, () => entityAbsent);
+		RowBatch batch = new(client, collectionUrl, id => urlBuilder.Build(ODataKeyFormatter.KeyPath(entity, id)),
+			propertyTypes, _time) { GenerateKeys = generateKeys };
 		List<ODataRowResult> results = PostRows(batch, rows, args.StopOnError, cancellationToken);
-		return Summarize(batch, urlBuilder, entity, rows, results, args.Verify != false, cancellationToken);
+		return Summarize(batch, urlBuilder, entity, rows, results, verify, cancellationToken);
 	}
 
 	/// <summary>
@@ -406,10 +422,46 @@ public sealed class ODataCreateTool(
 		};
 	}
 
+	/// <summary>
+	/// Whether a row without a key may get clio's own: only when $metadata declares the entity's key a GUID, because a
+	/// generated GUID for a number or a text key would make the row fail. The answer is remembered for the entity's
+	/// collection in the process-wide cache, so only the first batch of an entity reads the CSDL for it. An unreadable
+	/// $metadata leaves the key type unknown: nothing is generated, and the failure is remembered for a few minutes only
+	/// (<see cref="ODataKeyTypeCache.UnreadableRetryAfter"/>), so a slow or refused $metadata does not hold every batch.
+	/// A CSDL that was read but has no type for the entity is not remembered: publishing the schema adds it. A type map
+	/// the date guard already loaded is used and remembered.
+	/// </summary>
+	/// <param name="collectionUrl">The entity's collection URL, the cache key.</param>
+	/// <param name="propertyTypes">The batch's type map, read at most once.</param>
+	/// <param name="entityAbsent">Whether the read found a CSDL without the entity; asked after the read.</param>
+	private bool KeyIsGuid(string collectionUrl, Lazy<IReadOnlyDictionary<string, string>> propertyTypes,
+		Func<bool> entityAbsent) {
+		if (propertyTypes.IsValueCreated && propertyTypes.Value is { } loaded) {
+			return RememberKeyType(collectionUrl, loaded);
+		}
+		if (_keyTypes?.IsGuidKey(collectionUrl) is bool remembered) {
+			return remembered;
+		}
+		if (propertyTypes.Value is { } types) {
+			return RememberKeyType(collectionUrl, types);
+		}
+		if (!entityAbsent()) {
+			_keyTypes?.RememberUnreadable(collectionUrl);
+		}
+		return false;
+	}
+
+	/// <summary>Whether the type map declares the key a GUID, remembered for the entity's collection.</summary>
+	private bool RememberKeyType(string collectionUrl, IReadOnlyDictionary<string, string> types) {
+		bool isGuid = types.TryGetValue(KeyColumn, out string? keyType) && keyType == GuidEdmType;
+		_keyTypes?.Remember(collectionUrl, isGuid);
+		return isGuid;
+	}
+
 	/// <summary>What every row of one batch is sent with, and the batch's wall-clock budget.</summary>
 	private sealed class RowBatch(IApplicationClient client, string url, Func<string, string> recordUrl,
-		Lazy<IReadOnlyDictionary<string, string>> propertyTypes) {
-		private readonly Stopwatch _elapsed = Stopwatch.StartNew();
+		Lazy<IReadOnlyDictionary<string, string>> propertyTypes, TimeProvider time) {
+		private readonly long _started = time.GetTimestamp();
 
 		/// <summary>Environment-scoped client used for the POSTs and the read-backs.</summary>
 		internal IApplicationClient Client { get; } = client;
@@ -431,7 +483,7 @@ public sealed class ODataCreateTool(
 
 		/// <summary>Milliseconds left of <see cref="MaxBatchDurationMs"/>.</summary>
 		internal int RemainingMs() =>
-			MaxBatchDurationMs - (int)Math.Min(_elapsed.ElapsedMilliseconds, MaxBatchDurationMs);
+			MaxBatchDurationMs - (int)Math.Min(time.GetElapsedTime(_started).TotalMilliseconds, MaxBatchDurationMs);
 	}
 
 	/// <summary>
@@ -928,8 +980,8 @@ public sealed record ODataCreateArgs {
 	/// <summary>Whether to read the created rows back and report divergences; <see langword="null"/> means true.</summary>
 	[JsonPropertyName("verify")]
 	[Description("Read the created rows back by Id after the batch (a few batched GETs within the batch time budget) and " +
-		"report each field Creatio stored with a different value in the row's 'diverged'. Default: true. false skips it; a row " +
-		"sent with clio's own Id is still read by that Id when its answer is unknown or empty.")]
+		"report each field Creatio stored with a different value in the row's 'diverged'. Default: true. false skips it and " +
+		"sends the rows as written: no Id is added to a row without one, and no record is read back.")]
 	public bool? Verify { get; init; }
 
 	/// <summary>Optional path to a JSON array of row objects, used instead of <see cref="Rows"/>.</summary>
