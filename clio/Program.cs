@@ -377,6 +377,7 @@ internal class Program {
 
 		result = MergeRepeatedSequenceOption(result, "create-entity-schema", "--column");
 		result = MergeRepeatedSequenceOption(result, "lint-page", "--module");
+		result = MergeRepeatedSequenceOption(result, "lint-page", "--schema");
 		result = NormalizeGetSysSettingArgs(result);
 		return NormalizeJsonFlagArgs(result);
 	}
