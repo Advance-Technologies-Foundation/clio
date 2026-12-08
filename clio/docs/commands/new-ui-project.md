@@ -58,7 +58,8 @@ dependencies of an existing project.
 
 The current template is an Angular 22.0.8 project (the version Creatio itself uses) that runs
 without zone.js (`provideZonelessChangeDetection()`), so its remote module works on a Creatio page
-with or without zone.js. It needs Node.js 22.22.3+, 24.15.0+ or 26+. Its `AGENTS.md` carries the zoneless rules and
+with or without zone.js. It needs Node.js 22.22.3+, 24.15.0+ or 26+. Its `AGENTS.md` sends custom component work to
+`get-guidance name=custom-components` first, then to the devkit AI guides, and carries the zoneless rules and
 the steps to migrate an existing project. The legacy templates still use zone.js.
 
 Every template writes the bundle to `packages/<package-name>/Files/src/js/<name>`. On success the
