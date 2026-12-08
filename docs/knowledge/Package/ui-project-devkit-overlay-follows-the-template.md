@@ -4,6 +4,8 @@ applies-to:
   - clio/tpl/ui-project-devkit-0.1001/
   - clio/tpl/ui-project/package.json
   - clio/tpl/ui-project-Empty/package.json
+  - clio/tpl/ui-project/package-lock.json
+  - clio/tpl/ui-project-Empty/package-lock.json
   - clio/Package/UiProjectCreator.cs
 ticket: ENG-108488
 date: 2026-12-08
@@ -28,7 +30,9 @@ ranges, add an `.npmrc` with `registry`, `@creatio:registry` and `@creatio-devki
 placeholder back. Without that `.npmrc` a machine whose npm points the `@creatio` scope at the internal
 Nexus fails with 403, or writes Nexus URLs into `resolved`.
 
-**What breaks if you ignore it** — a dependency bump in `tpl/ui-project*/package.json` that skips the
+**What breaks if you ignore it** — a dependency bump in `tpl/ui-project*/package.json`, or a
+lockfile-only change in `tpl/ui-project*/package-lock.json` (for example `npm audit fix`), that skips the
 overlay leaves every Creatio 10.1+ project on the old Angular/webpack set with no error at scaffold
 time. `UiProjectCreatorIntegrationTests.Devkit1001Overlay_ShouldDifferFromCurrentTemplateOnlyInSdkPackages`
-fails on such drift.
+fails on such drift: it compares both files whole, every `packages` entry of the lockfile included, and
+allows a difference only in `@creatio-devkit/common`, `@creatio/interface-designer` and `@creatio/base`.

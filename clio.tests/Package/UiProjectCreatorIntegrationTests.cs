@@ -290,7 +290,7 @@ public class UiProjectCreatorIntegrationTests {
 
 	[TestCase("ui-project")]
 	[TestCase("ui-project-Empty")]
-	[Description("Keeps the devkit 0.1001 overlay identical to the current template except for the two SDK packages, so a template dependency bump cannot silently skip Creatio 10.1+ projects.")]
+	[Description("Keeps the devkit 0.1001 overlay package.json and package-lock.json (every packages entry) identical to the current template except for the SDK packages, so neither a template dependency bump nor a lockfile-only change can silently skip Creatio 10.1+ projects.")]
 	public void Devkit1001Overlay_ShouldDifferFromCurrentTemplateOnlyInSdkPackages(string templateFolderName) {
 		// Arrange
 		string templatePath = _workingDirectoriesProvider.GetTemplateFolderPath(templateFolderName);
@@ -319,7 +319,7 @@ public class UiProjectCreatorIntegrationTests {
 		JsonNode.DeepEquals(overlayPackageJson, templatePackageJson).Should().BeTrue(
 			because: "a dependency change in the current template must be repeated in the overlay, or Creatio 10.1+ projects keep the old set");
 		JsonNode.DeepEquals(overlayLock, templateLock).Should().BeTrue(
-			because: "the overlay lockfile must be the template lockfile regenerated only for the SDK packages");
+			because: "the overlay lockfile must be the template lockfile regenerated only for the SDK packages; a lockfile-only change in the template (for example npm audit fix) must be repeated in the overlay");
 	}
 
 	[TestCase(true)]

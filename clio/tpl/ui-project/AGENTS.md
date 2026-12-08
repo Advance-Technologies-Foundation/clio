@@ -3,7 +3,8 @@
 **MANDATORY:** For any custom (remote) component work, first call `get-guidance name=custom-components`
 through the clio MCP server. It holds the rule for picking guides by Creatio version, the rule that
 platform controls (`crt-*`, for example the Freedom UI checkbox) cannot be used in a component's own
-template, and the step that checks the component against the platform look.
+template, and the browser check that the component's colours and fonts come from the `--crt-*` tokens
+of the target version.
 
 Then read and follow these guides before working on any task related to Creatio Freedom UI integrations with remote modules:
 
