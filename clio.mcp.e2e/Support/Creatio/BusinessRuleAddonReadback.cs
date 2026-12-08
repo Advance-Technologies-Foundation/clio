@@ -547,6 +547,77 @@ internal static class BusinessRuleAddonReadback {
 			because: "the populate child should copy the resolved target lookup path");
 	}
 
+	public static async Task AssertEntityClearedSetValueExistsAsync(
+		McpE2ESettings settings,
+		string environmentName,
+		string packageName,
+		string entitySchemaName,
+		string expectedRuleName,
+		IReadOnlyCollection<string> expectedTargetPaths,
+		CancellationToken cancellationToken) {
+		string packageUId = await QueryPackageUIdAsync(settings, environmentName, packageName, cancellationToken);
+		SchemaMetadata schema = await QueryEntityTargetSchemaMetadataAsync(
+			settings,
+			environmentName,
+			entitySchemaName,
+			packageUId,
+			cancellationToken);
+		JsonObject addonResponse = await CallJsonServiceAsync(
+			settings,
+			environmentName,
+			"ServiceModel/AddonSchemaDesignerService.svc/GetSchema",
+			new JsonObject {
+				["addonName"] = "BusinessRule",
+				["targetSchemaUId"] = schema.UId,
+				["targetParentSchemaUId"] = schema.ParentUId,
+				["targetPackageUId"] = packageUId,
+				["targetSchemaManagerName"] = "EntitySchemaManager",
+				["useFullHierarchy"] = true
+			},
+			cancellationToken);
+
+		addonResponse["success"]?.GetValue<bool>().Should().BeTrue(
+			because: "the cleared-lookup readback should reach the same add-on target the rule was written to");
+		string? metadata = addonResponse["schema"]?["metaData"]?.GetValue<string>();
+		metadata.Should().NotBeNullOrWhiteSpace(
+			because: "the cleared-lookup readback should return the persisted metadata payload");
+		AssertClearedSetValueMetadata(metadata!, expectedRuleName, expectedTargetPaths);
+	}
+
+	private static void AssertClearedSetValueMetadata(
+		string metadata,
+		string expectedRuleName,
+		IReadOnlyCollection<string> expectedTargetPaths) {
+		JsonObject root = JsonNode.Parse(metadata)!.AsObject();
+		JsonArray rules = root["rules"] as JsonArray ?? [];
+		JsonObject? rule = rules.OfType<JsonObject>().SingleOrDefault(candidate =>
+			string.Equals(ReadString(candidate["name"]), expectedRuleName, StringComparison.Ordinal));
+		rule.Should().NotBeNull(
+			because: "the cleared-lookup rule should be persisted to the intended add-on target");
+
+		JsonArray? actions = rule!["cases"]?[0]?["actions"] as JsonArray;
+		actions.Should().NotBeNullOrEmpty(
+			because: "the persisted cleared-lookup rule should carry its set-values action");
+		JsonArray items = actions!.OfType<JsonObject>().First()["items"]!.AsArray();
+		foreach (string expectedTargetPath in expectedTargetPaths) {
+			JsonObject item = items.OfType<JsonObject>().Single(candidate =>
+				string.Equals(ReadString(candidate["expression"]?["path"]), expectedTargetPath, StringComparison.Ordinal));
+
+			JsonObject value = item["value"]!.AsObject();
+			ReadString(value["typeName"]).Should().Be(
+				"Terrasoft.Core.BusinessRules.Models.Expressions.BusinessRuleEmptyValueExpression",
+				because: "clearing a lookup is carried by the empty-value expression class; a null value would be dropped from the payload");
+			ReadString(value["type"]).Should().Be("Const",
+				because: "the empty-value expression keeps the Const discriminator - the platform vocabulary has no Empty member");
+			ReadString(value["dataValueTypeName"]).Should().Be("Lookup",
+				because: "the cleared target keeps its lookup data value type");
+			ReadString(value["value"]).Should().Be("00000000-0000-0000-0000-000000000000",
+				because: "the platform stores the all-zeros GUID as the empty lookup payload");
+			value["referenceSchemaName"].Should().BeNull(
+				because: "the empty-value expression must stay byte-identical to the apply-filter clear child, which emits no reference schema");
+		}
+	}
+
 	private static void AssertSysValueConditionMetadata(
 		string metadata,
 		string expectedRuleName,

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -46,6 +47,7 @@ internal static class BusinessRuleConstants {
 	internal const string FormulaExpressionType = "Formula";
 	internal const string SysValueExpressionType = "SysValue";
 	internal const string SysSettingExpressionType = "SysSetting";
+	internal const string LookupDataValueTypeName = "Lookup";
 	internal const int ChangeAttributeValueTriggerType = 0;
 	internal const int DataLoadedTriggerType = 2;
 	internal const int LogicalAnd = 1;
@@ -66,6 +68,25 @@ internal static class BusinessRuleConstants {
 		"make-editable, make-read-only, make-required, make-optional, set-values, apply-filter, apply-static-filter";
 	internal const string SupportedPageActionTypesDescription =
 		"hide-element, show-element, make-editable, make-read-only, make-required, make-optional";
+
+	/// <summary>
+	/// Target data value types a set-values item may clear by assigning an empty value.
+	/// </summary>
+	/// <remarks>
+	/// The platform's <c>BusinessRuleEmptyValueExpression</c> is not Lookup-specific, but only the Lookup
+	/// shape has been observed surviving a round trip against a live environment, so Lookup is the only
+	/// member. Admit a type here only together with a recorded live-stand result (ENG-106293): a target the
+	/// runtime declines to clear fails silently, with the rule saved and the field simply never emptied.
+	/// </remarks>
+	internal static readonly IReadOnlySet<string> ClearableSetValueDataValueTypeNames =
+		new HashSet<string>(StringComparer.Ordinal) { LookupDataValueTypeName };
+
+	/// <summary>
+	/// The clearable types as a refusal names them back to the caller. Ordered, because a set has no
+	/// order of its own and the message is asserted verbatim.
+	/// </summary>
+	internal static readonly string ClearableSetValueDataValueTypesDescription =
+		string.Join(", ", ClearableSetValueDataValueTypeNames.OrderBy(name => name, StringComparer.Ordinal));
 
 	/// <summary>
 	/// Shared empty system-setting operand map. Threaded through the pure converter/validator when a rule

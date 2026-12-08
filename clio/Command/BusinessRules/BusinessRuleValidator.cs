@@ -307,11 +307,12 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		}
 
 		if (string.Equals(item.Value.Type, ConstExpressionType, StringComparison.OrdinalIgnoreCase)) {
-			if (item.Value.Value is null) {
-				throw new ArgumentException("rule.actions[*].items[*].value.value is required when value.type is 'Const'.");
+			if (IsEmptySetValueConstant(item.Value.Value, targetDataValueTypeName)) {
+				ValidateClearableTarget(targetDataValueTypeName);
+				return;
 			}
 
-			ValidateSetValueConstant(item.Value.Value.Value, targetDataValueTypeName);
+			ValidateSetValueConstant(item.Value.Value!.Value, targetDataValueTypeName);
 			return;
 		}
 
@@ -330,6 +331,17 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		}
 
 		throw new ArgumentException("rule.actions[*].items[*].value.type must be 'Const', 'Formula', or 'AttributeValue'.");
+	}
+
+	private static void ValidateClearableTarget(string targetDataValueTypeName) {
+		if (ClearableSetValueDataValueTypeNames.Contains(targetDataValueTypeName)) {
+			return;
+		}
+
+		throw new ArgumentException(
+			"rule.actions[*].items[*].value.value is required when value.type is 'Const'. An empty value "
+			+ "(null, omitted, or the all-zeros GUID) clears the target and is currently supported for "
+			+ $"{ClearableSetValueDataValueTypesDescription} targets only.");
 	}
 
 	private static void ValidateSetValueFormula(
@@ -369,7 +381,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 	}
 
 	private static Action<JsonElement> ResolveSetValueConstantValidator(string targetDataValueTypeName) {
-		if (string.Equals(targetDataValueTypeName, "Lookup", StringComparison.Ordinal)) {
+		if (IsLookupDataValueType(targetDataValueTypeName)) {
 			return value => ValidateGuidString(value,
 				"rule.actions[*].items[*].value.value must be a GUID string when the target attribute is a Lookup.");
 		}

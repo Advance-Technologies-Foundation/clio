@@ -176,6 +176,86 @@ public sealed class BusinessRuleLookupReferenceValidatorTests {
 				because: "existence validation needs the target lookup schema name to build a deterministic SelectQuery");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Issues no lookup existence probe for the all-zeros GUID assigned by a set-values item.")]
+	public void Validate_Should_Skip_Probe_For_Empty_Guid_SetValue_Constant() {
+		// Arrange
+		BusinessRule rule = CreateLookupRule(
+			conditionValue: "11111111-1111-1111-1111-111111111111",
+			setValue: "00000000-0000-0000-0000-000000000000");
+
+		// Act
+		_validator.Validate(rule, CreateAttributeMap());
+
+		// Assert
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("00000000-0000-0000-0000-000000000000")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps probing an all-zeros GUID used as a condition operand so a wrong Id in a comparison is still reported.")]
+	public void Validate_Should_Probe_Empty_Guid_Used_As_Condition_Operand() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"rows\":[],\"success\":true}");
+		BusinessRule rule = CreateLookupRule(
+			conditionValue: "00000000-0000-0000-0000-000000000000",
+			setValue: "22222222-2222-2222-2222-222222222222");
+
+		// Act
+		Action act = () => _validator.Validate(rule, CreateAttributeMap());
+
+		// Assert
+		act.Should().Throw<ArgumentException>()
+			.WithMessage("*record '00000000-0000-0000-0000-000000000000' was not found in lookup schema 'Contact'*",
+				because: "the empty-value skip is scoped to the set-values action path; a condition operand is still an Id to resolve");
+		// The condition is probed and the set-values constant after it is never reached, so exactly one
+		// SelectQuery proves the condition path still resolves rather than the throw arriving some other way.
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"Contact\"")
+				&& body.Contains("00000000-0000-0000-0000-000000000000")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Issues no lookup existence probe for a set-values item whose constant value is absent.")]
+	public void Validate_Should_Skip_Probe_For_Absent_SetValue_Constant() {
+		// Arrange
+		BusinessRule rule = new(
+			"Clear the account",
+			new BusinessRuleConditionGroup(
+				"AND",
+				[
+					new BusinessRuleCondition(
+						new BusinessRuleExpression("AttributeValue", "Status"),
+						"equal",
+						new BusinessRuleExpression("Const", null, Json("Draft")))
+				]),
+			[
+				new SetValuesBusinessRuleAction([
+					new BusinessRuleSetValueItem(
+						new BusinessRuleExpression("AttributeValue", "PrimaryAccount"),
+						new BusinessRuleExpression("Const", null, null))
+				])
+			]);
+
+		// Act
+		_validator.Validate(rule, CreateAttributeMap());
+
+		// Assert
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(
+			default!, default!, default, default, default);
+	}
+
 	private static BusinessRule CreateLookupRule(string conditionValue, string setValue) =>
 		new(
 			"Set account for owner",
