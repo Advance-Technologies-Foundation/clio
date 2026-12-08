@@ -267,6 +267,12 @@ internal class ServiceUrlBuilderCommandTests
 				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
 				"https://localhost/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
 			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/0/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
 				ServiceUrlBuilder.KnownRoute.GetConfigurationData,
 				"https://localhost/0/rest/ConfigurationDataService/GetData");
 			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",

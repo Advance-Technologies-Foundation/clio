@@ -627,8 +627,10 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// fields are not exposed by the by-name runtime endpoint and are therefore reported as <c>null</c> in this
 	/// mode so a caller can distinguish "unavailable" from a genuine value: <c>parent-schema-name</c> (only the
 	/// parent UId is available), <c>indexes-count</c>, <c>ssp-available</c>, <c>use-record-deactivation</c>,
-	/// <c>use-deny-record-rights</c> and <c>use-live-editing</c>. Supply a package to read those authoritative
-	/// schema-level values from a single package layer.
+	/// <c>use-deny-record-rights</c>. Supply a package to read those authoritative schema-level values from a
+	/// single package layer. <c>use-live-editing</c> is resolved by one extra full-hierarchy designer read when
+	/// <see cref="GetEntitySchemaPropertiesOptions.ResolveEffectiveLiveEditing"/> is set, and is <c>null</c>
+	/// otherwise or when that read cannot prove the value.
 	/// Note that <c>own-column-count</c>/<c>inherited-column-count</c> and each column's <c>source</c> are derived
 	/// here from runtime parent-entity-schema inheritance (the <c>IsInherited</c> flag), whereas the single-package
 	/// path splits on package-layer ownership. The two splits are NOT comparable across modes.
@@ -669,9 +671,41 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			AdministratedByColumns: runtimeSchema.AdministratedByColumns,
 			AdministratedByRecords: runtimeSchema.AdministratedByRecords,
 			UseDenyRecordRights: null,
-			UseLiveEditing: null,
+			UseLiveEditing: options.ResolveEffectiveLiveEditing
+				? ResolveEffectiveUseLiveEditing(runtimeSchema.UId, options)
+				: null,
 			Columns: columns,
 			PrimaryColorColumnName: runtimeSchema.PrimaryColorColumnName);
+	}
+
+	/// <summary>
+	/// Resolves the Enable live data update flag the runtime uses, from one designer read of the schema composed
+	/// over the full package hierarchy.
+	/// </summary>
+	/// <remarks>
+	/// The platform stores the flag in a layer's metadata only when it is <see langword="true"/>, and a layer that
+	/// does not store it inherits the layer below. No layer can therefore switch it off once a lower layer has
+	/// switched it on, so a <see langword="true"/> answer is final. A <see langword="false"/> answer is trusted only
+	/// when the site confirms it composed the full hierarchy; a site with <c>Feature-AutoAddPackageDependencies</c>
+	/// off answers with the requested layer alone, which can be <see langword="false"/> while the runtime is
+	/// <see langword="true"/>. Any failure of this extra read returns <see langword="null"/> ("unknown") so the
+	/// merged read itself still succeeds; an expired session is not swallowed.
+	/// </remarks>
+	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, GetEntitySchemaPropertiesOptions options) {
+		if (schemaUId == Guid.Empty) {
+			return null;
+		}
+		try {
+			EntitySchemaLiveEditingDto? schema =
+				_entitySchemaDesignerClient.TryGetFullHierarchyLiveEditing(schemaUId, options)?.Schema;
+			if (schema == null) {
+				return null;
+			}
+			return (schema.UseLiveEditing || schema.IsFullHierarchyDesignSchema) ? schema.UseLiveEditing : null;
+		} catch (Exception exception) when (IsBestEffortReadFailure(exception)) {
+			_logger.WriteDebug($"Effective Enable live data update could not be read: {exception.Message}");
+			return null;
+		}
 	}
 
 	/// <summary>
@@ -696,6 +730,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or TaskCanceledException) {
 			throw new EntitySchemaDesignerException(exception.Message, exception);
 		}
+	}
+
+	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
+	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
+	private static bool IsBestEffortReadFailure(Exception exception) {
+		if (exception is AggregateException aggregate) {
+			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
+			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);
+		}
+		return exception is not SessionExpiredServiceResponseException
+			and (InvalidOperationException
+				or HttpRequestException
+				or TaskCanceledException
+				or JsonException
+				or Newtonsoft.Json.JsonException);
 	}
 
 	private static EntitySchemaPropertyColumnInfo MapRuntimePropertyColumn(RuntimeEntitySchemaColumnResult column) {

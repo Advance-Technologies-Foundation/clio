@@ -237,7 +237,7 @@ public sealed class EmittedSchemaRequiredContractTests {
 		curated.InputSchema.Properties.Should().Contain(field => field.Name == "package-name",
 			because: "the single-package-layer read stays available, it is simply no longer mandatory");
 		curated.Description.Should().ContainAll(new[] { "use-live-editing", "package-name" },
-			because: "the discovery contract must identify the flag as a package-layer value");
+			because: "the discovery contract must name the effective use-live-editing of the merged view and the package-name switch");
 	}
 
 	[Test]

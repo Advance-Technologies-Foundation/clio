@@ -204,8 +204,9 @@ public static class EntitySchemaPrompt {
 		 Pass `schema-name` and `environment-name` exactly as provided. Leave `package-name` empty to get the
 		 MERGED/EFFECTIVE schema with columns from ALL packages (this is what you want for column discovery,
 		 because custom columns are frequently added in a package other than the one that defines the schema).
-		 Set `package-name` to inspect one package layer or read `use-live-editing` (Enable live data update).
-		 That flag is null in the merged view.
+		 The merged view returns the effective `use-live-editing` (Enable live data update) the runtime uses,
+		 or null when the site cannot prove it. Set `package-name` to inspect one package layer; that layer's
+		 `use-live-editing` can be false while the effective value is true.
 		 IMPORTANT: an empty `columns` list (or `own-column-count: 0`) from a single-package read does NOT prove a
 		 column is absent. Before concluding a field is missing, re-read without `package-name`, or use
 		 `{FindEntitySchemaTool.FindEntitySchemaToolName}` to find the package that customizes the schema.
