@@ -4,6 +4,7 @@
 	using Clio.Common.Responses;
 	using Clio.WebApplication;
 	using Newtonsoft.Json;
+	using Newtonsoft.Json.Linq;
 	using System.IO;
 	using System.Text;
 	using System.Threading.Tasks;
@@ -18,6 +19,11 @@
 
 		private const string InstallWithOptionsUrl = @"/rest/ClioPackageInstallerService/Install";
 		private const string UploadUrl = @"/ServiceModel/PackageInstallerService.svc/UploadPackage";
+		// Creatio added CreatePackageBackup in mid-2022: a packages-only backup of the uploaded archive.
+		// CreateBackup, the older operation, also records app info and refuses an archive that carries more than
+		// one app descriptor, so it is asked only where CreatePackageBackup does not exist.
+		private const string PackageBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
+		private const string AppInfoBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreateBackup";
 		private const string DefLogFileName = "cliolog.txt";
 		private const string InvalidGZipArchiveExceptionTypeName = "InvalidGZipArchiveException";
 		private readonly IApplicationLogProvider _applicationLogProvider;
@@ -80,8 +86,6 @@
 
 		protected abstract string InstallUrl { get; }
 
-		protected abstract string BackupUrl { get; }
-
 		/// <summary>
 		/// Gets whether invalid GZip archive failures should be surfaced as a dedicated exception.
 		/// </summary>
@@ -132,26 +136,133 @@
 			return packageName;
 		}
 
+		// Creatio reads both bodies with DataContractJsonSerializer, which matches member names case-sensitively
+		// and skips a member whose case differs. CreatePackageBackupRequest names its only member
+		// "zipPackageName"; a body with "ZipPackageName" leaves it null, and CreatePackageBackup then throws before
+		// any backup work, which the service reports as success:false (read from the core source).
+		private static string GetPackageBackupRequestData(string zipPackageName) =>
+			JsonConvert.SerializeObject(new { zipPackageName });
+
+		// CreateBackup takes InstalledAppInfo, whose [DataMember]s carry no names, so they bind as written here.
+		private static string GetAppInfoBackupRequestData(string packageCode, string zipPackageName) =>
+			JsonConvert.SerializeObject(new {
+				Name = packageCode,
+				Code = packageCode,
+				ZipPackageName = zipPackageName,
+				LastUpdate = 0
+			});
+
 		private bool CreateBackupPackage(IApplicationClient session, string packageCode, string filePath,
 			EnvironmentSettings environmentSettings) {
+			_logger.WriteLine("Backup process...");
+			string zipPackageName = new FileInfo(filePath).Name;
+			if (!TryPostBackup(session, PackageBackupUrl, GetPackageBackupRequestData(zipPackageName),
+					environmentSettings, out SiteHttpResponse answer)) {
+				return false;
+			}
+			if (IsMissingOperation(answer)) {
+				_logger.WriteWarning($"The environment has no backup operation at {PackageBackupUrl} (HTTP 404), so "
+					+ $"the backup is requested from {AppInfoBackupUrl} instead.");
+				if (!TryPostBackup(session, AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName),
+						environmentSettings, out answer)) {
+					return false;
+				}
+			}
+			return AcceptBackupAnswer(answer);
+		}
+
+		private bool TryPostBackup(IApplicationClient session, string url, string requestData,
+			EnvironmentSettings environmentSettings, out SiteHttpResponse answer) {
 			try {
-				_logger.WriteLine("Backup process...");
-				FileInfo fileInfo = new FileInfo(filePath);
-				string zipPackageName = fileInfo.Name;
-				session.ExecutePostRequest(GetCompleteUrl(BackupUrl, environmentSettings), "{\"Name\":\"" + packageCode +
-						"\",\"Code\":\"" + packageCode +
-						"\",\"ZipPackageName\":\"" + zipPackageName +
-						"\",\"LastUpdate\":0}")
-					;
-				_logger.WriteLine("Backup completed");
+				answer = SiteCall.Post(session, GetCompleteUrl(url, environmentSettings), requestData);
 				return true;
 			} catch (Exception exception) {
 				// The installation stops here, and this line is the only place that says why: the caller's
 				// closing error names what was not installed, not the reason.
 				_logger.WriteError("Package installation failed: the backup could not be created: "
 					+ exception.GetReadableMessageException());
+				answer = null;
 				return false;
 			}
+		}
+
+		// A Creatio released before mid-2022 has no CreatePackageBackup, and the service host answers 404 for it.
+		// A 404 reached through a redirect (a sign-in or gateway page) or one that carries the service's own
+		// verdict says nothing about the operation, so only a plain 404 without a verdict counts.
+		private static bool IsMissingOperation(SiteHttpResponse answer) =>
+			answer.StatusCode == 404 && !answer.Redirected && ReadBackupVerdict(answer.Body, out _) is null;
+
+		// Creatio answers a failed backup with success:false - HTTP 200 when the backup threw, 403 without the
+		// rights to run it - and the client hands that body back without throwing, so the answer itself decides.
+		private bool AcceptBackupAnswer(SiteHttpResponse answer) {
+			bool? success = ReadBackupVerdict(answer.Body, out ErrorInfo errorInfo);
+			if (success == true && !answer.IsKnownFailureStatus && !answer.Redirected) {
+				_logger.WriteLine("Backup completed");
+				return true;
+			}
+			SiteResponseCapture.RecordRefusal(answer);
+			_logger.WriteError(success == false
+				? "Package installation failed: the backup could not be created: " + DescribeBackupError(errorInfo)
+				: DescribeUnconfirmedBackup(answer, success));
+			return false;
+		}
+
+		// The service's verdict: the boolean "success" of a JSON object, or null when the body carries none - an
+		// empty body, a page, or JSON without it. clio's BaseResponse cannot tell a missing "success" from false.
+		private static bool? ReadBackupVerdict(string body, out ErrorInfo errorInfo) {
+			errorInfo = null;
+			if (string.IsNullOrWhiteSpace(body)) {
+				return null;
+			}
+			JObject envelope;
+			try {
+				envelope = JToken.Parse(body) as JObject;
+			}
+			catch (JsonException) {
+				return null;
+			}
+			if (envelope?.GetValue("success", StringComparison.OrdinalIgnoreCase) is not
+				{ Type: JTokenType.Boolean } success) {
+				return null;
+			}
+			if (envelope.GetValue("errorInfo", StringComparison.OrdinalIgnoreCase) is JObject error) {
+				errorInfo = new ErrorInfo {
+					ErrorCode = ReadText(error, "errorCode"),
+					Message = ReadText(error, "message")
+				};
+			}
+			return success.Value<bool>();
+		}
+
+		private static string ReadText(JObject owner, string name) =>
+			owner.GetValue(name, StringComparison.OrdinalIgnoreCase) is { Type: JTokenType.String } value
+				&& !string.IsNullOrWhiteSpace(value.Value<string>())
+				? value.Value<string>()
+				: null;
+
+		private static string DescribeBackupError(ErrorInfo errorInfo) =>
+			(errorInfo?.Message, errorInfo?.ErrorCode) switch {
+				({ } message, { } code) => $"{message} [{code}]",
+				({ } message, null) => message,
+				(null, { } code) => code,
+				_ => "the environment answered success:false and gave no reason"
+			};
+
+		private static string DescribeUnconfirmedBackup(SiteHttpResponse answer, bool? success) {
+			string what = answer.Redirected
+				// SiteHttpResponse.Redirected: the answer may be to a request the client sent after a redirect.
+				? "the environment answered the backup request only after a redirect, which proves nothing about it"
+				: success == true
+					? $"the environment answered the backup request with HTTP {answer.StatusCode}, although its body "
+						+ "reports success"
+					: answer.IsKnownFailureStatus
+						? $"the environment answered the backup request with HTTP {answer.StatusCode} and no service "
+							+ "response"
+						: "the environment's answer to the backup request"
+							+ (answer.StatusCode is int status ? $" (HTTP {status})" : string.Empty)
+							+ " is not a service response";
+			return $"Package installation failed: the backup was not confirmed - {what}, so the package was not "
+				+ "installed.";
 		}
 
 		protected virtual string GetInstallLog(IApplicationClient session, EnvironmentSettings environmentSettings) {
@@ -413,7 +524,8 @@
 			string packageCode = packageName.Split('.')[0];
 			_logger.WriteInfo($"{environmentSettings.Uri}");
 			if (createBackup && !CreateBackupPackage(session, packageCode, filePath, environmentSettings)) {
-				return (false, "Dont created backup.");
+				return (false,
+					"The backup before the installation was not confirmed, so the package was not installed.");
 			}
 			if (!createBackup) {
 				_logger.WriteInfo("Package backup skipped.");

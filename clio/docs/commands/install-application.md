@@ -14,6 +14,15 @@ The install-application command installs an application package file into
 a Creatio environment. It supports registered environments and direct
 connection arguments inherited from EnvironmentOptions.
 
+Before it installs, clio asks Creatio to back up the packages the archive will
+change (`CreatePackageBackup`; a Creatio released before mid-2022 has no such
+operation, and clio asks `CreateBackup` there), so that `restore-configuration`
+can restore those packages. The installation stops with exit code `1` when
+Creatio does not confirm the backup: Creatio answers that the backup failed,
+and the `[ERR]` line gives its reason, or the answer is not a response of the
+service. Pass `--skip-backup true` to install without a backup; then
+`restore-configuration` restores the latest backup there is, from before an earlier installation.
+
 ## Synopsis
 
 ```bash
@@ -33,6 +42,8 @@ Name (pos. 0)            Application package path or name
 
 --check-compilation-errors           Check compilation errors during installation
 
+--skip-backup                        Skip package backup before install when explicitly set to true
+
 --uri                    -u          Application uri
 
 --Password               -p          User password
@@ -50,9 +61,9 @@ Name (pos. 0)            Application package path or name
 0    Application installed successfully. Schemas the platform skipped because they
      were modified on the environment are reported as [WAR] warnings and keep this
      code, provided nothing else in the run failed.
-1    General installation failure, or an application FOLDER refused before
-     upload because a folder under Schemas/ or Data/ has no descriptor.json
-     (the error names each such folder)
+1    General installation failure, a backup Creatio did not confirm, or an
+     application FOLDER refused before upload because a folder under Schemas/
+     or Data/ has no descriptor.json (the error names each such folder)
 5    Creatio reported InvalidGZipArchiveException for an invalid or corrupted GZip archive
 ```
 
@@ -67,6 +78,9 @@ install an application package and stop when compilation errors are detected
 
 clio install-application C:\Packages\application.gz -r install.log -u https://my-creatio
 install an application package and write the command report to install.log
+
+clio install-application C:\Packages\application.gz --skip-backup true -e dev
+install an application package without the backup Creatio otherwise makes first
 ```
 
 ## Reporting Bugs

@@ -33,8 +33,6 @@ namespace Clio.Package
 
 		#region Properties: Protected
 
-		protected override string BackupUrl => @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
-
 		protected override string InstallUrl => @"/ServiceModel/AppInstallerService.svc/InstallAppFromFile";
 
 		protected string UnInstallUrl => @"/ServiceModel/AppInstallerService.svc/UninstallApp";

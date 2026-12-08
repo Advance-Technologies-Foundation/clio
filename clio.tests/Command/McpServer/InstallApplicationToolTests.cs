@@ -65,7 +65,8 @@ public sealed class InstallApplicationToolTests {
 			Name: @"C:\Packages\app.gz",
 			ReportPath: @"C:\Logs\install.log",
 			CheckCompilationErrors: true,
-			EnvironmentName: "dev"));
+			EnvironmentName: "dev",
+			SkipBackup: true));
 
 		// Assert
 		result.ExitCode.Should().Be(0,
@@ -80,13 +81,15 @@ public sealed class InstallApplicationToolTests {
 			because: "the optional report-path must be preserved when it is provided");
 		resolvedCommand.CapturedOptions.CheckCompilationErrors.Should().BeTrue(
 			because: "the optional compilation-check flag must be forwarded when it is provided");
+		resolvedCommand.CapturedOptions.SkipBackup.Should().BeTrue(
+			because: "the optional skip-backup flag must be forwarded when it is provided");
 		resolvedCommand.CapturedOptions.Environment.Should().Be("dev",
 			because: "the requested environment name must be preserved for environment-aware resolution");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("Preserves null option values for report-path and check-compilation-errors when omitted from MCP arguments.")]
+	[Description("Preserves null option values for report-path, check-compilation-errors and skip-backup when omitted from MCP arguments.")]
 	public void InstallApplication_Should_Preserve_Nulls_For_Omitted_Optional_Arguments() {
 		// Arrange
 		FakeInstallApplicationCommand resolvedCommand = new();
@@ -110,6 +113,8 @@ public sealed class InstallApplicationToolTests {
 			because: "the report-path option should remain null when the caller omits it");
 		resolvedCommand.CapturedOptions.CheckCompilationErrors.Should().BeNull(
 			because: "the compilation-check flag should remain null when the caller omits it");
+		resolvedCommand.CapturedOptions.SkipBackup.Should().BeNull(
+			because: "the skip-backup flag should remain null when the caller omits it, so the backup is made");
 	}
 
 	[Test]
@@ -153,7 +158,8 @@ public sealed class InstallApplicationToolTests {
 			name: @"C:\Packages\app.gz",
 			environmentName: "dev",
 			reportPath: @"C:\Logs\install.log",
-			checkCompilationErrors: true);
+			checkCompilationErrors: true,
+			skipBackup: true);
 
 		// Assert
 		prompt.Should().Contain(InstallApplicationTool.InstallApplicationToolName,
@@ -164,6 +170,8 @@ public sealed class InstallApplicationToolTests {
 			because: "the prompt should keep the report-path argument visible to callers");
 		prompt.Should().Contain("`check-compilation-errors`",
 			because: "the prompt should keep the compilation-check argument visible to callers");
+		prompt.Should().Contain("`skip-backup`",
+			because: "the prompt should keep the skip-backup argument visible to callers");
 		prompt.Should().Contain("`environment-name`",
 			because: "the prompt should keep the environment-name argument visible to callers");
 	}

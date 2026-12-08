@@ -42,6 +42,7 @@ public sealed class InstallApplicationTool(
 			Name = args.Name,
 			ReportPath = args.ReportPath,
 			CheckCompilationErrors = args.CheckCompilationErrors,
+			SkipBackup = args.SkipBackup,
 			Environment = args.EnvironmentName
 		};
 		return InternalExecute<InstallApplicationCommand>(options);
@@ -68,5 +69,11 @@ public sealed record InstallApplicationArgs(
 
 	[property: JsonPropertyName("check-compilation-errors")]
 	[property: Description("Optional flag that enables compilation-error checking during installation")]
-	bool? CheckCompilationErrors = null
+	bool? CheckCompilationErrors = null,
+
+	[property: JsonPropertyName("skip-backup")]
+	[property: Description("When true, installs without the backup Creatio otherwise makes first; "
+		+ "restore-configuration then restores the latest backup there is, from before an earlier installation. "
+		+ "Use it only when Creatio refuses the backup and the installation must go ahead without one.")]
+	bool? SkipBackup = null
 );

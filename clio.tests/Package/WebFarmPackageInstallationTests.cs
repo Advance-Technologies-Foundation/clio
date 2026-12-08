@@ -98,7 +98,7 @@ internal sealed class WebFarmPackageInstallationTests {
 	private static void AssertInstalledOnDesignPod(WebFarmGatewayStub gateway, string because) {
 		gateway.PodsServing("/UploadPackage").Should().Equal([WebFarmGatewayStub.DesignPod],
 			because: $"every upload chunk must reach the design pod, which owns PackageInstallation; {because}");
-		gateway.PodsServing("/CreateBackup").Should().Equal([WebFarmGatewayStub.DesignPod],
+		gateway.PodsServing("/CreatePackageBackup").Should().Equal([WebFarmGatewayStub.DesignPod],
 			because: $"the backup belongs to the same installation session; {because}");
 		gateway.PodsServing("/InstallPackage").Should().Equal([WebFarmGatewayStub.DesignPod],
 			because: $"the installation must run on the pod that received the archive; {because}");
@@ -160,7 +160,7 @@ internal sealed class WebFarmPackageInstallationTests {
 	[Description("ENG-102757 AC-8: a session that expires in the middle of an installation is logged in again by the client, and the new login and every later request still carry StickySession, so they stay on the design pod.")]
 	public void Install_ShouldStayOnDesignPod_WhenSessionExpiresDuringTheInstallation() {
 		// Arrange
-		using WebFarmGatewayStub gateway = new(WebFarmGatewayMode.WebFarm, expireSessionOnceAt: "/CreateBackup");
+		using WebFarmGatewayStub gateway = new(WebFarmGatewayMode.WebFarm, expireSessionOnceAt: "/CreatePackageBackup");
 		EnvironmentSettings environmentSettings = CreateEnvironment(gateway);
 		string packagePath = CreatePackageArchive();
 		PackageInstaller installer = CreateInstaller(environmentSettings);
@@ -177,6 +177,26 @@ internal sealed class WebFarmPackageInstallationTests {
 		AssertInstalledOnDesignPod(gateway, "StickySession survives the re-login");
 		gateway.PodsServing("/RestartApp").Should().Equal([WebFarmGatewayStub.DesignPod],
 			because: "the restart after the re-login still reaches the pod that installed the package");
+	}
+
+	[Test]
+	[Description("A Creatio without CreatePackageBackup answers it with a plain 404 through the gateway; clio asks CreateBackup on the same design pod and installs.")]
+	public void Install_ShouldBackUpThroughCreateBackupOnDesignPod_WhenCreatePackageBackupIsMissing() {
+		// Arrange
+		using WebFarmGatewayStub gateway = new(WebFarmGatewayMode.WebFarm, packageBackupMissing: true);
+		EnvironmentSettings environmentSettings = CreateEnvironment(gateway);
+		string packagePath = CreatePackageArchive();
+		PackageInstaller installer = CreateInstaller(environmentSettings);
+
+		// Act
+		bool result = installer.Install(packagePath, environmentSettings);
+
+		// Assert
+		result.Should().BeTrue(
+			because: $"the older backup operation confirmed the backup; gateway saw: {string.Join("; ", gateway.Requests)}");
+		AssertInstalledOnDesignPod(gateway, "the missing operation is asked first, on the same session");
+		gateway.PodsServing("/CreateBackup").Should().Equal([WebFarmGatewayStub.DesignPod],
+			because: "the fallback backup belongs to the same installation session");
 	}
 
 	[Test]

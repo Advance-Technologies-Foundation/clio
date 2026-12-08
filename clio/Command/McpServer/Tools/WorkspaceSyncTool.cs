@@ -191,7 +191,7 @@ public sealed record PushWorkspaceArgs(
 	string WorkspacePath,
 
 	[property: JsonPropertyName("skip-backup")]
-	[property: Description("When true, skips package backup before workspace install")]
+	[property: Description("When true, installs without the backup Creatio otherwise makes first. Use it only when Creatio refuses the backup and the installation must go ahead without one")]
 	bool? SkipBackup = null
 );
 

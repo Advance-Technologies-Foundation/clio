@@ -44,6 +44,14 @@ namespace Clio.Command {
 		/// </summary>
 		[Option("check-compilation-errors", Required = false, HelpText = "Check compilation errors", Hidden = false)]
 		public bool? CheckCompilationErrors { get; set; } = null;
+
+		/// <summary>
+		/// Gets or sets whether the backup Creatio makes before the installation is skipped. Without a backup,
+		/// <c>restore-configuration</c> restores the latest backup there is, from before an earlier installation.
+		/// </summary>
+		[Option("skip-backup", Required = false,
+			HelpText = "Skip package backup before install when explicitly set to true")]
+		public bool? SkipBackup { get; set; }
 	}
 
 	#endregion
@@ -99,7 +107,8 @@ namespace Clio.Command {
 					options.Name,
 					_environmentSettings,
 					options.ReportPath,
-					options.CheckCompilationErrors);
+					options.CheckCompilationErrors,
+					createBackup: options.SkipBackup != true);
 
 				if (success) {
 					_logger.WriteInfo("Done");

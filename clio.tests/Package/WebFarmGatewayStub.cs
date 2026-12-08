@@ -86,6 +86,7 @@ internal sealed class WebFarmGatewayStub : IDisposable {
 	private readonly string _expireSessionOnceAt;
 	private readonly bool _holdInstallUntilLogPoll;
 	private readonly bool _restartStopsDesign;
+	private readonly bool _packageBackupMissing;
 	private readonly HttpListener _listener;
 	private readonly CancellationTokenSource _stopping = new();
 	private readonly ManualResetEventSlim _logPolledDuringInstall = new(false);
@@ -124,13 +125,19 @@ internal sealed class WebFarmGatewayStub : IDisposable {
 	/// next two requests, then the gateway refuses the following design requests with its own 503 page. Requests
 	/// it refuses are recorded as served by <c>design (down)</c>.
 	/// </param>
+	/// <param name="packageBackupMissing">
+	/// Whether <c>CreatePackageBackup</c> is answered with a plain 404, the way a Creatio from before mid-2022 answers
+	/// it, so clio has to ask <c>CreateBackup</c> instead.
+	/// </param>
 	public WebFarmGatewayStub(WebFarmGatewayMode mode, string expireSessionOnceAt = null,
-		int designUnavailableProbes = 0, bool holdInstallUntilLogPoll = false, bool restartStopsDesign = false) {
+		int designUnavailableProbes = 0, bool holdInstallUntilLogPoll = false, bool restartStopsDesign = false,
+		bool packageBackupMissing = false) {
 		_mode = mode;
 		_expireSessionOnceAt = expireSessionOnceAt;
 		_designUnavailableProbesLeft = designUnavailableProbes;
 		_holdInstallUntilLogPoll = holdInstallUntilLogPoll;
 		_restartStopsDesign = restartStopsDesign;
+		_packageBackupMissing = packageBackupMissing;
 		int port = FreePort();
 		Url = $"http://127.0.0.1:{port}";
 		_listener = new HttpListener();
@@ -367,6 +374,9 @@ internal sealed class WebFarmGatewayStub : IDisposable {
 			Write(response, 200, "{\"success\":true,\"userInfo\":{}}");
 		} else if (path.EndsWith("/PackageInstallerService.svc/UploadPackage", StringComparison.OrdinalIgnoreCase)) {
 			StoreChunk(request, pod, body);
+			Write(response, 200, "{\"success\":true}");
+		} else if (!_packageBackupMissing
+			&& path.EndsWith("/PackageInstallerService.svc/CreatePackageBackup", StringComparison.OrdinalIgnoreCase)) {
 			Write(response, 200, "{\"success\":true}");
 		} else if (path.EndsWith("/PackageInstallerService.svc/CreateBackup", StringComparison.OrdinalIgnoreCase)) {
 			Write(response, 200, "{\"success\":true}");

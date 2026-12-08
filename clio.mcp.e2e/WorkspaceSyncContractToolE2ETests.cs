@@ -238,6 +238,10 @@ public sealed class WorkspaceSyncContractToolE2ETests : McpContractFixtureBase {
 			because: "skip-backup should be modeled as a boolean MCP input");
 		contract.InputSchema.Required.Should().NotContain("skip-backup",
 			because: "backup skipping must remain opt-in and the default behavior should still create backups when the argument is omitted");
+		skipBackupField.Description.Should().Contain("only when Creatio refuses the backup",
+			because: "agents must learn when skipping the backup is the right move, not reach for it by default");
+		contract.Description.Should().Contain("does not confirm the backup",
+			because: "agents must learn that an unconfirmed backup fails the push with exit code 1");
 	}
 
 	private sealed record WorkspaceSyncArrangeContext(
