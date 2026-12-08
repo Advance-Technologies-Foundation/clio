@@ -177,9 +177,9 @@ internal static class BusinessRuleConstants {
 		new("CurrentDate", "Date", null),
 		new("CurrentTime", "Time", null),
 		new("CurrentDateTime", "DateTime", null),
-		new("CurrentUser", "Lookup", "SysAdminUnit"),
-		new("CurrentUserContact", "Lookup", "Contact"),
-		new("CurrentUserAccount", "Lookup", "Account"),
+		new("CurrentUser", LookupDataValueTypeName, "SysAdminUnit"),
+		new("CurrentUserContact", LookupDataValueTypeName, "Contact"),
+		new("CurrentUserAccount", LookupDataValueTypeName, "Account"),
 		new("CurrentUserRoles", "ObjectList", "SysAdminUnit")
 	];
 
