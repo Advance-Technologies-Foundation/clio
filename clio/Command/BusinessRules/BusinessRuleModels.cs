@@ -136,7 +136,7 @@ public sealed record BusinessRuleExpression
 
     [JsonPropertyName("value")]
     [Description(
-        "Constant value when type is Const. Boolean constants must use JSON booleans true/false without quotes. Numeric constants must use JSON numbers like 123 or 12.5 without quotes. For lookup constants pass the lookup record primary value, usually Id, as a GUID string. To CLEAR a Lookup target instead, send value null or omit value entirely - the two are the same input - and no record is looked up; the all-zeros GUID means the same thing. Clearing is supported for Lookup targets only. Date constants use yyyy-MM-dd. DateTime constants use ISO 8601 with a timezone suffix ('Z' or '+/-HH:mm'). Time constants use ISO 8601 time with a timezone suffix ('Z' or '+/-HH:mm').")]
+        "Constant value when type is Const. Boolean constants must use JSON booleans true/false without quotes. Numeric constants must use JSON numbers like 123 or 12.5 without quotes. For lookup constants pass the lookup record primary value, usually Id, as a GUID string. In a SET-VALUES item only, a Const whose value is null or omitted clears a Lookup target - the two spellings are the same input - and no record is looked up; against a Lookup target the all-zeros GUID means the same. Other target types reject an empty value, and the all-zeros GUID against a text target is an ordinary string. A CONDITION operand is never cleared: it always compares against a record Id. Date constants use yyyy-MM-dd. DateTime constants use ISO 8601 with a timezone suffix ('Z' or '+/-HH:mm'). Time constants use ISO 8601 time with a timezone suffix ('Z' or '+/-HH:mm').")]
     public JsonElement? Value { get; init; }
 
     /// <summary>
@@ -460,7 +460,7 @@ public sealed record BusinessRuleSetValueItem
     public BusinessRuleExpression Expression { get; init; } = null!;
 
     [JsonPropertyName("value")]
-    [Description("Source value expression. Supported values are Const, Formula, and AttributeValue. A Const with no value - null or the property omitted - clears a Lookup target, which is how the set-on-check / clear-on-uncheck pair is written. AttributeValue may use a direct source column path or a forward reference path such as LookupColumn.SourceColumn.")]
+    [Description("Source value expression. Supported values are Const, Formula, and AttributeValue. A Const with no value - null or the property omitted - clears a Lookup target; pair it with a second rule that sets the same lookup to undo a set. AttributeValue may use a direct source column path or a forward reference path such as LookupColumn.SourceColumn.")]
     [Required]
     public BusinessRuleExpression Value { get; init; } = null!;
 

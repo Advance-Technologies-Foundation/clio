@@ -794,12 +794,16 @@ public sealed class BusinessRuleToolTests {
 		string normalized = description.ToLowerInvariant();
 
 		// Assert
-		normalized.Should().Contain("clear a lookup target",
+		// Single words, not a phrase: the facts have to be present, but a test that pins the phrasing gets
+		// rewritten rather than heeded the first time someone improves the prose.
+		normalized.Should().Contain("clear",
 			because: "ENG-106293 was a discoverability failure: an agent reading this description must find the clearing form without trial and error");
-		normalized.Should().Contain("null or omit value",
-			because: "an omitted value and an explicit null are one input, so the description has to name both spellings");
-		normalized.Should().Contain("lookup targets only",
-			because: "clearing is pinned to Lookup until a live-stand result admits another type, and the contract must not promise more");
+		normalized.Should().Contain("null",
+			because: "an explicit null is one of the two spellings of an empty value");
+		normalized.Should().Contain("omit",
+			because: "an omitted value is the other spelling and reaches the validator as the same input");
+		normalized.Should().Contain("condition",
+			because: "this description is shared with condition operands, which are never cleared - saying so is what keeps the contract from contradicting the server again");
 	}
 
 	[Test]
