@@ -71,7 +71,7 @@ public sealed class CSharpSchemaSaveLintTests {
 		IReadOnlyList<string> warnings = lint.Lint("UsrHelper", "namespace Terrasoft.Configuration { public class UsrHelper { } }");
 
 		// Assert
-		warnings.Should().BeNull(because: "nothing is wrong, so the save omits its warnings field");
+		warnings.Should().BeEmpty(because: "nothing is wrong, so there is nothing to report");
 	}
 
 	private static IEnumerable<TestCaseData> SkipCases() {

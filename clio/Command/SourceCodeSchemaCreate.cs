@@ -117,7 +117,9 @@ namespace Clio.Command {
 				}
 				// Linted before CreateNewSchema: it needs only the name and body, so its prefix read (bounded) or a cancellation
 				// never lands between the server-side create and the save of the body.
-				IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, body);
+				// No findings leave the response's warnings null, so its JSON omits the field.
+				IReadOnlyList<string> findings = _saveLint.Lint(options.SchemaName, body);
+				IReadOnlyList<string> warnings = findings is { Count: > 0 } ? findings : null;
 				string caption = string.IsNullOrWhiteSpace(options.Caption) ? options.SchemaName : options.Caption.Trim();
 				LogStep(ref stepNumber, totalSteps, $"Creating schema '{options.SchemaName}' in package '{options.PackageName}'");
 				(JObject schema, string createError) = SchemaDesignerHelper.CreateNewSchema(

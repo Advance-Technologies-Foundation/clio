@@ -16,7 +16,7 @@ public interface ICSharpSchemaSaveLint {
 	/// <param name="schemaName">The schema's name.</param>
 	/// <param name="body">The C# body to save; null lints the name only (a schema created from the platform template).</param>
 	/// <returns>One warning per finding, formatted like <c>update-page</c>'s lint warnings, and one more when the prefix
-	/// rule could not run; null when there is nothing to report, so a response can omit its warnings field.</returns>
+	/// rule could not run; empty when there is nothing to report.</returns>
 	IReadOnlyList<string> Lint(string schemaName, string body);
 }
 
@@ -67,7 +67,7 @@ public sealed class CSharpSchemaSaveLint : ICSharpSchemaSaveLint {
 				+ "not checked for the project prefix. Check them offline with "
 				+ "`clio lint-page --schema <Schema>.cs --prefix <prefix>`.");
 		}
-		return warnings.Count > 0 ? warnings : null;
+		return warnings;
 	}
 
 	// The prefix, or null and why the prefix rule cannot run. A failed or slow read never fails the save: it only costs

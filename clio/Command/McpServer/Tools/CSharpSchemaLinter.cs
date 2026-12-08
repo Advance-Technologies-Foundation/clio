@@ -230,35 +230,58 @@ internal static class CSharpSchemaLinter {
 
 	// The types declared at namespace level, public or internal, as (kind, name, offset).
 	private static IEnumerable<(string Kind, string Name, int At)> DeclaredTypes(string code) {
-		HashSet<int> namespaceBraces = NamespaceBlock.Matches(code).Select(m => m.Index + m.Length - 1).ToHashSet();
-		int depth = 0;
-		int at = 0;
-		Stack<int> namespaces = new();
+		BraceDepth braces = new(code, NamespaceBlock.Matches(code).Select(m => m.Index + m.Length - 1).ToHashSet());
 		foreach (Match m in TypeDeclaration.Matches(code)) {
-			for (; at < m.Index; at++) {
-				char ch = code[at];
-				if (ch == '{') {
-					depth++;
-					if (namespaceBraces.Contains(at)) {
-						namespaces.Push(depth);
-					}
-				} else if (ch == '}') {
-					depth--;
-					if (namespaces.Count > 0 && namespaces.Peek() > depth) {
-						namespaces.Pop();
-					}
-				}
-			}
-			// The modifiers of this declaration only: the text after the last statement or block boundary on its line, so a
-			// `private` member earlier on a one-line body does not hide a public type after it.
-			int lineStart = code.LastIndexOf('\n', Math.Max(0, m.Index - 1)) + 1;
-			int boundary = code.LastIndexOfAny([';', '{', '}'], Math.Max(0, m.Index - 1), m.Index - lineStart);
-			string lead = code[(Math.Max(lineStart, boundary + 1))..m.Index];
-			string before = code[Math.Max(0, m.Index - 40)..m.Index];
-			if (NonPublicLead.IsMatch(lead) || ConstraintLead.IsMatch(before) || depth > namespaces.Count) {
+			braces.AdvanceTo(m.Index);
+			if (braces.InsideType || !IsPublicDeclaration(code, m.Index)) {
 				continue;
 			}
 			yield return (Whitespace.Replace(m.Groups[1].Value, " "), m.Groups[2].Value, m.Index);
+		}
+	}
+
+	// Whether the declaration at `at` is public: no non-public modifier of its own and not a generic constraint.
+	private static bool IsPublicDeclaration(string code, int at) {
+		// The modifiers of this declaration only: the text after the last statement or block boundary on its line, so a
+		// `private` member earlier on a one-line body does not hide a public type after it.
+		int lineStart = code.LastIndexOf('\n', Math.Max(0, at - 1)) + 1;
+		int boundary = code.LastIndexOfAny([';', '{', '}'], Math.Max(0, at - 1), at - lineStart);
+		string lead = code[Math.Max(lineStart, boundary + 1)..at];
+		string before = code[Math.Max(0, at - 40)..at];
+		return !NonPublicLead.IsMatch(lead) && !ConstraintLead.IsMatch(before);
+	}
+
+	// Walks the code forward and tracks the brace depth and how many of the open blocks are namespaces, so a declaration
+	// nested in a type (depth above the namespace count) is told apart from one at namespace level.
+	private sealed class BraceDepth(string code, HashSet<int> namespaceBraces) {
+		private readonly Stack<int> _namespaces = new();
+		private int _depth;
+		private int _at;
+
+		public bool InsideType => _depth > _namespaces.Count;
+
+		public void AdvanceTo(int index) {
+			for (; _at < index; _at++) {
+				if (code[_at] == '{') {
+					Open();
+				} else if (code[_at] == '}') {
+					Close();
+				}
+			}
+		}
+
+		private void Open() {
+			_depth++;
+			if (namespaceBraces.Contains(_at)) {
+				_namespaces.Push(_depth);
+			}
+		}
+
+		private void Close() {
+			_depth--;
+			if (_namespaces.Count > 0 && _namespaces.Peek() > _depth) {
+				_namespaces.Pop();
+			}
 		}
 	}
 
@@ -397,10 +420,14 @@ internal static class CSharpSchemaLinter {
 			return null;
 		}
 		HashSet<string> incremented = Incremented.Matches(code)
-			.Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value)
+			.Select(IncrementedName)
 			.ToHashSet(StringComparer.Ordinal);
 		return fields.FirstOrDefault(m => incremented.Contains(m.Groups[1].Value));
 	}
+
+	// The name an `Incremented` match steps: whichever of its three alternatives matched.
+	private static string IncrementedName(Match m) =>
+		new[] {m.Groups[1], m.Groups[2], m.Groups[3]}.First(g => g.Success).Value;
 
 	// A step outside a `for (…)` header, which steps a loop variable, not a counter.
 	private static bool StepsNumber(string code, IEnumerable<CodeRange> ranges) =>
@@ -422,16 +449,16 @@ internal static class CSharpSchemaLinter {
 	private static IReadOnlyList<Guard> GuardedRanges(string code) {
 		List<Guard> guards = [];
 		foreach ((Regex pattern, string how) in BlockGuards) {
-			foreach (Match m in pattern.Matches(code)) {
-				int open = code.IndexOf('{', m.Index);
-				if (open != -1) {
-					guards.Add(new Guard(m.Index, BlockEnd(code, open), how));
-				}
+			IEnumerable<(int Start, int Open)> blocks = pattern.Matches(code)
+				.Select(m => (m.Index, code.IndexOf('{', m.Index)))
+				.Where(block => block.Item2 != -1);
+			foreach ((int start, int open) in blocks) {
+				guards.Add(new Guard(start, BlockEnd(code, open), how));
 			}
 		}
-		foreach (Match m in MonitorEnter.Matches(code)) {
-			int exit = code.IndexOf("Monitor.Exit", m.Index, StringComparison.Ordinal);
-			guards.Add(new Guard(m.Index, exit == -1 ? code.Length : exit, "Monitor.Enter"));
+		foreach (int start in MonitorEnter.Matches(code).Select(m => m.Index)) {
+			int exit = code.IndexOf("Monitor.Exit", start, StringComparison.Ordinal);
+			guards.Add(new Guard(start, exit == -1 ? code.Length : exit, "Monitor.Enter"));
 		}
 		return guards.OrderBy(g => g.Start).ToList();
 	}
@@ -455,8 +482,8 @@ internal static class CSharpSchemaLinter {
 		List<CodeRange> ranges = [new CodeRange(guard.Start, guard.End)];
 		HashSet<string> seen = new(StringComparer.Ordinal);
 		for (int i = 0; i < ranges.Count; i++) {
-			foreach (Match m in MatchesIn(Call, code, ranges[i])) {
-				if (methods.TryGetValue(m.Groups[1].Value, out CodeRange body) && seen.Add(m.Groups[1].Value)) {
+			foreach (string called in MatchesIn(Call, code, ranges[i]).Select(m => m.Groups[1].Value)) {
+				if (methods.TryGetValue(called, out CodeRange body) && seen.Add(called)) {
 					ranges.Add(body);
 				}
 			}
@@ -468,7 +495,11 @@ internal static class CSharpSchemaLinter {
 	private static int BlockEnd(string code, int open) {
 		int depth = 0;
 		for (int i = open; i < code.Length; i++) {
-			depth += code[i] == '{' ? 1 : code[i] == '}' ? -1 : 0;
+			depth += code[i] switch {
+				'{' => 1,
+				'}' => -1,
+				_ => 0
+			};
 			if (depth == 0) {
 				return i;
 			}

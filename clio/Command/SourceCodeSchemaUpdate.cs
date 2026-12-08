@@ -65,7 +65,9 @@ public class SourceCodeSchemaUpdateCommand : Command<SourceCodeSchemaUpdateOptio
 				return false;
 			}
 			// Linted before the dry-run answer, so a dry run shows what the save would warn about.
-			IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, options.Body);
+			// No findings leave the response's warnings null, so its JSON omits the field.
+			IReadOnlyList<string> findings = _saveLint.Lint(options.SchemaName, options.Body);
+			IReadOnlyList<string> warnings = findings is { Count: > 0 } ? findings : null;
 			if (options.DryRun) {
 				response = CreateSuccessResponse(options, dryRun: true, warnings);
 				return true;
