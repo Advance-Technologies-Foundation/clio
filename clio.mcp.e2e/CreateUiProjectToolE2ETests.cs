@@ -84,9 +84,11 @@ public sealed class CreateUiProjectToolE2ETests : McpContractFixtureBase {
 		JsonNode lockJson = JsonNode.Parse(await File.ReadAllTextAsync(
 			Path.Combine(projectPath, "package-lock.json"), cancellation.Token))!;
 		foreach (string sdkPackage in new[] { "@creatio-devkit/common", "@creatio/interface-designer" }) {
-			packageJson["dependencies"]?[sdkPackage]?.GetValue<string>().Should().Be("^0.1001.0",
+			string? declaredRange = packageJson["dependencies"]?[sdkPackage]?.GetValue<string>();
+			string? lockedVersion = lockJson["packages"]?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>();
+			declaredRange.Should().Be("^0.1001.0",
 				because: "Creatio 10.1+ projects need the SDK line that ships the styling and design-token AI guides");
-			lockJson["packages"]?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>().Should().Be("0.1001.0",
+			lockedVersion.Should().Be("0.1001.0",
 				because: "the lockfile must resolve the declared range so npm ci installs the 0.1001 SDK");
 		}
 		execution.Output.Should().Contain(message => message.MessageType == LogDecoratorType.Info

@@ -271,16 +271,19 @@ public class UiProjectCreatorIntegrationTests {
 		string lockContent = File.ReadAllText(Path.Combine(projectPath, "package-lock.json"));
 		JsonNode lockPackages = JsonNode.Parse(lockContent)?["packages"];
 		foreach (string sdkPackage in new[] { "@creatio-devkit/common", "@creatio/interface-designer" }) {
-			dependencies?[sdkPackage]?.GetValue<string>().Should().Be(expectedRange,
+			string declaredRange = dependencies?[sdkPackage]?.GetValue<string>();
+			string lockRootRange = lockPackages?[""]?["dependencies"]?[sdkPackage]?.GetValue<string>();
+			string lockedVersion = lockPackages?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>();
+			declaredRange.Should().Be(expectedRange,
 				because: "Creatio 10.1+ needs the devkit line that ships the styling and token AI guides, while 8.3.4 and 10.0 keep the 0.1000 line");
-			lockPackages?[""]?["dependencies"]?[sdkPackage]?.GetValue<string>().Should().Be(expectedRange,
+			lockRootRange.Should().Be(expectedRange,
 				because: "the lockfile root must declare the same range as package.json, or npm ci refuses the project");
-			lockPackages?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>().Should().Be(expectedLockedVersion,
+			lockedVersion.Should().Be(expectedLockedVersion,
 				because: "the lockfile must resolve the declared range so npm ci installs the intended devkit");
 		}
 		lockContent.Should().NotContain("<%", because: "every template token in the lockfile must be substituted");
-		lockPackages?[""]?["name"]?.GetValue<string>().Should().Be(ProjectName,
-			because: "the lockfile root must carry the generated project name");
+		string lockRootName = lockPackages?[""]?["name"]?.GetValue<string>();
+		lockRootName.Should().Be(ProjectName, because: "the lockfile root must carry the generated project name");
 		File.Exists(Path.Combine(projectPath, "angular.json")).Should().BeTrue(
 			because: "the overlay replaces only the dependency files and keeps the rest of the current template");
 	}
