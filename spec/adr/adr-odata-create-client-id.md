@@ -8,14 +8,17 @@ per-request opt-out, so clio's non-replayable writes do not stop it. For odata-c
 `Id` can then become two records. Facts and limits:
 `docs/knowledge/Common/creatio-client-resends-after-401-out-of-sight.md`.
 
-**Idempotency key.** With `verify` on (the default), odata-create sends its own GUID `Id` with each row that
-has none, when `$metadata` declares the entity's `Id` as `Edm.Guid`. A second send of that row is expected
-to be refused as a duplicate key. With `verify=false` the requests and the response stay as they were.
+**Idempotency key.** With `verify` on (the default), odata-create sends its own GUID `Id` with each
+non-empty row that names no `Id`, when `$metadata` declares the entity's `Id` as `Edm.Guid`. A second send
+of that row is expected to be refused as a duplicate key. Once the site answers a created row with another
+`Id`, it does not keep a sent one, so the later rows of the batch go without one. With `verify=false` the
+requests and the response stay as they were.
 
 **Settling an unknown row.** A row whose result is unknown is read back by the sent `Id`. Found means
 created, because no other request carries that `Id`. Otherwise the row keeps its unknown result and reports
 `sent-id`: read it back by that `Id` and by the values sent, and re-send it only if neither read finds it,
-and only with that `Id`.
+and only with that `Id`. A batch that has seen the site not keep a sent `Id` drops `sent-id` from every row,
+because a re-send with it would not be refused.
 
 **Key-type cache.** `IODataKeyTypeCache` is one process-wide instance registered in `BindingsModule`, keyed
 by collection URL, so by site and entity. A key type is kept for the life of the process, so only the first
