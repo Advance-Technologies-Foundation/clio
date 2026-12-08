@@ -5395,7 +5395,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio + clio-knowledge"
     size: M
-    status: ready-for-dev
+    status: in-progress
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-3.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
@@ -5404,9 +5404,11 @@ stories:
       - story-business-rule-set-values-empty-value-1
     blocks: []
     note: >-
-      Two pull requests: the clio one (MCP [Description] text, rejection-message review, drift fixture) and the
-      clio-knowledge one (business-rules article set-then-clear example, libraryVersion + sequence bump, C7).
-      The row is not done until both are open and linked.
+      Two pull requests. The clio half (MCP [Description] text, tool-contract text, rejection-message review)
+      rides in the story-1 pull request rather than its own, so the server and the contract that describes it
+      can never ship apart - that sequencing hazard was the reason this row blocked story 1's release.
+      The clio-knowledge one (business-rules article set-then-clear example, libraryVersion + sequence bump,
+      C7) is still its own pull request in that repository. The row is not done until both are open and linked.
   - id: story-business-rule-set-values-empty-value-4
     title: "Prove the field clears at runtime, then decide which types may clear"
     feature: "business-rule-set-values-empty-value"
