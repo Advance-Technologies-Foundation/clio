@@ -5363,7 +5363,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-1.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
