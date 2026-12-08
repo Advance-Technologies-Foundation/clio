@@ -16,9 +16,10 @@ namespace Clio.Command.McpServer.Tools;
 
 [McpServerToolType]
 [SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
-	Justification = "DI composition root: update-page requires ten constructor-injected collaborators, the "
-		+ "tenth being the persisted-resource-key reader that keeps the label-resource rescue to one schema "
-		+ "read per (environment, schema) across this tool's gate and the command-level gate. A parameter "
+	Justification = "DI composition root: update-page requires eleven constructor-injected collaborators, among "
+		+ "them the persisted-resource-key reader that keeps the label-resource rescue to one schema "
+		+ "read per (environment, schema) across this tool's gate and the command-level gate, and the documented "
+		+ "request catalog the save-time lint reads with the version validation resolves. A parameter "
 		+ "object would obscure the tool's injected contract; this mirrors the S107 suppression on PageSyncTool.")]
 public sealed class PageUpdateTool(
 	PageUpdateCommand command,
@@ -30,7 +31,8 @@ public sealed class PageUpdateTool(
 	IPersistedResourceKeyReader persistedResourceKeyReader,
 	IPageDataSourceReferenceValidator dataSourceValidator,
 	IPlatformVersionResolverFactory? resolverFactory = null,
-	ISettingsRepository? settingsRepository = null)
+	ISettingsRepository? settingsRepository = null,
+	IDocumentedRequestCatalog? documentedRequests = null)
 	: BaseTool<PageUpdateOptions>(command, logger, commandResolver) {
 
 	// BaseTool takes these two and exposes neither, so read them from fields: reading the primary-constructor
@@ -94,7 +96,8 @@ public sealed class PageUpdateTool(
 		"Set validate=false only as an explicit escape hatch for a pre-existing page defect; it skips client-side content and run-process validation, while JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed. " +
 		"`package-choice-required`: ask the user which package to change; pass its packageUId as target-package-uid. " +
 		"On a successful non-dry-run save it also best-effort notifies active Creatio designers (Designer Presence); the save still succeeds if that notification is skipped (carried as a warning). " +
-		"CONFLICT DETECTION: if get-page stored a checksum baseline for the same environment and the schema changed outside this session, the save is blocked with `conflict: true` + `conflictDetails` — do NOT retry the same body; re-run get-page, re-apply your change, retry, and set force=true only after the user confirms overwriting. `conflictCheck: not-applied` on a successful save means it had no conflict protection — tell the user. " +
+		"REMOVE RESOURCES: `remove-resources` removes named resource registrations of the page in the same checksum-guarded save (compensation of keys you added). " +
+		"CONFLICT DETECTION: if get-page stored a checksum baseline for the same environment and the schema changed outside this session, the save is blocked with `conflict: true` + `conflictDetails` — do NOT retry the same body; re-run get-page, re-apply your change, retry, and set force=true only after the user confirms overwriting. `conflictCheck: not-applied` on a successful save means it had no conflict protection — tell the user. Pass require-checksum=true to refuse an unchecked save instead (`checksum-missing` / `checksum-unavailable` conflicts; do not retry those unchanged). " +
 		"BEFORE editing the body call get-guidance `page-modification` and follow its pre-edit checklist — it routes visibility/required/value-set and lookup-filter work to business rules (not handlers/validators), display-only transforms to converters, run-process buttons (`crt.RunBusinessProcessRequest`, resolve parameter CODEs with get-process-signature first; a `processRunType=ForTheSelectedPage` button also REQUIRES `recordIdProcessParameterName` — the parameter that receives the current record — or update-page rejects it), and localizable strings to `page-schema-resources`. " +
 		SchemaValidationService.CustomCssPolicySummary + " " +
 		"WEB AND MOBILE: a binding (`modelConfig.path`, `dataSourceName`, `primaryDataSourceName`) to a data source that neither the body nor the page's inherited modelConfig declares is rejected — templates never declare `PDS`, so a replace write must keep the page's own model config (`dataSources`, `primaryDataSourceName`) from get-page `raw.body`; mode `append` works only on a page in diff form (get-guidance `page-modification`). " +
@@ -117,6 +120,12 @@ public sealed class PageUpdateTool(
 		// and the command-level gate resolve the schema hierarchy once between them.
 		using IDisposable persistedResourceKeyScope = persistedResourceKeyReader.BeginRequestScope();
 		PageUpdateOptions options = BuildOptions(args);
+		// Refused before the validation round trips: the command refuses the same pair, but only after the
+		// pre-execution gates below have spent their requests on a call that can never save.
+		if (options.RequireChecksum && options.Force) {
+			return new PageUpdateResponse { Success = false, Error = PageUpdateCommand.RequireChecksumWithForceError }
+				.MarkDryRunFailure(options.DryRun, args.SchemaName);
+		}
 		(PageUpdateResponse earlyFailure,
 			IReadOnlyList<string> validationWarnings,
 			IReadOnlyList<string> lintWarnings) = await TryCreatePreExecutionFailureAsync(
@@ -149,7 +158,9 @@ public sealed class PageUpdateTool(
 			if (inner.Success && args.Verify == true)
 				TryVerifyPage(args, inner);
 			return inner;
-		});
+		// One update-page call sends one write, the save: the gates before it and the verification after a
+		// successful save only read.
+		}, soleWriteCall: true);
 		// A save REGISTERS keys, so any cached read of this schema is now stale. One update-page call
 		// makes at most one save, so nothing in THIS call reads it again - the drop keeps the rule stated
 		// in one place rather than making the two write tools differ on when a cache entry survives.
@@ -231,8 +242,11 @@ public sealed class PageUpdateTool(
 		// with neither the content chain nor the baseline/conflict guard.
 		IReadOnlyList<string> validationWarnings =
 			args.Validate == false && args.Force == true ? [ForceValidateAdvisory] : null;
+		// The lint reuses the version the validation resolves; it never probes on its own, so with validation off
+		// the version is unknown and undocumented-platform-api is skipped rather than delaying the save.
+		string? requestedVersion = null;
 		if (options.Validate) {
-			string? requestedVersion = await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false);
+			requestedVersion = await ResolvePlatformVersionAsync(options, cancellationToken).ConfigureAwait(false);
 			(PageUpdateResponse validationFailure, IReadOnlyList<string> bodyValidationWarnings) = ValidateBody(options, requestedVersion);
 			if (validationFailure != null)
 				return (WithEscapeHatchHint(validationFailure), null, null);
@@ -243,7 +257,9 @@ public sealed class PageUpdateTool(
 			validationWarnings = MergeWarnings(
 				validationWarnings, MergeWarnings(bodyValidationWarnings, runProcessWarnings));
 		}
-		(PageUpdateResponse lintFailure, IReadOnlyList<string> lintWarnings) = RunAstLintPass(parsedAst);
+		PageLintOptions lintOptions = await SaveLintOptions
+			.ForTargetAsync(documentedRequests, requestedVersion, cancellationToken).ConfigureAwait(false);
+		(PageUpdateResponse lintFailure, IReadOnlyList<string> lintWarnings) = RunAstLintPass(parsedAst, lintOptions);
 		if (lintFailure != null)
 			return (lintFailure, null, null);
 		return (null, validationWarnings, lintWarnings);
@@ -382,11 +398,12 @@ public sealed class PageUpdateTool(
 	// non-null when at least one Error-severity finding triggered; the
 	// returned Warnings list carries any Warning-severity findings on the
 	// success path.
-	private static (PageUpdateResponse Failure, IReadOnlyList<string> Warnings) RunAstLintPass(Script parsedAst) {
+	private static (PageUpdateResponse Failure, IReadOnlyList<string> Warnings) RunAstLintPass(Script parsedAst,
+		PageLintOptions lintOptions) {
 		if (parsedAst is null) {
 			return (null, Array.Empty<string>());
 		}
-		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst);
+		IReadOnlyList<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(parsedAst, lintOptions);
 		IReadOnlyList<PageBodyLintFinding> errors =
 			findings.Where(f => f.Severity == LintSeverity.Error).ToArray();
 		if (errors.Count > 0) {
@@ -576,6 +593,8 @@ public sealed class PageUpdateTool(
 			// "  4f3374af  " would arm the check and then fail it, reporting a checksum-mismatch that
 			// did not happen. Empty and whitespace-only stay equivalent to "not supplied".
 			ExpectedChecksum = args.Checksum?.Trim(),
+			RequireChecksum = args.RequireChecksum ?? false,
+			RemoveResources = args.RemoveResources,
 			NotifyDesignerPresence = true,
 			EnforcePackageChoice = true
 		};
@@ -752,6 +771,7 @@ public sealed class PageUpdateTool(
 		var warnings = new List<string>();
 		warnings.AddRange(SchemaValidationService.ValidateSchemaDepsCompleteness(body).Warnings);
 		warnings.AddRange(SchemaValidationService.ValidateContextAccessAwait(body).Warnings);
+		warnings.AddRange(SchemaValidationService.ValidateGridSelectionWriteBack(body).Warnings);
 		string error = errors.Count > 0 ? ValidationFailedPrefix + string.Join("; ", errors) : null;
 		return (error, warnings.Count > 0 ? warnings : null);
 	}
@@ -835,10 +855,16 @@ public sealed record PageUpdateArgs(
 	[property: JsonPropertyName("checksum")]
 	[property: Description("Optional. The `editable.checksum` from the get-page this edit is based on. It becomes the authoritative conflict baseline; pass it on every save that follows a get-page. Re-sending a conflict response's `actualChecksum` here is NOT a resolution - it is equivalent to force=true and needs the same explicit user confirmation.")]
 	string? Checksum = null,
+	[property: JsonPropertyName("require-checksum")]
+	[property: Description("Optional, default false. Make the conflict check mandatory: a save with no checksum baseline (no `checksum` and no applicable .clio-pages baseline) or a schema whose server checksum is blank is refused with `conflict: true` (`conflictDetails.reason` `checksum-missing` / `checksum-unavailable`) instead of saving with `conflictCheck: not-applied`, and the checksum is read again immediately before the save request. NOT atomic: Creatio's designer save takes no precondition, so an edit landing in the last round trip before the save is still overwritten. A successful save reports the guarantee it got in `conflictGuarantee` (`recheck-before-save`, or `absence-checked` when it created a new replacing schema). Cannot be combined with force=true.")]
+	bool? RequireChecksum = null,
 	[property: JsonPropertyName("validate")]
 	[property: Description("Run client-side content and run-process validation before saving. Default: true. Set false only as an explicit escape hatch for a pre-existing page defect; JavaScript syntax, AST loadability, replace-mode marker integrity, web parentName resolution against the target hierarchy, the insert/move propertyName-slot check, the mobile JSON-object structure check, and the page baseline/conflict guard remain mandatory. It stays combinable with force=true - the two flags are orthogonal (one gates content checks, the other the baseline/conflict guard) - and the response then warns that both are relaxed.")]
 	bool? Validate = null,
 	[property: JsonPropertyName("include-operations")]
 	[property: Description("Optional, default true. Applies only with verify=true: false replaces page.ownBodySummary.viewConfigDiffOps in the read-back with viewConfigDiffOpCounts (count per operation type).")]
-	bool? IncludeOperations = null
+	bool? IncludeOperations = null,
+	[property: JsonPropertyName("remove-resources")]
+	[property: Description("Optional. JSON array of resource keys to remove from the page's own localizableStrings (every culture of each entry), e.g. [\"UsrMyButton_caption\"] - to undo resource registrations you added; a body-only restore keeps them. Always requires an explicit `checksum` (the `editable.checksum` of the get-page this change is based on; the .clio-pages baseline does not replace it) and refuses force=true; refused when the checksum could not be compared, when the saved body still references a key, or when `resources` also passes it. Removed keys are listed in `removedResourceKeys`; a key not registered on the page itself (already removed, or inherited) is a warning, not an error. Send the body you want stored (for a rollback, the restored body).")]
+	string? RemoveResources = null
 ) : ConnectionArgsBase;

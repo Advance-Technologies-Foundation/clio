@@ -994,7 +994,7 @@ public class PageToolsTests
 		var serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		var logger = Substitute.For<ILogger>();
 		serviceUrlBuilder.Build("/DataService/json/SyncReply/SelectQuery").Returns("http://test/url");
-		serviceUrlBuilder.Build("ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages").Returns("http://test/packages");
+		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationPackages).Returns("http://test/packages");
 		applicationClient.ExecutePostRequest(
 			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(
@@ -2812,7 +2812,7 @@ public class PageToolsTests
 		// Arrange
 		IMobileComponentInfoCatalog mobileCatalog = Substitute.For<IMobileComponentInfoCatalog>();
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		PageValidateTool tool = new(mobileCatalog, webCatalog, Substitute.For<System.IO.Abstractions.IFileSystem>(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageValidateTool tool = new(mobileCatalog, webCatalog, Substitute.For<System.IO.Abstractions.IFileSystem>(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable());
 		string body = CreatePageBody(
 			handlers: """[{ request: "crt.HandleViewModelInitRequest", handler: async (request, next) => { const x = $context["UsrMode"]; return next?.handle(request); } }]""");
 		PageValidateArgs args = new(body);
@@ -2833,7 +2833,7 @@ public class PageToolsTests
 		// Arrange
 		IMobileComponentInfoCatalog mobileCatalog = Substitute.For<IMobileComponentInfoCatalog>();
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		PageValidateTool tool = new(mobileCatalog, webCatalog, Substitute.For<System.IO.Abstractions.IFileSystem>(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageValidateTool tool = new(mobileCatalog, webCatalog, Substitute.For<System.IO.Abstractions.IFileSystem>(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable());
 		string body = CreatePageBody(
 			viewConfigDiff: """
 				[
@@ -3789,7 +3789,7 @@ public class PageToolsTests
 		response.Pages[0].Success.Should().BeFalse(
 			because: "the invalid handler API should fail client-side validation");
 		response.Pages[0].Error.Should().Contain("request.viewModel")
-			.And.Contain("page-schema-handlers")
+			.And.Contain("page-schema-handlers-context")
 			.And.Contain("canonical clio handler examples")
 			.And.Contain("request.value")
 			.And.Contain("request.$context",

@@ -410,7 +410,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="find-entity-schema"></a>
 - [`find-entity-schema`](docs/commands/find-entity-schema.md) - Find entity schemas in a Creatio environment by name, pattern, or UId
 <a id="get-entity-schema-properties"></a>
-- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema (`--required-only` filters required columns; omit `--package` for the merged all-packages view, including custom columns from other packages)
+- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema. Omit `--package` to discover columns across all packages. Merged mode reports the effective `use-live-editing`; supply `--package` to read one layer. Use `--required-only` to filter required columns.
 <a id="get-entity-connections"></a>
 <a id="entity-connections-get"></a>
 - [`get-entity-connections`](docs/commands/get-entity-connections.md) - Read an object's Connections (ordered lookup columns shown by the Freedom UI Connections component), `entity-connections-get`
@@ -419,7 +419,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="set-entity-connections"></a>
 - [`update-entity-connections`](docs/commands/update-entity-connections.md) - Set an object's Connections to a full ordered list of lookup columns (writes the EntityConnections add-on), `entity-connections-set`, `set-entity-connections`
 <a id="set-entity-schema-properties"></a>
-- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties (the database-view flag, primary-display column, and schema caption per culture via `--title` / `--title-localizations`) on a remote Creatio entity schema
+- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties on a remote Creatio entity schema, including the database-view flag, Enable live data update (`--use-live-editing`), primary-display and color columns, and localized captions.
 <a id="get-process-signature"></a>
 <a id="gps"></a>
 - [`get-process-signature`](docs/commands/get-process-signature.md) - Read the parameter signature (codes, types, direction) of a Creatio business process, `gps`
@@ -485,7 +485,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`list-entity-client-schemas`](docs/commands/list-entity-client-schemas.md) - Resolve the Classic page-role graph (sections, edit pages, mini pages) of an entity, `migration-unit-resolve`
 <a id="list-pages"></a>
 <a id="page-list"></a>
-- [`list-pages`](docs/commands/list-pages.md) - List Freedom UI pages, `page-list`
+- [`list-pages`](docs/commands/list-pages.md) - List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details), `page-list`
 <a id="update-client-unit-schema"></a>
 <a id="client-unit-schema-update"></a>
 - [`update-client-unit-schema`](docs/commands/update-client-unit-schema.md) - Update the raw body of a client unit schema, `client-unit-schema-update`
@@ -494,6 +494,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`update-page`](docs/commands/update-page.md) - Update Freedom UI page body and en-US resource values; validates parent references and warns to capture workspace resources before pushing. MCP page lint also warns about code removed by Designer saves and rejects direct calls to factory helpers; use client modules in SCHEMA_DEPS, `page-update`
 <a id="localize-page"></a>
 - [`localize-page`](docs/commands/localize-page.md) - Add or update translations of a Freedom UI page's captions in one culture without changing other cultures; report-only when no values are supplied
+<a id="lint-page"></a>
+- [`lint-page`](docs/commands/lint-page.md) - Lint a Freedom UI page body, its client modules and C# source-code schemas offline, with no environment, and print every finding as JSON with its stable rule id and data
 <a id="create-page"></a>
 <a id="page-create"></a>
 - [`create-page`](docs/commands/create-page.md) - Create a new Freedom UI page from a supported template, `page-create`
@@ -792,6 +794,20 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="register-sso-provider"></a>
 <a id="sso-register-provider"></a>
 - [`register-sso-provider`](docs/commands/register-sso-provider.md) - Register a new OIDC SSO provider in Creatio, `sso-register-provider`
+<a id="get-sso-security-events"></a>
+- [`get-sso-security-events`](docs/commands/get-sso-security-events.md) - Read the security events state of an SSO provider
+<a id="enable-sso-security-events"></a>
+- [`enable-sso-security-events`](docs/commands/enable-sso-security-events.md) - Turn security events on for an SSO provider; the card records it as a Creatio support change
+<a id="disable-sso-security-events"></a>
+- [`disable-sso-security-events`](docs/commands/disable-sso-security-events.md) - Turn security events off for an SSO provider; the card records it as a Creatio support change
+<a id="send-sso-security-test-event"></a>
+- [`send-sso-security-test-event`](docs/commands/send-sso-security-test-event.md) - Ask the provider for a security events test event and optionally wait for it
+<a id="set-sso-security-events-address"></a>
+- [`set-sso-security-events-address`](docs/commands/set-sso-security-events-address.md) - Store a new site address for the security events of an SSO provider and optionally move its stream
+<a id="update-sso-provider"></a>
+- [`update-sso-provider`](docs/commands/update-sso-provider.md) - Update an SSO provider in place, keeping its row and its security events stream
+<a id="remove-sso-provider"></a>
+- [`remove-sso-provider`](docs/commands/remove-sso-provider.md) - Remove an SSO provider and its security events stream
 
 ### Connecting through a support access grant
 

@@ -167,6 +167,31 @@ internal sealed class RuntimeDetectionStubServer : IAsyncDisposable {
 	public const string ODataPreWriteStallPatch = "stallpatch";
 
 	/// <summary>
+	/// <see cref="RuntimeDetectionStubServerConfiguration.ODataPreWriteMode"/> value that plays an entity rule
+	/// replacing a written value (ENG-107611 / clio#1995): the CSDL of <see cref="ODataPreWriteMetadata"/>, a PATCH
+	/// acked with 204 and a POST with the created Id, but every read - the keyed read after a PATCH and the
+	/// collection read by Id after a POST - answers <c>Name</c> as <see cref="ODataWriteDivergenceStoredName"/>.
+	/// Each POST gets its own Id, and a collection read filtering on more than 16 Ids is refused with Creatio's
+	/// HTTP 400 "node count limit" answer, as the default OData limit of 100 nodes does on a real site.
+	/// </summary>
+	public const string ODataWriteDivergence = "divergence";
+
+	/// <summary>The <c>Name</c> value the <see cref="ODataWriteDivergence"/> stub reports as stored.</summary>
+	public const string ODataWriteDivergenceStoredName = "Rewritten by rule";
+
+	/// <summary>
+	/// The <c>BirthDate</c> (a Date column, data value type 8) the <see cref="ODataWriteDivergence"/> stub reports as
+	/// stored: UTC midnight of the calendar date, the form Creatio reads a Date column back in.
+	/// </summary>
+	public const string ODataWriteDivergenceStoredBirthDate = "1990-01-01T00:00:00Z";
+
+	/// <summary>
+	/// The <c>DueDate</c> (a DateTime column, data value type 7) the <see cref="ODataWriteDivergence"/> stub reports
+	/// as stored: UTC midnight, as if a rule had reset the time.
+	/// </summary>
+	public const string ODataWriteDivergenceStoredDueDate = "2026-07-14T00:00:00Z";
+
+	/// <summary>
 	/// <see cref="RuntimeDetectionStubServerConfiguration.ODataPreWriteMode"/> value that answers BOTH
 	/// pre-write reads (<c>$metadata</c> and the keyed <c>$select</c> probe) with a non-JSON body, so the
 	/// payload can be neither confirmed nor refuted. A PATCH is still acked, so a tool that wrote anyway
@@ -235,6 +260,7 @@ const http = require("http");
 const config = {{configJson}};
 const port = {{port.ToString(CultureInfo.InvariantCulture)}};
 const recordedRequests = [];
+let divergenceCreated = 0;
 let backgroundGalleryRegistered = false;
 
 // CSDL 4.0 served at the SERVICE-ROOT odata/$metadata. Declares only Id and Name, so any other
@@ -272,6 +298,8 @@ function metadataCsdl(entity, withBinaryData) {
     // Declared so a test can show the zone-less date-time guard firing on a temporal column while a
     // date-shaped value on the Edm.String column above is still written (GitHub issue #1369).
     + '<Property Name="DueDate" Type="Edm.DateTimeOffset" />'
+    // A Date column: $metadata types it like DueDate, only the entity schema tells the two apart (ENG-107611).
+    + '<Property Name="BirthDate" Type="Edm.DateTimeOffset" />'
     // Declared only in the model-validation mode: the binary column of a file or image entity, which
     // odata-create names after Creatio rejects the row in model binding (ENG-104665).
     + (withBinaryData ? '<Property Name="Data" Type="Edm.Stream" />' : '')
@@ -652,6 +680,23 @@ http.createServer((request, response) => {
       response.end(config.ThemeCssContent || "");
       return;
     }
+    if (config.ODataPreWriteMode === "{{ODataWriteDivergence}}" && request.method === "POST"
+      && (url === "/DataService/json/SyncReply/RuntimeEntitySchemaRequest"
+        || url === "/0/DataService/json/SyncReply/RuntimeEntitySchemaRequest")) {
+      // The entity schema the read-back asks for when a date reads back as UTC midnight: data value type 8 is a
+      // Date column, 7 a DateTime column.
+      const column = (name, dataValueType) => ({ uId: "00000000-0000-0000-0000-0000000000" + String(dataValueType).padStart(2, "0"),
+        name: name, dataValueType: dataValueType });
+      sendJson(response, 200, {
+        success: true,
+        schema: {
+          uId: "00000000-0000-0000-0000-000000000099",
+          name: config.ODataEntity,
+          columns: { items: { a: column("Name", 1), b: column("DueDate", 7), c: column("BirthDate", 8) } }
+        }
+      });
+      return;
+    }
     if (config.ODataPreWriteMode && config.ODataEntity) {
       const isMetadata = request.method === "GET" && url.endsWith("/odata/$metadata");
       const isKeyedProbe = request.method === "GET"
@@ -660,7 +705,8 @@ http.createServer((request, response) => {
       const isPatch = request.method === "PATCH" && url.includes("/odata/" + config.ODataEntity + "(");
       const isCollectionPost = request.method === "POST" && url.endsWith("/odata/" + config.ODataEntity);
       if (isMetadata && (config.ODataPreWriteMode === "{{ODataPreWriteMetadata}}"
-          || config.ODataPreWriteMode === "{{ODataPreWriteStallPatch}}")) {
+          || config.ODataPreWriteMode === "{{ODataPreWriteStallPatch}}"
+          || config.ODataPreWriteMode === "{{ODataWriteDivergence}}")) {
         response.writeHead(200, { "Content-Type": "application/xml" });
         response.end(metadataCsdl(config.ODataEntity, false));
         return;
@@ -711,10 +757,31 @@ http.createServer((request, response) => {
         // hand-rolled split answer the wrong value, and the parser also does the percent-decoding.
         const query = new URL(url, "http://127.0.0.1").searchParams;
         const splitList = (value) => (value ? value.split(",") : []);
+        // $expand splits on top-level commas only: Account($select=Id,Name),Owner is two entries, and an
+        // entry's nested $select names the columns of the expanded record (ENG-107610).
+        const splitExpand = (value) => {
+          if (!value) { return []; }
+          const entries = [];
+          let depth = 0;
+          let start = 0;
+          for (let index = 0; index < value.length; index++) {
+            const character = value[index];
+            if (character === "(") { depth++; }
+            else if (character === ")") { depth--; }
+            else if (character === "," && depth === 0) { entries.push(value.slice(start, index)); start = index + 1; }
+          }
+          entries.push(value.slice(start));
+          return entries.map((entry) => {
+            const open = entry.indexOf("(");
+            if (open < 0) { return { nav: entry, columns: [] }; }
+            const options = entry.slice(open + 1, -1);
+            return { nav: entry.slice(0, open), columns: options.replace("$select=", "").split(",") };
+          });
+        };
         const projection = splitList(query.get("$select"));
-        const expanded = splitList(query.get("$expand"));
+        const expanded = splitExpand(query.get("$expand"));
         const fragment = config.ODataEntity + "("
-          + projection.concat(expanded.map((nav) => nav + "()")).join(",") + ")";
+          + projection.concat(expanded.map((entry) => entry.nav + "(" + entry.columns.join(",") + ")")).join(",") + ")";
         // Object.create(null) so a column literally named __proto__ or constructor becomes an own
         // property of the answer instead of mutating/ignoring an inherited one.
         const record = Object.assign(Object.create(null), { Id: "00000000-0000-0000-0000-000000000001" });
@@ -723,13 +790,52 @@ http.createServer((request, response) => {
             record[column] = "probe";
           }
         }
-        for (const nav of expanded) {
-          record[nav] = { Id: "00000000-0000-0000-0000-000000000002", Name: "probe" };
+        for (const entry of expanded) {
+          const nested = Object.assign(Object.create(null), { Id: "00000000-0000-0000-0000-000000000002" });
+          for (const column of (entry.columns.length > 0 ? entry.columns : ["Name"])) {
+            if (column !== "Id") {
+              nested[column] = "probe";
+            }
+          }
+          record[entry.nav] = nested;
         }
         sendJson(response, 200, {
           "@odata.context": "http://127.0.0.1/odata/$metadata#" + fragment,
           value: [record]
         });
+        return;
+      }
+      const isCollectionFilterRead = request.method === "GET"
+        && url.includes("/odata/" + config.ODataEntity + "?")
+        && url.includes("$filter=");
+      if ((isKeyedProbe || isCollectionFilterRead) && config.ODataPreWriteMode === "{{ODataWriteDivergence}}") {
+        // An entity rule replaced Name during the save: whatever was written, the stored Name is fixed. The two
+        // date columns read back as UTC midnight: the Date column BirthDate keeps only the calendar date, and on the
+        // DateTime column DueDate a rule reset the time.
+        const stored = (id) => ({
+          Id: id,
+          Name: "{{ODataWriteDivergenceStoredName}}",
+          BirthDate: "{{ODataWriteDivergenceStoredBirthDate}}",
+          DueDate: "{{ODataWriteDivergenceStoredDueDate}}"
+        });
+        if (isKeyedProbe) {
+          const key = url.substring(url.indexOf("(") + 1, url.indexOf(")"));
+          sendJson(response, 200, stored(key));
+          return;
+        }
+        const filter = new URL(url, "http://127.0.0.1").searchParams.get("$filter") || "";
+        const ids = filter.match(/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g) || [];
+        if (ids.length > 16) {
+          // Measured on Creatio (ENG-107611): 16 "Id eq" terms pass, 17 exceed the default node count limit.
+          sendJson(response, 400, {
+            error: {
+              code: "",
+              message: "The query specified in the URI is not valid. The node count limit of '100' has been exceeded."
+            }
+          });
+          return;
+        }
+        sendJson(response, 200, { value: ids.map(stored) });
         return;
       }
       if (isKeyedProbe) {
@@ -757,6 +863,12 @@ http.createServer((request, response) => {
         // Empty 204 ack, the shape Creatio returns for a successful PATCH.
         response.writeHead(204);
         response.end();
+        return;
+      }
+      if (isCollectionPost && config.ODataPreWriteMode === "{{ODataWriteDivergence}}") {
+        // Every created row gets its own Id, so a batch is read back as that many records.
+        divergenceCreated++;
+        sendJson(response, 201, { Id: "00000000-0000-0000-0000-" + String(divergenceCreated).padStart(12, "0") });
         return;
       }
       if (isCollectionPost) {

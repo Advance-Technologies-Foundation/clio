@@ -7,7 +7,7 @@ namespace Clio.Command {
 	using Newtonsoft.Json;
 	using Newtonsoft.Json.Linq;
 
-	[Verb("list-pages", Aliases = ["page-list"], HelpText = "List Freedom UI pages")]
+	[Verb("list-pages", Aliases = ["page-list"], HelpText = "List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details)")]
 	public class PageListOptions : EnvironmentOptions {
 		[Option("package-name", Required = false, HelpText = "Filter by package name")]
 		public string PackageName { get; set; }
@@ -357,7 +357,7 @@ namespace Clio.Command {
 				throw new InvalidOperationException($"Application '{appCode}' did not return an id.");
 			}
 			string packagesResponseJson = _applicationClient.ExecutePostRequest(
-				_serviceUrlBuilder.Build("ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages"),
+				_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationPackages),
 				JsonConvert.SerializeObject(applicationId));
 			var packagesResponse = JObject.Parse(packagesResponseJson);
 			if (!(packagesResponse[SuccessKey]?.Value<bool>() ?? false)) {

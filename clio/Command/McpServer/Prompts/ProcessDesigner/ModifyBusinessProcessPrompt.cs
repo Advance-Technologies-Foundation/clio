@@ -32,13 +32,16 @@ public static class ModifyBusinessProcessPrompt {
 		 remove them. A described `webService` block re-applies unchanged: its `serviceUId`, `serviceResolved`,
 		 `methodResolved`, `issues` and `parameters` are describe-only, ignored and named in a warning; a
 		 fractional `timeoutSeconds` is refused (leave it out to keep the stored value, or send whole seconds), and a
-		 block with no `service` needs a registered service named again. A filter, signal or
-		 connections goes in its own operation (setFilter, setSignal, setConnections), and flat approval fields are
+		 block with no `service` needs a registered service named again. A described `chatMessage` block
+		 re-applies unchanged: its `templateName`, `outputs`, `issues` and each value source's `display` are
+		 describe-only, ignored and named in a warning. A described `timer` block re-applies the same way: its
+		 `storedCron`, `designerKind` and `scheduled` are describe-only. A filter, signal, timer or
+		 connections goes in its own operation (setFilter, setSignal, setTimer, setConnections), and flat approval fields are
 		 written nested in the same block (approver.type, notifyApprover.emailTemplate); (2) read `get-guidance name=process-modeling` for the operation and field contract, plus
 		 `get-guidance name=process-parameters` for parameters, mappings and type compatibility;
 		 (3) supply a JSON `operations` array (applied in order) — each item has an `op`: `addElement`,
 		 `removeElement`, `addFlow`, `removeFlow`, `setFlow`, `setFlowCondition`, `addParameter`, `addMapping`,
-		 `setParameter`, `removeParameter`, `setFilter`, `clearFilter`, `setSignal`, `setElement`,
+		 `setParameter`, `removeParameter`, `setFilter`, `clearFilter`, `setSignal`, `setTimer`, `setElement`,
 		 `setFlowResults`, `setConnections`, `clearConnections`, or `setTracing`
 		 — plus that op's arguments (the element / parameter / mapping / filter / signal shapes match a build,
 		 so an `addElement` for a Pre-configured page or an Open edit page uses `type:"preconfiguredPage"` /
@@ -48,6 +51,8 @@ public static class ModifyBusinessProcessPrompt {
 		 with its `fileProcessing` block, never a generic `userTask` naming `ObjectFileProcessingUserTask`,
 		 `ReportFileProcessingUserTask` or `ProcessFileProcessingUserTask`; a Call web service element is
 		 `type:"webService"` with its `webService` block, never a generic `userTask` naming `WebServiceUserTask`;
+		 a Send chat message element is `type:"sendChatMessage"` with its `chatMessage` block, never a generic
+		 `userTask` naming `SendChatMessageUserTask`;
 		 `setParameter` updates a parameter in place, `removeParameter` is dependency-checked — over mappings,
 		 execution-context parameters AND conditional-flow conditions, sub-processes included; `setFlowCondition`
 		 (`source` + `target` + a non-empty `condition`) turns an existing plain flow into a CONDITIONAL branch in
@@ -106,7 +111,11 @@ public static class ModifyBusinessProcessPrompt {
 		 set or remove a `signalStart`'s record filter, `setSignal` reconfigures a `signalStart`'s record trigger
 		 and its tracked-change `changedColumns` in place (a start a `mergeFrom` parameter lists keeps its object
 		 unless every listed start moves with it; `removeElement` refuses it until `setParameter` takes it out of
-		 the list), and `setElement` changes element-level fields in place —
+		 the list), `setTimer` changes a `timerStart`'s schedule in place (same element, same flows, same
+		 scheduler job: send the whole schedule - `schedule` and the fields of its kind - to change it; `start`,
+		 `end`, `timeZone` and `repeatOnMisfire` change one by one, but a change of kind clears a `start`/`end` you
+		 do not resend; a timer runs the process unattended, so save one only after the user confirms its
+		 schedule), and `setElement` changes element-level fields in place —
 		 `useBackgroundMode` on an element kind that offers it (it takes effect only on a start event and an
 		 element that waits — `process-element-catalog`), a `sendEmail` element's `email` block, where the fields you
 		 pass (`mode`, `sender`, `subject`, `body`, `importance`, `ignoreErrors`, `performer`) replace the current
@@ -184,6 +193,11 @@ public static class ModifyBusinessProcessPrompt {
 		 service or method change regenerates the element's parameters and is refused while anything reads one
 		 of them other than `Success`, `Response` or `StatusCode`. Read `get-guidance name=process-web-service`
 		 first - it owns the block;
+		 and a `sendChatMessage` element's `chatMessage` block: an omitted member keeps its stored value,
+		 `columnValues: []` clears the column values, and switching to `messageSource: "custom"` needs the new
+		 `message` in the same update (unless `Message` is mapped to a formula) and clears the template; a switch to
+		 `messageSource: "template"` needs `template` in the same update unless one is stored, and clears a constant message. A constant text goes in `message`, never in a raw mapping onto `Message`.
+		 Read `get-guidance name=process-send-chat-message` first - it owns the block;
 		 `setConnections` binds the "Connected to" links of the
 		 Activity an element creates and is an UPSERT keyed on `column`, so columns you do not list are left alone,
 		 and `clearConnections` unbinds them). An `addMapping` with a `value` on a Lookup parameter takes a bare

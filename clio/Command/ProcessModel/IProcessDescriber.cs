@@ -609,6 +609,9 @@ public sealed class DescribedElement {
 	/// for this element (for example <c>usertask</c>, <c>endevent</c>, <c>signalstart</c>, <c>startevent</c>) — the
 	/// round-trippable counterpart of <see cref="Type"/> (which is the non-consumable .NET class name). For a user
 	/// task this is the generic <c>usertask</c> token; the specific task is in <see cref="UserTaskName"/>.
+	/// <para>Absent (<c>null</c>) for an element the server reports read-only, because no build token produces it - from
+	/// CrtProcessBuilder 1.6.6.187 a message start among them. A caller that decides what an element is from this token
+	/// falls back to <see cref="Type"/> then (<c>ManagerMap.ResolveRuntimeType</c>).</para>
 	/// </summary>
 	[JsonPropertyName("buildType")]
 	public string BuildType { get; set; }
@@ -658,6 +661,17 @@ public sealed class DescribedElement {
 	/// <summary>For a signal start element: the record-event trigger (entity + change type). Null otherwise.</summary>
 	[JsonPropertyName("signal")]
 	public DescribedSignal Signal { get; set; }
+
+	/// <summary>
+	/// For a top-level timer start (<c>ProcessSchemaStartTimerEvent</c>, <c>buildType</c> <c>timerstart</c>): its
+	/// <c>timer</c> block read from the element, with the live scheduler state. <c>null</c> for every other element, a
+	/// timer inside an event sub-process included, and on a server that predates the element.
+	/// <para>The write members read back in their write shape, so the block is sent back unchanged to
+	/// <c>addElement</c> or <c>setTimer</c>; <c>storedCron</c>, <c>designerKind</c> and <c>scheduled</c> are
+	/// describe-only and draw a warning there. See <see cref="DescribedTimer"/>.</para>
+	/// </summary>
+	[JsonPropertyName("timer")]
+	public DescribedTimer Timer { get; set; }
 
 	/// <summary>
 	/// The element's data source filter (a signal start's <c>EntityFilters</c> or a data-operation element's
@@ -863,6 +877,18 @@ public sealed class DescribedElement {
 	/// </summary>
 	[JsonPropertyName("webService")]
 	public DescribedWebService WebService { get; set; }
+
+	/// <summary>
+	/// For a Send chat message element (<c>SendChatMessageUserTask</c>, <c>buildType</c> <c>sendchatmessage</c>): its
+	/// <c>chatMessage</c> block read from the element. <c>null</c> for every other element and on a server that
+	/// predates the element.
+	/// <para>Every write member reads back in a form the write side accepts, so the block is sent back unchanged; the
+	/// describe-only members - <c>templateName</c>, <c>outputs</c> and <c>issues</c> - draw a warning there. In template
+	/// mode <c>message</c> is not reported (the designer copies the template body into it and the run ignores it).
+	/// See <see cref="DescribedChatMessage"/>.</para>
+	/// </summary>
+	[JsonPropertyName("chatMessage")]
+	public DescribedChatMessage ChatMessage { get; set; }
 
 	/// <summary>
 	/// Captures every other field the server reports on an element so the description round-trips losslessly:
@@ -1822,6 +1848,161 @@ public sealed class DescribedSignal {
 	public List<string> ChangedColumns { get; set; }
 }
 
+/// <summary>
+/// The schedule of a timer start read back in the <c>timer</c> block vocabulary (ENG-91849). Mirrors the server's
+/// <c>DescribeTimerInfo</c>: only the members the schedule kind uses are reported, so a described block copied into a
+/// build or an <c>addElement</c> rebuilds the same stored properties for a timer whose window is in the future.
+/// </summary>
+/// <remarks>
+/// When the stored cron does not have the shape the designer stores for the stored kind, <see cref="Schedule"/> is
+/// <c>cron</c>, <see cref="Cron"/> carries the stored string and <see cref="DesignerKind"/> names the kind the element
+/// claims. A designer element never configured is <c>schedule: cron</c> with <see cref="DesignerKind"/> <c>empty</c> and
+/// no <see cref="Cron"/>; a once timer that also stores a stray cron is still <c>once</c>. Dates are wall clock in
+/// <see cref="TimeZone"/>, <c>yyyy-MM-ddTHH:mm:ss</c>.
+/// </remarks>
+public sealed class DescribedTimer {
+
+	/// <summary><c>once</c>, <c>minute</c>, <c>hour</c>, <c>day</c>, <c>week</c>, <c>month</c>, <c>year</c> or <c>cron</c>.</summary>
+	[JsonPropertyName("schedule")]
+	public string Schedule { get; set; }
+
+	/// <summary>The calendar-aligned cron step of a <c>minute</c>, <c>hour</c>, <c>day</c> or <c>month</c> schedule.</summary>
+	[JsonPropertyName("every")]
+	public int? Every { get; set; }
+
+	/// <summary>The time of day, <c>HH:mm</c>, of a <c>day</c>, <c>week</c>, <c>month</c> or <c>year</c> schedule.</summary>
+	[JsonPropertyName("at")]
+	public string At { get; set; }
+
+	/// <summary>The first hour of a <c>minute</c> / <c>hour</c> window, inclusive.</summary>
+	[JsonPropertyName("fromHour")]
+	public int? FromHour { get; set; }
+
+	/// <summary>The last hour of a <c>minute</c> / <c>hour</c> window, inclusive.</summary>
+	[JsonPropertyName("toHour")]
+	public int? ToHour { get; set; }
+
+	/// <summary>The weekdays of a <c>week</c> schedule (<c>sun</c> ... <c>sat</c>), in week order.</summary>
+	[JsonPropertyName("daysOfWeek")]
+	public List<string> DaysOfWeek { get; set; }
+
+	/// <summary>The day of the month as a string - <c>"1"</c>..<c>"31"</c>, or <c>"last"</c> for a month schedule.</summary>
+	[JsonPropertyName("dayOfMonth")]
+	public string DayOfMonth { get; set; }
+
+	/// <summary>The Nth weekday of a <c>month</c> or <c>year</c> schedule.</summary>
+	[JsonPropertyName("weekday")]
+	public DescribedTimerWeekday Weekday { get; set; }
+
+	/// <summary>The work day of a <c>month</c> schedule: <c>first</c> or <c>last</c>.</summary>
+	[JsonPropertyName("workday")]
+	public string Workday { get; set; }
+
+	/// <summary>The month (1..12) of a <c>year</c> schedule.</summary>
+	[JsonPropertyName("month")]
+	public int? Month { get; set; }
+
+	/// <summary>
+	/// The Quartz cron of a <c>cron</c> schedule; the other kinds report <see cref="StoredCron"/> only. Absent for a
+	/// never-configured designer element (<see cref="DesignerKind"/> <c>empty</c>), although it reads as <c>cron</c>.
+	/// </summary>
+	[JsonPropertyName("cron")]
+	public string Cron { get; set; }
+
+	/// <summary>The once instant, or the start of the validity window; absent when none is stored.</summary>
+	[JsonPropertyName("start")]
+	public string Start { get; set; }
+
+	/// <summary>The end of the validity window; absent when none is stored.</summary>
+	[JsonPropertyName("end")]
+	public string End { get; set; }
+
+	/// <summary>The <c>TimeZone</c> lookup Code the timer runs in; <c>UTC</c> when the element stores none.</summary>
+	[JsonPropertyName("timeZone")]
+	public string TimeZone { get; set; }
+
+	/// <summary>The designer's "Repeat on misfire"; stored and read back, it changes nothing at run time.</summary>
+	[JsonPropertyName("repeatOnMisfire")]
+	public bool? RepeatOnMisfire { get; set; }
+
+	/// <summary>Describe-only: the cron exactly as stored; absent for a once timer, which stores none.</summary>
+	[JsonPropertyName("storedCron")]
+	public string StoredCron { get; set; }
+
+	/// <summary>Describe-only: the kind the element stores when its cron does not have that kind's designer shape.</summary>
+	[JsonPropertyName("designerKind")]
+	public string DesignerKind { get; set; }
+
+	/// <summary>
+	/// Describe-only: whether the platform scheduler holds this version's job, and when it fires. Live state, not
+	/// content: it is left out of the content checksum and of a write's change list (<c>ProcessDigest</c>).
+	/// </summary>
+	[JsonPropertyName("scheduled")]
+	public DescribedTimerSchedule Scheduled { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>The Nth weekday of a timer's <c>month</c> or <c>year</c> schedule.</summary>
+public sealed class DescribedTimerWeekday {
+
+	/// <summary><c>first</c> ... <c>fifth</c> (year only), or <c>last</c> (month only).</summary>
+	[JsonPropertyName("position")]
+	public string Position { get; set; }
+
+	/// <summary><c>sun</c> ... <c>sat</c>.</summary>
+	[JsonPropertyName("day")]
+	public string Day { get; set; }
+
+	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// What the platform scheduler holds for a described timer start (the server's <c>DescribeTimerScheduleState</c>).
+/// Fire times are UTC, <c>yyyy-MM-ddTHH:mm:ssZ</c>.
+/// </summary>
+public sealed class DescribedTimerSchedule {
+
+	/// <summary>
+	/// <c>scheduled</c>, or why not: <c>processDisabled</c>, <c>notActiveVersion</c>, <c>staleTrigger</c> (a job of
+	/// another version, a trigger that differs from the stored timer, or one the scheduler does not run - not in the
+	/// <c>Normal</c> state or with no next fire ahead; a re-save fixes it), <c>noJob</c> or <c>schedulerUnavailable</c>.
+	/// </summary>
+	[JsonPropertyName("state")]
+	public string State { get; set; }
+
+	/// <summary>The next fire time of the trigger the scheduler holds; absent when none.</summary>
+	[JsonPropertyName("nextFireTimeUtc")]
+	public string NextFireTimeUtc { get; set; }
+
+	/// <summary>The previous fire time; absent when the trigger never fired.</summary>
+	[JsonPropertyName("previousFireTimeUtc")]
+	public string PreviousFireTimeUtc { get; set; }
+
+	/// <summary>For <c>notActiveVersion</c>: the next run of the same timer in the active version.</summary>
+	[JsonPropertyName("activeVersionNextFireTimeUtc")]
+	public string ActiveVersionNextFireTimeUtc { get; set; }
+
+	/// <summary>
+	/// One sentence on what differs or failed (<c>staleTrigger</c>, <c>noJob</c>, <c>schedulerUnavailable</c>), or, for
+	/// <c>processDisabled</c> on a version that is not the active one, that it must be activated as well; wording, not a
+	/// value to parse.
+	/// </summary>
+	[JsonPropertyName("detail")]
+	public string Detail { get; set; }
+
+	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
 /// <summary>A data source filter group read back from an element — a recursive AND/OR tree of conditions.</summary>
 public class DescribedFilterGroup {
 	/// <summary>How the members combine: <c>and</c> or <c>or</c>.</summary>
@@ -2773,6 +2954,79 @@ public sealed class DescribedWebServiceParameter {
 	public List<DescribedWebServiceParameter> Items { get; set; }
 
 	/// <summary>Anything the server reports about a parameter that this model does not declare.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// A Send chat message element read back in the <c>chatMessage</c> block vocabulary. Mirrors the server's
+/// <c>DescribeSendChatMessageInfo</c>. Every write member reads back in a form the write side accepts, so a described
+/// block replays unchanged - a provider (WhatsApp) template id included, which re-applies as a no-op on setElement
+/// although a NEW one cannot be written; <see cref="TemplateName"/>, <see cref="Outputs"/> and <see cref="Issues"/> are
+/// describe-only.
+/// </summary>
+public sealed class DescribedChatMessage {
+
+	/// <summary>
+	/// The chat channel the message is sent from (the element's <c>Channel</c>), in the shared value-source shape: a
+	/// constant channel reads back as its record id in <c>value</c> with its name in the describe-only <c>display</c>, a
+	/// system setting as its <c>[#SysSettings.…#]</c> expression.
+	/// </summary>
+	[JsonPropertyName("from")]
+	public DescribedFileProcessingValueSource From { get; set; }
+
+	/// <summary>The ONE contact the message is sent to (the element's <c>Contact</c>), in the same shape as <see cref="From"/>.</summary>
+	[JsonPropertyName("to")]
+	public DescribedFileProcessingValueSource To { get; set; }
+
+	/// <summary><c>template</c> or <c>custom</c>; an unset message type runs as <c>template</c>.</summary>
+	[JsonPropertyName("messageSource")]
+	public string MessageSource { get; set; }
+
+	/// <summary>
+	/// The chat template as stored: the <c>[#Lookup.…#]</c> macro of a message template of type "Chat template". A
+	/// provider (WhatsApp) template picked in the designer is reported as its raw id; re-sent unchanged it is a no-op, but
+	/// this tool cannot write a new one. Not reported when the message type is bound to a source other than a constant,
+	/// because the mode is then decided at run time.
+	/// </summary>
+	[JsonPropertyName("template")]
+	public string Template { get; set; }
+
+	/// <summary>Describe-only: the template's name.</summary>
+	[JsonPropertyName("templateName")]
+	public string TemplateName { get; set; }
+
+	/// <summary>The custom message text in the profile culture; not reported in template mode.</summary>
+	[JsonPropertyName("message")]
+	public string Message { get; set; }
+
+	/// <summary>
+	/// The stored ignore-errors flag: <c>false</c> - the designer's untouched box included - means a failed send stops
+	/// the process. <c>null</c> when the flag is bound to a process parameter or a formula, so its value is decided at
+	/// run time; the element's generic <c>parameters</c> show the binding.
+	/// </summary>
+	[JsonPropertyName("ignoreErrors")]
+	public bool? IgnoreErrors { get; set; }
+
+	/// <summary>
+	/// The column values set on the created chat (<c>OmniChat</c>), in the <c>changeData</c> values-entry shape; kept
+	/// as raw JSON because clio declares no typed model of that entry.
+	/// </summary>
+	[JsonPropertyName("columnValues")]
+	public List<JsonElement> ColumnValues { get; set; }
+
+	/// <summary>Describe-only: the element's outputs, <c>SendStatus</c> (<c>Sent</c> or <c>Error</c>) and <c>SendStatusDetails</c>, listed even when unmapped.</summary>
+	[JsonPropertyName("outputs")]
+	public List<string> Outputs { get; set; }
+
+	/// <summary>Describe-only: what is left unconfigured (no channel, no contact, no template, an empty message).</summary>
+	[JsonPropertyName("issues")]
+	public List<string> Issues { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement> AdditionalData { get; set; }
 }

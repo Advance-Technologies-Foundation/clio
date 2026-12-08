@@ -46,6 +46,10 @@ namespace Clio.Command {
 		private const string AddonSchemaManagerName = "AddonSchemaManager";
 		private const string ByManagerFilterKey = "byManager";
 		private const string ByNameFilterKey = "byName";
+		private const string ByUIdFilterKey = "byUId";
+		private const string SysPackageNameColumnPath = "SysPackage.Name";
+		private const string SysPackageUIdColumnPath = "SysPackage.UId";
+		private const string SchemaMetadataQueryFailedMessage = "Failed to query schema metadata";
 		private const string PackageNameColumn = "PackageName";
 		private const int ComparisonTypeEqual = 3;
 
@@ -78,7 +82,8 @@ namespace Clio.Command {
 		private static (JArray rows, bool success, string transportError) ExecuteSelectQuery(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
-			JObject query) {
+			JObject query,
+			bool requireRowsArray = false) {
 			string url = serviceUrlBuilder.Build(SelectQueryUrl);
 			string responseJson;
 			try {
@@ -101,9 +106,13 @@ namespace Clio.Command {
 					SelectQueryOperationName, url, responseJson, parseException));
 			}
 
-			return ReadSuccessFlag(response)
-				? (response["rows"] as JArray ?? new JArray(), true, null)
-				: (new JArray(), false, null);
+			if (!ReadSuccessFlag(response))
+				return (new JArray(), false, null);
+			if (response["rows"] is JArray rows)
+				return (rows, true, null);
+			return requireRowsArray
+				? (new JArray(), false, $"{SelectQueryOperationName} at {url} reported success without a rows array.")
+				: (new JArray(), true, null);
 		}
 
 		/// <summary>
@@ -237,22 +246,55 @@ namespace Clio.Command {
 			string packageUId) {
 			if (string.IsNullOrWhiteSpace(schemaName) || string.IsNullOrWhiteSpace(packageUId))
 				return (null, null);
-			var query = new JObject {
-				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(
-					(ByNameFilterKey, BuildEqFilter("Name", 1, schemaName)),
-					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName)),
-					("byPackage", BuildEqFilter("SysPackage.UId", 0, packageUId))),
-				[ColumnsKey] = BuildUIdColumnSelection(),
-				[RowCountKey] = 1
-			};
-			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, BuildExistingSchemaInPackageQuery(schemaName, packageUId));
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
 				return (null, "Failed to query schema metadata in target package.");
 			return (rows.Count > 0 ? rows[0]?["UId"]?.ToString() : null, null);
 		}
+
+		/// <summary>
+		/// Strict form of <see cref="QueryExistingSchemaInPackage"/> for a check whose "absent" answer authorizes a
+		/// write: absence is proven only by a successful response that carries an empty <c>rows</c> array. A
+		/// response without a <c>rows</c> array, or a returned row whose <c>UId</c> is not a valid GUID, is an
+		/// inconclusive read and comes back as an error, never as "absent".
+		/// </summary>
+		/// <returns>The existing schema UId (<c>null</c> when proven absent), or the error that made the read
+		/// inconclusive.</returns>
+		internal static (string uId, string error) QueryExistingSchemaInPackageStrict(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaName,
+			string packageUId) {
+			if (string.IsNullOrWhiteSpace(schemaName) || string.IsNullOrWhiteSpace(packageUId))
+				return (null, "The page schema name or the target package UId is unknown.");
+			var (rows, success, error) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, BuildExistingSchemaInPackageQuery(schemaName, packageUId),
+				requireRowsArray: true);
+			if (error is not null)
+				return (null, error);
+			if (!success)
+				return (null, "Failed to query schema metadata in target package.");
+			if (rows.Count == 0)
+				return (null, null);
+			string uId = rows[0]?["UId"]?.ToString();
+			return Guid.TryParse(uId, out Guid parsed) && parsed != Guid.Empty
+				? (uId, null)
+				: (null, "The schema metadata query returned a row without a valid UId.");
+		}
+
+		private static JObject BuildExistingSchemaInPackageQuery(string schemaName, string packageUId) =>
+			new() {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup(
+					(ByNameFilterKey, BuildEqFilter("Name", 1, schemaName)),
+					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName)),
+					("byPackage", BuildEqFilter(SysPackageUIdColumnPath, 0, packageUId))),
+				[ColumnsKey] = BuildUIdColumnSelection(),
+				[RowCountKey] = 1
+			};
 
 		internal static string QueryPackageName(
 			IApplicationClient applicationClient,
@@ -279,7 +321,7 @@ namespace Clio.Command {
 			}
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackage", [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(("byUId", BuildEqFilter("UId", 0, packageUId))),
+				[FiltersKey] = BuildFilterGroup((ByUIdFilterKey, BuildEqFilter("UId", 0, packageUId))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						["Name"] = new JObject { [ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "Name" } }
@@ -419,6 +461,45 @@ namespace Clio.Command {
 			return (columnUIds, null);
 		}
 
+		/// <summary>
+		/// Sends a designer request keeping the HTTP status, and parses the answer; an answer that is not JSON
+		/// is recorded as the site's refusal before the parser's exception leaves, because it fails the call.
+		/// </summary>
+		/// <param name="client">The client to send through.</param>
+		/// <param name="url">The designer endpoint.</param>
+		/// <param name="body">The JSON request body.</param>
+		/// <param name="recordRefusal">Whether a non-JSON answer is recorded; <see langword="false"/> for an
+		/// advisory read whose failure the caller tolerates.</param>
+		/// <param name="soleWrite">Whether this request is the call's sole write, so a non-JSON refusal is recorded
+		/// through <see cref="SiteResponseCapture.RecordRefusalOfSoleWrite"/>; the caller guarantees what that
+		/// method requires. The request is always sent with a single attempt.</param>
+		/// <param name="replayAllowed">Whether an expired-session answer may re-send the request after signing in
+		/// again; <see langword="false"/> for a save whose pre-save check must not be bypassed by a replay (a
+		/// <c>require-checksum</c> save): the session is refreshed, the expired-session answer is returned, and the
+		/// request is not sent again.</param>
+		/// <returns>The parsed answer, and the answer as sent back for the caller to record when it refuses.</returns>
+		internal static (JObject Parsed, SiteHttpResponse Answer) PostDesignerRequest(IApplicationClient client,
+			string url, string body, bool recordRefusal = true, bool soleWrite = false, bool replayAllowed = true) {
+			SiteHttpResponse answer = replayAllowed
+				? SiteCall.Post(client, url, body, maxAttempts: DesignerRequestAttempts)
+				: SiteCall.NonReplayablePost(client, url, body, maxAttempts: DesignerRequestAttempts);
+			try {
+				return (JObject.Parse(answer.Body ?? string.Empty), answer);
+			}
+			catch (JsonReaderException) {
+				if (soleWrite) {
+					SiteResponseCapture.RecordRefusalOfSoleWrite(answer, DesignerRequestAttempts);
+				}
+				else if (recordRefusal) {
+					SiteResponseCapture.RecordRefusal(answer);
+				}
+				throw;
+			}
+		}
+
+		/// <summary>The attempt count of every <see cref="PostDesignerRequest"/>: one, never retried.</summary>
+		internal const int DesignerRequestAttempts = 1;
+
 		internal static string ParseSaveErrorMessage(JObject saveResponse, string defaultMessage) {
 			string errorMessage = defaultMessage;
 			if (saveResponse["errorInfo"] is JObject errorInfo) {
@@ -438,6 +519,48 @@ namespace Clio.Command {
 		}
 
 		/// <summary>
+		/// Queries the <c>SysSchema</c> row of one schema layer: the schema <paramref name="schemaUId"/> stored in
+		/// the package <paramref name="packageName"/>. Unlike <see cref="QuerySysSchemaRowByUId"/> it does not
+		/// filter by schema manager, so it answers for any schema type, and it pins the package because the same
+		/// schema UId can be stored in several packages.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier.</param>
+		/// <param name="packageName">Name of the package that stores the layer.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The matching row, or <c>null</c> with a non-empty error when the query fails or no row matches.</returns>
+		internal static (JToken row, string error) QuerySysSchemaLayerRow(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			Guid schemaUId,
+			string packageName,
+			params (string alias, string path)[] columns) {
+			var columnsItems = new JObject();
+			foreach ((string alias, string path) in columns) {
+				columnsItems[alias] = new JObject {
+					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
+				};
+			}
+			var query = new JObject {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup(
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId.ToString())),
+					("byPackage", BuildEqFilter(SysPackageNameColumnPath, 1, packageName))),
+				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
+				[RowCountKey] = 1
+			};
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, SchemaMetadataQueryFailedMessage);
+			if (rows.Count == 0)
+				return (null, $"Schema '{schemaUId}' not found in package '{packageName}'");
+			return (rows[0], null);
+		}
+
+		/// <summary>
 		/// Queries a single <c>SysSchema</c> row by schema <c>UId</c> via the DataService SelectQuery endpoint.
 		/// </summary>
 		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
@@ -450,28 +573,150 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaUId,
 			params (string alias, string path)[] columns) {
-			var columnsItems = new JObject();
-			foreach ((string alias, string path) in columns) {
-				columnsItems[alias] = new JObject {
-					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
-				};
-			}
-			var query = new JObject {
-				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, schemaUId)),
-					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))),
-				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
-				[RowCountKey] = 1
-			};
+			(JToken row, string error, _) = QuerySysSchemaRowByUIdWithStatus(
+				applicationClient, serviceUrlBuilder, schemaUId, columns);
+			return (row, error);
+		}
+
+		/// <summary>
+		/// Same query as <see cref="QuerySysSchemaRowByUId"/>, and also tells a schema that does not exist apart
+		/// from a query that failed, without matching the error text.
+		/// </summary>
+		/// <returns>
+		/// The first matching row; or <c>null</c> with a non-empty error and <c>notFound</c> = <c>true</c> when the
+		/// query succeeded and no row matched; or <c>null</c> with a non-empty error and <c>notFound</c> =
+		/// <c>false</c> when the query itself failed.
+		/// </returns>
+		internal static (JToken row, string error, bool notFound) QuerySysSchemaRowByUIdWithStatus(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) =>
+			QuerySysSchemaRowByUIdWithStatus(applicationClient, serviceUrlBuilder, schemaUId, false, columns);
+
+		/// <summary>
+		/// Same as <see cref="QuerySysSchemaRowByUIdWithStatus(IApplicationClient, IServiceUrlBuilder, string, (string alias, string path)[])"/>;
+		/// with <paramref name="requireRowsArray"/> a successful response without a <c>rows</c> array is a failed
+		/// query (<c>notFound</c> = <c>false</c>), never "no row matched". A check whose "not found" answer drives a
+		/// verdict (require-checksum reports <c>schema-deleted-externally</c> from it) needs that strict form.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="requireRowsArray">Whether a successful response must carry a <c>rows</c> array.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		internal static (JToken row, string error, bool notFound) QuerySysSchemaRowByUIdWithStatus(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			bool requireRowsArray,
+			params (string alias, string path)[] columns) {
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, 1, columns);
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, query, requireRowsArray);
+			if (transportError is not null)
+				return (null, transportError, false);
+			if (!success)
+				return (null, SchemaMetadataQueryFailedMessage, false);
+			if (rows.Count == 0)
+				return (null, $"Schema '{schemaUId}' not found", true);
+			return (rows[0], null, false);
+		}
+
+		/// <summary>
+		/// Same as <see cref="QuerySysSchemaRowByUId"/>, scoped to the package that holds the row when
+		/// <paramref name="packageUId"/> is known: the same schema UId can be stored in several packages, and
+		/// the UId-only query returns whichever row comes first. A blank <paramref name="packageUId"/> falls back
+		/// to the UId-only query.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="packageUId">UId of the package that holds the row, or blank when unknown.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The first matching row, or <c>null</c> with a non-empty error.</returns>
+		internal static (JToken row, string error) QuerySysSchemaRowByUIdInPackage(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			string packageUId,
+			params (string alias, string path)[] columns) {
+			if (string.IsNullOrWhiteSpace(packageUId))
+				return QuerySysSchemaRowByUId(applicationClient, serviceUrlBuilder, schemaUId, columns);
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, packageUId, 1, columns);
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
-				return (null, "Failed to query schema metadata");
-			if (rows.Count == 0)
-				return (null, $"Schema '{schemaUId}' not found");
-			return (rows[0], null);
+				return (null, SchemaMetadataQueryFailedMessage);
+			return rows.Count == 0 ? (null, $"Schema '{schemaUId}' not found in package '{packageUId}'") : (rows[0], null);
+		}
+
+		/// <summary>
+		/// Returns EVERY client unit <c>SysSchema</c> row with the given UId, each with the UId of the package that
+		/// holds it in the <see cref="SchemaPackageUIdColumn"/> column. Strict: a successful response without a
+		/// <c>rows</c> array is a failed query. A require-checksum comparison uses it to compare the row that the
+		/// save overwrites rather than the first row a UId-only query happens to return.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>The rows (possibly empty), or <c>null</c> with a non-empty error when the query failed.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByUIdStrict(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) {
+			(string alias, string path)[] withPackage = [.. columns, (SchemaPackageUIdColumn, SysPackageUIdColumnPath)];
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, -1, withPackage);
+			var (rows, success, transportError) = ExecuteSelectQuery(
+				applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
+			if (transportError is not null)
+				return (null, transportError);
+			return success ? (rows, null) : (null, SchemaMetadataQueryFailedMessage);
+		}
+
+		/// <summary>
+		/// Queries every client unit <c>SysSchema</c> row of a schema <c>UId</c>. The same UId can be stored in
+		/// several packages, so a caller that must read the layer of one package picks the row by its package.
+		/// </summary>
+		/// <param name="applicationClient">Authenticated Creatio HTTP client.</param>
+		/// <param name="serviceUrlBuilder">Environment-aware URL builder.</param>
+		/// <param name="schemaUId">Schema identifier (GUID string) used as the filter value.</param>
+		/// <param name="columns">Column projections as (alias, columnPath) pairs.</param>
+		/// <returns>At least one row, or <c>null</c> with a non-empty error when the query fails or no row matches.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByUId(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaUId,
+			params (string alias, string path)[] columns) {
+			JObject query = BuildSysSchemaByUIdQuery(schemaUId, null, AllRows, columns);
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, SchemaMetadataQueryFailedMessage);
+			return rows.Count == 0 ? (null, $"Schema '{schemaUId}' not found") : (rows, null);
+		}
+
+		/// <summary>Alias of the package UId column in <see cref="QuerySysSchemaRowsByUIdStrict"/> rows.</summary>
+		internal const string SchemaPackageUIdColumn = "PackageUId";
+
+		private static JObject BuildSysSchemaByUIdQuery(string schemaUId, string packageUId, int rowCount,
+			(string alias, string path)[] columns) {
+			var filters = new List<(string key, JObject filter)> {
+				(ByUIdFilterKey, BuildEqFilter("UId", 0, schemaUId)),
+				(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, ClientUnitSchemaManagerName))
+			};
+			if (!string.IsNullOrWhiteSpace(packageUId))
+				filters.Add(("bySchemaPackage", BuildEqFilter(SysPackageUIdColumnPath, 0, packageUId)));
+			return new JObject {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup([.. filters]),
+				[ColumnsKey] = BuildColumnSelection(columns),
+				[RowCountKey] = rowCount
+			};
 		}
 
 		/// <summary>
@@ -490,12 +735,12 @@ namespace Clio.Command {
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
 				[FiltersKey] = BuildFilterGroup(
-					("byUId", BuildEqFilter("UId", 0, addonSchemaUId)),
+					(ByUIdFilterKey, BuildEqFilter("UId", 0, addonSchemaUId)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
 				[ColumnsKey] = new JObject {
 					[ItemsKey] = new JObject {
 						[PackageNameColumn] = new JObject {
-							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = "SysPackage.Name" }
+							[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = SysPackageNameColumnPath }
 						}
 					}
 				},
@@ -527,7 +772,7 @@ namespace Clio.Command {
 				[FiltersKey] = BuildFilterGroup(
 					(ByNameFilterKey, BuildEqFilter("Name", 1, addonSchemaName)),
 					(ByManagerFilterKey, BuildEqFilter(ManagerNameColumnPath, 1, AddonSchemaManagerName))),
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"), ("PackageUId", "SysPackage.UId")),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath), ("PackageUId", SysPackageUIdColumnPath)),
 				[RowCountKey] = -1
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
@@ -554,7 +799,7 @@ namespace Clio.Command {
 			IServiceUrlBuilder serviceUrlBuilder) {
 			var query = new JObject {
 				[RootSchemaNameKey] = "SysPackageDependency", [OperationTypeKey] = 0,
-				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, "SysPackage.Name"),
+				[ColumnsKey] = BuildColumnSelection((PackageNameColumn, SysPackageNameColumnPath),
 					("DependsOnPackageName", "DependOnPackage.Name")),
 				[RowCountKey] = -1
 			};
@@ -580,10 +825,32 @@ namespace Clio.Command {
 			return new JObject { [ItemsKey] = items };
 		}
 
+		/// <summary>The <c>rowCount</c> of <see cref="QuerySysSchemaRows"/> that returns every row.</summary>
+		internal const int AllRows = -1;
+
 		internal static (JToken row, string error) QuerySysSchemaRow(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			string schemaName,
+			params (string alias, string path)[] columns) {
+			(JArray rows, string error) = QuerySysSchemaRows(applicationClient, serviceUrlBuilder, schemaName, 1, columns);
+			return (rows?[0], error);
+		}
+
+		/// <summary>
+		/// Reads the client-unit <c>SysSchema</c> rows of a page name, one per package variant, in no set order.
+		/// </summary>
+		/// <param name="applicationClient">Client of the target environment.</param>
+		/// <param name="serviceUrlBuilder">URL builder of the target environment.</param>
+		/// <param name="schemaName">The page schema name.</param>
+		/// <param name="rowCount">The most rows to return; <see cref="AllRows"/> returns them all.</param>
+		/// <param name="columns">The columns to select, as (alias, column path).</param>
+		/// <returns>At least one row, or <c>null</c> and the error: a transport failure, a failed query, or no row.</returns>
+		internal static (JArray rows, string error) QuerySysSchemaRows(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaName,
+			int rowCount,
 			params (string alias, string path)[] columns) {
 			var columnsItems = new JObject();
 			foreach ((string alias, string path) in columns) {
@@ -614,7 +881,7 @@ namespace Clio.Command {
 					}
 				},
 				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
-				[RowCountKey] = 1
+				[RowCountKey] = rowCount
 			};
 			// Route through the shared, guarded ExecuteSelectQuery (like QuerySysSchemaRowByUId and every other
 			// lookup in this helper) instead of a raw ExecutePostRequest + JObject.Parse: an expired session that
@@ -625,10 +892,10 @@ namespace Clio.Command {
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)
-				return (null, "Failed to query schema metadata");
+				return (null, SchemaMetadataQueryFailedMessage);
 			if (rows.Count == 0)
 				return (null, $"Schema '{schemaName}' not found");
-			return (rows[0], null);
+			return (rows, null);
 		}
 	}
 }

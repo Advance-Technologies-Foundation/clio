@@ -91,6 +91,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 		_columnManager.Received(1).GetSchemaProperties(options);
 		_logger.Received(1).WriteInfo("Entity schema properties");
 		_logger.Received(1).WriteInfo("Parent schema: BaseEntity");
+		_logger.Received(1).WriteInfo("Use live editing: true");
 		_logger.Received(1).WriteInfo("Own columns");
 		_logger.Received(1).WriteInfo("Inherited columns");
 		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
@@ -129,7 +130,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 			false,
 			false,
 			false,
-			false,
+			null,
 			[
 				new EntitySchemaPropertyColumnInfo(
 					"UsrColumn40",
@@ -148,7 +149,47 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 
 		// Assert
 		result.Should().Be(0, because: "omitting the package must be a valid request that returns the merged schema");
-		_columnManager.Received(1).GetSchemaProperties(options);
+		_columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(received =>
+			received == options && received.ResolveEffectiveLiveEditing));
+		_logger.Received(1).WriteInfo($"Use live editing: {GetEntitySchemaPropertiesCommand.MergedLiveEditingHint}");
+	}
+
+	[Test]
+	[Description("Leaves the effective live-editing read off when an internal caller (sync-schemas convergence) uses GetSchemaProperties for columns only.")]
+	public void GetSchemaProperties_DoesNotRequestEffectiveLiveEditing_WhenCalledInternally() {
+		// Arrange
+		GetEntitySchemaPropertiesOptions options = new() {
+			SchemaName = "Account"
+		};
+
+		// Act
+		_ = _command.GetSchemaProperties(options);
+
+		// Assert
+		options.ResolveEffectiveLiveEditing.Should().BeFalse(
+			because: "only the CLI entry point and the MCP tool pay for the extra full-hierarchy read");
+		_columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(received =>
+			!received.ResolveEffectiveLiveEditing));
+	}
+
+	[Test]
+	[Description("Prints the effective Enable live data update value a merged read resolved, instead of the unknown hint.")]
+	public void Execute_PrintsEffectiveLiveEditing_WhenMergedReadResolvesIt() {
+		// Arrange
+		GetEntitySchemaPropertiesOptions options = new() {
+			SchemaName = "Account"
+		};
+		_columnManager.GetSchemaProperties(options).Returns(new EntitySchemaPropertiesInfo(
+			"Account", null, null, "(merged: all packages)", null, false, "Id", "Name", 1, 0,
+			null, false, false, null, false, null, false, false, false, false, null, true, []));
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a merged read that resolved the flag is a successful read");
+		_logger.Received(1).WriteInfo("Use live editing: true");
+		_logger.DidNotReceive().WriteInfo($"Use live editing: {GetEntitySchemaPropertiesCommand.MergedLiveEditingHint}");
 	}
 
 	[Test]

@@ -95,4 +95,25 @@ public sealed class PageUpdateToolChecksumTests {
 		titleLocalizationsJsonName.Should().Be("title-localizations",
 			"because an unbound map would leave the caption unchanged while the call still reported success");
 	}
+
+	[Test]
+	[Description("ENG-108457: require-checksum reaches PageUpdateOptions.RequireChecksum, and its wire name is \"require-checksum\"; an unbound argument would leave the save silently unchecked.")]
+	public void BuildOptions_ShouldMapRequireChecksum_WhenTheCallerSetsIt() {
+		// Arrange
+		PageUpdateArgs args = CreateArgs("4f3374af") with { RequireChecksum = true };
+		string wireName = typeof(PageUpdateArgs).GetProperty(nameof(PageUpdateArgs.RequireChecksum))!
+			.GetCustomAttributes(typeof(JsonPropertyNameAttribute), false)
+			.Cast<JsonPropertyNameAttribute>()
+			.Single()
+			.Name;
+
+		// Act
+		PageUpdateOptions options = PageUpdateTool.BuildOptions(args);
+		PageUpdateOptions defaults = PageUpdateTool.BuildOptions(CreateArgs("4f3374af"));
+
+		// Assert
+		options.RequireChecksum.Should().BeTrue("because the caller asked for a mandatory conflict check");
+		defaults.RequireChecksum.Should().BeFalse("because the default behaviour must stay unchanged (AC3)");
+		wireName.Should().Be("require-checksum", "because the MCP contract binds the argument by this name");
+	}
 }

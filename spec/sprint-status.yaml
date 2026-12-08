@@ -5146,6 +5146,59 @@ stories:
       - story-eng-105475-soap-web-service-2
       - story-eng-105475-soap-web-service-3
     blocks: []
+  # --- eng-96034-send-chat-message-element (ENG-96034 Send chat message element) - added 2026-11-13 ---
+  - id: story-eng-96034-send-chat-message-element-1
+    title: "Send chat message element: build, describe and refusals through the process builder"
+    feature: "eng-96034-send-chat-message-element"
+    repo: "crt-process-builder + clio-knowledge + clio"
+    size: L
+    # review: the clio PR is open (draft); the BMAD set ships in it because the owner asked for exactly three PRs.
+    status: review
+    jira: ENG-96034
+    file: spec/stories/story-eng-96034-send-chat-message-element-1.md
+    prd: spec/prd/spec-eng-96034-send-chat-message-element.md
+    adr: spec/adr/adr-eng-96034-send-chat-message-element.md
+    test_plan: spec/test-plans/tp-eng-96034-send-chat-message-element.md
+    depends_on: []
+    blocks:
+      - story-eng-96034-send-chat-message-element-2
+      - story-eng-96034-send-chat-message-element-3
+    note: >-
+      ENG-96034 Send chat message element. Owner decisions Q1-Q18 on 2026-11-13. Q13 answered: the
+      process-designer lane (Studio) ran every chat case except the designer-parity case (build 16326369). AC 8 closed
+      on a real Telegram send on 2026-11-16 (Jira comment 590369). Status: review while the clio PR
+      is open; done in the next clio PR that touches this file after the last merge, with only the really
+      ticked Definition of Done boxes. Merge order (human merges): package -> knowledge -> clio.
+  - id: story-eng-96034-send-chat-message-element-2
+    title: "Send chat message element: modify in place (setElement, mode switch, mapping guard)"
+    feature: "eng-96034-send-chat-message-element"
+    repo: "crt-process-builder + clio-knowledge + clio"
+    size: M
+    # review: the clio PR is open (draft); the BMAD set ships in it because the owner asked for exactly three PRs.
+    status: review
+    jira: ENG-96034
+    file: spec/stories/story-eng-96034-send-chat-message-element-2.md
+    prd: spec/prd/spec-eng-96034-send-chat-message-element.md
+    adr: spec/adr/adr-eng-96034-send-chat-message-element.md
+    test_plan: spec/test-plans/tp-eng-96034-send-chat-message-element.md
+    depends_on:
+      - story-eng-96034-send-chat-message-element-1
+    blocks: []
+  - id: story-eng-96034-send-chat-message-element-3
+    title: "Send chat message element: guidance and run-time proof"
+    feature: "eng-96034-send-chat-message-element"
+    repo: "crt-process-builder + clio-knowledge + clio"
+    size: S
+    # review: the clio PR is open (draft); the BMAD set ships in it because the owner asked for exactly three PRs.
+    status: review
+    jira: ENG-96034
+    file: spec/stories/story-eng-96034-send-chat-message-element-3.md
+    prd: spec/prd/spec-eng-96034-send-chat-message-element.md
+    adr: spec/adr/adr-eng-96034-send-chat-message-element.md
+    test_plan: spec/test-plans/tp-eng-96034-send-chat-message-element.md
+    depends_on:
+      - story-eng-96034-send-chat-message-element-1
+    blocks: []
   - id: story-mcp-tool-facts-1
     title: "Each MCP tool says what it does"
     feature: "mcp-tool-facts"
@@ -5195,12 +5248,112 @@ stories:
     test_plan: spec/test-plans/tp-data-binding-path-confinement.md
     depends_on: []
     blocks: []
+  # --- eng-91849-timer-start-element (ENG-91849 Timer start element (start by time / schedule)) - added 2026-11-18 ---
+  - id: story-eng-91849-timer-start-element-1
+    title: "Timer start element: rebundle CrtProcessBuilder and raise the floor"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-1.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on: []
+    blocks:
+      - story-eng-91849-timer-start-element-2
+      - story-eng-91849-timer-start-element-3
+      - story-eng-91849-timer-start-element-4
+      - story-eng-91849-timer-start-element-5
+    note: >-
+      ENG-91849 Timer start element (start by time / schedule). Owner decisions Q1-Q13 on 2026-11-14
+      (Q10 no ceiling raise, Q11 off the digest card). The crt-process-builder and clio-knowledge sides are
+      dependencies in their own repositories, not stories here. The floor is the PR's final cut. Merge order
+      (human merges): package -> knowledge -> clio, after the TeamCity process-designer lane is green.
+  - id: story-eng-91849-timer-start-element-2
+    title: "Timer start element: timer block and setTimer in the key check"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-2.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on:
+      - story-eng-91849-timer-start-element-1
+    blocks:
+      - story-eng-91849-timer-start-element-5
+  - id: story-eng-91849-timer-start-element-3
+    title: "Timer start element: describe, digest, data id and start detection"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-3.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on:
+      - story-eng-91849-timer-start-element-1
+    blocks:
+      - story-eng-91849-timer-start-element-5
+  - id: story-eng-91849-timer-start-element-4
+    title: "Timer start element: tool texts within the payload budget"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-4.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on:
+      - story-eng-91849-timer-start-element-1
+      - story-eng-91849-timer-start-element-6
+    blocks:
+      - story-eng-91849-timer-start-element-5
+  - id: story-eng-91849-timer-start-element-5
+    title: "Timer start element: e2e on a stand"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-5.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on:
+      - story-eng-91849-timer-start-element-1
+      - story-eng-91849-timer-start-element-2
+      - story-eng-91849-timer-start-element-3
+      - story-eng-91849-timer-start-element-4
+    blocks: []
+  - id: story-eng-91849-timer-start-element-6
+    title: "Timer start element: knowledge re-pin, docs and change-summary statements"
+    feature: "eng-91849-timer-start-element"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-91849
+    file: spec/stories/story-eng-91849-timer-start-element-6.md
+    prd: spec/prd/spec-eng-91849-timer-start-element.md
+    adr: spec/adr/adr-eng-91849-timer-start-element.md
+    test_plan: spec/test-plans/tp-eng-91849-timer-start-element.md
+    depends_on: []
+    blocks:
+      - story-eng-91849-timer-start-element-4
 
   # business-rule-set-values-empty-value (ENG-106293), added 2026-12-08.
   # Upstream artifact is a SPEC from /bmad-spec, not a full PRD; there is no ADR - the design decision is recorded
   # inside the spec (C1 reuse BusinessRuleEmptyValueExpression; Non-goals: no Empty type token, no clear-values action).
   # The `adr:` key is therefore absent from these rows on purpose. `test_plan:` points at the qa-planner output
-  # (Phase 4), which is NOT yet written - run `qa-planner business-rule-set-values-empty-value` next.
+  # (Phase 4), written 2026-12-08.
   # GATE: story 4 is a live-stand verification (CAP-05). No type beyond Lookup may be admitted to the clearable set
   # until story 4 records a runtime result for it; an unverified type stays refused.
   # C7: story 3 carries a companion pull request in the `clio-knowledge` repository (libraryVersion + sequence bump);

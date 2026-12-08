@@ -34,7 +34,18 @@ jobs:
               Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue
             }
           }
-          dotnet build-server shutdown 2>$null
+          # Best-effort only. Under Windows PowerShell 5.1 with the runner's
+          # $ErrorActionPreference = 'Stop', any stderr line from a native command
+          # becomes a terminating NativeCommandError even with 2>$null, which failed
+          # release 8.1.0.161 after every server had already shut down successfully.
+          # Cleanup must never block a release, so swallow output, errors and exit code.
+          try {
+            dotnet build-server shutdown *> $null
+          } catch {
+            Write-Host "dotnet build-server shutdown reported: $($_.Exception.Message) (ignored)"
+          }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - uses: actions/checkout@v5
         with:
@@ -219,10 +230,17 @@ jobs:
           }
 
           $reportedVersionText = "$reportedVersion".Trim()
-          $reportedVersionMatch = [regex]::Match($reportedVersionText, "\d+\.\d+\.\d+\.\d+")
+          # `clio info --clio` also prints the auto-updater's notices on the same stream, e.g.
+          # "Tool 'clio' (version '8.1.0.164') is already installed. [INF] - clio:   8.1.0.166" or
+          # "[INF] - clio:   8.1.0.165 Tool 'clio' was successfully updated from version ... to ...".
+          # The first version number in the text is therefore NOT reliably the packaged one (it made
+          # the 8.1.0.166 release fail with "got '8.1.0.164'"). Anchor on the "clio:" label, which
+          # prefixes only the version the tool reports about itself.
+          $reportedVersionMatch = [regex]::Match($reportedVersionText, "clio:\s*(?<v>\d+\.\d+\.\d+\.\d+)")
           if (-not $reportedVersionMatch.Success) {
-            throw "Packaged tool did not contain a semantic version. Output: '$reportedVersionText'."
+            throw "Packaged tool did not report a 'clio: X.Y.Z.W' version. Output: '$reportedVersionText'."
           }
+          $reportedVersionMatch = $reportedVersionMatch.Groups['v']
 
           if ($reportedVersionMatch.Value -ne $version) {
             throw "Packaged tool version mismatch. Expected '$version', got '$($reportedVersionMatch.Value)' from '$reportedVersionText'."
@@ -236,5 +254,8 @@ jobs:
         run: |
           $version = "${{ steps.extract_version.outputs.VERSION }}"
           echo "Publishing clio package version $version to NuGet..."
-          dotnet nuget push ".\output\*.nupkg" --api-key ${{ secrets.CLIO_NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+          # The package is ~110 MB; from the self-hosted runner the default 300 s push
+          # timeout is not always enough (8.1.0.161 timed out mid-upload). --skip-duplicate
+          # keeps a re-run green when an earlier attempt's upload did reach NuGet.
+          dotnet nuget push ".\output\*.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --timeout 1800 --skip-duplicate
           echo "Successfully published clio $version to NuGet!"

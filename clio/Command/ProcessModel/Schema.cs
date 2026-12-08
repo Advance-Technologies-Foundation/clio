@@ -1126,7 +1126,9 @@ public static class ManagerMap{
 		return id switch {
 			"startevent" => EventType.StartEvent,
 			"starteventsignal" or "signalstart" => EventType.StartSignalEvent,
-			"starteventtimer" => EventType.StartTimer,
+			// "timerstart" is the Timer start's build/describe token (ENG-91849, CrtProcessBuilder 1.6.6.187). Every start
+			// token is an exact match here (no prefix arm covers starts), so it needs its own entry, as "signalstart" does.
+			"starteventtimer" or "timerstart" => EventType.StartTimer,
 			"starteventmessage" => EventType.StartMessageEvent,
 			"endevent" => EventType.EndEvent,
 			"exclusivegateway" => EventType.ExclusiveGateway,
@@ -1160,9 +1162,11 @@ public static class ManagerMap{
 			// CrtProcessBuilder 1.6.6.103 builds both and describe emits the token, never the alias. A
 			// descriptor carries a token, not a data-id; the three data-ids (Object/Process/ReportFileProcessingUserTask) end
 			// in the suffix and need no entry.
+			// "sendchatmessage" is the Send chat message element's build token (ENG-96034); its data-id
+			// SendChatMessageUserTask ends in the suffix and needs no entry.
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
 					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
-					or "fileprocessing" or "processfile" => EventType.UserTask,
+					or "fileprocessing" or "processfile" or "sendchatmessage" => EventType.UserTask,
 			var i when i.StartsWith("intermediatecatchevent", StringComparison.Ordinal) => EventType.IntermediateCatchSignalEvent,
 			var i when i.StartsWith("intermediatethrowevent", StringComparison.Ordinal) => EventType.IntermediateThrowSignalEvent,
 			// every system/user action element ends with the "usertask" suffix and is an activity.
@@ -1170,6 +1174,28 @@ public static class ManagerMap{
 			_ => EventType.Unknown
 		};
 	}
+
+	/// <summary>
+	/// Maps a described element's runtime class name (<c>describe-business-process</c>'s <c>type</c>, for example
+	/// <c>ProcessSchemaStartMessageEvent</c>) to its start <see cref="EventType"/>, for an element the server reports
+	/// with no <c>buildType</c>.
+	/// </summary>
+	/// <remarks>
+	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
+	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a message start - which the package does
+	/// not build - is described with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
+	/// decides "is a start" from the build token would stop counting a message start as one.
+	/// </remarks>
+	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>
+	/// <returns>The matching start <see cref="EventType"/>, or <see cref="EventType.Unknown"/>.</returns>
+	public static EventType ResolveRuntimeType(string runtimeType) =>
+		runtimeType?.Trim() switch {
+			"ProcessSchemaStartEvent" => EventType.StartEvent,
+			"ProcessSchemaStartSignalEvent" => EventType.StartSignalEvent,
+			"ProcessSchemaStartTimerEvent" => EventType.StartTimer,
+			"ProcessSchemaStartMessageEvent" => EventType.StartMessageEvent,
+			_ => EventType.Unknown
+		};
 
 	/// <summary>
 	/// Collapses an <see cref="EventType"/> into the coarse <see cref="ProcessElementRole"/> the

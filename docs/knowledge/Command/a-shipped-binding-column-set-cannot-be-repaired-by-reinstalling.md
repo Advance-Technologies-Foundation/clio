@@ -12,8 +12,9 @@ date: 2026-08-19
 binding ships only the columns it was created with and install supplies no default for the rest.
 For local creation, that includes columns requested only through localizations; this does not invent
 a base-row value or change the installer rules below. What
-it does not say is that the mistake is one-way. Every non-key column is written with
-`"IsForceUpdate": false` (spec/data-binding/data-binding.md:75, "Always use false"), and installing a
+it does not say is that the mistake is one-way. Every non-key column of a binding clio creates is written with
+`"IsForceUpdate": false` (spec/data-binding/data-binding.md:75, "Always use false"; a re-save keeps the marks a
+binding already stores, see [`savebinding-replaces-the-stored-column-marks-and-install-type.md`](savebinding-replaces-the-stored-column-marks-and-install-type.md)), and installing a
 package whose version has not changed applies no data rows at all. Correcting the binding and
 reinstalling therefore changes nothing on an environment that already received the broken row.
 

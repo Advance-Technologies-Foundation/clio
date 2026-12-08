@@ -168,12 +168,9 @@
     "Each entry is a known coverage gap, not a permanent exemption: add the fixture and remove the line."
   ],
   "toolsWithoutFixtures": [
-      "clio/Command/McpServer/Tools/ClientUnitSchemaCreateTool.cs",
-      "clio/Command/McpServer/Tools/ClientUnitSchemaUpdateTool.cs",
       "clio/Command/McpServer/Tools/GetTelemetryConsentTool.cs",
       "clio/Command/McpServer/Tools/InstallGateTool.cs",
       "clio/Command/McpServer/Tools/ListCreatioBuildsTool.cs",
-      "clio/Command/McpServer/Tools/SchemaUpdateTool.cs",
       "clio/Command/McpServer/Tools/StartTool.cs",
       "clio/Command/McpServer/Tools/StopTool.cs"
   ],

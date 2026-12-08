@@ -296,10 +296,85 @@ public sealed class ValidatePageToolTests {
 			because: "the mobile path must say the check did not run, as the web path does");
 	}
 
-	private static PageValidateTool CreateTool(IFileSystem? fileSystem = null) => new(
+	private static PageValidateTool CreateTool(IFileSystem? fileSystem = null, IDocumentedRequestCatalog? documented = null) => new(
 		Substitute.For<IMobileComponentInfoCatalog>(),
 		Substitute.For<IComponentInfoCatalog>(),
-		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		fileSystem ?? new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+		documented ?? TestDocumentedRequests.Unavailable());
+
+	private const string UndocumentedSend =
+		"await sdk.HandlerChainService.instance.process({ type: \"crt.SecretInternalRequest\", $context: request.$context });";
+
+	[Test]
+	[Description("validate-page loads the documented requests of the given version and warns on an undocumented one in a page and in a client module")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldWarnOnUndocumentedRequest_FromTheVersionsDocumentedList() {
+		// Arrange
+		IDocumentedRequestCatalog documented = TestDocumentedRequests.Of("crt.HandleViewModelInitRequest");
+		PageValidateTool tool = CreateTool(documented: documented);
+		string page = ValidWebBody
+			.Replace("[]/**SCHEMA_DEPS*/", "[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/")
+			.Replace("()/**SCHEMA_ARGS*/", "(sdk)/**SCHEMA_ARGS*/")
+			.Replace("[]/**SCHEMA_HANDLERS*/", "[{ request: \"crt.HandleViewModelInitRequest\", handler: async (request, next) => {\n"
+				+ UndocumentedSend + "\nreturn next?.handle(request); } }]/**SCHEMA_HANDLERS*/");
+		string module = "define(\"UsrTestModule\", [\"@creatio-devkit/common\"], function(sdk) {\n"
+			+ "async function run(request) {\n" + UndocumentedSend + "\n}\nreturn { run };\n});";
+
+		// Act
+		PageValidateResponse pageResponse = await tool.ValidatePage(new PageValidateArgs(Body: page, Version: "8.2.1"));
+		PageValidateResponse moduleResponse = await tool.ValidatePage(new PageValidateArgs(Body: module, Version: "8.2.1"));
+
+		// Assert
+		await documented.Received(2).LoadCachedAsync("8.2.1", Arg.Any<System.Threading.CancellationToken>());
+		(pageResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
+			because: "the page sends a request the version's documented list does not have");
+		(moduleResponse.Validation.Warnings ?? []).Should().Contain(w => w.Contains("crt.SecretInternalRequest"),
+			because: "a client module is linted with the same documented list");
+		pageResponse.Valid.Should().BeTrue(because: "an undocumented request is a warning, never an error");
+	}
+
+	[Test]
+	[Description("With a cold request cache validate-page returns the syntax diagnostics at once and never asks the registry chain for the network")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReturnSyntaxDiagnostics_WithoutTheNetwork_WhenTheRequestCacheIsCold() {
+		// Arrange
+		IRequestRegistryClient registryClient = Substitute.For<IRequestRegistryClient>();
+		registryClient.TryGetCachedAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>())
+			.Returns((ComponentRegistryFetchResult?)null);
+		Clio.Command.McpServer.Knowledge.IKnowledgeGuidanceSource guidance =
+			Substitute.For<Clio.Command.McpServer.Knowledge.IKnowledgeGuidanceSource>();
+		PageValidateTool tool = CreateTool(documented: new DocumentedRequestCatalog(registryClient, guidance));
+		string body = ValidWebBody.Replace("handlers: /**SCHEMA_HANDLERS*/[]", "handlers: /**SCHEMA_HANDLERS*/[{");
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body, Version: "8.2.1"));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "the body does not parse");
+		(response.Validation.Errors ?? []).Should().NotBeEmpty(because: "the syntax diagnostics are returned");
+		await registryClient.DidNotReceive().GetAsync(Arg.Any<string>(), Arg.Any<System.Threading.CancellationToken>());
+	}
+
+	[TestCase(false, TestName = "documented list unavailable: the rule is listed as skipped with the reason")]
+	[TestCase(true, TestName = "documented list available: nothing is skipped")]
+	[Description("validate-page says when undocumented-platform-api could not run, as lint-page does, instead of looking like a clean run")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldListSkippedRule_WhenTheDocumentedListIsUnavailable(bool available) {
+		// Arrange
+		PageValidateTool tool = CreateTool(documented: available
+			? TestDocumentedRequests.Of("crt.HandleViewModelInitRequest")
+			: TestDocumentedRequests.Unavailable());
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: ValidWebBody, Version: "8.2.1"));
+
+		// Assert
+		if (available) {
+			response.Skipped.Should().BeNull(because: "every rule ran");
+			return;
+		}
+		response.Skipped.Should().ContainSingle(because: "only the documented-request rule depends on the cache")
+			.Which.Should().Be(new LintPageSkippedRule(PageBodyAstLinter.RuleUndocumentedPlatformApi, "not loaded in this test"),
+				because: "the response names the rule and the catalog's reason");
+		response.Valid.Should().BeTrue(because: "a skipped advisory rule does not make the page invalid");
+	}
 
 	private static string BodyFilePath(string schemaName = "TestPage") =>
 		Path.GetFullPath(Path.Combine("workspace", ".clio-pages", schemaName, "body.js"));
@@ -521,6 +596,7 @@ public sealed class ValidatePageToolTests {
 			Substitute.For<IComponentInfoCatalog>(),
 			fileSystem,
 			new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+			TestDocumentedRequests.Unavailable(),
 			httpContextAccessor);
 		PageValidateArgs args = new(BodyFile: BodyFilePath());
 
@@ -946,7 +1022,7 @@ public sealed class ValidatePageToolTests {
 	public async System.Threading.Tasks.Task ValidatePage_WhenVersionProvided_ScopesChartCatalogToThatVersion() {
 		// Arrange
 		IComponentInfoCatalog webCatalog = Substitute.For<IComponentInfoCatalog>();
-		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageValidateTool tool = new(Substitute.For<IMobileComponentInfoCatalog>(), webCatalog, new MockFileSystem(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()), TestDocumentedRequests.Unavailable());
 		string amdBody =
 			"define(\"UsrPage\", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, " +
 			"function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/{ return { " +
@@ -967,5 +1043,72 @@ public sealed class ValidatePageToolTests {
 			.GetArguments()[0];
 		requestedVersion.Should().Be("8.1.5",
 			because: "validate-page must scope its chart-widget pre-flight check to the version the agent passed");
+	}
+
+	[Test]
+	[Description("A client module body (a define() with no page-schema markers) is linted with the code-quality rules and gets no page rule.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldLintClientModule_WhenBodyHasNoPageMarkers() {
+		// Arrange
+		string moduleBody =
+			"define(\"UsrDemoModule\", [\"@creatio-devkit/common\"], function(sdk) {\n" +
+			"  async function save($context) { try { await $context.save(); } catch (e) { console.error(e); } }\n" +
+			"  return { save: save };\n" +
+			"});";
+
+		// Act
+		PageValidateResponse response = await CreateTool().ValidatePage(new PageValidateArgs(Body: moduleBody));
+
+		// Assert
+		response.Valid.Should().BeTrue(because: "a code-quality finding is a warning and a module has no page markers to miss");
+		response.Validation.Errors.Should().BeNull(because: "no page rule applies to a client module");
+		response.Validation.Warnings.Should().ContainSingle(w => w.Contains(PageBodyAstLinter.RuleCatchLogOnly),
+			because: "the module's log-only catch block is reported the way it is on a page");
+		response.Validation.Warnings[0].Should().Be(PageValidateTool.ClientModuleNote,
+			because: "a caller must be able to tell a module result from a page result");
+	}
+
+	[Test]
+	[Description("validate-page returns the designer-readonly-binding warnings of a page with bound read-only rules, and the page stays valid.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReturnDesignerReadonlyWarnings_WithoutRejectingThePage() {
+		// Arrange
+		string body = PageBodyAstLinterQualityTests.Fixture("UsrDemoLine_FormPage.js", "PageLintPoRetest");
+
+		// Act
+		PageValidateResponse response = await CreateTool().ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Validation.MarkersOk.Should().BeTrue(because: "the fixture is a complete page body");
+		(response.Validation.Errors ?? []).Should().NotContain(e => e.Contains(PageBodyAstLinter.RuleDesignerReadonlyBinding),
+			because: "a bound read-only rule is a warning, never an error");
+		response.Validation.Warnings.Count(w => w.Contains(PageBodyAstLinter.RuleDesignerReadonlyBinding)).Should().Be(3,
+			because: "UsrAmount, UsrStatus and UsrComment bind readonly to an attribute");
+	}
+
+	[TestCase("const a = 1;")]
+	[TestCase("define(\"UsrX\", []);")]
+	[TestCase("define(\"UsrX_FormPage\", [], function() { return { viewConfigDiff: [], handlers: [], converters: {}, validators: {} }; });")]
+	[TestCase("define(\"UsrX_FormPage\", [], function() { const schema = { viewConfigDiff: [], handlers: [], converters: {}, validators: {} }; return schema; });")]
+	[Description("A body without page-schema markers that is not a client module - a plain script, a define without a factory, a page that lost its markers - goes down the page path and fails on the markers.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReportMissingMarkers_WhenBodyIsNotAClientModule(string body) {
+		// Act
+		PageValidateResponse response = await CreateTool().ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "a body that is not a client module is validated as a page");
+		response.Validation.MarkersOk.Should().BeFalse(because: "the page path reports the missing page-schema markers");
+		(response.Validation.Warnings ?? []).Should().NotContain(PageValidateTool.ClientModuleNote,
+			because: "the body was not validated as a client module");
+	}
+
+	[Test]
+	[Description("A client-module body that does not parse goes down the page path, which reports the syntax error.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldReportSyntaxError_WhenModuleBodyDoesNotParse() {
+		// Act
+		PageValidateResponse response = await CreateTool().ValidatePage(
+			new PageValidateArgs(Body: "define(\"UsrDemoModule\", [], function() { return {"));
+
+		// Assert
+		response.Valid.Should().BeFalse(because: "a body that does not parse is not valid");
+		response.Validation.JsSyntaxOk.Should().BeFalse(because: "the syntax error is what is wrong with it");
 	}
 }

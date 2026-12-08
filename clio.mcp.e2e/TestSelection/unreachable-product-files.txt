@@ -63,7 +63,6 @@ clio/Command/ConfigureWorkspaceCommand.cs
 clio/Command/CreateInfrastructure.cs
 clio/Command/CustomizeDataProtection.cs
 clio/Command/DeleteInfrastructureCommand.cs
-clio/Command/DeletePackageCommand.cs
 clio/Command/DeployAppCommand.cs
 clio/Command/DeployInfrastructureCommand.cs
 clio/Command/DistributeLicenseCommand.cs
@@ -126,6 +125,8 @@ clio/Command/ScenarioRunnerCommand.cs
 clio/Command/SetFileContentStorageConnectionStringCommand.cs
 clio/Command/ShowDiffEnvironmentsCommand.cs
 clio/Command/ShowLocalEnvironmentsCommand.cs
+clio/Command/SsoSecurityEventsCommand.cs
+clio/Command/SsoSecurityEventsCommands.cs
 clio/Command/SwitchNugetToDllCommand.cs
 clio/Command/SyncDbHubCommand.cs
 clio/Command/TurnFarmModeCommand.cs

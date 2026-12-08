@@ -127,11 +127,13 @@ public sealed class ClioPagesConcurrencyE2ETests {
 
 			// Tripwire, deliberate: when the page has no editable schema in its design package before this
 			// test (see the precondition line above), update-page decides "create the replacing schema" by a
-			// lookup with no lock around lookup-and-save. If both processes took that branch, the package now
-			// holds two schemas of the page, and get-page / update-page (name lookup, one row, no order) can
-			// address different ones afterwards - the leading explanation of the page e2e failures of TeamCity
-			// builds 16330337 and 16330482. Whatever the precondition, after two completed saves get-page must
-			// resolve the one stored schema in the design package, with its checksum.
+			// lookup with no lock around lookup-and-save, so both processes can take that branch. They used to
+			// create two schemas of the page with two random UIds, and get-page / update-page (name lookup, one
+			// row, no order) then addressed different ones - issue #2038, and the leading explanation of the
+			// page e2e failures of TeamCity builds 16330337 and 16330482. Now both send the UId derived from the
+			// design package and the page name (ReplacingSchemaUId), which the platform resolves to one schema.
+			// Whatever the precondition, after two completed saves get-page must resolve the one stored schema
+			// in the design package, with its checksum.
 			using (new AssertionScope()) {
 				afterRace.Should().NotBeNull(
 					because: "the state of '{0}' after the race must be read for the tripwire to prove anything; see the "
@@ -195,7 +197,7 @@ public sealed class ClioPagesConcurrencyE2ETests {
 
 			ConcurrentBag<string> unparseableReads = [];
 			int successfulReads = 0;
-			int sharingViolations = 0;
+			int refusedReads = 0;
 			using CancellationTokenSource stopReading = new();
 
 			Task reader = Task.Run(() => {
@@ -208,10 +210,13 @@ public sealed class ClioPagesConcurrencyE2ETests {
 						} catch (JsonException) {
 							unparseableReads.Add(content.Length > 200 ? content[..200] : content);
 						}
-					} catch (IOException) {
-						// A momentary sharing violation is a different outcome from a torn document: the
-						// reader simply did not get the file, so it cannot have observed a broken one.
-						Interlocked.Increment(ref sharingViolations);
+					} catch (Exception refusal) when (refusal is IOException or UnauthorizedAccessException) {
+						// A momentary refusal is a different outcome from a torn document: the reader simply
+						// did not get the file, so it cannot have observed a broken one. On Windows it comes in
+						// two shapes — a sharing violation (IOException) while the replacing handle is open,
+						// and access denied (UnauthorizedAccessException, NOT an IOException) while the
+						// destination is delete-pending during the atomic replace (GitHub issue #2040).
+						Interlocked.Increment(ref refusedReads);
 					}
 				}
 			});
@@ -235,7 +240,7 @@ public sealed class ClioPagesConcurrencyE2ETests {
 			unparseableReads.Should().BeEmpty(
 				because: "the documented policy is last-write-wins, which is only safe if a reader can never catch a half-written session — Playwright loads this file directly and fails on truncated JSON");
 			successfulReads.Should().BeGreaterThan(0,
-				because: $"the reader must actually have read the file for the assertion above to mean anything (sharing violations observed: {sharingViolations})");
+				because: $"the reader must actually have read the file for the assertion above to mean anything (refused reads observed: {refusedReads})");
 			string finalContent = File.ReadAllText(sessionPath);
 			payloads.Should().Contain(finalContent,
 				because: "last write wins: the surviving file must be exactly one writer's payload, never a blend of two");

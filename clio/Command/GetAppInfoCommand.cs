@@ -71,7 +71,8 @@ public sealed class GetAppInfoCommand(
 			? string.Empty
 			: $" v{result.ApplicationVersion}";
 		logger.WriteInfo($"Application: {result.ApplicationName} ({result.ApplicationCode}){version}");
-		logger.WriteInfo($"Package: {result.PackageName}");
+		string packageRole = string.IsNullOrWhiteSpace(result.PackageRole) ? string.Empty : $" ({result.PackageRole})";
+		logger.WriteInfo($"Package: {result.PackageName}{packageRole}");
 		if (result.Entities.Count == 0) {
 			return;
 		}
