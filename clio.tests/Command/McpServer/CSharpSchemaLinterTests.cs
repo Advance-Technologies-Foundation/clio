@@ -177,6 +177,42 @@ internal class CSharpSchemaLinterTests {
 	}
 
 	[Test]
+	[Description("Brace depth is tracked across nested namespaces and closed type blocks: only namespace-level types count")]
+	public void SchemaPrefix_ShouldReport_TypesAtNamespaceLevel_AcrossNestedNamespacesAndClosedBlocks() {
+		// Arrange
+		string source = "namespace A {\n"
+			+ " namespace B {\n  public class Inner1 { }\n }\n"
+			+ " public class Outer1 { public class NestedX { } }\n"
+			+ " public class After1 { }\n"
+			+ "}\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix);
+
+		// Assert
+		findings.Select(f => (string)f.Data["name"]).Should().Equal(["Inner1", "Outer1", "After1"],
+			because: "a type in a nested namespace is at namespace level, one inside a class is not, and a closed class "
+			+ "brings the depth back");
+	}
+
+	[Test]
+	[Description("Braces inside string and char literals do not move the brace depth")]
+	public void SchemaPrefix_ShouldIgnoreBracesInLiterals_WhenTrackingDepth() {
+		// Arrange
+		string source = "namespace N {\n"
+			+ " public class UsrHelper { private string s = \"{ } }}} {{\"; private char c = '{'; }\n"
+			+ " public class AfterBraces { }\n"
+			+ "}\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleSchemaPrefix);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the literals are blanked before the walk, so AfterBraces stays at namespace level")
+			.Which.Data.Should().Contain("name", "AfterBraces");
+	}
+
+	[Test]
 	[Description("A private member earlier on a one-line body does not hide an unprefixed public type after it")]
 	public void SchemaPrefix_ShouldReport_PublicTypeAfterPrivateMemberOnSameLine() {
 		// Arrange
@@ -334,6 +370,85 @@ internal class CSharpSchemaLinterTests {
 		// Assert
 		findings.Should().ContainSingle(because: "the lock may guard something else, so it is only noted")
 			.Which.Data.Should().Contain("advisory", true).And.Contain("guard", "Monitor.Enter");
+	}
+
+	[TestCase("_n++;")]
+	[TestCase("++_n;")]
+	[TestCase("++ _n;")]
+	[TestCase("_n += 2;")]
+	[TestCase("_n+=2;")]
+	[TestCase("Interlocked.Increment(ref _n);")]
+	[TestCase("Interlocked.Decrement(ref _n);")]
+	[TestCase("Interlocked.Add( ref _n, 3);")]
+	[Description("Every increment form names its field: x++ and x += (first alternative), ++x (second), Interlocked (third)")]
+	public void InProcessCounter_ShouldReport_StaticField_ForEveryIncrementForm(string step) {
+		// Arrange
+		string source = Schema("\t\tprivate static int _n;\n\t\tpublic void Step() { " + step + " }", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "each form steps the static field in place")
+			.Which.Data.Should().Contain("guard", "static field").And.Contain("field", "_n");
+	}
+
+	[Test]
+	[Description("The lock block ends at its own closing brace, past the nested blocks inside it")]
+	public void InProcessCounter_ShouldReport_WhenStepFollowsNestedBlockInsideLock() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic void Next(UserConnection uc, int value, bool ok) {\n"
+			+ "\t\t\tlock (Sync) {\n"
+			+ "\t\t\t\tif (ok) { value = 0; }\n"
+			+ "\t\t\t\tvalue++;\n"
+			+ "\t\t\t\tSysSettings.SetValue(uc, \"UsrNumber\", value);\n"
+			+ "\t\t\t}\n\t\t}", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "the step and the write are still inside the lock after the if block closes")
+			.Which.Data.Should().Contain("advisory", false).And.Contain("guard", "lock");
+	}
+
+	[Test]
+	[Description("A write after the lock has closed is outside it: the lock and the write never meet")]
+	public void InProcessCounter_ShouldBeAdvisory_WhenWriteFollowsTheClosedLock() {
+		// Arrange
+		string source = Schema(
+			"\t\tprivate static readonly object Sync = new object();\n"
+			+ "\t\tpublic void Next(UserConnection uc, int value) {\n"
+			+ "\t\t\tlock (Sync) { if (value > 0) { value = 0; } }\n"
+			+ "\t\t\tvalue++;\n"
+			+ "\t\t\tSysSettings.SetValue(uc, \"UsrNumber\", value);\n"
+			+ "\t\t}", Usings);
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "a lock and a setting write in one schema are still worth a look")
+			.Which.Data.Should().Contain("advisory", true);
+	}
+
+	[Test]
+	[Description("A lock block that is never closed runs to the end of the code")]
+	public void InProcessCounter_ShouldReport_WhenLockBlockIsNeverClosed() {
+		// Arrange
+		string source = "namespace Terrasoft.Configuration {\n public class UsrHelper {\n"
+			+ "  private static readonly object Sync = new object();\n"
+			+ "  public void Next(UserConnection uc, int value) {\n"
+			+ "   lock (Sync) {\n    value++;\n    SysSettings.SetValue(uc, \"UsrNumber\", value);\n";
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(source, CSharpSchemaLinter.RuleInProcessCounter);
+
+		// Assert
+		findings.Should().ContainSingle(because: "an unclosed block covers the rest of the code, the write included")
+			.Which.Data.Should().Contain("advisory", false).And.Contain("guard", "lock");
 	}
 
 	[TestCase("public void Done() { Interlocked.Exchange(ref _done, 1); }")]

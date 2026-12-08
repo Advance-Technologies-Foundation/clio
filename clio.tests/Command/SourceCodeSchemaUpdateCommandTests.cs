@@ -176,6 +176,28 @@ public sealed class SourceCodeSchemaUpdateCommandTests {
 	}
 
 	[Test]
+	[Description("A clean body saves with no warnings field: the lint's empty list becomes no field (ENG-108584)")]
+	public void TryUpdateSchema_ShouldOmitWarnings_WhenBodyIsClean() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(SelectQueryUrl, Arg.Any<string>()).Returns(SchemaFoundJson);
+		_applicationClient.ExecutePostRequest(GetSchemaUrl, Arg.Any<string>()).Returns(GetSchemaSuccessJson);
+		_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>()).Returns("""{"success": true}""");
+		var options = new SourceCodeSchemaUpdateOptions {
+			SchemaName = "UsrHelper",
+			Body = "namespace Terrasoft.Configuration { public class UsrHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryUpdateSchema(options, out SourceCodeSchemaUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the save succeeded");
+		response.Warnings.Should().BeNull(because: "no finding means no warnings field");
+		Newtonsoft.Json.JsonConvert.SerializeObject(response).Should().NotContain("warnings",
+			because: "the CLI prints the response JSON as it did before the lint existed");
+	}
+
+	[Test]
 	[Description("A failed save still returns the lint warnings of the body it tried to save (ENG-108584)")]
 	public void TryUpdateSchema_ShouldReturnWarnings_WhenSaveFails() {
 		// Arrange

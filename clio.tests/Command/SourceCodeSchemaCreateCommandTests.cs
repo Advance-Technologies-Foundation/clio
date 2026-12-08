@@ -304,6 +304,27 @@ public sealed class SourceCodeSchemaCreateCommandTests {
 	}
 
 	[Test]
+	[Description("A clean prefixed body creates the schema with no warnings field (ENG-108584)")]
+	public void TryCreate_ShouldOmitWarnings_WhenBodyIsClean() {
+		// Arrange
+		ArrangeSuccessfulCreate();
+		var options = new SourceCodeSchemaCreateOptions {
+			SchemaName = "UsrMyHelper",
+			PackageName = "Custom",
+			Body = "namespace Terrasoft.Configuration { public class UsrMyHelper { } }"
+		};
+
+		// Act
+		bool result = _command.TryCreate(options, out SourceCodeSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: "the create succeeded");
+		response.Warnings.Should().BeNull(because: "no finding means no warnings field");
+		Newtonsoft.Json.JsonConvert.SerializeObject(response).Should().NotContain("warnings",
+			because: "the CLI prints the response JSON as it did before the lint existed");
+	}
+
+	[Test]
 	[Description("A schema created from the platform template with a prefixed name gives no warnings (ENG-108584)")]
 	public void TryCreate_ShouldNotWarn_ForTemplateSchemaWithPrefixedName() {
 		// Arrange
