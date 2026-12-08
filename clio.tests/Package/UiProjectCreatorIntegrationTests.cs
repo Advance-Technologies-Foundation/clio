@@ -247,6 +247,78 @@ public class UiProjectCreatorIntegrationTests {
 			because: "Creatio 10.0.0 is newer than every legacy snapshot, so it must get the current template's SDK and Angular line");
 	}
 
+	[TestCase("10.1", true)]
+	[TestCase("10.1", false)]
+	[TestCase("10.2.565", false)]
+	[TestCase("10.0.0", true)]
+	[TestCase("10.0.0", false)]
+	[TestCase("8.3.4", false)]
+	[TestCase("", false)]
+	[Description("Declares and locks @creatio-devkit/common and @creatio/interface-designer ^0.1001.0 for Creatio 10.1 and later, and keeps ^0.1000.3 for Creatio 8.3.4, 10.0 and an omitted version.")]
+	public void Create_ShouldPinDevkitLineByCreatioVersion_WhenCurrentTemplateIsUsed(string creatioVersion, bool isEmpty) {
+		// Arrange
+		Version requested = string.IsNullOrEmpty(creatioVersion) ? null : Version.Parse(creatioVersion);
+		bool expectsDevkit1001 = requested is not null && requested >= new Version(10, 1);
+		string expectedRange = expectsDevkit1001 ? "^0.1001.0" : "^0.1000.3";
+		string expectedLockedVersion = expectsDevkit1001 ? "0.1001.0" : "0.1000.3";
+
+		// Act
+		_creator.Create(ProjectName, PackageName, VendorPrefix, isEmpty, creatioVersion, _ => false);
+
+		// Assert
+		string projectPath = Path.Combine(_tempDir, "projects", ProjectName);
+		JsonNode dependencies = JsonNode.Parse(File.ReadAllText(Path.Combine(projectPath, "package.json")))?["dependencies"];
+		string lockContent = File.ReadAllText(Path.Combine(projectPath, "package-lock.json"));
+		JsonNode lockPackages = JsonNode.Parse(lockContent)?["packages"];
+		foreach (string sdkPackage in new[] { "@creatio-devkit/common", "@creatio/interface-designer" }) {
+			dependencies?[sdkPackage]?.GetValue<string>().Should().Be(expectedRange,
+				because: "Creatio 10.1+ needs the devkit line that ships the styling and token AI guides, while 8.3.4 and 10.0 keep the 0.1000 line");
+			lockPackages?[""]?["dependencies"]?[sdkPackage]?.GetValue<string>().Should().Be(expectedRange,
+				because: "the lockfile root must declare the same range as package.json, or npm ci refuses the project");
+			lockPackages?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>().Should().Be(expectedLockedVersion,
+				because: "the lockfile must resolve the declared range so npm ci installs the intended devkit");
+		}
+		lockContent.Should().NotContain("<%", because: "every template token in the lockfile must be substituted");
+		lockPackages?[""]?["name"]?.GetValue<string>().Should().Be(ProjectName,
+			because: "the lockfile root must carry the generated project name");
+		File.Exists(Path.Combine(projectPath, "angular.json")).Should().BeTrue(
+			because: "the overlay replaces only the dependency files and keeps the rest of the current template");
+	}
+
+	[TestCase("ui-project")]
+	[TestCase("ui-project-Empty")]
+	[Description("Keeps the devkit 0.1001 overlay identical to the current template except for the two SDK packages, so a template dependency bump cannot silently skip Creatio 10.1+ projects.")]
+	public void Devkit1001Overlay_ShouldDifferFromCurrentTemplateOnlyInSdkPackages(string templateFolderName) {
+		// Arrange
+		string templatePath = _workingDirectoriesProvider.GetTemplateFolderPath(templateFolderName);
+		string overlayPath = _workingDirectoriesProvider.GetTemplateFolderPath("ui-project-devkit-0.1001");
+		JsonObject templatePackageJson = JsonNode.Parse(File.ReadAllText(Path.Combine(templatePath, "package.json"))).AsObject();
+		JsonObject overlayPackageJson = JsonNode.Parse(File.ReadAllText(Path.Combine(overlayPath, "package.json"))).AsObject();
+		JsonObject templateLock = JsonNode.Parse(File.ReadAllText(Path.Combine(templatePath, "package-lock.json"))).AsObject();
+		JsonObject overlayLock = JsonNode.Parse(File.ReadAllText(Path.Combine(overlayPath, "package-lock.json"))).AsObject();
+		string[] sdkPackages = ["@creatio-devkit/common", "@creatio/interface-designer"];
+		string[] sdkLockEntries = ["node_modules/@creatio-devkit/common", "node_modules/@creatio/interface-designer",
+			"node_modules/@creatio/base"];
+
+		// Act
+		foreach (string sdkPackage in sdkPackages) {
+			templatePackageJson["dependencies"]!.AsObject().Remove(sdkPackage);
+			overlayPackageJson["dependencies"]!.AsObject().Remove(sdkPackage);
+			templateLock["packages"]![""]!["dependencies"]!.AsObject().Remove(sdkPackage);
+			overlayLock["packages"]![""]!["dependencies"]!.AsObject().Remove(sdkPackage);
+		}
+		foreach (string lockEntry in sdkLockEntries) {
+			templateLock["packages"]!.AsObject().Remove(lockEntry);
+			overlayLock["packages"]!.AsObject().Remove(lockEntry);
+		}
+
+		// Assert
+		JsonNode.DeepEquals(overlayPackageJson, templatePackageJson).Should().BeTrue(
+			because: "a dependency change in the current template must be repeated in the overlay, or Creatio 10.1+ projects keep the old set");
+		JsonNode.DeepEquals(overlayLock, templateLock).Should().BeTrue(
+			because: "the overlay lockfile must be the template lockfile regenerated only for the SDK packages");
+	}
+
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("Scaffolds a current-template project that bootstraps with zoneless change detection and ships no zone.js.")]

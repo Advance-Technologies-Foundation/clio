@@ -41,13 +41,20 @@ both the C# package assembly and the Angular client bundle. Specifically it:
 
 | `--version` | Template used |
 |---|---|
-| omitted, or `8.3.4` and later (including `10.x`) | current template (`ui-project` / `ui-project-Empty`) |
+| `10.1` and later | current template with `@creatio-devkit/common` and `@creatio/interface-designer` `^0.1001.0` |
+| omitted, or `8.3.4` up to `10.0.x` | current template (`ui-project` / `ui-project-Empty`), `@creatio-devkit/common` `^0.1000.3` |
 | `8.0.10` up to `8.3.3` | legacy template `ui/8.0.10` |
 | `8.0.8` – `8.0.9` | legacy template `ui/8.0.8` |
 | `8.0.3` – `8.0.7` | legacy template `ui/8.0.3` |
 | below `8.0.3`, or not a version, such as `ten` or `10` | rejected before any package or project is created |
 
 A two-part version is compared as `.0`: `8.3` means `8.3.0` and selects `ui/8.0.10`.
+
+For Creatio 10.1 and later the current template gets the `^0.1001.0` SDK line and a matching
+`package-lock.json`. That line is the first that ships `REMOTE_COMPONENT_STYLING_AI_GUIDE.md` and
+`DESIGN_TOKENS_AI_GUIDE.md` in `node_modules/@creatio-devkit/common`; a `0.x` caret range such as
+`^0.1000.3` never reaches it. Only new projects are affected: the command never changes the
+dependencies of an existing project.
 
 The current template is an Angular 22.0.8 project (the version Creatio itself uses) that runs
 without zone.js (`provideZonelessChangeDetection()`), so its remote module works on a Creatio page
@@ -60,6 +67,7 @@ command prints the template it used and the `@creatio-devkit/common` range writt
 
 ```text
 UI project template: ui-project-Empty (current template, targets Creatio 8.3.4 and later); requested Creatio version: 10.0.0; @creatio-devkit/common: ^0.1000.3.
+UI project template: ui-project with ui-project-devkit-0.1001 (current template, devkit 0.1001 line for Creatio 10.1 and later); requested Creatio version: 10.1.0; @creatio-devkit/common: ^0.1001.0.
 ```
 
 ## Aliases
@@ -83,7 +91,7 @@ Name
 
 ```bash
 --version <VALUE>
-Creatio version used to select the UI project template. Omitted, or 8.3.4 and later, uses the current template; older versions use the closest legacy template
+Creatio version used to select the UI project template. Omitted, or 8.3.4 and later, uses the current template (10.1 and later with @creatio-devkit/common ^0.1001.0); older versions use the closest legacy template
 --empty
 Create empty package
 --package <VALUE>
