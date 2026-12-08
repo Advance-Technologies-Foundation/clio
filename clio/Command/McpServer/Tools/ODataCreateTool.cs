@@ -366,6 +366,17 @@ public sealed class ODataCreateTool(
 		batch.GenerateKeys = someRowHasNoKey && batch.PropertyTypes.Value is { } types
 			&& types.TryGetValue(KeyColumn, out string? keyType) && keyType == GuidEdmType;
 		List<ODataRowResult> results = PostRows(batch, rows, args.StopOnError, cancellationToken);
+		return Summarize(batch, urlBuilder, entity, rows, results, args.Verify != false, cancellationToken);
+	}
+
+	/// <summary>
+	/// The batch's result from its rows' outcomes. The rows lose sent-id when the site does not keep a sent Id, and
+	/// with <paramref name="verify"/> the created rows are read back and compared. The key note comes first in the
+	/// warnings, the read-back's own after it.
+	/// </summary>
+	private ODataCreateBatchResponse Summarize(RowBatch batch, IServiceUrlBuilder urlBuilder, string entity,
+		JsonElement rows, List<ODataRowResult> posted, bool verify, CancellationToken cancellationToken) {
+		List<ODataRowResult> results = posted;
 		List<string> warnings = [];
 		if (batch.Warning is not null) {
 			// The site does not keep a sent Id, so a re-send with an earlier row's sent-id would not be refused either.
@@ -374,7 +385,7 @@ public sealed class ODataCreateTool(
 				: row with { SentId = null, RetryGuidance = UnknownSideEffectGuidance }).ToList();
 			warnings.Add(batch.Warning);
 		}
-		if (args.Verify == false) {
+		if (!verify) {
 			return ODataCreateBatchResponse.From(results) with { Warnings = warnings.Count == 0 ? null : warnings };
 		}
 		//One budget for the POSTs and the read-back after them: the read-back must not stretch the batch past it.
