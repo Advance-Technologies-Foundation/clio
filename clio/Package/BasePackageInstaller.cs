@@ -249,20 +249,27 @@
 			};
 
 		private static string DescribeUnconfirmedBackup(SiteHttpResponse answer, bool? success) {
-			string what = answer.Redirected
-				// SiteHttpResponse.Redirected: the answer may be to a request the client sent after a redirect.
-				? "the environment answered the backup request only after a redirect, which proves nothing about it"
-				: success == true
-					? $"the environment answered the backup request with HTTP {answer.StatusCode}, although its body "
-						+ "reports success"
-					: answer.IsKnownFailureStatus
-						? $"the environment answered the backup request with HTTP {answer.StatusCode} and no service "
-							+ "response"
-						: "the environment's answer to the backup request"
-							+ (answer.StatusCode is int status ? $" (HTTP {status})" : string.Empty)
-							+ " is not a service response";
+			string what = DescribeUnconfirmedAnswer(answer, success);
 			return $"Package installation failed: the backup was not confirmed - {what}, so the package was not "
 				+ "installed.";
+		}
+
+		private static string DescribeUnconfirmedAnswer(SiteHttpResponse answer, bool? success) {
+			if (answer.Redirected) {
+				// SiteHttpResponse.Redirected: the answer may be to a request the client sent after a redirect.
+				return "the environment answered the backup request only after a redirect, which proves nothing "
+					+ "about it";
+			}
+			if (success == true) {
+				return $"the environment answered the backup request with HTTP {answer.StatusCode}, although its body "
+					+ "reports success";
+			}
+			if (answer.IsKnownFailureStatus) {
+				return $"the environment answered the backup request with HTTP {answer.StatusCode} and no service "
+					+ "response";
+			}
+			string status = answer.StatusCode is int code ? $" (HTTP {code})" : string.Empty;
+			return $"the environment's answer to the backup request{status} is not a service response";
 		}
 
 		protected virtual string GetInstallLog(IApplicationClient session, EnvironmentSettings environmentSettings) {

@@ -14,14 +14,16 @@ The install-application command installs an application package file into
 a Creatio environment. It supports registered environments and direct
 connection arguments inherited from EnvironmentOptions.
 
-Before it installs, clio asks Creatio to back up the packages the archive will
-change (`CreatePackageBackup`; a Creatio released before mid-2022 has no such
-operation, and clio asks `CreateBackup` there), so that `restore-configuration`
-can restore those packages. The installation stops with exit code `1` when
-Creatio does not confirm the backup: Creatio answers that the backup failed,
-and the `[ERR]` line gives its reason, or the answer is not a response of the
-service. Pass `--skip-backup true` to install without a backup; then
-`restore-configuration` restores the latest backup there is, from before an earlier installation.
+Before it installs, clio asks Creatio to back up the packages the archive
+will change (CreatePackageBackup; a Creatio released before mid-2022 has no
+such operation, and clio asks CreateBackup there), so that
+restore-configuration can restore those packages. The installation stops
+with exit code 1 when Creatio does not confirm the backup: Creatio answers
+that the backup failed, and the [ERR] line gives its reason; the answer is
+not a response of the service, reports success under a status outside 2xx,
+or comes after a redirect; or the request itself fails. Pass
+--skip-backup true to install without one; restore-configuration then
+restores the latest backup there is, from before an earlier installation.
 
 ## Synopsis
 
