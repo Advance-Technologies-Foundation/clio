@@ -5195,3 +5195,81 @@ stories:
     test_plan: spec/test-plans/tp-data-binding-path-confinement.md
     depends_on: []
     blocks: []
+
+  # business-rule-set-values-empty-value (ENG-106293), added 2026-12-08.
+  # Upstream artifact is a SPEC from /bmad-spec, not a full PRD; there is no ADR - the design decision is recorded
+  # inside the spec (C1 reuse BusinessRuleEmptyValueExpression; Non-goals: no Empty type token, no clear-values action).
+  # The `adr:` key is therefore absent from these rows on purpose. `test_plan:` points at the qa-planner output
+  # (Phase 4), which is NOT yet written - run `qa-planner business-rule-set-values-empty-value` next.
+  # GATE: story 4 is a live-stand verification (CAP-05). No type beyond Lookup may be admitted to the clearable set
+  # until story 4 records a runtime result for it; an unverified type stays refused.
+  # C7: story 3 carries a companion pull request in the `clio-knowledge` repository (libraryVersion + sequence bump);
+  # it cannot be satisfied inside this repository and must not be dropped when the clio PR merges.
+  - id: story-business-rule-set-values-empty-value-1
+    title: "A set-values item can clear a Lookup"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: M
+    status: in-progress
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-1.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on: []
+    blocks:
+      - story-business-rule-set-values-empty-value-2
+      - story-business-rule-set-values-empty-value-3
+      - story-business-rule-set-values-empty-value-4
+  - id: story-business-rule-set-values-empty-value-2
+    title: "The empty value survives read then update"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: S
+    status: ready-for-dev
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-2.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+    blocks:
+      - story-business-rule-set-values-empty-value-4
+    note: >-
+      C4: the apply-filter clear/populate child-rule collapse must be pinned by a test when FullToSimple's
+      empty-value mapping changes.
+  - id: story-business-rule-set-values-empty-value-3
+    title: "An agent finds the empty form on the first attempt"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio + clio-knowledge"
+    size: M
+    status: ready-for-dev
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-3.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+    blocks: []
+    note: >-
+      Two pull requests: the clio one (MCP [Description] text, rejection-message review, drift fixture) and the
+      clio-knowledge one (business-rules article set-then-clear example, libraryVersion + sequence bump, C7).
+      The row is not done until both are open and linked.
+  - id: story-business-rule-set-values-empty-value-4
+    title: "Prove the field clears at runtime, then decide which types may clear"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: M
+    status: ready-for-dev
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-4.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+      - story-business-rule-set-values-empty-value-2
+    blocks: []
+    note: >-
+      CAP-05 needs a live stand (clio-mcp-e2e-live-stand), not a unit test, and it carries the type-coverage decision
+      the spec left open. If the stand result makes that decision non-obvious, write
+      spec/adr/adr-business-rule-set-values-empty-value.md before widening beyond Lookup. Record the per-type outcome
+      as a note on this row when the story closes.
