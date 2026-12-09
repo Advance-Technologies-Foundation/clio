@@ -2199,12 +2199,12 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
 	}
 
-	[TestCase(true, false, true)]
 	[TestCase(true, true, true)]
 	[TestCase(false, true, false)]
-	[Description("Resolves the effective Enable live data update flag from one full-hierarchy designer read of the runtime schema UId: true is final, false is trusted only when the site confirms it composed the full hierarchy.")]
+	[TestCase(true, false, null)]
+	[Description("Resolves the effective Enable live data update flag from one full-hierarchy designer read of the runtime schema UId, and trusts neither answer without the full-hierarchy confirmation.")]
 	public void GetSchemaProperties_ResolvesEffectiveLiveEditing_WhenMergedReadRequestsIt(bool useLiveEditing,
-		bool isFullHierarchy, bool expected) {
+		bool isFullHierarchy, bool? expected) {
 		// Arrange
 		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
 		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
@@ -2222,7 +2222,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 
 		// Assert
 		result.UseLiveEditing.Should().Be(expected,
-			because: "no package layer can switch the flag off once a lower layer switched it on, so true is final and false needs the full-hierarchy confirmation");
+			because: "a dependent package layer switches the flag off for the runtime, so a layer-only answer proves neither value and only the full-hierarchy confirmation makes it the effective one");
 		_designerClient.Received(1).TryGetFullHierarchyLiveEditing(AccountSchemaUId,
 			Arg.Any<Clio.Command.RemoteCommandOptions>());
 	}
@@ -2245,7 +2245,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 
 		// Assert
 		result.UseLiveEditing.Should().BeNull(
-			because: "a single-layer false can hide a true from another layer, so reporting it would be a silently wrong value");
+			because: "a layer-only answer can differ from the value the runtime composes, so reporting it would be a silently wrong value");
 	}
 
 	[Test]
@@ -4186,6 +4186,168 @@ internal class RemoteEntitySchemaColumnManagerTests
 		// Assert
 		_savedSchema.UseLiveEditing.Should().Be(current,
 			because: "changing a different property must preserve either value of the designer flag");
+	}
+
+	private Guid DesignSchemaUId => _loadedSchema.UId;
+
+	private void ArrangeLiveEditingSwitchOffSchema() {
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = true;
+		SetupLoadedSchema();
+	}
+
+	private IEnumerable<string> WrittenWarnings() =>
+		_logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
+			.Select(call => call.GetArguments().FirstOrDefault() as string);
+
+	private void ArrangeEffectiveLiveEditing(bool useLiveEditing, bool isFullHierarchy) =>
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto {
+					UseLiveEditing = useLiveEditing, IsFullHierarchyDesignSchema = isFullHierarchy
+				}
+			});
+
+	[Test]
+	[Description("Warns that a saved false did not reach the runtime when the effective value read back after the write is still true, which is what a layer outside the dependency chain of the package holding true produces.")]
+	public void SetSchemaProperties_ShouldWarn_WhenSwitchingLiveEditingOffLeavesTheEffectiveValueOn() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing: true, isFullHierarchy: true);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().ContainSingle(warning => warning.Contains("UsrVehicle")
+				&& warning.Contains("the value the runtime uses is still true"),
+			because: "a write that persisted but changed nothing the runtime sees must say so instead of reporting a plain success");
+	}
+
+	[Test]
+	[Description("Uses the reloaded schema's UId to check effective live editing after saving false.")]
+	public void SetSchemaProperties_ShouldWarnUsingReloadedSchemaUId_WhenTheUIdChangesAfterSave() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		EntityDesignSchemaDto reloadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		reloadedSchema.UId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+				Success = true,
+				Schema = _savedSchema is null ? _loadedSchema : reloadedSchema
+			});
+		_designerClient.TryGetFullHierarchyLiveEditing(reloadedSchema.UId, Arg.Any<RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto { UseLiveEditing = true, IsFullHierarchyDesignSchema = true }
+			});
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().ContainSingle(warning => warning.Contains("the value the runtime uses is still true"),
+			because: "only the reloaded schema's UId returns a full-hierarchy result showing live editing is still on");
+	}
+
+	[Test]
+	[Description("Stays silent when the effective value read back after switching the flag off is false, so the write did reach the runtime.")]
+	public void SetSchemaProperties_ShouldNotWarn_WhenSwitchingLiveEditingOffTakesEffect() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing: false, isFullHierarchy: true);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().BeEmpty(
+			because: "a write the runtime followed is an ordinary success");
+	}
+
+	[TestCase(true, false, TestName = "SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(SiteDidNotComposeTheFullHierarchy)")]
+	[TestCase(false, false, TestName = "SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(LayerOnlyFalse)")]
+	[Description("Claims nothing about the effect of the write when the site did not confirm it composed the full hierarchy, because the value read back then proves neither outcome.")]
+	public void SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(bool useLiveEditing,
+		bool isFullHierarchy) {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing, isFullHierarchy);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().BeEmpty(
+			because: "an unknown effective value is no evidence that the write had no effect");
+	}
+
+	[Test]
+	[Description("Keeps the write successful and warns about nothing when the effective read after switching the flag off fails.")]
+	public void SetSchemaProperties_ShouldNotFail_WhenTheEffectiveReadAfterSwitchingLiveEditingOffFails() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new HttpRequestException("Connection refused."));
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the extra read is best effort and a write that persisted must not be reported as failed");
+		WrittenWarnings().Should().BeEmpty(
+			because: "a read that did not answer says nothing about the effect of the write");
+	}
+
+	[Test]
+	[Description("Keeps the write successful when the effective read after switching the flag off finds an expired session, because the save and the publish already happened.")]
+	public void SetSchemaProperties_ShouldNotFail_WhenTheEffectiveReadAfterSwitchingLiveEditingOffFindsAnExpiredSession() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new SessionExpiredServiceResponseException("Session expired."));
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the write has already persisted and published, so a failure of the extra read must not turn it into a reported failure");
+		WrittenWarnings().Should().BeEmpty(
+			because: "a read that did not answer says nothing about the effect of the write");
+	}
+
+	[TestCase(true, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(SwitchedOn)")]
+	[TestCase(null, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(Omitted)")]
+	[Description("Spends no designer request on the effective value when the write does not switch Enable live data update off, because only that direction can silently miss the runtime.")]
+	public void SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(bool? useLiveEditing) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = useLiveEditing, IsDBView = true
+		});
+
+		// Assert
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
 	}
 
 	[Test]

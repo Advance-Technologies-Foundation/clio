@@ -30,9 +30,13 @@ DESCRIPTION
     --use-live-editing         Sets "Enable live data update" in the Object Designer's Behavior
                                group. When true, pages opened after the change reread the
                                record automatically. Takes effect after save without a compile
-                               or restart. Writes the selected package layer only: another
-                               installed package can still turn it on, so false does not
-                               guarantee it is off.
+                               or restart. Writes the selected package layer only, and a
+                               layer switches the flag off for the runtime only when it
+                               depends on the package that holds true: elsewhere false
+                               persists and changes nothing. A false that provably did not
+                               reach the runtime is reported as a warning; read the
+                               effective value with get-entity-schema-properties without
+                               --package.
     --title /                  The SCHEMA caption. This is the only command that can rename
     --title-localizations      an existing entity schema's caption; update-entity-schema
                                applies COLUMN operations and its title-localizations is a
