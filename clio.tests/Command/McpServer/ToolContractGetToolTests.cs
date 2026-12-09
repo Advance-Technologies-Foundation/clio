@@ -1633,6 +1633,11 @@ public sealed class ToolContractGetToolTests {
 				validator.Context!.Contains("GUID string constants for Lookup targets", StringComparison.Ordinal),
 			because: "the contract should document typed constant payloads for set-values including lookup targets");
 		contract.InputSchema.Validators.Should().Contain(validator =>
+				validator.Name == "set-values-constant" &&
+				validator.Context!.Contains("To CLEAR a Lookup target", StringComparison.Ordinal) &&
+				validator.Context!.Contains("Other target types reject an empty value", StringComparison.Ordinal),
+			because: "the business-rule tools are not resident, so this curated entry is the contract an agent actually reads - ENG-106293 was a discoverability failure and the clearing form must not drift back out of it");
+		contract.InputSchema.Validators.Should().Contain(validator =>
 				validator.Name == "set-values-formula" &&
 				validator.Field == "rules[*].actions[*].items[*].value.expression" &&
 				validator.Context!.Contains("ExpressionService.svc/Validate", StringComparison.Ordinal),
@@ -1642,6 +1647,11 @@ public sealed class ToolContractGetToolTests {
 				validator.Field == "rules[*].actions[*].items[*].value.value" &&
 				validator.Context!.Contains(ODataReadTool.ToolName, StringComparison.Ordinal),
 			because: "the contract should tell callers to resolve lookup set-values constants with odata-read");
+		contract.InputSchema.Validators.Should().Contain(validator =>
+				validator.Name == "lookup-record" &&
+				validator.Field == "rules[*].actions[*].items[*].value.value" &&
+				validator.Context!.Contains("Clearing a Lookup resolves no record", StringComparison.Ordinal),
+			because: "the same entry must carve out clearing, or it keeps sending agents to look up an Id for a value that names no record");
 		contract.InputSchema.Validators.Should().Contain(validator =>
 				validator.Name == "set-values-shape" &&
 				validator.Context!.Contains("direct-field arithmetic expression", StringComparison.Ordinal),

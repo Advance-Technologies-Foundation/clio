@@ -1405,7 +1405,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				["Account", "Owner"],
 				arrangeContext.CancellationTokenSource.Token);
 		} finally {
-			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, clearCaption, batchResponse);
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, captionPrefix, batchResponse);
 		}
 	}
 
@@ -1700,7 +1700,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 	/// caption, which every test makes unique with a GUID.
 	/// </remarks>
 	private static async Task DeleteContactRulesAsync(ArrangeContext arrangeContext, string environmentName,
-			string packageName, string caption, BusinessRuleBatchResponse? createResponse,
+			string packageName, string captionPrefix, BusinessRuleBatchResponse? createResponse,
 			params string?[] knownRuleNames) {
 		// Own budget: the test's token may already be cancelled by its timeout, which is exactly when
 		// the rule most needs deleting.
@@ -1717,8 +1717,13 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 			if (ruleNames.Length == 0) {
 				BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
 					arrangeContext.Session, environmentName, packageName, "Contact", cleanupTimeout.Token);
+				// Prefix, not equality: a fixture that creates several rules under one run's prefix would
+				// otherwise leave the others behind when the batch response could not be parsed, and an
+				// object business rule left on Contact breaks every later Contact save on the shared stand.
+				// Each caller's prefix carries a fresh GUID, so it still matches only that run's rules.
 				ruleNames = readResponse.Rules
-					.Where(rule => string.Equals(rule.Caption, caption, StringComparison.Ordinal)
+					.Where(rule => rule.Caption is not null
+						&& rule.Caption.StartsWith(captionPrefix, StringComparison.Ordinal)
 						&& !string.IsNullOrWhiteSpace(rule.Name))
 					.Select(rule => rule.Name!)
 					.ToArray();
