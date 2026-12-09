@@ -79,8 +79,39 @@ public sealed class ApplicationSectionCreateToolPassthroughTests {
 			new NullLogger(),
 			_captionCultureResolver,
 			new SectionCreateSerializationGuard(new NullLogger()),
-			NavigationCacheResetterSubstitute.Succeeding());
+			NavigationCacheResetterSubstitute.Succeeding(),
+			CreatePackageResolver());
 		_tool = new ApplicationSectionCreateTool(Substitute.For<ILogger>(), _commandResolver, sectionCreateService);
+		ConfigureDefaultApplicationInfoForwarding();
+	}
+
+	// ENG-107381: the section-create service resolves the app identity through FindApplicationId and loads the
+	// package-scoped GetApplicationInfo overloads; forward the scoped reads to the unscoped stub each test arranges,
+	// so the overload (name-based vs settings-based) the test asserts on is still the one observed.
+	private void ConfigureDefaultApplicationInfoForwarding() {
+		_applicationInfoService.FindApplicationId(Arg.Any<EnvironmentSettings>(), Arg.Any<string>())
+			.Returns(callInfo => new InstalledAppSummary("app-id", callInfo.ArgAt<string>(1), "Orders App", "8.3.0"));
+		_applicationInfoService.FindApplicationId(Arg.Any<string>(), Arg.Any<string>())
+			.Returns(callInfo => new InstalledAppSummary("app-id", callInfo.ArgAt<string>(1), "Orders App", "8.3.0"));
+		_applicationInfoService.GetApplicationInfo(Arg.Any<EnvironmentSettings>(), Arg.Any<string?>(),
+				Arg.Any<string?>(), Arg.Any<AppPackageReference>())
+			.Returns(callInfo => _applicationInfoService.GetApplicationInfo(
+				callInfo.ArgAt<EnvironmentSettings>(0), callInfo.ArgAt<string?>(1), callInfo.ArgAt<string?>(2)));
+		_applicationInfoService.GetApplicationInfo(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<string?>(),
+				Arg.Any<AppPackageReference>())
+			.Returns(callInfo => _applicationInfoService.GetApplicationInfo(
+				callInfo.ArgAt<string>(0), callInfo.ArgAt<string?>(1), callInfo.ArgAt<string?>(2)));
+	}
+
+	private static IAppTargetPackageResolver CreatePackageResolver() {
+		IAppTargetPackageResolver resolver = Substitute.For<IAppTargetPackageResolver>();
+		resolver.Predict(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(), Arg.Any<ISysSettingsManager>(),
+				Arg.Any<string>())
+			.Returns(new AppTargetPackagePrediction(AppTargetPackageKind.Primary, "pkg-uid", "UsrOrdersApp", []));
+		resolver.FindSectionPackage(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(), Arg.Any<string>(),
+				Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<int>())
+			.Returns(new AppPackageReference("pkg-uid", "UsrOrdersApp"));
+		return resolver;
 	}
 
 	private static EnvironmentSettings CreateTenantSettings() => new() { Uri = "https://tenant.example.com" };

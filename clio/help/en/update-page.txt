@@ -13,6 +13,16 @@ DESCRIPTION
     new keys only; resourcesUpdated counts existing keys whose en-US value changed.
     An append dry run reports both counts as the save would; a replace dry run
     reports 0.
+    A body-only save carries every stored resource entry forward. To undo
+    resource registrations you added, pass --remove-resources with a JSON array
+    of keys: the save removes those entries (every culture) from the page's own
+    localizableStrings and lists them in removedResourceKeys. It always requires
+    an explicit --expected-checksum (the .clio-pages baseline does not replace
+    it), refuses --force, and is refused when the checksum could
+    not be compared (blank server checksum), when the saved body still
+    references a key, or when --resources also passes it. A key not registered on
+    the page itself is a warning. Send the body you want stored (for a rollback,
+    the restored body); a dry run lists what the save would remove.
     Resource saves warn that a stale push-workspace can revert them:
     preserve local edits, capture the affected package with restore-workspace
     (pull-workspace), and review metadata and culture XML before pushing. Follow
@@ -228,7 +238,7 @@ DESCRIPTION
     deliberately overwrite. After a successful save the on-disk baseline is
     refreshed automatically, so consecutive updates in the same session do not
     false-conflict. A small race window between the check and the save remains
-	(last write wins). With no applicable baseline, no explicit checksum and no
+	(last write wins; --require-checksum narrows it, see below). With no applicable baseline, no explicit checksum and no
 	--force, the write proceeds unchecked and the response warns that detection
 	did not run and why.
 
@@ -247,6 +257,23 @@ DESCRIPTION
 	compared with a baseline and "not-applied" when the write was let through
 	without that comparison. It is omitted when the save failed before its target
 	was resolved.
+
+	--require-checksum makes the check mandatory. A save with no baseline (no
+	--expected-checksum and no applicable .clio-pages baseline, or a "no editable
+	schema yet" baseline recorded for a different design package than the one the
+	save would create the schema in) is refused with
+	conflictDetails.reason "checksum-missing", and a schema whose server checksum
+	is blank (for example an unpublished schema) with "checksum-unavailable",
+	instead of being saved with conflictCheck "not-applied". Neither conflict goes
+	away on a plain retry. The checksum is also read again immediately before the
+	save request, so an edit made while update-page validated and prepared the
+	body is refused too. This is NOT atomic: Creatio's designer save accepts no
+	precondition, so an edit that lands between that last read and the save is
+	still overwritten. A successful save reports conflictGuarantee
+	"recheck-before-save", or "absence-checked" when it created the replacing
+	schema the baseline recorded as absent (that absence is queried again right
+	before the save, too). --require-checksum cannot be combined with --force.
+	Without it the behaviour above is unchanged.
 
 	WRITE MODES:
     --mode replace (default) saves the body verbatim. --mode append loads the
@@ -361,6 +388,22 @@ DESCRIPTION
     create-app-section page is), append is not supported against it — use
     --mode replace.
 
+FIRST SAVE INTO A DESIGN PACKAGE
+    When the design package holds no replacing schema of the page yet, update-page
+    creates one. Its UId is derived from the design package UId and the page name, so
+    two first saves that run at the same time end with ONE replacing schema. A save made
+    against the get-page baseline "no schema in the design package" (no --force) that
+    finds the schema created by the other save meanwhile gets the
+    schema-created-externally conflict, as a later sequential save would. A --mode
+    append save without --force gets the same conflict: it merged its fragment into an
+    empty body, so saving it into the other save's schema would replace that save's
+    operations; read the page again with get-page and append once more. In replace mode
+    without that baseline, or with --force, the later save wins: if the platform refuses
+    the overlapping create because the other save created that schema first, update-page
+    sends the save once more into it and says so in warnings. A refused create that
+    then finds its schema cannot tell the other save's insert from its own insert that
+    committed but was reported as failed, so the conflict and the warning say both.
+
 PAGES CUSTOMIZED IN MORE THAN ONE PACKAGE
     A page can have replacing schemas (layers) in several packages, for example in its app
     package, in Custom and in a project package. A save without --target-package-uid goes
@@ -427,6 +470,17 @@ OPTIONS
                                        and deliberately overwrite out-of-band
                                        changes
 
+    --require-checksum                 Refuse the save with a conflict when no
+                                       checksum baseline is available or the
+                                       server checksum is blank, and re-check
+                                       the checksum immediately before saving.
+                                       Not atomic. Cannot be combined with
+                                       --force
+
+    --remove-resources                 JSON array of resource keys to remove
+                                       from the page's own localizableStrings;
+                                       requires --expected-checksum
+
     --uri                    -u       Application uri
 
     --Password               -p       User password
@@ -443,6 +497,10 @@ EXAMPLE
 
     clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" -e dev
         save the edited raw Freedom UI body to the registered dev environment
+
+    clio update-page --schema-name UsrTodo_FormPage --body-file original-body.js --remove-resources "[\"UsrAddedButton_caption\"]" --expected-checksum 5f1c0e8a -e dev
+        restore the original body and remove the resource key added since, only
+        while the page checksum is still 5f1c0e8a
 
     clio update-page --schema-name UsrTodo_FormPage --body "<edited raw body>" --resources "{\"UsrDetailsTab_caption\":\"Details\"}" -e dev
         save the page and register the missing child-schema localizable string

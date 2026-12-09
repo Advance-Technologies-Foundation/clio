@@ -137,7 +137,7 @@ internal class PageBodyAstLinterTests {
 		// Arrange
 		const string body = "define('X', ['UsrLogic'], function(Logic) { return { handlers: [{ "
 			+ "handler: (request, next) => { function helper() { return Logic.run(request); } "
-			+ "helper(); next(request); parseInt('1'); } }], converters: {}, validators: {} }; });";
+			+ "helper(); parseInt('1'); return next?.handle(request); } }], converters: {}, validators: {} }; });";
 		// Act
 		IReadOnlyList<PageBodyLintFinding> findings = LintBody(body);
 		// Assert
@@ -307,6 +307,27 @@ internal class PageBodyAstLinterTests {
 		findings[^1].Message.Should().Contain(
 			$"{total - PageBodyAstLinter.MaxUndefinedSectionCallNames} further undeclared name(s)",
 			because: "the operator has to know the report is partial and by how much");
+	}
+
+	[Test]
+	[Description("Uncapped (lint-page) lists every distinct undeclared name with its location and adds no summary")]
+	public void Lint_ShouldListEveryUndefinedCallName_WhenUncapped() {
+		// Arrange
+		int total = PageBodyAstLinter.MaxUndefinedSectionCallNames * 3;
+		string manyNames = string.Concat(Enumerable.Range(0, total).Select(i => $"broken{i}(); "));
+		string body =
+			"define(\"X\", [], function() { return { handlers: [{ request: \"crt.HandleViewModelInitRequest\", " +
+			"handler: async (request, next) => { " + manyNames + "return next?.handle(request); } }], " +
+			"converters: {}, validators: {} }; });";
+
+		// Act
+		List<PageBodyLintFinding> findings = PageBodyAstLinter.Lint(ParseOrThrow(body), new PageLintOptions {Uncapped = true})
+			.Where(f => f.Rule == PageBodyAstLinter.RuleUndefinedSectionCall).ToList();
+
+		// Assert
+		findings.Should().HaveCount(total, because: "lint-page hands every undeclared call's location to its caller");
+		findings.Should().NotContain(f => f.Message.Contains("further"),
+			because: "nothing is omitted, so there is no summary finding");
 	}
 
 	[TestCase("try { } catch (handleIt) { handleIt(); }", TestName = "catch clause parameter")]

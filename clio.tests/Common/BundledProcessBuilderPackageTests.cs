@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Project.NuGet;
@@ -72,15 +73,54 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>a9afdfae</c>, the
-	/// compile-marker restamp on top of <c>main</c> <c>8a4a02c9</c>, tagged <c>crtprocessbuilder-1.6.6.192</c>;
-	/// the stamp is its child <c>e8f23840</c>). <c>main</c> there carries the 1.6.6.191 cut master bundles before this one
-	/// and the ProcessBuildHandler refactor of ENG-106980, so the cut carries everything 1.6.6.191 carries and that refactor.
-	/// This cut is a SCRIPT cut (<c>rebundle-process-builder.ps1</c>): the producing commit carries the restamped compile
-	/// marker, the script stamped the package descriptor to 1.6.6.192 and packed that commit with it overlaid (453
-	/// entries), and the stamp was committed after it as the child commit <c>e8f23840</c>.
-	/// 1.6.6.192 is the first number above every cut in both histories, and whichever package branch lands after this
-	/// one restamps above it.
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>32fdedf5</c>, the
+	/// compile-marker restamp on the branch <c>feature/ENG-106401-case-deactivation-planner</c>, cut from <c>main</c> at
+	/// <c>eeaefd28</c> (1.6.6.259) and merged with <c>main</c> at <c>fea0f234</c> (ENG-106637, 1.6.6.260) in
+	/// <c>d01257db</c>; the descriptor stamp is its child <c>256d9e94</c>). Over 1.6.6.260 it carries a
+	/// refactoring with no change of behaviour: <c>7b6b246c</c> and its review fixes <c>049adcce</c> move the planning of
+	/// the cases a column change disables out of <c>CaseColumnChangePlanner</c> into <c>CaseDeactivationPlanner</c>; and
+	/// the QA round-2 fix <c>7322a3e6</c> with its review fixes <c>298d6224</c>: a case a column change disables is listed
+	/// in its active version's package, which decides <c>readOnly</c> (the root's read-only package still decides the
+	/// user-property note), and the notes name cases by caption with their code; and the review fixes <c>1dd49b49</c>:
+	/// the repeat note for an enabled read-only case on another column gives the toolkit route through an editable
+	/// version next to the Cases page, and a case whose package cannot be resolved is pinned as read-only. 1.6.6.261 (<c>06af067f</c>, descriptor
+	/// <c>e0640067</c>) was this branch's cut of the refactoring alone, and 1.6.6.262 (<c>6eeff919</c>, descriptor
+	/// <c>77b3617f</c>) its cut before the merge with <c>main</c>, and 1.6.6.263 (<c>1fec38b7</c>, descriptor <c>d20edcbb</c>) its cut
+	/// after that merge, before the review fixes.
+	/// 1.6.6.259 (<c>14ecd55c</c>, the
+	/// compile-marker restamp on the branch <c>fix/ENG-106719-round4</c>, cut from <c>main</c> at <c>a168459b</c>
+	/// (1.6.6.257); the descriptor stamp is its child <c>91320b2c</c>) carried, over 1.6.6.257, <c>c1a2fdae</c>: the dry-run
+	/// note for the case's own package names a stage value by the name its binding ships when the value was renamed
+	/// outside the case tools. 1.6.6.257 (<c>7d7836b8</c>, the compile-marker restamp on the branch
+	/// <c>feature/ENG-106401-switch-back-names-disabled-cases</c>, cut from <c>main</c> after ENG-106401 merged at
+	/// <c>519969f9</c>; its descriptor stamp is <c>65da1d0c</c>) carried, over 1.6.6.253, the QA fix <c>9f656323</c> and its review fixes <c>1cd12402</c>: when no enabled case is left
+	/// on the new columns, a column change names the object's disabled cases already on them and offers enabling one
+	/// again instead of building a copy (worded by the package's one enable route, so a read-only member gets the route
+	/// through an editable version and the call carries its running-instances confirmation), and the old-stage bar note
+	/// names the new stage column; and the QA Minors <c>79dc0d35</c>: a read-only package is refused after the plan, a
+	/// column named by its caption resolves to the one lookup column carrying it, a row bound into a package that does
+	/// not depend on the object's package is warned of, and the binding note says the enabled state travels with the
+	/// cases' packages; and the review fixes <c>a4b44a35</c>: the dependency check covers the stage and filter columns with
+	/// their lookups and the settings table, a dotted caption resolves, and an ambiguous caption is refused naming its
+	/// columns. 1.6.6.254 (<c>d1b21bb2</c>), 1.6.6.255 (<c>c30586b3</c>) and 1.6.6.256 (<c>a10c5a04</c>) were this branch's earlier cuts and
+	/// reached only a test stand. 1.6.6.253 (<c>f3c2fc6f</c>, tagged) was cut from the branch
+	/// <c>feature/ENG-106401-dcm-column-change</c>, which carries ENG-106401's object mode of <c>ModifyCase</c> (<c>c86ae538</c>,
+	/// <c>49eea83a</c>, the pre-PR review fixes <c>013dc0f7</c>, the key rename to <c>stageColumnName</c> /
+	/// <c>filterColumnName</c> <c>5bd3d663</c>, the reworded note and confirmation <c>200cb61a</c>, the review round
+	/// <c>c392458c</c> to <c>ee431e9e</c>, and the final-review fixes <c>e1cb3332</c> to <c>02274f07</c>: an object-form
+	/// row names the object and no section, a rights check that cannot run refuses, the undo snapshot is read without
+	/// rights, <c>settings-not-found</c> points at the Cases page when the object has section rows, and tests for the
+	/// column writes) with <c>main</c> merged in at <c>2722ad91</c>, so it also carries everything ENG-106719 shipped
+	/// through 1.6.6.249 (<c>8dcbbf57</c>). 1.6.6.250 (<c>a50a7b86</c>), 1.6.6.251 (<c>c71dcea5</c>) and 1.6.6.252
+	/// (<c>243b5455</c>) are that branch's earlier cuts and reached only test stands; that branch's own earlier
+	/// 1.6.6.249 (<c>e5271722</c>) is burned: ENG-106719 merged a different archive under that number.
+	/// This cut is a HAND cut by the script's recipe: the package branch committed the descriptor stamp itself, so the
+	/// script would have refused the version it already carried. The marker-restamp commit was exported with
+	/// <c>git -c core.autocrlf=false -c core.eol=lf archive</c>, the descriptor of its child stamp commit overlaid in
+	/// CRLF, and the export packed with <c>clio compress --skip-pdb</c>; the same recipe reproduces the 1.6.6.253 pin
+	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, and this one from <c>32fdedf5</c> and <c>256d9e94</c>. This SHA pin was set by hand after the package suite ran.
+	/// 1.6.6.231 to 1.6.6.242 were earlier cuts of ENG-106719 and reached no release; 1.6.6.230 is ENG-108121's cut,
+	/// which 1.6.6.243 carries.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
 	/// from one monotonic sequence on the same day, most because a cut was superseded before it left the machine
 	/// and abandoned rather than re-pointed. Two branches collide unless the number is claimed BEFORE it is cut,
@@ -93,20 +133,18 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
-	/// <para>What this cut carries over 1.6.6.191, the cut master bundles: the build path of <c>BuildProcess</c> is
-	/// refactored with NO behaviour change - <c>ProcessBuildHandler</c> keeps the gate, the request checks, the draft,
-	/// the save and the post-save notices, and the steps between the draft and the save run in a build pipeline, two
-	/// content services and a registry of element-block adapters. The order of the passes, every refusal, every notice
-	/// and the response are pinned by the package's characterization test. No wire name or shape moved, and the service
-	/// surface is unchanged from 1.6.6.191 - 11 operations, 6 design-gate call sites and three case-gate call sites,
-	/// counted in the shipped archive by the guards below. No floor moves: clio neither depends on nor advertises
-	/// anything new. What earlier cuts carried is in this file's git history.
+	/// <para>What this cut carries over 1.6.6.260 is in the package's answers only: the planning of the cases a column
+	/// change disables moves into its own service with no change of behaviour, and the column-change notes name cases by
+	/// caption and list a disabled case, with its <c>readOnly</c>, in its active version's package. 1.6.6.260 (ENG-106637,
+	/// <c>01f39286</c>, a script cut) carried, over 1.6.6.259, notes, refusals and describe read-backs of case steps. No
+	/// operation, key or contract changes: the service surface is unchanged, 13 operations and 6 design-gate call sites,
+	/// counted in the shipped archive by the guards below. The case-change floor stays 1.6.6.230 and the column-change
+	/// floor 1.6.6.257, because clio reads nothing these cuts add. What earlier cuts
+	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 7310 passed, 0 failed, on
-	/// <c>dev-nf</c> on the producing commit (by the script). <c>dev-n8</c> ran by hand on the same source tree - the
-	/// refactor's last commit, which the producing commit carries unchanged apart from the compile-marker stamp: 7310
-	/// passed, 0 failed.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8254 passed, 0 failed, on
+	/// <c>dev-nf</c> and <c>dev-n8</c>, on the review-fix commit <c>1dd49b49</c>, whose sources are the producing commit's.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -188,7 +226,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"03617C50B17B82CC9E4A10C89585B3476ECFDDE9B1373C1D2D49F729EC684D44";
+		"922AD2FD31DE71699A6C21C4A7FEA112516186C52305569C916405629B1E8846";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -216,7 +254,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.192";
+	private const string ExpectedArchiveVersion = "1.6.6.264";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -229,7 +267,7 @@ public class BundledProcessBuilderPackageTests {
 	/// commit, and the version and stamp come from the descriptor restamp the script wrote, committed right after.
 	/// 1.6.6.171 is a hand cut from the stamp commit again, and 1.6.6.172, 1.6.6.173, 1.6.6.179, 1.6.6.180, 1.6.6.184,
 	/// 1.6.6.185 and 1.6.6.186 are script cuts. 1.6.6.188 (<c>7510a0dd</c>), 1.6.6.189 (<c>ddba99a8</c>) and 1.6.6.190 (<c>1f5cc5a4</c>),
-	/// which reached only a test stand, 1.6.6.191 and 1.6.6.192 are script cuts naming the marker restamp. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
+	/// which reached only a test stand, 1.6.6.191, 1.6.6.192, 1.6.6.194, 1.6.6.195, 1.6.6.196, 1.6.6.197, 1.6.6.198, 1.6.6.199, 1.6.6.200, 1.6.6.201, 1.6.6.202, 1.6.6.204, 1.6.6.205, 1.6.6.206, 1.6.6.207, 1.6.6.208, 1.6.6.209, 1.6.6.210, 1.6.6.211, 1.6.6.212, 1.6.6.214, 1.6.6.215, 1.6.6.216, 1.6.6.217, 1.6.6.218, 1.6.6.219, 1.6.6.220, 1.6.6.221, 1.6.6.222, 1.6.6.227, 1.6.6.230, 1.6.6.244, 1.6.6.245, 1.6.6.246, 1.6.6.247, 1.6.6.248, 1.6.6.249, 1.6.6.250, 1.6.6.259 and 1.6.6.260 are script cuts naming the marker restamp, and 1.6.6.232, 1.6.6.233, 1.6.6.235 to 1.6.6.243, 1.6.6.251, 1.6.6.252, 1.6.6.253, 1.6.6.254, 1.6.6.255, 1.6.6.256, 1.6.6.257, 1.6.6.261, 1.6.6.262, 1.6.6.263 and 1.6.6.264 hand cuts by the script's recipe (the marker-restamp commit the tag <c>crtprocessbuilder-&lt;version&gt;</c> names, exported with the descriptor of its child stamp commit overlaid in CRLF: <c>dd896b28</c> for 1.6.6.232, <c>4e09c5db</c> for 1.6.6.233, <c>b5479047</c> for 1.6.6.235, <c>d00db37e</c> for 1.6.6.236, <c>09806112</c> for 1.6.6.237, <c>1ca7ab4b</c> for 1.6.6.238, <c>97c6246b</c> for 1.6.6.239, <c>242d9c5c</c> for 1.6.6.240, <c>fb46047d</c> for 1.6.6.241, <c>263e7dcb</c> for 1.6.6.242, <c>06c9096d</c> for 1.6.6.243, <c>ca190784</c> for 1.6.6.251, <c>e8d98650</c> for 1.6.6.252, <c>5b388b47</c> for 1.6.6.253, <c>f4b1c47d</c> for 1.6.6.254, <c>a80e961e</c> for 1.6.6.255, <c>73347f6f</c> for 1.6.6.256, <c>65da1d0c</c> for 1.6.6.257, <c>e0640067</c> for 1.6.6.261, <c>77b3617f</c> for 1.6.6.262, <c>d20edcbb</c> for 1.6.6.263, <c>256d9e94</c> for 1.6.6.264; 1.6.6.232, 1.6.6.233 and 1.6.6.235 to 1.6.6.242 reached no release); 1.6.6.213 a script cut naming the review fixes on top of one. 1.6.6.187 is a hand cut from the stamp commit, re-cut at the same
 	/// number from the package's restamp <c>632e1f22</c> (after the gate-1 fixes, the noJob and misfire follow-ups,
 	/// the check of kept timers before a modify save or an activation, the gate-3 fixes and the core-reuse changes, stored dates read as the scheduler reads them and the fixes of their review, the leading-zero nW / L-nW refusal, and the second review round (the held-trigger kept-timer check, an echoed once start, the shifted year step); both <c>ModifiedOnUtc</c> values moved). The earlier cuts,
 	/// <c>50784731</c>, <c>b282c77d</c>, <c>a1b02353</c>, <c>7c14a526</c>, <c>24e2dfbb</c>, <c>4f338365</c>, <c>1313a72c</c>, <c>6ed95468</c>, <c>41aa113f</c>, <c>13ab3dc4</c> and <c>e0e6d48c</c>, reached only the author's own test stands.
@@ -240,7 +278,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "a9afdfaec03bd8a35ac1557a069a3f08bef2474c";
+	private const string ExpectedProducingCommit = "32fdedf5a8d0dc64ded0ec2aacd29a1c55f86362";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -266,7 +304,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1795436028000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796639641000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -281,7 +319,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1795435838000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796639634000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -290,9 +328,10 @@ public class BundledProcessBuilderPackageTests {
 	private const string AuthorizationGateMethodName = "EnsureCanManageProcessDesign";
 
 	/// <summary>
-	/// The gate the three case operations (<c>BuildCase</c>, <c>DescribeCase</c>, <c>ModifyCase</c>) apply instead of
+	/// The gate the five case operations (<c>BuildCase</c>, <c>DescribeCase</c>, <c>ModifyCase</c>,
+	/// <c>ModifyCaseAsNewVersion</c>, <c>SetActiveCaseVersion</c>) apply instead of
 	/// <see cref="AuthorizationGateMethodName"/>: the platform's own rights for cases (<c>CanManageDcm</c>,
-	/// <c>CanManageSolution</c>, append on both case settings tables, a General user). Three call sites, one in each
+	/// <c>CanManageSolution</c>, append on both case settings tables, a General user). Five call sites, one in each
 	/// case handler, before anything is read.
 	/// </summary>
 	private const string CaseGateMethodName = "EnsureCanManageDcm";
@@ -305,7 +344,7 @@ public class BundledProcessBuilderPackageTests {
 	/// Six, NOT seven, and the difference is worth writing down because it is the first thing anyone
 	/// recomputing this number gets wrong: it is not one gate per gated operation. Of the
 	/// <see cref="ExpectedOperationContractCount"/> operations, one is ungated
-	/// (<see cref="UngatedOperations"/>), the three case operations are gated by the case gate
+	/// (<see cref="UngatedOperations"/>), the five case operations are gated by the case gate
 	/// (<see cref="CaseGateMethodName"/>, pinned separately), and the remaining seven are gated at six places, because
 	/// <c>ProcessDesigner.Execute</c> is a SHARED boundary for the two read operations — it applies the guard
 	/// once and both <c>ListUserTasks</c> and <c>DescribeProcess</c> pass through it. The four write
@@ -377,7 +416,7 @@ public class BundledProcessBuilderPackageTests {
 	/// argued exception, so a second one must not be able to arrive unnoticed. Raise this together with the
 	/// allowlist, in the same commit, or not at all.
 	/// </remarks>
-	private const int ExpectedOperationContractCount = 11;
+	private const int ExpectedOperationContractCount = 13;
 
 	/// <summary>
 	/// The operations allowed to ship WITHOUT the authorization gate.
@@ -412,7 +451,9 @@ public class BundledProcessBuilderPackageTests {
 		typeof(Clio.Command.McpServer.Tools.ProcessDesigner.ValidateProcessGraphArgs),
 		typeof(Clio.Command.CreateDynamicCaseOptions),
 		typeof(Clio.Command.DescribeDynamicCaseOptions),
-		typeof(Clio.Command.ModifyDynamicCaseOptions)
+		typeof(Clio.Command.ModifyDynamicCaseOptions),
+		typeof(Clio.Command.ModifyDynamicCaseAsNewVersionOptions),
+		typeof(Clio.Command.SetActiveDynamicCaseVersionOptions)
 	];
 
 	/// <summary>
@@ -725,11 +766,11 @@ public class BundledProcessBuilderPackageTests {
 				+ "required too, and that half is exactly what makes this gate stricter than CanManageSolution. "
 				+ "A rebundle that lost the connection-type check would install, pass every other pin here, and "
 				+ "let a portal user holding CanManageProcessDesign write a process carrying a script task");
-		CountUncommentedOccurrences(archive, $"_guard.{CaseGateMethodName}()").Should().Be(3,
-			because: "BuildCase, DescribeCase and ModifyCase read and write cases and settings rows, each gated by the "
-				+ "case gate in its own handler rather than by the design gate, so the design-gate count below cannot "
-				+ "see them; without this pin an archive whose case handler lost its gate would pass every other "
-				+ "check here");
+		CountUncommentedOccurrences(archive, $"_guard.{CaseGateMethodName}()").Should().Be(5,
+			because: "BuildCase, DescribeCase, ModifyCase, ModifyCaseAsNewVersion and SetActiveCaseVersion read and "
+				+ "write cases and settings rows, each gated by the case gate in its own handler rather than by the "
+				+ "design gate, so the design-gate count below cannot see them; without this pin an archive whose case "
+				+ "handler lost its gate would pass every other check here");
 		archive.Should().Contain("\"CanManageDcm\"",
 			because: "the case gate's operation is the platform's own right for cases");
 		CountUncommentedOccurrences(archive, "_guard.EnsureCanCompileConfiguration()").Should().Be(1,
@@ -955,7 +996,7 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("An archive that meets the case-change floor must read the two confirmations and report records: a cut at or above the floor from a base without them (another branch's re-cut) would pass every pin while describe lost records and modify refused the confirmations as unknown keys.")]
+	[Description("An archive that meets the case-change floor must read the three confirmations, report records, take a stage's steps and transitionType, take a step copied from describe, take a sub-process step's inputs, refuse an all-records access-rights step without the user's yes, and carry the steps' dev-testing fixes (a described step that outlives its removed earlier step, every blocking step in one stage-is-condition-target, the note on a role from the record's column): a cut at or above the floor from a base without them (another branch's re-cut) would pass every pin while describe lost records and modify refused them as unknown keys.")]
 	public void BundledArchive_ShouldAcceptTheCaseChangeConfirmations_WhenItMeetsTheirFloor() {
 		// Arrange
 		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
@@ -966,13 +1007,149 @@ public class BundledProcessBuilderPackageTests {
 		bool readsStageRecords = archive.Contains("[DataMember(Name = \"confirmStageRecords\")]", StringComparison.Ordinal);
 		bool readsValueRename = archive.Contains("[DataMember(Name = \"confirmValueRename\")]", StringComparison.Ordinal);
 		bool reportsRecords = archive.Contains("[DataMember(Name = \"records\"", StringComparison.Ordinal);
+		bool takesSteps = archive.Contains("[DataMember(Name = \"steps\")]", StringComparison.Ordinal);
+		bool takesTransitionType = archive.Contains("[DataMember(Name = \"transitionType\")]", StringComparison.Ordinal);
+		bool takesDescribedStep = archive.Contains("typeof(CaseStepRequest), typeof(CaseStepInfo)", StringComparison.Ordinal);
+		bool readsAllRecords = archive.Contains("[DataMember(Name = \"confirmAllRecords\")]", StringComparison.Ordinal);
+		bool takesStepInputs = archive.Contains("class CaseStepInputRequest", StringComparison.Ordinal);
+		bool refusesAllRecordsWithoutYes = archive.Contains("\"step-acts-on-all-records\"", StringComparison.Ordinal);
+		bool startsDescribedStepWithStage = archive.Contains("public bool SourceRemoved { get; set; }", StringComparison.Ordinal);
+		bool namesEveryBlockingStep = archive.Contains("steps have conditions that move records to a stage this change removes",
+			StringComparison.Ordinal);
+		bool notesRoleColumn = archive.Contains("goes to the role in the record's column", StringComparison.Ordinal);
+		bool gatesCategoryHint = archive.Contains("public bool CarriesStoredConditions { get; set; }", StringComparison.Ordinal);
+		bool quietsOnlyCaseKeys = archive.Contains("public static bool IsQuietKey(Type readBack, Type writeContract, string key)",
+			StringComparison.Ordinal);
+		bool takesLoneMacroOpening = archive.Contains("public static CaseRefusal RefuseTextFormula(", StringComparison.Ordinal)
+			&& archive.Contains("StepBlocks.RefuseTextFormula(request.Hint, context, \"hint\")", StringComparison.Ordinal);
 
 		// Assert
 		if (bundledVersion >= floor) {
 			readsStageRecords.Should().BeTrue(because: $"the bundled {bundledVersion} meets the floor {floor}");
 			readsValueRename.Should().BeTrue(because: $"the bundled {bundledVersion} meets the floor {floor}");
 			reportsRecords.Should().BeTrue(because: $"the bundled {bundledVersion} meets the floor {floor}");
+			takesSteps.Should().BeTrue(because: $"the bundled {bundledVersion} meets the floor {floor}, raised for steps");
+			takesTransitionType.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for a stage's transitionType");
+			takesDescribedStep.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for a step sent back as described");
+			readsAllRecords.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for confirm-all-records, which "
+					+ "modify-dynamic-case sends as confirmAllRecords and an older contract refuses as an unknown key");
+			takesStepInputs.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for the other step types, and a "
+					+ "sub-process step's inputs are read into CaseStepInputRequest");
+			refusesAllRecordsWithoutYes.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for the access-rights step, whose "
+					+ "change on every record without the user's yes is refused as step-acts-on-all-records");
+			startsDescribedStepWithStage.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for a step sent back as describe "
+					+ "returns it that outlives the step it waited for and starts with the stage");
+			namesEveryBlockingStep.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for one stage-is-condition-target "
+					+ "that names every step whose condition leads to the removed stage");
+			notesRoleColumn.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for the dev-testing fixes of the "
+					+ "step types, among them the note on a role taken from a column of the case's record");
+			gatesCategoryHint.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised for the gaps the review of the "
+					+ "dev-testing cut found, among them the category hint only for conditions carried over from describe");
+			quietsOnlyCaseKeys.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised so that only what DescribeCase "
+					+ "reports at that place of a step is ignored quietly and a process read-back key in a step is named again");
+			takesLoneMacroOpening.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the floor {floor}, raised so that a subject or purpose with a "
+					+ "lone '[#' is taken as text, as the process applier takes it");
 		}
+	}
+
+	[Test]
+	[Description("An archive that meets the case floor must carry the two case version operations and the members describe and modify answer with: a cut at or above the floor from a base without them (another branch's re-cut) would pass every pin while the new tools met a 404 and describe answered without versions.")]
+	public void BundledArchive_ShouldCarryTheCaseVersionOperations_WhenItMeetsTheirFloor() {
+		// Arrange
+		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
+		PackageVersion floor = PackageVersion.ParseVersion(Clio.Command.DynamicCaseChangeRequirement.MinimumProcessBuilderVersion);
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		// The two operations and the versions member are probed with their declaring signature, because a bare wire
+		// name ("versions", "linkRow") could come from any contract. The package-position probes are bare DataMember
+		// names and an error-code literal: each names the package-position feature and nothing else, so a match cannot
+		// come from another capability, and a rename on the server side fails them like a missing capability.
+		bool carriesNewVersion = archive.Contains(
+			"ModifyCaseAsNewVersionResponse ModifyCaseAsNewVersion(ModifyCaseAsNewVersionRequest", StringComparison.Ordinal);
+		bool carriesActivation = archive.Contains(
+			"SetActiveCaseVersionResponse SetActiveCaseVersion(SetActiveCaseVersionRequest", StringComparison.Ordinal);
+		bool describesVersions = archive.Contains("public List<CaseVersionMemberInfo> Versions", StringComparison.Ordinal);
+		bool reportsPackagePosition = archive.Contains("[DataMember(Name = \"decidedByPackagePosition\")]",
+			StringComparison.Ordinal);
+		bool readsPackagePositionYes = archive.Contains("[DataMember(Name = \"confirmPackagePosition\")]",
+			StringComparison.Ordinal);
+		bool refusesWithoutTheYes = archive.Contains("\"package-position-confirmation-required\"", StringComparison.Ordinal);
+
+		// Assert
+		if (bundledVersion >= floor) {
+			carriesNewVersion.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so it must expose the operation "
+					+ "modify-dynamic-case-as-new-version calls");
+			carriesActivation.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so it must expose the operation "
+					+ "set-active-dynamic-case-version calls");
+			describesVersions.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so DescribeCase must list a case's "
+					+ "versions; without them an agent reads a family as a single case");
+			reportsPackagePosition.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so the activation must report "
+					+ "the members package position decides");
+			readsPackagePositionYes.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so it must accept the "
+					+ "confirm-package-position yes clio sends; a package without the key refuses it as unknown");
+			refusesWithoutTheYes.Should().BeTrue(
+				because: $"the bundled {bundledVersion} meets the case floor {floor}, so an outranked switch must be "
+					+ "refused until the user's yes; without the gate new records silently keep a member nobody chose");
+		} else {
+			(carriesNewVersion || carriesActivation).Should().BeFalse(
+				because: $"the bundled {bundledVersion} is below the floor {floor}; an archive below it that already "
+					+ "carries the version operations means the floor is higher than it needs to be");
+		}
+	}
+
+	[Test]
+	[Description("A version floor proves nothing once two branches cut numbers: another branch cut 1.6.6.245-1.6.6.249 without the object mode of ModifyCase, and a burned cut carried it under other wire keys. So when the bundled archive meets the column change's floor, the bytes must carry the object mode itself: the four request keys clio sends and the two answer members it reads, on ModifyCaseRequest and ModifyCaseResponse, the deactivation contract, the column changer and the handler's call into it.")]
+	public void BundledArchive_ShouldCarryTheColumnChange_WhenItMeetsItsFloor() {
+		// Arrange
+		PackageVersion bundledVersion = ReadBundledVersionThroughTheCatalog();
+		PackageVersion floor = PackageVersion.ParseVersion(
+			DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion);
+		string archive = ReadBundledArchiveAsText();
+
+		// Act
+		bool meetsTheFloor = bundledVersion >= floor;
+
+		// Assert
+		meetsTheFloor.Should().BeTrue(
+			because: "clio must never demand a version it does not carry, and the floor is what the gate enforces");
+		// Each probe was run both ways: absent from ENG-106719's 1.6.6.249 archive, present in 1.6.6.253. The key
+		// probes also fail this branch's burned 1.6.6.249 (e5271722), which shipped the object mode under
+		// stageColumn / filterColumn: that cut passes every type probe, and the package refuses clio's keys as
+		// unknown-keys - exactly what the floor exists to prevent.
+		foreach (string key in new[] { "packageName", "stageColumnName", "filterColumnName", "deactivateCases" }) {
+			DeclaresMemberOn(archive, "ModifyCaseRequest", key).Should().BeTrue(
+				because: $"clio sends {key} in a column change, and a package whose ModifyCaseRequest does not declare "
+					+ "it refuses the call as unknown-keys");
+		}
+		foreach (string member in new[] { "deactivatedCases", "otherRows" }) {
+			DeclaresMemberOn(archive, "ModifyCaseResponse", member).Should().BeTrue(
+				because: $"clio reads {member} from the column change's answer");
+		}
+		CountUncommentedOccurrences(archive, "class CaseDeactivationInfo").Should().Be(1,
+			because: "the deactivatedCases contract is a named type only the object mode ships");
+		CountUncommentedOccurrences(archive, "class CaseColumnChanger ").Should().Be(1,
+			because: "the column changer is the object mode's implementation");
+		// The receiver is left out on purpose: 1.6.6.250 and 1.6.6.251 called the static CaseColumnChanger.CheckShape,
+		// 1.6.6.252 and later an injected field, and a rename of either is not a contract change.
+		CountUncommentedOccurrences(archive, ".CheckShape(request)").Should().Be(1,
+			because: "ModifyCase must route a column change into the changer, or the type ships unused");
 	}
 
 	[Test]
@@ -1006,19 +1183,19 @@ public class BundledProcessBuilderPackageTests {
 		// indistinguishable from "no gates declared". A floor could not tell those apart once it carried
 		// slack: it was written as 5, this branch took the declarations to 7, and the two it then tolerated
 		// losing were exactly the versioned literals that make the loop below enforce anything. The declaring
-		// SET has no slack to consume and names the type that drifted. It does NOT cover the property-level
-		// arm: all seven declarations in the assembly are class-level today, so this survives deleting the
-		// GetProperties() walk entirely. That arm is falsified by
-		// GetProcessBuilderRequirements_ShouldSeeAPropertyLevelDeclaration instead, on a fixture-local type,
-		// which is the only way to test it before the first real property-level literal ships — the very
-		// moment it has to already work.
+		// SET has no slack to consume and names the type that drifted. The first real
+		// property-level literal is modify-dynamic-case's column-change floor on
+		// ModifyDynamicCaseOptions.IsColumnChange (ENG-106401), on a type that already carries a class-level gate,
+		// so the declaring set does not see it; the literal count below does, and
+		// GetProcessBuilderRequirements_ShouldSeeAPropertyLevelDeclaration falsifies that arm on a fixture-local type.
 		declaringTypes.Should().BeEquivalentTo(ProcessBuilderGatedTypes,
 			because: $"every gate must be visible to this scan and no other type may carry one. Add or remove "
 				+ $"a gate and {nameof(ProcessBuilderGatedTypes)} moves in the same commit, so a lost "
 				+ "declaration cannot pass as slack and a new one cannot arrive unreviewed");
-		// The loop EXECUTES today: eight of the eleven carry a version literal (the two dynamic-case change tools
-		// share one floor, DynamicCaseChangeRequirement), and they do NOT all agree with
-		// each other — create, modify and modify-as-new-version at 1.6.6.30 since ENG-92711 (create and modify had
+		// The loop EXECUTES today: eleven declarations carry a version literal (the four dynamic-case change and
+		// version tools share one floor, DynamicCaseChangeRequirement, and modify-dynamic-case's column change adds
+		// its own property-level one), and they do NOT all agree with
+		// each other — create, modify and modify-as-new-version on one process floor (1.6.6.30 at ENG-92711, risen since; create and modify had
 		// diverged before, when modify's page-change reconciliation promise needed a newer archive than create's;
 		// the new-version route followed because it shares the operations vocabulary and runs no read-back),
 		// set-active-version at the 1.6.1.0 its operation first ships in, and the process compile at the
@@ -1028,9 +1205,9 @@ public class BundledProcessBuilderPackageTests {
 		// commit that adds one is exactly when it must already work. It replaces the old pin (descriptor
 		// version == a constant), which needed hand-synchronising on every rebundle and asserted a
 		// coincidence, not a rule.
-		versioned.Should().HaveCount(8,
+		versioned.Should().HaveCount(11,
 			because: "the version loop is the only automated coupling stopping an archive below the floor the "
-				+ "two version tools demand from shipping, so a literal silently becoming presence-only must "
+				+ "version tools demand from shipping, so a literal silently becoming presence-only must "
 				+ "redden here rather than leave the loop iterating over fewer gates than exist");
 		foreach (string declaredVersion in versioned.ConvertAll(r => r.Version)) {
 			PackageVersion.TryParseVersion(declaredVersion, out PackageVersion required).Should().BeTrue(

@@ -100,6 +100,11 @@ public class BindingsModule {
 	private static readonly Clio.Theming.IGoogleFontsAvailabilityCache SharedGoogleFontsAvailabilityCache =
 		new Clio.Theming.GoogleFontsAvailabilityCache(TimeProvider.System);
 
+	// One for the process, like the Google Fonts memo: the MCP resolver builds a container per tenant and the session
+	// cache evicts them, so a per-container cache would read the multi-megabyte $metadata again for every tenant and
+	// after every eviction. Its key, the collection URL, names the service, so sharing it across tenants is safe.
+	private static readonly IODataKeyTypeCache SharedODataKeyTypeCache = new ODataKeyTypeCache();
+
 	public BindingsModule(IFileSystem fileSystem = null){
 		_fileSystem = fileSystem;
 	}
@@ -560,6 +565,8 @@ public class BindingsModule {
 		services.AddTransient<CreateDynamicCaseCommand>();
 		services.AddTransient<DescribeDynamicCaseCommand>();
 		services.AddTransient<ModifyDynamicCaseCommand>();
+		services.AddTransient<ModifyDynamicCaseAsNewVersionCommand>();
+		services.AddTransient<SetActiveDynamicCaseVersionCommand>();
 		services.AddTransient<IApplicationSectionGetListService, ApplicationSectionGetListService>();
 		services.AddTransient<GetAppSectionsCommand>();
 		services.AddTransient<IdentityProviderListCommand>();
@@ -580,6 +587,7 @@ public class BindingsModule {
 		services.AddTransient<PageUpdateCommand>();
 		services.AddTransient<LocalizePageCommand>();
 		services.AddTransient<ILocalizePageService, LocalizePageCommand>();
+		services.AddTransient<LintPageCommand>();
 		services.AddTransient<Clio.Command.Localization.ICreatioCultureCatalog, Clio.Command.Localization.CreatioCultureCatalog>();
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
@@ -607,6 +615,7 @@ public class BindingsModule {
 		services.AddTransient<GetEntityConnectionsCommand>();
 		services.AddTransient<UpdateEntityConnectionsCommand>();
 		services.AddTransient<PageTemplatesListCommand>();
+		services.AddTransient<ICSharpSchemaSaveLint, CSharpSchemaSaveLint>();
 		services.AddTransient<SourceCodeSchemaCreateCommand>();
 		services.AddTransient<SourceCodeSchemaUpdateCommand>();
 		services.AddTransient<GetSourceCodeSchemaCommand>();
@@ -689,6 +698,7 @@ public class BindingsModule {
 		services.AddSingleton<IThemePaletteAdvisor, ThemePaletteAdvisor>();
 		services.AddSingleton<IRequestInfoCatalog, RequestInfoCatalog>();
 		services.AddSingleton<IMobileRequestInfoCatalog, MobileRequestInfoCatalog>();
+		services.AddSingleton<IDocumentedRequestCatalog, DocumentedRequestCatalog>();
 		services.AddSingleton<IWebToMobilePageConversionRulesRegistryClient>(sp => new WebToMobilePageConversionRulesRegistryClient(
 			sp.GetRequiredService<IHttpClientFactory>(),
 			ComponentRegistryCacheStore.WithSubdirectory(
@@ -968,6 +978,8 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
 		services.AddTransient<IODataFileContract, ODataFileContract>();
+		services.AddTransient<IODataWriteVerifier, ODataWriteVerifier>();
+		services.AddSingleton(SharedODataKeyTypeCache);
 		services.AddTransient<IMcpOutputFileWriter, McpOutputFileWriter>();
 		services.AddTransient<ODataReadTool>();
 		services.AddTransient<ODataReadToFileTool>();
@@ -1011,6 +1023,7 @@ public class BindingsModule {
 		services.AddSingleton<ICreatioArtifactMergeService, CreatioArtifactMergeService>();
 		services.AddTransient<CreatioArtifactMergeCommand>();
 		services.AddTransient<DeletePackageCommand>();
+		services.AddTransient<IPackageDeletionPreflight, PackageDeletionPreflight>();
 		services.AddTransient<GetPkgListCommand>();
 		services.AddTransient<RestoreWorkspaceCommand>();
 		services.AddTransient<CreateWorkspaceCommand>();
@@ -1404,6 +1417,13 @@ public class BindingsModule {
 		services.AddTransient<RegenerateIdentitySigningKeyCommand>();
 		services.AddTransient<CheckAuthCodeFlowCommand>();
 		services.AddTransient<RegisterSsoProviderCommand>();
+		services.AddTransient<GetSsoSecurityEventsCommand>();
+		services.AddTransient<EnableSsoSecurityEventsCommand>();
+		services.AddTransient<DisableSsoSecurityEventsCommand>();
+		services.AddTransient<SendSsoSecurityTestEventCommand>();
+		services.AddTransient<SetSsoSecurityEventsAddressCommand>();
+		services.AddTransient<UpdateSsoProviderCommand>();
+		services.AddTransient<RemoveSsoProviderCommand>();
 		services.AddTransient<IMssql, Mssql>();
 		services.AddTransient<IPostgres, Postgres>();
 		services.AddSingleton<CommandHelpCatalog>();
@@ -1912,6 +1932,9 @@ public class BindingsModule {
 					// cleanly, so the auto-scan WOULD register it — as a transient, and which registration
 					// won would then depend on declaration order rather than on intent.
 					|| implementedInterface == typeof(IBundledPackageCatalog)
+					// odata-create's key-type cache is registered explicitly as a SINGLETON: as a transient each
+					// call would get an empty cache and read the multi-megabyte $metadata again for every batch.
+					|| implementedInterface == typeof(IODataKeyTypeCache)
 					// Knowledge services use explicit singleton registrations because they retain immutable
 					// runtime snapshots, source locks, and transport clients across MCP requests.
 					|| implementedInterface.Namespace == typeof(Command.McpServer.Knowledge.IKnowledgeBundleRuntime).Namespace

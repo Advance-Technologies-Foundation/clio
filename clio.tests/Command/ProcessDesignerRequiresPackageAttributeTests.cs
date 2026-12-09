@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using System.Reflection;
 using Clio.Command;
 using Clio.Common;
 using Clio.Package;
@@ -171,7 +173,9 @@ namespace Clio.Tests
 
         [TestCase(typeof(DescribeDynamicCaseOptions))]
         [TestCase(typeof(ModifyDynamicCaseOptions))]
-        [Description("describe-dynamic-case and modify-dynamic-case declare ONE shared VERSIONED floor: DescribeCase and ModifyCase are operations an older package does not carry at all, so a presence-only gate would let the call reach a package that answers its route with a 404, and BuildCase's floor is not enough for them.")]
+        [TestCase(typeof(ModifyDynamicCaseAsNewVersionOptions))]
+        [TestCase(typeof(SetActiveDynamicCaseVersionOptions))]
+        [Description("describe-dynamic-case, modify-dynamic-case and the two case version tools declare ONE shared VERSIONED floor: the case-change and version operations are operations an older package does not carry at all, so a presence-only gate would let the call reach a package that answers its route with a 404, and BuildCase's floor is not enough for them.")]
         public void DynamicCaseChangeOptions_ShouldDeclareTheSharedCaseChangeFloor(Type optionsType)
         {
             // Arrange & Act
@@ -181,13 +185,43 @@ namespace Clio.Tests
             requirement.Should().NotBeNull(
                 because: $"{optionsType.Name} calls an operation only a recent package carries, so the gate must fire");
             requirement!.Version.Should().Be(DynamicCaseChangeRequirement.MinimumProcessBuilderVersion,
-                because: "the floor of both tools is written in one place, so the rebundle moves one constant");
+                because: "the floor of the four tools is written in one place, so the rebundle moves one constant");
             PackageVersion.TryParseVersion(requirement.Version, out PackageVersion floor).Should().BeTrue(
                 because: "the checker parses the literal, and an unparseable one throws instead of gating");
             (floor >= PackageVersion.ParseVersion(CreateDynamicCaseOptions.MinimumProcessBuilderVersion)).Should().BeTrue(
-                because: "DescribeCase and ModifyCase arrived after BuildCase, so their floor is never below create-dynamic-case's: 1.6.6.185 (stage records, the value rename) against 1.6.6.179 (case filters)");
+                because: "DescribeCase and ModifyCase arrived after BuildCase, so their floor is never below create-dynamic-case's: 1.6.6.230 (case versions with steps, steps inside stages of every type, their conditions, the case's record in their fields and a described step that outlives its earlier step) against 1.6.6.179 (case filters)");
+            (floor > PackageVersion.ParseVersion("1.6.6.193")).Should().BeTrue(
+                because: "1.6.6.193 reached a shared stand as a dev build of the version operations, so only a cut above it names bytes that carry them for sure");
             requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
                 because: "the install hint must be consistent across all process-designer gates");
+        }
+
+        [Test]
+        [Description("modify-dynamic-case's column change declares its own floor on the IsColumnChange flag, so it fires only for a change of the stage or filter column: an older package refuses the column keys as unknown-keys, which names neither the package nor the install, so only the gate can say the package is behind. The floor is 1.6.6.257: another branch cut 1.6.6.245-1.6.6.249 without the object mode, 1.6.6.250-1.6.6.252 carry it with a faulty undo and object-form row check, and 1.6.6.253-1.6.6.255 lack the caption names, the plan before a read-only refusal and the dependency warning the guidance relies on, and 1.6.6.256 checks the dependency of the object alone.")]
+        public void ModifyDynamicCaseOptions_ShouldDeclareTheColumnChangeFloor_OnItsColumnChangeFlag()
+        {
+            // Arrange
+            PropertyInfo flag = typeof(ModifyDynamicCaseOptions).GetProperty(nameof(ModifyDynamicCaseOptions.IsColumnChange));
+
+            // Act
+            RequiresPackageAttribute requirement = flag!.GetCustomAttributes<RequiresPackageAttribute>()
+                .SingleOrDefault(attribute => attribute.Name == BundledPackages.ProcessBuilderPackageName);
+
+            // Assert
+            requirement.Should().NotBeNull(
+                because: "a column change sent to an older package is refused without naming the install");
+            requirement!.Version.Should().Be("1.6.6.257",
+                because: "1.6.6.257 is the first archive whose object mode of ModifyCase does what the column-change guidance relies on");
+            requirement.Version.Should().Be(DynamicCaseChangeRequirement.ColumnChangeMinimumProcessBuilderVersion,
+                because: "the tool description names the same constant the gate enforces");
+            requirement.Hint.Should().Be(ExpectedProcessBuilderHint,
+                because: "the install hint must be consistent across all process-designer gates");
+            new ModifyDynamicCaseOptions { CaseName = "UsrCase" }.IsColumnChange.Should().BeFalse(
+                because: "a change of a case must not trigger the column-change floor");
+            new ModifyDynamicCaseOptions { EntitySchemaName = "UsrOrder", FilterColumnName = "" }.IsColumnChange.Should().BeTrue(
+                because: "clearing the filter column is a column change too");
+            new ModifyDynamicCaseOptions { CaseName = "UsrCase", StageColumnName = "  " }.IsColumnChange.Should().BeFalse(
+                because: "a blank stage column is never sent, so it does not make the call a column change");
         }
 
         [Test]

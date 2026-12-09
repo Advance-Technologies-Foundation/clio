@@ -50,6 +50,53 @@ internal static class SysSettingCodes {
 	}
 
 	/// <summary>
+	/// Reads <c>SchemaNamePrefix</c> of <paramref name="environmentSettings"/> under a finite wall-clock budget.
+	/// </summary>
+	/// <param name="sysSettingsManagerFactory">Factory for a manager scoped to one environment.</param>
+	/// <param name="environmentSettings">The environment to read from.</param>
+	/// <param name="budget">How long to wait for the answer.</param>
+	/// <param name="prefix">The value read, when the read finished within budget; otherwise empty.</param>
+	/// <returns><see langword="false"/> when the budget expired first.</returns>
+	/// <exception cref="Exception">Whatever the read threw, unwrapped: classify it with
+	/// <see cref="ClassifyReadFailure"/>.</exception>
+	/// <remarks>
+	/// The budget is enforced by waiting, not by a cancellation token, on purpose: an expiry that
+	/// surfaced as an <see cref="OperationCanceledException"/> would be indistinguishable from a caller
+	/// cancelling the command, and callers must degrade for the first and stop for the second.
+	/// <see cref="Task.WaitAny(Task[], TimeSpan)"/> rather than <see cref="Task.Wait(TimeSpan)"/> because
+	/// Wait raises an <see cref="AggregateException"/> for a task that faulted inside the budget, which would
+	/// hide the real exception type from the caller's catch filter; the awaiter rethrow below preserves it.
+	/// A read that overruns is abandoned rather than aborted - a thread cannot be interrupted safely - and
+	/// its eventual fault is observed so it cannot resurface as an unhandled exception.
+	/// </remarks>
+	internal static bool TryReadSchemaNamePrefixWithinBudget(
+		Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory,
+		EnvironmentSettings environmentSettings, TimeSpan budget, out string prefix) {
+		// The factory itself is part of the read: it can build a connection for the environment.
+		Task<string> readTask = Task.Run(() => ReadSchemaNamePrefix(sysSettingsManagerFactory(environmentSettings)));
+		if (Task.WaitAny([readTask], budget) < 0) {
+			_ = readTask.ContinueWith(task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
+			prefix = string.Empty;
+			return false;
+		}
+		prefix = readTask.GetAwaiter().GetResult();
+		return true;
+	}
+
+	/// <summary>
+	/// Describes a failed <c>SchemaNamePrefix</c> read by its category, never by the raw exception text: a
+	/// sys-setting read surfaces the server's own response body, which can carry a login page, a redirect
+	/// carrying a token or a connection string, and these messages reach MCP clients.
+	/// </summary>
+	internal static string DescribeReadFailure(SchemaNamePrefixReadFailure failure) =>
+		failure switch {
+			SchemaNamePrefixReadFailure.Network => "Network error reading the SchemaNamePrefix system setting",
+			SchemaNamePrefixReadFailure.Authentication =>
+				"Authentication error reading the SchemaNamePrefix system setting",
+			_ => "Failed to read the SchemaNamePrefix system setting"
+		};
+
+	/// <summary>
 	/// Classifies a failed <c>SchemaNamePrefix</c> read. Single owner of the taxonomy: every consumer
 	/// renders its own message but none of them decides the category on its own.
 	/// </summary>

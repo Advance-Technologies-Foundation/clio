@@ -16,6 +16,12 @@ public class GetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	/// <summary>Optional timeout in milliseconds for an internal effective-schema read; not a CLI option.</summary>
 	internal int? RuntimeReadTimeoutMilliseconds { get; set; }
 
+	/// <summary>
+	/// Whether a merged read (no <see cref="Package"/>) also resolves the effective Enable live data update flag,
+	/// at the cost of one extra designer read; not a CLI option. Internal callers that only need columns leave it off.
+	/// </summary>
+	internal bool ResolveEffectiveLiveEditing { get; set; }
+
 	[Option("package", Required = false, HelpText =
 		"Target package name. When omitted, returns the merged/effective schema with columns from ALL packages " +
 		"(including customizations made in other packages). When provided, returns only that package layer's slice.")]
@@ -50,6 +56,12 @@ public class GetEntitySchemaPropertiesOptions : RemoteCommandOptions
 /// </summary>
 public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertiesOptions>
 {
+	/// <summary>
+	/// Printed for Enable live data update when a merged read could not prove the effective value: the
+	/// full-hierarchy read failed, or the site answered with one layer instead of the full hierarchy.
+	/// </summary>
+	internal const string MergedLiveEditingHint = "<unknown: the site did not return the full-hierarchy value>";
+
 	private readonly IRemoteEntitySchemaColumnManager _columnManager;
 	private readonly ILogger _logger;
 
@@ -60,8 +72,9 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 
 	public override int Execute(GetEntitySchemaPropertiesOptions options) {
 		try {
+			options.ResolveEffectiveLiveEditing = true;
 			EntitySchemaPropertiesInfo properties = GetSchemaProperties(options);
-			WriteSchemaProperties(properties);
+			WriteSchemaProperties(properties, string.IsNullOrWhiteSpace(options.Package));
 			return 0;
 		} catch (Exception exception) {
 			_logger.WriteError(exception.Message);
@@ -84,7 +97,7 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 		}
 	}
 
-	private void WriteSchemaProperties(EntitySchemaPropertiesInfo properties) {
+	private void WriteSchemaProperties(EntitySchemaPropertiesInfo properties, bool isMergedRead) {
 		_logger.WriteInfo("Entity schema properties");
 		_logger.WriteInfo($"Name: {properties.Name}");
 		_logger.WriteInfo($"Title: {FormatText(properties.Title)}");
@@ -107,7 +120,7 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 		_logger.WriteInfo($"Administrated by columns: {FormatBoolean(properties.AdministratedByColumns)}");
 		_logger.WriteInfo($"Administrated by records: {FormatBoolean(properties.AdministratedByRecords)}");
 		_logger.WriteInfo($"Use deny record rights: {FormatBoolean(properties.UseDenyRecordRights)}");
-		_logger.WriteInfo($"Use live editing: {FormatBoolean(properties.UseLiveEditing)}");
+		_logger.WriteInfo($"Use live editing: {FormatLiveEditing(properties.UseLiveEditing, isMergedRead)}");
 		WriteColumnGroup("Own columns", properties.Columns?.Where(column => column.Source == "own") ?? []);
 		WriteColumnGroup("Inherited columns", properties.Columns?.Where(column => column.Source == "inherited") ?? []);
 	}
@@ -135,6 +148,14 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 
 	private static string FormatBoolean(bool? value) {
 		return value.HasValue ? FormatBoolean(value.Value) : "<unknown>";
+	}
+
+	/// <summary>
+	/// A merged read reports Enable live data update as unknown only when the full-hierarchy read could not prove
+	/// it, so a bare <c>&lt;unknown&gt;</c> there would hide why; name the reason instead.
+	/// </summary>
+	private static string FormatLiveEditing(bool? value, bool isMergedRead) {
+		return !value.HasValue && isMergedRead ? MergedLiveEditingHint : FormatBoolean(value);
 	}
 
 	private static string FormatNullableCount(int? value) {

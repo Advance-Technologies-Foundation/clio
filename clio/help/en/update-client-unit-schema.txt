@@ -1,0 +1,91 @@
+COMMAND TYPE
+    Development commands
+
+NAME
+    update-client-unit-schema - Update the raw body of a client unit schema
+
+ALIASES
+    client-unit-schema-update
+
+SYNOPSIS
+    clio update-client-unit-schema [OPTIONS]
+
+DESCRIPTION
+    Saves the raw JavaScript body of any client unit schema (classic 7x
+    mixins, utilities, modules, or Freedom UI pages) through the
+    ClientUnitSchemaDesignerService, without Freedom UI marker validation,
+    field-binding checks or bundle merging.
+
+    A schema name that exists in several packages resolves to the top
+    (most-derived) layer, the same layer get-client-unit-schema reads. Pass
+    --target-schema-uid or --target-package-uid to write one specific existing
+    layer instead; the command never creates a new layer.
+
+    Pass the checksum get-client-unit-schema returned as --expected-checksum.
+    Right before the save the server checksum of the target layer is re-read;
+    when it differs the write is refused with a conflict (conflict: true,
+    conflictDetails.reason: checksum-mismatch) and nothing is written. With
+    --require-checksum a missing checksum (checksum-missing) or a blank server
+    checksum (checksum-unavailable) is refused too. A dry run performs the
+    same check. SaveSchema has no conditional form, so a save landing between
+    the re-read and the save is still overwritten. A checksum or target passed
+    blank is refused before any request; omit it for an unguarded write.
+
+    The same schema UId can be stored in several packages. A guarded write
+    loads the layer first and reads the checksum for the same UId and package;
+    with --target-package-uid the loaded layer must belong to that package, or
+    the write is refused.
+
+    A client-module body is linted like validate-page lints one; findings come
+    back in warnings and never block the save.
+
+OPTIONS
+    --schema-name                      Client unit schema name (required)
+
+    --body                             New raw JavaScript body to save
+
+    --body-file                        Absolute path to a file whose contents are
+                                       used as the new body. Takes precedence over
+                                       --body
+
+    --dry-run                          Validate and resolve the schema without saving
+
+    --target-schema-uid                Exact schema UId (layer) to write. Must be a
+                                       layer of --schema-name
+
+    --target-package-uid               UId of the package whose existing layer of the
+                                       schema is written. Never creates a new layer
+
+    --expected-checksum                Checksum returned by get-client-unit-schema; the
+                                       save is refused with a conflict when the server
+                                       checksum differs
+
+    --require-checksum                 Refuse the write with a conflict when no expected
+                                       checksum is passed or the server checksum is blank
+
+    --uri                    -u       Application uri
+
+    --Password               -p       User password
+
+    --Login                  -l       User login (administrator permission required)
+
+    --Environment            -e       Environment name
+
+    --Maintainer             -m       Maintainer name
+
+EXAMPLES
+    clio update-client-unit-schema --schema-name UsrMyModule --body-file ./my-module.js -e dev
+        Save the contents of my-module.js as the schema body
+
+    clio update-client-unit-schema --schema-name UsrMyModule --body-file ./my-module.js --dry-run -e dev
+        Validate that the schema can be resolved without saving it
+
+    clio update-client-unit-schema --schema-name UsrMyModule --body-file ./my-module.js --target-schema-uid 8be946f9-... --expected-checksum 3f1c... --require-checksum -e dev
+        Write that exact layer only if it has not changed since the read
+
+REPORTING BUGS
+    https://github.com/Advance-Technologies-Foundation/clio
+
+SEE ALSO
+    get-client-unit-schema - Read body, identity and checksum of a JavaScript schema
+    create-client-unit-schema - Create a new JavaScript schema

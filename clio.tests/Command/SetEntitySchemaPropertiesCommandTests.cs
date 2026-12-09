@@ -68,6 +68,28 @@ internal class SetEntitySchemaPropertiesCommandTests : BaseCommandTests<SetEntit
 			because: "the valid DB-view-only request must reach the manager once");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Parses either explicit Enable live data update value and accepts it as the sole schema property.")]
+	public void Execute_ShouldAcceptUseLiveEditingOnly_WhenParsedFromCli(bool expected) {
+		// Arrange
+		string[] arguments = ["--package", "UsrPkg", "--schema-name", "UsrVehicle",
+			"--use-live-editing", expected ? "true" : "false"];
+		SetEntitySchemaPropertiesOptions parsed = null;
+		Parser.Default.ParseArguments<SetEntitySchemaPropertiesOptions>(arguments)
+			.WithParsed(options => parsed = options);
+
+		// Act
+		int result = _command.Execute(parsed);
+
+		// Assert
+		parsed.Should().NotBeNull(because: "the documented kebab-case option must parse");
+		parsed!.UseLiveEditing.Should().Be(expected, because: "explicit false must remain distinguishable from omission");
+		result.Should().Be(0, because: "UseLiveEditing alone satisfies validation");
+		_columnManager.ReceivedCalls().Should().ContainSingle(
+			because: "the command must delegate the flag-only request to the schema manager");
+	}
+
 	[Test]
 	[Description("Delegates to the column manager and returns success when all required options are provided.")]
 	public void Execute_ShouldDelegateToManagerAndReturnZero_WhenOptionsAreValid() {
@@ -84,6 +106,26 @@ internal class SetEntitySchemaPropertiesCommandTests : BaseCommandTests<SetEntit
 		// Assert
 		result.Should().Be(0, because: "a valid set request should complete successfully");
 		_columnManager.Received(1).SetSchemaProperties(options);
+	}
+
+	[Test]
+	[Description("ENG-90714: --primary-color-column parses in kebab-case and alone satisfies the one-settable-property rule, so the request reaches the manager.")]
+	public void Execute_ShouldAcceptPrimaryColorColumnOnly_WhenParsedFromCli() {
+		// Arrange
+		string[] arguments = ["--package", "UsrPkg", "--schema-name", "UsrStatus",
+			"--primary-color-column", "UsrColor"];
+		SetEntitySchemaPropertiesOptions parsed = null;
+		Parser.Default.ParseArguments<SetEntitySchemaPropertiesOptions>(arguments)
+			.WithParsed(options => parsed = options);
+
+		// Act
+		int result = _command.Execute(parsed);
+
+		// Assert
+		parsed.PrimaryColorColumn.Should().Be("UsrColor",
+			because: "the kebab-case option must bind to the color column property");
+		result.Should().Be(0, because: "the color column is a settable schema property on its own");
+		_columnManager.Received(1).SetSchemaProperties(parsed);
 	}
 
 	[Test]

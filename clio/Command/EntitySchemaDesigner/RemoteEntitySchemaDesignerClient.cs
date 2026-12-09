@@ -17,6 +17,16 @@ internal interface IRemoteEntitySchemaDesignerClient
 	BoolResponse CheckUniqueSchemaName(string managerName, string schemaName, Guid excludeUId, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto> GetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto>? TryGetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
+
+	/// <summary>
+	/// Reads the Enable live data update flag of an entity schema composed over the full package hierarchy,
+	/// the composition the runtime uses.
+	/// </summary>
+	/// <param name="schemaUId">UId of the schema, as the by-name runtime read returns it.</param>
+	/// <param name="options">Remote command options identifying the target environment.</param>
+	/// <returns>The answer, or <see langword="null"/> when the server answers with markup instead of JSON.</returns>
+	/// <remarks>Best effort: one attempt, with the timeout capped at 20 seconds.</remarks>
+	DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId, RemoteCommandOptions options);
 	SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options);
 	BaseResponse SaveSchemaDbStructure(Guid schemaUId, RemoteCommandOptions options);
 
@@ -139,6 +149,25 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		return TryPostToUrl<GetSchemaDesignItemRequestDto, DesignerResponse<EntityDesignSchemaDto>>(url, request,
 			options, "GetSchemaDesignItem");
 	}
+
+	public DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId,
+		RemoteCommandOptions options) {
+		string url = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema);
+		GetEntitySchemaDesignSchemaRequestDto request = new() {
+			SchemaUId = schemaUId,
+			UseFullHierarchy = true,
+			Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
+		};
+		// Best effort: one attempt under a short ceiling. This read runs after the merged runtime read and adds up to
+		// 20 s to it; it is not aware of the caller's remaining budget (the MCP read deadline), so the ceiling keeps
+		// that extra cost small for a field the caller can live without.
+		return TryPostToUrl<GetEntitySchemaDesignSchemaRequestDto, DesignerResponse<EntitySchemaLiveEditingDto>>(url,
+			request, options, "GetSchema", maxAttempts: 1,
+			timeoutMilliseconds: Math.Min(options.TimeOut, FullHierarchyLiveEditingTimeoutMilliseconds));
+	}
+
+	/// <summary>Ceiling for the best-effort full-hierarchy read; ~1 s on a 10.2 stand for Contact.</summary>
+	internal const int FullHierarchyLiveEditingTimeoutMilliseconds = 20_000;
 
 	public SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options) {
 		return Post<EntityDesignSchemaDto, SaveDesignItemDesignerResponse>("SaveSchema", schema, options);
@@ -313,11 +342,11 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 	// maxAttempts: null keeps the command-level default; pass an explicit value for a non-idempotent or
 	// throwaway request that must not be retried.
 	private TResponse? TryPostToUrl<TRequest, TResponse>(string url, TRequest request, RemoteCommandOptions options,
-		string methodName, int? maxAttempts = null)
+		string methodName, int? maxAttempts = null, int? timeoutMilliseconds = null)
 		where TRequest : class
 		where TResponse : BaseResponse {
 		string requestBody = request == null ? "{}" : _jsonConverter.SerializeObject(request);
-		string rawResponse = _applicationClient.ExecutePostRequest(url, requestBody, options.TimeOut,
+		string rawResponse = _applicationClient.ExecutePostRequest(url, requestBody, timeoutMilliseconds ?? options.TimeOut,
 			maxAttempts ?? options.MaxAttempts, options.RetryDelay);
 		// The session check runs BEFORE the markup gate on purpose. A login page is markup, so without this
 		// the caller would receive null - the same value that means "this server cannot answer that" - and

@@ -22,6 +22,14 @@ files fail before schema creation. Omit both to keep the platform's blank templa
 MCP exposes the same `body` and `body-file` inputs; file paths refer to the MCP server host.
 Creation saves the source but does not compile it. Use `get-schema` to read the saved body back.
 
+Before the save the body (or, with no body, only the schema name) is linted with the C# rules of `lint-page --schema`
+(`csharp-netframework-api`, `csharp-schema-prefix`, `csharp-in-process-counter`), the prefix
+read from the environment's `SchemaNamePrefix` system setting. Findings never stop the save:
+they come back in the response's `warnings` list, one line each
+(`line <n>, column <n>: <rule> — <message>`; the schema-name finding is at line 0), and the
+field is omitted when there are none. When the prefix cannot be read in 15 seconds, fails, or is
+empty, `csharp-schema-prefix` is skipped and one more warning says why.
+
 The schema-name must start with a letter and contain only letters, digits, or underscores.
 The name must be unique within the environment.
 
