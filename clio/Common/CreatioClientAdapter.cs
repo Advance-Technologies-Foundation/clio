@@ -13,6 +13,22 @@ using Creatio.Client.Dto;
 namespace Clio.Common;
 
 public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingApplicationClient {
+	#region Constants: Internal
+
+	/// <summary>
+	/// The deadline, in milliseconds, of one file download: the site preparing the archive plus the whole transfer.
+	/// </summary>
+	/// <remarks>
+	/// Without it the NuGet client applies its own default of 100 seconds, and the deadline covers every body
+	/// read too. dconf asks the site to zip CoreBin, ConfigurationBin and Lib at once, and on a real site the CoreBin
+	/// and Lib downloads were cancelled after 100 seconds with "The operation was canceled.", so the
+	/// workspace got no CoreBin. A download still needs a bound: an MCP host is not guaranteed to cancel a
+	/// stalled call, so the deadline is long but finite.
+	/// </remarks>
+	internal const int FileDownloadTimeoutMilliseconds = 30 * 60 * 1000;
+
+	#endregion
+
 	#region Fields: Private
 
 	private readonly ICreatioClientTransport _transport;
@@ -238,7 +254,8 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 		// short-lived flows (cliogate file fetch) where session expiry mid-download is
 		// uncommon; wrapping it would require either a pre-flight probe or a post-download
 		// file-content sniff, both of which add I/O for very little practical gain.
-		_loginDiagnostics.TrackRequest(() => Client.DownloadFile(absoluteUrl, filePath, requestData));
+		_loginDiagnostics.TrackRequest(
+			() => Client.DownloadFile(absoluteUrl, filePath, requestData, FileDownloadTimeoutMilliseconds));
 	}
 
 	public string ExecuteDeleteRequest(string url, string requestData, int requestTimeout = Timeout.Infinite,
