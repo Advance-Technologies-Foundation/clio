@@ -2,17 +2,21 @@
 
 ## Name
 
-clone-env - Install the packages that differ in one environment on another
+clone-env - Install on one environment the packages it lacks from another
 
 ## Description
 
-Compares the source and target environments, pulls the source packages that
-differ, packs them into one combined archive and installs it on the target
-with push-pkg. The combined archive often carries several apps; see
-`--allow-packages-only-backup`.
+Pulls the source packages the target does not have, matched by name, packs them
+into one combined archive and installs it on the target with push-pkg. Packages
+both environments have are left alone, whatever their version, and differences
+in settings and features are not applied. The combined archive can carry several
+apps; see `--allow-packages-only-backup`.
 
-When a package is not pulled from the source, or the installation on the
-target fails, the command stops with an error that names the reason.
+When a package is not pulled from the source, or the installation on the target
+fails, the command stops with an error naming the package or the environments;
+the reason is on the error line pull-pkg or push-pkg printed before it.
+
+Aliases: `clone`, `clone-environment`.
 
 ## Synopsis
 
@@ -33,7 +37,7 @@ Registered environment to install them on (required)
 Folder for the comparison file and the archives, kept after the run. Without
 it clio uses a temporary folder and deletes it
 
---maintainer <NAMES>
+-m, --maintainer <NAMES>
 Clone only the packages of these maintainers (comma-separated)
 
 --exclude-maintainer <NAMES>
@@ -52,7 +56,7 @@ from that backup
 
 ```bash
 clio clone-env --source dev --target test
-Install the packages that differ in dev on test
+Install on test the packages of dev it does not have
 ```
 
 ## See Also

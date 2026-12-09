@@ -504,7 +504,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("allow-packages-only-backup is set", StringComparison.Ordinal)
 			&& line.Contains("/CreatePackageBackup instead", StringComparison.Ordinal)
-			&& line.Contains("one is an archive whose packages carry more than one app's descriptor", StringComparison.Ordinal)
+			&& line.Contains("one is refusing an archive whose packages carry more than one app's descriptor", StringComparison.Ordinal)
 			&& line.Contains("not the installed-app records", StringComparison.Ordinal)));
 		arrangement.Logger.Received(1).WriteLine("Backup completed");
 		PostedUrls(arrangement.Session).Count(IsInstallRequest).Should().Be(1,
@@ -533,6 +533,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 				StringComparison.Ordinal)
 			&& line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("The package was not installed.", StringComparison.Ordinal)
+			&& line.Contains("Where the command offers them, pass", StringComparison.Ordinal)
 			&& line.Contains("pass --allow-packages-only-backup true (MCP: allow-packages-only-backup)", StringComparison.Ordinal)
 			&& line.Contains("or --skip-backup true to install with none", StringComparison.Ordinal)));
 		arrangement.Logger.DidNotReceive().WriteWarning(Arg.Any<string>());

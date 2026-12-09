@@ -11,12 +11,13 @@ DESCRIPTION
 
     Before it installs, clio asks Creatio to back up the packages the archive
     will change (CreateBackup), so that restore-configuration can restore them.
-    That backup also records the installed app the archive upgrades - its record,
-    status and package links - so restore-configuration puts the app back as it
-    was. Creatio refuses it (ValidateException) for an archive whose packages
-    carry more than one app's descriptor, and the installation then stops. With
-    --allow-packages-only-backup true clio backs up the packages only
-    (CreatePackageBackup) instead and installs; restore-configuration then
+    That backup also records the installed app the archive upgrades - its
+    record, status and package links - so restore-configuration puts the app
+    back as it was. When Creatio refuses it, the installation stops. Creatio
+    refuses it with ValidateException for an archive whose packages carry more
+    than one app's descriptor, among other validation failures; on that refusal
+    --allow-packages-only-backup true makes clio back up the packages only
+    (CreatePackageBackup) instead and install, and restore-configuration then
     cannot put those apps' records back.
 
     The installation stops with exit code 1 when Creatio does not confirm the

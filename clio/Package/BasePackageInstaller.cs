@@ -171,12 +171,12 @@
 			}
 			string refused = $"the environment refused the app-aware backup at {AppInfoBackupUrl}: "
 				+ $"{DescribeBackupError(refusal)}. Creatio answers {AppInfoRefusalErrorCode} for more than one kind of "
-				+ "validation failure; one is an archive whose packages carry more than one app's descriptor, "
+				+ "validation failure; one is refusing an archive whose packages carry more than one app's descriptor, "
 				+ "which it cannot back up at all.";
 			if (!allowPackagesOnlyBackup) {
 				SiteResponseCapture.RecordRefusal(answer);
 				_logger.WriteError($"Package installation failed: {refused} The package was not installed. A backup of "
-					+ "the packages only keeps no installed-app records, so restore-configuration could not put an "
+					+ "the packages only keeps no installed-app records, so restore-configuration cannot put an "
 					+ "upgraded app back as it was. Where the command offers them, pass "
 					+ "--allow-packages-only-backup true (MCP: allow-packages-only-backup) to install with that backup "
 					+ "anyway, or --skip-backup true to install with none.");

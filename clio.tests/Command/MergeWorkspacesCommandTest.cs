@@ -105,6 +105,7 @@ namespace Clio.Tests.Command
         [TestCase(null, false, false)]
         [TestCase(false, false, false)]
         [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
         [TestCase(null, false, true)]
         [TestCase(true, true, true)]
         [Description("merge-workspaces allows a packages-only backup of the merged archive only when allow-packages-only-backup is explicitly true, whether or not it also saves the merged archive.")]
@@ -133,6 +134,8 @@ namespace Clio.Tests.Command
                 _testZipFileName,
                 expected
             );
+            _workspaceMerger.Received(saveZip ? 1 : 0).MergeToZip(Arg.Any<string[]>(), Arg.Any<string>(),
+                Arg.Any<string>());
         }
 
         [Test]

@@ -25,7 +25,8 @@ namespace Clio.Workspaces
 		/// <param name="useApplicationInstaller">Whether the application installer is used instead of the package installer.</param>
 		/// <param name="createBackup">Whether the environment backs the packages up before installing.</param>
 		/// <param name="allowPackagesOnlyBackup">Whether a backup of the packages only may replace the app-aware backup
-		/// Creatio refuses with ValidateException, as it does for an archive whose packages carry more than one app's descriptor.</param>
+		/// Creatio refuses with ValidateException, as it does for an archive whose packages carry more than one app's
+		/// descriptor.</param>
 		/// <exception cref="PackageItemDescriptorMissingException">
 		/// A package holds a <c>Schemas/</c> or <c>Data/</c> folder without <c>descriptor.json</c>. Every package is
 		/// packed before the first call to the environment, so nothing was reset or installed, and the exception

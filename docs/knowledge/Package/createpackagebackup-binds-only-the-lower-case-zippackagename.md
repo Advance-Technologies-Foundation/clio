@@ -15,8 +15,8 @@ date: 2026-12-09
 
 **Why it is this way** - the contract names the member in camel case, as Creatio's own UI sends it. Every
 installer asks `CreateBackup` first, because only it records the installed app for restore-configuration, and
-asks `CreatePackageBackup` (with this body) only when `CreateBackup` refuses an archive that carries several apps
-and the caller set `allow-packages-only-backup`.
+asks `CreatePackageBackup` (with this body) only when `CreateBackup` refuses with `ValidateException`, as it does
+for an archive that carries several apps, and the caller set `allow-packages-only-backup`.
 
 **What breaks if you ignore it** - the backup is silently not made. clio sent `ZipPackageName` to
 `CreatePackageBackup` from commit 257182dde12 (6.0.2.18, first tag 6.1.0.15), so on a Creatio with that
