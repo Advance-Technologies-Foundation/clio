@@ -1575,7 +1575,7 @@ public sealed class ODataCreateToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("A batch whose rows carry no date-time-shaped value does not download the service CSDL at all.")]
+	[Description("A batch whose rows bring their own Id and carry no date-time-shaped value does not download the service CSDL at all.")]
 	public void Create_Should_Not_Read_Metadata_Without_A_Date_Shaped_Value() {
 		// Arrange
 		(ODataCreateTool tool, IApplicationClient client) = CreateFixture(AccountCsdl);
@@ -1584,7 +1584,7 @@ public sealed class ODataCreateToolTests {
 		tool.Create(new ODataCreateArgs {
 			EnvironmentName = "dev",
 			Entity = "Account",
-			Rows = Arr("[{\"Name\":\"Acme\"},{\"Name\":\"Globex\"},{\"Name\":\"Initech\"}]")
+			Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"Acme\"},{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000002\",\"Name\":\"Globex\"},{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000003\",\"Name\":\"Initech\"}]")
 		});
 
 		// Assert
@@ -1763,7 +1763,7 @@ public sealed class ODataCreateToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Regression: a server error that is not a model-binding rejection ('An error has occured.' with an inner message) keeps record-created unknown, because a post-insert handler can throw after the write.")]
+	[Description("Regression: a server error that is not a model-binding rejection ('An error has occured.' with an inner message) keeps record-created unknown, because a post-insert handler can throw after the write. The row brings its own Id, so clio reads nothing back: that Id may have existed before the call.")]
 	public void Create_Should_Keep_RecordCreated_Unknown_When_Server_Error_Is_Not_A_Model_Binding_Rejection() {
 		// Arrange
 		(ODataCreateTool tool, IApplicationClient client) = CreateFixture(AccountCsdl);
@@ -1772,7 +1772,7 @@ public sealed class ODataCreateToolTests {
 
 		// Act
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
-			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Name\":\"Acme\"}]")
+			EnvironmentName = "dev", Entity = "Account", Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"Acme\"}]")
 		});
 
 		// Assert
@@ -1796,7 +1796,7 @@ public sealed class ODataCreateToolTests {
 
 		// Act
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
-			EnvironmentName = "dev", Entity = "SysImage", Rows = Arr("[{\"Name\":\"logo.png\",\"Data\":\"iVBORw0KGgo=\"}]")
+			EnvironmentName = "dev", Entity = "SysImage", Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"logo.png\",\"Data\":\"iVBORw0KGgo=\"}]")
 		});
 
 		// Assert
@@ -1811,7 +1811,7 @@ public sealed class ODataCreateToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Two rows rejected by Creatio in model binding read the service-root $metadata at most once for the whole batch.")]
+	[Description("Two rows that bring their own Id and are rejected by Creatio in model binding read the service-root $metadata at most once for the whole batch, after the first rejection.")]
 	public void Create_Should_Read_Metadata_Once_When_Several_Rows_Are_Rejected() {
 		// Arrange
 		(ODataCreateTool tool, IApplicationClient client) = CreateFixture(SysImageCsdl);
@@ -1821,7 +1821,7 @@ public sealed class ODataCreateToolTests {
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
 			EnvironmentName = "dev",
 			Entity = "SysImage",
-			Rows = Arr("[{\"Name\":\"a\",\"labNope\":\"x\"},{\"Name\":\"b\",\"labNope\":\"y\"}]")
+			Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"a\",\"labNope\":\"x\"},{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000002\",\"Name\":\"b\",\"labNope\":\"y\"}]")
 		});
 
 		// Assert
@@ -1846,7 +1846,7 @@ public sealed class ODataCreateToolTests {
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
 			EnvironmentName = "dev",
 			Entity = "SysImage",
-			Rows = Arr("[{\"Name\":\"a\",\"Data\":\"AAA=\"},{\"Name\":\"b\",\"Data\":\"BBB=\"}]")
+			Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"a\",\"Data\":\"AAA=\"},{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000002\",\"Name\":\"b\",\"Data\":\"BBB=\"}]")
 		});
 
 		// Assert
@@ -1863,14 +1863,14 @@ public sealed class ODataCreateToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("A batch where every row inserts and no row carries a date-time literal never reads $metadata.")]
+	[Description("A batch where every row brings its own Id, inserts and carries no date-time literal never reads $metadata.")]
 	public void Create_Should_Not_Read_Metadata_When_All_Rows_Insert_Without_Date_Literals() {
 		// Arrange
 		(ODataCreateTool tool, IApplicationClient client) = CreateFixture(SysImageCsdl);
 
 		// Act
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
-			EnvironmentName = "dev", Entity = "SysImage", Rows = Arr("[{\"Name\":\"a\"},{\"Name\":\"b\"}]")
+			EnvironmentName = "dev", Entity = "SysImage", Rows = Arr("[{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000001\",\"Name\":\"a\"},{\"Id\":\"aaaaaaaa-0000-0000-0000-000000000002\",\"Name\":\"b\"}]")
 		});
 
 		// Assert
@@ -1962,6 +1962,7 @@ public sealed class ODataCreateToolTests {
 
 	private const string FirstCreatedId = "11111111-1111-1111-1111-111111111111";
 	private const string SecondCreatedId = "22222222-2222-2222-2222-222222222222";
+	private const string ThirdRowId = "33333333-3333-3333-3333-333333333333";
 
 	/// <summary>A tool whose two POSTs create two records and whose read-back GET answers <paramref name="readBack"/>.</summary>
 	private static (ODataCreateTool tool, IApplicationClient client) ReadBackFixture(Func<string, string> readBack) {
@@ -2097,14 +2098,20 @@ public sealed class ODataCreateToolTests {
 				: "{\"value\":[{\"Id\":\"" + FirstCreatedId + "\",\"Name\":\"Created\"}]}");
 		ODataCreateTool tool = new(resolver, new OperationCorrelationIdProvider(), StubFileContract(), new ODataWriteVerifier());
 
-		// Act - created, refused by the server, rejected locally (zone-less date-time)
+		// Act - created, refused by the server, rejected locally (zone-less date-time). The rows bring their Ids, as the
+		// site echoes them: a row without one would be sent with clio's own Id, which this stub does not keep.
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
 			EnvironmentName = "dev",
 			Entity = "Account",
-			Rows = Arr("[{\"Name\":\"Created\"},{\"Name\":\"Refused\"},{\"Name\":\"2024-01-01T04:00:00\"}]")
+			Rows = Arr("[{\"Id\":\"" + FirstCreatedId + "\",\"Name\":\"Created\"},{\"Id\":\"" + SecondCreatedId
+				+ "\",\"Name\":\"Refused\"},{\"Id\":\"" + ThirdRowId + "\",\"DueDate\":\"2024-01-01T04:00:00\"}]")
 		});
 
 		// Assert
+		response.Warnings.Should().BeNull(because: "clio sent no Id of its own, and the created row matched");
+		response.Results[2].RecordCreated.Should().BeFalse(because: "the zone-less date-time is refused before any POST");
+		client.Received(2).ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<int>());
 		response.Created.Should().Be(1, because: "only the first row was inserted");
 		List<string> readBacks = reads.Where(url => url.Contains("$filter=", StringComparison.Ordinal)).ToList();
 		readBacks.Should().ContainSingle(because: "the one created row is read back once")

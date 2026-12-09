@@ -286,6 +286,16 @@ function serveUiMarker(request, response, mode, enabled, redirectLocation) {
   sendText(response, effective === "ok" ? 200 : 404, effective === "ok" ? "OK" : "Not Found");
 }
 
+// The Id a POST body names, or null when it names none or is not JSON.
+function sentRowId(body) {
+  try {
+    const id = JSON.parse(body).Id;
+    return typeof id === "string" && id ? id : null;
+  } catch (error) {
+    return null;
+  }
+}
+
 function metadataCsdl(entity, withBinaryData) {
   return '<?xml version="1.0" encoding="utf-8" standalone="no"?>'
     + '<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">'
@@ -866,14 +876,18 @@ http.createServer((request, response) => {
         return;
       }
       if (isCollectionPost && config.ODataPreWriteMode === "{{ODataWriteDivergence}}") {
-        // Every created row gets its own Id, so a batch is read back as that many records.
+        // Every created row gets its own Id, so a batch is read back as that many records. Like Creatio, a row sent
+        // with an Id (odata-create sends its own) is created with that Id.
         divergenceCreated++;
-        sendJson(response, 201, { Id: "00000000-0000-0000-0000-" + String(divergenceCreated).padStart(12, "0") });
+        sendJson(response, 201, {
+          Id: sentRowId(body) || "00000000-0000-0000-0000-" + String(divergenceCreated).padStart(12, "0")
+        });
         return;
       }
       if (isCollectionPost) {
-        // The created record echoed with its Id, which is what odata-create reads as proof of an insert.
-        sendJson(response, 201, { Id: "00000000-0000-0000-0000-000000000002" });
+        // The created record echoed with its Id, which is what odata-create reads as proof of an insert. Like
+        // Creatio, a row sent with an Id is created with that Id.
+        sendJson(response, 201, { Id: sentRowId(body) || "00000000-0000-0000-0000-000000000002" });
         return;
       }
     }
