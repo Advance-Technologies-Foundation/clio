@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Clio.Command;
@@ -155,16 +156,19 @@ public class RegisterSsoProviderCommandTests : BaseCommandTests<RegisterSsoProvi
 		result.Should().Be(0, "because the JIT options do not affect a valid registration");
 		using JsonDocument document = JsonDocument.Parse(body);
 		JsonElement root = document.RootElement;
-		root.TryGetProperty("useJit", out JsonElement useJitValue).Should().Be(useJit,
-			"because useJit is sent only when --use-jit is set, so the server default applies otherwise");
-		root.TryGetProperty("sspUseJit", out JsonElement sspUseJitValue).Should().Be(sspUseJit,
-			"because sspUseJit is sent only when --ssp-use-jit is set, so the server default applies otherwise");
+		List<string> expectedProperties = ["code", "name", "url", "clientId", "clientSecret"];
 		if (useJit) {
-			useJitValue.ValueKind.Should().Be(JsonValueKind.True, "because the flag is sent as a JSON boolean");
+			expectedProperties.Add("useJit");
 		}
 		if (sspUseJit) {
-			sspUseJitValue.ValueKind.Should().Be(JsonValueKind.True, "because the flag is sent as a JSON boolean");
+			expectedProperties.Add("sspUseJit");
 		}
+		root.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(expectedProperties,
+			"because a JIT flag is sent only when its option is set, so the server default applies otherwise "
+			+ "and a server that does not know the fields keeps working");
+		root.EnumerateObject().Where(p => p.Name is "useJit" or "sspUseJit")
+			.Select(p => p.Value.ValueKind).Should().NotContain(kind => kind != JsonValueKind.True,
+				"because a JIT flag is sent as the JSON boolean true and never as false or a string");
 		root.GetProperty("code").GetString().Should().Be("okta", "because the other fields are still sent as strings");
 	}
 
@@ -182,8 +186,10 @@ public class RegisterSsoProviderCommandTests : BaseCommandTests<RegisterSsoProvi
 		}.Concat(jitArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();
 		RegisterSsoProviderOptions bound = null;
 
+		using Parser parser = new(settings => settings.HelpWriter = null);
+
 		// Act
-		Parser.Default.ParseArguments<RegisterSsoProviderOptions>(args).WithParsed(o => bound = o);
+		parser.ParseArguments<RegisterSsoProviderOptions>(args).WithParsed(o => bound = o);
 
 		// Assert
 		bound.Should().NotBeNull("because the JIT switches are valid options of the command");

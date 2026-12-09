@@ -45,12 +45,24 @@ public class RegisterSsoProviderOptions : IdentityCommandOptions
 	[Option("logout-url", Required = false, HelpText = "End-session endpoint URL for single logout (must be https://)")]
 	public string LogoutUrl { get; set; }
 
-	[Option("use-jit", Required = false,
-		HelpText = "Turn on Just-In-Time provisioning of employees (company users) for this provider: a user who signs in through it is created or updated in Creatio. When omitted the flag is not sent and the server default applies")]
+	/// <summary>
+	///     Turns on Just-In-Time provisioning of employees for the provider. Sent to the server only
+	///     when set; never sent as <c>false</c>, so the server default applies when omitted.
+	/// </summary>
+	[Option("use-jit", Required = false, Default = false,
+		HelpText = "Turn on Just-In-Time provisioning of employees (company users) for this provider: "
+			+ "a user who signs in through it is created or updated in Creatio without administrator approval. "
+			+ "When omitted the flag is not sent and the server default applies")]
 	public bool UseJit { get; set; }
 
-	[Option("ssp-use-jit", Required = false,
-		HelpText = "Turn on Just-In-Time provisioning of external (portal) users for this provider. When omitted the flag is not sent and the server default applies")]
+	/// <summary>
+	///     Turns on Just-In-Time provisioning of external (portal) users for the provider. Sent to the
+	///     server only when set; never sent as <c>false</c>, so the server default applies when omitted.
+	/// </summary>
+	[Option("ssp-use-jit", Required = false, Default = false,
+		HelpText = "Turn on Just-In-Time provisioning of external (portal) users for this provider: "
+			+ "a portal user who signs in through it is created or updated in Creatio without administrator approval. "
+			+ "When omitted the flag is not sent and the server default applies")]
 	public bool SspUseJit { get; set; }
 
 }

@@ -37,6 +37,12 @@ DESCRIPTION
     sspUseJit; without the options the command works with older versions as
     before.
 
+    With JIT on, every identity the provider authenticates gets a Creatio
+    account without administrator approval, and an existing matched user is
+    updated from the provider's claims. Turn it on only for an issuer whose
+    user population you control; --ssp-use-jit opens self-registration of
+    portal users to everyone that issuer can authenticate.
+
 SYNOPSIS
     register-sso-provider --code <code> --name <name> --issuer-url <url>
                           --oidc-client-id <id> [options]

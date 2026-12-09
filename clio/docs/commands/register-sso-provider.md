@@ -42,6 +42,11 @@ except that Creatio turns both on for the `identity-v3` provider unless the
 `api/SsoProvider/Register` accepts `useJit` / `sspUseJit`; without the options the command works
 with older versions as before.
 
+With JIT on, every identity the provider authenticates gets a Creatio account without administrator
+approval, and an existing matched user is updated from the provider's claims. Turn it on only for
+an issuer whose user population you control; `--ssp-use-jit` opens self-registration of portal
+users to everyone that issuer can authenticate.
+
 > **Platform routing.** The command follows the standard Creatio convention: the request is sent to
 > `0/api/SsoProvider/Register` on .NET Framework hosts and to `api/SsoProvider/Register` on .NET Core
 > hosts. The `0/` workspace prefix is added automatically for .NET Framework, so make sure the
@@ -145,6 +150,8 @@ clio register-sso-provider -e development \
 - The caller must have the `CanRegisterSsoProvider` system operation right in Creatio.
 - `--use-jit` and `--ssp-use-jit` are switches without a value. To leave a flag at the server
   default, omit the option; to turn a flag off later, use the SSO settings UI in Creatio.
+- Registering the `identity-v3` provider without these options still turns JIT on, unless the
+  `DisableOpenIdUserProvisioning` setting is on: that is the server default, not a clio one.
 - Omit `--discovery-url` when the provider exposes the standard
   `/.well-known/openid-configuration` path under `--url`.
 
