@@ -16,7 +16,7 @@ internal static class CuratedKnowledgeSourceDefaults {
 	internal const string LibraryId = "com.creatio.clio";
 
 	/// <summary>
-	/// The GitHub REST API origin the built-in source is discovered through.
+	/// The GitHub REST API base URL the built-in source is discovered through.
 	/// </summary>
 	/// <remarks>
 	/// Only the API base URL is configurable; the repository identity and asset name are fixed below so
@@ -55,11 +55,13 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// compiled-in signing key, its digests and its compatibility ranges.
 	/// </para>
 	/// <para>
-	/// The value is not read per request. Every MCP start saves the resolved base URL as the source's
+	/// The value is not read per request. Every <c>mcp-server</c> or <c>mcp-http</c> start
+	/// (<see cref="CuratedKnowledgeBootstrapService.Prepare"/>) saves the resolved base URL as the source's
 	/// location in the clio home's <c>appsettings.json</c>, and later checks, including the refresh a
-	/// guidance read starts, use the saved location. A clio started without the variable on the same home
-	/// therefore points the source back at GitHub, and the cache and its forward-only sequence high-water
-	/// mark are shared too; a host that pins a bundle runs clio with its own <c>CLIO_HOME</c>.
+	/// guidance read starts, use the saved location. A server started without the variable on the same
+	/// home therefore points the source back at GitHub, a curated Git override saved there takes
+	/// precedence over the variable, and the cache and its forward-only sequence high-water mark are shared
+	/// too; a host that pins a bundle runs clio with its own <c>CLIO_HOME</c>.
 	/// </para>
 	/// <para>
 	/// The name, the accepted values and the requests clio sends to that URL are a contract with such
@@ -98,9 +100,9 @@ internal static class CuratedKnowledgeSourceDefaults {
 	};
 
 	/// <summary>
-	/// Returns the API origin to configure, honoring the loopback-only <see cref="LocationOverrideVariable"/>.
+	/// Returns the API base URL to configure, honoring the loopback-only <see cref="LocationOverrideVariable"/>.
 	/// </summary>
-	/// <returns>The canonical GitHub API origin, or a loopback override when one is set.</returns>
+	/// <returns>The canonical GitHub API base URL, or a loopback override when one is set.</returns>
 	internal static string ResolveLocation() {
 		string? candidate = Environment.GetEnvironmentVariable(LocationOverrideVariable);
 		return Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri)

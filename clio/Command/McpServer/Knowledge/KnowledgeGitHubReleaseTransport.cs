@@ -362,7 +362,7 @@ internal sealed class KnowledgeGitHubReleaseTransport : IKnowledgeArtifactTransp
 	}
 
 	/// <summary>
-	/// Reports whether a download target is acceptable for the configured API origin.
+	/// Reports whether a download target is acceptable for the configured API base URL.
 	/// </summary>
 	/// <remarks>
 	/// Loopback and public topologies are kept strictly separate. A loopback API base URL (set through

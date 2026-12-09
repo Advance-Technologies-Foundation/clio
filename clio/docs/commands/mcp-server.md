@@ -96,25 +96,30 @@ A host that embeds clio can pin the built-in source to a published bundle it ser
 
 - **Requests.** clio sends `GET repos/Advance-Technologies-Foundation/clio-knowledge/releases/latest`
   (or `releases/tags/<tag>` to repair an installed revision) under that base URL, with
-  `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, once it has one, the
-  stored entity tag in `If-None-Match`. It then downloads the asset with
-  `Accept: application/octet-stream`, only from a loopback URL with the same scheme and port, and
-  follows at most three redirects that stay on it.
-- **Answers.** The release request is answered with `200` and at most 1 MiB of JSON, never a redirect;
-  with a quoted `ETag`, a matching `If-None-Match` can be answered with `304`. The JSON has a
-  `MAJOR.MINOR.PATCH` `tag_name`, `draft` and `prerelease` false, and exactly one asset named
-  `clio-knowledge-bundle.zip` with `state` `uploaded`, a `content_type` of `application/zip`,
-  `application/x-zip-compressed` or `application/octet-stream`, its `size` (at most 40 MiB, equal to
-  the download's `Content-Length`), a `sha256:` `digest` and its download `url`.
-  `CuratedKnowledgeLocationOverrideContractTests` serves this minimal release.
+  `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`. It then downloads the
+  asset with `Accept: application/octet-stream`, only from a loopback URL with the same scheme and
+  port, and follows a redirect only if it stays on them.
+- **Answers.** The release request is answered with `200` and at most 1 MiB of JSON, never a redirect.
+  The JSON has a `MAJOR.MINOR.PATCH` `tag_name`, `draft` and `prerelease` false, `immutable` true
+  (without it the update still succeeds, with an advisory that the assets could be replaced), and
+  exactly one asset named `clio-knowledge-bundle.zip` with `state` `uploaded`, a `content_type` of
+  `application/zip`, `application/x-zip-compressed` or `application/octet-stream`, its `size` (at most
+  40 MiB, equal to the download's `Content-Length`), a `digest` of `sha256:` and 64 lower-case hex
+  characters, and its download `url`. `CuratedKnowledgeLocationOverrideContractTests` serves this
+  minimal release. A release whose tag is already active is not downloaded again, so answering `200`
+  every time is enough. An `ETag` is optional: clio keeps a quoted one only within one update and sends
+  it as `If-None-Match` only when that update asks for the latest release again, where a `304` ends
+  the update.
 - **Trust.** The bundle is verified exactly as one from GitHub: the compiled-in signing key, its
   digests and its compatibility ranges.
-- **Clio home.** Every MCP start saves the base URL as the source's location in the clio home's
-  `appsettings.json`, and later checks, including the refresh a guidance read starts, use the saved
-  location, so keep the server running while the host runs. A clio started on the same home without
-  the variable points the source back at GitHub. The cache is kept in that home too, and its bundle
-  sequence only moves forward, so a home that already accepted a newer bundle refuses an older pin.
-  Run clio with the host's own `CLIO_HOME`.
+- **Clio home.** Every `mcp-server` or `mcp-http` start saves the base URL as the source's location in
+  the clio home's `appsettings.json`, and later checks, including the refresh a guidance read starts,
+  use the saved location, so keep the server running while the host runs. An `mcp-server` or
+  `mcp-http` started on the same home without the variable points the source back at GitHub, and a
+  curated Git override saved in the home takes precedence over the variable. The cache is kept in that
+  home too, and its bundle sequence only moves forward: a home that already accepted a newer bundle
+  refuses an older pin, keeps serving the newer one and reports the refusal. Run clio with the host's
+  own `CLIO_HOME`.
 
 This variable, the values it accepts and these requests are a supported contract.
 

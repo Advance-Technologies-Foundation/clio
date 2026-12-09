@@ -166,7 +166,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("The quoted ETag the loopback base URL answers with becomes the fingerprint clio stores for its next discovery.")]
+	[Description("The quoted ETag the loopback base URL answers with becomes the fingerprint an update sends back if it asks for the latest release again.")]
 	public void Retrieve_ShouldKeepTheEntityTag_WhenTheLoopbackBaseUrlAnswersWithOne() {
 		// Arrange
 		const string entityTag = "\"pinned-1.15.317\"";
@@ -180,11 +180,11 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
 			because: "a first discovery downloads the pinned release");
 		result.CatalogFingerprint.Should().Be(entityTag,
-			because: "the next discovery sends this entity tag back as If-None-Match");
+			because: "a repeated releases/latest request within the same update sends it as If-None-Match");
 	}
 
 	[Test]
-	[Description("A repeated discovery sends the stored entity tag as If-None-Match, and a 304 from the loopback base URL downloads nothing.")]
+	[Description("When an update asks for the latest release again, its entity tag goes as If-None-Match, and a 304 from the loopback base URL downloads nothing.")]
 	public void Retrieve_ShouldSendTheEntityTagAndDownloadNothing_WhenTheLoopbackBaseUrlAnswersNotModified() {
 		// Arrange
 		const string entityTag = "\"pinned-1.15.317\"";
@@ -199,7 +199,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			because: "304 Not Modified means the pinned release has not changed");
 		api.Requests.Should().ContainSingle(because: "nothing is downloaded after a 304")
 			.Which.IfNoneMatch.Should().Be(entityTag,
-				because: "the stored entity tag lets the host answer that its pinned release has not changed");
+				because: "the entity tag lets the host answer that its pinned release has not changed");
 	}
 
 	[TestCase("https://api.github.com/repos/Advance-Technologies-Foundation/clio-knowledge/releases/assets/9001")]
@@ -256,8 +256,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 		// Assert
 		result.Status.Should().Be(KnowledgeTransportStatus.Failed,
 			because: "a loopback server may never send clio to another scheme, port or host");
-		result.Diagnostic.Should().Contain("redirect",
-			because: "the redirect, not the release, is what was refused");
+		result.Diagnostic.Should().Contain("redirect targeted a host or scheme that is not allowed",
+			because: "the redirect target, not the redirect limit or the release, is what was refused");
 		api.Requests.Select(request => request.Url).Should().Equal([LatestUrl, AssetUrl],
 			because: "the refused redirect target is never requested");
 	}
