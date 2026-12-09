@@ -294,11 +294,8 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Verify the package-scoped read returns the saved flag", () =>
 			after.UseLiveEditing.Should().Be(requested, because: "the designer must return the changed value"));
 		AllureApi.Step("Verify the merged read reports the effective flag", () =>
-			(requested
-				? merged.UseLiveEditing.Should().NotBe(false,
-					because: "the fixture schema has a single package layer, so the effective value is the saved true where the site composes the full package hierarchy and unknown elsewhere")
-				: merged.UseLiveEditing.Should().NotBe(true,
-					because: "the effective value is proven only where the site composes the full package hierarchy; elsewhere it stays unknown")));
+			merged.UseLiveEditing.Should().NotBe(!requested,
+				because: "the fixture schema has a single package layer, so the effective value is the one just saved where the site composes the full package hierarchy, and unknown elsewhere"));
 	}
 
 	[Category("McpE2E.Sandbox")]

@@ -263,25 +263,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	}
 
 	/// <summary>
-	/// Reads the effective Enable live data update flag after a write, swallowing every failure.
-	/// </summary>
-	/// <remarks>
-	/// The write has already persisted and published when this runs, so no failure of the extra read may reach the
-	/// caller: reporting a persisted write as failed is worse than leaving the effective value unknown. That makes
-	/// this path wider than the merged read's, which does surface an expired session because nothing has changed
-	/// there yet.
-	/// </remarks>
-	private bool? ReadEffectiveUseLiveEditingAfterWrite(Guid schemaUId, RemoteCommandOptions options) {
-		try {
-			return ResolveEffectiveUseLiveEditing(schemaUId, options);
-		} catch (Exception exception) {
-			_logger.WriteDebug(
-				$"Effective Enable live data update could not be read after the write: {exception.Message}");
-			return null;
-		}
-	}
-
-	/// <summary>
 	/// Warns when a request to switch Enable live data update off persisted into the written layer while the value
 	/// the runtime uses stayed on.
 	/// </summary>
@@ -295,7 +276,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// </remarks>
 	private void WarnWhenLiveEditingSwitchOffHasNoEffect(bool? requested, Guid schemaUId, string schemaName,
 		RemoteCommandOptions options) {
-		if (requested != false || ReadEffectiveUseLiveEditingAfterWrite(schemaUId, options) != true) {
+		if (requested != false
+			|| ReadEffectiveUseLiveEditing(schemaUId, options, _ => true) != true) {
 			return;
 		}
 		_logger.WriteWarning(
@@ -736,7 +718,20 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// from the runtime value in both directions. Any failure of this extra read returns <see langword="null"/>
 	/// ("unknown") so the merged read itself still succeeds; an expired session is not swallowed.
 	/// </remarks>
-	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) {
+	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) =>
+		ReadEffectiveUseLiveEditing(schemaUId, options, IsBestEffortReadFailure);
+
+	/// <summary>
+	/// Performs the full-hierarchy read behind <see cref="ResolveEffectiveUseLiveEditing"/>, degrading to
+	/// <see langword="null"/> ("unknown") for every failure <paramref name="isRecoverable"/> admits.
+	/// </summary>
+	/// <param name="isRecoverable">
+	/// The caller's policy. A read taken before anything changed admits only the best-effort transport and parse
+	/// failures, so an expired session still reaches the caller. A read taken after a write that already persisted
+	/// and published admits everything: reporting that write as failed is worse than an unknown effective value.
+	/// </param>
+	private bool? ReadEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options,
+		Func<Exception, bool> isRecoverable) {
 		if (schemaUId == Guid.Empty) {
 			return null;
 		}
@@ -747,7 +742,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				return null;
 			}
 			return schema.IsFullHierarchyDesignSchema ? schema.UseLiveEditing : null;
-		} catch (Exception exception) when (IsBestEffortReadFailure(exception)) {
+		} catch (Exception exception) when (isRecoverable(exception)) {
 			_logger.WriteDebug($"Effective Enable live data update could not be read: {exception.Message}");
 			return null;
 		}

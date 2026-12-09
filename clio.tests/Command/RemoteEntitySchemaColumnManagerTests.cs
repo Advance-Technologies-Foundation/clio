@@ -4188,7 +4188,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "changing a different property must preserve either value of the designer flag");
 	}
 
-	private static readonly Guid DesignSchemaUId = Guid.Parse("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+	private Guid DesignSchemaUId => _loadedSchema.UId;
 
 	private void ArrangeLiveEditingSwitchOffSchema() {
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
