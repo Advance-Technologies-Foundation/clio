@@ -19,8 +19,8 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// The GitHub REST API origin the built-in source is discovered through.
 	/// </summary>
 	/// <remarks>
-	/// Only the API origin is configurable; the repository identity and asset name are fixed below so
-	/// the built-in source can never be pointed at an arbitrary URL. The origin exists as a value
+	/// Only the API base URL is configurable; the repository identity and asset name are fixed below so
+	/// the built-in source can never be pointed at an arbitrary URL. The base URL exists as a value
 	/// rather than a literal so <see cref="LocationOverrideVariable"/> can substitute a loopback server.
 	/// </remarks>
 	internal const string Location = "https://api.github.com/";
@@ -38,27 +38,33 @@ internal static class CuratedKnowledgeSourceDefaults {
 	internal const string AssetName = "clio-knowledge-bundle.zip";
 
 	/// <summary>
-	/// Overrides the built-in source's GitHub API origin.
+	/// Overrides the built-in source's GitHub API base URL.
 	/// </summary>
 	/// <remarks>
 	/// <para>
 	/// A supported setting, not a test-only hook: a host that embeds clio's MCP server sets it to serve a
-	/// pinned, published bundle from a loopback Releases API, so every user of one host release gets the
-	/// same guidance whatever <c>clio-knowledge</c> released last. Tests use it the same way, without a
-	/// second bootstrap code path.
+	/// published bundle it pins from a loopback Releases API. Tests use it the same way, without a second
+	/// bootstrap code path.
 	/// </para>
 	/// <para>
-	/// It accepts only an absolute loopback HTTPS or HTTP origin without user info, query or fragment; a
+	/// It accepts only an absolute loopback HTTPS or HTTP URL without user info, query or fragment; a
 	/// path prefix is kept. Any other value is ignored without a warning and the built-in source uses
 	/// <see cref="Location"/>, so the variable cannot redirect a real installation to a foreign server,
 	/// and a host must check the activated library version itself. Nothing else is relaxed: the asset is
-	/// still downloaded only from that same origin and verified against the compiled-in signing key, its
-	/// digests and its compatibility ranges.
+	/// still downloaded only from a loopback URL with the same scheme and port, and verified against the
+	/// compiled-in signing key, its digests and its compatibility ranges.
 	/// </para>
 	/// <para>
-	/// The name, the accepted values and the requests clio sends to that origin are a contract with such
-	/// hosts, pinned by <c>CuratedKnowledgeLocationOverrideContractTests</c>. Changing them breaks those
-	/// hosts, so the release notes should announce a change before the release that makes it.
+	/// The value is not read per request. Every MCP start saves the resolved base URL as the source's
+	/// location in the clio home's <c>appsettings.json</c>, and later checks, including the refresh a
+	/// guidance read starts, use the saved location. A clio started without the variable on the same home
+	/// therefore points the source back at GitHub, and the cache and its forward-only sequence high-water
+	/// mark are shared too; a host that pins a bundle runs clio with its own <c>CLIO_HOME</c>.
+	/// </para>
+	/// <para>
+	/// The name, the accepted values and the requests clio sends to that URL are a contract with such
+	/// hosts, pinned by <c>CuratedKnowledgeLocationOverrideContractTests</c>. A change to them breaks those
+	/// hosts; call it out in the release notes.
 	/// </para>
 	/// </remarks>
 	internal const string LocationOverrideVariable = "CLIO_KNOWLEDGE_CURATED_API_BASE_URL";

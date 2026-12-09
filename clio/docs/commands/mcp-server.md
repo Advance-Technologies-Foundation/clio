@@ -89,17 +89,34 @@ proceeds, so an operator with no network keeps working. A clean successful check
 when the published generation has not changed; a rejected publisher candidate does not.
 
 A host that embeds clio can pin the built-in source to a published bundle it serves itself: set
-`CLIO_KNOWLEDGE_CURATED_API_BASE_URL` to a loopback `http` or `https` origin such as
-`http://127.0.0.1:<port>/` (a path prefix is kept; user info, a query or a fragment are not accepted).
-clio then sends `GET repos/Advance-Technologies-Foundation/clio-knowledge/releases/latest` (or
-`releases/tags/<tag>` to repair an installed revision) to that origin, with
-`Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`, and downloads the asset
-only from a loopback URL with the same scheme and port, with `Accept: application/octet-stream`. The
-bundle is verified exactly as one from GitHub: the compiled-in signing key, its digests and its
-compatibility ranges. Any other value is ignored without a warning and clio uses
-`https://api.github.com/`, so the host should check the activated `libraryVersion` itself. The
-refresh a guidance read starts asks the same origin, so keep it serving while the host runs. This
-variable, its accepted values and these requests are a supported contract.
+`CLIO_KNOWLEDGE_CURATED_API_BASE_URL` to a loopback `http` or `https` base URL such as
+`http://127.0.0.1:<port>/` (a path prefix is kept; user info, a query or a fragment are not accepted;
+`https` needs a certificate .NET trusts). Any other value is ignored without a warning and clio uses
+`https://api.github.com/`, so the host should check the activated `libraryVersion` itself.
+
+- **Requests.** clio sends `GET repos/Advance-Technologies-Foundation/clio-knowledge/releases/latest`
+  (or `releases/tags/<tag>` to repair an installed revision) under that base URL, with
+  `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, once it has one, the
+  stored entity tag in `If-None-Match`. It then downloads the asset with
+  `Accept: application/octet-stream`, only from a loopback URL with the same scheme and port, and
+  follows at most three redirects that stay on it.
+- **Answers.** The release request is answered with `200` and at most 1 MiB of JSON, never a redirect;
+  with a quoted `ETag`, a matching `If-None-Match` can be answered with `304`. The JSON has a
+  `MAJOR.MINOR.PATCH` `tag_name`, `draft` and `prerelease` false, and exactly one asset named
+  `clio-knowledge-bundle.zip` with `state` `uploaded`, a `content_type` of `application/zip`,
+  `application/x-zip-compressed` or `application/octet-stream`, its `size` (at most 40 MiB, equal to
+  the download's `Content-Length`), a `sha256:` `digest` and its download `url`.
+  `CuratedKnowledgeLocationOverrideContractTests` serves this minimal release.
+- **Trust.** The bundle is verified exactly as one from GitHub: the compiled-in signing key, its
+  digests and its compatibility ranges.
+- **Clio home.** Every MCP start saves the base URL as the source's location in the clio home's
+  `appsettings.json`, and later checks, including the refresh a guidance read starts, use the saved
+  location, so keep the server running while the host runs. A clio started on the same home without
+  the variable points the source back at GitHub. The cache is kept in that home too, and its bundle
+  sequence only moves forward, so a home that already accepted a newer bundle refuses an older pin.
+  Run clio with the host's own `CLIO_HOME`.
+
+This variable, the values it accepts and these requests are a supported contract.
 
 Startup stays offline, but the cache does not stay frozen: a **guidance read** is what refreshes it.
 When the cached generation is due for verification, a `get-guidance` lookup answers immediately from

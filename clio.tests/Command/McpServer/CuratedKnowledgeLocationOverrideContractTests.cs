@@ -7,7 +7,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Clio.Command;
 using Clio.Command.McpServer.Knowledge;
+using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -17,12 +19,12 @@ namespace Clio.Tests.Command.McpServer;
 /// <summary>
 /// Pins <c>CLIO_KNOWLEDGE_CURATED_API_BASE_URL</c> as a contract with hosts that serve a pinned knowledge
 /// bundle from a loopback Releases API: the variable's name, the values it accepts, and the requests clio
-/// sends to that origin.
+/// sends to that base URL.
 /// </summary>
 /// <remarks>
 /// A host that embeds clio's MCP server depends on every assertion here. A change that makes one fail
 /// breaks such hosts silently, because clio ignores a value it does not accept and goes to GitHub instead;
-/// update the mcp-server docs and announce the change in the release notes before changing the test.
+/// update the mcp-server docs and call the change out in the release notes.
 /// The fixture sets a process-wide variable, so it must not run in parallel with other fixtures.
 /// </remarks>
 [TestFixture]
@@ -56,8 +58,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	[TestCase("https://localhost:8443/", "https://localhost:8443/")]
 	[TestCase("http://[::1]:5000/", "http://[::1]:5000/")]
 	[TestCase("http://127.0.0.1:41234/kb/", "http://127.0.0.1:41234/kb/")]
-	[Description("An absolute loopback http or https origin, with or without a path prefix, becomes the built-in source's API origin.")]
-	public void ResolveLocation_ShouldUseTheOverride_WhenItIsALoopbackHttpOrigin(string value, string expected) {
+	[Description("An absolute loopback http or https URL, with or without a path prefix, becomes the built-in source's API base URL.")]
+	public void ResolveLocation_ShouldUseTheOverride_WhenItIsALoopbackHttpUrl(string value, string expected) {
 		// Arrange
 		using EnvironmentVariableScope scope = new(Variable, value);
 
@@ -66,7 +68,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 
 		// Assert
 		location.Should().Be(expected,
-			because: "a host's loopback Releases API is accepted as the built-in source's origin");
+			because: "a host's loopback Releases API is accepted as the built-in source's base URL");
 	}
 
 	[TestCase(null)]
@@ -79,8 +81,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	[TestCase("http://127.0.0.1:41234/?ref=1")]
 	[TestCase("http://127.0.0.1:41234/#top")]
 	[TestCase("kb/relative")]
-	[Description("Any value that is not an absolute loopback http or https origin without user info, query or fragment is ignored, and the built-in source uses GitHub.")]
-	public void ResolveLocation_ShouldFallBackToGitHub_WhenTheOverrideIsNotALoopbackHttpOrigin(string? value) {
+	[Description("Any value that is not an absolute loopback http or https URL without user info, query or fragment is ignored, and the built-in source uses GitHub.")]
+	public void ResolveLocation_ShouldFallBackToGitHub_WhenTheOverrideIsNotALoopbackHttpUrl(string? value) {
 		// Arrange
 		using EnvironmentVariableScope scope = new(Variable, value);
 
@@ -93,8 +95,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("The override changes only the API origin: the library, repository and asset stay fixed.")]
-	public void CreateConfiguration_ShouldPointOnlyTheApiOriginAtTheOverride_WhenItIsSet() {
+	[Description("The override changes only the API base URL: the library, repository and asset stay fixed.")]
+	public void CreateConfiguration_ShouldPointOnlyTheApiBaseUrlAtTheOverride_WhenItIsSet() {
 		// Arrange
 		using EnvironmentVariableScope scope = new(Variable, LoopbackBase);
 
@@ -102,7 +104,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 		KnowledgeSourceConfiguration source = CuratedKnowledgeSourceDefaults.CreateConfiguration();
 
 		// Assert
-		source.Location.Should().Be(LoopbackBase, because: "the host's origin replaces api.github.com");
+		source.Location.Should().Be(LoopbackBase, because: "the host's base URL replaces api.github.com");
 		source.Type.Should().Be(KnowledgeSourceType.GitHubRelease,
 			because: "the host serves the same Releases API shape GitHub does");
 		source.LibraryId.Should().Be("com.creatio.clio", because: "the library identity is fixed");
@@ -112,8 +114,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("Discovery sends GET releases/latest with the GitHub JSON headers to the loopback origin, then downloads the declared asset from it, and needs no release field beyond the documented ones.")]
-	public void Retrieve_ShouldSendTheDocumentedRequestsToTheLoopbackOrigin_WhenTheOverrideIsSet() {
+	[Description("Discovery sends GET releases/latest with the GitHub JSON headers under the loopback base URL, then downloads the declared asset, and needs no release field beyond the documented ones.")]
+	public void Retrieve_ShouldSendTheDocumentedRequestsToTheLoopbackBaseUrl_WhenTheOverrideIsSet() {
 		// Arrange
 		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl));
 		KnowledgeGitHubReleaseTransport transport = api.Transport();
@@ -143,7 +145,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("Repairing an installed revision asks the loopback origin for releases/tags/<tag>, not for the latest release.")]
+	[Description("Repairing an installed revision asks the loopback base URL for releases/tags/<tag>, not for the latest release.")]
 	public void Retrieve_ShouldAskTheTagEndpoint_WhenRepairingAnInstalledRevision() {
 		// Arrange
 		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl));
@@ -160,15 +162,33 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 				"http://127.0.0.1:41234/kb/repos/Advance-Technologies-Foundation/clio-knowledge/releases/tags/1.15.317",
 				AssetUrl
 			],
-			because: "a repair addresses the recorded tag on the same origin");
+			because: "a repair addresses the recorded tag under the same base URL");
 	}
 
 	[Test]
-	[Description("A repeated discovery sends the stored entity tag as If-None-Match, and a 304 from the loopback origin downloads nothing.")]
-	public void Retrieve_ShouldSendTheEntityTagAndDownloadNothing_WhenTheLoopbackOriginAnswersNotModified() {
+	[Description("The quoted ETag the loopback base URL answers with becomes the fingerprint clio stores for its next discovery.")]
+	public void Retrieve_ShouldKeepTheEntityTag_WhenTheLoopbackBaseUrlAnswersWithOne() {
 		// Arrange
 		const string entityTag = "\"pinned-1.15.317\"";
-		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { NotModifiedEntityTag = entityTag };
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { EntityTag = entityTag };
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request());
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
+			because: "a first discovery downloads the pinned release");
+		result.CatalogFingerprint.Should().Be(entityTag,
+			because: "the next discovery sends this entity tag back as If-None-Match");
+	}
+
+	[Test]
+	[Description("A repeated discovery sends the stored entity tag as If-None-Match, and a 304 from the loopback base URL downloads nothing.")]
+	public void Retrieve_ShouldSendTheEntityTagAndDownloadNothing_WhenTheLoopbackBaseUrlAnswersNotModified() {
+		// Arrange
+		const string entityTag = "\"pinned-1.15.317\"";
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { EntityTag = entityTag };
 		KnowledgeGitHubReleaseTransport transport = api.Transport();
 
 		// Act
@@ -179,14 +199,14 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			because: "304 Not Modified means the pinned release has not changed");
 		api.Requests.Should().ContainSingle(because: "nothing is downloaded after a 304")
 			.Which.IfNoneMatch.Should().Be(entityTag,
-				because: "the refresh a guidance read starts sends the entity tag the host answered with");
+				because: "the stored entity tag lets the host answer that its pinned release has not changed");
 	}
 
 	[TestCase("https://api.github.com/repos/Advance-Technologies-Foundation/clio-knowledge/releases/assets/9001")]
 	[TestCase("http://127.0.0.1:41235/kb/assets/clio-knowledge-bundle.zip")]
 	[TestCase("https://127.0.0.1:41234/kb/assets/clio-knowledge-bundle.zip")]
-	[Description("With a loopback origin the asset must be on a loopback URL with the same scheme and port; any other asset URL fails the retrieval without being requested.")]
-	public void Retrieve_ShouldRefuseTheAsset_WhenItIsNotOnTheLoopbackOriginsSchemeAndPort(string assetUrl) {
+	[Description("With a loopback base URL the asset must be on a loopback URL with the same scheme and port; any other asset URL fails the retrieval without being requested.")]
+	public void Retrieve_ShouldRefuseTheAsset_WhenItIsNotOnTheLoopbackSchemeAndPort(string assetUrl) {
 		// Arrange
 		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(assetUrl));
 		KnowledgeGitHubReleaseTransport transport = api.Transport();
@@ -197,9 +217,108 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 		// Assert
 		result.Status.Should().Be(KnowledgeTransportStatus.Failed,
 			because: "a loopback release may not send clio to another scheme, port or host");
+		result.Diagnostic.Should().Contain("release asset download URL",
+			because: "the asset URL, not any other part of the release, is what was refused");
 		api.Requests.Select(request => request.Url).Should().Equal([LatestUrl],
 			because: "the refused asset URL is never requested");
 	}
+
+	[Test]
+	[Description("An asset redirect that stays on the loopback scheme and port is followed.")]
+	public void Retrieve_ShouldFollowTheAssetRedirect_WhenItStaysOnTheLoopbackSchemeAndPort() {
+		// Arrange
+		const string redirectTarget = "http://127.0.0.1:41234/kb/download/clio-knowledge-bundle.zip";
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { AssetRedirect = redirectTarget };
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request());
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
+			because: "a host may redirect the asset within its own loopback server");
+		api.Requests.Select(request => request.Url).Should().Equal([LatestUrl, AssetUrl, redirectTarget],
+			because: "the redirect target is requested after the declared asset URL");
+	}
+
+	[TestCase("https://objects.githubusercontent.com/download/clio-knowledge-bundle.zip")]
+	[TestCase("http://127.0.0.1:41235/kb/download/clio-knowledge-bundle.zip")]
+	[TestCase("https://127.0.0.1:41234/kb/download/clio-knowledge-bundle.zip")]
+	[Description("An asset redirect that leaves the loopback scheme and port fails the retrieval without being followed, even to a GitHub download host.")]
+	public void Retrieve_ShouldRefuseTheAssetRedirect_WhenItLeavesTheLoopbackSchemeAndPort(string redirectTarget) {
+		// Arrange
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { AssetRedirect = redirectTarget };
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request());
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Failed,
+			because: "a loopback server may never send clio to another scheme, port or host");
+		result.Diagnostic.Should().Contain("redirect",
+			because: "the redirect, not the release, is what was refused");
+		api.Requests.Select(request => request.Url).Should().Equal([LatestUrl, AssetUrl],
+			because: "the refused redirect target is never requested");
+	}
+
+	[Test]
+	[Description("An MCP start with the variable set saves the loopback base URL over a saved GitHub location.")]
+	public void Prepare_ShouldSaveTheLoopbackBaseUrl_WhenTheVariableIsSetAndGitHubIsSaved() {
+		// Arrange
+		ISettingsRepository settings = SettingsWith(SourceResolvedWith(null));
+		ICuratedKnowledgeBootstrapService service = BootstrapService(settings);
+		using EnvironmentVariableScope scope = new(Variable, LoopbackBase);
+
+		// Act
+		service.Prepare();
+
+		// Assert
+		settings.Received(1).EnsureKnowledgeSource(
+			CuratedKnowledgeSourceDefaults.Alias,
+			Arg.Is<KnowledgeSourceConfiguration>(source => source.Location == LoopbackBase));
+	}
+
+	[Test]
+	[Description("An MCP start without the variable on the same clio home points the saved source back at GitHub; this is why a host needs its own CLIO_HOME.")]
+	public void Prepare_ShouldSaveGitHub_WhenTheVariableIsUnsetAndALoopbackBaseUrlIsSaved() {
+		// Arrange
+		ISettingsRepository settings = SettingsWith(SourceResolvedWith(LoopbackBase));
+		ICuratedKnowledgeBootstrapService service = BootstrapService(settings);
+		using EnvironmentVariableScope scope = new(Variable, null);
+
+		// Act
+		service.Prepare();
+
+		// Assert
+		settings.Received(1).EnsureKnowledgeSource(
+			CuratedKnowledgeSourceDefaults.Alias,
+			Arg.Is<KnowledgeSourceConfiguration>(source => source.Location == GitHubApiBase));
+	}
+
+	private static KnowledgeSourceConfiguration SourceResolvedWith(string? variableValue) {
+		using EnvironmentVariableScope scope = new(Variable, variableValue);
+		return CuratedKnowledgeSourceDefaults.CreateConfiguration();
+	}
+
+	private static ISettingsRepository SettingsWith(KnowledgeSourceConfiguration saved) {
+		ISettingsRepository settings = Substitute.For<ISettingsRepository>();
+		settings.GetKnowledgeConfiguration().Returns(new KnowledgeConfiguration {
+			Sources = new Dictionary<string, KnowledgeSourceConfiguration>(StringComparer.OrdinalIgnoreCase) {
+				[CuratedKnowledgeSourceDefaults.Alias] = saved
+			}
+		});
+		settings.EnsureKnowledgeSource(Arg.Any<string>(), Arg.Any<KnowledgeSourceConfiguration>())
+			.Returns(call => call.ArgAt<KnowledgeSourceConfiguration>(1));
+		return settings;
+	}
+
+	private static ICuratedKnowledgeBootstrapService BootstrapService(ISettingsRepository settings) =>
+		new CuratedKnowledgeBootstrapService(
+			settings,
+			Substitute.For<IKnowledgeSourceInstallationStore>(),
+			Substitute.For<IKnowledgeSourceManagementService>(),
+			TimeProvider.System);
 
 	private static KnowledgeTransportRequest Request(string? catalogFingerprint = null, string? exactRevision = null) {
 		using EnvironmentVariableScope scope = new(Variable, LoopbackBase);
@@ -256,7 +375,9 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			_client = new HttpClient(this, disposeHandler: false);
 		}
 
-		internal string? NotModifiedEntityTag { get; init; }
+		internal string? EntityTag { get; init; }
+
+		internal string? AssetRedirect { get; init; }
 
 		internal IReadOnlyList<RecordedRequest> Requests {
 			get {
@@ -301,7 +422,12 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 						: null,
 					ifNoneMatch));
 			}
-			if (url == AssetUrl) {
+			if (url == AssetUrl && AssetRedirect is not null) {
+				HttpResponseMessage redirect = new(HttpStatusCode.Found);
+				redirect.Headers.Location = new Uri(AssetRedirect, UriKind.Absolute);
+				return Task.FromResult(redirect);
+			}
+			if (url == AssetUrl || url == AssetRedirect) {
 				return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
 					Content = new ByteArrayContent(BundleBytes)
 				});
@@ -309,16 +435,16 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			if (!url.Contains("/releases/", StringComparison.Ordinal)) {
 				return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
 			}
-			if (NotModifiedEntityTag is not null && ifNoneMatch == NotModifiedEntityTag) {
+			if (EntityTag is not null && ifNoneMatch == EntityTag) {
 				HttpResponseMessage notModified = new(HttpStatusCode.NotModified);
-				notModified.Headers.TryAddWithoutValidation("ETag", NotModifiedEntityTag);
+				notModified.Headers.TryAddWithoutValidation("ETag", EntityTag);
 				return Task.FromResult(notModified);
 			}
 			HttpResponseMessage release = new(HttpStatusCode.OK) {
 				Content = new StringContent(_releaseJson, Encoding.UTF8, "application/json")
 			};
-			if (NotModifiedEntityTag is not null) {
-				release.Headers.TryAddWithoutValidation("ETag", NotModifiedEntityTag);
+			if (EntityTag is not null) {
+				release.Headers.TryAddWithoutValidation("ETag", EntityTag);
 			}
 			return Task.FromResult(release);
 		}
