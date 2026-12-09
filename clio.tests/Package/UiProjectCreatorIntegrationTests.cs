@@ -254,7 +254,7 @@ public class UiProjectCreatorIntegrationTests {
 	[TestCase("10.0.0", false)]
 	[TestCase("8.3.4", false)]
 	[TestCase("", false)]
-	[Description("Declares and locks @creatio-devkit/common and @creatio/interface-designer ^0.1001.0 for Creatio 10.1 and later, and keeps ^0.1000.3 for Creatio 8.3.4, 10.0 and an omitted version.")]
+	[Description("Declares and locks @creatio-devkit/common and @creatio/interface-designer ^0.1001.0 for Creatio 10.1 and later, and keeps ^0.1000.3 for Creatio 8.3.4, 10.0 and an omitted version; the transitive @creatio/base is locked on the same line.")]
 	public void Create_ShouldPinDevkitLineByCreatioVersion_WhenCurrentTemplateIsUsed(string creatioVersion, bool isEmpty) {
 		// Arrange
 		Version requested = string.IsNullOrEmpty(creatioVersion) ? null : Version.Parse(creatioVersion);
@@ -281,6 +281,9 @@ public class UiProjectCreatorIntegrationTests {
 			lockedVersion.Should().Be(expectedLockedVersion,
 				because: "the lockfile must resolve the declared range so npm ci installs the intended devkit");
 		}
+		string lockedBaseVersion = lockPackages?["node_modules/@creatio/base"]?["version"]?.GetValue<string>();
+		lockedBaseVersion.Should().Be(expectedLockedVersion,
+			because: "@creatio/base is a transitive dependency of the SDK packages and must stay on the same devkit line, or interface-designer runs against a mismatched base");
 		lockContent.Should().NotContain("<%", because: "every template token in the lockfile must be substituted");
 		string lockRootName = lockPackages?[""]?["name"]?.GetValue<string>();
 		lockRootName.Should().Be(ProjectName, because: "the lockfile root must carry the generated project name");

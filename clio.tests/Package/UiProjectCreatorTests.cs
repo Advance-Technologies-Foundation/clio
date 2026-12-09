@@ -436,6 +436,33 @@ public class UiProjectCreatorTests {
 	}
 
 	[Test]
+	[Description("Deletes the staging directory, leaves no project folder and keeps the original failure when the devkit 0.1001 overlay copy fails for Creatio 10.1.")]
+	public void Create_ShouldCleanStagingDirectory_WhenDevkitOverlayCopyFails() {
+		// Arrange
+		const string failureMessage = "overlay copy failed";
+		string projectPath = Path.Combine(RootPath, "projects", ProjectName);
+		string stagingPath = null;
+		_templateProvider.When(provider => provider.CopyTemplateFolder(
+			"ui-project", Arg.Any<string>(), string.Empty, string.Empty))
+			.Do(call => stagingPath = call.ArgAt<string>(1));
+		_templateProvider.When(provider => provider.CopyTemplateFolder(
+			"ui-project-devkit-0.1001", Arg.Any<string>(), string.Empty, string.Empty, false))
+			.Do(_ => throw new IOException(failureMessage));
+		_fileSystem.ExistsDirectory(Arg.Is<string>(path => path.EndsWith(".tmp"))).Returns(true);
+
+		// Act
+		Action act = () => _creator.Create(ProjectName, PackageName, VendorPrefix, false, "10.1.0", _ => false);
+
+		// Assert
+		act.Should().Throw<IOException>(because: "a failed overlay copy must reach the caller instead of producing a half-built project")
+			.WithMessage(failureMessage);
+		stagingPath.Should().NotBeNull(because: "the current template must be copied into an owned staging directory before the overlay");
+		_fileSystem.Received(1).DeleteDirectory(stagingPath, true);
+		_stagingDirectory.DidNotReceive().MoveTo(Arg.Any<string>());
+		_fileSystem.DidNotReceive().DeleteDirectory(projectPath, true);
+	}
+
+	[Test]
 	[Description("Writes a version-less .esproj wrapper next to the Angular project with the bundle " +
 		"output folder pointing into the Creatio package.")]
 	public void Create_Should_Write_Esproj_File() {
