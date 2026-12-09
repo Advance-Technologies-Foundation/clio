@@ -5348,3 +5348,124 @@ stories:
     depends_on: []
     blocks:
       - story-eng-91849-timer-start-element-4
+  # --- eng-109311-printable-package-binding (ENG-109311 clio: create the package data binding of an MS Word printable automatically (row, table parts, template file)) - added 2026-12-09 ---
+  # note: merge order clio -> clio-knowledge before the clio release; flips to knowledge first if word-printable is split (ADR D11)
+  - id: story-eng-109311-printable-package-binding-1
+    title: "Binary columns, platform warnings and the runtime type map"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: M
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-1.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on: []
+    blocks:
+      - story-eng-109311-printable-package-binding-2
+      - story-eng-109311-printable-package-binding-5
+      - story-eng-109311-printable-package-binding-6
+      - story-eng-109311-printable-package-binding-7
+  - id: story-eng-109311-printable-package-binding-2
+    title: "Force-update marks and refresh"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: S
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-2.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on:
+      - story-eng-109311-printable-package-binding-1
+    blocks:
+      - story-eng-109311-printable-package-binding-5
+      - story-eng-109311-printable-package-binding-6
+      - story-eng-109311-printable-package-binding-7
+  - id: story-eng-109311-printable-package-binding-3
+    title: "Template tools and list-printables in the CLI"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: M
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-3.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on: []
+    blocks:
+      - story-eng-109311-printable-package-binding-5
+      - story-eng-109311-printable-package-binding-6
+      - story-eng-109311-printable-package-binding-7
+  - id: story-eng-109311-printable-package-binding-4
+    title: "Install-order spike for printables bound in two packages"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: S
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-4.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on: []
+    blocks:
+      - story-eng-109311-printable-package-binding-5
+  - id: story-eng-109311-printable-package-binding-5
+    title: "bind-printable"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: L
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-5.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on:
+      - story-eng-109311-printable-package-binding-1
+      - story-eng-109311-printable-package-binding-2
+      - story-eng-109311-printable-package-binding-3
+      - story-eng-109311-printable-package-binding-4
+    blocks:
+      - story-eng-109311-printable-package-binding-6
+      - story-eng-109311-printable-package-binding-7
+  - id: story-eng-109311-printable-package-binding-6
+    title: "Printable delivery e2e and the manual cases on two stands"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: M
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-6.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on:
+      - story-eng-109311-printable-package-binding-1
+      - story-eng-109311-printable-package-binding-2
+      - story-eng-109311-printable-package-binding-3
+      - story-eng-109311-printable-package-binding-5
+    blocks:
+      - story-eng-109311-printable-package-binding-7
+  - id: story-eng-109311-printable-package-binding-7
+    title: "Docs, knowledge records, guidance and change-summary statements"
+    feature: "eng-109311-printable-package-binding"
+    repo: "clio"
+    size: S
+    status: ready-for-dev
+    jira: ENG-109311
+    file: spec/stories/story-eng-109311-printable-package-binding-7.md
+    prd: spec/prd/spec-eng-109311-printable-package-binding.md
+    adr: spec/adr/adr-eng-109311-printable-package-binding.md
+    test_plan: spec/test-plans/tp-eng-109311-printable-package-binding.md
+    depends_on:
+      - story-eng-109311-printable-package-binding-1
+      - story-eng-109311-printable-package-binding-2
+      - story-eng-109311-printable-package-binding-3
+      - story-eng-109311-printable-package-binding-5
+      - story-eng-109311-printable-package-binding-6
+    blocks: []
