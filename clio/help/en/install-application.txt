@@ -26,7 +26,6 @@ DESCRIPTION
     Pass --skip-backup true to install without one; restore-configuration then
     restores the latest backup there is, from before an earlier installation.
 
-
 SYNOPSIS
     clio install-application <NAME> [options]
 

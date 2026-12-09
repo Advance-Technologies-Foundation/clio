@@ -31,7 +31,6 @@ status outside 2xx, or comes after a redirect; or the request itself fails.
 Pass --skip-backup true to install without one; restore-configuration then
 restores the latest backup there is, from before an earlier installation.
 
-
 ## Synopsis
 
 ```bash

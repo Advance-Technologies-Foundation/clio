@@ -181,7 +181,7 @@ internal sealed class WebFarmPackageInstallationTests {
 
 	[Test]
 	[Description("CreateBackup refuses an archive that carries several apps through the gateway; with allow-packages-only-backup clio asks CreatePackageBackup on the same design pod and installs.")]
-	public void Install_ShouldBackUpThroughCreatePackageBackupOnDesignPod_WhenCreateBackupRefusesSeveralApps() {
+	public void Install_ShouldBackUpThroughCreatePackageBackupOnDesignPod_WhenCreateBackupRefusesSeveralAppsAndPackagesOnlyIsAllowed() {
 		// Arrange
 		using WebFarmGatewayStub gateway = new(WebFarmGatewayMode.WebFarm, appInfoBackupRefusesSeveralApps: true);
 		EnvironmentSettings environmentSettings = CreateEnvironment(gateway);

@@ -19,7 +19,6 @@ DESCRIPTION
     (CreatePackageBackup) instead and installs; restore-configuration then
     cannot put those apps' records back.
 
-
 WEB FARMS
     On a Creatio web farm whose gateway sends only requests that carry the
     StickySession cookie to the design node (for example a Kubernetes

@@ -44,7 +44,7 @@ public class PushWorkspaceCommandTests : BaseCommandTests<PushWorkspaceCommandOp
 	[TestCase(false, false)]
 	[TestCase(true, true)]
 	[Description("Allows the workspace installer a packages-only backup, when Creatio refuses the app-aware one, only when allow-packages-only-backup is explicitly true.")]
-	public void Execute_ShouldAllowAPackagesOnlyBackup_OnlyWhenAllowPackagesOnlyBackupIsTrue(bool? allow,
+	public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow,
 		bool expectedAllow) {
 		// Arrange
 		_inspector.Inspect(Arg.Any<System.Collections.Generic.IEnumerable<string>>()).Returns([]);

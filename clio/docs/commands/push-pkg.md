@@ -24,7 +24,6 @@ carry more than one app's descriptor, and the installation then stops. With
 (CreatePackageBackup) instead and installs; restore-configuration then
 cannot put those apps' records back.
 
-
 ## Web farms
 
 On a Creatio web farm whose gateway sends only requests that carry the

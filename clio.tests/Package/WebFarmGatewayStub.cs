@@ -127,7 +127,8 @@ internal sealed class WebFarmGatewayStub : IDisposable {
 	/// </param>
 	/// <param name="appInfoBackupRefusesSeveralApps">
 	/// Whether <c>CreateBackup</c> refuses the archive the way Creatio refuses one whose packages carry more than one
-	/// app's descriptor (HTTP 200, success:false, ValidateException), so clio has to ask <c>CreatePackageBackup</c>.
+	/// app's descriptor (HTTP 200, success:false, ValidateException), so clio asks <c>CreatePackageBackup</c> when a
+	/// packages-only backup is allowed.
 	/// </param>
 	public WebFarmGatewayStub(WebFarmGatewayMode mode, string expireSessionOnceAt = null,
 		int designUnavailableProbes = 0, bool holdInstallUntilLogPoll = false, bool restartStopsDesign = false,

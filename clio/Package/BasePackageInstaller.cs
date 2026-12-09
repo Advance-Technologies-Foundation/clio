@@ -169,20 +169,22 @@
 			if (!IsAppInfoRefusal(answer, out ErrorInfo refusal)) {
 				return AcceptBackupAnswer(answer);
 			}
-			string refused = $"The environment refused the app-aware backup at {AppInfoBackupUrl}: "
-				+ $"{DescribeBackupError(refusal)}. Creatio gives {AppInfoRefusalErrorCode} for an archive whose "
-				+ "packages carry more than one app's descriptor.";
+			string refused = $"the environment refused the app-aware backup at {AppInfoBackupUrl}: "
+				+ $"{DescribeBackupError(refusal)}. Creatio answers {AppInfoRefusalErrorCode} for several validation "
+				+ "failures; one is an archive whose packages carry more than one app's descriptor, which it cannot back "
+				+ "up at all.";
 			if (!allowPackagesOnlyBackup) {
 				SiteResponseCapture.RecordRefusal(answer);
 				_logger.WriteError($"Package installation failed: {refused} The package was not installed. A backup of "
 					+ "the packages only keeps no installed-app records, so restore-configuration could not put an "
-					+ "upgraded app back as it was; set allow-packages-only-backup to install with that backup anyway, "
-					+ "or skip-backup to install with none.");
+					+ "upgraded app back as it was. To install with that backup anyway, pass "
+					+ "--allow-packages-only-backup true (MCP: allow-packages-only-backup) where the command offers it; "
+					+ "--skip-backup true installs with no backup.");
 				return false;
 			}
-			_logger.WriteWarning($"{refused} allow-packages-only-backup is set, so the backup is requested from "
-				+ $"{PackageBackupUrl} instead. It keeps the packages but not the installed-app records, so "
-				+ "restore-configuration cannot put an upgraded app back as it was.");
+			_logger.WriteWarning($"The backup is requested from {PackageBackupUrl} instead, because "
+				+ $"allow-packages-only-backup is set and {refused} That backup keeps the packages but not the "
+				+ "installed-app records, so restore-configuration cannot put an upgraded app back as it was.");
 			return TryPostBackup(session, PackageBackupUrl, GetPackageBackupRequestData(zipPackageName),
 					environmentSettings, out answer)
 				&& AcceptBackupAnswer(answer);

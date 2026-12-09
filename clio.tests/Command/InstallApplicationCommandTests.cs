@@ -94,7 +94,7 @@ public sealed class InstallApplicationCommandTests : BaseCommandTests<InstallApp
 	[TestCase(false, false)]
 	[TestCase(true, true)]
 	[Description("Allows the installer a packages-only backup, when Creatio refuses the app-aware one, only when allow-packages-only-backup is explicitly true.")]
-	public void Execute_ShouldAllowAPackagesOnlyBackup_OnlyWhenAllowPackagesOnlyBackupIsTrue(bool? allow,
+	public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow,
 		bool expectedAllow) {
 		// Arrange
 		InstallApplicationOptions options = new() {

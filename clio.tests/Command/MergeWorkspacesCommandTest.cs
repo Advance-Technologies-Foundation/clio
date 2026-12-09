@@ -102,6 +102,41 @@ namespace Clio.Tests.Command
             );
         }
 
+        [TestCase(null, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        [Description("merge-workspaces allows a packages-only backup of the merged archive only when allow-packages-only-backup is explicitly true.")]
+        public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow, bool expected)
+        {
+            // Arrange
+            var options = new MergeWorkspacesCommandOptions
+            {
+                WorkspacePaths = new[] { "./workspace1", "./workspace2" },
+                ZipFileName = _testZipFileName,
+                Install = true,
+                OutputPath = "",
+                AllowPackagesOnlyBackup = allow
+            };
+            foreach (string path in options.WorkspacePaths)
+            {
+                if (!Directory.Exists(path))
+                {
+                    Directory.CreateDirectory(path);
+                }
+            }
+
+            // Act
+            int result = _command.Execute(options);
+
+            // Assert
+            result.Should().Be(0, because: "the merger is a substitute and reports no failure");
+            _workspaceMerger.Received(1).MergeAndInstall(
+                Arg.Is<string[]>(paths => paths.Length == 2),
+                _testZipFileName,
+                expected
+            );
+        }
+
         [Test]
         public void Execute_WithValidWorkspacesAndOutputPath_ShouldCallMergeToZip()
         {

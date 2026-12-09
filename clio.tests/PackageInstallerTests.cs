@@ -21,8 +21,9 @@ internal class PackageInstallerTests : BaseClioModuleTests
 	// Every backup URL the installers post to carries this, and no other request of an installation does.
 	private const string BackupOperation = "Backup";
 
-	// push-pkg asks CreateBackup first, the backup that also records the installed app the archive upgrades, and
-	// asks CreatePackageBackup only when CreateBackup refuses an archive that carries several apps.
+	// Every installer asks CreateBackup first, the backup that also records the installed app the archive upgrades,
+	// and asks CreatePackageBackup only when CreateBackup refuses an archive that carries several apps and the caller
+	// allows a packages-only backup.
 	private const string FirstBackupOperation = "/CreateBackup";
 	private const string FallbackBackupOperation = "/CreatePackageBackup";
 
@@ -451,7 +452,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 
 	[Test]
 	[Description("push-pkg asks CreateBackup first, with the keys of InstalledAppInfo: it is the backup that also records the installed app the archive upgrades, which restore-configuration needs to put that app back. CreatePackageBackup is not asked when CreateBackup confirms the backup.")]
-	public void Install_ShouldAskCreateBackupWithTheInstalledAppInfoKeys_First() {
+	public void Install_ShouldAskCreateBackupWithTheInstalledAppInfoKeys_WhenInstallingAPackage() {
 		// Arrange
 		InstallerArrangement arrangement = ArrangeInstaller(installResponse: "{\"success\":true}");
 
@@ -501,7 +502,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("allow-packages-only-backup is set", StringComparison.Ordinal)
 			&& line.Contains("/CreatePackageBackup instead", StringComparison.Ordinal)
-			&& line.Contains("Creatio gives ValidateException for an archive", StringComparison.Ordinal)
+			&& line.Contains("one is an archive whose packages carry more than one app's descriptor", StringComparison.Ordinal)
 			&& line.Contains("not the installed-app records", StringComparison.Ordinal)));
 		arrangement.Logger.Received(1).WriteLine("Backup completed");
 		PostedUrls(arrangement.Session).Count(IsInstallRequest).Should().Be(1,
@@ -526,12 +527,12 @@ internal class PackageInstallerTests : BaseClioModuleTests
 		PostedUrls(arrangement.Session).Should().NotContain(url => IsInstallRequest(url),
 			because: "the package must not be installed without the backup it was asked to make");
 		arrangement.Logger.Received(1).WriteError(Arg.Is<string>(line =>
-			line.StartsWith("Package installation failed: The environment refused the app-aware backup at ",
+			line.StartsWith("Package installation failed: the environment refused the app-aware backup at ",
 				StringComparison.Ordinal)
 			&& line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("The package was not installed.", StringComparison.Ordinal)
-			&& line.Contains("set allow-packages-only-backup", StringComparison.Ordinal)
-			&& line.Contains("or skip-backup to install with none", StringComparison.Ordinal)));
+			&& line.Contains("pass --allow-packages-only-backup true (MCP: allow-packages-only-backup)", StringComparison.Ordinal)
+			&& line.Contains("--skip-backup true installs with no backup", StringComparison.Ordinal)));
 		arrangement.Logger.DidNotReceive().WriteWarning(Arg.Any<string>());
 		capture.Last.Should().NotBeNull(because: "the refused backup answer is what the site said");
 	}
@@ -571,7 +572,8 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			backupResponse: body, backupStatus: status);
 
 		// Act
-		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings,
+			allowPackagesOnlyBackup: true);
 
 		// Assert
 		result.Should().BeFalse(because: "CreateBackup said the backup failed");
@@ -589,7 +591,8 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			backupResponse: string.Empty, backupStatus: 404);
 
 		// Act
-		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings,
+			allowPackagesOnlyBackup: true);
 
 		// Assert
 		result.Should().BeFalse(because: "the backup operation did not answer");
@@ -611,7 +614,8 @@ internal class PackageInstallerTests : BaseClioModuleTests
 		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin();
 
 		// Act
-		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings,
+			allowPackagesOnlyBackup: true);
 
 		// Assert
 		result.Should().BeFalse(because: "a redirected answer neither confirms a backup nor refuses it");
@@ -737,7 +741,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 
 	[TestCase(504)]
 	[TestCase(403)]
-	[Description("A failure status other than a plain 404 with no verdict of the service stops the installation without a fallback.")]
+	[Description("A failure status with no verdict of the service stops the installation.")]
 	public void Install_ShouldStop_WhenTheBackupFailsWithAStatusAndNoVerdict(int status) {
 		// Arrange
 		InstallerArrangement arrangement = ArrangeInstaller(installResponse: "{\"success\":true}",

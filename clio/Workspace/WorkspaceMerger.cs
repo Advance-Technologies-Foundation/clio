@@ -17,11 +17,14 @@ namespace Clio.Workspaces
 		/// </summary>
 		/// <param name="workspacePaths">Array of paths to workspace folders.</param>
 		/// <param name="zipFileName">Optional name for the resulting ZIP file. Default is "MergedCreatioPackages".</param>
+		/// <param name="allowPackagesOnlyBackup">Whether a backup of the packages only may replace the app-aware backup
+		/// Creatio refuses for an archive whose packages carry more than one app's descriptor.</param>
 		/// <exception cref="InvalidOperationException">
 		/// The installer reported the installation as failed; it has already logged the reason, and the exception
 		/// names the merged packages that were not installed.
 		/// </exception>
-		void MergeAndInstall(string[] workspacePaths, string zipFileName = "MergedCreatioPackages");
+		void MergeAndInstall(string[] workspacePaths, string zipFileName = "MergedCreatioPackages",
+			bool allowPackagesOnlyBackup = false);
 
 		/// <summary>
 		/// Merges packages from multiple workspaces into a single ZIP file.
@@ -138,12 +141,14 @@ namespace Clio.Workspaces
 			return applicationZip;
 		}
 
-		private void InstallApplication(string applicationZip, IEnumerable<string> packageNames)
+		private void InstallApplication(string applicationZip, IEnumerable<string> packageNames,
+			bool allowPackagesOnlyBackup)
 		{
 			_logger.WriteInfo($"Installing application from {applicationZip}");
 			// The installer answers false after logging why; dropping the answer let merge-workspaces log
 			// "Installation completed successfully." and exit 0 for a failed installation.
-			if (!_packageInstaller.Install(applicationZip, _environmentSettings)) {
+			if (!_packageInstaller.Install(applicationZip, _environmentSettings,
+					allowPackagesOnlyBackup: allowPackagesOnlyBackup)) {
 				throw new InvalidOperationException(
 					InstallFailureMessages.NotInstalled("Merged workspace packages", packageNames.OrderBy(name => name)));
 			}
@@ -158,7 +163,8 @@ namespace Clio.Workspaces
 		/// </summary>
 		/// <param name="workspacePaths">Array of paths to workspace folders.</param>
 		/// <param name="zipFileName">Optional name for the resulting ZIP file. Default is "MergedCreatioPackages".</param>
-		public void MergeAndInstall(string[] workspacePaths, string zipFileName = MergedPackagesZipName)
+		public void MergeAndInstall(string[] workspacePaths, string zipFileName = MergedPackagesZipName,
+			bool allowPackagesOnlyBackup = false)
 		{
 			if (workspacePaths == null || workspacePaths.Length == 0)
 			{
@@ -192,7 +198,7 @@ namespace Clio.Workspaces
 				
 				_logger.WriteInfo($"Total unique packages gathered: {processedPackages.Count}");
 				var applicationZip = ZipPackages(tempDirectory, rootPackedPackagePath, zipFileName);
-				InstallApplication(applicationZip, processedPackages);
+				InstallApplication(applicationZip, processedPackages, allowPackagesOnlyBackup);
 				_logger.WriteInfo("Installation completed successfully.");
 			});
 		}

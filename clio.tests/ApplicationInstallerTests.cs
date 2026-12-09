@@ -520,7 +520,7 @@ internal class ApplicationInstallerTests : BaseClioModuleTests
 
 	[Test]
 	[Description("install-application asks CreateBackup first, with the InstalledAppInfo keys, because only that backup records the installed app it upgrades for restore-configuration; it does not ask CreatePackageBackup, and installs once the backup is confirmed.")]
-	public void Install_ShouldAskCreateBackupWithTheInstalledAppInfoKeys_First() {
+	public void Install_ShouldAskCreateBackupWithTheInstalledAppInfoKeys_WhenInstallingAnApplication() {
 		// Arrange
 		ApplicationArrangement arrangement = ArrangeApplicationInstaller();
 
@@ -562,7 +562,7 @@ internal class ApplicationInstallerTests : BaseClioModuleTests
 			because: "the application must not be installed without the backup it was asked to make");
 		arrangement.Logger.Received(1).WriteError(Arg.Is<string>(line =>
 			line.Contains("/CreateBackup: Two apps. [ValidateException]", StringComparison.Ordinal)
-			&& line.Contains("set allow-packages-only-backup", StringComparison.Ordinal)));
+			&& line.Contains("pass --allow-packages-only-backup true", StringComparison.Ordinal)));
 	}
 
 	[Test]

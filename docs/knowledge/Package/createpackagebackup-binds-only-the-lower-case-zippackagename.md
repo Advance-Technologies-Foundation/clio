@@ -22,4 +22,4 @@ and the caller set `allow-packages-only-backup`.
 `CreatePackageBackup` from commit 257182dde12 (6.0.2.18, first tag 6.1.0.15), so on a Creatio with that
 operation the `ApplicationInstaller` paths installed without a backup (read from the core source; not yet seen
 on a site), and `restore-configuration` had nothing of them to restore. clio now stops when the backup is not
-confirmed, so a wrong key stops every installation.
+confirmed, so a wrong key stops every installation that falls back to it.
