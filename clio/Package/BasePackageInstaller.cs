@@ -25,8 +25,9 @@
 		// packages only. AsksAppInfoBackupFirst decides which one an installer asks first.
 		private const string PackageBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
 		private const string AppInfoBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreateBackup";
-		// The code CreateBackup answers with, under HTTP 200 and success:false, for an archive whose packages carry more
-		// than one app's descriptor (core AppInfoFileStorage). Its message is localized, so only the code is read.
+		// The code CreateBackup answers with, under a 2xx status and success:false, for an archive whose packages
+		// carry more than one app's descriptor (core AppInfoFileStorage). Its message is localized, so only the code
+		// is read.
 		private const string AppInfoRefusalErrorCode = "ValidateException";
 		private const string DefLogFileName = "cliolog.txt";
 		private const string InvalidGZipArchiveExceptionTypeName = "InvalidGZipArchiveException";
@@ -95,9 +96,9 @@
 		/// upgrades, instead of the packages-only CreatePackageBackup.
 		/// </summary>
 		/// <remarks>
-		/// restore-configuration needs that record to put an upgraded app back. Restoring a packages-only backup of a
-		/// package that carries an app descriptor deletes the app's installed-app record and plugin links and saves
-		/// the packages as a new app, without its earlier status.
+		/// restore-configuration needs that record to put an upgraded app back. With Creatio's app-descriptor feature
+		/// on, restoring a packages-only backup of a package that carries an app descriptor deletes the app's
+		/// installed-app record and plugin links and saves the packages as a new app, without its earlier status.
 		/// </remarks>
 		protected virtual bool AsksAppInfoBackupFirst => false;
 
@@ -174,15 +175,13 @@
 			(string Url, string Data) packageBackup = (PackageBackupUrl, GetPackageBackupRequestData(zipPackageName));
 			(string Url, string Data) appInfoBackup =
 				(AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName));
-			var (first, fallback) = AsksAppInfoBackupFirst
-				? (appInfoBackup, packageBackup)
-				: (packageBackup, appInfoBackup);
+			var (first, fallback, describeFallback) = AsksAppInfoBackupFirst
+				? (appInfoBackup, packageBackup, (Func<SiteHttpResponse, string>)DescribeAppInfoRefusal)
+				: (packageBackup, appInfoBackup, (Func<SiteHttpResponse, string>)DescribeMissingOperation);
 			if (!TryPostBackup(session, first.Url, first.Data, environmentSettings, out SiteHttpResponse answer)) {
 				return false;
 			}
-			string fallbackReason = AsksAppInfoBackupFirst
-				? DescribeAppInfoRefusal(answer)
-				: DescribeMissingOperation(answer);
+			string fallbackReason = describeFallback(answer);
 			if (fallbackReason is null) {
 				return AcceptBackupAnswer(answer);
 			}
@@ -218,20 +217,22 @@
 					+ $"requested from {AppInfoBackupUrl} instead."
 				: null;
 
-		// Only CreateBackup's refusal of an archive that carries several apps is replaced: CreateBackup cannot back up
-		// such an archive at all, while every other refusal, a 404 included, is the answer. A plain 404 is no missing
-		// operation here, because CreateBackup exists on every Creatio clio supports. If the refusal had another cause,
-		// CreatePackageBackup answers for itself, and its own verdict decides.
+		// CreateBackup answers success:false with ValidateException (a 2xx status, or none from a client that keeps no
+		// status) for an archive whose packages carry more than one app's descriptor, which it cannot back up at all.
+		// Creatio gives that code for other validation failures too, and only its localized message tells them apart,
+		// so any ValidateException is replaced and the warning quotes Creatio's own reason. Every other refusal is the
+		// answer, a 404 included: CreateBackup exists on every Creatio clio supports.
 		private static string DescribeAppInfoRefusal(SiteHttpResponse answer) {
 			bool? success = ReadBackupVerdict(answer.Body, out ErrorInfo errorInfo);
 			if (success != false || answer.IsKnownFailureStatus || answer.Redirected
 					|| !string.Equals(errorInfo?.ErrorCode, AppInfoRefusalErrorCode, StringComparison.Ordinal)) {
 				return null;
 			}
-			return $"The environment refused the app-aware backup at {AppInfoBackupUrl}: {DescribeBackupError(errorInfo)}. "
-				+ "It refuses an archive whose packages carry more than one app's descriptor, so the backup is requested "
-				+ $"from {PackageBackupUrl} instead. That backup keeps the packages but not the apps' installed-app "
-				+ "records, so restore-configuration cannot put an upgraded app back as it was.";
+			return $"The environment refused the app-aware backup at {AppInfoBackupUrl}: "
+				+ $"{DescribeBackupError(errorInfo)}. Creatio gives {AppInfoRefusalErrorCode} for an archive whose packages "
+				+ $"carry more than one app's descriptor, so the backup is requested from {PackageBackupUrl} instead. "
+				+ "That backup keeps the packages but not the installed-app records, so restore-configuration cannot "
+				+ "put an upgraded app back as it was.";
 		}
 
 		// Creatio answers a failed backup with success:false - HTTP 200 when the backup threw, 403 without the
@@ -243,7 +244,8 @@
 				return true;
 			}
 			SiteResponseCapture.RecordRefusal(answer);
-			_logger.WriteError(success == false
+			// A redirected answer proves nothing, so a success:false in it is not presented as Creatio's reason.
+			_logger.WriteError(success == false && !answer.Redirected
 				? "Package installation failed: the backup could not be created: " + DescribeBackupError(errorInfo)
 				: DescribeUnconfirmedBackup(answer, success));
 			return false;

@@ -499,7 +499,8 @@ internal class PackageInstallerTests : BaseClioModuleTests
 		arrangement.Logger.Received(1).WriteWarning(Arg.Is<string>(line =>
 			line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("/CreatePackageBackup instead", StringComparison.Ordinal)
-			&& line.Contains("not the apps' installed-app records", StringComparison.Ordinal)));
+			&& line.Contains("Creatio gives ValidateException for an archive", StringComparison.Ordinal)
+			&& line.Contains("not the installed-app records", StringComparison.Ordinal)));
 		arrangement.Logger.Received(1).WriteLine("Backup completed");
 		PostedUrls(arrangement.Session).Count(IsInstallRequest).Should().Be(1,
 			because: "a confirmed backup lets the installation run");
@@ -587,6 +588,9 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			because: "only CreateBackup's own refusal of several apps is replaced");
 		PostedUrls(arrangement.Session).Should().NotContain(url => IsInstallRequest(url),
 			because: "an unconfirmed backup stops the installation");
+		arrangement.Logger.Received(1).WriteError("Package installation failed: the backup was not confirmed - the "
+			+ "environment answered the backup request only after a redirect, which proves nothing about it, so the "
+			+ "package was not installed.");
 		arrangement.Logger.DidNotReceive().WriteLine("Backup completed");
 		capture.Last.Should().NotBeNull(because: "the refused backup answer is what the site said");
 		capture.Last.Status.Should().Be(status, because: "the recorded answer keeps the status the site sent");

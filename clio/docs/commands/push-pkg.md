@@ -14,6 +14,15 @@ for non compressed package in current folder
 push-pkg command can be used in CI/CD pipeline or in development
 when you need install package to a web application (website).
 
+Before it installs, clio asks Creatio to back up the packages the archive
+will change (CreateBackup), so that restore-configuration can restore them.
+That backup also records the installed app the archive upgrades - its record,
+status and package links - so restore-configuration puts the app back as it
+was. Creatio refuses it (ValidateException) for an archive whose packages
+carry more than one app's descriptor; clio then backs up the packages only
+(CreatePackageBackup) and warns that restore-configuration cannot put those
+apps' records back.
+
 ## Web farms
 
 On a Creatio web farm whose gateway sends only requests that carry the

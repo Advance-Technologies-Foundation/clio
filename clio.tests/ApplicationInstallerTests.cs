@@ -606,6 +606,89 @@ internal class ApplicationInstallerTests : BaseClioModuleTests
 			because: "the refused backup answer is what the site said");
 	}
 
+	[Test]
+	[Description("A 404 that carries the service's own verdict is that verdict, not a missing operation, so the application installer stops with its reason instead of asking CreateBackup.")]
+	public void Install_ShouldNotFallBack_WhenThe404CarriesAVerdict() {
+		// Arrange
+		ApplicationArrangement arrangement = ArrangeApplicationInstaller(new SiteHttpResponse(404,
+			"{\"success\":false,\"errorInfo\":{\"message\":\"Package file was not found.\"}}"));
+
+		// Act
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+
+		// Assert
+		result.Should().BeFalse(because: "the service said the backup failed");
+		BackupBodies(arrangement.Client, AppInfoBackupOperation).Should().BeEmpty(
+			because: "the operation exists: it answered with a verdict");
+		arrangement.Logger.Received(1).WriteError(
+			"Package installation failed: the backup could not be created: Package file was not found.");
+	}
+
+	[Test]
+	[Description("The application installer replaces only a missing CreatePackageBackup; a ValidateException from it is the answer, so the installation stops without asking CreateBackup.")]
+	public void Install_ShouldNotFallBack_WhenCreatePackageBackupAnswersValidateException() {
+		// Arrange
+		ApplicationArrangement arrangement = ArrangeApplicationInstaller(new SiteHttpResponse(200,
+			"{\"success\":false,\"errorInfo\":{\"errorCode\":\"ValidateException\",\"message\":\"Invalid package.\"}}"));
+
+		// Act
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+
+		// Assert
+		result.Should().BeFalse(because: "Creatio said the backup failed");
+		BackupBodies(arrangement.Client, AppInfoBackupOperation).Should().BeEmpty(
+			because: "the several-apps fallback belongs to push-pkg's CreateBackup, not to CreatePackageBackup");
+		arrangement.Logger.Received(1).WriteError(
+			"Package installation failed: the backup could not be created: Invalid package. [ValidateException]");
+	}
+
+	[TestCase(200, "{\"success\":false,\"errorInfo\":{\"errorCode\":\"ValidateException\",\"message\":\"Two apps.\"}}",
+		"Package installation failed: the backup could not be created: Two apps. [ValidateException]")]
+	[TestCase(404, "",
+		"Package installation failed: the backup was not confirmed - the environment answered the backup request with "
+		+ "HTTP 404 and no service response, so the package was not installed.")]
+	[Description("When CreatePackageBackup is missing and the CreateBackup asked instead refuses or answers 404 too, the installation stops with that answer and clio does not fall back a second time.")]
+	public void Install_ShouldStopAfterOneFallback_WhenCreateBackupAlsoFails(int status, string body, string error) {
+		// Arrange
+		ApplicationArrangement arrangement = ArrangeApplicationInstaller(new SiteHttpResponse(404, string.Empty),
+			new SiteHttpResponse(status, body));
+
+		// Act
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+
+		// Assert
+		result.Should().BeFalse(because: "neither backup operation confirmed the backup");
+		BackupBodies(arrangement.Client).Should().ContainSingle(
+			because: "CreatePackageBackup is asked once, not again after the fallback");
+		BackupBodies(arrangement.Client, AppInfoBackupOperation).Should().ContainSingle(
+			because: "clio falls back once, not in a loop");
+		PostedUrls(arrangement.Client).Should().NotContain(url => url.EndsWith("/InstallAppFromFile", StringComparison.Ordinal),
+			because: "the application must not be installed without its backup");
+		arrangement.Logger.Received(1).WriteError(error);
+	}
+
+	[Test]
+	[Description("When CreatePackageBackup is missing and the CreateBackup request asked instead fails in transport, the installation stops with that error.")]
+	public void Install_ShouldStop_WhenTheFallbackBackupRequestThrows() {
+		// Arrange
+		ApplicationArrangement arrangement = ArrangeApplicationInstaller(new SiteHttpResponse(404, string.Empty));
+		((IStatusPreservingApplicationClient)arrangement.Client).SendKeepingStatus(Arg.Any<SiteRequestVerb>(),
+				Arg.Is<string>(url => url.EndsWith(AppInfoBackupOperation, StringComparison.Ordinal)),
+				Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<bool>())
+			.Returns(_ => throw new System.Net.Http.HttpRequestException("The connection was reset."));
+
+		// Act
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+
+		// Assert
+		result.Should().BeFalse(because: "the fallback backup was never answered");
+		PostedUrls(arrangement.Client).Should().NotContain(url => url.EndsWith("/InstallAppFromFile", StringComparison.Ordinal),
+			because: "the application must not be installed without its backup");
+		arrangement.Logger.Received(1).WriteError(Arg.Is<string>(line =>
+			line.StartsWith("Package installation failed: the backup could not be created: ", StringComparison.Ordinal)
+			&& line.Contains("The connection was reset.", StringComparison.Ordinal)));
+	}
+
 	// The installer posts the backup through the same client as the install: answer it as Creatio does for a
 	// backup it made, so the case reaches the install answer it is about.
 	private static void AnswerBackup(IApplicationClient client) =>
