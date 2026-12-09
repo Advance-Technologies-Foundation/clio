@@ -2,7 +2,7 @@
 description: PackageInstallerService.svc/CreatePackageBackup binds only the lower-case "zipPackageName" (DataContractJsonSerializer is case-sensitive); a "ZipPackageName" body leaves the name null, the operation throws before any backup work and answers success:false; CreateBackup takes the InstalledAppInfo keys instead
 applies-to:
   - clio/Package/BasePackageInstaller.cs
-date: 2026-12-08
+date: 2026-12-09
 ---
 
 **What is true** - the two backup operations take different bodies, and both Creatio hosts read them with
@@ -13,11 +13,10 @@ date: 2026-12-08
 - `CreateBackup` takes `InstalledAppInfo` (unnamed members: `Name`, `Code`, `ZipPackageName`). It also records
   app info, and refuses an archive with more than one app descriptor (`MultipleContentsOfAppDescriptorFile`).
 
-**Why it is this way** - the contract names the member in camel case, as Creatio's own UI sends it. install-application
-asks `CreatePackageBackup` first and `CreateBackup` only after a plain HTTP 404 (no verdict, no redirect), which is
-what a Creatio without `CreatePackageBackup` answers. push-pkg asks `CreateBackup` first, because only it records
-the installed app for restore-configuration, and asks `CreatePackageBackup` (with this body) only when
-`CreateBackup` refuses an archive that carries several apps.
+**Why it is this way** - the contract names the member in camel case, as Creatio's own UI sends it. Every
+installer asks `CreateBackup` first, because only it records the installed app for restore-configuration, and
+asks `CreatePackageBackup` (with this body) only when `CreateBackup` refuses an archive that carries several apps
+and the caller set `allow-packages-only-backup`.
 
 **What breaks if you ignore it** - the backup is silently not made. clio sent `ZipPackageName` to
 `CreatePackageBackup` from commit 257182dde12 (6.0.2.18, first tag 6.1.0.15), so on a Creatio with that

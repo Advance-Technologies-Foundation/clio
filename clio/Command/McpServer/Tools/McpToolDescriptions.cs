@@ -23,6 +23,12 @@ internal static class McpToolDescriptions {
 	/// <summary>Terse description for the <c>environment-name</c> connection argument.</summary>
 	internal const string EnvironmentName = "Registered clio environment name. Preferred.";
 
+	/// <summary>Description for the <c>allow-packages-only-backup</c> argument of the installing tools.</summary>
+	internal const string AllowPackagesOnlyBackup = "When true and Creatio refuses the app-aware backup of an archive "
+		+ "whose packages carry more than one app's descriptor, backs up the packages only and installs; "
+		+ "restore-configuration then cannot put those apps' installed-app records back. Without it that refusal "
+		+ "fails the call. Set it only when the user accepts that.";
+
 	/// <summary>
 	/// The post-write digest sentence of the four process write tools (ENG-103023), so each says the same thing.
 	/// </summary>

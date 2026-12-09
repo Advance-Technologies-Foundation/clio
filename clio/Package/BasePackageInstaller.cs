@@ -19,10 +19,11 @@
 
 		private const string InstallWithOptionsUrl = @"/rest/ClioPackageInstallerService/Install";
 		private const string UploadUrl = @"/ServiceModel/PackageInstallerService.svc/UploadPackage";
-		// CreateBackup, the older operation, also records the installed app the archive upgrades - its record, status
-		// and package links - which restore-configuration needs to put that app back, but it refuses an archive whose
-		// packages carry more than one app's descriptor. CreatePackageBackup (Creatio since mid-2022) backs up the
-		// packages only. AsksAppInfoBackupFirst decides which one an installer asks first.
+		// CreateBackup also records the installed app the archive upgrades - its record, status and package links -
+		// which restore-configuration needs to put that app back: with Creatio's app-descriptor feature on, restoring
+		// a backup without them deletes the app's record and links and saves the packages as a new app. It refuses an
+		// archive whose packages carry more than one app's descriptor. CreatePackageBackup (Creatio since mid-2022)
+		// backs up the packages only, so it is asked only on that refusal and only when the caller allows it.
 		private const string PackageBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
 		private const string AppInfoBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreateBackup";
 		// The code CreateBackup answers with, under a 2xx status and success:false, for an archive whose packages
@@ -92,17 +93,6 @@
 		protected abstract string InstallUrl { get; }
 
 		/// <summary>
-		/// Gets whether the backup is asked first of CreateBackup, which also records the installed app the archive
-		/// upgrades, instead of the packages-only CreatePackageBackup.
-		/// </summary>
-		/// <remarks>
-		/// restore-configuration needs that record to put an upgraded app back. With Creatio's app-descriptor feature
-		/// on, restoring a packages-only backup of a package that carries an app descriptor deletes the app's
-		/// installed-app record and plugin links and saves the packages as a new app, without its earlier status.
-		/// </remarks>
-		protected virtual bool AsksAppInfoBackupFirst => false;
-
-		/// <summary>
 		/// Gets whether invalid GZip archive failures should be surfaced as a dedicated exception.
 		/// </summary>
 		protected virtual bool ThrowInvalidGZipArchiveInstallException => false;
@@ -169,24 +159,32 @@
 			});
 
 		private bool CreateBackupPackage(IApplicationClient session, string packageCode, string filePath,
-			EnvironmentSettings environmentSettings) {
+			EnvironmentSettings environmentSettings, bool allowPackagesOnlyBackup) {
 			_logger.WriteLine("Backup process...");
 			string zipPackageName = new FileInfo(filePath).Name;
-			(string Url, string Data) packageBackup = (PackageBackupUrl, GetPackageBackupRequestData(zipPackageName));
-			(string Url, string Data) appInfoBackup =
-				(AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName));
-			var (first, fallback, describeFallback) = AsksAppInfoBackupFirst
-				? (appInfoBackup, packageBackup, (Func<SiteHttpResponse, string>)DescribeAppInfoRefusal)
-				: (packageBackup, appInfoBackup, (Func<SiteHttpResponse, string>)DescribeMissingOperation);
-			if (!TryPostBackup(session, first.Url, first.Data, environmentSettings, out SiteHttpResponse answer)) {
+			if (!TryPostBackup(session, AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName),
+					environmentSettings, out SiteHttpResponse answer)) {
 				return false;
 			}
-			string fallbackReason = describeFallback(answer);
-			if (fallbackReason is null) {
+			if (!IsAppInfoRefusal(answer, out ErrorInfo refusal)) {
 				return AcceptBackupAnswer(answer);
 			}
-			_logger.WriteWarning(fallbackReason);
-			return TryPostBackup(session, fallback.Url, fallback.Data, environmentSettings, out answer)
+			string refused = $"The environment refused the app-aware backup at {AppInfoBackupUrl}: "
+				+ $"{DescribeBackupError(refusal)}. Creatio gives {AppInfoRefusalErrorCode} for an archive whose "
+				+ "packages carry more than one app's descriptor.";
+			if (!allowPackagesOnlyBackup) {
+				SiteResponseCapture.RecordRefusal(answer);
+				_logger.WriteError($"Package installation failed: {refused} The package was not installed. A backup of "
+					+ "the packages only keeps no installed-app records, so restore-configuration could not put an "
+					+ "upgraded app back as it was; set allow-packages-only-backup to install with that backup anyway, "
+					+ "or skip-backup to install with none.");
+				return false;
+			}
+			_logger.WriteWarning($"{refused} allow-packages-only-backup is set, so the backup is requested from "
+				+ $"{PackageBackupUrl} instead. It keeps the packages but not the installed-app records, so "
+				+ "restore-configuration cannot put an upgraded app back as it was.");
+			return TryPostBackup(session, PackageBackupUrl, GetPackageBackupRequestData(zipPackageName),
+					environmentSettings, out answer)
 				&& AcceptBackupAnswer(answer);
 		}
 
@@ -205,35 +203,14 @@
 			}
 		}
 
-		// A Creatio released before mid-2022 has no CreatePackageBackup, and the service host answers 404 for it.
-		// A 404 reached through a redirect (a sign-in or gateway page) or one that carries the service's own
-		// verdict says nothing about the operation, so only a plain 404 without a verdict counts.
-		private static bool IsMissingOperation(SiteHttpResponse answer) =>
-			answer.StatusCode == 404 && !answer.Redirected && ReadBackupVerdict(answer.Body, out _) is null;
-
-		private static string DescribeMissingOperation(SiteHttpResponse answer) =>
-			IsMissingOperation(answer)
-				? $"The environment has no backup operation at {PackageBackupUrl} (HTTP 404), so the backup is "
-					+ $"requested from {AppInfoBackupUrl} instead."
-				: null;
-
 		// CreateBackup answers success:false with ValidateException (a 2xx status, or none from a client that keeps no
 		// status) for an archive whose packages carry more than one app's descriptor, which it cannot back up at all.
 		// Creatio gives that code for other validation failures too, and only its localized message tells them apart,
-		// so any ValidateException is replaced and the warning quotes Creatio's own reason. Every other refusal is the
-		// answer, a 404 included: CreateBackup exists on every Creatio clio supports.
-		private static string DescribeAppInfoRefusal(SiteHttpResponse answer) {
-			bool? success = ReadBackupVerdict(answer.Body, out ErrorInfo errorInfo);
-			if (success != false || answer.IsKnownFailureStatus || answer.Redirected
-					|| !string.Equals(errorInfo?.ErrorCode, AppInfoRefusalErrorCode, StringComparison.Ordinal)) {
-				return null;
-			}
-			return $"The environment refused the app-aware backup at {AppInfoBackupUrl}: "
-				+ $"{DescribeBackupError(errorInfo)}. Creatio gives {AppInfoRefusalErrorCode} for an archive whose packages "
-				+ $"carry more than one app's descriptor, so the backup is requested from {PackageBackupUrl} instead. "
-				+ "That backup keeps the packages but not the installed-app records, so restore-configuration cannot "
-				+ "put an upgraded app back as it was.";
-		}
+		// so the messages quote Creatio's own reason. Every other refusal is the answer, a 404 included: CreateBackup
+		// exists on every Creatio clio supports.
+		private static bool IsAppInfoRefusal(SiteHttpResponse answer, out ErrorInfo errorInfo) =>
+			ReadBackupVerdict(answer.Body, out errorInfo) == false && !answer.IsKnownFailureStatus && !answer.Redirected
+				&& string.Equals(errorInfo?.ErrorCode, AppInfoRefusalErrorCode, StringComparison.Ordinal);
 
 		// Creatio answers a failed backup with success:false - HTTP 200 when the backup threw, 403 without the
 		// rights to run it - and the client hands that body back without throwing, so the answer itself decides.
@@ -568,13 +545,14 @@
 		// design node - so the guard obtains the cookie before the first upload chunk, and upload, backup,
 		// install, log reads and restart all reuse that session instead of logging in again on a common node.
 		private (bool, string) InstallPackedPackage(string filePath, EnvironmentSettings environmentSettings,
-			PackageInstallOptions packageInstallOptions, bool createBackup) {
+			PackageInstallOptions packageInstallOptions, bool createBackup, bool allowPackagesOnlyBackup) {
 			using IOwnedApplicationClient session = CreateApplicationClient(environmentSettings);
 			_designNodeSessionGuard.Prepare(session, environmentSettings);
 			string packageName = UploadPackage(session, filePath, environmentSettings);
 			string packageCode = packageName.Split('.')[0];
 			_logger.WriteInfo($"{environmentSettings.Uri}");
-			if (createBackup && !CreateBackupPackage(session, packageCode, filePath, environmentSettings)) {
+			if (createBackup
+					&& !CreateBackupPackage(session, packageCode, filePath, environmentSettings, allowPackagesOnlyBackup)) {
 				return (false,
 					"The backup before the installation was not confirmed, so the package was not installed.");
 			}
@@ -607,14 +585,15 @@
 		}
 
 		private (bool, string) InstallPackageFromFolder(string packageFolderPath,
-			EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions, bool createBackup){
+			EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions, bool createBackup,
+			bool allowPackagesOnlyBackup) {
 			var packedFilePath = $"{packageFolderPath}.gz";
 			_packageArchiver.Pack(packageFolderPath, packedFilePath, false, true);
 			bool success = false;
 			string logText;
 			try {
 				(success, logText) = InstallPackedPackage(packedFilePath, environmentSettings, packageInstallOptions,
-					createBackup);
+					createBackup, allowPackagesOnlyBackup);
 			} finally {
 				_fileSystem.DeleteFile(packedFilePath);
 			}
@@ -622,16 +601,17 @@
 		}
 
 		private (bool, string) InstallPackage(string packagePackedFileOrFolderPath,
-			EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions, bool createBackup) {
+			EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions, bool createBackup,
+			bool allowPackagesOnlyBackup) {
 			bool success = false;
 			string logText = null;
 			if (_fileSystem.ExistsFile(packagePackedFileOrFolderPath)) {
 				(success, logText) =
 					InstallPackedPackage(packagePackedFileOrFolderPath, environmentSettings, packageInstallOptions,
-						createBackup);
+						createBackup, allowPackagesOnlyBackup);
 			} else if (_fileSystem.ExistsDirectory(packagePackedFileOrFolderPath)) {
 				(success, logText) = InstallPackageFromFolder(packageFolderPath: packagePackedFileOrFolderPath,
-					environmentSettings, packageInstallOptions, createBackup);
+					environmentSettings, packageInstallOptions, createBackup, allowPackagesOnlyBackup);
 			} else {
 				_logger.WriteLine($"Specified package not found by path {packagePackedFileOrFolderPath}");
 			}
@@ -643,12 +623,13 @@
 		#region Methods: Protected
 
 		protected bool InternalInstall(string packagePath, EnvironmentSettings environmentSettings = null,
-			PackageInstallOptions packageInstallOptions = null, string reportPath = null, bool createBackup = true){
+			PackageInstallOptions packageInstallOptions = null, string reportPath = null, bool createBackup = true,
+			bool allowPackagesOnlyBackup = false) {
 			environmentSettings ??= _environmentSettings;
 			packagePath = _fileSystem.GetCurrentDirectoryIfEmpty(packagePath);
 			_reportPath = reportPath;
 			(bool success, string logText) = InstallPackage(packagePath, environmentSettings, packageInstallOptions,
-				createBackup);
+				createBackup, allowPackagesOnlyBackup);
 			SaveLogFile(logText, reportPath);
 			return success;
 		}

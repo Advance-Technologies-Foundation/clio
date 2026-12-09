@@ -66,7 +66,8 @@ public sealed class InstallApplicationToolTests {
 			ReportPath: @"C:\Logs\install.log",
 			CheckCompilationErrors: true,
 			EnvironmentName: "dev",
-			SkipBackup: true));
+			SkipBackup: true,
+			AllowPackagesOnlyBackup: true));
 
 		// Assert
 		result.ExitCode.Should().Be(0,
@@ -83,6 +84,8 @@ public sealed class InstallApplicationToolTests {
 			because: "the optional compilation-check flag must be forwarded when it is provided");
 		resolvedCommand.CapturedOptions.SkipBackup.Should().BeTrue(
 			because: "the optional skip-backup flag must be forwarded when it is provided");
+		resolvedCommand.CapturedOptions.AllowPackagesOnlyBackup.Should().BeTrue(
+			because: "the optional packages-only backup opt-in must be forwarded when it is provided");
 		resolvedCommand.CapturedOptions.Environment.Should().Be("dev",
 			because: "the requested environment name must be preserved for environment-aware resolution");
 	}
@@ -115,6 +118,8 @@ public sealed class InstallApplicationToolTests {
 			because: "the compilation-check flag should remain null when the caller omits it");
 		resolvedCommand.CapturedOptions.SkipBackup.Should().BeNull(
 			because: "the skip-backup flag should remain null when the caller omits it, so the backup is made");
+		resolvedCommand.CapturedOptions.AllowPackagesOnlyBackup.Should().BeNull(
+			because: "without the opt-in, a refused app-aware backup stops the installation");
 	}
 
 	[Test]
@@ -172,6 +177,8 @@ public sealed class InstallApplicationToolTests {
 			because: "the prompt should keep the compilation-check argument visible to callers");
 		prompt.Should().Contain("`skip-backup`",
 			because: "the prompt should keep the skip-backup argument visible to callers");
+		prompt.Should().Contain("`allow-packages-only-backup`",
+			because: "the prompt should say when the packages-only backup opt-in may be passed");
 		prompt.Should().Contain("`environment-name`",
 			because: "the prompt should keep the environment-name argument visible to callers");
 	}

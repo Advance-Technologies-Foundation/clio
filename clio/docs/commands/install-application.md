@@ -15,15 +15,22 @@ a Creatio environment. It supports registered environments and direct
 connection arguments inherited from EnvironmentOptions.
 
 Before it installs, clio asks Creatio to back up the packages the archive
-will change (CreatePackageBackup; a Creatio released before mid-2022 has no
-such operation, and clio asks CreateBackup there), so that
-restore-configuration can restore those packages. The installation stops
-with exit code 1 when Creatio does not confirm the backup: Creatio answers
-that the backup failed, and the [ERR] line gives its reason; the answer is
-not a response of the service, reports success under a status outside 2xx,
-or comes after a redirect; or the request itself fails. Pass
---skip-backup true to install without one; restore-configuration then
+will change (CreateBackup), so that restore-configuration can restore them.
+That backup also records the installed app the archive upgrades - its record,
+status and package links - so restore-configuration puts the app back as it
+was. Creatio refuses it (ValidateException) for an archive whose packages
+carry more than one app's descriptor, and the installation then stops. With
+--allow-packages-only-backup true clio backs up the packages only
+(CreatePackageBackup) instead and installs; restore-configuration then
+cannot put those apps' records back.
+
+The installation stops with exit code 1 when Creatio does not confirm the
+backup: Creatio answers that the backup failed, and the [ERR] line gives its
+reason; the answer is not a response of the service, reports success under a
+status outside 2xx, or comes after a redirect; or the request itself fails.
+Pass --skip-backup true to install without one; restore-configuration then
 restores the latest backup there is, from before an earlier installation.
+
 
 ## Synopsis
 
@@ -45,6 +52,8 @@ Name (pos. 0)            Application package path or name
 --check-compilation-errors           Check compilation errors during installation
 
 --skip-backup                        Skip package backup before install when explicitly set to true
+
+--allow-packages-only-backup         Back up the packages only when Creatio refuses the app-aware backup of an archive whose packages carry more than one app's descriptor, and install; only when explicitly set to true
 
 --uri                    -u          Application uri
 

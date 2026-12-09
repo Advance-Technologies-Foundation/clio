@@ -7231,6 +7231,7 @@ internal static class ToolContractCatalog {
 	private const string CreateTechUserFieldName = "createTechUser";
 	private const string UserFieldName = "user";
 	private const string SkipBackupFieldName = "skip-backup";
+	private const string AllowPackagesOnlyBackupFieldName = "allow-packages-only-backup";
 	private const string ExampleWorkspaceAbsolutePath = @"C:\Projects\Workspaces\UsrTaskApp";
 
 	private static ToolContractDefinition BuildAssertInfrastructure() {
@@ -7468,7 +7469,8 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(WorkspacePathFieldName, StringType, WorkspacePathDescription),
-					Field(SkipBackupFieldName, BooleanType, "When true, installs without the backup Creatio otherwise makes first. Use it only when Creatio refuses the backup and the installation must go ahead without one.")
+					Field(SkipBackupFieldName, BooleanType, "When true, installs without the backup Creatio otherwise makes first. Use it only when Creatio refuses the backup and the installation must go ahead without one."),
+					Field(AllowPackagesOnlyBackupFieldName, BooleanType, McpToolDescriptions.AllowPackagesOnlyBackup)
 				]),
 			CommandExecutionOutput(),
 			CommonErrorContract,

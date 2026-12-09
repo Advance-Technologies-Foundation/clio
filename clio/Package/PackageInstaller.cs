@@ -25,9 +25,6 @@
 
 		protected override string InstallUrl => @"/ServiceModel/PackageInstallerService.svc/InstallPackage";
 
-		// push-pkg upgrades installed apps, and only CreateBackup records them for restore-configuration.
-		protected override bool AsksAppInfoBackupFirst => true;
-
 		#endregion
 
 		#region Methods: Protected
@@ -52,8 +49,9 @@
 
 		public bool Install(string packagePath, EnvironmentSettings environmentSettings = null,
 				PackageInstallOptions packageInstallOptions = null, string reportPath = null,
-				bool createBackup = true)  {
-			return InternalInstall(packagePath, environmentSettings, packageInstallOptions, reportPath, createBackup);
+				bool createBackup = true, bool allowPackagesOnlyBackup = false) {
+			return InternalInstall(packagePath, environmentSettings, packageInstallOptions, reportPath, createBackup,
+				allowPackagesOnlyBackup);
 		}
 
 		#endregion

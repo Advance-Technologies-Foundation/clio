@@ -30,6 +30,12 @@ Target environment name
 --skip-backup <true|false>
 Skip backup creation only when explicitly set to true
 
+--allow-packages-only-backup <true|false>
+When Creatio refuses the app-aware backup of an archive whose packages carry
+more than one app's descriptor, back up the packages only and install; only
+when explicitly set to true. restore-configuration cannot put those apps'
+installed-app records back from that backup
+
 --unlock
 Unlock workspace packages after installing the workspace
 
@@ -110,7 +116,9 @@ with the packages that may not have been installed, then exits with `1`:
 ```
 
 When Creatio refuses the backup and the installation must go ahead without one,
-pass `--skip-backup true`.
+pass `--skip-backup true`. When it refuses the app-aware backup of an archive whose
+packages carry more than one app's descriptor, `--allow-packages-only-backup true`
+installs with a backup of the packages only.
 
 An invalid package archive is the exception: the command fails with the archive
 error alone, without the package list.

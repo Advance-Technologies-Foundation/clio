@@ -43,6 +43,7 @@ public sealed class InstallApplicationTool(
 			ReportPath = args.ReportPath,
 			CheckCompilationErrors = args.CheckCompilationErrors,
 			SkipBackup = args.SkipBackup,
+			AllowPackagesOnlyBackup = args.AllowPackagesOnlyBackup,
 			Environment = args.EnvironmentName
 		};
 		return InternalExecute<InstallApplicationCommand>(options);
@@ -75,5 +76,9 @@ public sealed record InstallApplicationArgs(
 	[property: Description("When true, installs without the backup Creatio otherwise makes first; "
 		+ "restore-configuration then restores the latest backup there is, from before an earlier installation. "
 		+ "Use it only when Creatio refuses the backup and the installation must go ahead without one.")]
-	bool? SkipBackup = null
+	bool? SkipBackup = null,
+
+	[property: JsonPropertyName("allow-packages-only-backup")]
+	[property: Description(McpToolDescriptions.AllowPackagesOnlyBackup)]
+	bool? AllowPackagesOnlyBackup = null
 );

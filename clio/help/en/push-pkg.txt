@@ -10,13 +10,15 @@ DESCRIPTION
     when you need install package to a web application (website).
 
     Before it installs, clio asks Creatio to back up the packages the archive
-    will change (CreateBackup), so that restore-configuration can restore
-    them. That backup also records the installed app the archive upgrades -
-    its record, status and package links - so restore-configuration puts the
-    app back as it was. Creatio refuses it (ValidateException) for an archive
-    whose packages carry more than one app's descriptor; clio then backs up
-    the packages only (CreatePackageBackup) and warns that restore-configuration
+    will change (CreateBackup), so that restore-configuration can restore them.
+    That backup also records the installed app the archive upgrades - its record,
+    status and package links - so restore-configuration puts the app back as it
+    was. Creatio refuses it (ValidateException) for an archive whose packages
+    carry more than one app's descriptor, and the installation then stops. With
+    --allow-packages-only-backup true clio backs up the packages only
+    (CreatePackageBackup) instead and installs; restore-configuration then
     cannot put those apps' records back.
+
 
 WEB FARMS
     On a Creatio web farm whose gateway sends only requests that carry the
@@ -71,6 +73,12 @@ OPTIONS
     --skip-backup                       Skip package backup before install only
                                         when explicitly set to true
 
+    --allow-packages-only-backup        Back up the packages only, when Creatio
+                                        refuses the app-aware backup of an
+                                        archive whose packages carry more than
+                                        one app's descriptor, and install; only
+                                        when explicitly set to true
+
 EXAMPLE
     clio push-pkg <PACKAGE_NAME>
         install package from directory you can use the next command: for non 
@@ -104,7 +112,10 @@ EXIT CODES
     1   The installation actually failed, Creatio did not confirm the backup before
         it, or clio could not reach the environment. When Creatio refuses the
         backup and the installation must go ahead without one, pass
-        --skip-backup true.
+        --skip-backup true. When it refuses the app-aware backup of an
+        archive whose packages carry more than one app's descriptor,
+        --allow-packages-only-backup true installs with a backup of the
+        packages only.
         The reason the platform reported and the package that failed are
         both named on the closing lines. A run that skipped a locally modified
         schema AND failed to compile also lands here: --continue-if-error is on by
