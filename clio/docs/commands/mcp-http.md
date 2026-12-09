@@ -31,7 +31,9 @@ budget before HTTP startup completes, so mandatory first-request guidance is ava
 bounded bootstrap succeeds. A cached activation marker whose installation or
 last clean successful publisher check is more than **3 days** old is logged as a warning naming that
 marker's `libraryVersion` and the `update-knowledge --source creatio-curated` call that checks for a
-newer release. A warm start never contacts the publisher, so startup itself never waits on it.
+newer release. A warm start never contacts the publisher, so startup itself never waits on it. A host can
+pin the source to a published bundle it serves on loopback with `CLIO_KNOWLEDGE_CURATED_API_BASE_URL`;
+see [mcp-server](mcp-server.md).
 
 The cache is refreshed by a **guidance read**, not by startup and not by a timer: when the cached
 generation is due for verification, a `get-guidance` lookup answers from the active generation and

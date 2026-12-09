@@ -21,7 +21,7 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// <remarks>
 	/// Only the API origin is configurable; the repository identity and asset name are fixed below so
 	/// the built-in source can never be pointed at an arbitrary URL. The origin exists as a value
-	/// rather than a literal so the hermetic end-to-end tests can substitute a loopback server.
+	/// rather than a literal so <see cref="LocationOverrideVariable"/> can substitute a loopback server.
 	/// </remarks>
 	internal const string Location = "https://api.github.com/";
 
@@ -41,9 +41,25 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// Overrides the built-in source's GitHub API origin.
 	/// </summary>
 	/// <remarks>
-	/// Present so a hermetic test can point the built-in source at a loopback Releases API without a
-	/// second bootstrap code path. It accepts only a loopback HTTPS or HTTP origin: a value naming any
-	/// other host is ignored, so the variable cannot redirect a real installation to a foreign server.
+	/// <para>
+	/// A supported setting, not a test-only hook: a host that embeds clio's MCP server sets it to serve a
+	/// pinned, published bundle from a loopback Releases API, so every user of one host release gets the
+	/// same guidance whatever <c>clio-knowledge</c> released last. Tests use it the same way, without a
+	/// second bootstrap code path.
+	/// </para>
+	/// <para>
+	/// It accepts only an absolute loopback HTTPS or HTTP origin without user info, query or fragment; a
+	/// path prefix is kept. Any other value is ignored without a warning and the built-in source uses
+	/// <see cref="Location"/>, so the variable cannot redirect a real installation to a foreign server,
+	/// and a host must check the activated library version itself. Nothing else is relaxed: the asset is
+	/// still downloaded only from that same origin and verified against the compiled-in signing key, its
+	/// digests and its compatibility ranges.
+	/// </para>
+	/// <para>
+	/// The name, the accepted values and the requests clio sends to that origin are a contract with such
+	/// hosts, pinned by <c>CuratedKnowledgeLocationOverrideContractTests</c>. Changing them breaks those
+	/// hosts, so the release notes should announce a change before the release that makes it.
+	/// </para>
 	/// </remarks>
 	internal const string LocationOverrideVariable = "CLIO_KNOWLEDGE_CURATED_API_BASE_URL";
 
@@ -76,7 +92,7 @@ internal static class CuratedKnowledgeSourceDefaults {
 	};
 
 	/// <summary>
-	/// Returns the API origin to configure, honoring a loopback-only test override.
+	/// Returns the API origin to configure, honoring the loopback-only <see cref="LocationOverrideVariable"/>.
 	/// </summary>
 	/// <returns>The canonical GitHub API origin, or a loopback override when one is set.</returns>
 	internal static string ResolveLocation() {

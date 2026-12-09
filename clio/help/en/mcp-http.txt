@@ -28,6 +28,8 @@ DESCRIPTION
     naming that marker's library version and the update call that checks for a newer
     release; startup still proceeds. A clean successful check renews this freshness
     timestamp even when the published generation has not changed; a rejected candidate does not.
+    A host can pin the source to a published bundle it serves on loopback with
+    CLIO_KNOWLEDGE_CURATED_API_BASE_URL; see mcp-server -H.
 
     The cache is refreshed by a GUIDANCE READ, not by startup and not by a timer: when the
     cached generation is due for verification, a get-guidance lookup answers from the

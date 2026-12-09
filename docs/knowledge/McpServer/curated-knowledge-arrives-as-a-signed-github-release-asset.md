@@ -4,7 +4,7 @@ applies-to:
   - clio/Command/McpServer/Knowledge/CuratedKnowledgeBootstrapService.cs
   - clio/Command/McpServer/Knowledge/KnowledgeSourceManagementService.cs
   - clio/Command/McpServer/Knowledge/KnowledgeBundleContracts.cs
-date: 2026-08-19
+date: 2026-12-09
 ---
 
 **What is true** — `CuratedKnowledgeSourceDefaults.CreateConfiguration` configures the built-in
@@ -16,8 +16,9 @@ unpublished generation locally: the built-in source cannot be removed
 refused (`:165`), MCP startup restores the canonical configuration, and
 `BuiltInKnowledgeBundleTrustStore.TrustedKeys` pins `com.creatio.clio` to the single key id
 `clio-knowledge-2026-08`, so a locally signed bundle does not verify. The only redirect that exists is
-`CLIO_KNOWLEDGE_CURATED_API_BASE_URL`, which is accepted for loopback origins only and exists for
-hermetic tests.
+`CLIO_KNOWLEDGE_CURATED_API_BASE_URL`, a supported loopback-only override with which a host serves a
+pinned, published bundle (`CuratedKnowledgeLocationOverrideContractTests` pins it). It changes where the
+release is fetched from, not what is trusted, so it is no way to preview an unpublished generation either.
 
 **Why it is this way** — the library is a product surface delivered to users, so its trust anchor is
 compiled in and its delivery channel is an immutable signed artifact rather than a branch anyone can

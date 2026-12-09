@@ -88,6 +88,19 @@ and the `update-knowledge --source creatio-curated` call that checks for a newer
 proceeds, so an operator with no network keeps working. A clean successful check renews freshness even
 when the published generation has not changed; a rejected publisher candidate does not.
 
+A host that embeds clio can pin the built-in source to a published bundle it serves itself: set
+`CLIO_KNOWLEDGE_CURATED_API_BASE_URL` to a loopback `http` or `https` origin such as
+`http://127.0.0.1:<port>/` (a path prefix is kept; user info, a query or a fragment are not accepted).
+clio then sends `GET repos/Advance-Technologies-Foundation/clio-knowledge/releases/latest` (or
+`releases/tags/<tag>` to repair an installed revision) to that origin, with
+`Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`, and downloads the asset
+only from a loopback URL with the same scheme and port, with `Accept: application/octet-stream`. The
+bundle is verified exactly as one from GitHub: the compiled-in signing key, its digests and its
+compatibility ranges. Any other value is ignored without a warning and clio uses
+`https://api.github.com/`, so the host should check the activated `libraryVersion` itself. The
+refresh a guidance read starts asks the same origin, so keep it serving while the host runs. This
+variable, its accepted values and these requests are a supported contract.
+
 Startup stays offline, but the cache does not stay frozen: a **guidance read** is what refreshes it.
 When the cached generation is due for verification, a `get-guidance` lookup answers immediately from
 the active generation and starts the publisher check beside the answer — the same

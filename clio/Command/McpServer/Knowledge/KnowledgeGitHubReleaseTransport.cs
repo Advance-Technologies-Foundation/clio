@@ -56,8 +56,8 @@ internal sealed class KnowledgeGitHubReleaseTransport : IKnowledgeArtifactTransp
 	/// </summary>
 	/// <remarks>
 	/// A redirect to anything else is refused rather than followed. When the configured API origin is
-	/// a loopback address — the hermetic test topology — only that same origin is accepted, so a test
-	/// server can never send Clio to a public host and a production source can never be pointed at
+	/// a loopback address — a host serving a pinned bundle, or a test — only a loopback target with
+	/// the same scheme and port is accepted, so a loopback server can never send Clio to a public host and a production source can never be pointed at
 	/// localhost.
 	/// </remarks>
 	private static readonly IReadOnlySet<string> AllowedDownloadHosts = new HashSet<string>(
@@ -365,8 +365,9 @@ internal sealed class KnowledgeGitHubReleaseTransport : IKnowledgeArtifactTransp
 	/// Reports whether a download target is acceptable for the configured API origin.
 	/// </summary>
 	/// <remarks>
-	/// Loopback and public topologies are kept strictly separate. A loopback API origin — used by the
-	/// hermetic tests — accepts only that exact origin, and a public origin accepts only the documented
+	/// Loopback and public topologies are kept strictly separate. A loopback API origin (set through
+	/// <see cref="CuratedKnowledgeSourceDefaults.LocationOverrideVariable"/>) accepts only a loopback target with
+	/// its scheme and port, and a public origin accepts only the documented
 	/// GitHub hosts over HTTPS.
 	/// </remarks>
 	private static bool IsAllowedDownloadUri(Uri candidate, Uri apiBase) {
