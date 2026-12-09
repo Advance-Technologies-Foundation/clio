@@ -73,7 +73,8 @@ OPTIONS
                                         when explicitly set to true
 
     --allow-packages-only-backup        Back up the packages only, when Creatio
-                                        refuses the app-aware backup of an
+                                        refuses the app-aware backup with
+                                        ValidateException, as it does for an
                                         archive whose packages carry more than
                                         one app's descriptor, and install; only
                                         when explicitly set to true
@@ -108,13 +109,13 @@ EXIT CODES
         as [WAR] warnings and do not fail the command: the package itself was
         installed.
 
-    1   The installation actually failed, Creatio did not confirm the backup before
-        it, or clio could not reach the environment. When Creatio refuses the
-        backup and the installation must go ahead without one, pass
-        --skip-backup true. When it refuses the app-aware backup of an
-        archive whose packages carry more than one app's descriptor,
-        --allow-packages-only-backup true installs with a backup of the
-        packages only.
+    1   The installation actually failed, Creatio did not confirm the backup
+        before it, or clio could not reach the environment. When Creatio refuses
+        the backup and the installation must go ahead without one, pass
+        --skip-backup true. When it refuses the app-aware backup with
+        ValidateException, as it does for an archive whose packages carry more
+        than one app's descriptor, --allow-packages-only-backup true installs
+        with a backup of the packages only.
         The reason the platform reported and the package that failed are
         both named on the closing lines. A run that skipped a locally modified
         schema AND failed to compile also lands here: --continue-if-error is on by

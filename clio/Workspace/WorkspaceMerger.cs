@@ -18,7 +18,7 @@ namespace Clio.Workspaces
 		/// <param name="workspacePaths">Array of paths to workspace folders.</param>
 		/// <param name="zipFileName">Optional name for the resulting ZIP file. Default is "MergedCreatioPackages".</param>
 		/// <param name="allowPackagesOnlyBackup">Whether a backup of the packages only may replace the app-aware backup
-		/// Creatio refuses for an archive whose packages carry more than one app's descriptor.</param>
+		/// Creatio refuses with ValidateException, as it does for an archive whose packages carry more than one app's descriptor.</param>
 		/// <exception cref="InvalidOperationException">
 		/// The installer reported the installation as failed; it has already logged the reason, and the exception
 		/// names the merged packages that were not installed.
@@ -163,6 +163,8 @@ namespace Clio.Workspaces
 		/// </summary>
 		/// <param name="workspacePaths">Array of paths to workspace folders.</param>
 		/// <param name="zipFileName">Optional name for the resulting ZIP file. Default is "MergedCreatioPackages".</param>
+		/// <param name="allowPackagesOnlyBackup">Whether a backup of the packages only may replace the app-aware backup
+		/// Creatio refuses with ValidateException.</param>
 		public void MergeAndInstall(string[] workspacePaths, string zipFileName = MergedPackagesZipName,
 			bool allowPackagesOnlyBackup = false)
 		{

@@ -83,8 +83,9 @@ required)
 when explicitly set to true
 
 --allow-packages-only-backup        Back up the packages only, when Creatio
-refuses the app-aware backup of an archive whose packages carry more than
-one app's descriptor, and install; only when explicitly set to true
+refuses the app-aware backup with ValidateException, as it does for an archive
+whose packages carry more than one app's descriptor, and install; only when
+explicitly set to true
 ```
 
 ## Example
@@ -119,7 +120,7 @@ the existing backup behavior
 | Code | Meaning |
 |---|---|
 | `0` | The installation finished and nothing else in the run failed. Schemas the platform skipped because they were modified on the environment are reported as `[WAR]` warnings and do not fail the command &mdash; the package itself was installed. |
-| `1` | The installation actually failed, Creatio did not confirm the backup before it, or clio could not reach the environment. When Creatio refuses the backup and the installation must go ahead without one, pass `--skip-backup true`; when it refuses the app-aware backup of an archive whose packages carry more than one app's descriptor, `--allow-packages-only-backup true` installs with a backup of the packages only. The reason the platform reported and the package that failed are both named on the closing lines. A run that skipped a locally modified schema **and** failed to compile also lands here: `--continue-if-error` is on by default, so a single archive can carry both, and the closing line then names the compiler diagnostic instead of the platform's generic message. A package **folder** whose `Schemas/` or `Data/` holds a folder without `descriptor.json` is refused before upload, and the error names the full local path of each such folder and whether to delete it (only `Localization/` files) or restore its `descriptor.json`; Creatio would reject it with `Invalid descriptor`. |
+| `1` | The installation actually failed, Creatio did not confirm the backup before it, or clio could not reach the environment. When Creatio refuses the backup and the installation must go ahead without one, pass `--skip-backup true`; when it refuses the app-aware backup with ValidateException, as it does for an archive whose packages carry more than one app's descriptor, `--allow-packages-only-backup true` installs with a backup of the packages only. The reason the platform reported and the package that failed are both named on the closing lines. A run that skipped a locally modified schema **and** failed to compile also lands here: `--continue-if-error` is on by default, so a single archive can carry both, and the closing line then names the compiler diagnostic instead of the platform's generic message. A package **folder** whose `Schemas/` or `Data/` holds a folder without `descriptor.json` is refused before upload, and the error names the full local path of each such folder and whether to delete it (only `Localization/` files) or restore its `descriptor.json`; Creatio would reject it with `Invalid descriptor`. |
 
 ## Reporting Bugs
 

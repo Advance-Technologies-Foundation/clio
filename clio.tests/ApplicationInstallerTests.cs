@@ -525,7 +525,9 @@ internal class ApplicationInstallerTests : BaseClioModuleTests
 		ApplicationArrangement arrangement = ArrangeApplicationInstaller();
 
 		// Act
-		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+		// The opt-in is set, so the absence of CreatePackageBackup below shows CreateBackup was taken on its own merit.
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings,
+			allowPackagesOnlyBackup: true);
 
 		// Assert
 		result.Should().BeTrue(because: "the app-aware backup was confirmed and the installation succeeded");

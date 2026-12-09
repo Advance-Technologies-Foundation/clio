@@ -102,11 +102,14 @@ namespace Clio.Tests.Command
             );
         }
 
-        [TestCase(null, false)]
-        [TestCase(false, false)]
-        [TestCase(true, true)]
-        [Description("merge-workspaces allows a packages-only backup of the merged archive only when allow-packages-only-backup is explicitly true.")]
-        public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow, bool expected)
+        [TestCase(null, false, false)]
+        [TestCase(false, false, false)]
+        [TestCase(true, true, false)]
+        [TestCase(null, false, true)]
+        [TestCase(true, true, true)]
+        [Description("merge-workspaces allows a packages-only backup of the merged archive only when allow-packages-only-backup is explicitly true, whether or not it also saves the merged archive.")]
+        public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow, bool expected,
+            bool saveZip)
         {
             // Arrange
             var options = new MergeWorkspacesCommandOptions
@@ -114,16 +117,11 @@ namespace Clio.Tests.Command
                 WorkspacePaths = new[] { "./workspace1", "./workspace2" },
                 ZipFileName = _testZipFileName,
                 Install = true,
-                OutputPath = "",
+                OutputPath = saveZip ? _testOutputPath : "",
                 AllowPackagesOnlyBackup = allow
             };
-            foreach (string path in options.WorkspacePaths)
-            {
-                if (!Directory.Exists(path))
-                {
-                    Directory.CreateDirectory(path);
-                }
-            }
+            _workspaceMerger.MergeToZip(Arg.Any<string[]>(), Arg.Any<string>(), Arg.Any<string>())
+                .Returns(Path.Combine(_testOutputPath, $"{_testZipFileName}.zip"));
 
             // Act
             int result = _command.Execute(options);

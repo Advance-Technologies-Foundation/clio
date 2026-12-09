@@ -54,13 +54,13 @@ namespace Clio.Command {
 		public bool? SkipBackup { get; set; }
 
 		/// <summary>
-		/// Gets or sets whether a backup of the packages only may replace the app-aware backup Creatio refuses for an
+		/// Gets or sets whether a backup of the packages only may replace the app-aware backup Creatio refuses with ValidateException, as it does for an
 		/// archive whose packages carry more than one app's descriptor. Without it that refusal stops the
 		/// installation. <c>restore-configuration</c> cannot put those apps' installed-app records back from that
 		/// backup.
 		/// </summary>
 		[Option("allow-packages-only-backup", Required = false,
-			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup of an archive whose packages "
+			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup with ValidateException, as it does for an archive whose packages "
 				+ "carry more than one app's descriptor, back up the packages only and install. restore-configuration "
 				+ "cannot put those apps' installed-app records back from that backup")]
 		public bool? AllowPackagesOnlyBackup { get; set; }

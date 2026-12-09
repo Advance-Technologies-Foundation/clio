@@ -457,7 +457,9 @@ internal class PackageInstallerTests : BaseClioModuleTests
 		InstallerArrangement arrangement = ArrangeInstaller(installResponse: "{\"success\":true}");
 
 		// Act
-		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings);
+		// The opt-in is set, so the absence of CreatePackageBackup below shows CreateBackup was taken on its own merit.
+		bool result = arrangement.Installer.Install(arrangement.PackagePath, arrangement.EnvironmentSettings,
+			allowPackagesOnlyBackup: true);
 
 		// Assert
 		result.Should().BeTrue(because: "CreateBackup confirmed the backup");
@@ -532,7 +534,7 @@ internal class PackageInstallerTests : BaseClioModuleTests
 			&& line.Contains("/CreateBackup: " + SeveralAppsReason + " [ValidateException]", StringComparison.Ordinal)
 			&& line.Contains("The package was not installed.", StringComparison.Ordinal)
 			&& line.Contains("pass --allow-packages-only-backup true (MCP: allow-packages-only-backup)", StringComparison.Ordinal)
-			&& line.Contains("--skip-backup true installs with no backup", StringComparison.Ordinal)));
+			&& line.Contains("or --skip-backup true to install with none", StringComparison.Ordinal)));
 		arrangement.Logger.DidNotReceive().WriteWarning(Arg.Any<string>());
 		capture.Last.Should().NotBeNull(because: "the refused backup answer is what the site said");
 	}

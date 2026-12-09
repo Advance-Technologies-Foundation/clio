@@ -25,7 +25,7 @@ namespace Clio.Command
 	{
 		[Option("allow-packages-only-backup", Required = false,
 			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup of the combined archive "
-				+ "because its packages carry more than one app's descriptor, back up the packages only and install. "
+				+ "with ValidateException, as it does when its packages carry more than one app's descriptor, back up the packages only and install. "
 				+ "restore-configuration cannot put those apps' installed-app records back from that backup")]
 		public bool? AllowPackagesOnlyBackup { get; set; }
 	}

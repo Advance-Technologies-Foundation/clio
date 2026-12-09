@@ -52,7 +52,7 @@ Name (pos. 0)            Application package path or name
 
 --skip-backup                        Skip package backup before install when explicitly set to true
 
---allow-packages-only-backup         Back up the packages only when Creatio refuses the app-aware backup of an archive whose packages carry more than one app's descriptor, and install; only when explicitly set to true
+--allow-packages-only-backup         Back up the packages only when Creatio refuses the app-aware backup with ValidateException, as it does for an archive whose packages carry more than one app's descriptor, and install; only when explicitly set to true
 
 --uri                    -u          Application uri
 

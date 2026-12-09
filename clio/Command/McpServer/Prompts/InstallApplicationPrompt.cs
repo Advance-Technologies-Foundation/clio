@@ -37,7 +37,7 @@ public static class InstallApplicationPrompt {
 		 Pass `check-compilation-errors` only when you want installation to stop on detected compilation errors.
 		 Pass `skip-backup` true only when Creatio refuses the backup and the installation must go ahead without one;
 		 `restore-configuration` then restores the latest backup there is, from before an earlier installation.
-		 Pass `allow-packages-only-backup` true only when Creatio refuses the app-aware backup of an archive whose
+		 Pass `allow-packages-only-backup` true only when Creatio refuses the app-aware backup with ValidateException, as it does for an archive whose
 		 packages carry more than one app's descriptor and the user accepts a backup of the packages only, from which
 		 `restore-configuration` cannot put those apps' installed-app records back.
 		 """;
