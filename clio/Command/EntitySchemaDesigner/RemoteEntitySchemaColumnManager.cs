@@ -244,8 +244,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		VerifySchemaFlagPersisted(options.IsDBView, reloadedSchema.IsDBView, "Database-view flag", schema.Name);
 		VerifySchemaFlagPersisted(options.UseLiveEditing, reloadedSchema.UseLiveEditing,
 			"Enable live data update", schema.Name);
-		WarnWhenLiveEditingSwitchOffHasNoEffect(options.UseLiveEditing,
-			reloadedSchema.UId != Guid.Empty ? reloadedSchema.UId : schema.UId, schema.Name, options);
+		WarnWhenLiveEditingSwitchOffHasNoEffect(options.UseLiveEditing, reloadedSchema.UId, schema.Name, options);
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(
 				$"Primary-display column set to '{requestedColumnName}' for schema '{options.SchemaName}'.");

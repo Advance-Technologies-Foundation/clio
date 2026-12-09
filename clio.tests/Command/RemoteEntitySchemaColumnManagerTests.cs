@@ -4229,6 +4229,34 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("Uses the reloaded schema's UId to check effective live editing after saving false.")]
+	public void SetSchemaProperties_ShouldWarnUsingReloadedSchemaUId_WhenTheUIdChangesAfterSave() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		EntityDesignSchemaDto reloadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		reloadedSchema.UId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+				Success = true,
+				Schema = _savedSchema is null ? _loadedSchema : reloadedSchema
+			});
+		_designerClient.TryGetFullHierarchyLiveEditing(reloadedSchema.UId, Arg.Any<RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto { UseLiveEditing = true, IsFullHierarchyDesignSchema = true }
+			});
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().ContainSingle(warning => warning.Contains("the value the runtime uses is still true"),
+			because: "only the reloaded schema's UId returns a full-hierarchy result showing live editing is still on");
+	}
+
+	[Test]
 	[Description("Stays silent when the effective value read back after switching the flag off is false, so the write did reach the runtime.")]
 	public void SetSchemaProperties_ShouldNotWarn_WhenSwitchingLiveEditingOffTakesEffect() {
 		// Arrange
