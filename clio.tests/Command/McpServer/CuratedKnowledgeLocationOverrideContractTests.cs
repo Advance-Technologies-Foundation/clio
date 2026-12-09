@@ -263,7 +263,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("An MCP start with the variable set saves the loopback base URL over a saved GitHub location.")]
+	[Description("An mcp-server or mcp-http start with the variable set saves the loopback base URL over a saved GitHub location.")]
 	public void Prepare_ShouldSaveTheLoopbackBaseUrl_WhenTheVariableIsSetAndGitHubIsSaved() {
 		// Arrange
 		ISettingsRepository settings = SettingsWith(SourceResolvedWith(null));
@@ -280,7 +280,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 	}
 
 	[Test]
-	[Description("An MCP start without the variable on the same clio home points the saved source back at GitHub; this is why a host needs its own CLIO_HOME.")]
+	[Description("An mcp-server or mcp-http start without the variable on the same clio home points the saved source back at GitHub; this is why a host needs its own CLIO_HOME.")]
 	public void Prepare_ShouldSaveGitHub_WhenTheVariableIsUnsetAndALoopbackBaseUrlIsSaved() {
 		// Arrange
 		ISettingsRepository settings = SettingsWith(SourceResolvedWith(LoopbackBase));

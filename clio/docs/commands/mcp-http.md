@@ -41,7 +41,7 @@ starts the publisher check beside the answer (stale-while-revalidate, the same s
 `get-component-info` uses for the component registry). The operator's `autoupdate.knowledge` policy
 decides whether it may run — `"knowledge": { "enabled": false }` stops it, `frequency-minutes` (60 by
 default) sets the cadence, and `next-run` is shared with the CLI path. In the ordinary case it costs
-one conditional metadata request: the release transport compares the published tag against the active
+one metadata request: the release transport compares the published tag against the active
 revision and stops, with no download. This host commonly runs for weeks as a service task, which is
 the case the read-triggered refresh exists for — its agents are exactly the ones asking for guidance.
 The source cannot be removed;

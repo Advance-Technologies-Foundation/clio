@@ -55,9 +55,9 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// compiled-in signing key, its digests and its compatibility ranges.
 	/// </para>
 	/// <para>
-	/// The value is not read per request. Every <c>mcp-server</c> or <c>mcp-http</c> start
-	/// (<see cref="CuratedKnowledgeBootstrapService.Prepare"/>) saves the resolved base URL as the source's
-	/// location in the clio home's <c>appsettings.json</c>, and later checks, including the refresh a
+	/// The value is not read per request. Every <c>mcp-server</c> (not a <c>--worker</c>) or <c>mcp-http</c>
+	/// start (<see cref="CuratedKnowledgeBootstrapService.Prepare"/>) saves the resolved base URL as the
+	/// source's location in the clio home's <c>appsettings.json</c>, and later checks, including the refresh a
 	/// guidance read starts, use the saved location. A server started without the variable on the same
 	/// home therefore points the source back at GitHub, a curated Git override saved there takes
 	/// precedence over the variable, and the cache and its forward-only sequence high-water mark are shared

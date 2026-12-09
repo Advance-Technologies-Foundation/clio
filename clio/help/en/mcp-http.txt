@@ -36,7 +36,7 @@ DESCRIPTION
     active generation and starts the publisher check beside the answer. The operator's
     autoupdate.knowledge policy decides whether it may run - enabled=false stops it,
     frequency-minutes (60 by default) sets the cadence, next-run is shared with the CLI
-    path. In the ordinary case it costs one conditional metadata request with no download.
+    path. In the ordinary case it costs one metadata request with no download.
     This host commonly runs for weeks as a service task, which is the case the
     read-triggered refresh exists for.
     The source

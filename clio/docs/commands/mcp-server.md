@@ -106,10 +106,10 @@ A host that embeds clio can pin the built-in source to a published bundle it ser
   `application/zip`, `application/x-zip-compressed` or `application/octet-stream`, its `size` (at most
   40 MiB, equal to the download's `Content-Length`), a `digest` of `sha256:` and 64 lower-case hex
   characters, and its download `url`. `CuratedKnowledgeLocationOverrideContractTests` serves this
-  minimal release. A release whose tag is already active is not downloaded again, so answering `200`
-  every time is enough. An `ETag` is optional: clio keeps a quoted one only within one update and sends
-  it as `If-None-Match` only when that update asks for the latest release again, where a `304` ends
-  the update.
+  minimal release. Discovery (`releases/latest`) does not download a release whose tag is already
+  active, so answering `200` every time is enough. An `ETag` is optional: clio keeps a quoted one only
+  within one update and sends it as `If-None-Match` only when that update asks for the latest release
+  again, where a `304` ends the update.
 - **Trust.** The bundle is verified exactly as one from GitHub: the compiled-in signing key, its
   digests and its compatibility ranges.
 - **Clio home.** Every `mcp-server` or `mcp-http` start saves the base URL as the source's location in
@@ -118,8 +118,8 @@ A host that embeds clio can pin the built-in source to a published bundle it ser
   `mcp-http` started on the same home without the variable points the source back at GitHub, and a
   curated Git override saved in the home takes precedence over the variable. The cache is kept in that
   home too, and its bundle sequence only moves forward: a home that already accepted a newer bundle
-  refuses an older pin, keeps serving the newer one and reports the refusal. Run clio with the host's
-  own `CLIO_HOME`.
+  refuses an older pin, keeps serving the newer one and reports the refusal at its next update check.
+  Run clio with the host's own `CLIO_HOME`.
 
 This variable, the values it accepts and these requests are a supported contract.
 
@@ -135,7 +135,7 @@ closes the gap the MCP verbs had — they are excluded from the CLI startup upda
 installation used only through MCP never refreshed at all (ENG-99899).
 
 The refresh is cheap in the ordinary case: the release transport compares the published tag against
-the active revision and stops there — one conditional metadata request, no download, no signature
+the active revision and stops there — one metadata request, no download, no signature
 check, no generation switch. The bundle is fetched only when the publisher really moved, and the new
 generation activates on the next guidance lookup without a restart.
 
