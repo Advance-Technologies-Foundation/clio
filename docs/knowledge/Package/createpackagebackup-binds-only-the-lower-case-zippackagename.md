@@ -13,9 +13,11 @@ date: 2026-12-08
 - `CreateBackup` takes `InstalledAppInfo` (unnamed members: `Name`, `Code`, `ZipPackageName`). It also records
   app info, and refuses an archive with more than one app descriptor (`MultipleContentsOfAppDescriptorFile`).
 
-**Why it is this way** - the contract names the member in camel case, as Creatio's own UI sends it. clio asks
-`CreatePackageBackup` first and `CreateBackup` only after a plain HTTP 404 (no verdict, no redirect), which is
-what a Creatio without `CreatePackageBackup` answers.
+**Why it is this way** - the contract names the member in camel case, as Creatio's own UI sends it. install-application
+asks `CreatePackageBackup` first and `CreateBackup` only after a plain HTTP 404 (no verdict, no redirect), which is
+what a Creatio without `CreatePackageBackup` answers. push-pkg asks `CreateBackup` first, because only it records
+the installed app for restore-configuration, and asks `CreatePackageBackup` (with this body) only when
+`CreateBackup` refuses an archive that carries several apps.
 
 **What breaks if you ignore it** - the backup is silently not made. clio sent `ZipPackageName` to
 `CreatePackageBackup` from commit 257182dde12 (6.0.2.18, first tag 6.1.0.15), so on a Creatio with that

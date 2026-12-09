@@ -25,6 +25,9 @@
 
 		protected override string InstallUrl => @"/ServiceModel/PackageInstallerService.svc/InstallPackage";
 
+		// push-pkg upgrades installed apps, and only CreateBackup records them for restore-configuration.
+		protected override bool AsksAppInfoBackupFirst => true;
+
 		#endregion
 
 		#region Methods: Protected

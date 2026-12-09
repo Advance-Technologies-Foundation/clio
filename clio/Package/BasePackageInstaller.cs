@@ -19,11 +19,15 @@
 
 		private const string InstallWithOptionsUrl = @"/rest/ClioPackageInstallerService/Install";
 		private const string UploadUrl = @"/ServiceModel/PackageInstallerService.svc/UploadPackage";
-		// Creatio added CreatePackageBackup in mid-2022: a packages-only backup of the uploaded archive.
-		// CreateBackup, the older operation, also records app info and refuses an archive that carries more than
-		// one app descriptor, so it is asked only where CreatePackageBackup does not exist.
+		// CreateBackup, the older operation, also records the installed app the archive upgrades - its record, status
+		// and package links - which restore-configuration needs to put that app back, but it refuses an archive whose
+		// packages carry more than one app's descriptor. CreatePackageBackup (Creatio since mid-2022) backs up the
+		// packages only. AsksAppInfoBackupFirst decides which one an installer asks first.
 		private const string PackageBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
 		private const string AppInfoBackupUrl = @"/ServiceModel/PackageInstallerService.svc/CreateBackup";
+		// The code CreateBackup answers with, under HTTP 200 and success:false, for an archive whose packages carry more
+		// than one app's descriptor (core AppInfoFileStorage). Its message is localized, so only the code is read.
+		private const string AppInfoRefusalErrorCode = "ValidateException";
 		private const string DefLogFileName = "cliolog.txt";
 		private const string InvalidGZipArchiveExceptionTypeName = "InvalidGZipArchiveException";
 		private readonly IApplicationLogProvider _applicationLogProvider;
@@ -85,6 +89,17 @@
 		#region Properties: Protected
 
 		protected abstract string InstallUrl { get; }
+
+		/// <summary>
+		/// Gets whether the backup is asked first of CreateBackup, which also records the installed app the archive
+		/// upgrades, instead of the packages-only CreatePackageBackup.
+		/// </summary>
+		/// <remarks>
+		/// restore-configuration needs that record to put an upgraded app back. Restoring a packages-only backup of a
+		/// package that carries an app descriptor deletes the app's installed-app record and plugin links and saves
+		/// the packages as a new app, without its earlier status.
+		/// </remarks>
+		protected virtual bool AsksAppInfoBackupFirst => false;
 
 		/// <summary>
 		/// Gets whether invalid GZip archive failures should be surfaced as a dedicated exception.
@@ -156,19 +171,24 @@
 			EnvironmentSettings environmentSettings) {
 			_logger.WriteLine("Backup process...");
 			string zipPackageName = new FileInfo(filePath).Name;
-			if (!TryPostBackup(session, PackageBackupUrl, GetPackageBackupRequestData(zipPackageName),
-					environmentSettings, out SiteHttpResponse answer)) {
+			(string Url, string Data) packageBackup = (PackageBackupUrl, GetPackageBackupRequestData(zipPackageName));
+			(string Url, string Data) appInfoBackup =
+				(AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName));
+			var (first, fallback) = AsksAppInfoBackupFirst
+				? (appInfoBackup, packageBackup)
+				: (packageBackup, appInfoBackup);
+			if (!TryPostBackup(session, first.Url, first.Data, environmentSettings, out SiteHttpResponse answer)) {
 				return false;
 			}
-			if (IsMissingOperation(answer)) {
-				_logger.WriteWarning($"The environment has no backup operation at {PackageBackupUrl} (HTTP 404), so "
-					+ $"the backup is requested from {AppInfoBackupUrl} instead.");
-				if (!TryPostBackup(session, AppInfoBackupUrl, GetAppInfoBackupRequestData(packageCode, zipPackageName),
-						environmentSettings, out answer)) {
-					return false;
-				}
+			string fallbackReason = AsksAppInfoBackupFirst
+				? DescribeAppInfoRefusal(answer)
+				: DescribeMissingOperation(answer);
+			if (fallbackReason is null) {
+				return AcceptBackupAnswer(answer);
 			}
-			return AcceptBackupAnswer(answer);
+			_logger.WriteWarning(fallbackReason);
+			return TryPostBackup(session, fallback.Url, fallback.Data, environmentSettings, out answer)
+				&& AcceptBackupAnswer(answer);
 		}
 
 		private bool TryPostBackup(IApplicationClient session, string url, string requestData,
@@ -191,6 +211,28 @@
 		// verdict says nothing about the operation, so only a plain 404 without a verdict counts.
 		private static bool IsMissingOperation(SiteHttpResponse answer) =>
 			answer.StatusCode == 404 && !answer.Redirected && ReadBackupVerdict(answer.Body, out _) is null;
+
+		private static string DescribeMissingOperation(SiteHttpResponse answer) =>
+			IsMissingOperation(answer)
+				? $"The environment has no backup operation at {PackageBackupUrl} (HTTP 404), so the backup is "
+					+ $"requested from {AppInfoBackupUrl} instead."
+				: null;
+
+		// Only CreateBackup's refusal of an archive that carries several apps is replaced: CreateBackup cannot back up
+		// such an archive at all, while every other refusal, a 404 included, is the answer. A plain 404 is no missing
+		// operation here, because CreateBackup exists on every Creatio clio supports. If the refusal had another cause,
+		// CreatePackageBackup answers for itself, and its own verdict decides.
+		private static string DescribeAppInfoRefusal(SiteHttpResponse answer) {
+			bool? success = ReadBackupVerdict(answer.Body, out ErrorInfo errorInfo);
+			if (success != false || answer.IsKnownFailureStatus || answer.Redirected
+					|| !string.Equals(errorInfo?.ErrorCode, AppInfoRefusalErrorCode, StringComparison.Ordinal)) {
+				return null;
+			}
+			return $"The environment refused the app-aware backup at {AppInfoBackupUrl}: {DescribeBackupError(errorInfo)}. "
+				+ "It refuses an archive whose packages carry more than one app's descriptor, so the backup is requested "
+				+ $"from {PackageBackupUrl} instead. That backup keeps the packages but not the apps' installed-app "
+				+ "records, so restore-configuration cannot put an upgraded app back as it was.";
+		}
 
 		// Creatio answers a failed backup with success:false - HTTP 200 when the backup threw, 403 without the
 		// rights to run it - and the client hands that body back without throwing, so the answer itself decides.
