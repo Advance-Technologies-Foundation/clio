@@ -263,6 +263,25 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	}
 
 	/// <summary>
+	/// Reads the effective Enable live data update flag after a write, swallowing every failure.
+	/// </summary>
+	/// <remarks>
+	/// The write has already persisted and published when this runs, so no failure of the extra read may reach the
+	/// caller: reporting a persisted write as failed is worse than leaving the effective value unknown. That makes
+	/// this path wider than the merged read's, which does surface an expired session because nothing has changed
+	/// there yet.
+	/// </remarks>
+	private bool? ReadEffectiveUseLiveEditingAfterWrite(Guid schemaUId, RemoteCommandOptions options) {
+		try {
+			return ResolveEffectiveUseLiveEditing(schemaUId, options);
+		} catch (Exception exception) {
+			_logger.WriteDebug(
+				$"Effective Enable live data update could not be read after the write: {exception.Message}");
+			return null;
+		}
+	}
+
+	/// <summary>
 	/// Warns when a request to switch Enable live data update off persisted into the written layer while the value
 	/// the runtime uses stayed on.
 	/// </summary>
@@ -276,7 +295,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// </remarks>
 	private void WarnWhenLiveEditingSwitchOffHasNoEffect(bool? requested, Guid schemaUId, string schemaName,
 		RemoteCommandOptions options) {
-		if (requested != false || ResolveEffectiveUseLiveEditing(schemaUId, options) != true) {
+		if (requested != false || ReadEffectiveUseLiveEditingAfterWrite(schemaUId, options) != true) {
 			return;
 		}
 		_logger.WriteWarning(

@@ -4284,6 +4284,26 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "a read that did not answer says nothing about the effect of the write");
 	}
 
+	[Test]
+	[Description("Keeps the write successful when the effective read after switching the flag off finds an expired session, because the save and the publish already happened.")]
+	public void SetSchemaProperties_ShouldNotFail_WhenTheEffectiveReadAfterSwitchingLiveEditingOffFindsAnExpiredSession() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new SessionExpiredServiceResponseException("Session expired."));
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the write has already persisted and published, so a failure of the extra read must not turn it into a reported failure");
+		WrittenWarnings().Should().BeEmpty(
+			because: "a read that did not answer says nothing about the effect of the write");
+	}
+
 	[TestCase(true, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(SwitchedOn)")]
 	[TestCase(null, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(Omitted)")]
 	[Description("Spends no designer request on the effective value when the write does not switch Enable live data update off, because only that direction can silently miss the runtime.")]
