@@ -51,8 +51,8 @@ public sealed class CreateUiProjectToolE2ETests : McpContractFixtureBase {
 			Path.Combine(projectPath, "package.json"), cancellation.Token))!;
 		string? devkitRange = packageJson["dependencies"]?["@creatio-devkit/common"]?.GetValue<string>();
 		devkitRange.Should().NotBeNullOrEmpty(because: "every UI project template depends on @creatio-devkit/common");
-		devkitRange.Should().NotStartWith("^0.80",
-			because: "Creatio 10.0.0 must not fall back to a legacy 8.0.x snapshot and its SDK line");
+		devkitRange.Should().Be("^0.1000.3",
+			because: "Creatio 10.0.0 keeps the current template's 0.1000 SDK line, neither a legacy 8.0.x snapshot nor the 10.1+ overlay");
 		execution.Output.Should().Contain(message => message.MessageType == LogDecoratorType.Info
 				&& message.Value != null
 				&& message.Value.Contains("UI project template: ui-project-Empty (current template", StringComparison.Ordinal)
@@ -63,6 +63,40 @@ public sealed class CreateUiProjectToolE2ETests : McpContractFixtureBase {
 		cleanScript.Should().NotBeNull(because: "the current template removes its bundle through the npm clean script")
 			.And.Contain($"packages/{PackageName}/Files/src/js/{projectName}",
 				because: "the bundle belongs in the hosting package's Files/src/js folder");
+	}
+
+	[Test]
+	[Description("Scaffolds the current template with the devkit 0.1001 overlay for Creatio 10.1.0, declares and locks @creatio-devkit/common ^0.1001.0, and names the overlay and range in the output.")]
+	[AllureName("Creatio 10.1.0 selects the current UI project template with devkit ^0.1001.0")]
+	public async Task Tool_Should_Use_Devkit1001_Line_When_Creatio10Point1_Is_Requested() {
+		// Arrange
+		const string projectName = "i1761_devkit1001";
+		using CancellationTokenSource cancellation = new(TimeSpan.FromMinutes(3));
+
+		// Act
+		CommandExecutionEnvelope execution = await CreateProjectAsync(projectName, "10.1.0", cancellation.Token);
+
+		// Assert
+		execution.ExitCode.Should().Be(0, because: "Creatio 10.1.0 maps to the current template with the devkit 0.1001 overlay");
+		string projectPath = Path.Combine(_workspace, "projects", projectName);
+		JsonNode packageJson = JsonNode.Parse(await File.ReadAllTextAsync(
+			Path.Combine(projectPath, "package.json"), cancellation.Token))!;
+		JsonNode lockJson = JsonNode.Parse(await File.ReadAllTextAsync(
+			Path.Combine(projectPath, "package-lock.json"), cancellation.Token))!;
+		foreach (string sdkPackage in new[] { "@creatio-devkit/common", "@creatio/interface-designer" }) {
+			string? declaredRange = packageJson["dependencies"]?[sdkPackage]?.GetValue<string>();
+			string? lockedVersion = lockJson["packages"]?[$"node_modules/{sdkPackage}"]?["version"]?.GetValue<string>();
+			declaredRange.Should().Be("^0.1001.0",
+				because: "Creatio 10.1+ projects need the SDK line that ships the styling and design-token AI guides");
+			lockedVersion.Should().Be("0.1001.0",
+				because: "the lockfile must resolve the declared range so npm ci installs the 0.1001 SDK");
+		}
+		execution.Output.Should().Contain(message => message.MessageType == LogDecoratorType.Info
+				&& message.Value != null
+				&& message.Value.Contains("UI project template: ui-project-Empty with ui-project-devkit-0.1001", StringComparison.Ordinal)
+				&& message.Value.Contains("requested Creatio version: 10.1.0", StringComparison.Ordinal)
+				&& message.Value.Contains("@creatio-devkit/common: ^0.1001.0.", StringComparison.Ordinal),
+			because: "the caller must see the template and the raised SDK range the requested version mapped to");
 	}
 
 	[Test]
