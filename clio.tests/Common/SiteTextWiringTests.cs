@@ -192,7 +192,7 @@ public sealed class SiteTextWiringTests {
 		urlBuilder.Build(Arg.Any<string>()).Returns("http://creatio.invalid/odata/Account");
 		MockFileSystem fileSystem = new();
 		ODataCreateTool tool = new(resolver, new OperationCorrelationIdProvider(),
-			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
+			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)), new ODataWriteVerifier());
 
 		// Act
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
@@ -369,7 +369,7 @@ public sealed class SiteTextWiringTests {
 		urlBuilder.Build(Arg.Any<string>()).Returns("http://creatio.invalid/odata/Account");
 		MockFileSystem fileSystem = new();
 		ODataCreateTool tool = new(resolver, new OperationCorrelationIdProvider(),
-			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
+			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)), new ODataWriteVerifier());
 
 		// Act
 		ODataCreateBatchResponse response = tool.Create(new ODataCreateArgs {
@@ -523,6 +523,8 @@ public sealed class SiteTextWiringTests {
 	//   "call site": the caller must pass what it extracted to RedactSiteText and nowhere else (asserted by
 	//                SourceGuard_ShouldSeeTheExtractedTextFlowOnlyIntoRedactSiteText_AtEveryCallSite);
 	//   "discarded": the extracted text is thrown away (an "out _" discard) and reaches no caller;
+	//   "marker check": the extracted text is read only as the receiver of a .Contains call against clio's own
+	//                   marker; only the resulting bool leaves the member, so no site text reaches a caller;
 	//   "follow-up": KNOWN-UNWIRED - the text reaches a caller through Redact only, and the follow-up after A2 wires
 	//                it (see KnownSiteErrorReads for what that means).
 	private static readonly Dictionary<string, (int Count, string Wiring)> KnownCallSites = new(StringComparer.Ordinal) {
@@ -537,6 +539,8 @@ public sealed class SiteTextWiringTests {
 				["CreatioResponseError.TryDetect|clio/Command/McpServer/Tools/ODataKeyedWrite.cs"] = (1, "call site"),
 				["CreatioResponseError.TryDetect|clio/Command/RuntimeVerification/TriggerSmokeRunner.cs"] = (1, "call site"),
 				["CreatioResponseError.TryDetect|clio/Query/DataServiceQuery.cs"] = (1, "discarded"),
+		// The read-back of odata-create's sent Id only asks whether the server's text names the node-count limit.
+				["CreatioResponseError.TryDetect|clio/Command/McpServer/Tools/ODataWriteVerifier.cs"] = (1, "marker check"),
 		// TryClassify's server detail goes to odata-read's debug channel through UntrustedText.Fenced (Redact).
 				["CreatioResponseError.TryClassify|clio/Command/McpServer/Tools/ODataReadTool.cs"] = (1, "follow-up"),
 				["CreatioResponseError.TryClassify|clio/Command/McpServer/Tools/ODataFileContract.cs"] = (1, "discarded"),
@@ -690,7 +694,6 @@ public sealed class SiteTextWiringTests {
 				["clio/Command/CompileBusinessProcessCommand.cs|Compile"] = (1, "A2"),
 				["clio/Command/CompileBusinessProcessCommand.cs|ReportFailure"] = (1, "A2"),
 				["clio/Command/CompileConfigurationCommand.cs|ProceedResponse"] = (1, "A2"),
-				["clio/Command/CreateDynamicCaseCommand.cs|SaysNothingWasWritten"] = (1, "A2"),
 				["clio/Command/CreateDynamicCaseCommand.cs|Verdict"] = (4, "A2"),
 				["clio/Command/DescribeDynamicCaseCommand.cs|Verdict"] = (1, "A2"),
 				["clio/Command/DynamicCasePageStep.cs|Plan"] = (2, "A2"),
@@ -699,9 +702,15 @@ public sealed class SiteTextWiringTests {
 				["clio/Command/DynamicCaseService.cs|Modify"] = (1, "A2"),
 				["clio/Command/DynamicCaseService.cs|PageInfo"] = (1, "A2"),
 				["clio/Command/DynamicCaseService.cs|PageRefusal"] = (1, "A2"),
+				["clio/Command/DynamicCaseService.cs|ModifyAsNewVersionResult"] = (2, "A2"),
+				["clio/Command/DynamicCaseService.cs|SetActiveVersion"] = (2, "A2"),
 				["clio/Command/ModifyBusinessProcessCommand.cs|BuildFailureMessage"] = (1, "A2"),
-				["clio/Command/ModifyDynamicCaseCommand.cs|SaysNothingWasWritten"] = (1, "A2"),
-				["clio/Command/ModifyDynamicCaseCommand.cs|Verdict"] = (4, "A2"),
+				["clio/Command/ModifyDynamicCaseCommand.cs|Verdict"] = (2, "A2"),
+				["clio/Command/ModifyDynamicCaseCommand.cs|ColumnChangeVerdict"] = (2, "A2"),
+				["clio/Command/ModifyDynamicCaseCommand.cs|SharedVerdict"] = (2, "A2"),
+				["clio/Command/ModifyDynamicCaseAsNewVersionCommand.cs|Verdict"] = (8, "A2"),
+				["clio/Command/ModifyDynamicCaseAsNewVersionCommand.cs|Says"] = (1, "A2"),
+				["clio/Command/SetActiveDynamicCaseVersionCommand.cs|Verdict"] = (4, "A2"),
 				["clio/Package/PackageBuilder.cs|ApplyVerdict"] = (1, "A2"),
 				["clio/Command/CreateBusinessProcessCommand.cs|ReadBuildProcessAnswer"] = (3, "A2"),
 				["clio/Command/EntitySchemaDesigner/RemoteEntitySchemaDesignerClient.cs|EnsureSuccess"] = (2, "A2"),
@@ -794,7 +803,7 @@ public sealed class SiteTextWiringTests {
 				["clio/Common/DataForge/DataForgeReadClient.cs|FindSimilarTables"] = (1, "follow-up"),
 				["clio/Common/DataForge/DataForgeReadClient.cs|FindSimilarLookups"] = (1, "follow-up"),
 				["clio/Common/DataForge/DataForgeReadClient.cs|GetTableRelationships"] = (1, "follow-up"),
-				["clio/Common/EntitySchema/RuntimeEntitySchemaReader.cs|GetByName"] = (1, "follow-up"),
+				["clio/Common/EntitySchema/RuntimeEntitySchemaReader.cs|Read"] = (1, "follow-up"),
 				["clio/Common/ISysSettingsManager.cs|UpdateSysSetting"] = (1, "follow-up"),
 				["clio/Common/ObjectRights/RightManagementServiceClient.cs|SendSave"] = (1, "follow-up"),
 				["clio/Common/ObjectRights/RightManagementServiceClient.cs|TryFetchNode"] = (1, "follow-up"),
@@ -839,14 +848,14 @@ public sealed class SiteTextWiringTests {
 	[Category("Unit")]
 	[Description("At every 'call site' extractor use, the variable the call writes the site's text to is read only "
 		+ "inside a RedactSiteText (or fenced site rendering) argument, and at least once; every 'discarded' use writes "
-		+ "to a discard.")]
+		+ "to a discard; every 'marker check' use reads it only as the receiver of a .Contains call.")]
 	public void SourceGuard_ShouldSeeTheExtractedTextFlowOnlyIntoRedactSiteText_AtEveryCallSite() {
 		// Arrange
 		List<string> unwired = [];
 
 		// Act
 		foreach ((string key, (int _, string wiring)) in KnownCallSites
-				.Where(pair => pair.Value.Wiring is "call site" or "discarded")) {
+				.Where(pair => pair.Value.Wiring is "call site" or "discarded" or "marker check")) {
 			string[] parts = key.Split('|');
 			Regex call = Extractors.Single(extractor => extractor.Name == parts[0]).Call;
 			CSharpSource source = CSharpSource.Read(Path.Combine(RepositoryRoot, parts[1]));
@@ -923,11 +932,11 @@ public sealed class SiteTextWiringTests {
 
 		// Assert
 		reads.Should().BeEquivalentTo(new Dictionary<string, (int Members, int Reads)> {
-			["wired"] = (8, 21), ["not text"] = (23, 30), ["A2"] = (30, 46), ["follow-up"] = (88, 108)
-		}, because: "149 members and 205 reads are listed");
+			["wired"] = (8, 21), ["not text"] = (23, 30), ["A2"] = (35, 63), ["follow-up"] = (88, 108)
+		}, because: "154 members and 222 reads are listed");
 		callSites.Should().BeEquivalentTo(new Dictionary<string, int> {
-			["central"] = 18, ["call site"] = 6, ["discarded"] = 3, ["follow-up"] = 1
-		}, because: "28 extractor call sites are listed");
+			["central"] = 18, ["call site"] = 6, ["discarded"] = 3, ["marker check"] = 1, ["follow-up"] = 1
+		}, because: "29 extractor call sites are listed");
 	}
 
 	[Test]
@@ -947,7 +956,7 @@ public sealed class SiteTextWiringTests {
 			"ModifyBusinessProcessCommand", "ProcessDesignServerFault", "CompileBusinessProcessCommand",
 			// Dynamic case is a write path too; the round-2 review assigned its readers to A2.
 			"DynamicCaseService", "CreateDynamicCaseCommand", "ModifyDynamicCaseCommand", "DescribeDynamicCaseCommand",
-			"DynamicCasePageStep"
+			"DynamicCasePageStep", "ModifyDynamicCaseAsNewVersionCommand", "SetActiveDynamicCaseVersionCommand"
 		];
 
 		// Act
@@ -1335,6 +1344,15 @@ public sealed class SiteTextWiringTests {
 		List<int> uses = reference.Matches(source.Code[..(end + 1)]).Select(use => use.Index).Where(at => at > close).ToList();
 		if (uses.Count == 0) {
 			return $"'{name}' is never read after the call";
+		}
+		if (wiring == "marker check") {
+			int[] notMarker = uses
+				.Where(at => !source.Code.AsSpan(at + name.Length).StartsWith(".Contains(", StringComparison.Ordinal))
+				.ToArray();
+			return notMarker.Length == 0
+				? null
+				: $"'{name}' is read other than as the receiver of a .Contains marker check at line(s) "
+					+ string.Join(", ", notMarker.Select(source.LineOf));
 		}
 		int[] outside = uses.Where(at => !siteArguments.Any(span => span.Start <= at && at < span.End)).ToArray();
 		return outside.Length == 0

@@ -331,10 +331,12 @@ Every "not text" entry is checked by `SourceGuard_ShouldProveEveryNotTextEntry`,
 |---|---|---|
 | wired | 8 | 21 |
 | not text | 23 | 30 |
-| A2 | 30 | 46 |
+| A2 | 35 | 63 |
 | follow-up | 88 | 108 |
 
-`KnownCallSites` holds 28 call sites: 18 central, 6 at a call site, 3 discarded and 1 follow-up.
+`KnownCallSites` holds 29 call sites: 18 central, 6 at a call site, 3 discarded, 1 marker check (the text is
+read only as the receiver of a `.Contains` call against clio's own marker, so only a bool leaves the member) and
+1 follow-up.
 
 **Fail closed** - `RedactSiteText` runs the cut, the whole Redact chain and every site rule inside ONE
 `ExecuteRegex` guard, so a `RegexMatchTimeoutException` in any of them returns `[redacted]` for the whole text:

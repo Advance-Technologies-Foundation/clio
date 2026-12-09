@@ -240,7 +240,7 @@ public sealed class RedactorSinkCompositionTests {
 		urlBuilder.Build(Arg.Any<string>()).Returns("http://creatio.invalid/odata/Account");
 		MockFileSystem fileSystem = new();
 		ODataCreateTool tool = new(resolver, new OperationCorrelationIdProvider(),
-			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)));
+			new ODataFileContract(fileSystem, new MockConfinedFileAccess(fileSystem)), new ODataWriteVerifier());
 		return tool.Create(new ODataCreateArgs {
 			EnvironmentName = "dev", Entity = "Account", Rows = JsonDocument.Parse("[{\"Name\":\"Acme\"}]").RootElement
 		});
