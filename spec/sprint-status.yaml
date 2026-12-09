@@ -5405,7 +5405,7 @@ stories:
     feature: "eng-109311-printable-package-binding"
     repo: "clio"
     size: S
-    status: ready-for-dev
+    status: in-progress
     jira: ENG-109311
     file: spec/stories/story-eng-109311-printable-package-binding-4.md
     prd: spec/prd/spec-eng-109311-printable-package-binding.md

@@ -120,11 +120,11 @@ stand, and the values are recorded here:
 - Each install target is simulated on the .NET Framework stand: export, delete the package, then install a copy with a newer
   `ModifiedOnUtc`.
 
-| ID | What | Expected |
-|---|---|---|
-| SP-01 | Bind a product printable (Contract) in a user package that depends on its product package, with `File` and `MacrosSettings` force-updated. Install it on a simulated target. | The target's printable has the user package's template |
-| SP-02 | After SP-01, re-install the product package, with the product binding's `ModifiedOnUtc` bumped in the product archive | Record which template wins |
-| SP-03 | `UseParallelSchemaDataInstallation` is a config appSetting, off by default. If the stand's config can be changed, repeat SP-01 with it on. | Record which template wins, or record the case as unmeasured |
+| ID | What | Expected | Result (2026-12-09) |
+|---|---|---|---|
+| SP-01 | Bind a product printable (Contract) in a user package that depends on its product package, with `File` and `MacrosSettings` force-updated. Install it on a simulated target. | The target's printable has the user package's template | Pass. Before the install the live template was the product's. After it, the template was the user package's, byte for byte. |
+| SP-02 | After SP-01, re-install the product package, with the product binding's `ModifiedOnUtc` bumped in the product archive | Record which template wins | The user package's template wins. The install log shows the product binding installed; the template did not change. |
+| SP-03 | `UseParallelSchemaDataInstallation` is a config appSetting, off by default. If the stand's config can be changed, repeat SP-01 with it on. | Record which template wins, or record the case as unmeasured | Unmeasured: the stand's config was not changed. ADR D6 gives the source reasoning. |
 
 The results are recorded in ADR D6 before story 5 starts. If the user's values do not win, D6 is revised and re-agreed
 first. Afterwards the probe packages are removed and the printables are restored.
@@ -151,10 +151,36 @@ The two-stand run and the manual cases are recorded here, then copied to Jira.
 
 | Case | .NET Framework stand | .NET 10 stand |
 |---|---|---|
+| SP-01 to SP-03 | run on 2026-12-09; see Spike | not part of the spike |
 | TC-I-01 to TC-I-10 | not run | not run |
 | TC-01 | not run | not run |
 | TC-02 | not run | not run |
 | TC-03 | not run | not run |
+
+**Stand checks of stories 1-3** (.NET Framework stand, 2026-12-09). The branch's own commands, run against the Contract
+printable. The original template was restored afterwards.
+- **Upload.**
+  - The first runs failed: the platform answered `errorCode` 405 for every template, including the product's own.
+  - Cause: `parentColumnValue` held the printable id, and `additionalParams` was missing. The fix is in ADR D8.
+  - After the fix, the template downloaded back was byte-identical.
+  - One request with `Content-Range: bytes 0-(N-1)/N` is accepted, also for a 9.0 MB template.
+- **Generate.** The Contract printable gives a .docx in about 3 s.
+- **Unknown printable id.**
+  - `download-printable-template`: the platform answers with an empty body, and the bounded GET does not expose the
+    status. clio therefore reports an empty template, not an unknown printable. This is open.
+  - `generate-printable`: reports that the printable does not exist or is not readable.
+- **Binary sizes.**
+  - On this stand `FileImportMaxFileSize` is 300 MB, so clio's 10 MB cap is the limit that applies.
+  - A 9.0 MB template (9,458,141 bytes) took:
+    - upload 4.4 s;
+    - download 2.9 s;
+    - generate 4.4 s;
+    - a `SaveSchema` that binds it, 3.1 s;
+    - `read-data-binding-db`, 6.1 s, at a peak working set of 264 MB for the clio process.
+  - All of these are under the 60 s MCP budget. Templates over 10 MB were not sent: clio refuses them before any
+    request.
+- **Row bound in another package.** A `SaveSchema` in a second package for a row that is already bound answers
+  `success: true`. Its `errorInfo.message` names the other binding and package, as D2 states.
 
 ## Traceability
 

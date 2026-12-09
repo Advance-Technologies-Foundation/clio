@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: in-progress
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -49,5 +49,5 @@ the binder is not built on an unmeasured premise
 
 ## Definition of Done
 
-- [ ] SP-01 to SP-03 run and recorded.
-- [ ] ADR D6 updated.
+- [x] SP-01 to SP-03 run and recorded (SP-03 as unmeasured, as AC1 allows).
+- [x] ADR D6 updated.

@@ -567,9 +567,13 @@ internal class ServiceUrlBuilderCommandTests
 		actual.Should().Be("https://localhost/rest/WordReportingDesignService/UploadReportTemplate"
 			+ "?reportId=0a1b2c3d-0000-4000-8000-000000000001&fileId=11111111-2222-4333-8444-555555555555"
 			+ "&entitySchemaName=SysReportTemplate&columnName=File&parentColumnName=Id"
-			+ "&parentColumnValue=0a1b2c3d-0000-4000-8000-000000000001&fileName=Contact%20card%20%26%20co.docx"
+			+ "&parentColumnValue=11111111-2222-4333-8444-555555555555"
+			+ "&mimeType=application%2Fvnd.openxmlformats-officedocument.wordprocessingml.document"
+			+ "&maxFileSizeSysSettingsName=FileImportMaxFileSize"
+			+ "&additionalParams=%7B%22ReportId%22%3A%220a1b2c3d-0000-4000-8000-000000000001%22%7D"
+			+ "&fileName=Contact%20card%20%26%20co.docx"
 			+ "&totalFileLength=1234",
-			because: "the service reads the report id and the file-upload parameters from the query");
+			because: "the service reads the report id and the file-upload parameters from the query, and keys the temporary file row by the file id");
 	}
 
 	[Test]

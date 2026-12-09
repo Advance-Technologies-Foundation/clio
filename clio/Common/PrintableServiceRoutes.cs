@@ -13,7 +13,13 @@ internal static class PrintableServiceRoutes {
 		"^ReportCacheKey_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
 		RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
+	private const string DocxMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 	/// <summary>Builds the template upload URL with the query shape of the printable designer.</summary>
+	/// <remarks>The file service sets the <c>Id</c> of the temporary <c>SysReportTemplate</c> row from
+	/// <c>parentColumnValue</c> and then reads the row back by <c>fileId</c>, so both carry the same id, as the MS Word
+	/// designer sends them. The temporary row also takes <c>ReportId</c> from <c>additionalParams</c>, as the designer
+	/// sends it.</remarks>
 	/// <param name="urlBuilder">Builder of the environment's service URLs.</param>
 	/// <param name="printableId">The <c>SysModuleReport</c> id, a GUID.</param>
 	/// <param name="fileId">Id of the temporary file row the upload creates.</param>
@@ -29,7 +35,10 @@ internal static class PrintableServiceRoutes {
 			+ "&entitySchemaName=SysReportTemplate"
 			+ "&columnName=File"
 			+ "&parentColumnName=Id"
-			+ $"&parentColumnValue={reportId}"
+			+ $"&parentColumnValue={fileId}"
+			+ $"&mimeType={Uri.EscapeDataString(DocxMimeType)}"
+			+ "&maxFileSizeSysSettingsName=FileImportMaxFileSize"
+			+ $"&additionalParams={Uri.EscapeDataString($"{{\"ReportId\":\"{reportId}\"}}")}"
 			+ $"&fileName={Uri.EscapeDataString(fileName)}"
 			+ $"&totalFileLength={totalFileLength}";
 	}

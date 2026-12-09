@@ -107,7 +107,7 @@ public sealed class UploadPrintableTemplateCommandTests : BaseCommandTests<Uploa
 		_client.Received(1).UploadImageAsync(
 			Arg.Is<string>(url => url.StartsWith(expectedPrefix)
 				&& url.Contains("&entitySchemaName=SysReportTemplate&columnName=File&parentColumnName=Id")
-				&& url.Contains($"&parentColumnValue={PrintableTestData.PrintableId}")
+				&& !url.Contains($"&parentColumnValue={PrintableTestData.PrintableId}")
 				&& url.Contains("&fileName=Contact%20card.docx")
 				&& url.EndsWith($"&totalFileLength={PrintableTestData.Docx.Length}")),
 			Arg.Is<byte[]>(bytes => bytes.SequenceEqual(PrintableTestData.Docx)),

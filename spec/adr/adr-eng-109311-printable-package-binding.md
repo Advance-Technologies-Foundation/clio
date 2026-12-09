@@ -7,7 +7,8 @@
 - Q18 and Q19, after the second review round
   ([review-eng-109311-printable-package-binding-2026-12-09.md](../reviews/review-eng-109311-printable-package-binding-2026-12-09.md)).
 
-The non-editable branch of D6 rests on a premise that is measured in story 4, before the binder is written.
+The non-editable branch of D6 rests on a premise that story 4 measured on 2026-12-09. The user's values win on a plain
+install and on a product re-install; the parallel installer mode is unmeasured.
 
 **Date**: 2026-12-09
 
@@ -366,15 +367,31 @@ them into a workspace package, `File` included (TC-U-04 covers the binary value)
   | Another binding of the target package | That binding is used (D5) |
 - **A non-editable target package** is refused before any save, with the reason.
 
-**Premise.** "The dependent package installs later, and its force-updated values win" is measured in story 4, before
-the binder is written. The spike uses raw `SaveSchema` payloads through `call-service` on the .NET Framework stand. It covers
-three cases:
-- a plain install;
-- a product re-install after the user's package;
-- `UseParallelSchemaDataInstallation`, a config appSetting that is off by default. It is measured only if the stand's
-  config can be changed; otherwise it is recorded as unmeasured.
+**Premise.** "The dependent package installs later, and its force-updated values win" was measured in story 4 on
+2026-12-09, before the binder was written.
+- **Setup.** The spike used raw `SaveSchema` payloads through `call-service` on the .NET Framework stand. A probe user
+  package depending on `CoreContracts` and `CrtOrderContractMgmtApp` bound the Contract printable, with `File` and
+  `MacrosSettings` force-updated.
+- **Targets.** Each target was simulated: export, delete the package, then install a copy with a newer
+  `ModifiedOnUtc`.
 
-If the user's values do not win, this decision is revised first.
+| Case | Result |
+|---|---|
+| Plain install (SP-01) | The user's values win. Before the install the live template was the product's; after it, the user package's, byte for byte. |
+| Product re-install after the user's package (SP-02) | The user's values win. `CrtOrderContractMgmtApp` was re-installed with its binding's `ModifiedOnUtc` bumped. The platform installed that binding, and the template stayed the user package's. |
+| `UseParallelSchemaDataInstallation` (SP-03) | Unmeasured: the stand's config was not changed. |
+
+Why the measured cases hold, from the platform source:
+- **Existing rows.** On an existing row, an `Install` or `Update` binding copies only its force-updated columns.
+  - The product's `CrtOrderContractMgmtApp` binding of `SysModuleReport_Contract` force-updates no column, so a product
+    re-install leaves the user's `File` and `MacrosSettings` in place.
+  - The `CoreContracts` binding is `FirstInstall`, which is skipped for a package that is not new.
+- **Order.** The serial and the parallel installers both install dependencies first. The parallel one runs in
+  parallel only within a package. SP-03 is therefore expected to behave as SP-01, but this is not measured.
+
+The source also shows one exception. An update run by WorkspaceConsole with `IsForceUpdateAllColumns` treats every
+column of every binding as force-updated, so the product's template can then overwrite the user's. clio never runs
+that path. The exception is recorded here and not handled.
 
 *Rejected*: moving a row between packages. It silently changes another package's delivery.
 
@@ -447,8 +464,16 @@ confirmation and must write nothing. Neither is idempotent, because a second cal
 - upload requires an existing `.docx` and checks its size before any request.
 
 *Upload request.*
-- **Shape.** It uses the designer's query shape: `reportId`, `fileId` (new), `entitySchemaName=SysReportTemplate`,
-  `columnName=File`, `parentColumnName=Id`, `parentColumnValue`, `fileName`, `totalFileLength`.
+- **Shape.** It sends the query the MS Word designer sends:
+  - `reportId` and `fileId` (new);
+  - `entitySchemaName=SysReportTemplate`, `columnName=File`, `parentColumnName=Id`;
+  - `parentColumnValue`, equal to `fileId`;
+  - `mimeType` and `maxFileSizeSysSettingsName=FileImportMaxFileSize`;
+  - `additionalParams` set to `{"ReportId":"<printable id>"}`;
+  - `fileName` and `totalFileLength`.
+- **Why `parentColumnValue` equals `fileId`.** The file service sets the temporary row's `Id` from
+  `parentColumnValue`, then reads the row back by `fileId`. In story 4 the platform answered `errorCode` 405 to the
+  earlier query, which put the printable id in `parentColumnValue` and sent no `additionalParams`.
 - **One request.** The whole file goes in a single request with `Content-Range: bytes 0-(N-1)/N`.
 - **Authentication.** The upload requires forms authentication. An OAuth-only environment is refused before any
   request, with a message.
