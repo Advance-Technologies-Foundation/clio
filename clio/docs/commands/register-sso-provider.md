@@ -33,6 +33,15 @@ The client secret is resolved in priority order:
 
 Prefer the file or environment variable to avoid leaking the secret into shell history.
 
+Just-In-Time (JIT) user provisioning is set per provider. `--use-jit` turns it on for employees
+(company users) and `--ssp-use-jit` for external (portal) users: a user who signs in through the
+provider is then created or updated in Creatio. Each flag is sent only when its option is given; clio
+never sends `false`. A provider registered without them gets the server default: both flags off,
+except that Creatio turns both on for the `identity-v3` provider unless the
+`DisableOpenIdUserProvisioning` setting is on. The flags need a Creatio version whose
+`api/SsoProvider/Register` accepts `useJit` / `sspUseJit`; without the options the command works
+with older versions as before.
+
 > **Platform routing.** The command follows the standard Creatio convention: the request is sent to
 > `0/api/SsoProvider/Register` on .NET Framework hosts and to `api/SsoProvider/Register` on .NET Core
 > hosts. The `0/` workspace prefix is added automatically for .NET Framework, so make sure the
@@ -64,6 +73,14 @@ register-sso-provider --code <code> --name <name> --issuer-url <url> --oidc-clie
                                     Default: <issuer-url>/.well-known/openid-configuration
 
 --logout-url                        End-session endpoint URL for single logout
+
+--use-jit                           Turn on Just-In-Time provisioning of employees
+                                    (company users) for this provider
+                                    Not sent when omitted: the server default applies
+
+--ssp-use-jit                       Turn on Just-In-Time provisioning of external
+                                    (portal) users for this provider
+                                    Not sent when omitted: the server default applies
 
 --format                            Output format: text (default) or json
 Default: text
@@ -104,6 +121,13 @@ clio sso-register-provider -e development \
   --discovery-url https://my-org.okta.com/.well-known/openid-configuration \
   --logout-url https://my-org.okta.com/oauth2/v1/logout \
   --format json
+
+# Register a provider that provisions both employees and external users on sign-in
+clio register-sso-provider -e development \
+  --code okta --name Okta --issuer-url https://my-org.okta.com \
+  --oidc-client-id my-client-id \
+  --oidc-client-secret-file ./okta.secret \
+  --use-jit --ssp-use-jit
 ```
 
 ## Output
@@ -119,6 +143,8 @@ clio sso-register-provider -e development \
 - The server (not clio) probes the OIDC discovery endpoint before saving; an unreachable endpoint
   surfaces as a server-side validation error.
 - The caller must have the `CanRegisterSsoProvider` system operation right in Creatio.
+- `--use-jit` and `--ssp-use-jit` are switches without a value. To leave a flag at the server
+  default, omit the option; to turn a flag off later, use the SSO settings UI in Creatio.
 - Omit `--discovery-url` when the provider exposes the standard
   `/.well-known/openid-configuration` path under `--url`.
 

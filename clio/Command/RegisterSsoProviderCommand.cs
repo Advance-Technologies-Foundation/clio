@@ -45,6 +45,14 @@ public class RegisterSsoProviderOptions : IdentityCommandOptions
 	[Option("logout-url", Required = false, HelpText = "End-session endpoint URL for single logout (must be https://)")]
 	public string LogoutUrl { get; set; }
 
+	[Option("use-jit", Required = false,
+		HelpText = "Turn on Just-In-Time provisioning of employees (company users) for this provider: a user who signs in through it is created or updated in Creatio. When omitted the flag is not sent and the server default applies")]
+	public bool UseJit { get; set; }
+
+	[Option("ssp-use-jit", Required = false,
+		HelpText = "Turn on Just-In-Time provisioning of external (portal) users for this provider. When omitted the flag is not sent and the server default applies")]
+	public bool SspUseJit { get; set; }
+
 }
 
 #endregion
@@ -84,7 +92,7 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		string secret = ResolveClientSecret(options);
 		// Server contract is camelCase; only non-empty optional fields are sent so the server
 		// applies its own defaults (e.g. the standard discovery path) for omitted values.
-		Dictionary<string, string> payload = new() {
+		Dictionary<string, object> payload = new() {
 			["code"] = options.Code,
 			["name"] = options.Name,
 			["url"] = options.Url,
@@ -98,6 +106,15 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		}
 		if (!string.IsNullOrEmpty(options.LogoutUrl)) {
 			payload["logoutUrl"] = options.LogoutUrl;
+		}
+		// The JIT flags are sent only when switched on and never as false: an explicit false would
+		// override the default the server picks for the provider (for example for identity-v3), and
+		// leaving the fields out keeps a server that does not know them working.
+		if (options.UseJit) {
+			payload["useJit"] = true;
+		}
+		if (options.SspUseJit) {
+			payload["sspUseJit"] = true;
 		}
 		return JsonSerializer.Serialize(payload);
 	}

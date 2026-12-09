@@ -1,5 +1,9 @@
+using System;
+using System.Linq;
+using System.Text.Json;
 using Clio.Command;
 using Clio.Common;
+using CommandLine;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -125,6 +129,66 @@ public class RegisterSsoProviderCommandTests : BaseCommandTests<RegisterSsoProvi
 		// Assert
 		body.Should().NotContain("discoveryUrl", "because --discovery-url was not provided");
 		body.Should().NotContain("logoutUrl", "because --logout-url was not provided");
+	}
+
+	[Description("Verifies the request body carries exactly the JIT flags that were switched on, as JSON true, and no flag as false")]
+	[TestCase(false, false)]
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	[TestCase(true, true)]
+	public void Execute_ShouldSendOnlyEnabledJitFlags_WhenJitOptionsCombined(bool useJit, bool sspUseJit) {
+		// Arrange
+		string body = null;
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Do<string>(b => body = b),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(SuccessResponse);
+		RegisterSsoProviderOptions options = RequiredOptions();
+		options.UseJit = useJit;
+		options.SspUseJit = sspUseJit;
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, "because the JIT options do not affect a valid registration");
+		using JsonDocument document = JsonDocument.Parse(body);
+		JsonElement root = document.RootElement;
+		root.TryGetProperty("useJit", out JsonElement useJitValue).Should().Be(useJit,
+			"because useJit is sent only when --use-jit is set, so the server default applies otherwise");
+		root.TryGetProperty("sspUseJit", out JsonElement sspUseJitValue).Should().Be(sspUseJit,
+			"because sspUseJit is sent only when --ssp-use-jit is set, so the server default applies otherwise");
+		if (useJit) {
+			useJitValue.ValueKind.Should().Be(JsonValueKind.True, "because the flag is sent as a JSON boolean");
+		}
+		if (sspUseJit) {
+			sspUseJitValue.ValueKind.Should().Be(JsonValueKind.True, "because the flag is sent as a JSON boolean");
+		}
+		root.GetProperty("code").GetString().Should().Be("okta", "because the other fields are still sent as strings");
+	}
+
+	[Description("Verifies the command line parser binds --use-jit and --ssp-use-jit as switches that are off by default")]
+	[TestCase("", false, false)]
+	[TestCase("--use-jit", true, false)]
+	[TestCase("--ssp-use-jit", false, true)]
+	[TestCase("--use-jit --ssp-use-jit", true, true)]
+	public void Parse_ShouldBindJitSwitches_WhenPassedOnCommandLine(string jitArgs, bool expectUseJit,
+		bool expectSspUseJit) {
+		// Arrange
+		string[] args = new[] {
+			"--code", "okta", "--name", "Okta", "--issuer-url", "https://my-org.okta.com",
+			"--oidc-client-id", "my-client-id"
+		}.Concat(jitArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+		RegisterSsoProviderOptions bound = null;
+
+		// Act
+		Parser.Default.ParseArguments<RegisterSsoProviderOptions>(args).WithParsed(o => bound = o);
+
+		// Assert
+		bound.Should().NotBeNull("because the JIT switches are valid options of the command");
+		bound.UseJit.Should().Be(expectUseJit, "because --use-jit is a switch that is off when omitted");
+		bound.SspUseJit.Should().Be(expectSspUseJit, "because --ssp-use-jit is a switch that is off when omitted");
 	}
 
 	[Test]
