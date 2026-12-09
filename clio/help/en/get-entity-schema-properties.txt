@@ -21,13 +21,15 @@ DESCRIPTION
     create-entity-schema.
     Merged mode reports the effective use-live-editing ("Enable live data update"),
     the value the runtime uses, at the cost of one extra designer read. A package layer
-    can switch the flag on but never off: the platform stores it only as true, and a
-    layer that does not store it inherits the layer below. The merged value is null,
-    displayed as <unknown: the site did not return the full-hierarchy value> in the
-    CLI, when that read fails or the site does not compose the full package hierarchy
-    (Feature-AutoAddPackageDependencies off).
+    switches the flag off only when it depends on the package that holds true; written
+    anywhere else, false changes nothing the runtime sees (measured on Creatio 10.2.1166
+    and 10.3.1314, 2026-12-09). The merged value is null, displayed as
+    <unknown: the site did not return the full-hierarchy value> in the CLI, when that
+    read fails or the site does not confirm it composed the full package hierarchy
+    (Feature-AutoAddPackageDependencies off); an answer without that confirmation is
+    trusted in neither direction.
     With --package, use-live-editing reflects only that layer as its own dependencies
-    see it, which can be false while the effective value is true.
+    see it, which can differ from the effective value in either direction.
 
 OPTIONS
     --package              Optional target package name. Omit for the merged all-packages

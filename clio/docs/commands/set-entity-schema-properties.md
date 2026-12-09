@@ -34,7 +34,12 @@ Supported properties:
   Behavior group. When enabled, a record change signals every open page for that record.
   Pages opened after the change reread the record automatically. Pass `true` to enable
   or `false` to disable; omission preserves the current value. The setting takes effect
-  after saving without a compile or restart. Writes the selected package layer only; another installed package can still turn it on, so false here does not guarantee it is off.
+  after saving without a compile or restart. Writes the selected package layer only, and a
+  layer switches the flag off for the runtime only when it depends on the package that holds
+  `true`; written anywhere else, `false` persists and changes nothing the runtime sees. After
+  such a write clio reads the effective value back and warns when it is provably still `true`
+  (and says nothing when the site cannot prove it); read that value yourself with
+  `get-entity-schema-properties` without `--package`.
 
 - **`--primary-display-column`** — the column shown as the record's display value in
   lookups and links. The target may be an **own** or an **inherited** column and is

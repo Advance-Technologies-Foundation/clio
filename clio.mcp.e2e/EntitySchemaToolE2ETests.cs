@@ -290,14 +290,12 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(setResult);
 		AssertCommandSucceeded(execution, "the flag-only update must save and verify successfully");
 		AssertIncludesInfoMessage(execution, "the setter must report the update");
+		AssertNoLiveEditingNoEffectWarning(execution);
 		AllureApi.Step("Verify the package-scoped read returns the saved flag", () =>
 			after.UseLiveEditing.Should().Be(requested, because: "the designer must return the changed value"));
 		AllureApi.Step("Verify the merged read reports the effective flag", () =>
-			(requested
-				? merged.UseLiveEditing.Should().Be(true,
-					because: "the fixture schema has a single package layer, and a true flag is final in any site configuration")
-				: merged.UseLiveEditing.Should().NotBe(true,
-					because: "false is proven only where the site composes the full package hierarchy; elsewhere it stays unknown")));
+			merged.UseLiveEditing.Should().NotBe(!requested,
+				because: "the fixture schema has a single package layer, so the effective value is the one just saved where the site composes the full package hierarchy, and unknown elsewhere"));
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -2476,6 +2474,15 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			? "(none reported)"
 			: execution.LogFilePath!;
 		return $"{separator}Execution log:{separator}{diagnostics}{separator}Log file: {logFile}";
+	}
+
+	[AllureStep("Assert no live-data-update no-effect warning")]
+	private static void AssertNoLiveEditingNoEffectWarning(CommandExecutionEnvelope execution) {
+		execution.Output?.Should().NotContain(
+			message => message.MessageType == LogDecoratorType.Warning
+				&& message.Value != null
+				&& message.Value.Contains("the value the runtime uses is still true"),
+			because: "the sandbox schema is written in the package that owns it, so the write reaches the runtime and the no-effect warning must stay unraised");
 	}
 
 	[AllureStep("Assert execution includes Info message")]
