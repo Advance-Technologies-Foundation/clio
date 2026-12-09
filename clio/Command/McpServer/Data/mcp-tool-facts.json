@@ -125,6 +125,11 @@
   "download-configuration-by-environment": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
+  "download-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "destination-folder", "kind": "folder", "access": "write"}
+  ], "not-host-paths": [
+      {"argument": "file-name", "why": "a bare file name clio writes directly inside destination-folder; a directory part is refused"}
+  ]},
   "download-sys-setting-file": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "file-name", "kind": "file", "access": "write"}
   ]},

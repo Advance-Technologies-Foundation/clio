@@ -469,6 +469,23 @@ internal class CreatioClientAdapterReauthTests {
 		// is the ENG-90393 behaviour this change must not remove
 	}
 
+	[Test]
+	[Description("A download with a deadline reaches the transport with the URL, file, body and deadline it was given")]
+	public void DownloadFile_ShouldPassTheDeadlineToTheTransport_WhenADeadlineIsGiven() {
+		// Arrange
+		ICreatioClientTransport transport = Substitute.For<ICreatioClientTransport>();
+		CreatioClientAdapter adapter = new(transport, reauthExecutor: null);
+
+		// Act
+		adapter.DownloadFile("https://host/0/ServiceModel/x.svc/Get", "/tmp/x.zip", "[\"UsrPkg\"]", 600_000);
+
+		// Assert
+		transport.Received(1).DownloadFile("https://host/0/ServiceModel/x.svc/Get", "/tmp/x.zip", "[\"UsrPkg\"]",
+			600_000);
+		transport.DidNotReceive().DownloadFile(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+		// because: the caller's deadline replaces the transport default; the overload without one must not run
+	}
+
 	#endregion
 
 }

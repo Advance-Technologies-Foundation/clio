@@ -36,6 +36,9 @@ internal sealed class ApplicationClientLease(IApplicationClient client) : IOwned
 	public void DownloadFile(string url, string filePath, string requestData) =>
 		_client.DownloadFile(url, filePath, requestData);
 
+	public void DownloadFile(string url, string filePath, string requestData, int requestTimeout) =>
+		_client.DownloadFile(url, filePath, requestData, requestTimeout);
+
 	public string ExecuteDeleteRequest(string url, string requestData, int requestTimeout = Timeout.Infinite,
 		int maxAttempts = 1, int delaySec = 1) =>
 		_client.ExecuteDeleteRequest(url, requestData, requestTimeout, maxAttempts, delaySec);
