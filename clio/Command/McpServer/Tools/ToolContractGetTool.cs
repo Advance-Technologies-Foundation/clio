@@ -7128,7 +7128,7 @@ internal static class ToolContractCatalog {
 					Field(EmptyFieldName, BooleanType,
 						"When true, scaffold the 'ui-project-Empty' minimal template instead of the default 'ui-project' template. Default false."),
 					Field(CreatioVersionFieldName, StringType,
-						"Optional Creatio version used to select the UI project template, for example '10.0.0' ('8.3' is read as 8.3.0). Omitted, or 8.3.4 and later (10.x included), selects the current template; an older version selects the closest legacy template (8.0.3, 8.0.8 or 8.0.10); a version below 8.0.3 or an unparsable value is rejected before anything is written. The success output names the template used and the @creatio-devkit/common range written to package.json.")
+						"Optional Creatio version used to select the UI project template, for example '10.0.0' ('8.3' is read as 8.3.0). Omitted, or 8.3.4 and later (10.x included), selects the current template; 10.1 and later also get @creatio-devkit/common and @creatio/interface-designer ^0.1001.0, whose package ships the styling and design-token AI guides, while 8.3.4 and 10.0 keep ^0.1000.3; an older version selects the closest legacy template (8.0.3, 8.0.8 or 8.0.10); a version below 8.0.3 or an unparsable value is rejected before anything is written. The success output names the template used and the @creatio-devkit/common range written to package.json.")
 				],
 				Validators: [
 					new ToolContractValidator(

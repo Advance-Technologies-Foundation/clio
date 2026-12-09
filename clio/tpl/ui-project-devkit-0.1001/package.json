@@ -1,0 +1,53 @@
+{
+  "name": "<%projectName%>",
+  "version": "0.0.0",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "build:dev": "ng build --configuration development",
+    "watch": "ng build --watch --configuration development",
+    "clean": "node -e \"require('fs').rmSync('<%distPath%>', { recursive: true, force: true })\"",
+    "test": "ng test"
+  },
+  "private": true,
+  "dependencies": {
+    "@angular-architects/module-federation": "^22.0.0",
+    "@angular/animations": "22.0.8",
+    "@angular/common": "22.0.8",
+    "@angular/compiler": "22.0.8",
+    "@angular/core": "22.0.8",
+    "@angular/elements": "22.0.8",
+    "@angular/forms": "22.0.8",
+    "@angular/platform-browser": "22.0.8",
+    "@angular/router": "22.0.8",
+    "@creatio-devkit/common": "^0.1001.0",
+    "@creatio/interface-designer": "^0.1001.0",
+    "lodash-es": "^4.17.21",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular-builders/jest": "^22.0.0",
+    "@angular-devkit/build-angular": "22.0.8",
+    "@angular/cli": "22.0.8",
+    "@angular/compiler-cli": "22.0.8",
+    "@angular/platform-browser-dynamic": "22.0.8",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.14.0",
+    "jest": "^30.0.0",
+    "jest-environment-jsdom": "^30.0.0",
+    "jest-preset-angular": "^17.0.3",
+    "ngx-build-plus": "^20.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "~6.0.3",
+    "webpack": "5.106.2"
+  },
+  "overrides": {
+    "webpack": "5.106.2"
+  }
+}
