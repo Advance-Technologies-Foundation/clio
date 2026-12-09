@@ -6,6 +6,7 @@ using Clio.Mcp.E2E.Support.Creatio;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
+using System.Text.Json;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 
@@ -1353,6 +1354,48 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				because: "each per-rule result should report success and the generated internal rule name the readback and cleanup need");
 			// The clear rule is the second entry of the batch; a reordering would surface as a readback miss, not silence.
 			string clearRuleName = batchResponse.Results[1].RuleName!;
+			await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				clearRuleName,
+				["Account", "Owner"],
+				arrangeContext.CancellationTokenSource.Token);
+
+			// Act - read the clear rule back and feed the returned payload straight into update
+			BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
+				arrangeContext.Session, environmentName, packageName, "Contact",
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRule clearModel = readResponse.Rules.Single(rule =>
+				string.Equals(rule.Name, clearRuleName, StringComparison.OrdinalIgnoreCase));
+			BusinessRuleSetValueItem clearedItem = clearModel.Actions.OfType<SetValuesBusinessRuleAction>().Single()
+				.Items.Single(item => string.Equals(item.Expression.Path, "Account", StringComparison.Ordinal));
+
+			// Assert - the read form is the one create accepts, not the all-zeros GUID it is stored as
+			clearedItem.Value.Type.Should().Be("Const",
+				because: "the empty value keeps the Const discriminator on the way out, as it does on the way in");
+			clearedItem.Value.Value.Should().BeNull(
+				because: "returning the stored all-zeros GUID would hand the caller a record Id to re-send for a cleared field");
+
+			// Act - re-submit unchanged
+			CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+				UpdateEntityBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["entity-schema-name"] = "Contact",
+						["rules"] = new object?[] { JsonSerializer.SerializeToNode(clearModel) }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRuleBatchResponse updateResponse =
+				McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(updateResult);
+
+			// Assert - the round trip changed nothing on the platform
+			updateResponse.Succeeded.Should().Be(1,
+				because: "an unchanged read payload must be accepted by update, or reading before editing is not safe");
 			await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
 				settings,
 				environmentName,

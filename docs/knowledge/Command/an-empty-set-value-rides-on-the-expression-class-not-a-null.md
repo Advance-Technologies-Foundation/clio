@@ -6,6 +6,7 @@ applies-to:
   - clio/Command/BusinessRules/BusinessRuleHelpers.cs
   - clio/Command/BusinessRules/BusinessRuleLookupReferenceValidator.cs
   - clio/Command/BusinessRules/Converters/SimpleToFullBusinessRuleConverter.cs
+  - clio/Command/BusinessRules/Converters/FullToSimpleBusinessRuleConverter.cs
 ticket: ENG-106293
 date: 2026-12-08
 ---
@@ -26,6 +27,8 @@ that shape are invisible in the code:
    produces `BusinessRuleEmptyValueExpression` only for the auto-generated clear child of the
    lookup-filter action. A clio-written clearing rule stays **readable** in the designer but is not
    re-authorable there.
+
+The read path normalises in the other direction: a stored empty expression comes back as a `Const` with no value, never as the all-zeros GUID it is stored with, so a read payload can be re-submitted unchanged. That normalisation is scoped to the value of a set-values item - a condition operand is never cleared and keeps whatever it stores.
 
 An omitted `value` and an explicit JSON `null` are also one input, not two:
 `BusinessRuleExpression.Value` is a `JsonElement?`, and `System.Text.Json` binds a JSON null to C#
