@@ -5409,7 +5409,11 @@ stories:
       can never ship apart - that sequencing hazard was the reason this row blocked story 1's release.
       The clio-knowledge one is Advance-Technologies-Foundation/clio-knowledge#399 (business-rules article
       set-then-clear example, routing entry, libraryVersion 1.15.317 -> 1.15.318, C7). Both are open and
-      linked from each other; merge them together, or the contract and the published article disagree.
+      linked from each other, but they cannot merge together: review required the article to name the
+      minimum clio version inline, and that version exists only after #2063 is released. #399 holds a
+      placeholder its own publish gate refuses. Order: merge #2063, release, write the released version
+      into #399, merge it. The tool contract carries the clearing form meanwhile, so only get-guidance
+      lags.
   - id: story-business-rule-set-values-empty-value-4
     title: "Prove the field clears at runtime, then decide which types may clear"
     feature: "business-rule-set-values-empty-value"
