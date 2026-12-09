@@ -5738,7 +5738,8 @@ internal static class ToolContractCatalog {
 			"treats the rest as inherited. Layer properties include parent-schema-name, " +
 			"indexes-count, ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view. " +
 			"The merged view returns the effective use-live-editing (Enable live data update) the runtime uses, or null " +
-			"when the site cannot prove it; a package layer can switch that flag on but never off. " +
+			"when the site cannot prove it; a package layer switches that flag off only when it depends on the " +
+			"package that holds true. " +
 			"Set required-only=true to return only columns marked required in schema metadata; " +
 			"schema column counts remain unfiltered. Dynamic business rules and default values are not evaluated.",
 			// package-name is NOT required here: the emitted tool schema makes it optional and its own text
