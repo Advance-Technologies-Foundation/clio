@@ -19,11 +19,10 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 	/// The deadline, in milliseconds, of one file download: the site preparing the archive plus the whole transfer.
 	/// </summary>
 	/// <remarks>
-	/// Without it the NuGet client applies its own default of 100 seconds, and the deadline covers every body
-	/// read too. dconf asks the site to zip CoreBin, ConfigurationBin and Lib at once, and on a real site the CoreBin
-	/// and Lib downloads were cancelled after 100 seconds with "The operation was canceled.", so the
-	/// workspace got no CoreBin. A download still needs a bound: an MCP host is not guaranteed to cancel a
-	/// stalled call, so the deadline is long but finite.
+	/// Without it the NuGet client applies its own default of 100 seconds to the send and every body read, which
+	/// cancels a large download such as dconf's CoreBin. The deadline stays finite because the download takes no
+	/// cancellation token: nothing else ends a transfer the site stalls. See
+	/// docs/knowledge/Common/creatio-client-downloadfile-default-deadline-covers-the-body.md.
 	/// </remarks>
 	internal const int FileDownloadTimeoutMilliseconds = 30 * 60 * 1000;
 
