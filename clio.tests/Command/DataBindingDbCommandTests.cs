@@ -35,6 +35,17 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	private IApplicationPackageListProvider _packageListProvider = null!;
 	private IFileDesignModeStateReader _fileDesignModeStateReader = null!;
 	private IDataBindingDbLocalizer _localizer = null!;
+	private IBindingBinaryColumnTypeResolver _binaryColumnTypeResolver = null!;
+	private IDataBindingSnapshotReader _snapshotReader = null!;
+	private static readonly Guid FileTypeUId = Guid.Parse("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e");
+	private static readonly Guid BinaryTypeUId = Guid.Parse("b7342b7a-5dde-40de-aa7c-24d2a57b3202");
+	private static readonly Guid HashTextTypeUId = Guid.Parse("ecbcce18-2a17-4ead-829a-9d02fa9578a4");
+	private static readonly Guid PrintableIdColumnUId = Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617");
+	private static readonly Guid PrintableNameColumnUId = Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633");
+	private static readonly Guid PrintableFileColumnUId = Guid.Parse("5a1f4c0e-0b8e-4b7c-9d3b-2f8a1c6e7d01");
+	private static readonly Guid PrintableHashColumnUId = Guid.Parse("5a1f4c0e-0b8e-4b7c-9d3b-2f8a1c6e7d02");
+	private const string PrintableSchemaName = "UsrPrintableTemplate";
+	private const string PrintableBindingName = "UsrPrintableTemplate_Binding";
 	private string _bindingLookupResponseJson = string.Empty;
 	private string _boundSchemaDataItemsJson = "[]";
 	private string _existingEntityNamesJson = """{"rows":[],"success":true}""";
@@ -44,6 +55,11 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	private string _deletePackageSchemaDataResponseJson = """{"success":true}""";
 	private string _settingValueTypesJson = NoSettingRowsJson;
 	private string _storedColumnsJson = NoSettingRowsJson;
+	// What the last SaveSchema stored, echoed by the column and registration reads that follow it, the way the
+	// environment answers the post-save check. Null until a save.
+	private string? _savedColumnsJson;
+	// When false, the post-save column read answers with no columns, as if the platform dropped them.
+	private bool _echoSavedColumns = true;
 	private const string NoSettingRowsJson = """{"rows":[],"success":true}""";
 	private const string SecureTextSettingRowsJson = """{"rows":[{"Code":"UsrApiKey","ValueTypeName":"SecureText"}],"success":true}""";
 	private static readonly Guid SettingId = Guid.Parse("6a3b2c1d-0e9f-4a8b-9c7d-112233445566");
@@ -68,11 +84,17 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		_deletePackageSchemaDataResponseJson = """{"success":true}""";
 		_settingValueTypesJson = NoSettingRowsJson;
 		_storedColumnsJson = NoSettingRowsJson;
+		_savedColumnsJson = null;
+		_echoSavedColumns = true;
 		_fileDesignModeStateReader.GetIsFileDesignModeEnabled().Returns(false);
+		_binaryColumnTypeResolver.Resolve(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Guid>())
+			.Returns((BinaryTypeUId, true));
 	}
 
 	public override void TearDown() {
 		base.TearDown();
+		_binaryColumnTypeResolver.ClearReceivedCalls();
+		_snapshotReader.ClearReceivedCalls();
 		_applicationClient.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
 		_packageListProvider.ClearReceivedCalls();
@@ -127,6 +149,613 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		containerBuilder.AddTransient(_ => _fileDesignModeStateReader);
 		_localizer = Substitute.For<IDataBindingDbLocalizer>();
 		containerBuilder.AddTransient(_ => _localizer);
+		_binaryColumnTypeResolver = Substitute.For<IBindingBinaryColumnTypeResolver>();
+		containerBuilder.AddTransient(_ => _binaryColumnTypeResolver);
+		_snapshotReader = Substitute.For<IDataBindingSnapshotReader>();
+		containerBuilder.AddTransient(_ => _snapshotReader);
+	}
+
+	/// <summary>Arranges an existing printable-template binding whose stored columns are Id, Name and a File column;
+	/// the display read hides the File column, as the platform's does.</summary>
+	private void ArrangeStoredPrintableBinding(bool includeHashColumn = false, bool includeLostColumn = false,
+		int hashColumnRuntimeType = 23) {
+		List<(Guid UId, string Name, int DataValueType)> columns = [
+			(PrintableIdColumnUId, "Id", 0),
+			(PrintableNameColumnUId, "Name", 28),
+			(PrintableFileColumnUId, "File", 13)
+		];
+		if (includeHashColumn) {
+			columns.Add((PrintableHashColumnUId, "UsrHash", hashColumnRuntimeType));
+		}
+		_schemaResponseJson = BuildSchemaResponseJson(PrintableSchemaName, columns.ToArray());
+		_bindingLookupResponseJson = BuildBindingLookupResponse(PrintableSchemaName, PrintableBindingName);
+		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object?> { ["Id"] = ExistingRowId, ["Name"] = "Contract" }
+		});
+		List<Dictionary<string, object?>> stored = [
+			StoredColumn(PrintableIdColumnUId, "Id", isKey: true, Guid.Parse("23018567-a13c-4320-8687-fd6f9e3699bd")),
+			StoredColumn(PrintableNameColumnUId, "Name", isKey: false, Guid.Parse("ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd")),
+			StoredColumn(PrintableFileColumnUId, "File", isKey: false, FileTypeUId)
+		];
+		if (includeHashColumn) {
+			stored.Add(StoredColumn(PrintableHashColumnUId, "UsrHash", isKey: false, HashTextTypeUId));
+		}
+		if (includeLostColumn) {
+			stored.Add(StoredColumn(Guid.Parse("5a1f4c0e-0b8e-4b7c-9d3b-2f8a1c6e7d09"), "UsrRemoved", isKey: false,
+				Guid.Parse("ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd")));
+		}
+		_storedColumnsJson = JsonSerializer.Serialize(new Dictionary<string, object> { ["rows"] = stored, ["success"] = true });
+	}
+
+	private static Dictionary<string, object?> StoredColumn(Guid uId, string name, bool isKey, Guid typeUId,
+		bool isForceUpdate = false) => new() {
+		["ColumnUId"] = uId.ToString(),
+		["ColumnName"] = name,
+		["IsKey"] = isKey,
+		["IsForceUpdate"] = isForceUpdate,
+		["DataValueTypeUId"] = typeUId.ToString()
+	};
+
+	/// <summary>Arranges the stored printable binding with the given key and "update on install" marks.</summary>
+	private void ArrangeStoredMarks(string[] keyColumns, string[] forceUpdateColumns) {
+		ArrangeStoredPrintableBinding();
+		(Guid UId, string Name, Guid TypeUId)[] columns = [
+			(PrintableIdColumnUId, "Id", Guid.Parse("23018567-a13c-4320-8687-fd6f9e3699bd")),
+			(PrintableNameColumnUId, "Name", Guid.Parse("ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd")),
+			(PrintableFileColumnUId, "File", FileTypeUId)
+		];
+		List<Dictionary<string, object?>> stored = columns
+			.Select(column => StoredColumn(column.UId, column.Name, keyColumns.Contains(column.Name), column.TypeUId,
+				forceUpdateColumns.Contains(column.Name)))
+			.ToList();
+		_storedColumnsJson = JsonSerializer.Serialize(new Dictionary<string, object> { ["rows"] = stored, ["success"] = true });
+	}
+
+	private Dictionary<string, (bool IsKey, bool IsForceUpdate)> SavedColumnMarks() {
+		string saveBody = ReceivedPosts().Single(post => post.Url.Contains("SaveSchema")).Body;
+		using JsonDocument document = JsonDocument.Parse(saveBody);
+		return document.RootElement.GetProperty("columns").EnumerateArray().ToDictionary(
+			column => column.GetProperty("name").GetString()!,
+			column => (column.GetProperty("isKey").GetBoolean(), column.GetProperty("isForceUpdate").GetBoolean()));
+	}
+
+	private List<string> SavedBoundIds() {
+		string saveBody = ReceivedPosts().Single(post => post.Url.Contains("SaveSchema")).Body;
+		using JsonDocument document = JsonDocument.Parse(saveBody);
+		return document.RootElement.GetProperty("boundRecordIds").EnumerateArray()
+			.Select(id => id.GetString()!)
+			.ToList();
+	}
+
+	private CreateDataBindingDbOptions PrintableBindingOptions(string[]? forceUpdateColumns = null, bool refresh = false,
+		string? rowsJson = null, string schemaName = PrintableSchemaName) => new() {
+		Environment = "dev", PackageName = PackageName, SchemaName = schemaName, BindingName = PrintableBindingName,
+		ForceUpdateColumns = forceUpdateColumns, Refresh = refresh, RowsJson = rowsJson
+	};
+
+	[Test]
+	[Description("Sets the requested 'update on install' marks on a new create-data-binding-db binding and keeps Id as its key.")]
+	public void CreateDataBindingDb_Should_Set_The_Requested_Marks_On_A_New_Binding() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_bindingLookupResponseJson = NoSettingRowsJson;
+		CreateDataBindingDbOptions options = PrintableBindingOptions(["Name"],
+			rowsJson: """[{"values":{"Name":"Contract"}}]""");
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "marking a bound column is a supported call");
+		Dictionary<string, (bool IsKey, bool IsForceUpdate)> marks = SavedColumnMarks();
+		marks["Name"].IsForceUpdate.Should().BeTrue(because: "the listed column is updated on install");
+		marks["Id"].Should().Be((true, false), because: "a new binding keys on Id, and a key column carries no mark");
+	}
+
+	[Test]
+	[Description("Replaces the stored marks with the requested ones on a re-save and warns about the stored mark it cleared.")]
+	public void CreateDataBindingDb_Should_Replace_The_Stored_Marks_And_Warn_About_A_Cleared_One() {
+		// Arrange
+		ArrangeStoredMarks(["Id"], ["File"]);
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions(["Name"]));
+
+		// Assert
+		result.Should().Be(0, because: "replacing the marks of an existing binding is a supported call");
+		Dictionary<string, (bool IsKey, bool IsForceUpdate)> marks = SavedColumnMarks();
+		marks["Name"].IsForceUpdate.Should().BeTrue(because: "the list is the complete set of marks");
+		marks["File"].IsForceUpdate.Should().BeFalse(because: "a stored mark the list omits is cleared");
+		LoggedWarnings().Should().Contain(warning => warning.Contains("'File'") && warning.Contains("on install"),
+			because: "each cleared mark is named, so a caller notices an install that no longer updates it");
+	}
+
+	[Test]
+	[Description("Clears every stored mark when force-update-columns is given as an empty value and names each cleared mark.")]
+	public void CreateDataBindingDb_Should_Clear_Every_Mark_When_The_List_Is_Empty() {
+		// Arrange
+		ArrangeStoredMarks(["Id"], ["Name", "File"]);
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions([""]));
+
+		// Assert
+		result.Should().Be(0, because: "clearing the marks is a supported call");
+		SavedColumnMarks().Values.Should().OnlyContain(mark => !mark.IsForceUpdate,
+			because: "an empty list clears every mark");
+		LoggedWarnings().Should().Contain(warning => warning.Contains("'Name'") && warning.Contains("'File'"),
+			because: "every cleared mark is named");
+	}
+
+	[Test]
+	[Description("Keeps the stored natural key of a binding when every mark is cleared, so an install still matches the target row on it.")]
+	public void CreateDataBindingDb_Should_Keep_A_Natural_Key_When_Every_Mark_Is_Cleared() {
+		// Arrange
+		ArrangeStoredMarks(["Name"], ["File"]);
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions([""]));
+
+		// Assert
+		result.Should().Be(0, because: "clearing the marks of a natural-key binding is a supported call");
+		Dictionary<string, (bool IsKey, bool IsForceUpdate)> marks = SavedColumnMarks();
+		marks["Name"].IsKey.Should().BeTrue(because: "the option replaces only the marks; the stored key is kept");
+		marks["Id"].IsKey.Should().BeFalse(because: "the binding does not fall back to an Id key");
+	}
+
+	[Test]
+	[Description("Keeps the stored marks on a create-data-binding-db re-save when force-update-columns is omitted.")]
+	public void CreateDataBindingDb_Should_Keep_The_Stored_Marks_When_The_Option_Is_Omitted() {
+		// Arrange
+		ArrangeStoredMarks(["Id"], ["Name"]);
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions());
+
+		// Assert
+		result.Should().Be(0, because: "a re-save without marks is a supported call");
+		SavedColumnMarks()["Name"].IsForceUpdate.Should().BeTrue(because: "an omitted option keeps the stored marks");
+		LoggedWarnings().Should().NotContain(warning => warning.Contains("on install"),
+			because: "no mark was cleared");
+	}
+
+	[TestCase("Id", "key columns")]
+	[TestCase("UsrMissing", "not bound")]
+	[Description("Refuses force-update-columns that names a key column or a column the binding does not deliver, before any row or binding is written.")]
+	public void CreateDataBindingDb_Should_Refuse_A_Key_Or_Unbound_Column_In_The_Marks(string column, string reason) {
+		// Arrange
+		ArrangeStoredMarks(["Id"], []);
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions([column],
+			rowsJson: """[{"values":{"Name":"New contract"}}]"""));
+
+		// Assert
+		result.Should().Be(1, because: "a mark on a key or an unbound column cannot be saved");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains($"'{column}'") && message.Contains(reason)));
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema") || post.Url.Contains("InsertQuery"),
+			because: "the marks are checked before any row or binding is written");
+	}
+
+	[Test]
+	[Description("Accepts a mark on a platform-required column of a SysSettingsValue binding the rows do not name, because that column is bound.")]
+	public void CreateDataBindingDb_Should_Accept_A_Mark_On_A_Platform_Required_Column() {
+		// Arrange
+		_schemaResponseJson = BuildSchemaResponseJson(
+			"SysSettingsValue",
+			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
+			(Guid.Parse("21f8d2a7-1c39-4f1b-9d43-0a6c1b4a7e01"), "SysSettings", 10),
+			(Guid.Parse("21f8d2a7-1c39-4f1b-9d43-0a6c1b4a7e02"), "TextValue", 28),
+			(Guid.Parse("21f8d2a7-1c39-4f1b-9d43-0a6c1b4a7e03"), "FloatValue", 5));
+		_bindingLookupResponseJson = BuildBindingLookupResponse("SysSettingsValue", "SysSettingsValue_UsrLimit");
+		_boundSchemaDataItemsJson = "[]";
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = "SysSettingsValue",
+			BindingName = "SysSettingsValue_UsrLimit", ForceUpdateColumns = ["TextValue"],
+			RowsJson = $$$"""[{"values":{"Id":"{{{ExistingRowId}}}","FloatValue":100000}}]"""
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a platform-required column is bound, so it can carry a mark");
+		SavedColumnMarks()["TextValue"].IsForceUpdate.Should().BeTrue(because: "the listed column is updated on install");
+	}
+
+	[Test]
+	[Description("Refreshes an existing binding with its stored shape and its live bound ids, writes no row, and applies the requested marks.")]
+	public void CreateDataBindingDb_Should_Refresh_A_Binding_With_Its_Stored_Shape_And_Live_Ids() {
+		// Arrange
+		ArrangeStoredMarks(["Id"], []);
+		_entityIdProbeResponseJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}"}],"success":true}""";
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions(["Name"], refresh: true));
+
+		// Assert
+		result.Should().Be(0, because: "refreshing an existing binding with live rows is a supported call");
+		SavedColumnTypes()["File"].Should().Be(FileTypeUId, because: "a refresh saves the stored columns with their types");
+		SavedBoundIds().Should().Equal([ExistingRowId.ToString()], because: "the bound ids come from the environment");
+		SavedColumnMarks()["Name"].IsForceUpdate.Should().BeTrue(because: "a refresh accepts force-update-columns");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("InsertQuery") || post.Url.Contains("UpdateQuery"),
+			because: "a refresh changes no row");
+	}
+
+	[Test]
+	[Description("Drops each bound row that no longer exists from a refreshed binding and names it in a warning.")]
+	public void CreateDataBindingDb_Should_Warn_About_Each_Dropped_Row_On_Refresh() {
+		// Arrange
+		ArrangeStoredMarks(["Id"], []);
+		Guid goneRowId = Guid.Parse("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d");
+		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object?> { ["Id"] = ExistingRowId, ["Name"] = "Contract" },
+			new Dictionary<string, object?> { ["Id"] = goneRowId, ["Name"] = "Old contract" }
+		});
+		_entityIdProbeResponseJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}"}],"success":true}""";
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions(refresh: true));
+
+		// Assert
+		result.Should().Be(0, because: "a refresh with at least one live row is saved");
+		SavedBoundIds().Should().Equal([ExistingRowId.ToString()], because: "a row that no longer exists is not shipped");
+		LoggedWarnings().Should().Contain(warning => warning.Contains(goneRowId.ToString()),
+			because: "each dropped row is named");
+	}
+
+	[TestCase("unknown-binding", "does not exist")]
+	[TestCase("rows", "--rows")]
+	[TestCase("other-schema", "delivers schema")]
+	[TestCase("no-rows", "stores no rows")]
+	[TestCase("no-live-row", "any more")]
+	[Description("Refuses a refresh, with nothing saved, for an unknown binding, with rows, with another schema, for a binding with no rows, and when none of its rows exists.")]
+	public void CreateDataBindingDb_Should_Refuse_A_Refresh_That_Cannot_Re_Save_The_Binding(string scenario, string reason) {
+		// Arrange
+		ArrangeStoredMarks(["Id"], []);
+		_entityIdProbeResponseJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}"}],"success":true}""";
+		string? rowsJson = null;
+		string schemaName = PrintableSchemaName;
+		switch (scenario) {
+			case "unknown-binding":
+				_bindingLookupResponseJson = NoSettingRowsJson;
+				break;
+			case "rows":
+				rowsJson = """[{"values":{"Name":"New contract"}}]""";
+				break;
+			case "other-schema":
+				schemaName = "SysSettings";
+				break;
+			case "no-rows":
+				_boundSchemaDataItemsJson = "[]";
+				break;
+			default:
+				_entityIdProbeResponseJson = NoSettingRowsJson;
+				break;
+		}
+
+		// Act
+		int result = _createCommand.Execute(PrintableBindingOptions(refresh: true, rowsJson: rowsJson,
+			schemaName: schemaName));
+
+		// Assert
+		result.Should().Be(1, because: "this refresh cannot re-save the binding as stored");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains(reason)));
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema") || post.Url.Contains("InsertQuery"),
+			because: "a refused refresh sends nothing");
+	}
+
+	private List<(string Url, string Body)> ReceivedPosts() =>
+		_applicationClient.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(IApplicationClient.ExecutePostRequest))
+			.Select(call => ((string)call.GetArguments()[0], (string)call.GetArguments()[1]))
+			.ToList();
+
+	private Dictionary<string, Guid> SavedColumnTypes() {
+		string saveBody = ReceivedPosts().Single(post => post.Url.Contains("SaveSchema")).Body;
+		using JsonDocument document = JsonDocument.Parse(saveBody);
+		return document.RootElement.GetProperty("columns").EnumerateArray().ToDictionary(
+			column => column.GetProperty("name").GetString()!,
+			column => column.GetProperty("dataValueTypeUId").GetGuid());
+	}
+
+	private IEnumerable<string> LoggedWarnings() =>
+		_logger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
+			.Select(call => call.GetArguments()[0]?.ToString() ?? string.Empty);
+
+	[Test]
+	[Description("Keeps a stored File column on a create-data-binding-db re-save with no rows, though the display read hides it, with its stored type and no designer read.")]
+	public void CreateDataBindingDb_Should_Keep_A_Stored_File_Column_The_Display_Read_Hides() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "re-saving an existing binding as stored is a supported call");
+		Dictionary<string, Guid> saved = SavedColumnTypes();
+		saved.Should().ContainKey("File", because: "a column the binding stores is kept on every re-save");
+		saved["File"].Should().Be(FileTypeUId, because: "a stored column keeps its stored type identifier");
+		_binaryColumnTypeResolver.DidNotReceiveWithAnyArgs().Resolve(default!, default!, default);
+	}
+
+	[Test]
+	[Description("Passes a stored column of a type clio cannot write through a re-save without a type check, so an existing binding keeps working.")]
+	public void CreateDataBindingDb_Should_Pass_A_Stored_Column_Of_An_Unsupported_Type_Through() {
+		// Arrange
+		ArrangeStoredPrintableBinding(includeHashColumn: true, hashColumnRuntimeType: 99);
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a column the binding already stores is not re-validated");
+		SavedColumnTypes().Should().Contain("UsrHash", HashTextTypeUId,
+			because: "the stored column is sent with its stored type");
+	}
+
+	[TestCase(23, "HashText")]
+	[TestCase(24, "SecureText")]
+	[Description("Refuses to re-save a binding that stores a HashText or SecureText column, before any write, because the save would snapshot the live hash or secret into the package.")]
+	public void CreateDataBindingDb_Should_Refuse_A_Stored_Secret_Column(int runtimeType, string typeName) {
+		// Arrange
+		ArrangeStoredPrintableBinding(includeHashColumn: true, hashColumnRuntimeType: runtimeType);
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a stored hash or secret column is never re-saved");
+		_logger.Received(1).WriteError(Arg.Is<string>(message =>
+			message.Contains("UsrHash") && message.Contains(typeName)));
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema"),
+			because: "the refusal comes before the save");
+	}
+
+	[Test]
+	[Description("Refuses --refresh on a SysSettingsValue binding whose kept row belongs to a SecureText setting, before any write.")]
+	public void CreateDataBindingDb_Should_Refuse_A_Refresh_Of_A_SecureText_Setting_Row() {
+		// Arrange
+		_schemaResponseJson = SysSettingsValueSchemaJson();
+		_bindingLookupResponseJson = BuildBindingLookupResponse("SysSettingsValue", "SysSettingsValue_UsrApiKey");
+		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object?> { ["Id"] = ExistingRowId, ["SysSettings"] = SettingId }
+		});
+		_entityIdProbeResponseJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}"}],"success":true}""";
+		_settingValueTypesJson = SecureTextSettingRowsJson;
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = "SysSettingsValue",
+			BindingName = "SysSettingsValue_UsrApiKey", Refresh = true
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a refresh would re-snapshot the secret value");
+		_logger.Received(1).WriteError(Arg.Is<string>(message =>
+			message.Contains("UsrApiKey") && message.Contains("SecureText")));
+		AssertNoRemoteWrite();
+	}
+
+	[Test]
+	[Description("Drops a stored column the schema no longer has, with a warning that names it, instead of failing every later save.")]
+	public void CreateDataBindingDb_Should_Drop_A_Stored_Column_The_Schema_Lost_With_A_Warning() {
+		// Arrange
+		ArrangeStoredPrintableBinding(includeLostColumn: true);
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a lost column is dropped, not fatal");
+		SavedColumnTypes().Should().NotContainKey("UsrRemoved", because: "the schema no longer has the column");
+		LoggedWarnings().Should().Contain(message => message.Contains("UsrRemoved"),
+			because: "the caller must see which stored column was dropped");
+	}
+
+	[Test]
+	[Description("Keeps a stored File column when upsert-data-binding-row-db re-saves the binding, and sends no File item in the UpdateQuery for a File value of null.")]
+	public void UpsertDataBindingRowDb_Should_Keep_A_Stored_File_Column_And_Never_Write_It() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_existingEntityNamesJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}","Name":"Contract"}],"success":true}""";
+		UpsertDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			ValuesJson = $$"""{"Id":"{{ExistingRowId}}","Name":"Contract v2","File":null}"""
+		};
+
+		// Act
+		int result = _upsertCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "null names an existing binary value without writing it");
+		SavedColumnTypes()["File"].Should().Be(FileTypeUId, because: "the upsert re-save keeps the stored File column");
+		string update = ReceivedPosts().Single(post => post.Url.Contains("UpdateQuery")).Body;
+		update.Should().Contain("\"Name\"", because: "the other values are still written");
+		update.Should().NotContain("\"File\"", because: "the DB path never writes a binary value");
+	}
+
+	[Test]
+	[Description("Keeps a stored File column when remove-data-binding-row-db re-saves the binding from the remaining rows.")]
+	public void RemoveDataBindingRowDb_Should_Keep_A_Stored_File_Column() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		Guid otherRowId = Guid.Parse("0b3c5d7e-9f11-4a2b-8c3d-4e5f60718293");
+		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object?> { ["Id"] = ExistingRowId, ["Name"] = "Contract" },
+			new Dictionary<string, object?> { ["Id"] = otherRowId, ["Name"] = "Invoice" }
+		});
+		RemoveDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			KeyValue = otherRowId.ToString()
+		};
+
+		// Act
+		int result = _removeCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a row remains, so the binding is re-saved");
+		SavedColumnTypes()["File"].Should().Be(FileTypeUId, because: "the remove re-save keeps the stored File column");
+	}
+
+	[Test]
+	[Description("Binds a new binary column named with null on create-data-binding-db: the type comes from the designer for the target package, and the InsertQuery carries no binary item.")]
+	public void CreateDataBindingDb_Should_Bind_A_New_Binary_Column_From_The_Designer_Type_Without_Writing_It() {
+		// Arrange
+		_schemaResponseJson = BuildSchemaResponseJson(PrintableSchemaName,
+			(PrintableIdColumnUId, "Id", 0), (PrintableNameColumnUId, "Name", 28), (PrintableFileColumnUId, "File", 13));
+		_bindingLookupResponseJson = """{"rows":[],"success":true}""";
+		_binaryColumnTypeResolver.Resolve(PrintableSchemaName, "File", PackageUId).Returns((FileTypeUId, true));
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName,
+			RowsJson = """[{"values":{"Name":"Contract","File":null}}]"""
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a binary column named with null is bound, not written");
+		SavedColumnTypes()["File"].Should().Be(FileTypeUId,
+			because: "a new binary column takes File when the designer type is File");
+		string insert = ReceivedPosts().Single(post => post.Url.Contains("InsertQuery")).Body;
+		insert.Should().NotContain("\"File\"", because: "the DB path never writes a binary value");
+	}
+
+	[TestCase("create")]
+	[TestCase("upsert")]
+	[Description("Refuses a non-null binary value in --rows or --values before any write, and points to upload-printable-template.")]
+	public void DbPath_Should_Refuse_A_Non_Null_Binary_Value(string verb) {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+
+		// Act
+		int result = verb == "create"
+			? _createCommand.Execute(new CreateDataBindingDbOptions {
+				Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+				BindingName = PrintableBindingName, RowsJson = """[{"values":{"Name":"Contract","File":"UEsDBA=="}}]"""
+			})
+			: _upsertCommand.Execute(new UpsertDataBindingRowDbOptions {
+				Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+				ValuesJson = $$"""{"Id":"{{ExistingRowId}}","File":"UEsDBA=="}"""
+			});
+
+		// Assert
+		result.Should().Be(1, because: "the DB path never writes a binary value");
+		_logger.Received(1).WriteError(Arg.Is<string>(message =>
+			message.Contains("File") && message.Contains("upload-printable-template")));
+		AssertNoRemoteWrite();
+	}
+
+	[Test]
+	[Description("Fails create-data-binding-db with 'saved, but column X is not stored' when the post-save read does not find a projected column, and does not replay the committed save.")]
+	public void CreateDataBindingDb_Should_Fail_When_A_Column_Is_Not_Stored_After_The_Save() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_echoSavedColumns = false;
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a column the save did not store is a failure the caller must see");
+		_logger.Received(1).WriteError(Arg.Is<string>(message =>
+			message.Contains("was saved, but column(s)") && message.Contains("'File'") && message.Contains("not stored")));
+		ReceivedPosts().Count(post => post.Url.Contains("SaveSchema")).Should().Be(1,
+			because: "the save is committed, so the check reports it instead of saving again");
+	}
+
+	[Test]
+	[Description("Lists the stored columns in read-data-binding-db, including a binary column the display read hides, and prints its value as <binary, N bytes> from the stored snapshot, never the content.")]
+	public void ReadDataBindingDb_Should_List_Stored_Columns_And_Print_Binary_Size_Only(
+		[Values("", "\uFEFF")] string leadingMark) {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		string storedData = leadingMark + "{\"PackageData\":[{\"Row\":[{\"SchemaColumnUId\":\"" + PrintableIdColumnUId
+			+ "\",\"Value\":\"" + ExistingRowId + "\"},{\"SchemaColumnUId\":\"" + PrintableFileColumnUId
+			+ "\",\"Value\":\"AQIDBA==\"}]}]}";
+		_snapshotReader.Read(PackageName, PrintableBindingName)
+			.Returns(new DataBindingSnapshot(new DataBindingDescriptorFile(), storedData,
+				new Dictionary<string, string>()));
+		ReadDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _readCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the binding exists");
+		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
+			message.StartsWith("columns (3)") && message.Contains("File")));
+		_logger.Received(1).WriteInfo(Arg.Is<string>(message =>
+			message.StartsWith("row[0]") && message.Contains("File=<binary, 4 bytes>")));
+		_logger.DidNotReceive().WriteInfo(Arg.Is<string>(message => message.Contains("AQIDBA==")));
+	}
+
+	[Test]
+	[Description("Prints the rows of read-data-binding-db with a warning, not a failure, when the stored snapshot that gives the binary sizes cannot be read.")]
+	public void ReadDataBindingDb_Should_Warn_When_The_Binary_Sizes_Cannot_Be_Read() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_snapshotReader.Read(PackageName, PrintableBindingName)
+			.Returns(new DataBindingSnapshot(new DataBindingDescriptorFile(), "not json", new Dictionary<string, string>()));
+		ReadDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _readCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the sizes are extra information, so the read still succeeds");
+		LoggedWarnings().Should().Contain(message => message.Contains("could not be read"),
+			because: "the caller learns why the sizes are missing");
+		_logger.Received(1).WriteInfo(Arg.Is<string>(message => message.StartsWith("row[0]")));
+	}
+
+	[Test]
+	[Description("Surfaces a warning the platform returns with a successful binding save.")]
+	public void CreateDataBindingDb_Should_Surface_A_Platform_Warning_From_A_Successful_Save() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_saveSchemaResponseJson = """{"success":true,"errorInfo":{"message":"The record is already bound in package Other."}}""";
+		CreateDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, SchemaName = PrintableSchemaName,
+			BindingName = PrintableBindingName
+		};
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a warning does not fail a successful save");
+		LoggedWarnings().Should().Contain(message => message.Contains("already bound in package Other"),
+			because: "the platform's warning text reaches the caller");
 	}
 
 	[Test]
@@ -318,7 +947,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			"Account",
 			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
 			(Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633"), "Name", 28),
-			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedBlob", 16));
+			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedObject", 15));
 		_bindingLookupResponseJson = BuildBindingLookupResponse("Account", "UsrAccountBinding");
 		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
 			new Dictionary<string, object?> {
@@ -347,7 +976,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 				body.Contains("\"entitySchemaName\":\"Account\"") &&
 				body.Contains("\"Name\"") &&
 				body.Contains("\"Id\"") &&
-				!body.Contains("UsrUnsupportedBlob")),
+				!body.Contains("UsrUnsupportedObject")),
 			Arg.Any<int>(),
 			Arg.Any<int>(),
 			Arg.Any<int>());
@@ -586,12 +1215,12 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			"Account",
 			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
 			(Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633"), "Name", 28),
-			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedBlob", 16));
+			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedObject", 15));
 		CreateDataBindingDbOptions options = new() {
 			Environment = "dev",
 			PackageName = PackageName,
 			SchemaName = "Account",
-			RowsJson = """[{"values":{"UsrUnsupportedBlob":"payload"}}]"""
+			RowsJson = """[{"values":{"UsrUnsupportedObject":"payload"}}]"""
 		};
 
 		// Act
@@ -602,8 +1231,8 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			because: "DB-first binding creation must fail fast when the requested row explicitly uses an unsupported runtime column");
 		_logger.Received(1).WriteError(
 			Arg.Is<string>(message =>
-				message.Contains("UsrUnsupportedBlob") &&
-				message.Contains("dataValueType '16'")));
+				message.Contains("UsrUnsupportedObject") &&
+				message.Contains("dataValueType '15'")));
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			"http://localhost/0/DataService/json/SyncReply/InsertQuery",
 			Arg.Any<string>(),
@@ -1042,7 +1671,6 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	}
 
 	[TestCase(1, TestName = "Text")]
-	[TestCase(26, TestName = "Text (26)")]
 	[TestCase(27, TestName = "ShortText")]
 	[TestCase(28, TestName = "MediumText")]
 	[TestCase(29, TestName = "MaxSizeText")]
@@ -1126,7 +1754,6 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	[TestCase(1)]
 	[TestCase(23)]
 	[TestCase(24)]
-	[TestCase(26)]
 	[TestCase(27)]
 	[TestCase(28)]
 	[TestCase(29)]
@@ -1282,7 +1909,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			"Account",
 			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
 			(Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633"), "Name", 28),
-			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedBlob", 16));
+			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedObject", 15));
 		_bindingLookupResponseJson = BuildBindingLookupResponse("Account", "UsrAccountBinding");
 		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
 			new Dictionary<string, object?> {
@@ -1309,7 +1936,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 				body.Contains("\"entitySchemaName\":\"Account\"") &&
 				body.Contains("\"Name\"") &&
 				body.Contains("\"Id\"") &&
-				!body.Contains("UsrUnsupportedBlob")),
+				!body.Contains("UsrUnsupportedObject")),
 			Arg.Any<int>(),
 			Arg.Any<int>(),
 			Arg.Any<int>());
@@ -1429,7 +2056,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			"Account",
 			(Guid.Parse("ae0e45ca-c495-4fe7-a39d-3ab7278e1617"), "Id", 0),
 			(Guid.Parse("736c30a7-c0ec-4fa9-b034-2552b319b633"), "Name", 28),
-			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedBlob", 16));
+			(Guid.Parse("11111111-2222-3333-4444-555555555555"), "UsrUnsupportedObject", 15));
 		_bindingLookupResponseJson = BuildBindingLookupResponse("Account", "UsrAccountBinding");
 		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
 			new Dictionary<string, object?> {
@@ -1459,7 +2086,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			Arg.Is<string>(body =>
 				body.Contains("\"entitySchemaName\":\"Account\"") &&
 				body.Contains($"\"{remainingRowId}\"") &&
-				!body.Contains("UsrUnsupportedBlob")),
+				!body.Contains("UsrUnsupportedObject")),
 			Arg.Any<int>(),
 			Arg.Any<int>(),
 			Arg.Any<int>());
@@ -2023,6 +2650,12 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			return _schemaResponseJson;
 		}
 
+		if (_savedColumnsJson is not null && url.Contains("SelectQuery", StringComparison.Ordinal) &&
+			requestBody.Contains("\"rootSchemaName\":\"SysPackageSchemaData\"", StringComparison.Ordinal) &&
+			requestBody.Contains("InstallType", StringComparison.Ordinal)) {
+			return $$"""{"rows":[{"Id":"{{ExistingBindingUId}}","InstallType":0}],"success":true}""";
+		}
+
 		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
 			requestBody.Contains("\"rootSchemaName\":\"SysPackageSchemaData\"", StringComparison.Ordinal)) {
 			return _bindingLookupResponseJson;
@@ -2035,7 +2668,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 
 		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
 			requestBody.Contains("\"rootSchemaName\":\"SysPackageSchemaDataColumn\"", StringComparison.Ordinal)) {
-			return _storedColumnsJson;
+			return _savedColumnsJson ?? _storedColumnsJson;
 		}
 
 		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
@@ -2066,6 +2699,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		}
 
 		if (url.Contains("SaveSchema", StringComparison.Ordinal)) {
+			_savedColumnsJson = _echoSavedColumns ? EchoSavedColumns(requestBody) : NoSettingRowsJson;
 			return _saveSchemaResponseJson;
 		}
 
@@ -2083,6 +2717,25 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		}
 
 		return """{"success":true}""";
+	}
+
+	/// <summary>Turns the columns of a SaveSchema body into the rows a later SysPackageSchemaDataColumn read returns.</summary>
+	private static string EchoSavedColumns(string saveSchemaBody) {
+		using JsonDocument document = JsonDocument.Parse(saveSchemaBody);
+		List<Dictionary<string, object?>> rows = [];
+		if (document.RootElement.TryGetProperty("columns", out JsonElement columns)) {
+			foreach (JsonElement column in columns.EnumerateArray()) {
+				rows.Add(new Dictionary<string, object?> {
+					["ColumnUId"] = column.GetProperty("uId").GetString(),
+					["ColumnName"] = column.GetProperty("name").GetString(),
+					["IsKey"] = column.GetProperty("isKey").GetBoolean(),
+					["IsForceUpdate"] = column.GetProperty("isForceUpdate").GetBoolean(),
+					["DataValueTypeUId"] = column.GetProperty("dataValueTypeUId").GetString()
+				});
+			}
+		}
+
+		return JsonSerializer.Serialize(new Dictionary<string, object> { ["rows"] = rows, ["success"] = true });
 	}
 
 	private static IEnumerable<string> ExtractExistingIds(string json) {

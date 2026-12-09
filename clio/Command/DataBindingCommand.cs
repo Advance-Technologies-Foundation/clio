@@ -41,6 +41,11 @@ public class CreateDataBindingOptions : EnvironmentOptions {
 	[Option("install-type", Required = false, Default = 0, HelpText = "Descriptor install type")]
 	public int InstallType { get; set; }
 
+	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the ones in the existing descriptor.json. The key column cannot be listed; every listed column must be in the binding. \"\" clears every mark. Omitted: the marks of the existing descriptor are kept. Cannot be combined with --from-environment")]
+	/// <summary>Gets or sets the complete set of "update on install" marks; null keeps the marks of the existing
+	/// descriptor, an empty list clears them.</summary>
+	public IEnumerable<string>? ForceUpdateColumns { get; set; }
+
 	[Option("values", Required = false, HelpText = "Row values as JSON object keyed by column name. Lookup and image-reference columns may use {\"value\":\"...\",\"displayValue\":\"...\"}; if displayValue is omitted, create-data-binding resolves it from Creatio when runtime lookup data is available. Image content columns accept either a base64 string or a path to a file inside the workspace to encode")]
 	public string? ValuesJson { get; set; }
 
@@ -205,9 +210,10 @@ internal interface IDataBindingValueConverter {
 	/// <param name="columnName">The column name, for messages.</param>
 	/// <param name="allowEmptyString">Whether an empty string is a valid value.</param>
 	/// <param name="fileBasePath">
-	/// The workspace root. For an image-content column a value that names an existing file strictly inside it, reached
-	/// through no link, is replaced by that file's bytes in base64. A path outside it is refused unless the value is
-	/// valid base64. <see langword="null"/> reads no file at all.
+	/// The workspace root. For an image-content or a binary (Binary, File) column a value that names an existing file
+	/// strictly inside it, reached through no link, is replaced by that file's bytes in base64. A path outside it is
+	/// refused unless the value is valid base64; for a binary column a missing file is refused too.
+	/// <see langword="null"/> reads no file at all, and a binary value must then be base64.
 	/// </param>
 	/// <returns>The converted value.</returns>
 	object? ConvertValue(
@@ -234,7 +240,9 @@ internal sealed class DataBindingService(
 	IDataBindingDisplayValueResolver displayValueResolver,
 	IWorkspacePathBuilder workspacePathBuilder,
 	IFileSystem fileSystem,
-	IDataBindingSnapshotReader snapshotReader) : IDataBindingService {
+	IDataBindingSnapshotReader snapshotReader,
+	IBindingBinaryColumnTypeResolver binaryColumnTypeResolver,
+	ILogger logger) : IDataBindingService {
 	private const string PackagesFolderName = "packages";
 	private const string DataFolderName = "Data";
 	private const string LocalizationFolderName = "Localization";
@@ -274,10 +282,19 @@ internal sealed class DataBindingService(
 		}
 
 		bool isTemplate = values is null;
+		schema = WithBinaryColumnTypes(schema, isTemplate ? null : selectedColumns);
 		List<DataBindingColumnDefinition> descriptorColumns = BuildDescriptorColumns(
 			schema,
 			selectedColumns,
-			includeAllColumns: isTemplate);
+			includeAllColumns: isTemplate,
+			out IReadOnlyList<string> skippedColumns);
+		if (skippedColumns.Count > 0) {
+			logger.WriteWarning(
+				$"Binding '{bindingName}' was written without column(s) of a type a binding cannot carry: "
+				+ string.Join("; ", skippedColumns) + ".");
+		}
+		ApplyForceUpdateMarks(bindingName, descriptorColumns, existingDescriptor,
+			DataBindingForceUpdateMarks.Normalize(options.ForceUpdateColumns));
 		DataBindingDescriptorFile descriptor = BuildDescriptor(
 			existingDescriptor?.Descriptor.UId,
 			bindingName,
@@ -502,6 +519,11 @@ internal sealed class DataBindingService(
 				"--from-environment writes the binding's stored rows and localizations; it cannot be combined with "
 				+ "--values or --localizations.");
 		}
+		if (DataBindingForceUpdateMarks.Normalize(options.ForceUpdateColumns) is not null) {
+			throw new InvalidOperationException(
+				"--from-environment writes the binding's stored marks as they are; it cannot be combined with "
+				+ "--force-update-columns. Set the marks with create-data-binding-db --force-update-columns first.");
+		}
 		DataBindingPathGuard.RequirePlainName(options.PackageName, PackageNameLabel);
 		DataBindingPathGuard.RequirePlainName(ResolveCreateBindingName(options),
 			string.IsNullOrWhiteSpace(options.BindingName) ? DefaultBindingNameLabel : BindingNameLabel);
@@ -720,28 +742,107 @@ internal sealed class DataBindingService(
 		return result;
 	}
 
+	/// <summary>
+	/// Gives every Blob (runtime 13) column the type its designer schema declares, File or Binary, because the runtime
+	/// schema cannot tell them apart. Only the columns the binding carries are resolved: all of them in template mode
+	/// (<paramref name="onlyColumns"/> is <see langword="null"/>), the selected ones otherwise.
+	/// </summary>
+	private DataBindingSchema WithBinaryColumnTypes(DataBindingSchema schema, IReadOnlySet<string>? onlyColumns) {
+		bool changed = false;
+		List<DataBindingSchemaColumn> columns = [];
+		foreach (DataBindingSchemaColumn column in schema.Columns) {
+			if (column.DataValueType != BlobRuntimeDataValueType || column.TemplateDataTypeValueUId.HasValue
+				|| (onlyColumns is not null && !onlyColumns.Contains(column.Name))) {
+				columns.Add(column);
+				continue;
+			}
+			(Guid typeUId, bool fromDesigner) = binaryColumnTypeResolver.Resolve(schema.Name, column.Name, Guid.Empty);
+			if (!fromDesigner) {
+				logger.WriteWarning(
+					$"Column '{column.Name}' of '{schema.Name}' is binary, but its designer type could not be read, so the "
+					+ "binding declares it as Binary. A File column installs the same way; check the descriptor if a "
+					+ "File type is required.");
+			}
+			columns.Add(column with { TemplateDataTypeValueUId = typeUId });
+			changed = true;
+		}
+		return changed ? schema with { Columns = columns } : schema;
+	}
+
+	/// <summary>
+	/// Sets the "update on install" marks of <paramref name="descriptorColumns"/>: the requested marks when the call
+	/// gave <c>force-update-columns</c>, otherwise the marks the existing descriptor stores for the columns still in
+	/// the binding. A stored mark is matched by column UId, then by name. Warns about each stored mark a call cleared.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">A requested column is the key column or is not in the binding.
+	/// </exception>
+	private void ApplyForceUpdateMarks(string bindingName, List<DataBindingColumnDefinition> descriptorColumns,
+		DataBindingDescriptorFile? existingDescriptor, IReadOnlyList<string>? requestedMarks) {
+		List<string> storedMarks = (existingDescriptor?.Descriptor.Columns ?? [])
+			.Where(stored => stored.IsForceUpdate)
+			.Select(stored => descriptorColumns.FirstOrDefault(column =>
+					(stored.ColumnUId != Guid.Empty && column.ColumnUId == stored.ColumnUId)
+					|| string.Equals(column.ColumnName, stored.ColumnName, StringComparison.OrdinalIgnoreCase)))
+			.Where(column => column is not null && !column.IsKey)
+			.Select(column => column!.ColumnName)
+			.Distinct(StringComparer.OrdinalIgnoreCase)
+			.ToList();
+		IReadOnlyList<string> marks = storedMarks;
+		if (requestedMarks is not null) {
+			marks = DataBindingForceUpdateMarks.Resolve(bindingName, requestedMarks,
+				descriptorColumns.Select(column => column.ColumnName),
+				descriptorColumns.Where(column => column.IsKey).Select(column => column.ColumnName));
+			IReadOnlyList<string> cleared = DataBindingForceUpdateMarks.Cleared(storedMarks, marks);
+			if (cleared.Count > 0) {
+				logger.WriteWarning(DataBindingForceUpdateMarks.BuildClearedWarning(bindingName, cleared));
+			}
+		}
+		foreach (DataBindingColumnDefinition column in descriptorColumns) {
+			column.IsForceUpdate = marks.Contains(column.ColumnName, StringComparer.OrdinalIgnoreCase);
+		}
+	}
+
+	/// <summary>The runtime <c>dataValueType</c> of a Blob column, which may be a Binary or a File column.</summary>
+	private const int BlobRuntimeDataValueType = 13;
+
 	private static List<DataBindingColumnDefinition> BuildDescriptorColumns(
 		DataBindingSchema schema,
 		HashSet<string>? selectedColumns,
-		bool includeAllColumns) {
+		bool includeAllColumns,
+		out IReadOnlyList<string> skippedColumns) {
 		IEnumerable<DataBindingSchemaColumn> columns = includeAllColumns
 			? schema.Columns
 			: schema.Columns.Where(column =>
 				selectedColumns!.Contains(column.Name) ||
 				string.Equals(column.UId.ToString(), schema.PrimaryColumnUId.ToString(), StringComparison.OrdinalIgnoreCase));
 
-		List<DataBindingColumnDefinition> descriptorColumns = columns
-			.Select(column => new DataBindingColumnDefinition {
+		List<string> skipped = [];
+		List<DataBindingColumnDefinition> descriptorColumns = [];
+		foreach (DataBindingSchemaColumn column in columns) {
+			Guid dataTypeValueUId;
+			try {
+				dataTypeValueUId = column.TemplateDataTypeValueUId
+					?? DataValueTypeMap.FromRuntimeValueType(column.DataValueType);
+			}
+			catch (InvalidOperationException exception) when (includeAllColumns && column.UId != schema.PrimaryColumnUId) {
+				// Template mode lists every column of the schema, so one column of an unsupported type must not fail
+				// the whole template. A column the caller named in --values still fails below, because it is explicit.
+				skipped.Add($"'{column.Name}' ({exception.Message})");
+				continue;
+			}
+			descriptorColumns.Add(new DataBindingColumnDefinition {
 				ColumnUId = column.UId,
 				IsForceUpdate = false,
 				IsKey = column.UId == schema.PrimaryColumnUId,
 				ColumnName = column.Name,
-				DataTypeValueUId = column.TemplateDataTypeValueUId
-					?? DataValueTypeMap.FromRuntimeValueType(column.DataValueType),
+				DataTypeValueUId = dataTypeValueUId,
 				ReferenceSchemaName = column.ReferenceSchemaName
-			})
+			});
+		}
+		descriptorColumns = descriptorColumns
 			.OrderBy(column => column.ColumnName, StringComparer.Ordinal)
 			.ToList();
+		skippedColumns = skipped;
 
 		if (!descriptorColumns.Any(column => column.IsKey)) {
 			throw new InvalidOperationException($"Schema '{schema.Name}' does not expose a primary column.");
@@ -1469,6 +1570,10 @@ internal sealed class DataBindingValueConverter : IDataBindingValueConverter {
 			return null;
 		}
 
+		if (DataValueTypeMap.IsBinary(dataTypeUId)) {
+			return ConvertBinaryValue(valueNode, columnName, allowEmptyString, fileBasePath);
+		}
+
 		Type targetType = DataValueTypeMap.Resolve(dataTypeUId);
 		if (valueNode is JsonValue jsonValue) {
 			if (targetType == typeof(bool)) {
@@ -1586,6 +1691,60 @@ internal sealed class DataBindingValueConverter : IDataBindingValueConverter {
 
 	public bool IsStringLike(Guid dataTypeUId) {
 		return DataValueTypeMap.Resolve(dataTypeUId) == typeof(string);
+	}
+
+	/// <summary>
+	/// Converts the value of a Binary or File column to the base64 string a binding row stores. The value is either
+	/// base64 already or the path of a file strictly inside the workspace, which is read and encoded. A path that leaves
+	/// the workspace, goes through a link or names a missing file is refused and named, unless the value is valid base64.
+	/// </summary>
+	private string ConvertBinaryValue(JsonNode valueNode, string columnName, bool allowEmptyString, string? fileBasePath) {
+		if (valueNode is not JsonValue jsonValue || !jsonValue.TryGetValue(out string? text)) {
+			throw new InvalidOperationException(
+				$"Column '{columnName}' is a binary column: pass a base64 string or the path of a file inside the "
+				+ "workspace, not a JSON number or object.");
+		}
+		if (string.IsNullOrWhiteSpace(text)) {
+			if (!allowEmptyString) {
+				throw new InvalidOperationException($"Column '{columnName}' cannot be empty.");
+			}
+			return string.Empty;
+		}
+		if (string.IsNullOrWhiteSpace(fileBasePath)) {
+			if (Base64.IsValid(text)) {
+				return text;
+			}
+			throw new InvalidOperationException(
+				$"Column '{columnName}' is a binary column: its value is not base64, and no workspace was given to read "
+				+ "a file from.");
+		}
+
+		string workspaceRoot = _fileSystem.GetFullPath(fileBasePath);
+		string filePath = _fileSystem.GetFullPath(_fileSystem.IsPathRooted(text)
+			? text
+			: _fileSystem.Combine(workspaceRoot, text));
+		if (!DataBindingPathGuard.IsStrictlyInside(workspaceRoot, filePath)) {
+			if (Base64.IsValid(text)) {
+				return text;
+			}
+			throw new InvalidOperationException(
+				$"Column '{columnName}': the binary file path must stay inside the workspace: {filePath}. A base64 value "
+				+ "is kept as it is.");
+		}
+		if (_fileSystem.HasLinkWithin(workspaceRoot, filePath)) {
+			throw new InvalidOperationException(
+				$"Column '{columnName}': the binary file path resolves through a symbolic link or a junction: {filePath}. "
+				+ "Copy the file into the workspace instead of linking to it.");
+		}
+		if (_fileSystem.ExistsFile(filePath)) {
+			return Convert.ToBase64String(_fileSystem.ReadAllBytes(filePath));
+		}
+		if (Base64.IsValid(text)) {
+			return text;
+		}
+		throw new InvalidOperationException(
+			$"Column '{columnName}': the binary file was not found: {filePath}. Pass the path of an existing file "
+			+ "inside the workspace, or a base64 value.");
 	}
 
 	private string? TryConvertImageContentFile(string stringValue, Guid dataTypeUId, string? fileBasePath) {

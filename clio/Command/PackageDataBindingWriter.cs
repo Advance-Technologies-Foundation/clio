@@ -112,11 +112,13 @@ internal interface IPackageDataBindingWriter {
 	/// one to deliver an environment-random row by its natural key. Omitting it on a re-save keeps the stored
 	/// marks rather than resetting them.
 	/// </param>
+	/// <returns>The UId of the saved binding: <paramref name="existingBindingUId"/>, or the UId of the new
+	/// registration, so a caller can read back what the platform stored.</returns>
 	/// <exception cref="InvalidOperationException">
 	/// Thrown when the environment rejects the save, and when the delivered columns carry no key the install
 	/// target could match the rows on — neither <c>Id</c> nor a <paramref name="columnPolicy"/> key column.
 	/// </exception>
-	void SaveBinding(
+	Guid SaveBinding(
 		PackageRef package,
 		string bindingName,
 		string entitySchemaName,
@@ -141,6 +143,10 @@ internal interface IPackageDataBindingWriter {
 	/// What the binding stores; <see langword="null"/> when <see cref="ReadStoredShape"/> found no registration,
 	/// and the writer then reads it again itself.
 	/// </param>
+	/// <param name="columnPolicy">
+	/// The key and "update on install" marks to save instead of the stored ones; <see langword="null"/> keeps the
+	/// stored marks. The stored install type is kept either way.
+	/// </param>
 	/// <exception cref="InvalidOperationException">Thrown when the environment rejects the save.</exception>
 	void ResaveBinding(
 		PackageRef package,
@@ -149,11 +155,12 @@ internal interface IPackageDataBindingWriter {
 		DataBindingDbSchema schema,
 		IReadOnlyList<string> boundRecordIds,
 		Guid bindingUId,
-		StoredBindingShape storedShape);
+		StoredBindingShape storedShape,
+		DataBindingColumnPolicy columnPolicy = null);
 
 	/// <summary>
 	/// Reads what an existing binding of <paramref name="package"/> stores that SaveSchema would otherwise reset:
-	/// its install type and its columns with their key and "update on install" marks.
+	/// its install type and its columns with their key and "update on install" marks and their stored data-value type.
 	/// </summary>
 	/// <param name="package">The package that owns the binding; the read is limited to it.</param>
 	/// <param name="bindingUId">UId of the binding.</param>
@@ -182,6 +189,15 @@ internal interface IPackageDataBindingWriter {
 	/// <param name="rowId">Primary key of the row.</param>
 	/// <returns><see langword="true"/> when the row exists.</returns>
 	bool RowExists(string schemaName, Guid rowId);
+
+	/// <summary>
+	/// Returns which of <paramref name="rowIds"/> still exist in the entity table, in one read. A failed read is
+	/// propagated rather than reported as "absent".
+	/// </summary>
+	/// <param name="schemaName">Name of the entity schema to probe.</param>
+	/// <param name="rowIds">Primary keys to look for.</param>
+	/// <returns>The ids found, as the table spells them.</returns>
+	IReadOnlyCollection<Guid> FindExistingRowIds(string schemaName, IReadOnlyCollection<Guid> rowIds);
 
 	/// <summary>
 	/// Reads the rows a binding stores, as the package will ship them — not the live rows of the entity
@@ -325,7 +341,7 @@ internal sealed class PackageDataBindingWriter(
 	}
 
 	/// <inheritdoc />
-	public void SaveBinding(
+	public Guid SaveBinding(
 		PackageRef package,
 		string bindingName,
 		string entitySchemaName,
@@ -351,17 +367,19 @@ internal sealed class PackageDataBindingWriter(
 		DataBindingDbSchema schema,
 		IReadOnlyList<string> boundRecordIds,
 		Guid bindingUId,
-		StoredBindingShape storedShape) =>
-		SaveBindingCore(new BindingSaveRequest {
+		StoredBindingShape storedShape,
+		DataBindingColumnPolicy columnPolicy = null) =>
+		_ = SaveBindingCore(new BindingSaveRequest {
 			Package = package,
 			BindingName = bindingName,
 			EntitySchemaName = entitySchemaName,
 			Schema = schema,
 			BoundRecordIds = boundRecordIds,
-			ExistingBindingUId = bindingUId
+			ExistingBindingUId = bindingUId,
+			ColumnPolicy = columnPolicy
 		}, storedShape);
 
-	private void SaveBindingCore(BindingSaveRequest request, StoredBindingShape storedShape) {
+	private Guid SaveBindingCore(BindingSaveRequest request, StoredBindingShape storedShape) {
 		StoredBindingShape stored = storedShape;
 		if (stored is null && request.ExistingBindingUId.HasValue) {
 			// An explicit policy replaces the stored marks, so only the install type is needed then.
@@ -372,20 +390,37 @@ internal sealed class PackageDataBindingWriter(
 		if (effectivePolicy is null && stored is not null) {
 			effectivePolicy = stored.ToColumnPolicy(request.Schema, out IReadOnlyList<string> undeliveredKeys);
 			if (undeliveredKeys.Count > 0) {
-				logger.WriteWarning(
-					$"Data binding '{request.BindingName}' of package '{request.Package.Name}' stores key column(s) " +
-					$"{string.Join(", ", undeliveredKeys)} that this save no longer delivers, so it now keys on Id. " +
-					"Its 'update on install' marks are kept.");
+				logger.WriteWarning(BuildUndeliveredKeysWarning(request.BindingName, request.Package.Name, undeliveredKeys));
 			}
 		}
+		Guid bindingUId = request.ExistingBindingUId ?? Guid.NewGuid();
 		string requestBody = BuildSaveSchemaDataRequest(
-			request with { ColumnPolicy = effectivePolicy }, stored?.InstallType ?? DefaultInstallType);
+			request with { ColumnPolicy = effectivePolicy, ExistingBindingUId = bindingUId },
+			stored?.InstallType ?? DefaultInstallType);
 		SiteHttpResponse response = SiteCall.Post(applicationClient,
 			serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveSchemaData), requestBody);
 		DataServiceResponse.ThrowIfUnsuccessful(response, "SaveSchema");
+		// The save is committed here: a platform warning is reported, never thrown, so no caller replays it.
+		string platformWarning = DataServiceResponse.ReadSuccessWarning(response.Body);
+		if (!string.IsNullOrWhiteSpace(platformWarning)) {
+			logger.WriteWarning(
+				$"Data binding '{request.BindingName}' of package '{request.Package.Name}' was saved with a warning from "
+				+ $"the environment: {platformWarning}");
+		}
 		WarnIfPackageFolderIsNotUpdated(request.Package, request.BindingName,
 			request.ExistingBindingUId.HasValue ? BindingChange.Refreshed : BindingChange.Created);
+		return bindingUId;
 	}
+
+	/// <summary>Builds the warning for stored key columns a save no longer delivers, so the binding keys on Id.</summary>
+	/// <param name="bindingName">The binding folder name.</param>
+	/// <param name="packageName">The package that owns the binding.</param>
+	/// <param name="undeliveredKeys">The stored key columns the save does not deliver.</param>
+	internal static string BuildUndeliveredKeysWarning(string bindingName, string packageName,
+		IReadOnlyList<string> undeliveredKeys) =>
+		$"Data binding '{bindingName}' of package '{packageName}' stores key column(s) " +
+		$"{string.Join(", ", undeliveredKeys)} that this save no longer delivers, so it now keys on Id. " +
+		"Its 'update on install' marks are kept.";
 
 	// The binding delete is sent once and never retried.
 	private const int DeleteBindingAttempts = 1;
@@ -566,6 +601,25 @@ internal sealed class PackageDataBindingWriter(
 		return response.Rows.Any(row => !string.IsNullOrWhiteSpace(row.Id));
 	}
 
+	/// <inheritdoc />
+	public IReadOnlyCollection<Guid> FindExistingRowIds(string schemaName, IReadOnlyCollection<Guid> rowIds) {
+		if (rowIds.Count == 0) {
+			return [];
+		}
+		EntityRowIdResponse response = SelectQueryHelper.ExecuteSelectQuery<EntityRowIdResponse>(
+			applicationClient, serviceUrlBuilder,
+			SelectQueryHelper.BuildSelectQueryWithInFilter(
+				schemaName,
+				[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")],
+				"Id",
+				rowIds.Select(id => id.ToString()).ToList(),
+				SelectQueryHelper.GuidDataValueType));
+		return response.Rows
+			.Select(row => Guid.TryParse(row.Id, out Guid id) ? id : Guid.Empty)
+			.Where(id => id != Guid.Empty)
+			.ToHashSet();
+	}
+
 	/// <summary>Builds the SaveSchema payload for a package data binding with the default install type.</summary>
 	internal static string BuildSaveSchemaDataRequest(
 		PackageRef packageRef,
@@ -640,8 +694,15 @@ internal sealed class PackageDataBindingWriter(
 		return JsonSerializer.Serialize(payload);
 	}
 
-	/// <summary>Resolves a runtime column's data-value-type identifier for the binding payload.</summary>
+	/// <summary>
+	/// Resolves a column's data-value-type identifier for the binding payload: the identifier the caller already
+	/// decided (the type a binding stores, or the designer type of a binary column) when there is one, otherwise the
+	/// identifier of its runtime type.
+	/// </summary>
 	internal static Guid ResolveBindingDataTypeValueUId(DataBindingSchemaColumn column) {
+		if (column.TemplateDataTypeValueUId is { } decided && decided != Guid.Empty) {
+			return decided;
+		}
 		try {
 			return DataValueTypeMap.FromRuntimeValueType(column.DataValueType);
 		}
@@ -740,7 +801,8 @@ internal sealed class PackageDataBindingWriter(
 					new SelectQueryHelper.SelectQueryColumnDefinition("PackageSchemaColumnUId", "ColumnUId"),
 					new SelectQueryHelper.SelectQueryColumnDefinition("ColumnName", "ColumnName"),
 					new SelectQueryHelper.SelectQueryColumnDefinition("IsKey", "IsKey"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("IsForceUpdate", "IsForceUpdate")
+					new SelectQueryHelper.SelectQueryColumnDefinition("IsForceUpdate", "IsForceUpdate"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("DataValueTypeUId", "DataValueTypeUId")
 				],
 				[
 					new SelectQueryHelper.SelectQueryFilterDefinition(
@@ -750,7 +812,7 @@ internal sealed class PackageDataBindingWriter(
 			registrationRow.InstallType,
 			columns.Rows
 				.Select(column => new StoredBindingColumn(
-					column.ColumnUId, column.ColumnName, column.IsKey, column.IsForceUpdate))
+					column.ColumnUId, column.ColumnName, column.IsKey, column.IsForceUpdate, column.DataValueTypeUId))
 				.ToList());
 	}
 
@@ -784,6 +846,9 @@ internal sealed class PackageDataBindingWriter(
 
 		[JsonPropertyName("IsForceUpdate")]
 		public bool IsForceUpdate { get; init; }
+
+		[JsonPropertyName("DataValueTypeUId")]
+		public Guid DataValueTypeUId { get; init; }
 	}
 
 	private sealed class EntityRowIdResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
@@ -866,7 +931,10 @@ internal sealed record StoredBindingShape(int InstallType, IReadOnlyList<StoredB
 /// <param name="Name">The stored column name; it may be stale or empty.</param>
 /// <param name="IsKey">Whether an install matches target rows on this column.</param>
 /// <param name="IsForceUpdate">Whether an install overwrites this column on an existing target row.</param>
-internal sealed record StoredBindingColumn(Guid UId, string Name, bool IsKey, bool IsForceUpdate);
+/// <param name="DataValueTypeUId">The data-value type the binding stores for the column; <see cref="Guid.Empty"/> when
+/// it was not read.</param>
+internal sealed record StoredBindingColumn(
+	Guid UId, string Name, bool IsKey, bool IsForceUpdate, Guid DataValueTypeUId = default);
 
 /// <summary>One binding save: the target binding, the rows and columns it delivers, and its column policy.</summary>
 internal sealed record BindingSaveRequest {

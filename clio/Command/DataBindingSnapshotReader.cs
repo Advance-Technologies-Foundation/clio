@@ -54,7 +54,7 @@ internal sealed class DataBindingSnapshotReader(
 
 	/// <summary>The marks the platform trims before it parses a stored snapshot: a byte-order mark and a zero-width
 	/// space.</summary>
-	private static readonly char[] SnapshotLeadingMarks = ['﻿', '​'];
+	internal static readonly char[] SnapshotLeadingMarks = ['﻿', '​'];
 
 	/// <inheritdoc />
 	public DataBindingSnapshot Read(string packageName, string bindingName) {

@@ -732,6 +732,23 @@ Record file attachments:
   read that record before you upload again. Use it instead of `odata-create` for a file: OData cannot
   write the binary `Data` column, and `odata-create` names such a column and points to `upload-file`.
 
+MS Word printable templates:
+
+- `upload-printable-template`
+  Upload a local `.docx` as the template of an MS Word printable. Takes `environment-name`,
+  `printable-id` (the `templateId` from `list-printables`) and an absolute `file-name`. Replaces the
+  template (`Destructive=true`, idempotent). Requires forms-auth credentials; the file must fit the
+  smaller of 10 MB and `FileImportMaxFileSize`.
+- `download-printable-template`
+  Save the printable's `.docx` template to a new absolute `file-name`; never overwrites.
+- `generate-printable`
+  Generate the printable for one `record-id` and save the `.docx` or `.pdf` to a new absolute
+  `file-name`; the format comes from the document.
+- `list-printables`
+  List the MS Word printables with their ids, optionally for one entity (`entity-name`).
+
+All three file tools return `file-name`, `byte-count`, `format` and `sha256`, never the content.
+
 ### 6. Workspace Bootstrap And Local Delivery
 
 This part makes the MCP useful for real development work, not just runtime inspection.

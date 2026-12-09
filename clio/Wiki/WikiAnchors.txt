@@ -93,6 +93,10 @@ delete-theme:delete-theme
 set-user-theme:set-user-theme,apply-user-theme
 upload-file:upload-file
 upload-image:upload-image
+list-printables:list-printables
+upload-printable-template:upload-printable-template
+download-printable-template:download-printable-template
+generate-printable:generate-printable
 set-background-image:set-background-image
 set-logo:set-logo
 get-build-info:get-build-info,bi,buildinfo

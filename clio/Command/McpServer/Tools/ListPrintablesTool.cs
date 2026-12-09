@@ -37,15 +37,16 @@ public sealed class ListPrintablesTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"List the MS Word printables (reports) registered in a Creatio environment, optionally filtered " +
-		"by the entity they are attached to (directly or via their section module). " +
+		"Lists the MS Word printables of an environment. It lists the printables (reports) registered in the " +
+		"environment, optionally filtered by the entity they are attached to (directly or via their section module). " +
 		"Use this BEFORE authoring a direct-mode crt.PrintablesRequest: fill templateId and " +
 		"printableCaption ONLY from this probe's results — NEVER invent or guess a template GUID; " +
 		"an invented id prints nothing and a half-configured button is a silent no-op. " +
 		"When the result is empty or ambiguous, ask the user or author the declarative menu mode " +
 		"(dataSourceName only) instead. Each returned item carries templateId / printableCaption / " +
 		"convertInPDF named exactly like the request parameters they fill, plus showInCard / " +
-		"showInSection visibility flags. " +
+		"showInSection visibility flags. templateId is also the printable-id that upload-printable-template, " +
+		"download-printable-template and generate-printable take. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ListPrintablesResponse ListPrintables(
 		[Description("Parameters: entity-name (optional entity schema name filter, e.g. 'Contact'); environment-name preferred; uri/login/password emergency fallback only.")]

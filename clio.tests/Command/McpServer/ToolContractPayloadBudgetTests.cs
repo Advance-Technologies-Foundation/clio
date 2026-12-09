@@ -195,6 +195,17 @@ public sealed class ToolContractPayloadBudgetTests {
 	// "Deletes a package." (its name already says pkg and remote). The resident sentence the toolkit mirrors
 	// and the (D) sentence are unchanged. Both payments together: measured 18650, 38 under; the object index
 	// grows by the one new entry, still under its ceiling without a re-pin.
+	// upload-printable-template, download-printable-template and generate-printable (ENG-109311), three more lines,
+	// measured 18860 (172 over) with the list-printables description change. Paid by purpose lines, not the ceiling:
+	// the three new purposes are short ("Uploads a printable template.", "Saves a printable template.", "Generates a
+	// printable document."; an apostrophe costs 6 bytes, because the encoder escapes it), and first sentences that the
+	// 48-character cut truncated were shortened to fit it, the rest of each old first sentence moved to the next one:
+	// the data-binding family the same ticket changes (create-data-binding, create-data-binding-db,
+	// add-data-binding-row, remove-data-binding-row, remove-data-binding-row-db, upsert-data-binding-row-db,
+	// read-data-binding-db), list-printables, and the file-transfer siblings of the new tools
+	// (download-sys-setting-file, upload-file, upload-image, odata-read-to-file, execute-esq-to-file,
+	// get-component-info-to-file, get-request-info-to-file, list-entity-client-schemas-to-file). Measured 18686,
+	// 2 under; the object index above measured 49357, under its ceiling without a re-pin.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

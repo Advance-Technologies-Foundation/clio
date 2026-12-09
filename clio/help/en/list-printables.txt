@@ -1,0 +1,23 @@
+list-printables
+List the MS Word printables of a Creatio environment with their ids.
+
+Usage:
+  clio list-printables [--entity-name <EntitySchemaName>] -e <environment>
+
+--entity-name  Optional. Only the printables of this entity schema (for example Contact),
+               attached directly (SysEntitySchema) or through their section module.
+               Case-insensitive. Omitted: every MS Word printable of the environment.
+-e             Registered Creatio environment. Standard environment/authentication options apply.
+
+Reads SysModuleReport printables of type MS Word with one DataService query; read-only,
+no ClioGate required. Printables are ordered by caption.
+Prints one line per printable:
+  Printable: <caption> | templateId: <id> | Entity: <entity> | PDF: <True|False> | Card: <True|False> | Section: <True|False>
+Entity is the directly attached entity, or the section module's entity when there is none.
+Prints "No printables found." when nothing matches.
+templateId is the printable-id that upload-printable-template, download-printable-template
+and generate-printable take.
+
+MCP: list-printables through clio-run. Its JSON result carries templateId,
+printableCaption, convertInPDF, showInCard, showInSection, entitySchemaName and
+moduleEntitySchemaName for each printable.

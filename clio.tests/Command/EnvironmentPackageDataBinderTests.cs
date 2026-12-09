@@ -452,6 +452,23 @@ public sealed class EnvironmentPackageDataBinderTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("Keeps its fixed column list and surfaces the platform warning of a successful SaveSchema.")]
+	public void BindSysSettingsValue_Should_Surface_A_Platform_Warning_From_A_Successful_Save() {
+		// Arrange
+		DeliveryEnvironment environment = DeliveryEnvironment.WithBrandedLogos();
+		environment.SaveSchemaResponse = """{"success":true,"errorInfo":{"message":"The record is already bound in package Other."}}""";
+		IPackageDataBinder sut = CreateBinderFor(environment);
+
+		// Act
+		sut.BindSysSettingsValue(LoginLogoCode);
+
+		// Assert
+		environment.WriterLogger.Received().WriteWarning(Arg.Is<string>(message =>
+			message.Contains("already bound in package Other")));
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Surfaces a rejected SaveSchema instead of reporting the folder as delivered.")]
 	public void BindSysSettingsValue_Should_Throw_When_SaveSchema_Is_Rejected() {
 		// Arrange
@@ -1296,6 +1313,9 @@ public sealed class EnvironmentPackageDataBinderTests {
 		public IReadOnlyList<string> DeletedBindingNames() =>
 			DeleteBodies.Select(body => ReadJsonString(body, "packageSchemaDataName")).ToList();
 
+		/// <summary>The logger the binding writer reports to, so a test can read the warnings it surfaces.</summary>
+		public ILogger WriterLogger { get; } = Substitute.For<ILogger>();
+
 		public IPackageDataBinder CreateBinder() {
 			IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
 			applicationClient
@@ -1313,7 +1333,7 @@ public sealed class EnvironmentPackageDataBinderTests {
 				serviceUrlBuilder,
 				new PackageDataBindingWriter(
 					applicationClient, serviceUrlBuilder, targetResolver, CreateSchemaClient(),
-					CreateDisabledFileDesignMode(), Substitute.For<ILogger>()),
+					CreateDisabledFileDesignMode(), WriterLogger),
 				targetResolver,
 				Substitute.For<ILogger>());
 		}

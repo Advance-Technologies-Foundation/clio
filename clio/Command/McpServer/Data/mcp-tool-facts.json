@@ -125,6 +125,9 @@
   "download-configuration-by-environment": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
+  "download-printable-template": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "write"}
+  ]},
   "download-sys-setting-file": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "file-name", "kind": "file", "access": "write"}
   ]},
@@ -152,6 +155,9 @@
   "find-empty-iis-port": {"effect": "read", "rebuilds-environment": false, "scope": "machine", "connections": "none"},
   "find-entity-schema": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "finish-hotfix": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "generate-printable": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "write"}
+  ]},
   "generate-process-model": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "destination-path", "kind": "file-or-folder", "access": "write"}
   ]},
@@ -519,6 +525,9 @@
   "update-theme": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "update-toolkit": {"effect": "change", "rebuilds-environment": false, "scope": "machine", "connections": "none", "host-paths": [
       {"argument": "repo", "kind": "folder", "access": "read", "or": "url"}
+  ]},
+  "upload-printable-template": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "read"}
   ]},
   "upload-file": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "file", "kind": "file", "access": "read"}

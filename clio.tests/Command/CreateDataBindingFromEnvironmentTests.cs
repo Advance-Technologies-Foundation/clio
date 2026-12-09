@@ -160,6 +160,46 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 	}
 
 	[Test]
+	[Description("Copies a stored File column and its base64 value as they are, so the template file of a printable reaches the package folder.")]
+	public void Execute_ShouldCopyStoredFileColumnAndValue_WhenFromEnvironment() {
+		// Arrange
+		const string fileTypeUId = "ba40cfc5-f554-4c26-8f57-1bb29cf43c4e";
+		const string fileColumnUId = "52d2c1a2-6b0e-4b8a-9d0b-6c2a7d0e1f11";
+		string templateBase64 = Convert.ToBase64String([0x50, 0x4B, 0x03, 0x04]);
+		string storedData = "{\"PackageData\":[{\"Row\":[{\"SchemaColumnUId\":\"ae0e45ca-c495-4fe7-a39d-3ab7278e1617\","
+			+ "\"Value\":\"68b50750-f294-4211-aee8-c5288b29ecb5\"},{\"SchemaColumnUId\":\"" + fileColumnUId
+			+ "\",\"Value\":\"" + templateBase64 + "\"}]}]}";
+		_registrationRowsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object> {
+				["Id"] = RegistrationId,
+				["UId"] = BindingUId,
+				["Name"] = BindingName,
+				["InstallType"] = 0,
+				["SchemaUId"] = "363c2008-c733-407d-9b01-9e6a7cd9a77a",
+				["SchemaName"] = "SysDetail",
+				["Data"] = storedData
+			}
+		});
+		_localizationRowsJson = "[]";
+		_columnRowsJson = JsonSerializer.Serialize(new[] {
+			ColumnRow("ae0e45ca-c495-4fe7-a39d-3ab7278e1617", "Id", isKey: true, isForceUpdate: false,
+				"23018567-a13c-4320-8687-fd6f9e3699bd"),
+			ColumnRow(fileColumnUId, "File", isKey: false, isForceUpdate: false, fileTypeUId)
+		});
+
+		// Act
+		int result = _command.Execute(FromEnvironmentOptions());
+
+		// Assert
+		result.Should().Be(0, because: "the binding exists on the environment");
+		ReadBindingFile("data.json").Should().Contain(templateBase64,
+			because: "the stored template bytes are copied as they are");
+		JsonNode.Parse(ReadBindingFile("descriptor.json"))!["Descriptor"]!["Columns"]!.AsArray()
+			.Single(column => column!["ColumnName"]!.GetValue<string>() == "File")!["DataTypeValueUId"]!
+			.GetValue<string>().Should().Be(fileTypeUId, because: "the stored File type is kept, not re-derived");
+	}
+
+	[Test]
 	[Description("Writes data.json and each culture's Localization file verbatim from the stored snapshots, skips a culture whose snapshot has no rows, and writes an empty filter.json.")]
 	public void Execute_ShouldWriteStoredSnapshotsVerbatim_WhenFromEnvironment() {
 		// Arrange

@@ -70,6 +70,13 @@ automatically.
 For image-content columns, pass either a base64
 string or a local file path inside the workspace and
 clio encodes the file
+--force-update-columns Comma-separated columns an install overwrites on an
+environment that already has the row: the complete set of
+"update on install" marks, replacing the ones in the existing
+descriptor.json. The key column cannot be listed; every listed
+column must be in the binding. "" clears every mark.
+Omitted: the marks of the existing descriptor are kept.
+Cannot be combined with --from-environment
 --localizations        Optional JSON object keyed by culture and column name
 --from-environment     Write the existing DB binding --binding-name of --package
 from the environment, as the platform package export does.
@@ -101,6 +108,9 @@ clio create-data-binding -e dev --package Custom --schema UsrImageBinding --work
 # Create a binding with explicit lookup display text
 clio create-data-binding -e dev --package Custom --schema UsrLookupBinding --values "{\"Code\":\"UsrLookupBinding\",\"UsrStatus\":{\"value\":\"b659d704-3955-e011-981f-00155d043204\",\"displayValue\":\"In Progress\"}}"
 
+# Regenerate a binding and mark Name and Description to be updated on install
+clio create-data-binding -e dev --package Custom --schema UsrCustomEntity --force-update-columns Name,Description
+
 # Write the DB binding UsrStatus_Custom of package Custom to disk (file system mode)
 clio create-data-binding -e dev --package Custom --binding-name UsrStatus_Custom --from-environment
 ```
@@ -125,6 +135,12 @@ not the package directory. Clio resolves packages/{package-name} beneath that ro
 - If the target binding folder already exists for another schema, the
 command fails instead of overwriting it
 - filter.json is always created as an empty file
+- Runtime column types follow the platform DataValueType codes: Binary and File (13), image content (14), image reference (16), Float1-Float4 (31-34), Float8 (40), and Float0, Money0, Money1 and Money3 (47-50, decimal) are supported. HashText (23), SecureText (24) and CompositeObjectList (39) are refused with a reason; other codes are unsupported
+- Without --values (template mode), a column of an unsupported type is skipped with a warning naming it; --values that names an unsupported column still fails
+- Binary and File columns: the descriptor type comes from the designer schema (File or Binary; Binary with a warning when the designer schema cannot be read). The value is a base64 string or the path of a file inside --workspace-path, which clio encodes to base64. A path outside the workspace, through a symbolic link or a junction, or to a missing file is refused and named; a valid base64 value is kept as it is
+- --from-environment copies a stored File column and its base64 value as stored
+- Regenerating a binding that has Float or image columns may change its data.json or descriptor.json, because their column type UIds are now written correctly
+- --force-update-columns is the complete set of "update on install" marks and replaces those of the existing descriptor.json; the primary column stays the key and cannot be listed, and every listed column must be a descriptor column. "" clears every mark, and one warning names the cleared columns. Both checks run before any file is written. Without the option, regenerating keeps the marks of the existing descriptor.json (earlier versions reset them to false)
 - --from-environment reads the binding's stored registration (SysPackageSchemaData),
 its columns (SysPackageSchemaDataColumn) and its culture snapshots (SysPackageDataLcz),
 which is what the package export writes. Everything is read before anything is

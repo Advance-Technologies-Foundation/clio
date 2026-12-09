@@ -10,12 +10,11 @@ using static Clio.Package.SelectQueryHelper;
 namespace Clio.Command;
 
 /// <summary>
-/// Options for listing the printables (reports) registered in a Creatio environment.
-/// MCP-only surface: the hidden verb documents the canonical name (and satisfies the
-/// command-docs gate) without being registered in the CLI parser — consumed by the
-/// <c>list-printables</c> probe tool. OOTB button-action requests initiative (ENG-93187).
+/// Options for listing the MS Word printables (reports) registered in a Creatio environment. The verb is a public CLI
+/// command and backs the <c>list-printables</c> MCP probe tool; its <c>templateId</c> is the printable id the template
+/// commands take.
 /// </summary>
-[Verb("list-printables", Hidden = true, HelpText = "List MS Word printables registered in a Creatio environment (MCP probe surface)")]
+[Verb("list-printables", HelpText = "List the MS Word printables of a Creatio environment with their ids")]
 public class ListPrintablesOptions : RemoteCommandOptions {
 	/// <summary>
 	/// Gets or sets the optional entity schema name filter (e.g. <c>Contact</c>).
@@ -23,6 +22,7 @@ public class ListPrintablesOptions : RemoteCommandOptions {
 	/// <c>SysEntitySchema</c> or through their section module — are returned;
 	/// when blank, every MS Word printable of the environment is returned.
 	/// </summary>
+	[Option("entity-name", Required = false, HelpText = "Only the printables of this entity schema (for example Contact), attached directly or through its section")]
 	public string? EntityName { get; set; }
 }
 

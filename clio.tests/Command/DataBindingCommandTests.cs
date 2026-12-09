@@ -26,10 +26,15 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 	private IApplicationClient _applicationClient = null!;
 	private ILogger _logger = null!;
 	private IWorkspacePathBuilder _workspacePathBuilder = null!;
+	private IBindingBinaryColumnTypeResolver _binaryColumnTypeResolver = null!;
+	private static readonly Guid FileTypeUId = Guid.Parse("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e");
+	private static readonly Guid BinaryTypeUId = Guid.Parse("b7342b7a-5dde-40de-aa7c-24d2a57b3202");
 
 	public override void Setup() {
 		base.Setup();
 		_command = Container.GetRequiredService<CreateDataBindingCommand>();
+		_binaryColumnTypeResolver.Resolve(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Guid>())
+			.Returns((BinaryTypeUId, true));
 	}
 
 	public override void TearDown() {
@@ -37,6 +42,7 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 		_applicationClient.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
 		_workspacePathBuilder.ClearReceivedCalls();
+		_binaryColumnTypeResolver.ClearReceivedCalls();
 	}
 
 	protected override MockFileSystem CreateFs() {
@@ -238,6 +244,271 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 		containerBuilder.AddTransient(_ => _logger);
 		containerBuilder.AddTransient(_ => _workspacePathBuilder);
 		containerBuilder.AddTransient(_ => serviceUrlBuilder);
+		_binaryColumnTypeResolver = Substitute.For<IBindingBinaryColumnTypeResolver>();
+		containerBuilder.AddTransient(_ => _binaryColumnTypeResolver);
+	}
+
+	private void ArrangeExistingSysSettingsMarks(params string[] markedColumns) {
+		var columns = markedColumns.Select(column => new Dictionary<string, object> {
+			["ColumnName"] = column, ["IsForceUpdate"] = true, ["IsKey"] = false
+		});
+		string descriptor = JsonSerializer.Serialize(new Dictionary<string, object> {
+			["Descriptor"] = new Dictionary<string, object> {
+				["UId"] = "dd30882b-d0c4-448c-a885-e19cd9d723de",
+				["Name"] = BindingName,
+				["Schema"] = new Dictionary<string, object> { ["Name"] = "SysSettings" },
+				["Columns"] = columns
+			}
+		});
+		FileSystem.AddFile(WorkspacePath("packages", PackageName, "Data", BindingName, "descriptor.json"),
+			new MockFileData(descriptor));
+	}
+
+	private Dictionary<string, bool> ReadDescriptorMarks() {
+		using JsonDocument descriptor = JsonDocument.Parse(FileSystem.File.ReadAllText(
+			WorkspacePath("packages", PackageName, "Data", BindingName, "descriptor.json")));
+		return descriptor.RootElement.GetProperty("Descriptor").GetProperty("Columns").EnumerateArray().ToDictionary(
+			column => column.GetProperty("ColumnName").GetString()!,
+			column => column.GetProperty("IsForceUpdate").GetBoolean());
+	}
+
+	private static CreateDataBindingOptions SysSettingsMarksOptions(string[]? forceUpdateColumns) => new() {
+		PackageName = PackageName,
+		SchemaName = "SysSettings",
+		ValuesJson = """{"Code":"UsrTestSetting","Name":"Test setting"}""",
+		ForceUpdateColumns = forceUpdateColumns
+	};
+
+	[Test]
+	[Description("Writes the requested 'update on install' marks into the descriptor of a new local binding.")]
+	public void Execute_Should_Write_The_Requested_Marks_Into_The_Descriptor() {
+		// Arrange
+		CreateDataBindingOptions options = SysSettingsMarksOptions(["Name"]);
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "marking a bound column is a supported call");
+		Dictionary<string, bool> marks = ReadDescriptorMarks();
+		marks["Name"].Should().BeTrue(because: "the listed column is updated on install");
+		marks["Code"].Should().BeFalse(because: "a column the list omits carries no mark");
+	}
+
+	[Test]
+	[Description("Replaces the marks of the existing descriptor with the requested ones and warns about the mark it cleared.")]
+	public void Execute_Should_Replace_The_Descriptor_Marks_And_Warn_About_A_Cleared_One() {
+		// Arrange
+		ArrangeExistingSysSettingsMarks("Code");
+
+		// Act
+		int result = _command.Execute(SysSettingsMarksOptions(["Name"]));
+
+		// Assert
+		result.Should().Be(0, because: "replacing the marks of an existing binding is a supported call");
+		Dictionary<string, bool> marks = ReadDescriptorMarks();
+		marks["Name"].Should().BeTrue(because: "the list is the complete set of marks");
+		marks["Code"].Should().BeFalse(because: "a stored mark the list omits is cleared");
+		LoggedWarnings().Should().Contain(warning => warning.Contains("'Code'") && warning.Contains("on install"),
+			because: "each cleared mark is named");
+	}
+
+	[Test]
+	[Description("Clears every mark of the existing descriptor when force-update-columns is given as an empty value.")]
+	public void Execute_Should_Clear_Every_Descriptor_Mark_When_The_List_Is_Empty() {
+		// Arrange
+		ArrangeExistingSysSettingsMarks("Code", "Name");
+
+		// Act
+		int result = _command.Execute(SysSettingsMarksOptions([""]));
+
+		// Assert
+		result.Should().Be(0, because: "clearing the marks is a supported call");
+		ReadDescriptorMarks().Values.Should().OnlyContain(mark => !mark, because: "an empty list clears every mark");
+		LoggedWarnings().Should().Contain(warning => warning.Contains("'Code'") && warning.Contains("'Name'"),
+			because: "every cleared mark is named");
+	}
+
+	[Test]
+	[Description("Keeps the marks of the existing descriptor when force-update-columns is omitted, instead of resetting them.")]
+	public void Execute_Should_Keep_The_Descriptor_Marks_When_The_Option_Is_Omitted() {
+		// Arrange
+		ArrangeExistingSysSettingsMarks("Name");
+
+		// Act
+		int result = _command.Execute(SysSettingsMarksOptions(null));
+
+		// Assert
+		result.Should().Be(0, because: "regenerating a binding without marks is a supported call");
+		ReadDescriptorMarks()["Name"].Should().BeTrue(because: "an omitted option keeps the stored marks");
+	}
+
+	[TestCase("Id", "key columns")]
+	[TestCase("Description", "not bound")]
+	[Description("Refuses force-update-columns that names the key column or a column the local binding does not carry, and writes nothing.")]
+	public void Execute_Should_Refuse_A_Key_Or_Unbound_Column_In_The_Marks(string column, string reason) {
+		// Arrange
+		CreateDataBindingOptions options = SysSettingsMarksOptions([column]);
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a mark on a key or an unbound column cannot be written");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains($"'{column}'") && message.Contains(reason)));
+		FileSystem.Directory.Exists(WorkspacePath("packages", PackageName, "Data", BindingName)).Should().BeFalse(
+			because: "the marks are checked before any file is written");
+	}
+
+	[Test]
+	[Description("Refuses force-update-columns together with from-environment, which writes the stored marks as they are.")]
+	public void Execute_Should_Refuse_Marks_With_From_Environment() {
+		// Arrange
+		CreateDataBindingOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = BindingName, FromEnvironment = true,
+			ForceUpdateColumns = ["Name"]
+		};
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "an exported binding keeps its stored marks");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains("--force-update-columns")));
+	}
+
+	private static CreateDataBindingOptions BinaryBindingOptions(Dictionary<string, string>? values) => new() {
+		Environment = "dev",
+		PackageName = PackageName,
+		SchemaName = "UsrBinaryBinding",
+		ValuesJson = values is null ? null : JsonSerializer.Serialize(values)
+	};
+
+	private Guid ReadDescriptorColumnType(string bindingName, string columnName) {
+		using JsonDocument descriptor = JsonDocument.Parse(FileSystem.File.ReadAllText(
+			WorkspacePath("packages", PackageName, "Data", bindingName, "descriptor.json")));
+		JsonElement column = descriptor.RootElement.GetProperty("Descriptor").GetProperty("Columns").EnumerateArray()
+			.Single(item => item.GetProperty("ColumnName").GetString() == columnName);
+		return column.GetProperty("DataTypeValueUId").GetGuid();
+	}
+
+	private IEnumerable<string> LoggedWarnings() =>
+		_logger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
+			.Select(call => call.GetArguments()[0]?.ToString() ?? string.Empty);
+
+	[Test]
+	[Description("Writes a binary column of designer type File with the File type identifier and the bytes of a workspace file as base64.")]
+	public void Execute_Should_Write_A_File_Column_From_A_Workspace_File_With_The_Designer_Type() {
+		// Arrange
+		_binaryColumnTypeResolver.Resolve("UsrBinaryBinding", "UsrFile", Arg.Any<Guid>()).Returns((FileTypeUId, true));
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrFile"] = Path.Combine("assets", "icon.png")
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a binary column filled from a workspace file is a supported value");
+		ReadDescriptorColumnType("UsrBinaryBinding", "UsrFile").Should().Be(FileTypeUId,
+			because: "the runtime reports File and Binary alike, so the designer type decides the identifier");
+		string dataJson = FileSystem.File.ReadAllText(WorkspacePath("packages", PackageName, "Data", "UsrBinaryBinding", "data.json"));
+		dataJson.Should().Contain("\"Value\": \"AQID\"",
+			because: "the file bytes are written as base64");
+		LoggedWarnings().Should().NotContain(message => message.Contains("UsrFile"),
+			because: "the designer answered, so there is nothing to warn about");
+	}
+
+	[Test]
+	[Description("Falls back to the Binary type identifier with a warning when the designer schema cannot tell File from Binary.")]
+	public void Execute_Should_Bind_A_Binary_Column_As_Binary_With_A_Warning_When_The_Designer_Does_Not_Answer() {
+		// Arrange
+		_binaryColumnTypeResolver.Resolve("UsrBinaryBinding", "UsrFile", Arg.Any<Guid>()).Returns((BinaryTypeUId, false));
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrFile"] = Convert.ToBase64String([7, 7])
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a base64 binary value needs no designer read to be written");
+		ReadDescriptorColumnType("UsrBinaryBinding", "UsrFile").Should().Be(BinaryTypeUId,
+			because: "Binary is the map default for runtime 13");
+		LoggedWarnings().Should().Contain(message => message.Contains("UsrFile") && message.Contains("Binary"),
+			because: "the caller must know the column type was not read from the designer");
+	}
+
+	[Test]
+	[Description("Refuses a binary value that names a file outside the workspace, naming the path.")]
+	public void Execute_Should_Refuse_A_Binary_File_Outside_The_Workspace() {
+		// Arrange
+		string outsideFile = Path.Combine(Path.GetTempPath(), "outside", "icon.png");
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrFile"] = outsideFile
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		AssertRefused(result, "must stay inside the workspace", "a binding reads files from its workspace only");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains(outsideFile)));
+	}
+
+	[Test]
+	[Description("Refuses a binary value that names a missing workspace file, naming the path.")]
+	public void Execute_Should_Refuse_A_Missing_Binary_File() {
+		// Arrange
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrFile"] = Path.Combine("assets", "missing.docx")
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		AssertRefused(result, "binary file was not found", "a missing file must not be written as its path text");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains("missing.docx")));
+	}
+
+	[Test]
+	[Description("Skips a column of a type a binding cannot carry in template mode, with a warning that names it, and still writes the binding.")]
+	public void Execute_Should_Skip_An_Unsupported_Column_With_A_Warning_In_Template_Mode() {
+		// Arrange
+		CreateDataBindingOptions options = BinaryBindingOptions(null);
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "template mode binds every column it can and skips the rest");
+		LoggedWarnings().Should().Contain(message => message.Contains("UsrObject"),
+			because: "the skipped column is named");
+		string descriptor = FileSystem.File.ReadAllText(WorkspacePath("packages", PackageName, "Data", "UsrBinaryBinding", "descriptor.json"));
+		descriptor.Should().NotContain("UsrObject", because: "a column of an unsupported type is not bound");
+		descriptor.Should().Contain("UsrFile", because: "a binary column is a supported column in template mode");
+	}
+
+	[Test]
+	[Description("Still fails when explicit values name a column of a type a binding cannot carry.")]
+	public void Execute_Should_Fail_When_Values_Name_An_Unsupported_Column() {
+		// Arrange
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrObject"] = "value"
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		AssertRefused(result, "'15'", "a column the caller asked for explicitly is not silently dropped");
 	}
 
 	[Test]
@@ -651,6 +922,41 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 	}
 	""";
 
+	private const string BinaryBindingSchemaResponseJson = """
+	{
+	  "schema": {
+	    "columns": {
+	      "Items": {
+	        "ae0e45ca-c495-4fe7-a39d-3ab7278e1617": {
+	          "uId": "ae0e45ca-c495-4fe7-a39d-3ab7278e1617",
+	          "name": "Id",
+	          "dataValueType": 0
+	        },
+	        "736c30a7-c0ec-4fa9-b034-2552b319b633": {
+	          "uId": "736c30a7-c0ec-4fa9-b034-2552b319b633",
+	          "name": "Name",
+	          "dataValueType": 28
+	        },
+	        "88888888-8888-8888-8888-888888888888": {
+	          "uId": "88888888-8888-8888-8888-888888888888",
+	          "name": "UsrFile",
+	          "dataValueType": 13
+	        },
+	        "99999999-9999-9999-9999-999999999999": {
+	          "uId": "99999999-9999-9999-9999-999999999999",
+	          "name": "UsrObject",
+	          "dataValueType": 15
+	        }
+	      }
+	    },
+	    "primaryColumnUId": "ae0e45ca-c495-4fe7-a39d-3ab7278e1617",
+	    "uId": "12121212-1212-1212-1212-121212121212",
+	    "name": "UsrBinaryBinding"
+	  },
+	  "success": true
+	}
+	""";
+
 	private const string ImageBindingSchemaResponseJson = """
 	{
 	  "schema": {
@@ -669,7 +975,7 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 	        "66666666-6666-6666-6666-666666666666": {
 	          "uId": "66666666-6666-6666-6666-666666666666",
 	          "name": "UsrImage",
-	          "dataValueType": 13
+	          "dataValueType": 14
 	        }
 	      }
 	    },
@@ -729,6 +1035,10 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 
 		if (requestBody.Contains("\"Name\":\"UsrImageBinding\"", StringComparison.Ordinal)) {
 			return ImageBindingSchemaResponseJson;
+		}
+
+		if (requestBody.Contains("\"Name\":\"UsrBinaryBinding\"", StringComparison.Ordinal)) {
+			return BinaryBindingSchemaResponseJson;
 		}
 
 		if (requestBody.Contains("\"Name\":\"UsrStatus\"", StringComparison.Ordinal)) {
