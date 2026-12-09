@@ -695,6 +695,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`download-printable-template`](docs/commands/download-printable-template.md) - Save the .docx template of an MS Word printable to a new file
 <a id="generate-printable"></a>
 - [`generate-printable`](docs/commands/generate-printable.md) - Generate an MS Word printable for one record and save the .docx or .pdf to a new file
+<a id="bind-printable"></a>
+- [`bind-printable`](docs/commands/bind-printable.md) - Bind MS Word printables, their table parts and templates into a package (destructive)
 
 ## Record rights
 

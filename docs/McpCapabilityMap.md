@@ -746,6 +746,11 @@ MS Word printable templates:
   `file-name`; the format comes from the document.
 - `list-printables`
   List the MS Word printables with their ids, optionally for one entity (`entity-name`).
+- `bind-printable`
+  Bind MS Word printables, their table parts and templates into `package-name` as
+  `SysModuleReport_<Entity>` and `SysModuleReportTable_<Entity>`. Takes `printable-id` (array) or
+  `entity-name`. Refuses a non-editable package, a row bound in another editable package and a column
+  outside the package's dependencies before any save; a re-run adds ids (`Destructive=true`, idempotent).
 
 All three file tools return `file-name`, `byte-count`, `format` and `sha256`, never the content.
 

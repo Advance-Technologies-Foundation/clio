@@ -15,8 +15,8 @@ Prints one line per printable:
   Printable: <caption> | templateId: <id> | Entity: <entity> | PDF: <True|False> | Card: <True|False> | Section: <True|False>
 Entity is the directly attached entity, or the section module's entity when there is none.
 Prints "No printables found." when nothing matches.
-templateId is the printable-id that upload-printable-template, download-printable-template
-and generate-printable take.
+templateId is the printable-id that upload-printable-template, download-printable-template,
+generate-printable and bind-printable take.
 
 MCP: list-printables through clio-run. Its JSON result carries templateId,
 printableCaption, convertInPDF, showInCard, showInSection, entitySchemaName and

@@ -128,6 +128,33 @@ internal interface IPackageDataBindingWriter {
 		DataBindingColumnPolicy columnPolicy = null);
 
 	/// <summary>
+	/// Creates or refreshes a binding like <see cref="SaveBinding"/>, with <paramref name="installType"/> instead of the
+	/// stored install type, so a caller that owns the binding's settings can reset a reused binding.
+	/// </summary>
+	/// <param name="package">The package that receives the binding.</param>
+	/// <param name="bindingName">The binding folder name.</param>
+	/// <param name="entitySchemaName">Name of the entity schema the binding delivers.</param>
+	/// <param name="schema">The projected schema describing the columns the binding delivers.</param>
+	/// <param name="boundRecordIds">Ids of the rows the binding delivers.</param>
+	/// <param name="existingBindingUId">UId of the binding to update in place, or null to create one.</param>
+	/// <param name="columnPolicy">The key and "update on install" marks to save.</param>
+	/// <param name="installType">The install type to save.</param>
+	/// <param name="warnings">Receives the warnings of the save (the environment's own save warning and the package
+	/// folder warning) instead of the log, so the caller can return them with its result.</param>
+	/// <returns>The UId of the saved binding.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the environment rejects the save.</exception>
+	Guid SaveBindingWithInstallType(
+		PackageRef package,
+		string bindingName,
+		string entitySchemaName,
+		DataBindingDbSchema schema,
+		IReadOnlyList<string> boundRecordIds,
+		Guid? existingBindingUId,
+		DataBindingColumnPolicy columnPolicy,
+		int installType,
+		ICollection<string> warnings);
+
+	/// <summary>
 	/// Re-saves the existing binding <paramref name="bindingUId"/> with a stored shape the caller read with
 	/// <see cref="ReadStoredShape"/> before it changed any row, so a failed read cannot leave a changed row behind
 	/// a stale binding. Keeps the stored install type, key and "update on install" marks, as
@@ -360,6 +387,29 @@ internal sealed class PackageDataBindingWriter(
 		}, storedShape: null);
 
 	/// <inheritdoc />
+	public Guid SaveBindingWithInstallType(
+		PackageRef package,
+		string bindingName,
+		string entitySchemaName,
+		DataBindingDbSchema schema,
+		IReadOnlyList<string> boundRecordIds,
+		Guid? existingBindingUId,
+		DataBindingColumnPolicy columnPolicy,
+		int installType,
+		ICollection<string> warnings) =>
+		SaveBindingCore(new BindingSaveRequest {
+			Package = package,
+			BindingName = bindingName,
+			EntitySchemaName = entitySchemaName,
+			Schema = schema,
+			BoundRecordIds = boundRecordIds,
+			ExistingBindingUId = existingBindingUId,
+			ColumnPolicy = columnPolicy ?? throw new ArgumentNullException(nameof(columnPolicy)),
+			InstallType = installType,
+			Warnings = warnings ?? throw new ArgumentNullException(nameof(warnings))
+		}, storedShape: null);
+
+	/// <inheritdoc />
 	public void ResaveBinding(
 		PackageRef package,
 		string bindingName,
@@ -381,7 +431,7 @@ internal sealed class PackageDataBindingWriter(
 
 	private Guid SaveBindingCore(BindingSaveRequest request, StoredBindingShape storedShape) {
 		StoredBindingShape stored = storedShape;
-		if (stored is null && request.ExistingBindingUId.HasValue) {
+		if (stored is null && request.ExistingBindingUId.HasValue && request.InstallType is null) {
 			// An explicit policy replaces the stored marks, so only the install type is needed then.
 			stored = ReadStoredShape(request.Package, request.ExistingBindingUId.Value,
 				includeColumns: request.ColumnPolicy is null);
@@ -396,19 +446,19 @@ internal sealed class PackageDataBindingWriter(
 		Guid bindingUId = request.ExistingBindingUId ?? Guid.NewGuid();
 		string requestBody = BuildSaveSchemaDataRequest(
 			request with { ColumnPolicy = effectivePolicy, ExistingBindingUId = bindingUId },
-			stored?.InstallType ?? DefaultInstallType);
+			request.InstallType ?? stored?.InstallType ?? DefaultInstallType);
 		SiteHttpResponse response = SiteCall.Post(applicationClient,
 			serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.SaveSchemaData), requestBody);
 		DataServiceResponse.ThrowIfUnsuccessful(response, "SaveSchema");
 		// The save is committed here: a platform warning is reported, never thrown, so no caller replays it.
 		string platformWarning = DataServiceResponse.ReadSuccessWarning(response.Body);
+		Action<string> warn = request.Warnings is null ? logger.WriteWarning : request.Warnings.Add;
 		if (!string.IsNullOrWhiteSpace(platformWarning)) {
-			logger.WriteWarning(
-				$"Data binding '{request.BindingName}' of package '{request.Package.Name}' was saved with a warning from "
+			warn($"Data binding '{request.BindingName}' of package '{request.Package.Name}' was saved with a warning from "
 				+ $"the environment: {platformWarning}");
 		}
 		WarnIfPackageFolderIsNotUpdated(request.Package, request.BindingName,
-			request.ExistingBindingUId.HasValue ? BindingChange.Refreshed : BindingChange.Created);
+			request.ExistingBindingUId.HasValue ? BindingChange.Refreshed : BindingChange.Created, warn);
 		return bindingUId;
 	}
 
@@ -437,7 +487,7 @@ internal sealed class PackageDataBindingWriter(
 		// The delete is the one write of delete-data-binding-db, which declares it; in another tool's longer
 		// sequence (remove-data-binding-row-db) that declaration is absent, so the refusal proves nothing there.
 		DataServiceResponse.ThrowIfUnsuccessful(response, "DeletePackageSchemaDataRequest", DeleteBindingAttempts);
-		WarnIfPackageFolderIsNotUpdated(package, bindingName, BindingChange.Removed);
+		WarnIfPackageFolderIsNotUpdated(package, bindingName, BindingChange.Removed, logger.WriteWarning);
 	}
 
 	/// <summary>
@@ -447,7 +497,8 @@ internal sealed class PackageDataBindingWriter(
 	/// next environment. The state is read once per writer instance; the writer is transient, so a caller
 	/// that resolves it again reads the state again.
 	/// </summary>
-	private void WarnIfPackageFolderIsNotUpdated(PackageRef package, string bindingName, BindingChange change) {
+	private void WarnIfPackageFolderIsNotUpdated(PackageRef package, string bindingName, BindingChange change,
+		Action<string> warn) {
 		if (!_fileDesignModeStateRead) {
 			_isFileDesignModeEnabled = ReadFileDesignModeState();
 			_fileDesignModeStateRead = true;
@@ -455,7 +506,7 @@ internal sealed class PackageDataBindingWriter(
 		if (_isFileDesignModeEnabled == false) {
 			return;
 		}
-		logger.WriteWarning(BuildPackageFolderWarning(_isFileDesignModeEnabled, package.Name, bindingName, change));
+		warn(BuildPackageFolderWarning(_isFileDesignModeEnabled, package.Name, bindingName, change));
 	}
 
 	/// <summary>
@@ -958,4 +1009,10 @@ internal sealed record BindingSaveRequest {
 
 	/// <summary>The install-time matching policy, or null for the stored marks or the defaults.</summary>
 	public DataBindingColumnPolicy ColumnPolicy { get; init; }
+
+	/// <summary>The install type to save, or null to keep the stored one (the default for a new binding).</summary>
+	public int? InstallType { get; init; }
+
+	/// <summary>Receives the save's warnings; null writes them to the log.</summary>
+	public ICollection<string>? Warnings { get; init; }
 }

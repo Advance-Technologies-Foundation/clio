@@ -979,6 +979,7 @@ internal static class ToolContractCatalog {
 			[UploadPrintableTemplateTool.ToolName] = BuildUploadPrintableTemplate(),
 			[DownloadPrintableTemplateTool.ToolName] = BuildDownloadPrintableTemplate(),
 			[GeneratePrintableTool.ToolName] = BuildGeneratePrintable(),
+			[BindPrintableTool.ToolName] = BuildBindPrintable(),
 			[PlaceSectionInWorkplaceTool.ToolName] = BuildPlaceSectionInWorkplace(),
 			[PageSmokeTool.ToolName] = BuildPageSmoke(),
 			[GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName] = BuildGetEntitySchemaProperties(),
@@ -1078,6 +1079,7 @@ internal static class ToolContractCatalog {
 		UploadPrintableTemplateTool.ToolName,
 		DownloadPrintableTemplateTool.ToolName,
 		GeneratePrintableTool.ToolName,
+		BindPrintableTool.ToolName,
 		FindEntitySchemaTool.FindEntitySchemaToolName,
 		GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 		GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
@@ -5508,6 +5510,53 @@ internal static class ToolContractCatalog {
 			],
 			Flow(["list-printables", GeneratePrintableTool.ToolName],
 				"list-printables -> generate-printable: find the id, then generate one document."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildBindPrintable() {
+		const string entityNameFieldName = "entity-name";
+		return new ToolContractDefinition(
+			BindPrintableTool.ToolName,
+			"Binds printables to a package. " +
+			"Saves MS Word printables, their table parts and their templates into package-name as one SysModuleReport_<Entity> and one SysModuleReportTable_<Entity> binding per entity, key Id, install type 0, every column but Id and the report Caption updated on install. " +
+			"A re-run adds ids and never drops one; a binding of the package that already holds a selected printable is reused and reset to those settings, each change a warning. " +
+			"Every check runs before the first save: an editable package, no selected row bound in another editable package, a row bound only in product packages reachable through the package's dependencies, every referenced schema and column available there, the module row bound there, and a non-empty template. " +
+			"A binding this call created is deleted when a later step fails; one that existed is kept and the error says not to export the package before a successful re-run. " +
+			"To drop printables, run delete-data-binding-db on both bindings, then bind-printable with the ids to keep; remove-data-binding-row-db deletes the live printable. " +
+			"For MS Word printables, read get-guidance name=word-printable.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PackageNameFieldName],
+				EnvironmentPackageFields(
+					Field(PrintableIdFieldName, ArrayType, "Array of MS Word printable ids (the templateId list-printables returns). Pass this or entity-name, not both; a missing id, another printable type or an empty template refuses the whole call."),
+					Field(entityNameFieldName, StringType, "Bind every MS Word printable of this entity (its SysEntitySchema or its module's entity). Skips, with a warning, a printable bound only in non-editable packages; name it in printable-id to bind it."))),
+			new ToolOutputContract("command-execution-result", null,
+				[
+					"exit-code != 0",
+					"execution-log-messages[*].message-type == Error"
+				],
+				[
+					Field("exit-code", NumberType, "0 on success, 1 on failure."),
+					Field("execution-log-messages", ArrayType, "One info message on success, or one error message: a refusal before any save ends with 'Nothing was changed.'; a failure after a save names what was deleted, what was kept and the package dependency change."),
+					Field("result", ObjectType, "On success: package, bindings (per entity: entity, report-binding, table-binding, printables with id, caption and table-part-count, bound-printable-count, report-modified-on-utc, table-modified-on-utc), dependencies-added, dependencies-removed and warnings.")
+				]),
+			CommonErrorContract,
+			EnvironmentPackageAliases(),
+			[],
+			[
+				Example("Bind two printables", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PackageNameFieldName] = ExamplePackageName,
+					[PrintableIdFieldName] = new[] { ExamplePrintableId }
+				}),
+				Example("Bind every printable of an entity", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PackageNameFieldName] = ExamplePackageName,
+					[entityNameFieldName] = "Contact"
+				})
+			],
+			Flow(["list-printables", BindPrintableTool.ToolName],
+				"list-printables -> bind-printable: find the ids, then bind them into the package."),
 			[],
 			[]);
 	}

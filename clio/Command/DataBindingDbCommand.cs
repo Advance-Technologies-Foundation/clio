@@ -574,7 +574,7 @@ internal sealed class DataBindingDbService(
 	/// Creatio runtime <c>dataValueType</c> of a binary column (Binary or File; the runtime cannot tell them apart). A
 	/// binding carries its live value; the DB path never writes it.
 	/// </summary>
-	private const int BinaryRuntimeDataValueType = 13;
+	private const int BinaryRuntimeDataValueType = DataBindingColumnRules.BinaryRuntimeDataValueType;
 	private const int DateTimeRuntimeDataValueType = 7;
 	private const int DateRuntimeDataValueType = 8;
 	private const int TimeRuntimeDataValueType = 9;
@@ -1501,8 +1501,6 @@ internal sealed class DataBindingDbService(
 
 	private const string SysSettingsValueSchemaName = "SysSettingsValue";
 	private const string SecureTextValueTypeName = "SecureText";
-	private const int HashTextRuntimeValueType = 23;
-	private const int SecureTextRuntimeValueType = 24;
 
 	/// <summary>
 	/// Refuses a <c>SysSettingsValue</c> binding that would hold the value of a SecureText setting. The projection
@@ -1607,20 +1605,14 @@ internal sealed class DataBindingDbService(
 		Dictionary<Guid, DataBindingSchemaColumn> projected = [];
 		List<string> droppedColumns = [];
 		foreach (StoredBindingColumn stored in storedShape?.Columns ?? []) {
-			DataBindingSchemaColumn? runtimeColumn = FindRuntimeColumn(runtimeSchema.SchemaColumns, stored);
+			DataBindingSchemaColumn? runtimeColumn = DataBindingColumnRules.FindRuntimeColumn(runtimeSchema.SchemaColumns, stored);
 			if (runtimeColumn is null) {
 				droppedColumns.Add(string.IsNullOrWhiteSpace(stored.Name) ? stored.UId.ToString() : stored.Name);
 				continue;
 			}
 			// A stored column keeps its stored type without a type check, except a hash or a secret: a re-save makes the
 			// platform snapshot the live value into the package.
-			if (runtimeColumn.DataValueType is HashTextRuntimeValueType or SecureTextRuntimeValueType) {
-				throw new InvalidOperationException(
-					$"The binding stores column '{runtimeColumn.Name}' of runtime type "
-					+ $"{(runtimeColumn.DataValueType == HashTextRuntimeValueType ? "HashText" : "SecureText")}, and clio never "
-					+ "re-saves such a column: the save would store its live value in the package. Remove the column from "
-					+ "the binding in the Configuration section, then run the command again.");
-			}
+			DataBindingColumnRules.ThrowIfSecret(runtimeColumn);
 
 			projected[runtimeColumn.UId] = stored.DataValueTypeUId == Guid.Empty
 				? runtimeColumn
@@ -1629,7 +1621,8 @@ internal sealed class DataBindingDbService(
 
 		List<DataBindingSchemaColumn> requested = SelectBindingSchemaColumns(runtimeSchema.SchemaColumns, referencedColumns)
 			.Where(column => !projected.ContainsKey(column.UId))
-			.Select(column => WithBinaryColumnType(runtimeSchema.SchemaName, package, column))
+			.Select(column => DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
+				runtimeSchema.SchemaName, package, column, logger.WriteWarning))
 			.ToList();
 		ValidateBindingSchemaColumnsSupported(requested);
 		foreach (DataBindingSchemaColumn column in requested) {
@@ -1653,34 +1646,6 @@ internal sealed class DataBindingDbService(
 			projectedColumns);
 	}
 
-	private static DataBindingSchemaColumn? FindRuntimeColumn(
-		IReadOnlyList<DataBindingSchemaColumn> runtimeColumns, StoredBindingColumn stored) =>
-		(stored.UId == Guid.Empty ? null : runtimeColumns.FirstOrDefault(column => column.UId == stored.UId))
-		?? (string.IsNullOrWhiteSpace(stored.Name)
-			? null
-			: runtimeColumns.FirstOrDefault(column =>
-				string.Equals(column.Name, stored.Name, StringComparison.OrdinalIgnoreCase)));
-
-	/// <summary>
-	/// Gives a new binary column the File or the Binary data-value type UId, read from the designer schema: the
-	/// runtime reports both as the same code.
-	/// </summary>
-	private DataBindingSchemaColumn WithBinaryColumnType(string schemaName, PackageRef package,
-		DataBindingSchemaColumn column) {
-		if (column.DataValueType != BinaryRuntimeDataValueType || column.TemplateDataTypeValueUId is not null) {
-			return column;
-		}
-
-		(Guid typeUId, bool fromDesigner) = binaryColumnTypeResolver.Resolve(schemaName, column.Name, package.UId);
-		if (!fromDesigner) {
-			logger.WriteWarning(
-				$"Could not read whether binary column '{column.Name}' of schema '{schemaName}' is a File or a Binary "
-				+ "column from the designer schema; it is bound as Binary.");
-		}
-
-		return column with { TemplateDataTypeValueUId = typeUId };
-	}
-
 	/// <summary>
 	/// Re-reads the columns the binding stores after a save and fails when a projected column is missing. The save is
 	/// already committed, so this reports rather than replays it.
@@ -1695,12 +1660,7 @@ internal sealed class DataBindingDbService(
 				+ "when it was read back.");
 		}
 
-		List<string> missing = bindingSchema.SchemaColumns
-			.Where(column => !saved.Columns.Any(stored =>
-				(stored.UId != Guid.Empty && stored.UId == column.UId)
-				|| string.Equals(stored.Name, column.Name, StringComparison.OrdinalIgnoreCase)))
-			.Select(column => column.Name)
-			.ToList();
+		List<string> missing = DataBindingColumnRules.MissingStoredColumns(saved, bindingSchema);
 		if (missing.Count > 0) {
 			throw new InvalidOperationException(
 				$"Binding '{bindingName}' of package '{package.Name}' was saved, but column(s) {FormatNames(missing)} "

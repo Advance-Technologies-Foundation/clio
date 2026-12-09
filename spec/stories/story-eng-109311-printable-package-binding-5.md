@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: in-progress
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 

@@ -71,6 +71,7 @@ internal class Program {
 		typeof(DownloadPrintableTemplateOptions),
 		typeof(GeneratePrintableOptions),
 		typeof(ListPrintablesOptions),
+		typeof(BindPrintableOptions),
 		typeof(FeatureOptions),
 		typeof(SetFileContentStorageConnectionStringOptions),
 		typeof(PingAppOptions),
@@ -627,6 +628,7 @@ internal class Program {
 			DownloadPrintableTemplateOptions opts => Resolve<DownloadPrintableTemplateCommand>(opts).Execute(opts),
 			GeneratePrintableOptions opts => Resolve<GeneratePrintableCommand>(opts).Execute(opts),
 			ListPrintablesOptions opts => Resolve<ListPrintablesCommand>(opts).Execute(opts),
+			BindPrintableOptions opts => Resolve<BindPrintableCommand>(opts).Execute(opts),
 			FeatureOptions opts => Resolve<FeatureCommand>(opts).Execute(opts),
 			SetFileContentStorageConnectionStringOptions opts =>
 				Resolve<SetFileContentStorageConnectionStringCommand>(opts).Execute(opts),

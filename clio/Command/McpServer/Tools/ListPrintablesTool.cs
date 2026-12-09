@@ -37,7 +37,7 @@ public sealed class ListPrintablesTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Lists the MS Word printables of an environment. It lists the printables (reports) registered in the " +
+		"Lists the MS Word printables. They are the reports registered in the " +
 		"environment, optionally filtered by the entity they are attached to (directly or via their section module). " +
 		"Use this BEFORE authoring a direct-mode crt.PrintablesRequest: fill templateId and " +
 		"printableCaption ONLY from this probe's results — NEVER invent or guess a template GUID; " +
@@ -46,7 +46,7 @@ public sealed class ListPrintablesTool(
 		"(dataSourceName only) instead. Each returned item carries templateId / printableCaption / " +
 		"convertInPDF named exactly like the request parameters they fill, plus showInCard / " +
 		"showInSection visibility flags. templateId is also the printable-id that upload-printable-template, " +
-		"download-printable-template and generate-printable take. " +
+		"download-printable-template, generate-printable and bind-printable take. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ListPrintablesResponse ListPrintables(
 		[Description("Parameters: entity-name (optional entity schema name filter, e.g. 'Contact'); environment-name preferred; uri/login/password emergency fallback only.")]

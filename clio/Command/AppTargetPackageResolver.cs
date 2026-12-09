@@ -155,7 +155,6 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
     internal const string CurrentPackageSettingCode = "CurrentPackageId";
     internal const string MaintainerSettingCode = "Maintainer";
     internal const string SectionEntityBindingPrefix = "SysModuleEntity_";
-    private const int EditableInstallType = 0;
 
     /// <inheritdoc />
     public AppTargetPackagePrediction Predict(IApplicationClient client, IServiceUrlBuilder serviceUrlBuilder,
@@ -309,14 +308,13 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
     }
 
     private static string ReadSystemMaintainer(ISysSettingsManager sysSettingsManager) =>
-        sysSettingsManager.GetSysSettingValueByCode(MaintainerSettingCode)?.Trim() ?? string.Empty;
+        sysSettingsManager.GetSysSettingValueByCode(MaintainerSettingCode) ?? string.Empty;
 
-    // Editable = not foreign: SysPackage.Maintainer equals the Maintainer system setting AND InstallType is 0.
-    // A blank system Maintainer makes nothing editable rather than matching every blank-maintainer package.
+    // Editable = not foreign, by the shared rule (PackageEditabilityCheck): SysPackage.Maintainer equals the Maintainer
+    // system setting exactly, as the platform compares them, AND InstallType is 0. A blank system Maintainer makes
+    // nothing editable rather than matching every blank-maintainer package.
     private static bool IsEditable(AppPackageLinkRow row, string systemMaintainer) =>
-        !string.IsNullOrWhiteSpace(systemMaintainer)
-        && string.Equals(row.PackageMaintainer?.Trim(), systemMaintainer, StringComparison.Ordinal)
-        && row.InstallType == EditableInstallType
+        PackageEditabilityCheck.IsEditable(row.PackageMaintainer, row.InstallType, systemMaintainer)
         && !string.IsNullOrWhiteSpace(row.PackageUId)
         && !string.IsNullOrWhiteSpace(row.PackageName);
 

@@ -24,8 +24,8 @@ Printable: Invoice | templateId: 4f41bcc2-7ed0-45e8-a1fd-474918966d15 | Entity: 
 When nothing matches, it prints `No printables found.` and exits 0.
 
 `templateId` is the `--printable-id` that [`upload-printable-template`](upload-printable-template.md),
-[`download-printable-template`](download-printable-template.md) and
-[`generate-printable`](generate-printable.md) take.
+[`download-printable-template`](download-printable-template.md),
+[`generate-printable`](generate-printable.md) and [`bind-printable`](bind-printable.md) take.
 
 ## MCP
 

@@ -26,6 +26,7 @@
   "advise-theme-palette": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
   "apply-default-record-rights": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "assert-infrastructure": {"effect": "read", "rebuilds-environment": false, "scope": "machine", "connections": "none"},
+  "bind-printable": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "build-theme": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-directory", "kind": "folder", "access": "write"}
   ]},

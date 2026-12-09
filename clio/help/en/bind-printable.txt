@@ -1,0 +1,49 @@
+bind-printable
+Bind MS Word printables, their table parts and their templates into a package.
+
+Usage:
+  clio bind-printable --package <name> --printable-id <guid>[,<guid>...] -e <environment>
+  clio bind-printable --package <name> --entity-name <entity> -e <environment>
+
+--package       Required. Target package; it must be editable (its Maintainer equals the
+                Maintainer system setting exactly, and its InstallType is 0).
+--printable-id  Comma-separated MS Word printable ids (list-printables prints them as
+                templateId). Exclusive with --entity-name.
+--entity-name   Every MS Word printable of this entity (its SysEntitySchema or its module's
+                entity). Skips, with a warning, a printable bound only in non-editable
+                packages. Exclusive with --printable-id.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+Saves one SysModuleReport_<Entity> binding (the printables with File, FileName and the field
+lists) and then one SysModuleReportTable_<Entity> binding (their table parts) per entity, key
+Id, install type 0, every column but Id and the report's Caption updated on install.
+CreatedBy and ModifiedBy are never bound.
+
+A re-run adds ids and never drops one. A binding of the package that already holds a selected
+printable is reused and reset to install type 0, key Id and those marks; each change is a
+warning.
+
+Every check runs before the first save, and a refusal ends with "Nothing was changed.":
+- the package is editable;
+- no selected printable or table part is bound in another editable package;
+- a row bound only in non-editable packages is in packages the target depends on;
+- every schema and column the printable references, and every column a save sends, is
+  available in the target's dependencies;
+- each printable's module (SysModule) row is bound in the target or its dependencies;
+- every template is a non-empty .docx document.
+
+A binding this call created is deleted when a later step fails, unless the package registers
+another binding under its name by then. A binding that existed before
+is kept, and the error says not to export the package before a successful re-run. Every
+failure lists the package dependencies the environment added. Concurrent runs on one package
+are last-writer-wins.
+
+To drop printables, run delete-data-binding-db on both bindings, then bind-printable with the
+ids to keep. remove-data-binding-row-db deletes the live printable, so it is not a removal
+route.
+
+Prints a JSON receipt with the bindings per entity, the bound printables, the new
+ModifiedOnUtc, the package dependency change and the warnings.
+
+MCP: bind-printable through clio-run, with environment-name, package-name and printable-id
+(an array of strings) or entity-name.

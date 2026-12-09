@@ -317,6 +317,7 @@ internal static class PassthroughToolClassificationRegistry {
 			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
 			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
 			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
 			["export-schema"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), not part of the ENG-93347 passthrough audit
