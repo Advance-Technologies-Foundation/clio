@@ -268,6 +268,8 @@ public sealed class ApplicationCreateTool(
 			throw new ArgumentException($"{missing[0]} is required. {ToolMiniContract.ForCreateApp(missing)}");
 		}
 
+		ApplicationCreateService.EnsureNameLength(args.Name);
+
 		string effectiveTemplate = string.IsNullOrWhiteSpace(args.TemplateCode) ? "AppFreedomUI" : args.TemplateCode.Trim();
 		if (!KnownTemplates.Contains(effectiveTemplate, StringComparer.OrdinalIgnoreCase)) {
 			string available = string.Join(", ", KnownTemplates);

@@ -62,7 +62,8 @@ SYNOPSIS
     clio create-app [options]
 
 OPTIONS
-    --name                           Application display name. Required.
+    --name                           Application display name, 3 to 100
+                                     characters. Required.
 
     --code                           Application code. clio reads SchemaNamePrefix
                                      from the environment and applies it
