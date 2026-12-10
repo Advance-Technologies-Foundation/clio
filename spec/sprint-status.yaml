@@ -5419,7 +5419,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio"
     size: M
-    status: ready-for-dev
+    status: review
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-4.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
@@ -5429,7 +5429,14 @@ stories:
       - story-business-rule-set-values-empty-value-2
     blocks: []
     note: >-
-      CAP-05 needs a live stand (clio-mcp-e2e-live-stand), not a unit test, and it carries the type-coverage decision
-      the spec left open. If the stand result makes that decision non-obvious, write
-      spec/adr/adr-business-rule-set-values-empty-value.md before widening beyond Lookup. Record the per-type outcome
-      as a note on this row when the story closes.
+      2026-12-10, stand semse-a (SEMSE 10.3.1408): criterion 2 observed end to end - ticking the Boolean
+      driver filled the Lookup, unticking visibly cleared it, and both states were read back over OData,
+      the cleared one as the all-zeros GUID. Criteria 1 and 3 observed twice. Criterion 4 exercised with
+      the pin temporarily widened: the platform refused to save a MediumText or DateTime clear at all, so
+      NOTHING widened - the clearable set stays Lookup only, no clio source changed, and the story-3
+      article stays correct. Two traps recorded under docs/knowledge/Command/: the pin matches the
+      resolved column type (a Text250 column is MediumText, never Text), and widening the pin alone is
+      not enough. An earlier attempt on localEnv could not reach any record page - that stand carries a
+      non-stock Shell build on which even the stock Contacts card fails to render.
+      Still standing for anyone who returns to this: widening beyond Lookup needs a stand result of its
+      own and, if the call is not obvious, spec/adr/adr-business-rule-set-values-empty-value.md first.
