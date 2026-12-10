@@ -455,6 +455,82 @@ public sealed class ApplicationSectionCreateServiceTests {
 			because: "the entity schema name should match the prefix-derived section code");
 	}
 
+	[TestCase("Usr", "TestSection", null, "UsrTestSection")]
+	[TestCase("Tst", "TestSection", null, "TstTestSection")]
+	[TestCase("", "TestSection", null, "TestSection")]
+	[TestCase("MyPrefix", "2024 Orders", null, "MyPrefix_2024Orders")]
+	[TestCase("Usr", "Contacts", "usrContacts", "UsrContacts")]
+	[Description("resolve-only answers the exact section code CreateSection then creates for the same request, because both run the same code resolution with the same SchemaNamePrefix read; the resolution looks nothing else up.")]
+	public void ResolveSectionIdentity_Should_Return_The_Code_CreateSection_Uses(
+		string prefix, string caption, string? code, string expectedCode) {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("SchemaNamePrefix").Returns(prefix);
+		ApplicationSectionCreateRequest request = new(ApplicationCode: "UsrOrdersApp", Caption: caption, Code: code);
+
+		// Act
+		ResolvedCreationIdentity identity = _sut.ResolveSectionIdentity(_environmentSettings, request);
+		_applicationInfoService.DidNotReceiveWithAnyArgs().FindApplicationId(default(EnvironmentSettings)!, default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+		SetUpPrefixTestMocks(expectedCode);
+		ApplicationSectionCreateResult created = _sut.CreateSection("sandbox", request);
+
+		// Assert
+		identity.Code.Should().Be(expectedCode, because: "the resolved code follows clio's own section-code rules");
+		identity.SchemaNamePrefix.Should().Be(prefix, because: "the answer names the prefix it was resolved with");
+		created.Section.Code.Should().Be(identity.Code,
+			because: "resolve-only must answer the code the real call creates");
+	}
+
+	[TestCase("Контакти", "Contacts", null, Description = "caption script does not match the en-US profile culture")]
+	[TestCase("Contacts", null, "Опис", Description = "description script does not match the en-US profile culture")]
+	[Description("resolve-only refuses a section with the real create call's own exception and message for the profile-culture script guard (PR #2082 review).")]
+	public void ResolveSectionIdentity_Should_Refuse_With_The_Real_Calls_Exception(string caption, string? code, string? description) {
+		// Arrange
+		_captionCultureResolver.Resolve(Arg.Any<EnvironmentSettings>(), Arg.Any<string?>()).Returns("en-US");
+		ApplicationSectionCreateRequest request = new(ApplicationCode: "UsrOrdersApp", Caption: caption,
+			Description: description, Code: code);
+
+		// Act
+		Exception? real = Catch(() => _sut.CreateSection(_environmentSettings, request));
+		Exception? resolved = Catch(() => _sut.ResolveSectionIdentity(_environmentSettings, request));
+
+		// Assert
+		real.Should().NotBeNull(because: "the real call refuses this request");
+		resolved.Should().NotBeNull(because: "resolve-only must refuse what the real call refuses");
+		resolved!.GetType().Should().Be(real!.GetType(), because: "the refusal is the real call's refusal");
+		resolved.Message.Should().Be(real.Message, because: "a caller reads the same message either way");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
+	private static Exception? Catch(Action action) {
+		try {
+			action();
+			return null;
+		} catch (Exception exception) {
+			return exception;
+		}
+	}
+
+	[TestCase("Контакти", null, "*no Latin letters or digits*")]
+	[TestCase("Contacts", "Контакти", "*invalid*")]
+	[Description("resolve-only refuses a section request for the same reason the real create call would, before any lookup or write.")]
+	public void ResolveSectionIdentity_Should_Refuse_Like_CreateSection(string caption, string? code, string expectedMessage) {
+		// Arrange
+		// A uk-UA profile lets a Cyrillic caption past the culture guard, so the code rule is what refuses it.
+		_captionCultureResolver.Resolve(Arg.Any<EnvironmentSettings>(), Arg.Any<string?>())
+			.Returns(caption.Any(char.IsAsciiLetter) ? "en-US" : "uk-UA");
+		ApplicationSectionCreateRequest request = new(ApplicationCode: "UsrOrdersApp", Caption: caption, Code: code);
+
+		// Act
+		Action resolve = () => _sut.ResolveSectionIdentity(_environmentSettings, request);
+
+		// Assert
+		resolve.Should().Throw<ArgumentException>().WithMessage(expectedMessage,
+			because: "a resolve-only refusal must be the refusal the create call gives");
+		_applicationInfoService.DidNotReceiveWithAnyArgs().FindApplicationId(default(EnvironmentSettings)!, default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
 	[Test]
 	[Description("Rejects requests that omit application-code before any remote calls are made.")]
 	public void CreateSection_Should_Reject_Missing_ApplicationCode() {

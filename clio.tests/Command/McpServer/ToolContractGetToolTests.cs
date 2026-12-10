@@ -5069,4 +5069,35 @@ public sealed class ToolContractGetToolTests {
 
 	private static long McpResultBytes(ToolContractGetResponse response) =>
 		Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, Clio.BindingsModule.CreateMcpSerializerOptions()));
+
+	[TestCase("create-data-binding-db", new[] { "error-code", "binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids" })]
+	[TestCase("upsert-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
+	[TestCase("remove-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
+	[TestCase("delete-data-binding-db", new[] { "error-code", "binding-name", "package-name", "bound-row-count" })]
+	[Category("Unit")]
+	[Description("Each data-binding contract lists error-code and its own result fields under their wire names and types, read from DataBindingDbExecutionResult (PR #2084 review).")]
+	public void ToolContractGet_Should_List_Each_DataBinding_Tools_Own_Result_Fields(string toolName, string[] expectedFields) {
+		// Arrange
+		ToolContractGetTool tool = new();
+		Dictionary<string, string> wireTypes = typeof(DataBindingDbExecutionResult).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+			.Select(property => (Property: property,
+				Name: property.GetCustomAttribute<System.Text.Json.Serialization.JsonPropertyNameAttribute>()?.Name))
+			.Where(entry => entry.Name is not null)
+			.ToDictionary(entry => entry.Name!, entry => {
+				Type type = Nullable.GetUnderlyingType(entry.Property.PropertyType) ?? entry.Property.PropertyType;
+				return type == typeof(string) || type == typeof(Guid) ? "string" : type == typeof(int) ? "number" : "array";
+			});
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([toolName]));
+
+		// Assert
+		IReadOnlyList<ToolContractField> fields = result.Tools!.Single().OutputContract.Fields;
+		string[] dataBindingFields = fields.Select(field => field.Name).Where(wireTypes.ContainsKey).ToArray();
+		dataBindingFields.Should().BeEquivalentTo(expectedFields,
+			because: "each tool lists error-code and only the result fields it answers");
+		foreach (ToolContractField field in fields.Where(field => wireTypes.ContainsKey(field.Name))) {
+			field.Type.Should().Be(wireTypes[field.Name], because: $"'{field.Name}' is advertised with its wire type");
+		}
+	}
 }

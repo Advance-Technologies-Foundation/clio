@@ -727,6 +727,8 @@ public abstract record PageBusinessRuleTargetArgs {
 
 	[JsonPropertyName("schema-name")]
 	[Description("Alias for page-schema-name; page-schema-name wins when both are supplied.")]
+	[McpArgumentAlias("page-schema-name", McpArgumentAliasAttribute.Accepted,
+		"Read as page-schema-name; page-schema-name wins when both are supplied.")]
 	public string? SchemaNameAlias { get; init; }
 
 	/// <summary>

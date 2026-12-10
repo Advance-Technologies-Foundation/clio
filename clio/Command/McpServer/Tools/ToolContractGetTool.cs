@@ -766,6 +766,9 @@ internal static class ToolContractCatalog {
 	private const string SuccessFalseSignal = "success == false";
 	private const string SuccessFieldName = "success";
 	private const string TemplateCodeFieldName = "template-code";
+	private const string ResolveOnlyFieldName = "resolve-only";
+	private const string SchemaNamePrefixFieldName = "schema-name-prefix";
+	private const string ResolvedCodeFieldName = "resolved-code";
 	private const string TitleLocalizationsFieldName = "title-localizations";
 	private const string ToolSucceededDescription = "Whether the tool succeeded.";
 	private const string ApplicationNameFieldName = "application-name";
@@ -1466,13 +1469,11 @@ internal static class ToolContractCatalog {
 		string name,
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
 		out ToolContractDefinition contract) {
-		if (Contracts.TryGetValue(name, out contract)) {
-			return true;
-		}
-		if (McpToolRegistrySchemaContract.TryBuild(toolInvokerRegistry, name, out contract)) {
-			return true;
-		}
-		if (toolInvokerRegistry is null && McpToolSchemaCatalog.TryGetSchemaContract(name, out contract)) {
+		if (Contracts.TryGetValue(name, out contract)
+			|| McpToolRegistrySchemaContract.TryBuild(toolInvokerRegistry, name, out contract)
+			|| (toolInvokerRegistry is null && McpToolSchemaCatalog.TryGetSchemaContract(name, out contract))) {
+			// Whichever source wrote the contract, its aliases come from the binding code (row 93).
+			contract = McpArgumentAliasCatalog.WithDerivedAliases(name, contract);
 			return true;
 		}
 		contract = null;
@@ -2141,7 +2142,8 @@ internal static class ToolContractCatalog {
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
 					Field("client-type-id", StringType, "Optional client type identifier."),
 					Field("optional-template-data-json", StringType, "Optional JSON object for advanced template configuration."),
-					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages (_MobileFormPage, _MobileListPage) for the main entity in addition to web pages. Set false for a web-only application.")
+					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages (_MobileFormPage, _MobileListPage) for the main entity in addition to web pages. Set false for a web-only application."),
+					Field(ResolveOnlyFieldName, BooleanType, ApplicationCreateArgs.ResolveOnlyDescription)
 				],
 				Validators: [
 					new ToolContractValidator(
@@ -2174,7 +2176,9 @@ internal static class ToolContractCatalog {
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
 				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
+				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the application code the call would create, SchemaNamePrefix included. Absent on a real create."),
+				Field("resolved-name", StringType, "resolve-only answers only: the application name the call would create. Absent on a real create."),
 				Field("dataforge", ObjectType, "Optional Data Forge enrichment diagnostics including health/status/coverage, warnings, and a compact context-summary."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(WarningsFieldName, ArrayType, NavigationCacheWarningsDescription),
@@ -2245,6 +2249,7 @@ internal static class ToolContractCatalog {
 					Field("entity-schema-name", StringType, "Optional existing entity schema name. When provided, the section reuses that entity. The object must exist (validated before creation, with a clear error otherwise); several sections may target the same object, so reuse is allowed."),
 					Field("code", StringType, "Optional explicit section code (Latin identifier). When omitted, the code is generated from the caption; required when the caption has no Latin letters or digits — for a non-Latin caption such as 'Контакти' pass an English code like 'Contacts'."),
 					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages in addition to web pages."),
+					Field(ResolveOnlyFieldName, BooleanType, ApplicationSectionCreateArgs.ResolveOnlyDescription),
 					Field(PackageNameFieldName, StringType, "Optional package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or the outcome cannot be predicted (several editable candidates, or a new package would be created), the call is refused before any change and the error names the package the platform would use. clio never changes the application's current package: make the package current in the Application Hub first.")
 				],
 				Validators: [
@@ -2283,7 +2288,9 @@ internal static class ToolContractCatalog {
 				Field("section-created", StringType, "Side-effect verification outcome on classified errors: 'true', 'false', 'unknown', or 'in-progress'. 'in-progress' is not a verification outcome — it means the section is still being created server-side after the MCP response deadline returned early; do NOT retry create-app-section, poll list-app-sections / get-app-info until the section appears."),
 				Field("retry-guidance", StringType, "Actionable next step for the classified failure. Follow it instead of blind retries."),
 				Field(WarningsFieldName, ArrayType, NavigationCacheWarningsDescription),
-				Field(NextStepFieldName, StringType, NavigationCacheNextStepDescription)
+				Field(NextStepFieldName, StringType, NavigationCacheNextStepDescription),
+				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the section code the call would create, SchemaNamePrefix included. Absent on a real create."),
+				Field(SchemaNamePrefixFieldName, StringType, "resolve-only answers only: the SchemaNamePrefix the code was resolved with.")
 			),
 			CommonErrorContract,
 			[
@@ -3331,7 +3338,7 @@ internal static class ToolContractCatalog {
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
 				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix system setting for the environment. Use as the prefix for all subsequent custom schema codes. Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix system setting for the environment. Use as the prefix for all subsequent custom schema codes. Empty string means no prefix is configured."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
 			CommonErrorContract,
@@ -5340,8 +5347,12 @@ internal static class ToolContractCatalog {
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
 						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			CommandExecutionOutput(),
-			CommonErrorContract,
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids"),
+			DataBindingDbErrors(
+				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
+					"Rows and binding saved, a translation failed; rerun the call."),
+				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingNotSaved,
+					"A translation failed and the binding was NOT saved.")),
 			EnvironmentPackageSchemaAliases(),
 			[],
 			[
@@ -5381,13 +5392,10 @@ internal static class ToolContractCatalog {
 					EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(ValuesFieldName, StringType, "JSON object keyed by column name. Referenced columns become part of the projected binding metadata."))),
-			CommandExecutionOutput(),
-			new ToolErrorContract([
-				..CommonErrorContract.Codes,
-				new ToolErrorCodeContract("binding-not-found",
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName),
+			DataBindingDbErrors(BindingNotFoundError(
 					"The specified binding does not exist in the remote environment. " +
-					"Create it first with create-data-binding-db.")
-			]),
+					"Create it first with create-data-binding-db.")),
 			EnvironmentPackageAliases(
 				BindingNameParameterAlias()),
 			[],
@@ -5414,8 +5422,9 @@ internal static class ToolContractCatalog {
 				EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(KeyValueFieldName, StringType, "Primary-key value of the row to remove."))),
-			CommandExecutionOutput(),
-			CommonErrorContract,
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName),
+			DataBindingDbErrors(BindingNotFoundError(
+				"The binding does not exist in that package.")),
 			[
 				..EnvironmentPackageAliases(
 					BindingNameParameterAlias()),
@@ -5448,12 +5457,9 @@ internal static class ToolContractCatalog {
 				[EnvironmentNameFieldName, PackageNameFieldName, BindingNameFieldName],
 				EnvironmentPackageFields(
 					Field(BindingNameFieldName, StringType, BindingNameDescription))),
-			CommandExecutionOutput(),
-			new ToolErrorContract([
-				..CommonErrorContract.Codes,
-				new ToolErrorCodeContract("binding-not-found",
-					"The specified binding does not exist in that package on the remote environment. Nothing was deleted.")
-			]),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "bound-row-count"),
+			DataBindingDbErrors(BindingNotFoundError(
+					"The specified binding does not exist in that package on the remote environment. Nothing was deleted.")),
 			EnvironmentPackageAliases(
 				BindingNameParameterAlias()),
 			[],
@@ -7170,7 +7176,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix system setting. Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix system setting. Empty string means no prefix is configured."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
 			CommonErrorContract,
@@ -7846,6 +7852,46 @@ internal static class ToolContractCatalog {
 			[],
 			[]);
 	}
+
+	// The data-binding tools answer a command-execution-result plus what the command did as data. The extra fields
+	// are read from DataBindingDbExecutionResult's own [JsonPropertyName]/[Description], so this contract states
+	// exactly what the tool serializes.
+	// Each tool lists only the fields it sets (error-code always).
+	private static ToolOutputContract DataBindingDbOutput(params string[] fieldNames) {
+		ToolOutputContract output = CommandExecutionOutput();
+		ToolContractField[] structured = [.. typeof(DataBindingDbExecutionResult)
+			.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+			.Select(property => (Property: property, Name: property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name))
+			.Where(entry => entry.Name == ODataReadErrorCodeFieldName || fieldNames.Contains(entry.Name))
+			.Select(entry => Field(entry.Name, DataBindingFieldType(entry.Property.PropertyType),
+				entry.Property.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty))];
+		// error-code is set exactly when exit-code != 0, so it adds no failure signal.
+		return output with { Fields = [.. output.Fields, .. structured] };
+	}
+
+	// A result field of a type this map does not know fails the contract build (and its tests) instead of being
+	// advertised with a wrong type.
+	private static string DataBindingFieldType(Type type) =>
+		(Nullable.GetUnderlyingType(type) ?? type) switch {
+			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
+			{ } scalar when scalar == typeof(int) => NumberType,
+			{ } list when list != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(list) => ArrayType,
+			{ } other => throw new NotSupportedException(
+				$"Data-binding result field type '{other.Name}' has no contract type; map it in DataBindingFieldType.")
+		};
+
+	private static ToolErrorContract DataBindingDbErrors(params ToolErrorCodeContract[] codes) =>
+		new([
+			..CommonErrorContract.Codes,
+			.. codes,
+			new ToolErrorCodeContract(DataBindingDbExecutionResult.ArgumentErrorCode,
+				"An argument was refused."),
+			new ToolErrorCodeContract(DataBindingDbOutcome.Failed,
+				"Other failure; see the log.")
+		]);
+
+	private static ToolErrorCodeContract BindingNotFoundError(string message) =>
+		new(DataBindingDbException.BindingNotFound, message);
 
 	private static ToolOutputContract CommandExecutionOutput() {
 		return new ToolOutputContract(

@@ -195,6 +195,21 @@ public sealed class ApplicationCreateTool(
 			string effectiveTemplateCode = string.IsNullOrWhiteSpace(args.TemplateCode) ? "AppFreedomUI" : args.TemplateCode.Trim();
 			ApplicationOptionalTemplateData? optionalTemplateData = ApplicationToolHelper.ParseOptionalTemplateData(args.OptionalTemplateDataJson);
 			EnvironmentOptions options = new() { Environment = args.EnvironmentName };
+			if (args.ResolveOnly == true) {
+				// Same validation as the real call (above and in the service), then the service's own name/code
+				// resolution with the site's SchemaNamePrefix. No Data Forge probe and no write.
+				ResolvedCreationIdentity identity = ExecuteWithCleanLog(options, () =>
+					applicationCreateService.ResolveIdentity(
+						_commandResolver.Resolve<EnvironmentSettings>(options),
+						new ApplicationCreateRequest(args.Name, args.Code, args.Description, effectiveTemplateCode,
+							args.IconId, args.IconBackground, args.ClientTypeId, optionalTemplateData, args.WithMobilePages)));
+				return new ApplicationContextResponse(
+					true,
+					SchemaNamePrefix: identity.SchemaNamePrefix,
+					NextStep: ResolveOnlyNextStep,
+					ResolvedCode: identity.Code,
+					ResolvedName: identity.Name);
+			}
 			// ExecuteWithCleanLog(options, ...) — the OPTIONS-AWARE overload — keys the execution lock and
 			// the session-container in-flight guard off THIS call's tenant (FR-05), not the shared fallback.
 			// It runs INSIDE the heartbeat work delegate so the lock is held on the worker thread for the
@@ -242,6 +257,9 @@ public sealed class ApplicationCreateTool(
 			return ApplicationToolHelper.CreateContextErrorResponse(SensitiveErrorTextRedactor.Redact(ex.Message));
 		}
 	}
+
+	internal const string ResolveOnlyNextStep =
+		"resolve-only: nothing was created. Send the same call without resolve-only to create it.";
 
 	private static readonly string[] KnownTemplates = [
 		"AppFreedomUI", "AppFreedomUIv2", "AppWithHomePage", "EmptyApp"
@@ -370,6 +388,21 @@ public sealed class ApplicationSectionCreateTool(
 					server: null, args.IconBackground, args.Caption, cancellationToken).ConfigureAwait(false);
 			}
 			EnvironmentOptions options = new() { Environment = args.EnvironmentName };
+			if (args.ResolveOnly == true) {
+				// Same validation as the real call (above and in the service), then the service's own section-code
+				// resolution with the site's SchemaNamePrefix. The application is not looked up and nothing is written.
+				ResolvedCreationIdentity identity = ExecuteWithCleanLog(options, () =>
+					applicationSectionCreateService.ResolveSectionIdentity(
+						_commandResolver.Resolve<EnvironmentSettings>(options),
+						new ApplicationSectionCreateRequest(args.ApplicationCode, args.Caption, args.Description,
+							args.EntitySchemaName, args.WithMobilePages, resolvedIconBackground, args.CaptionCulture,
+							args.Code, args.PackageName)));
+				return new ApplicationSectionContextResponse(
+					true,
+					NextStep: ApplicationCreateTool.ResolveOnlyNextStep,
+					ResolvedCode: identity.Code,
+					SchemaNamePrefix: identity.SchemaNamePrefix);
+			}
 			// ExecuteWithCleanLog(options, ...) — the OPTIONS-AWARE overload — keys the execution lock and
 			// the session-container in-flight guard off THIS call's tenant (FR-05), not the shared fallback.
 			// It runs INSIDE the heartbeat work delegate so the lock is held on the worker thread for the
