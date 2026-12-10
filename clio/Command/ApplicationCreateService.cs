@@ -226,6 +226,37 @@ public sealed class ApplicationCreateService(
 			: result with { Warnings = [.. result.Warnings ?? [], warning], NextStep = nextStep };
 	}
 
+	/// <summary>Shortest application name Creatio's CreateApp accepts.</summary>
+	internal const int MinNameLength = 3;
+
+	/// <summary>Longest application name Creatio's CreateApp accepts.</summary>
+	internal const int MaxNameLength = 100;
+
+	/// <summary>
+	/// Refuses a supplied application name outside the 3-100 character range Creatio accepts, before any site
+	/// call. Creatio states the range ("The app name can contain between 3 and 100 characters", Academy:
+	/// Set up app metadata) and its CreateApp refuses any other length; without this check clio learned it only
+	/// from that refusal, after reading the profile culture and SchemaNamePrefix. The name is measured as clio
+	/// sends it: trimmed. A blank name is left to the required-field checks.
+	/// </summary>
+	/// <param name="name">The application name the caller supplied.</param>
+	/// <exception cref="ArgumentException">The trimmed name is shorter than 3 or longer than 100 characters.</exception>
+	internal static void EnsureNameLength(string? name)
+	{
+		if (string.IsNullOrWhiteSpace(name))
+		{
+			return;
+		}
+
+		int length = name.Trim().Length;
+		if (length is < MinNameLength or > MaxNameLength)
+		{
+			throw new ArgumentException(
+				$"Application name must be {MinNameLength} to {MaxNameLength} characters; the name given has {length}. "
+				+ "Creatio refuses any other length, so nothing was sent to the site.", nameof(name));
+		}
+	}
+
 	private static void ValidateRequest(ApplicationCreateRequest request)
 	{
 		EnsureRequired(request.TemplateCode, nameof(request.TemplateCode), "Template code is required.");
@@ -233,6 +264,8 @@ public sealed class ApplicationCreateService(
 		{
 			throw new ArgumentException("Either name or code is required.");
 		}
+
+		EnsureNameLength(request.Name);
 
 		if (!string.IsNullOrWhiteSpace(request.ClientTypeId) && !Guid.TryParse(request.ClientTypeId, out _))
 		{

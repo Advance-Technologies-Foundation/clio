@@ -51,7 +51,7 @@ clio create-app [options]
 ## Options
 
 ```bash
---name                           Application display name. Required.
+--name                           Application display name, 3 to 100 characters. Required.
 
 --code                           Application code. clio reads SchemaNamePrefix
                                  from the environment and applies it
@@ -113,6 +113,7 @@ clio create-app --name "Orders" --code OrdersApp --template-code AppFreedomUI --
 ## Notes
 
 - --name, --code, and --template-code are required.
+- --name must be 3 to 100 characters after trimming, the range Creatio accepts. Any other length is refused before clio contacts the environment.
 - The active `SchemaNamePrefix` system setting is read from the target environment and prepended to the code automatically. The default prefix is `Usr`. Passing the full prefixed code (e.g. `UsrOrdersApp`) also works — the prefix is not duplicated.
 - --icon-background must be one of the Freedom UI palette colors when provided; a random palette color is assigned when omitted.
 - When --icon-id is omitted the command does not assign an icon automatically.
