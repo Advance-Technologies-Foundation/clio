@@ -37,7 +37,7 @@ public sealed class ListPrintablesTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Lists the MS Word printables. They are the reports registered in the " +
+		"Lists Word printables. They are the MS Word reports registered in the " +
 		"environment, optionally filtered by the entity they are attached to (directly or via their section module). " +
 		"Use this BEFORE authoring a direct-mode crt.PrintablesRequest: fill templateId and " +
 		"printableCaption ONLY from this probe's results — NEVER invent or guess a template GUID; " +

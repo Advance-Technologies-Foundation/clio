@@ -214,6 +214,16 @@ public sealed class ToolContractPayloadBudgetTests {
 	// editable Creatio package" -> "an empty, editable package"), delete-schema ("a Creatio environment" -> "an
 	// environment"), generate-process-model ("a C# process model file" -> "a C# model file") and
 	// remove-package-dependency ("package dependencies" -> "dependencies"). Measured 18664, 24 under.
+	// download-package, one more long-tail tool and line with the purpose "Downloads packages as one zip.": measured
+	// 18703, 15 over. Paid by siblings whose first sentences the cut truncated; the rest of each old first sentence is
+	// now its second: download-configuration-by-environment -> "Downloads configuration from an environment.",
+	// download-configuration-by-build -> "Downloads configuration from a build.", download-sys-setting-file -> "Saves a
+	// Binary system setting to a file." Measured 18680, 8 under.
+	// Both lines meeting in one tree (ENG-109311 merged with download-package) measured 18704, 16 over. Paid by three
+	// ENG-109311 first sentences, nothing else changed: list-printables ("Lists the MS Word printables." -> "Lists Word
+	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
+	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
+	// "a local binding", as its siblings say). Measured 18683, 5 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

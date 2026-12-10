@@ -168,6 +168,10 @@ internal sealed class CreatioClientTransport : ICreatioClientTransport {
 		Client.DownloadFile(url, filePath, requestData);
 
 	/// <inheritdoc />
+	public void DownloadFile(string url, string filePath, string requestData, int requestTimeout) =>
+		Client.DownloadFile(url, filePath, requestData, requestTimeout);
+
+	/// <inheritdoc />
 	public Task<HttpResponseMessage> DownloadFileByGetBoundedAsync(string url, string filePath, long maxBytes,
 			int requestTimeout, CancellationToken cancellationToken) =>
 		Client.DownloadFileByGetBoundedAsync(url, filePath, maxBytes, requestTimeout, cancellationToken);

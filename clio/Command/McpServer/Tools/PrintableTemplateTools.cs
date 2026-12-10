@@ -105,7 +105,7 @@ public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver c
 		Lifetime = McpToolExecutionLifetime.PerCall, OperationFamily = McpToolOperationFamily.None,
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Generates a printable document. " +
+	[Description("Generates a printable. " +
 		"Runs the MS Word printable printable-id for one record-id with the report service and writes the document to a new absolute file-name in an existing directory; never overwrites. " +
 		"The format comes from the document: .pdf when the printable converts to PDF and the environment has a converter, else .docx. " +
 		"Returns file-name, byte-count, format and sha256, never content. Find printable-id with list-printables (its templateId). " +
