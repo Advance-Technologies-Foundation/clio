@@ -1174,7 +1174,9 @@ internal class Program {
 					}
 				} while (again);
 				Thread.Sleep(1000);
-				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData, 60000);
+				// The archive is ready, but a large one still takes longer than a minute to transfer.
+				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData,
+					CreatioClientAdapter.FileDownloadTimeoutMilliseconds);
 			}
 			Console.WriteLine("Download packages ({0}) completed.", packageName);
 		}
