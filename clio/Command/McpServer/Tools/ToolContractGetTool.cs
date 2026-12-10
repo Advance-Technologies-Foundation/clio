@@ -12,6 +12,7 @@ using Clio.Command.BusinessRules;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools.MobilePageConverter;
 using Clio.Common.Telemetry;
+using Clio.Package;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -960,6 +961,7 @@ internal static class ToolContractCatalog {
 			[PageSyncTool.ToolName] = BuildPageSync(),
 			[GetPkgListTool.GetPkgListToolName] = BuildGetPkgList(),
 			[DeletePkgRemoteTool.DeletePkgRemoteToolName] = BuildDeletePkgRemote(),
+			[DownloadPackageTool.ToolName] = BuildDownloadPackage(),
 			[PageListTool.ToolName] = BuildPageList(),
 			[PageGetTool.ToolName] = BuildPageGet(),
 			[CreateLookupTool.CreateLookupToolName] = BuildCreateLookup(),
@@ -1059,6 +1061,7 @@ internal static class ToolContractCatalog {
 		PageSyncTool.ToolName,
 		GetPkgListTool.GetPkgListToolName,
 		DeletePkgRemoteTool.DeletePkgRemoteToolName,
+		DownloadPackageTool.ToolName,
 		PageListTool.ToolName,
 		PageGetTool.ToolName,
 		CreateLookupTool.CreateLookupToolName,
@@ -5031,6 +5034,76 @@ internal static class ToolContractCatalog {
 			],
 			Flow([CreatePackageTool.CreatePackageToolName, DeletePkgRemoteTool.DeletePkgRemoteToolName],
 				"create-package → delete-pkg-remote: remove a scratch package once its contents are moved or discarded."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildDownloadPackage() {
+		return new ToolContractDefinition(
+			DownloadPackageTool.ToolName,
+			"Downloads packages as one zip. " +
+			"It sends a registered environment the same PackageInstallerService.svc/GetZipPackages call pull-pkg makes, only reads the site, and writes the site's answer unchanged. " +
+			"It writes one new file, file-name, directly inside destination-folder: a file-name with a directory part is refused, and an existing file is never overwritten, so a retry needs a new file-name. " +
+			"Before the download every package name is checked against the site's package list (case-sensitive); an unknown name is refused and GetZipPackages is not called. " +
+			"An answer that is not a zip archive holding every requested package, such as a sign-in page, is discarded. " +
+			"The download is bounded at 600 seconds, as pull-pkg's, and streams notifications/progress while it runs; the package-list check is bounded at 60 seconds. " +
+			"On success it returns file-path, byte-count and sha256 (lowercase hex of the file's bytes); on failure, error-code and the reason, and file-name is not created. " +
+			"Unknown or misspelled argument names are refused as invalid-arguments. " +
+			"Cancelling the call, or a client giving up without restarting clio, stops only the wait: a download in progress runs on until the site answers or 600 seconds pass, and calls to the same environment wait meanwhile. " +
+			"A .clio-download-*.part file can stay in destination-folder only when the clio process is killed mid-download or the file cannot be deleted.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, "package-names", "destination-folder", "file-name"],
+				[
+					Field(EnvironmentNameFieldName, StringType, "Registered Creatio environment name."),
+					Field("package-names", ArrayType, $"One or more installed package names (at most {PackageZipDownloadRequest.MaxPackageNames}), case-sensitive and each listed once. They are downloaded together as one zip."),
+					Field("destination-folder", StringType, "Absolute path of an existing folder, used as given (a link in it is followed). The file is written directly inside it."),
+					Field("file-name", StringType, $"Bare name of the new file, such as UsrPkg.zip, at most {PackageZipDownloadRequest.MaxFileNameLength} bytes in UTF-8: no directory part, and no file or folder of that name may exist yet.")
+				]),
+			new ToolOutputContract(
+				"command-execution-result",
+				null,
+				[
+					"exit-code != 0",
+					"error-code is not null"
+				],
+				[
+					Field("exit-code", NumberType, "0 when the zip was written; 1 otherwise."),
+					Field("error-code", StringType, "Null on success; otherwise one of the error-contract codes."),
+					Field("execution-log-messages", ArrayType, "Structured log messages; on failure an Error message with the reason."),
+					Field("file-path", StringType, "Absolute path of the written zip; null on failure."),
+					Field("byte-count", NumberType, "Size of the written zip in bytes; null on failure."),
+					Field("sha256", StringType, "Lowercase hex SHA-256 of the written zip's bytes; null on failure."),
+					Field("package-names", ArrayType, "The package names as requested.")
+				]),
+			new ToolErrorContract([
+				.. CommonErrorContract.Codes,
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.InvalidArguments,
+					"An argument is missing, malformed or unknown, destination-folder cannot be written, or the call came over the HTTP credential-passthrough edge, which this tool does not support; nothing was sent to the site."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.PathOutsideFolder,
+					"file-name has a directory part, so the file would not be directly inside destination-folder; nothing was sent to the site."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.DestinationExists,
+					"A file or folder already has file-name inside destination-folder; it is never overwritten. Choose a new file-name."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.EnvironmentNotFound,
+					"The environment could not be resolved or opened: it is not registered, or its settings or clio's rules for it (such as a Safe environment's confirmation) stopped the call; the message says which. Nothing was sent to the site."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.PackageNotFound,
+					"A package is not installed on the site; the message names it, and a name that differs only in case. GetZipPackages was not called."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.DownloadFailed,
+					"The site's package list could not be read, or the download failed or passed 600 seconds; file-name was not created."),
+				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.NotAZip,
+					"The site's answer is not a zip archive holding a top-level <name>.gz for every requested package, such as a sign-in page or an empty archive; it was discarded.")
+			]),
+			[],
+			[],
+			[
+				Example("Download one package into a folder", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					["package-names"] = new[] { "UsrPkg" },
+					["destination-folder"] = "/home/user/packages",
+					["file-name"] = "UsrPkg.zip"
+				})
+			],
+			Flow([GetPkgListTool.GetPkgListToolName, DownloadPackageTool.ToolName],
+				"list-packages → download-package: find the exact package names, then download them as one zip."),
 			[],
 			[]);
 	}

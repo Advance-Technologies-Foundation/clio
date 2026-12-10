@@ -47,17 +47,19 @@ public sealed class McpToolFactsCoverageTests {
 	// Every tool clio serves (every feature on) with its catalog facts, null when the catalog has no entry.
 	private static IReadOnlyList<(string Name, McpServerTool Tool, McpToolFacts Facts)> ReadCatalog() {
 		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
-		IReadOnlyDictionary<string, McpToolFacts> declared = McpToolFactsReader.Declared;
 		return [.. registry.ToolNames
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.Select(name => {
 				registry.TryGetTool(name, out McpServerTool tool);
-				return (name, tool, declared.TryGetValue(name, out McpToolFacts facts) ? facts : null);
+				McpToolFactsReader.TryGet(name, out McpToolFacts facts);
+				return (name, tool, facts);
 			})];
 	}
 
 	// A catalog for the synthetic tools below, parsed by the production parser, so the defects it holds are the kind a
 	// real catalog edit can make.
+	private static IReadOnlyDictionary<string, McpToolFacts> ReadDeclarations() => McpToolDeclarationScanner.Scan(ProductionAssembly);
+
 	private const string SyntheticCatalog = """
 		{
 		  "zz-facts-declared-tool": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none",
@@ -99,12 +101,26 @@ public sealed class McpToolFactsCoverageTests {
 	}
 
 	/// <summary>Catalog entries for a tool clio does not serve: a renamed or removed tool must not leave one behind.</summary>
-	internal static IReadOnlyList<string> FindStaleEntries(IEnumerable<string> catalogNames, IEnumerable<string> servedNames) {
+	internal static IReadOnlyList<string> FindStaleEntries(IEnumerable<string> catalogNames, IEnumerable<string> servedNames) =>
+		FindStaleEntries(catalogNames, [], servedNames);
+
+	/// <summary>
+	/// Catalog entries for a tool clio does not serve, plus entries the tool's own declaration attribute now
+	/// sources (a migrated tool must not keep a stale catalog copy: ADR mcp-contract-single-source D2).
+	/// </summary>
+	internal static IReadOnlyList<string> FindStaleEntries(
+		IEnumerable<string> catalogNames, IEnumerable<string> declaredNames, IEnumerable<string> servedNames) {
 		HashSet<string> served = new(servedNames, StringComparer.OrdinalIgnoreCase);
-		return [.. catalogNames
+		HashSet<string> declared = new(declaredNames, StringComparer.OrdinalIgnoreCase);
+		List<string> failures = [.. catalogNames
 			.Where(name => !served.Contains(name))
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.Select(name => $"mcp-tool-facts.json has an entry for '{name}', which clio does not serve.")];
+		failures.AddRange([.. catalogNames
+			.Where(name => declared.Contains(name))
+			.OrderBy(name => name, StringComparer.Ordinal)
+			.Select(name => $"mcp-tool-facts.json still holds an entry for '{name}', which declares its facts in code (delete the entry).")]);
+		return failures;
 	}
 
 	#region Checking routine (runs against the real catalog AND against synthetic tools)
@@ -314,7 +330,7 @@ public sealed class McpToolFactsCoverageTests {
 		// Act
 		IReadOnlyList<string> failures = [
 			.. FindFactsFailures(catalog),
-			.. FindStaleEntries(McpToolFactsReader.Declared.Keys, catalog.Select(entry => entry.Name))
+			.. FindStaleEntries(McpToolFactsReader.Declared.Keys, ReadDeclarations().Keys, catalog.Select(entry => entry.Name))
 		];
 
 		// Assert

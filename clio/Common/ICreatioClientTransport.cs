@@ -53,8 +53,11 @@ internal interface ICreatioClientTransport : IDisposable {
 	string CallConfigurationService(string serviceName, string serviceMethod, string requestData,
 		int requestTimeout);
 
-	/// <inheritdoc cref="IApplicationClient.DownloadFile"/>
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string)"/>
 	void DownloadFile(string url, string filePath, string requestData);
+
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string, int)"/>
+	void DownloadFile(string url, string filePath, string requestData, int requestTimeout);
 
 	/// <summary>
 	/// Downloads a GET response straight to <paramref name="filePath"/>, abandoning the transfer once

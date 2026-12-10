@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One declaration per MCP tool — the clio contract refactor</title>
+<style>
+  :root {
+    --bg: #16181d;
+    --panel: #1e2128;
+    --panel-2: #242832;
+    --ink: #e8e6e1;
+    --ink-dim: #a8a49c;
+    --line: #343946;
+    --accent: #e0a458;
+    --accent-soft: #e0a45822;
+    --good: #7fb069;
+    --bad: #d06a5a;
+    --code-bg: #14161b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 "Iowan Old Style", "Palatino", Georgia, serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 48px 28px 96px; }
+  header { border-bottom: 1px solid var(--line); padding-bottom: 28px; margin-bottom: 40px; }
+  h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 10px; font-weight: 700; }
+  .lede { color: var(--ink-dim); font-size: 1.1rem; max-width: 46em; }
+  h2 { font-size: 1.35rem; margin: 56px 0 16px; color: var(--accent); }
+  h3 { font-size: 1.05rem; margin: 28px 0 10px; }
+  p { max-width: 46em; }
+  code, pre {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.85rem;
+  }
+  code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px 18px; overflow-x: auto; line-height: 1.55;
+  }
+  pre code { background: none; border: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 18px 0; font-size: 0.92rem; }
+  th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--panel-2); font-weight: 600; }
+  td b.bad { color: var(--bad); }
+  td b.good { color: var(--good); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 20px 24px; margin: 20px 0;
+  }
+  .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 20px 0; }
+  @media (max-width: 760px) { .duo { grid-template-columns: 1fr; } }
+  .duo .panel { margin: 0; }
+  .panel.before { border-left: 4px solid var(--bad); }
+  .panel.after  { border-left: 4px solid var(--good); }
+  .tag {
+    display: inline-block; font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 99px; margin-bottom: 8px; font-family: ui-monospace, monospace;
+  }
+  .tag.before { background: #d06a5a22; color: var(--bad); }
+  .tag.after  { background: #7fb06922; color: var(--good); }
+  .stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin: 24px 0; }
+  .stat {
+    flex: 1 1 200px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 16px 20px;
+  }
+  .stat .n { font-size: 2rem; font-weight: 700; color: var(--accent); font-family: ui-monospace, monospace; }
+  .stat .l { color: var(--ink-dim); font-size: 0.85rem; }
+  ul { max-width: 46em; }
+  li { margin: 6px 0; }
+  .arrow { color: var(--accent); font-weight: 700; }
+  footer { margin-top: 64px; border-top: 1px solid var(--line); padding-top: 18px; color: var(--ink-dim); font-size: 0.85rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>One declaration per MCP tool</h1>
+  <p class="lede">Why adding a 646-line tool cost 2,257 lines — and the refactor that makes the next
+  tool cost only what the tool is worth. clio PR&nbsp;#2073 is the evidence; this page is the plan.</p>
+</header>
+
+<div class="stat-row">
+  <div class="stat"><div class="n">23</div><div class="l">files touched by PR&nbsp;#2073 for ONE tool</div></div>
+  <div class="stat"><div class="n">646</div><div class="l">lines that are the tool itself</div></div>
+  <div class="stat"><div class="n">5×</div><div class="l">places the same facts are written by hand</div></div>
+  <div class="stat"><div class="n">3</div><div class="l">recorded silent drifts already paid for</div></div>
+</div>
+
+<h2>1. The problem is not the size of the feature</h2>
+<p>
+  <code>download-package</code> downloads a zip from a Creatio site. Its logic is two classes. But clio
+  publishes every tool to AI agents through five surfaces, and today each surface keeps <em>its own copy</em>
+  of the same declaration:
+</p>
+
+<pre><code>tool method                       [McpServerTool] + [McpToolExecution]   <- primary, in code
+Data/mcp-tool-facts.json          326 entries                            <- copy #2 (effect, scope, paths)
+ToolContractGetTool.Build*()      93 methods, 7,743 lines                <- copy #3 (schema, codes, prose)
+PassthroughToolClassification     228 rows                               <- copy #4 (posture)
+McpCapabilityMap.md + docs        per tool                               <- copy #5 (prose restating all)</code></pre>
+
+<p>
+  The copies are not comments — they are <em>data the machine reads</em>. So every new tool must move all
+  five, and a copy nobody moves fails <strong>silently</strong>. It already has, three times:
+</p>
+<ul>
+  <li><b>GH-1185</b> — <code>get-page</code>'s contract advertised fields the tool had dropped; agents read a shape that no longer existed.</li>
+  <li><b>ENG-94385</b> — a curated contract promised behaviour the code no longer had; for long-tail tools that string is the <em>only</em> description an agent ever sees.</li>
+  <li><b>PR&nbsp;#2073</b> — the index byte budget ran 15 bytes over, so three <em>sibling</em> tools had their shipped first sentences rewritten to pay for a stranger. Nothing in the code says why.</li>
+</ul>
+
+<h2>2. The idea: the tool declares, the readers project</h2>
+<p>
+  Split the declaration by <em>kind</em>. Mechanical facts have exactly one home — an attribute on the
+  tool method. Authored prose stays curated, because that is thinking, not duplication.
+</p>
+
+<div class="duo">
+  <div class="panel before">
+    <span class="tag before">Today — five copies</span>
+    <p style="margin:0">Adding <code>download-package</code>: write the tool, then the JSON facts entry,
+    the <code>BuildDownloadPackage()</code> method, the passthrough registry row, the capability-map
+    paragraph — five files that must agree forever, checked by nothing.</p>
+  </div>
+  <div class="panel after">
+    <span class="tag after">After — one declaration</span>
+    <p style="margin:0">The tool carries <code>[McpToolDeclaration]</code> next to its
+    method. Facts <code>_meta</code>, the coverage tests and the passthrough test all <em>project</em>
+    from it. The JSON catalog survives only as a migration shim and dies when the last tool moves.</p>
+  </div>
+</div>
+
+<pre><code>[McpServerTool(Name = "download-package", ReadOnly = false, Destructive = false, ...)]
+[McpToolExecution(Location = InProcess, BudgetPolicy = None, RequiresClientRequests = Progress)]
+[McpToolDeclaration(                                   // &lt;- the ONE declaration
+    Effect = Read,                                     //    effect / scope / connections
+    Scope = Environment,
+    HostPaths     = [ new("destination-folder", Folder, Write) ],
+    NotHostPaths  = [ new("file-name", "a bare file name clio writes inside destination-folder") ],
+    Passthrough = NotApplicable)]                      //    posture, co-located
+public async Task&lt;DownloadPackageResult&gt; Download(...) { ... }</code></pre>
+
+<h3>What stays curated — and why that is right</h3>
+<ul>
+  <li><b>Flows</b> (<code>list-packages → download-package</code>), <b>examples</b>, <b>anti-patterns</b>,
+      per-field warnings. A source generator cannot invent "check the names first, then download"; it can
+      only re-emit strings.</li>
+  <li>The <b>byte budget test</b> keeps counting bytes — it measures what a host actually pays. What
+      changes: the cost of a new tool becomes visible in the declaration's diff instead of hiding in a
+      test constant's comment.</li>
+</ul>
+
+<h2>3. Migration is additive — no big bang</h2>
+<div class="panel">
+<pre><code>McpToolFactsReader.TryGet(name):
+    1. attribute on the tool method      (migrated tools)
+    2. Data/mcp-tool-facts.json entry    (the other 120 tools — unchanged)
+    3. disagreement between 1 and 2  ->  a TEST fails, not production</code></pre>
+  <p style="margin:0">A tool migrates whenever someone touches it. The catalog is deleted in the PR that
+  migrates the last tool. There is never a moment where two answers exist and production must choose.</p>
+</div>
+
+<h2>4. The tasks</h2>
+<table>
+  <tr><th style="width:4em">#</th><th>Task</th><th style="width:9em">Phase</th></tr>
+  <tr><td>1</td><td><b>PRD + ADR</b> — specify the attribute shape (D1) and the migration shim (D2)</td><td>this PR</td></tr>
+  <tr><td>2</td><td><b>Prototype</b> — <code>McpToolDeclaration</code> attribute + reader overlay; migrate <code>download-package</code> (the PR that exposed the problem)</td><td>this PR</td></tr>
+  <tr><td>3</td><td><b>Explainer page</b> — this file</td><td>this PR</td></tr>
+  <tr><td>4</td><td><b>Knowledge record</b> — what is projected vs curated, so the next engineer does not re-derive it</td><td>this PR</td></tr>
+  <tr><td>5</td><td><b>Batch migrations</b> — resident tools first (they are the surface hosts read most), then long-tail; each batch is a normal PR</td><td>phase 2</td></tr>
+  <tr><td>6</td><td><b>Delete the JSON catalog</b> — the PR that migrates tool #121</td><td>phase 2, last</td></tr>
+  <tr><td>7</td><td><b>Derive contract mechanics</b> — error codes and output fields from constants/records inside <code>ToolContractGetTool</code>, following the <code>ODataReadErrorContract</code> precedent; prose stays</td><td>phase 3</td></tr>
+</table>
+
+<h2>5. What the reviewer should judge</h2>
+<div class="panel">
+  <p>This draft PR carries <b>the mechanism on one tool</b>, not the migration. Judge exactly three things:</p>
+  <ul style="margin:0">
+    <li>Does the attribute shape cover what the JSON expresses (AC-1)? Lists as attribute arrays are the one awkward corner.</li>
+    <li>Does the reader overlay consume it without changing any other tool's behavior (AC-2, AC-3)?</li>
+    <li>Is "project the mechanical, curate the prose" the right line (D3)?</li>
+  </ul>
+</div>
+
+<footer>
+  clio · spec/prd/prd-mcp-contract-single-source.md · spec/adr/adr-mcp-contract-single-source.md ·
+  evidence: PR <a href="https://github.com/Advance-Technologies-Foundation/clio/pull/2073">#2073</a>,
+  knowledge records <code>GH-1185</code>, <code>ENG-94385</code>, <code>first-sentence-of-a-description-*</code>
+</footer>
+
+</div>
+</body>
+</html>
