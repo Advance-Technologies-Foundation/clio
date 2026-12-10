@@ -7,8 +7,10 @@ using System.Text.Json;
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// Reads the reviewed tool facts from the catalog clio ships, <c>Command/McpServer/Data/mcp-tool-facts.json</c>
-/// (an embedded resource), keyed by tool name.
+/// Reads the reviewed tool facts, keyed by tool name. A tool that declares its facts in code
+/// (<see cref="McpToolDeclarationAttribute"/>, next to its method) is the SOURCE; the shipped catalog
+/// <c>Command/McpServer/Data/mcp-tool-facts.json</c> (an embedded resource) is the migration shim for the
+/// tools that have not moved to the attribute yet.
 /// </summary>
 /// <remarks>
 /// The catalog uses the published shape (<see cref="McpToolFacts.ToJson"/>), so the file is also what a host
@@ -25,13 +27,29 @@ public static class McpToolFactsReader {
 	/// <summary>The facts of every tool in the catalog, by tool name (case-insensitive).</summary>
 	public static IReadOnlyDictionary<string, McpToolFacts> Declared => Catalog.Value;
 
-	/// <summary>Looks up the facts of <paramref name="toolName"/>.</summary>
+	// Declaration-sourced facts, resolved lazily over the served tool methods. A migrated tool's attribute IS
+	// its source of truth (ADR mcp-contract-single-source D1); the catalog answers only for tools that have
+	// not migrated yet.
+	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Declarations =
+		new(McpToolDeclarationScanner.Scan);
+
+	/// <summary>
+	/// Looks up the facts of <paramref name="toolName"/>: the tool's own declaration attribute first, the
+	/// catalog second.
+	/// </summary>
 	/// <param name="toolName">The canonical tool name.</param>
-	/// <param name="facts">The facts, when the catalog has an entry.</param>
-	/// <returns><see langword="true"/> when the catalog has an entry for the tool.</returns>
+	/// <param name="facts">The facts, when the tool declares them or the catalog holds an entry.</param>
+	/// <returns><see langword="true"/> when a declaration or a catalog entry exists for the tool.</returns>
 	public static bool TryGet(string toolName, out McpToolFacts facts) {
 		facts = null;
-		return !string.IsNullOrWhiteSpace(toolName) && Declared.TryGetValue(toolName.Trim(), out facts);
+		if (string.IsNullOrWhiteSpace(toolName)) {
+			return false;
+		}
+		string name = toolName.Trim();
+		if (Declarations.Value.TryGetValue(name, out facts)) {
+			return true;
+		}
+		return Catalog.Value.TryGetValue(name, out facts);
 	}
 
 	/// <summary>

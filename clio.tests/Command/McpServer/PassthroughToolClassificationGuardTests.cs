@@ -31,6 +31,8 @@ public sealed class PassthroughToolClassificationGuardTests {
 	private const BindingFlags ToolMethodFlags =
 		BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
+	private static System.Reflection.Assembly ProductionAssembly => typeof(McpToolDeclarationScanner).Assembly;
+
 	[Test]
 	[Description("AC-02: every [McpServerToolType] tool VERB name discovered via McpFeatureToggleFilter.GetAttributedTypes " +
 		"(expanded through each type's [McpServerTool(Name=...)] methods, since some tool types — e.g. " +
@@ -41,8 +43,14 @@ public sealed class PassthroughToolClassificationGuardTests {
 		IReadOnlyList<string> discoveredToolNames = DiscoverToolNames();
 
 		// Act
+		// A tool that declares its passthrough posture on its own [McpToolDeclaration] attribute (single-source
+		// contract, ADR mcp-contract-single-source D5) is classified there; the registry keeps rows only for
+		// tools that have not migrated yet.
+		HashSet<string> declaredPostures = McpToolDeclarationScanner.ScanPostures(ProductionAssembly)
+			.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		IReadOnlyList<string> missingFromRegistry = discoveredToolNames
-			.Where(name => !PassthroughToolClassificationRegistry.Classification.ContainsKey(name))
+			.Where(name => !PassthroughToolClassificationRegistry.Classification.ContainsKey(name)
+				&& !declaredPostures.Contains(name))
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.ToArray();
 		IReadOnlyList<string> registryEntriesNoLongerDiscovered = PassthroughToolClassificationRegistry.Classification.Keys
@@ -53,7 +61,7 @@ public sealed class PassthroughToolClassificationGuardTests {
 		// Assert
 		missingFromRegistry.Should().BeEmpty(
 			because: "every currently discovered MCP tool must have a PassthroughToolClassificationRegistry.Classification row " +
-				"(FR-06 discovery-drift guard) — a newly added tool with no row must fail this test, not ship unclassified");
+				"(FR-06 discovery-drift guard) or declare its posture on [McpToolDeclaration] — a newly added tool with neither must fail this test, not ship unclassified");
 		registryEntriesNoLongerDiscovered.Should().BeEmpty(
 			because: "a registry row for a tool that no longer exists is stale and must be removed so the registry stays an " +
 				"accurate mirror of the current tree");

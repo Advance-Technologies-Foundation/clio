@@ -195,6 +195,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// "Deletes a package." (its name already says pkg and remote). The resident sentence the toolkit mirrors
 	// and the (D) sentence are unchanged. Both payments together: measured 18650, 38 under; the object index
 	// grows by the one new entry, still under its ceiling without a re-pin.
+	// download-package, one more long-tail tool and line with the purpose "Downloads packages as one zip.": measured
+	// 18703, 15 over. Paid by siblings whose first sentences the cut truncated; the rest of each old first sentence is
+	// now its second: download-configuration-by-environment -> "Downloads configuration from an environment.",
+	// download-configuration-by-build -> "Downloads configuration from a build.", download-sys-setting-file -> "Saves a
+	// Binary system setting to a file." Measured 18680, 8 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

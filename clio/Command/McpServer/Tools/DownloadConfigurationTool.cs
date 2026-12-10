@@ -33,7 +33,8 @@ public class DownloadConfigurationTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Downloads Creatio configuration into the workspace `.application` folder from a registered environment name")]
+	[Description("Downloads configuration from an environment. " +
+		"Writes the Creatio configuration into the workspace `.application` folder from a registered environment name.")]
 	public CommandExecutionResult DownloadConfigurationByEnvironment(
 		[Description("Download-configuration parameters")] [Required] DownloadConfigurationByEnvironmentArgs args
 	) {
@@ -60,7 +61,8 @@ public class DownloadConfigurationTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Downloads Creatio configuration into the workspace `.application` folder from a Creatio zip file or extracted directory")]
+	[Description("Downloads configuration from a build. " +
+		"Writes the Creatio configuration into the workspace `.application` folder from a Creatio zip file or extracted directory.")]
 	public CommandExecutionResult DownloadConfigurationByBuild(
 		[Description("Download-configuration parameters")] [Required] DownloadConfigurationByBuildArgs args
 	) {
