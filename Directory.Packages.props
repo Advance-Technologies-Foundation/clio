@@ -19,7 +19,7 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
          Npgsql 8.0.3); the clio-wide pins (Npgsql 10.x, ...) are not compatible with those frameworks. -->
     <CentralPackageTransitivePinningEnabled Condition="$(MSBuildProjectName.StartsWith('cliogate'))">false</CentralPackageTransitivePinningEnabled>
     
-    <MsPackageVersion>10.0.13</MsPackageVersion>
+    <MsPackageVersion>10.0.16</MsPackageVersion>
     <!-- net8.0 PowerShell.SDK LTS line: single source for the central pin and the clio.csproj VersionOverride range. -->
     <PowerShell74Version>7.4.13</PowerShell74Version>
     <SIOVersion>22.2.0</SIOVersion>
@@ -74,6 +74,10 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="$(MsPackageVersion)" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="$(MsPackageVersion)" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Common" Version="$(MsPackageVersion)" />
+    <!-- CVE-2026-128145 (GHSA-jhxf-6qff-p2jg) affects Microsoft.Bcl.Cryptography, System.Text.Json and
+         System.Formats.Cbor 10.0.0-10.0.15. Microsoft.Bcl.Cryptography is only reached transitively
+         (Microsoft.IdentityModel.Tokens 8.x and Microsoft.Data.SqlClient 7.x ask for 10.0.2); this pin lifts it. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="$(MsPackageVersion)" />
     <!-- Kept on the resolver's proven netstandard2.0 compatibility line. -->
     <PackageVersion Include="System.Text.Json" Version="8.0.5" Condition="$(MSBuildProjectName.StartsWith('Creatio.ConflictResolver'))" />
     <!-- With transitive pinning on, a fixed 8.0.5 would downgrade the 10.0.x System.Text.Json that

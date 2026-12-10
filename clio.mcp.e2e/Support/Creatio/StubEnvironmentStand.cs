@@ -25,13 +25,17 @@ internal static class StubEnvironmentStand {
 	/// <param name="configuration">Stub behaviour for this run.</param>
 	/// <param name="act">Assertions to run against the session, the environment name and the stub.</param>
 	/// <param name="timeout">Wall-clock budget for the whole run.</param>
+	/// <param name="serverEnvironmentVariables">
+	/// Extra variables for the clio server process, such as a short progress heartbeat interval.
+	/// </param>
 	public static Task RunAsync(
 		string homePrefix,
 		RuntimeDetectionStubServerConfiguration configuration,
 		Func<McpServerSession, string, RuntimeDetectionStubServer, CancellationToken, Task> act,
-		TimeSpan? timeout = null) =>
+		TimeSpan? timeout = null,
+		IReadOnlyDictionary<string, string>? serverEnvironmentVariables = null) =>
 		RunCoreAsync(homePrefix, configuration, (session, environmentName, stubServer, _, ct) =>
-			act(session, environmentName, stubServer, ct), timeout, pinClioHome: false);
+			act(session, environmentName, stubServer, ct), timeout, pinClioHome: false, serverEnvironmentVariables);
 
 	/// <summary>
 	/// Runs <paramref name="act"/> like <see cref="RunAsync"/>, with <c>CLIO_HOME</c> pinned to the isolated home and
@@ -53,7 +57,8 @@ internal static class StubEnvironmentStand {
 		RuntimeDetectionStubServerConfiguration configuration,
 		Func<McpServerSession, string, RuntimeDetectionStubServer, string, CancellationToken, Task> act,
 		TimeSpan? timeout,
-		bool pinClioHome) {
+		bool pinClioHome,
+		IReadOnlyDictionary<string, string>? serverEnvironmentVariables = null) {
 		string tempHome = Path.Combine(Path.GetTempPath(), $"{homePrefix}-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(tempHome);
 		try {
@@ -63,6 +68,9 @@ internal static class StubEnvironmentStand {
 			settings.ProcessEnvironmentVariables[envVarName] = tempHome;
 			if (pinClioHome) {
 				settings.ProcessEnvironmentVariables["CLIO_HOME"] = tempHome;
+			}
+			foreach ((string name, string value) in serverEnvironmentVariables ?? new Dictionary<string, string>()) {
+				settings.ProcessEnvironmentVariables[name] = value;
 			}
 			using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 				"""
