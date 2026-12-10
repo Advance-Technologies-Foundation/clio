@@ -631,6 +631,15 @@ public sealed class SetEntitySchemaPropertiesTool(
 	internal const string SetEntitySchemaPropertiesToolName = "set-entity-schema-properties";
 
 	/// <summary>
+	/// The MCP arguments that count as a property to set, at least one of which a call must supply
+	/// (<see cref="SetEntitySchemaPropertiesOptions.HasAnyPropertyToSet"/>; a non-empty title-localizations map).
+	/// get-tool-contract advertises them as the tool's any-of, so the contract states the rule the command enforces.
+	/// </summary>
+	internal static readonly IReadOnlyList<string> SettablePropertyNames = [
+		"primary-display-column", "primary-color-column", "title-localizations", "is-db-view", "use-live-editing"
+	];
+
+	/// <summary>
 	/// Sets schema-level properties on a remote entity schema.
 	/// </summary>
 	[McpServerTool(Name = SetEntitySchemaPropertiesToolName, ReadOnly = false, Destructive = true,
@@ -665,8 +674,8 @@ public sealed class SetEntitySchemaPropertiesTool(
 			// properties are saved and published - a success report on a write that ignored part of the request.
 			string? argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(
 				args.ExtensionData,
-				"Valid: environment-name, package-name, schema-name, primary-display-column, "
-				+ "primary-color-column, title-localizations, is-db-view, use-live-editing. Nothing was saved.");
+				$"Valid: environment-name, package-name, schema-name, {string.Join(", ", SettablePropertyNames)}. "
+				+ "Nothing was saved.");
 			if (argumentError is not null) {
 				throw new ArgumentException(argumentError);
 			}
