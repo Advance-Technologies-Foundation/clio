@@ -72,6 +72,40 @@ public sealed class SetEntitySchemaPropertiesContractTests {
 			because: "a target-only call is the one the any-of exists to rule out");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("An at-least-one-of rule is refused, not merged, for a tool whose contract already has an any-of (the connection alternative), because one any-of list is one disjunction and cannot state both rules.")]
+	public void WithAtLeastOneOf_Should_Throw_WhenSchemaAlreadyHasAnyOf() {
+		// Arrange
+		ToolInputSchemaContract withConnectionAnyOf = new(
+			["schema-name"], [], ToolContractCatalog.EnvironmentOrExplicitConnectionRequirements());
+		Dictionary<string, IReadOnlyList<string>> rules = new() { ["some-tool"] = ["a", "b"] };
+
+		// Act
+		System.Action act = () => McpToolRegistrySchemaContract.WithAtLeastOneOf("some-tool", withConnectionAnyOf, rules);
+
+		// Assert
+		act.Should().Throw<System.InvalidOperationException>()
+			.WithMessage("*'some-tool' already has an any-of*",
+				because: "silently replacing or extending the connection any-of would change what both rules mean");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A tool without an at-least-one-of rule keeps its input schema unchanged.")]
+	public void WithAtLeastOneOf_Should_ReturnSchemaUnchanged_ForToolWithoutRule() {
+		// Arrange
+		ToolInputSchemaContract schema = new(
+			["schema-name"], [], ToolContractCatalog.EnvironmentOrExplicitConnectionRequirements());
+
+		// Act
+		ToolInputSchemaContract result = McpToolRegistrySchemaContract.WithAtLeastOneOf(
+			"other-tool", schema, new Dictionary<string, IReadOnlyList<string>> { ["some-tool"] = ["a"] });
+
+		// Assert
+		result.Should().BeSameAs(schema, because: "only a tool with a registered rule gains an any-of");
+	}
+
 	private static SetEntitySchemaPropertiesOptions? CaptureOptions(string? argumentName, JsonElement argsSchema) {
 		Dictionary<string, object> payload = new() {
 			["environment-name"] = "dev",

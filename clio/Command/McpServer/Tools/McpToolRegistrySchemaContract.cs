@@ -178,8 +178,19 @@ internal static class McpToolRegistrySchemaContract {
 		return new ToolInputSchemaContract(required, properties, anyOf);
 	}
 
-	private static ToolInputSchemaContract WithAtLeastOneOf(string toolName, ToolInputSchemaContract inputSchema) {
-		if (!AtLeastOneOfByTool.TryGetValue(toolName, out IReadOnlyList<string> names)) {
+	private static ToolInputSchemaContract WithAtLeastOneOf(string toolName, ToolInputSchemaContract inputSchema) =>
+		WithAtLeastOneOf(toolName, inputSchema, AtLeastOneOfByTool);
+
+	/// <summary>
+	/// Adds the at-least-one-of rule <paramref name="rules"/> holds for <paramref name="toolName"/> as an any-of with one
+	/// group per argument; returns <paramref name="inputSchema"/> unchanged for a tool without a rule.
+	/// </summary>
+	/// <exception cref="System.InvalidOperationException">The schema already carries an any-of.</exception>
+	internal static ToolInputSchemaContract WithAtLeastOneOf(
+		string toolName,
+		ToolInputSchemaContract inputSchema,
+		IReadOnlyDictionary<string, IReadOnlyList<string>> rules) {
+		if (!rules.TryGetValue(toolName, out IReadOnlyList<string> names)) {
 			return inputSchema;
 		}
 		// One any-of list is one disjunction; a second rule on the same tool (the connection alternative)
