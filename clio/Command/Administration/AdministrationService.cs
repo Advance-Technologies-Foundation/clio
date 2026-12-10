@@ -52,7 +52,7 @@ public sealed partial class AdministrationService(IAdministrationClient client) 
 		}
 		JsonElement existing = ListUnits(id, null, null, 0, 1);
 		if (existing.GetArrayLength() != 0) {
-			throw new ArgumentException("The role ID already exists. Read it and use update explicitly.");
+			throw new AdministrationConflictException("The role ID already exists. Read it and use update explicitly.");
 		}
 		JsonElement parent = GetUnit(parentId);
 		ValidateParent(parent, type);
