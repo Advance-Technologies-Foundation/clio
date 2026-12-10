@@ -35,6 +35,10 @@ public sealed class DataBindingDbStructuredResultTests {
 			.Returns(_ => new ReadDataBindingDbCommand(_service, ConsoleLogger.Instance));
 		_resolver.Resolve<DeleteDataBindingDbCommand>(Arg.Any<DeleteDataBindingDbOptions>())
 			.Returns(_ => new DeleteDataBindingDbCommand(_service, ConsoleLogger.Instance));
+		_resolver.Resolve<UpsertDataBindingRowDbCommand>(Arg.Any<UpsertDataBindingRowDbOptions>())
+			.Returns(_ => new UpsertDataBindingRowDbCommand(_service, ConsoleLogger.Instance));
+		_resolver.Resolve<RemoveDataBindingRowDbCommand>(Arg.Any<RemoveDataBindingRowDbOptions>())
+			.Returns(_ => new RemoveDataBindingRowDbCommand(_service, ConsoleLogger.Instance));
 	}
 
 	[TearDown]
@@ -166,5 +170,73 @@ public sealed class DataBindingDbStructuredResultTests {
 		// Assert
 		result.ErrorCode.Should().Be(DataBindingDbOutcome.Failed, because: "every failure carries a code");
 		result.Rows.Should().BeNull(because: "a failed read has no rows");
+	}
+
+	private DataBindingDbExecutionResult Upsert() =>
+		new UpsertDataBindingRowDbTool(new UpsertDataBindingRowDbCommand(_service, ConsoleLogger.Instance),
+				ConsoleLogger.Instance, _resolver)
+			.UpsertDataBindingRowDb(new UpsertDataBindingRowDbArgs("dev", "UsrPkg", "UsrStatusBinding", "{\"Name\":\"Open\"}"));
+
+	private DataBindingDbExecutionResult Remove() =>
+		new RemoveDataBindingRowDbTool(new RemoveDataBindingRowDbCommand(_service, ConsoleLogger.Instance),
+				ConsoleLogger.Instance, _resolver)
+			.RemoveDataBindingRowDb(new RemoveDataBindingRowDbArgs("dev", "UsrPkg", "UsrStatusBinding", "id-1"));
+
+	[Test]
+	[Description("upsert-data-binding-row-db and remove-data-binding-row-db answer the binding and package on success, with no error code (PR #2084 review).")]
+	public void Upsert_And_Remove_Should_Answer_The_Binding_On_Success() {
+		// Act
+		DataBindingDbExecutionResult upsert = Upsert();
+		DataBindingDbExecutionResult remove = Remove();
+
+		// Assert
+		foreach (DataBindingDbExecutionResult result in new[] { upsert, remove }) {
+			result.ExitCode.Should().Be(0, because: "the service succeeded");
+			result.ErrorCode.Should().BeNull(because: "a success carries no error code");
+			result.BindingName.Should().Be("UsrStatusBinding", because: "the answer names the binding it changed");
+			result.PackageName.Should().Be("UsrPkg", because: "and its package");
+		}
+	}
+
+	[TestCase(true, DataBindingDbException.BindingNotFound)]
+	[TestCase(false, DataBindingDbOutcome.Failed)]
+	[Description("upsert-data-binding-row-db and remove-data-binding-row-db answer binding-not-found for a missing binding and failed for anything else, and a failure still names the binding and package (PR #2084 review).")]
+	public void Upsert_And_Remove_Should_Answer_Their_Failure_Code(bool classified, string expectedCode) {
+		// Arrange
+		Exception failure = classified
+			? new DataBindingDbException(DataBindingDbException.BindingNotFound, "Binding 'UsrStatusBinding' was not found.")
+			: new InvalidOperationException("boom");
+		_service.When(service => service.UpsertRow(Arg.Any<UpsertDataBindingRowDbOptions>())).Throw(failure);
+		_service.When(service => service.RemoveRow(Arg.Any<RemoveDataBindingRowDbOptions>())).Throw(failure);
+
+		// Act
+		DataBindingDbExecutionResult upsert = Upsert();
+		DataBindingDbExecutionResult remove = Remove();
+
+		// Assert
+		foreach (DataBindingDbExecutionResult result in new[] { upsert, remove }) {
+			result.ExitCode.Should().Be(1, because: "the call failed");
+			result.ErrorCode.Should().Be(expectedCode, because: "every failure carries its code");
+			result.BindingName.Should().Be("UsrStatusBinding", because: "a failure carries the same context as a success");
+			result.PackageName.Should().Be("UsrPkg", because: "a failure carries the same context as a success");
+		}
+	}
+
+	[Test]
+	[Description("A refused legacy argument name answers error-code argument before anything runs (PR #2084 review).")]
+	public void Upsert_Should_Answer_Argument_For_A_Legacy_Argument_Name() {
+		// Arrange
+		UpsertDataBindingRowDbTool tool = new(new UpsertDataBindingRowDbCommand(_service, ConsoleLogger.Instance),
+			ConsoleLogger.Instance, _resolver);
+		UpsertDataBindingRowDbArgs args = new("dev", "UsrPkg", "UsrStatusBinding", "{}") {
+			ExtensionData = new Dictionary<string, JsonElement> { ["environmentName"] = JsonSerializer.SerializeToElement("dev") }
+		};
+
+		// Act
+		DataBindingDbExecutionResult result = tool.UpsertDataBindingRowDb(args);
+
+		// Assert
+		result.ErrorCode.Should().Be(DataBindingDbExecutionResult.ArgumentErrorCode, because: "the argument was refused");
+		_service.DidNotReceiveWithAnyArgs().UpsertRow(default!);
 	}
 }

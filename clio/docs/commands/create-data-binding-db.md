@@ -155,7 +155,7 @@ disk.
 
 ## MCP answer
 
-The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, `rows-created` (`id`, `values`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`). A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `binding-not-found`, `argument`, or `failed` for any other reason. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer the same `error-code`.
+The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, `rows-created` (`id`, `values`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`). A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
 
 ## Examples
 

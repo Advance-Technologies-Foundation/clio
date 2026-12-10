@@ -150,7 +150,7 @@ public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 			return 0;
 		}
 		catch (Exception exception) {
-			Outcome = DataBindingDbOutcome.FromFailure(exception);
+			Outcome = DataBindingDbOutcome.FromFailure(exception, options.BindingName, options.PackageName);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -175,7 +175,7 @@ public class UpsertDataBindingRowDbCommand(IDataBindingDbService dataBindingDbSe
 			return 0;
 		}
 		catch (Exception exception) {
-			Outcome = DataBindingDbOutcome.FromFailure(exception);
+			Outcome = DataBindingDbOutcome.FromFailure(exception, options.BindingName, options.PackageName);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -201,7 +201,7 @@ public class RemoveDataBindingRowDbCommand(IDataBindingDbService dataBindingDbSe
 			return 0;
 		}
 		catch (Exception exception) {
-			Outcome = DataBindingDbOutcome.FromFailure(exception);
+			Outcome = DataBindingDbOutcome.FromFailure(exception, options.BindingName, options.PackageName);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -233,7 +233,7 @@ public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 			return 0;
 		}
 		catch (Exception exception) {
-			Outcome = DataBindingDbOutcome.FromFailure(exception);
+			Outcome = DataBindingDbOutcome.FromFailure(exception, options.BindingName, options.PackageName);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -278,7 +278,7 @@ public class ReadDataBindingDbCommand(IDataBindingDbService dataBindingDbService
 			return 0;
 		}
 		catch (Exception exception) {
-			Outcome = DataBindingDbOutcome.FromFailure(exception);
+			Outcome = DataBindingDbOutcome.FromFailure(exception, options.BindingName, options.PackageName);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -1997,13 +1997,21 @@ public sealed record DataBindingDbOutcome {
 	/// <summary>The number of rows the deleted binding carried (delete).</summary>
 	public int? BoundRowCount { get; init; }
 
-	/// <summary>The outcome of a command that threw <paramref name="exception"/>.</summary>
-	public static DataBindingDbOutcome FromFailure(Exception exception) {
+	/// <summary>
+	/// The outcome of a command that threw <paramref name="exception"/>, naming the binding and package the call
+	/// was for, so a failure carries the same context as a success.
+	/// </summary>
+	public static DataBindingDbOutcome FromFailure(Exception exception, string? bindingName, string? packageName) {
+		DataBindingDbOutcome outcome = new() {
+			ErrorCode = Failed,
+			BindingName = string.IsNullOrWhiteSpace(bindingName) ? null : bindingName,
+			PackageName = string.IsNullOrWhiteSpace(packageName) ? null : packageName
+		};
 		if (exception is not DataBindingDbException classified) {
-			return new DataBindingDbOutcome { ErrorCode = Failed };
+			return outcome;
 		}
 		IReadOnlyList<string>? createdRowIds = classified.CreatedRowIds.Count == 0 ? null : classified.CreatedRowIds;
-		return new DataBindingDbOutcome { ErrorCode = classified.ErrorCode, CreatedRowIds = createdRowIds };
+		return outcome with { ErrorCode = classified.ErrorCode, CreatedRowIds = createdRowIds };
 	}
 }
 

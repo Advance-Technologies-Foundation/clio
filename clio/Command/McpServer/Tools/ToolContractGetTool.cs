@@ -7862,11 +7862,15 @@ internal static class ToolContractCatalog {
 		return output with { Fields = [.. output.Fields, .. structured] };
 	}
 
+	// A result field of a type this map does not know fails the contract build (and its tests) instead of being
+	// advertised with a wrong type.
 	private static string DataBindingFieldType(Type type) =>
 		(Nullable.GetUnderlyingType(type) ?? type) switch {
 			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
 			{ } scalar when scalar == typeof(int) => NumberType,
-			_ => ArrayType
+			{ } list when list != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(list) => ArrayType,
+			{ } other => throw new NotSupportedException(
+				$"Data-binding result field type '{other.Name}' has no contract type; map it in DataBindingFieldType.")
 		};
 
 	private static ToolErrorContract DataBindingDbErrors(params ToolErrorCodeContract[] codes) =>
