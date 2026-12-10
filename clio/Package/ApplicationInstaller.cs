@@ -33,8 +33,6 @@ namespace Clio.Package
 
 		#region Properties: Protected
 
-		protected override string BackupUrl => @"/ServiceModel/PackageInstallerService.svc/CreatePackageBackup";
-
 		protected override string InstallUrl => @"/ServiceModel/AppInstallerService.svc/InstallAppFromFile";
 
 		protected string UnInstallUrl => @"/ServiceModel/AppInstallerService.svc/UninstallApp";
@@ -77,10 +75,12 @@ namespace Clio.Package
 		#region Methods: Public
 
 		public bool Install(string packagePath, EnvironmentSettings environmentSettings = null,
-			string reportPath = null, bool? checkCompilationErrors = null, bool createBackup = true)
+			string reportPath = null, bool? checkCompilationErrors = null, bool createBackup = true,
+			bool allowPackagesOnlyBackup = false)
 		{
 			_checkCompilationErrors = checkCompilationErrors;
-			return InternalInstall(packagePath, environmentSettings, null, reportPath, createBackup);
+			return InternalInstall(packagePath, environmentSettings, null, reportPath, createBackup,
+				allowPackagesOnlyBackup);
 		}
 
 		public bool UnInstall(SysInstalledApp appInfo, EnvironmentSettings environmentSettings = null,

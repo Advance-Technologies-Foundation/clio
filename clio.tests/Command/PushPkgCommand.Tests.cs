@@ -159,6 +159,36 @@ public class PushPkgCommandTestCase : BaseCommandTests<PushPkgOptions>
 			false);
 	}
 
+	[TestCase(null, false)]
+	[TestCase(false, false)]
+	[TestCase(true, true)]
+	[Description("Allows the installer a packages-only backup, when Creatio refuses the app-aware one, only when allow-packages-only-backup is explicitly true.")]
+	public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow,
+		bool expectedAllow) {
+		// Arrange
+		PushPackageCommand command = Container.GetRequiredService<PushPackageCommand>();
+		PushPkgOptions options = new() {
+			Name = "Pkg",
+			AllowPackagesOnlyBackup = allow
+		};
+		_packageInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(),
+				Arg.Any<PackageInstallOptions>(), Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>())
+			.Returns(true);
+
+		// Act
+		int result = command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the installer reported success");
+		_packageInstaller.Received(1).Install(
+			options.Name,
+			Arg.Any<EnvironmentSettings>(),
+			Arg.Any<PackageInstallOptions>(),
+			options.ReportPath,
+			true,
+			expectedAllow);
+	}
+
 	[Test]
 	[Description("GH-1299: a completed installation prints \"Done\" and exits 0, so a green install stays green.")]
 	public void Execute_ShouldReportDoneAndExitZero_WhenInstallationSucceeds() {
