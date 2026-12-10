@@ -209,6 +209,47 @@ public sealed class ApplicationCreateServiceTests {
 			Arg.Is<string>(body => body.Contains("\"name\":\"Codex Application\"", StringComparison.Ordinal)));
 	}
 
+	[TestCase("ab")]
+	[TestCase("  ab  ")]
+	[TestCase(101)]
+	[Description("Refuses an application name outside Creatio's 3-100 character range before the profile culture, the SchemaNamePrefix or CreateApp is asked for, instead of relaying Creatio's refusal after those calls.")]
+	public void CreateApplication_Should_Reject_Name_Outside_Creatio_Length_Range_Before_Any_Site_Call(object name) {
+		// Arrange
+		ApplicationCreateRequest request = _fullRequest with {
+			Name = name is int length ? new string('a', length) : (string)name
+		};
+
+		// Act
+		Action action = () => _sut.CreateApplication(_environment, request);
+
+		// Assert
+		action.Should().Throw<ArgumentException>()
+			.WithMessage("*3 to 100 characters*",
+				because: "the refusal must state the range the caller has to meet");
+		_captionCultureResolver.DidNotReceiveWithAnyArgs().Resolve(default(EnvironmentSettings)!, default);
+		_applicationClientFactory.DidNotReceiveWithAnyArgs().CreateOwnedEnvironmentClient(default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
+	[TestCase(3)]
+	[TestCase(100)]
+	[Description("Accepts application names of exactly 3 and exactly 100 characters, the bounds Creatio itself accepts.")]
+	public void CreateApplication_Should_Accept_Name_At_Creatio_Length_Bounds(int length) {
+		// Arrange
+		ApplicationCreateRequest request = _fullRequest with { Name = new string('a', length) };
+		ConfigureCreateSuccessForCode("UsrCodexApp");
+		_applicationInfoService.GetApplicationInfo("sandbox", "33333333-3333-3333-3333-333333333333", "UsrCodexApp")
+			.Returns(new ApplicationInfoResult("pkg-uid", "PrimaryPkg", []));
+
+		// Act
+		_sut.CreateApplication("sandbox", request);
+
+		// Assert
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.EndsWith("CreateApp", StringComparison.Ordinal)),
+			Arg.Any<string>());
+	}
+
 	[Test]
 	[Description("Rejects create requests that omit both name and code before any remote calls are made.")]
 	public void CreateApplication_Should_Reject_Missing_Name_And_Code() {

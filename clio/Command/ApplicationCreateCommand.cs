@@ -10,7 +10,7 @@ namespace Clio.Command;
 [Verb("create-app", HelpText = "Create a new application in Creatio")]
 public sealed class CreateAppOptions : EnvironmentOptions
 {
-	[Option("name", Required = true, HelpText = "Application display name")]
+	[Option("name", Required = true, HelpText = "Application display name, 3 to 100 characters")]
 	public string Name { get; set; } = string.Empty;
 
 	[Option("code", Required = true, HelpText = "Application code (active SchemaNamePrefix is auto-applied; default prefix is Usr)")]

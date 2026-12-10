@@ -49,7 +49,7 @@ public sealed record ApplicationGetInfoArgs(
 /// </summary>
 public sealed record ApplicationCreateArgs(
 	[property: JsonPropertyName("name")]
-	[property: Description("Application display name, e.g. 'My App'")]
+	[property: Description("Application display name, 3 to 100 characters, e.g. 'My App'")]
 	[property: Required]
 	string Name,
 
