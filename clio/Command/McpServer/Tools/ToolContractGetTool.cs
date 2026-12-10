@@ -5340,7 +5340,7 @@ internal static class ToolContractCatalog {
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
 						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			DataBindingDbOutput("binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids"),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids"),
 			DataBindingDbErrors(
 				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
 					"Rows and binding saved, a translation failed; rerun the call."),
@@ -5385,7 +5385,7 @@ internal static class ToolContractCatalog {
 					EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(ValuesFieldName, StringType, "JSON object keyed by column name. Referenced columns become part of the projected binding metadata."))),
-			DataBindingDbOutput("binding-name", "package-name"),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName),
 			DataBindingDbErrors(BindingNotFoundError(
 					"The specified binding does not exist in the remote environment. " +
 					"Create it first with create-data-binding-db.")),
@@ -5415,7 +5415,7 @@ internal static class ToolContractCatalog {
 				EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(KeyValueFieldName, StringType, "Primary-key value of the row to remove."))),
-			DataBindingDbOutput("binding-name", "package-name"),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName),
 			DataBindingDbErrors(BindingNotFoundError(
 				"The binding does not exist in that package.")),
 			[
@@ -5450,7 +5450,7 @@ internal static class ToolContractCatalog {
 				[EnvironmentNameFieldName, PackageNameFieldName, BindingNameFieldName],
 				EnvironmentPackageFields(
 					Field(BindingNameFieldName, StringType, BindingNameDescription))),
-			DataBindingDbOutput("binding-name", "package-name", "bound-row-count"),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "bound-row-count"),
 			DataBindingDbErrors(BindingNotFoundError(
 					"The specified binding does not exist in that package on the remote environment. Nothing was deleted.")),
 			EnvironmentPackageAliases(
@@ -7855,17 +7855,19 @@ internal static class ToolContractCatalog {
 		ToolContractField[] structured = [.. typeof(DataBindingDbExecutionResult)
 			.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
 			.Select(property => (Property: property, Name: property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name))
-			.Where(entry => entry.Name is "error-code" || fieldNames.Contains(entry.Name))
-			.Select(entry => Field(entry.Name!, DataBindingFieldType(entry.Property.PropertyType),
+			.Where(entry => entry.Name == ODataReadErrorCodeFieldName || fieldNames.Contains(entry.Name))
+			.Select(entry => Field(entry.Name, DataBindingFieldType(entry.Property.PropertyType),
 				entry.Property.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty))];
 		// error-code is set exactly when exit-code != 0, so it adds no failure signal.
 		return output with { Fields = [.. output.Fields, .. structured] };
 	}
 
 	private static string DataBindingFieldType(Type type) =>
-		type == typeof(string) || Nullable.GetUnderlyingType(type) == typeof(Guid) ? StringType
-		: Nullable.GetUnderlyingType(type) == typeof(int) ? NumberType
-		: ArrayType;
+		(Nullable.GetUnderlyingType(type) ?? type) switch {
+			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
+			{ } scalar when scalar == typeof(int) => NumberType,
+			_ => ArrayType
+		};
 
 	private static ToolErrorContract DataBindingDbErrors(params ToolErrorCodeContract[] codes) =>
 		new([

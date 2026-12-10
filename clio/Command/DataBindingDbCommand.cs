@@ -1998,13 +1998,13 @@ public sealed record DataBindingDbOutcome {
 	public int? BoundRowCount { get; init; }
 
 	/// <summary>The outcome of a command that threw <paramref name="exception"/>.</summary>
-	public static DataBindingDbOutcome FromFailure(Exception exception) =>
-		exception is DataBindingDbException classified
-			? new DataBindingDbOutcome {
-				ErrorCode = classified.ErrorCode,
-				CreatedRowIds = classified.CreatedRowIds.Count == 0 ? null : classified.CreatedRowIds
-			}
-			: new DataBindingDbOutcome { ErrorCode = Failed };
+	public static DataBindingDbOutcome FromFailure(Exception exception) {
+		if (exception is not DataBindingDbException classified) {
+			return new DataBindingDbOutcome { ErrorCode = Failed };
+		}
+		IReadOnlyList<string>? createdRowIds = classified.CreatedRowIds.Count == 0 ? null : classified.CreatedRowIds;
+		return new DataBindingDbOutcome { ErrorCode = classified.ErrorCode, CreatedRowIds = createdRowIds };
+	}
 }
 
 /// <summary>
