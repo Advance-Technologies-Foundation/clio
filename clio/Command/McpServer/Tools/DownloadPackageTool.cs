@@ -45,7 +45,10 @@ public sealed class DownloadPackageTool(
 	/// <param name="args">The environment, the packages and the destination.</param>
 	/// <param name="server">The MCP server the progress heartbeat is sent through.</param>
 	/// <param name="requestContext">The request whose progress token the heartbeat uses.</param>
-	/// <param name="cancellationToken">Stops the heartbeat only; a download in progress runs on to its own deadline.</param>
+	/// <param name="cancellationToken">
+	/// Stops the heartbeat, and stops the call after the package list is read and before the file is published. A
+	/// download in progress runs on to its own deadline; a cancelled call never publishes file-name.
+	/// </param>
 	/// <returns>The written file's path, size and SHA-256, or the error code and reason.</returns>
 	// ReadOnly and Idempotent are FALSE because the call creates a local file and refuses an existing one, so a retry
 	// with the same file-name fails instead of repeating the download. The site itself is only read.
@@ -61,10 +64,12 @@ public sealed class DownloadPackageTool(
 	[Description("Downloads installed packages from a registered environment as one zip, through the same " +
 		"PackageInstallerService.svc/GetZipPackages call pull-pkg makes, and writes the site's answer unchanged. " +
 		"Reads the site only. Writes one new file, file-name, directly inside destination-folder: a file-name with " +
-		"a directory part is refused, and an existing file is never overwritten. Every package must be installed " +
+		"a directory part, a trailing dot or a device name Windows reserves (NUL, aux.zip) is refused on every " +
+		"platform, and an existing file is never overwritten. Every package must be installed " +
 		"(names are case-sensitive); an unknown one is refused before the download. An answer that is not a zip holding " +
 		"every package is discarded. The download is bounded at 600 seconds, as pull-pkg's, and streams " +
-		"notifications/progress while it runs. Returns file-path, byte-count and sha256, or error-code and the reason. " +
+		"notifications/progress while it runs; a cancelled call never publishes file-name, and a call cut short by a " +
+		"host restart can leave a .clio-download-* folder in destination-folder. Returns file-path, byte-count and sha256, or error-code and the reason. " +
 		"Unknown or misspelled argument names are refused.")]
 	public async Task<DownloadPackageResult> Download(
 		[Description("Parameters: environment-name, package-names, destination-folder, file-name (all required).")]
@@ -108,36 +113,34 @@ public sealed class DownloadPackageTool(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
-			() => DownloadUnderLock(options, request),
+			() => DownloadUnderLock(options, request, cancellationToken),
 			cancellationToken).ConfigureAwait(false);
 	}
 
-	private DownloadPackageResult DownloadUnderLock(DownloadPackageOptions options, PackageZipDownloadRequest request) {
+	private DownloadPackageResult DownloadUnderLock(DownloadPackageOptions options, PackageZipDownloadRequest request,
+		CancellationToken cancellationToken) {
 		try {
-			return ExecuteWithCleanLog(options, () => Download(options, request));
+			return ExecuteWithCleanLog(options, () => Download(options, request, cancellationToken));
 		}
 		catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			// Download catches what its own work throws, so what escapes here comes from taking the execution lock, whose
 			// key is read from the environment: a Safe environment's confirmation requirement, an unknown name or a
-			// broken settings file. Nothing was sent to the site.
-			return Failure(PackageZipDownloadErrorCodes.EnvironmentNotFound,
-				SensitiveErrorTextRedactor.Redact(ex.Message), request.PackageNames);
+			// broken settings file.
+			return EnvironmentFailure(ex, request.PackageNames);
 		}
 	}
 
-	private DownloadPackageResult Download(DownloadPackageOptions options, PackageZipDownloadRequest request) {
+	private DownloadPackageResult Download(DownloadPackageOptions options, PackageZipDownloadRequest request,
+		CancellationToken cancellationToken) {
 		IPackageZipFileDownloader downloader;
 		try {
 			downloader = ResolveFromCallContainer<IPackageZipFileDownloader>(options);
 		}
 		catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
-			// Not only EnvironmentResolutionException: a Safe environment's confirmation requirement, an unsupported
-			// cookie session or a broken settings file also stop the call here, before anything is sent to the site.
-			return Failure(PackageZipDownloadErrorCodes.EnvironmentNotFound,
-				SensitiveErrorTextRedactor.Redact(ex.Message), request.PackageNames);
+			return EnvironmentFailure(ex, request.PackageNames);
 		}
 		try {
-			PackageZipDownloadReceipt receipt = downloader.Download(request);
+			PackageZipDownloadReceipt receipt = downloader.Download(request, cancellationToken);
 			return new DownloadPackageResult(0, null,
 				[new InfoMessage($"Downloaded {receipt.PackageNames.Count} package(s) to {receipt.FilePath} " +
 					$"({receipt.ByteCount} bytes, sha256 {receipt.Sha256}).")],
@@ -146,11 +149,28 @@ public sealed class DownloadPackageTool(
 		catch (PackageZipDownloadException ex) {
 			return Failure(ex.ErrorCode, SensitiveErrorTextRedactor.Redact(ex.Message), request.PackageNames);
 		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+			return Failure(PackageZipDownloadErrorCodes.DownloadFailed,
+				"The call was cancelled, so file-name was not created.", request.PackageNames);
+		}
 		catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			return Failure(PackageZipDownloadErrorCodes.DownloadFailed,
 				SensitiveErrorTextRedactor.Redact($"The download failed: {ex.Message}"), request.PackageNames);
 		}
 	}
+
+	// Only an environment that is not registered, or that clio's rules refuse, is environment-not-found. Building the
+	// environment's client can also fail on the network: an external-access token is exchanged with the site right
+	// away, so an expired token or an unreachable site lands here too, and calling that "not registered" would send the
+	// caller to re-register a valid environment.
+	private static DownloadPackageResult EnvironmentFailure(Exception exception, IReadOnlyList<string> packageNames) =>
+		exception is EnvironmentResolutionException or SafeEnvironmentConfirmationRequiredException
+			? Failure(PackageZipDownloadErrorCodes.EnvironmentNotFound,
+				SensitiveErrorTextRedactor.Redact(exception.Message), packageNames)
+			: Failure(PackageZipDownloadErrorCodes.DownloadFailed,
+				SensitiveErrorTextRedactor.Redact(
+				$"The environment's client could not be opened, so GetZipPackages was not called: {exception.Message}"),
+				packageNames);
 
 	private static string FirstMessage(CommandExecutionResult result) =>
 		result.Output?.FirstOrDefault()?.Value?.ToString() ?? "This call is not supported over the credential-passthrough edge.";

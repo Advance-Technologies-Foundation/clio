@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer;
@@ -82,7 +83,7 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	public async Task Download_ShouldReportTheWrittenFile_WhenTheDownloadSucceeds() {
 		// Arrange
 		string filePath = Path.Combine(Folder, "bundle.zip");
-		_downloader.Download(Arg.Any<PackageZipDownloadRequest>())
+		_downloader.Download(Arg.Any<PackageZipDownloadRequest>(), Arg.Any<CancellationToken>())
 			.Returns(new PackageZipDownloadReceipt(filePath, 42, new string('a', 64), ["UsrFirst", "UsrSecond"]));
 
 		// Act
@@ -154,7 +155,7 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	[Description("The downloader's error code and reason reach the caller unchanged.")]
 	public async Task Download_ShouldPassOnTheErrorCode_WhenTheDownloaderRefuses() {
 		// Arrange
-		_downloader.Download(Arg.Any<PackageZipDownloadRequest>()).Throws(new PackageZipDownloadException(
+		_downloader.Download(Arg.Any<PackageZipDownloadRequest>(), Arg.Any<CancellationToken>()).Throws(new PackageZipDownloadException(
 			PackageZipDownloadErrorCodes.PackageNotFound, "Not installed on the site: UsrMissing."));
 
 		// Act
@@ -169,10 +170,29 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("A cancelled call reaches the downloader with its token and comes back as download-failed that says so, not as a thrown cancellation.")]
+	public async Task Download_ShouldReportTheCancellation_WhenTheCallIsCancelled() {
+		// Arrange
+		using CancellationTokenSource cancellation = new();
+		cancellation.Cancel();
+		_downloader.Download(Arg.Any<PackageZipDownloadRequest>(), cancellation.Token)
+			.Throws(new OperationCanceledException(cancellation.Token));
+
+		// Act
+		DownloadPackageResult result = await _tool.Download(new("dev", ["UsrFirst"], Folder, "a.zip"),
+			cancellationToken: cancellation.Token);
+
+		// Assert
+		result.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DownloadFailed, because: "no file was written");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("cancelled"),
+			because: "the reason is the cancellation");
+	}
+
+	[Test]
 	[Description("An unexpected failure inside the download is reported as download-failed, not thrown at the host.")]
 	public async Task Download_ShouldReportDownloadFailed_WhenTheDownloaderThrowsUnexpectedly() {
 		// Arrange
-		_downloader.Download(Arg.Any<PackageZipDownloadRequest>()).Throws(new IOException("disk full"));
+		_downloader.Download(Arg.Any<PackageZipDownloadRequest>(), Arg.Any<CancellationToken>()).Throws(new IOException("disk full"));
 
 		// Act
 		DownloadPackageResult result = await _tool.Download(new("dev", ["UsrFirst"], Folder, "a.zip"));
@@ -224,19 +244,39 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
-	[Description("Any failure to open the environment, not only an unregistered name, comes back as environment-not-found with its reason.")]
-	public async Task Download_ShouldReportEnvironmentNotFound_WhenOpeningTheEnvironmentFails() {
+	[Description("A Safe environment's confirmation requirement met while the client is built comes back as environment-not-found with its reason.")]
+	public async Task Download_ShouldReportEnvironmentNotFound_WhenTheSafeEnvironmentNeedsConfirmation() {
 		// Arrange
 		_resolver.Resolve<IPackageZipFileDownloader>(Arg.Any<EnvironmentOptions>())
-			.Throws(new InvalidOperationException("Environment 'prod' is Safe and needs confirmation."));
+			.Throws(new SafeEnvironmentConfirmationRequiredException("https://prod.example.com"));
 
 		// Act
 		DownloadPackageResult result = await _tool.Download(new("prod", ["UsrFirst"], Folder, "a.zip"));
 
 		// Assert
 		result.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.EnvironmentNotFound,
-			because: "nothing was sent to the site, and the host gets a code instead of a protocol error");
-		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("needs confirmation"),
+			because: "clio's rules for the environment stopped the call");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("Safe environment confirmation"),
+			because: "the reason is passed on");
+		_downloader.DidNotReceiveWithAnyArgs().Download(default!);
+	}
+
+	[Test]
+	[Description("Building the client can fail on the network (an external-access token exchange); that is download-failed, not environment-not-found, so a caller is not sent to re-register a valid environment.")]
+	public async Task Download_ShouldReportDownloadFailed_WhenOpeningTheEnvironmentClientFails() {
+		// Arrange
+		_resolver.Resolve<IPackageZipFileDownloader>(Arg.Any<EnvironmentOptions>())
+			.Throws(new System.Net.Http.HttpRequestException("The token endpoint could not be reached."));
+
+		// Act
+		DownloadPackageResult result = await _tool.Download(new("prod", ["UsrFirst"], Folder, "a.zip"));
+
+		// Assert
+		result.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DownloadFailed,
+			because: "the environment is registered; opening its client failed");
+		result.Output.Should().Contain(message =>
+				message.Value.ToString()!.Contains("could not be opened, so GetZipPackages was not called")
+				&& message.Value.ToString()!.Contains("token endpoint could not be reached"),
 			because: "the reason is passed on");
 		_downloader.DidNotReceiveWithAnyArgs().Download(default!);
 	}

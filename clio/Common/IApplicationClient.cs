@@ -22,7 +22,11 @@ public interface IApplicationClient {
 	/// Posts <paramref name="requestData"/> to <paramref name="url"/> and writes a successful answer to
 	/// <paramref name="filePath"/>, bounded by <paramref name="requestTimeout"/> instead of the transport's default.
 	/// </summary>
-	/// <param name="url">The request URL.</param>
+	/// <param name="url">
+	/// A site-relative route, such as <c>ServiceModel/PackageInstallerService.svc/GetZipPackages</c>. The client resolves
+	/// it once against the site, adding the <c>0/</c> prefix a .NET Framework site needs; do not pass a URL already built
+	/// with <see cref="IServiceUrlBuilder"/>.
+	/// </param>
 	/// <param name="filePath">The file the answer is written to.</param>
 	/// <param name="requestData">The request body.</param>
 	/// <param name="requestTimeout">The deadline in milliseconds across the send and every read of the body.</param>

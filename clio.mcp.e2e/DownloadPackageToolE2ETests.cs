@@ -97,7 +97,7 @@ public sealed class DownloadPackageToolE2ETests : McpContractFixtureBase {
 		result.ExitCode.Should().Be(1, because: "there is no environment to download from");
 		result.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.EnvironmentNotFound,
 			because: "the environment name is not registered");
-		Directory.GetFiles(folder).Should().BeEmpty(because: "nothing was downloaded");
+		Directory.GetFileSystemEntries(folder).Should().BeEmpty(because: "nothing was downloaded");
 	}
 
 	internal static async Task<DownloadPackageWireResult> DownloadAsync(ArrangeContext context, string environmentName,
@@ -344,12 +344,14 @@ public sealed class DownloadPackageToolSandboxE2ETests : McpContractFixtureBase 
 			AllureApi.Step("Assert a second call with the same file-name is refused", () => {
 				repeated.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DestinationExists,
 					because: "an existing file is never overwritten");
-				Directory.GetFiles(folder).Should().Equal([expectedPath],
+				Directory.GetFileSystemEntries(folder).Should().Equal([expectedPath],
 					because: "the refused call leaves no partial file");
 			});
 		}
 		finally {
-			await CleanupAsync(createdName);
+			// By the requested name too: create-package can create the package and still report Success=false, which
+			// fails CreateAsync before createdName is set. A delete of a package that was never created only logs.
+			await CleanupAsync(createdName ?? requestedName);
 		}
 	}
 
@@ -372,7 +374,7 @@ public sealed class DownloadPackageToolSandboxE2ETests : McpContractFixtureBase 
 			because: "the name is not in the site's package list");
 		result.Output.Select(m => m.ToString()).Should().Contain(message => message.Contains(absentName),
 			because: "the refusal names the missing package");
-		Directory.GetFiles(folder).Should().BeEmpty(because: "nothing was downloaded");
+		Directory.GetFileSystemEntries(folder).Should().BeEmpty(because: "nothing was downloaded");
 	}
 
 	private async Task<string> CreateAsync(ArrangeContext context, string packageName) {

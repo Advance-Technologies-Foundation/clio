@@ -5084,11 +5084,11 @@ internal static class ToolContractCatalog {
 				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.DestinationExists,
 					"A file or folder already has file-name inside destination-folder; it is never overwritten. Choose a new file-name."),
 				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.EnvironmentNotFound,
-					"The environment could not be resolved or opened: it is not registered, or its settings or clio's rules for it (such as a Safe environment's confirmation) stopped the call; the message says which. Nothing was sent to the site."),
+					"The environment is not registered, or clio's rules for it (such as a Safe environment's confirmation) stopped the call; the message says which. GetZipPackages was not called."),
 				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.PackageNotFound,
 					"A package is not installed on the site; the message names it, and a name that differs only in case. GetZipPackages was not called."),
 				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.DownloadFailed,
-					"The site's package list could not be read, or the download failed or passed 600 seconds; file-name was not created."),
+					"The environment's client could not be opened (an external-access token exchange may have reached the site), the site's package list could not be read, or the download failed, passed 600 seconds or was cancelled; file-name was not created."),
 				new ToolErrorCodeContract(PackageZipDownloadErrorCodes.NotAZip,
 					"The site's answer is not a zip archive holding a top-level <name>.gz for every requested package, such as a sign-in page or an empty archive; it was discarded.")
 			]),
