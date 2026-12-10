@@ -30,10 +30,8 @@ internal static class McpArgumentAliasCatalog {
 	internal static IReadOnlyList<ToolContractAlias> Derive(MethodInfo method) {
 		ArgumentNullException.ThrowIfNull(method);
 		List<ToolContractAlias> aliases = [];
-		foreach (ParameterInfo parameter in method.GetParameters()) {
-			if (IsArgumentRecord(parameter.ParameterType)) {
-				Collect(parameter.ParameterType, string.Empty, aliases, [], 0);
-			}
+		foreach (Type argumentType in method.GetParameters().Select(parameter => parameter.ParameterType).Where(IsArgumentRecord)) {
+			Collect(argumentType, string.Empty, aliases, [], 0);
 		}
 		return aliases;
 	}
@@ -47,7 +45,7 @@ internal static class McpArgumentAliasCatalog {
 	/// <param name="contract">The resolved contract.</param>
 	internal static ToolContractDefinition WithDerivedAliases(string toolName, ToolContractDefinition contract) {
 		if (contract is null || !McpToolSchemaCatalog.TryGetToolMethod(toolName, out MethodInfo? method)) {
-			return contract!;
+			return contract;
 		}
 		IReadOnlyList<ToolContractAlias> derived = Derive(method);
 		if (derived.Count == 0) {
@@ -89,7 +87,7 @@ internal static class McpArgumentAliasCatalog {
 	private static string Join(string scope, string name) => scope.Length == 0 ? name : $"{scope}.{name}";
 
 	private static bool TryGetItemRecord(Type type, out Type itemType) {
-		itemType = null!;
+		itemType = null;
 		if (type == typeof(string) || IsDictionary(type)) {
 			return false;
 		}
