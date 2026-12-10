@@ -381,13 +381,16 @@ public sealed class PrintableTemplateUploader(
 	}
 
 	private static bool TryGet(JsonElement element, string name, out JsonElement value) {
-		foreach (JsonProperty property in element.EnumerateObject()
-			.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))) {
-			value = property.Value;
-			return true;
+		JsonProperty[] matches = element.EnumerateObject()
+			.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))
+			.Take(1)
+			.ToArray();
+		if (matches.Length == 0) {
+			value = default;
+			return false;
 		}
-		value = default;
-		return false;
+		value = matches[0].Value;
+		return true;
 	}
 
 	private static string DescribeTooLarge(string path, long size, long limit) =>
