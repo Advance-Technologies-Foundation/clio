@@ -42,7 +42,11 @@ public sealed record ApplicationContextResponse(
 	[property: JsonPropertyName("error")] string? Error = null,
 	[property: JsonPropertyName("warnings")] IReadOnlyList<string>? Warnings = null,
 	[property: JsonPropertyName("next-step")] string? NextStep = null,
-	[property: JsonPropertyName("package-role")] string? PackageRole = null);
+	[property: JsonPropertyName("package-role")] string? PackageRole = null,
+	[property: JsonPropertyName("resolved-code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? ResolvedCode = null,
+	[property: JsonPropertyName("resolved-name"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? ResolvedName = null);
 
 /// <summary>
 /// Structured existing-app section creation envelope returned by application section MCP tools.
@@ -70,7 +74,11 @@ public sealed record ApplicationSectionContextResponse(
 	[property: JsonPropertyName("section-created")] string? SectionCreated = null,
 	[property: JsonPropertyName("retry-guidance")] string? RetryGuidance = null,
 	[property: JsonPropertyName("warnings")] IReadOnlyList<string>? Warnings = null,
-	[property: JsonPropertyName("next-step")] string? NextStep = null);
+	[property: JsonPropertyName("next-step")] string? NextStep = null,
+	[property: JsonPropertyName("resolved-code"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? ResolvedCode = null,
+	[property: JsonPropertyName("schema-name-prefix"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? SchemaNamePrefix = null);
 
 /// <summary>
 /// Structured existing-app section update envelope returned by application section update MCP tools.
