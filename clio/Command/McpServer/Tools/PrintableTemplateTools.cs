@@ -191,16 +191,33 @@ internal static class PrintableToolPaths {
 
 	/// <summary>
 	/// Accepts a fully qualified path on a local drive, and refuses a UNC share (<c>\\host\share</c>) and a device path
-	/// (<c>\\?\</c>, <c>\\.\</c>). The tools read and write files for an agent: a share would send environment data
-	/// off the machine, and on Windows the user's credentials with it.
+	/// (<c>\\?\</c>, <c>\\.\</c>, <c>\??\</c>). The tools read and write files for an agent: a share would send
+	/// environment data off the machine, and on Windows the user's credentials with it.
 	/// </summary>
+	/// <remarks>
+	/// Windows treats any two leading separators as a share, so <c>/\host\share</c> and <c>\/host/share</c> are refused
+	/// like <c>\\host\share</c>; the normalized path is checked as well, because that is what the tools open.
+	/// </remarks>
 	/// <param name="path">The <c>file-name</c> argument.</param>
 	/// <returns><see langword="true"/> when the path is absolute and local.</returns>
-	internal static bool IsLocalAbsolutePath(string? path) =>
-		!string.IsNullOrWhiteSpace(path)
-		&& System.IO.Path.IsPathFullyQualified(path)
-		&& !path.StartsWith(@"\\", System.StringComparison.Ordinal)
-		&& !path.StartsWith("//", System.StringComparison.Ordinal);
+	internal static bool IsLocalAbsolutePath(string? path) {
+		if (string.IsNullOrWhiteSpace(path) || !System.IO.Path.IsPathFullyQualified(path) || IsShareOrDevice(path)) {
+			return false;
+		}
+		try {
+			return !IsShareOrDevice(System.IO.Path.GetFullPath(path));
+		}
+		catch (System.Exception exception) when (exception is System.ArgumentException or System.NotSupportedException
+			or System.IO.PathTooLongException or System.Security.SecurityException) {
+			return false;
+		}
+	}
+
+	private static bool IsShareOrDevice(string path) =>
+		(path.Length >= 2 && IsSeparator(path[0]) && IsSeparator(path[1]))
+		|| path.StartsWith(@"\??\", System.StringComparison.Ordinal);
+
+	private static bool IsSeparator(char value) => value is '\\' or '/';
 }
 
 /// <summary>Argument descriptions shared by the printable template tools.</summary>

@@ -295,14 +295,9 @@ public sealed class PrintableTemplateUploader(
 	}
 
 	private (HttpStatusCode Status, string Body) Send(string url, byte[] payload, string fileName) {
+		using IOwnedApplicationClient client = applicationClientFactory.CreateFormsEnvironmentClient(environmentSettings);
+		Login(client);
 		try {
-			using IOwnedApplicationClient client = applicationClientFactory.CreateFormsEnvironmentClient(environmentSettings);
-			using (HttpResponseMessage login = client.LoginAsync(LoginTimeout).GetAwaiter().GetResult()) {
-				if (!login.IsSuccessStatusCode) {
-					throw new InvalidOperationException(
-						"Authentication failed before the upload: check the login and password of the environment in clio.");
-				}
-			}
 			using HttpResponseMessage response = client
 				.UploadImageAsync(url, payload, fileName, DocxMimeType, UploadTimeout)
 				.GetAwaiter().GetResult();
@@ -315,6 +310,26 @@ public sealed class PrintableTemplateUploader(
 				$"The template upload was not confirmed ({exception.GetType().Name}: "
 				+ $"{SensitiveErrorTextRedactor.Redact(exception.Message)}). The environment may have stored the template "
 				+ "anyway: download it to check before you upload again.", exception);
+		}
+	}
+
+	/// <summary>
+	/// Logs in before the upload. A failure here sent nothing, so it is reported as a failed login, never as an
+	/// upload whose outcome is unknown.
+	/// </summary>
+	private static void Login(IOwnedApplicationClient client) {
+		const string Failed = "Authentication failed before the upload; nothing was sent. Check the login and password of "
+			+ "the environment in clio.";
+		try {
+			using HttpResponseMessage login = client.LoginAsync(LoginTimeout).GetAwaiter().GetResult();
+			if (!login.IsSuccessStatusCode) {
+				throw new InvalidOperationException(Failed);
+			}
+		}
+		catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException
+			or CreatioAuthenticationException or UnauthorizedAccessException) {
+			throw new InvalidOperationException(
+				$"{Failed} ({exception.GetType().Name}: {SensitiveErrorTextRedactor.Redact(exception.Message)})", exception);
 		}
 	}
 

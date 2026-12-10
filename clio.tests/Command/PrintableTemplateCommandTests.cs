@@ -217,6 +217,56 @@ public sealed class UploadPrintableTemplateCommandTests : BaseCommandTests<Uploa
 	}
 
 	[Test]
+	[Description("A login that throws is reported as a failed login with nothing sent, not as an upload whose outcome is unknown.")]
+	public void Upload_Should_Report_A_Failed_Login_As_Nothing_Sent() {
+		// Arrange
+		_client.LoginAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns<Task<HttpResponseMessage>>(_ => throw new HttpRequestException("connection refused"));
+
+		// Act
+		Action act = () => Upload();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the login failed before any upload request")
+			.Where(exception => exception.Message.Contains("nothing was sent")
+				&& !exception.Message.Contains("download it to check"),
+				because: "the caller must not be sent to verify an upload that never happened");
+		_client.DidNotReceiveWithAnyArgs().UploadImageAsync(default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Description("A login answered with an error status is reported as a failed login with nothing sent.")]
+	public void Upload_Should_Report_A_Rejected_Login_As_Nothing_Sent() {
+		// Arrange
+		_client.LoginAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns(_ => Task.FromResult(PrintableTestData.Response(HttpStatusCode.Unauthorized, "")));
+
+		// Act
+		Action act = () => Upload();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the environment refused the credentials")
+			.WithMessage("Authentication failed before the upload; nothing was sent*");
+		_client.DidNotReceiveWithAnyArgs().UploadImageAsync(default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Description("A transport failure during the upload itself is still reported as unconfirmed, because the file may have been stored.")]
+	public void Upload_Should_Report_A_Transport_Failure_During_The_Upload_As_Unconfirmed() {
+		// Arrange
+		_client.UploadImageAsync(Arg.Any<string>(), Arg.Any<byte[]>(), Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<CancellationToken>())
+			.Returns<Task<HttpResponseMessage>>(_ => throw new HttpRequestException("reset"));
+
+		// Act
+		Action act = () => Upload();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the request was sent and its outcome is unknown")
+			.WithMessage("The template upload was not confirmed*download it to check*");
+	}
+
+	[Test]
 	[Description("A setting that cannot be read leaves the 10 MB limit; the environment still enforces its own.")]
 	public void Upload_Should_Keep_The_Default_Limit_When_The_Setting_Is_Unreadable() {
 		// Arrange

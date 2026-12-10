@@ -153,6 +153,9 @@ public sealed class PrintableTemplateToolTests : BaseClioModuleTests {
 	[TestCase("//host/share/Invoice.docx")]
 	[TestCase(@"\\?\C:\Invoice.docx")]
 	[TestCase(@"\\.\C:\Invoice.docx")]
+	[TestCase(@"/\host\share\Invoice.docx")]
+	[TestCase(@"\/host/share/Invoice.docx")]
+	[TestCase(@"\??\UNC\host\share\Invoice.docx")]
 	[Description("A network share or a device path is refused without reaching a service, so environment data never leaves the machine through these tools.")]
 	public void PrintableTools_Should_Refuse_A_Network_Or_Device_Path(string fileName) {
 		// Arrange
