@@ -354,10 +354,13 @@ them into a workspace package, `File` included (TC-U-04 covers the binary value)
 
 **D6 - Collisions are refused, never moved (Q4).**
 - **Editable.** A package is editable when its Maintainer equals the `Maintainer` setting and its InstallType is 0.
-  This is the `AppTargetPackageResolver` rule, and the platform's own.
+  This is the platform's rule, and the one `AppTargetPackageResolver` applies, with the difference below.
 - **One shared check.** The editability check is extracted into one shared service. It compares `SysPackage.Maintainer`
   with the setting exactly, as the platform does, and fails when the setting is unset. `bind-printable` gates through
-  it.
+  it. `AppTargetPackageResolver` keeps its own comparison, which trims both values, so app creation keeps matching a
+  setting with stray spaces, as it did before this feature (restored in story 6). With such a setting the resolver can
+  call a package editable that the exact rule calls foreign; that is the existing app-creation behaviour, kept on
+  purpose, and it does not reach `bind-printable`.
 - **Where the row is already bound:**
 
   | Bound in | Result |

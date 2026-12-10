@@ -20,10 +20,10 @@ public sealed record PackageEditability(bool IsEditable, string Reason);
 /// The platform compares the two maintainer values exactly (<c>SysPackage.Maintainer</c> against the setting), so a value
 /// that differs only by case or by surrounding spaces is a foreign package. An unset setting makes no package editable,
 /// rather than matching every package with a blank maintainer.
-/// <para>Users: <c>bind-printable</c> through this interface, and the application target resolver through
-/// <see cref="PackageEditabilityCheck.IsEditable"/> with the setting it reads through its settings manager.
-/// <c>PackageDeletionPreflight</c> deliberately keeps its own rule: it answers "is this package foreign, so a delete
-/// must be confirmed", where an unset setting leaves the install type to decide instead of refusing every package.</para>
+/// <para>Users: <c>bind-printable</c>. The application target resolver keeps its own, trimming comparison, because app
+/// creation has always matched a setting with stray spaces. <c>PackageDeletionPreflight</c> also keeps its own rule: it
+/// answers "is this package foreign, so a delete must be confirmed", where an unset setting leaves the install type to
+/// decide instead of refusing every package.</para>
 /// </remarks>
 public interface IPackageEditabilityCheck {
 

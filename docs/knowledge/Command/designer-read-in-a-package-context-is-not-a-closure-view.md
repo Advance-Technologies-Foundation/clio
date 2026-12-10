@@ -2,6 +2,7 @@
 description: GetSchemaDesignItem in a package's context returns the whole schema (every layer's columns) whatever that package depends on; only the own/inherited split per layer tells which package adds a column
 applies-to:
   - clio/Command/PrintableColumnCheck.cs
+  - clio/Command/BindingBinaryColumnTypeResolver.cs
 ticket: ENG-109311
 date: 2026-12-09
 ---
@@ -27,4 +28,7 @@ from the requesting package's dependency closure. The `SchemaIsNotAvailableExcep
 "column listed" as "column available to the target" never finds a missing dependency: `bind-printable` would accept a
 printable whose fields use a column the target's dependencies do not install, and the package would fail on another
 environment with no error at bind time. `PrintableColumnCheck` therefore reads per layer, and only for schemas that
-have a layer outside the closure.
+have a layer outside the closure. The reverse holds too: `BindingBinaryColumnTypeResolver`, which needs only a
+column's declared type, reads the designer in any one layer package of the schema and finds the column among `columns`
+or `inheritedColumns`; the designer refuses an empty `packageUId` (HTTP 400 on a .NET Framework stand), so a local
+binding, which has no package on the environment, cannot pass one.

@@ -108,8 +108,8 @@ stand, and the values are recorded here:
 
 | Stand | Column | Defining package |
 |---|---|---|
-| .NET Framework stand | recorded at implementation | recorded at implementation |
-| .NET 10 stand | recorded at implementation | recorded at implementation |
+| .NET Framework stand | `Completeness` (UId 60367403-6019-4d03-971d-169a5ec27542) | `Completeness` |
+| .NET 10 stand | `Completeness` (UId 60367403-6019-4d03-971d-169a5ec27542) | `Completeness` |
 
 ## Spike (story 4; on the .NET Framework stand, before story 5)
 
@@ -152,10 +152,62 @@ The two-stand run and the manual cases are recorded here, then copied to Jira.
 | Case | .NET Framework stand | .NET 10 stand |
 |---|---|---|
 | SP-01 to SP-03 | run on 2026-12-09; see Spike | not part of the spike |
-| TC-I-01 to TC-I-10 | not run | not run |
-| TC-01 | not run | not run |
-| TC-02 | not run | not run |
-| TC-03 | not run | not run |
+| TC-I-01 to TC-I-10 | green on 2026-12-09 (10 of 10); see below | green on 2026-12-10 (10 of 10); see below |
+| TC-01 | passed as source A, with the .NET 10 stand as B (2026-12-10) | passed as source A, with the .NET Framework stand as B (2026-12-10) |
+| TC-02 | passed as source A, with the .NET 10 stand as B (2026-12-10) | passed as source A, with the .NET Framework stand as B (2026-12-10) |
+| TC-03 | not run: the .NET 10 stand has no printables | not run: the .NET 10 stand has no printables |
+
+**E2E run of story 6** (.NET Framework stand, 2026-12-09).
+- **Prerequisites.** WordReporting and CrtNUI are installed. The fixtures now check both and skip when either is
+  missing.
+- **Result.** TC-I-01 to TC-I-10 passed, 10 of 10, in about 15 minutes. Removing a probe package takes about 36 s,
+  most of the run.
+- **Defect found and fixed.** TC-I-03 failed on the first run: the local `create-data-binding` declared
+  `SysModuleReport.File` as Binary, with the warning that the designer type could not be read.
+  - Cause: on the local path the File/Binary resolver called the entity designer with an empty package UId, and the
+    stand answers that call with HTTP 400.
+  - Fix: without a package, the resolver reads the schema in the package of one of its `SysSchema` layers. The designer
+    lists every layer's columns in any package context.
+  - With the fix, the descriptor holds the File type, and TC-I-03 passes.
+- **OData filters.** A lookup is filtered through its navigation path (`SysPackage/Id`, `SysModuleReport/Id`). The raw
+  `...Id` property is accepted in select and create only. `SysReportTemplate.ReportId` is a plain Guid column.
+- **Cleanup.** The cleanup and the prefix sweep left no `UsrE2EPrintable` package, printable, binding or template row.
+
+**E2E run of story 6** (.NET 10 stand, 2026-12-10).
+- **Prerequisites.** WordReporting and CrtNUI 7.8.0 are installed.
+- **Runtime.** The stand reports `frameworkKind` Net and `frameworkDescription` .NET 8.0.34, not .NET 10.
+- **Result.** TC-I-01 to TC-I-10 passed, 10 of 10, in about 6 minutes. The cleanup and the prefix sweep left nothing.
+
+**Manual cases of story 6** (2026-12-10).
+- **The pair departs from the setup.** No two stands of the same product and version were available, so each case ran
+  across the two platforms. The .NET Framework stand runs core 10.3.1363 and has the contract packages. The .NET 10
+  stand runs core 10.1.38 and has 174 packages, none of them for contracts, and no printable at all.
+- **Probe.** Each case used a probe package that depends on `CrtBase`, and a probe printable of `Contact` with one table
+  part. The table part lists activities by `Activity.Contact` and is stored with column UIds, as the printable designer
+  saves them. Archives came from `pull-pkg` and were installed with `push-pkg`. A re-install moved the descriptor's
+  `ModifiedOnUtc` forward by one hour.
+- **TC-01, both directions: passed.**
+  - B had the printable and its table part after the install.
+  - B's template was A's, byte for byte.
+  - A document generated on B, for a contact with the same values, had the same `word/document.xml` text as on A.
+- **TC-02, both directions: passed.**
+  - B, .NET Framework stand: primary culture en-US; active cultures ru-RU, en-US, ar-SA and he-IL.
+  - B, .NET 10 stand: primary culture en-US; active cultures ru-RU and en-US.
+  - Neither B has a `Feature` row for `PackageDataLocalizationManagement` (the platform default).
+  - On B, the caption was changed in en-US and ru-RU. On A, the template, the fields and the table part's object column
+    (from `Id` to `Owner`) were changed and `bind-printable` was re-run. Then the package was re-installed on B.
+  - B got A's new template, fields and object column. B kept its en-US caption, because the row exists. The ru-RU
+    caption was also kept: `edited on B ru-RU`.
+- **Cleanup of an installed package.** The platform refuses to delete a package installed from an archive
+  ("installed from the file archive"). Only cliogate (`unlock-package`) resets the install type; a direct DataService
+  update of `SysPackage` is refused with a SecurityException.
+  - The .NET 10 stand had no cliogate, so the first TC-01 run left its probe package there.
+  - With the user's approval, cliogate was installed there with `install-gate` (`cliogate_netcore` 2.0.0.54). The
+    leftover was unlocked and deleted, TC-02 ran with that stand as B, and cliogate was then unlocked and deleted.
+  - Deleting the package does not delete its data. The admin operation `CanUseLoggerDashboard` and its grant to System
+    administrators, created by that install, stay on the stand.
+- **TC-03: not run.** The .NET 10 stand has no Contract printable and no contract product package. TC-03 needs a
+  second stand that has them.
 
 **Stand checks of stories 1-3** (.NET Framework stand, 2026-12-09). The branch's own commands, run against the Contract
 printable. The original template was restored afterwards.

@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: in-progress
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -47,7 +47,8 @@ the guidance states only what was observed on both runtimes
 
 ## Definition of Done
 
-- [ ] TC-I-01 to TC-I-10 green on both stands.
-- [ ] TC-01 to TC-03 recorded.
-- [ ] The .docx fixture committed under `clio.mcp.e2e/Assets/`, with a README entry (provenance and SHA-256) and a csproj
+- [x] TC-I-01 to TC-I-10 green on both stands.
+- [ ] TC-01 to TC-03 recorded. TC-01 and TC-02 passed in both directions; TC-03 is not run, because the .NET 10 stand
+  has no printables (see the test plan).
+- [x] The .docx fixture committed under `clio.mcp.e2e/Assets/`, with a README entry (provenance and SHA-256) and a csproj
   item.

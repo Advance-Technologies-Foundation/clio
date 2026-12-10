@@ -308,13 +308,16 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
     }
 
     private static string ReadSystemMaintainer(ISysSettingsManager sysSettingsManager) =>
-        sysSettingsManager.GetSysSettingValueByCode(MaintainerSettingCode) ?? string.Empty;
+        sysSettingsManager.GetSysSettingValueByCode(MaintainerSettingCode)?.Trim() ?? string.Empty;
 
-    // Editable = not foreign, by the shared rule (PackageEditabilityCheck): SysPackage.Maintainer equals the Maintainer
-    // system setting exactly, as the platform compares them, AND InstallType is 0. A blank system Maintainer makes
-    // nothing editable rather than matching every blank-maintainer package.
+    // Editable = not foreign: SysPackage.Maintainer equals the Maintainer system setting AND InstallType is 0.
+    // A blank system Maintainer makes nothing editable rather than matching every blank-maintainer package.
+    // Both values are trimmed, unlike the exact rule of PackageEditabilityCheck: app creation has always matched a
+    // setting with stray spaces, and the stricter rule is kept to the commands that write package data.
     private static bool IsEditable(AppPackageLinkRow row, string systemMaintainer) =>
-        PackageEditabilityCheck.IsEditable(row.PackageMaintainer, row.InstallType, systemMaintainer)
+        !string.IsNullOrWhiteSpace(systemMaintainer)
+        && string.Equals(row.PackageMaintainer?.Trim(), systemMaintainer, StringComparison.Ordinal)
+        && row.InstallType == PackageEditabilityCheck.EditableInstallType
         && !string.IsNullOrWhiteSpace(row.PackageUId)
         && !string.IsNullOrWhiteSpace(row.PackageName);
 
