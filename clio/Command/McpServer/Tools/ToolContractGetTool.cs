@@ -767,6 +767,7 @@ internal static class ToolContractCatalog {
 	private const string SuccessFieldName = "success";
 	private const string TemplateCodeFieldName = "template-code";
 	private const string ResolveOnlyFieldName = "resolve-only";
+	private const string SchemaNamePrefixFieldName = "schema-name-prefix";
 	private const string ResolvedCodeFieldName = "resolved-code";
 	private const string TitleLocalizationsFieldName = "title-localizations";
 	private const string ToolSucceededDescription = "Whether the tool succeeded.";
@@ -2177,7 +2178,7 @@ internal static class ToolContractCatalog {
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
 				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
 				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the application code the call would create, SchemaNamePrefix included. Absent on a real create."),
 				Field("resolved-name", StringType, "resolve-only answers only: the application name the call would create. Absent on a real create."),
 				Field("dataforge", ObjectType, "Optional Data Forge enrichment diagnostics including health/status/coverage, warnings, and a compact context-summary."),
@@ -2291,7 +2292,7 @@ internal static class ToolContractCatalog {
 				Field(WarningsFieldName, ArrayType, NavigationCacheWarningsDescription),
 				Field(NextStepFieldName, StringType, NavigationCacheNextStepDescription),
 				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the section code the call would create, SchemaNamePrefix included. Absent on a real create."),
-				Field("schema-name-prefix", StringType, "resolve-only answers only: the SchemaNamePrefix the code was resolved with.")
+				Field(SchemaNamePrefixFieldName, StringType, "resolve-only answers only: the SchemaNamePrefix the code was resolved with.")
 			),
 			CommonErrorContract,
 			[
@@ -3339,7 +3340,7 @@ internal static class ToolContractCatalog {
 				Field(ApplicationVersionFieldName, StringType, InstalledApplicationVersionDescription),
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
 				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix system setting for the environment. Use as the prefix for all subsequent custom schema codes. Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix system setting for the environment. Use as the prefix for all subsequent custom schema codes. Empty string means no prefix is configured."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
 			CommonErrorContract,
@@ -7178,7 +7179,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix system setting. Empty string means no prefix is configured."),
+				Field(SchemaNamePrefixFieldName, StringType, "Active SchemaNamePrefix system setting. Empty string means no prefix is configured."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription)
 			),
 			CommonErrorContract,
