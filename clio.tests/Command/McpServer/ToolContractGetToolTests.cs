@@ -2785,8 +2785,10 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == CreateDataBindingDbTool.CreateDataBindingDbToolName);
 		createContract.Description.Should().Contain("data-bindings",
 			because: "create-data-binding-db should route callers to the canonical binding guide");
-		createContract.Description.Should().Contain("primary key plus columns referenced",
-			because: "create-data-binding-db should explain the subset-column projection rule for DB-first binding metadata");
+		createContract.Description.Should().Contain("every column the binding already stores",
+			because: "create-data-binding-db should explain that a re-save keeps the stored columns");
+		createContract.Description.Should().Contain("primary key and the columns the rows reference",
+			because: "create-data-binding-db should explain which requested columns join the binding metadata");
 		createContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					SchemaSyncTool.ToolName
@@ -2816,7 +2818,7 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName);
 		upsertContract.Description.Should().Contain("data-bindings",
 			because: "upsert-data-binding-row-db should route callers to the canonical binding guide");
-		upsertContract.Description.Should().Contain("bound rows and the requested upsert payload",
+		upsertContract.Description.Should().Contain("keeps every stored column plus the primary key and the columns of the upsert payload",
 			because: "upsert-data-binding-row-db should explain how projected binding metadata is rebuilt");
 		upsertContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
@@ -2831,7 +2833,7 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName);
 		removeContract.Description.Should().Contain("data-bindings",
 			because: "remove-data-binding-row-db should route callers to the canonical binding guide");
-		removeContract.Description.Should().Contain("remaining bound rows",
+		removeContract.Description.Should().Contain("re-saved with every column it stores",
 			because: "remove-data-binding-row-db should explain how projected binding metadata is rebuilt after deletion");
 		removeContract.Description.Should().Contain("package schema data record",
 			because: "remove-data-binding-row-db should document the last-row lifecycle cleanup");

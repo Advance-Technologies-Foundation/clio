@@ -313,6 +313,11 @@ internal static class PassthroughToolClassificationRegistry {
 			["download-configuration-by-environment"] = PassthroughClassification.NotApplicable,
 			// Environment-scoped BaseTool path; outside the original resident-tool passthrough audit.
 			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Environment-scoped BaseTool path (ExecuteResolved), like download-sys-setting-file.
+			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
 			// Refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it writes on clio's machine with stored
 			// credentials); otherwise the BaseTool path (ResolveFromCallContainer). Added after the ENG-93347 audit.
 			[DownloadPackageTool.ToolName] = PassthroughClassification.NotApplicable,

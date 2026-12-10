@@ -567,6 +567,8 @@ internal static class ToolContractCatalog {
 	private const string DetailFieldName = "detail";
 	private const string DryRunFieldName = "dry-run";
 	private const string EmailIdFieldName = "email-id";
+	private const string ExitCodeFieldName = "exit-code";
+	private const string FormatFieldName = "format";
 	private const string ConfirmFieldName = "confirm";
 	private const string EntityFieldName = "entity";
 	private const string EntitySchemaNameDescription = "Entity schema name.";
@@ -817,6 +819,10 @@ internal static class ToolContractCatalog {
 	private const string IncludeOperationsFieldName = "include-operations";
 	private const string BindingNameDescription = "Binding name.";
 	private const string WorkspacePathDescription = "Absolute local workspace path. Network-share paths are not supported.";
+	private const string DataBindingForceUpdateColumnsFieldName = "force-update-columns";
+
+	private const string DataBindingForceUpdateColumnsDescription = "Optional array of columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the stored ones. Key columns are kept and cannot be listed; every listed column must be bound. An empty array clears every mark (each cleared mark is warned about); omit it to keep the stored marks.";
+
 	private const string DataBindingPackageNameDescription = "Target package name: a plain folder name under packages/, without path separators or '..'.";
 
 	private const string DataBindingBindingNameDescription = "Binding folder name under the package Data folder: a plain folder name, without path separators or '..'.";
@@ -974,6 +980,10 @@ internal static class ToolContractCatalog {
 			[UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName] = BuildUpsertDataBindingRowDb(),
 			[RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName] = BuildRemoveDataBindingRowDb(),
 			[DeleteDataBindingDbTool.DeleteDataBindingDbToolName] = BuildDeleteDataBindingDb(),
+			[UploadPrintableTemplateTool.ToolName] = BuildUploadPrintableTemplate(),
+			[DownloadPrintableTemplateTool.ToolName] = BuildDownloadPrintableTemplate(),
+			[GeneratePrintableTool.ToolName] = BuildGeneratePrintable(),
+			[BindPrintableTool.ToolName] = BuildBindPrintable(),
 			[PlaceSectionInWorkplaceTool.ToolName] = BuildPlaceSectionInWorkplace(),
 			[PageSmokeTool.ToolName] = BuildPageSmoke(),
 			[GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName] = BuildGetEntitySchemaProperties(),
@@ -1071,6 +1081,10 @@ internal static class ToolContractCatalog {
 		UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName,
 		RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName,
 		DeleteDataBindingDbTool.DeleteDataBindingDbToolName,
+		UploadPrintableTemplateTool.ToolName,
+		DownloadPrintableTemplateTool.ToolName,
+		GeneratePrintableTool.ToolName,
+		BindPrintableTool.ToolName,
 		FindEntitySchemaTool.FindEntitySchemaToolName,
 		GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 		GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
@@ -2889,7 +2903,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildODataReadToFile() {
 		return new ToolContractDefinition(
 			ODataReadToFileTool.ToolName,
-			"Reads Creatio records through OData v4 and writes the raw JSON response to a local file, returning a compact row/column-size summary instead of inline values. Use it only when the response is too large to return inline; odata-read is the read-only tool for ordinary queries and takes the same query arguments. The write refuses an existing target, so a call is NOT retry-safe against the same path - a retry must use a different one. On error-code invalid-query the query's select, filter-field, expand and order-by names are checked against the entity's OData metadata exactly as odata-read does: unknown-members and valid-column-count are added and the explanation is appended to error.",
+			"Reads OData records into a local file. It reads Creatio records through OData v4 and writes the raw JSON response to the file, returning a compact row/column-size summary instead of inline values. Use it only when the response is too large to return inline; odata-read is the read-only tool for ordinary queries and takes the same query arguments. The write refuses an existing target, so a call is NOT retry-safe against the same path - a retry must use a different one. On error-code invalid-query the query's select, filter-field, expand and order-by names are checked against the entity's OData metadata exactly as odata-read does: unknown-members and valid-column-count are added and the explanation is appended to error.",
 			new ToolInputSchemaContract(
 				[EntityFieldName, EnvironmentNameFieldName, OutputFileFieldName],
 				[
@@ -3009,11 +3023,11 @@ internal static class ToolContractCatalog {
 			EmailTemplateTool.UpdateToolName,
 			"Updates one legacy or Beefree email-content variant for an existing BulkEmail or EmailTemplate host. The write requires confirm=true and the checksum returned by an immediately preceding get-email-template call. A missing Beefree row is created, enabling a lossless get-source then update-target copy without converting PageJson into legacy TemplateConfig.",
 			new ToolInputSchemaContract(
-				[EmailIdFieldName, EnvironmentNameFieldName, "format", "expected-checksum", ConfirmFieldName],
+				[EmailIdFieldName, EnvironmentNameFieldName, FormatFieldName, "expected-checksum", ConfirmFieldName],
 				[
 					Field(EmailIdFieldName, StringType, "GUID of the existing BulkEmail or EmailTemplate host record."),
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
-					Field("format", StringType, "beefree or legacy."),
+					Field(FormatFieldName, StringType, "beefree or legacy."),
 					Field("expected-checksum", StringType, "Checksum returned by get-email-template for this exact variant."),
 					Field(ConfirmFieldName, BooleanType, "Must be true. False or omitted performs no remote write."),
 					Field("language", StringType, "Optional Beefree language code; empty selects the default variant."),
@@ -3034,7 +3048,7 @@ internal static class ToolContractCatalog {
 				Field(SuccessFieldName, BooleanType, "Whether the guarded update succeeded."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(EmailIdFieldName, StringType, "Updated host record Id."),
-				Field("format", StringType, "Updated storage format."),
+				Field(FormatFieldName, StringType, "Updated storage format."),
 				Field("created", BooleanType, "Whether a new language/format storage row was created."),
 				Field("checksum", StringType, "Checksum of the content written.")),
 			CommonErrorContract,
@@ -5315,14 +5329,17 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateDataBindingDb() {
 		return new ToolContractDefinition(
 			CreateDataBindingDbTool.CreateDataBindingDbToolName,
-			"Creates or updates a DB-first package data binding and optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. SaveSchema metadata is projected from the primary key plus columns referenced by currently bound or requested rows, so unrelated runtime-only columns are not blockers, while explicitly requested unsupported runtime columns still fail. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. For workflow selection, call get-guidance with name `data-bindings`.",
+			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. For workflow selection, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName],
 				EnvironmentPackageSchemaFields(
 					"Entity schema name for the binding.",
 					Field(BindingNameFieldName, StringType, "Optional binding name; defaults to the schema name."),
 					Field("rows", StringType,
-						"Optional JSON array of row objects. Each row must contain a values object keyed by column name, and may carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."))),
+						"Optional JSON array of row objects. Each row must contain a values object keyed by column name, and may carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
+					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
+					Field("refresh", BooleanType,
+						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
 			CommandExecutionOutput(),
 			CommonErrorContract,
 			EnvironmentPackageSchemaAliases(),
@@ -5355,9 +5372,9 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildUpsertDataBindingRowDb() {
 		return new ToolContractDefinition(
 			UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName,
-			"Upserts a single row in an existing DB-first binding. " +
+			"Upserts one row in a DB-first binding. " +
 			"The binding must already exist; call create-data-binding-db first if it does not. " +
-			"SaveSchema metadata is rebuilt from the primary key plus columns present in the bound rows and the requested upsert payload. " +
+			"SaveSchema metadata keeps every stored column plus the primary key and the columns of the upsert payload; a binary column takes only null and is never written. " +
 			"For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 					[EnvironmentNameFieldName, PackageNameFieldName, BindingNameFieldName, ValuesFieldName],
@@ -5391,7 +5408,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRemoveDataBindingRowDb() {
 		return new ToolContractDefinition(
 			RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName,
-			"Removes a single row from an existing DB-first binding by key value, and deletes the package schema data record when the removed row was the last bound row. When rows remain, SaveSchema metadata is rebuilt from the primary key plus the columns present in the remaining bound rows. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
+			"Removes one row from a DB-first binding. It matches the row by key value in an existing binding, and deletes the package schema data record when the removed row was the last bound row. When rows remain, the binding is re-saved with every column it stores. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, BindingNameFieldName, KeyValueFieldName],
 				EnvironmentPackageFields(
@@ -5449,6 +5466,172 @@ internal static class ToolContractCatalog {
 			],
 			Flow([ReadDataBindingDbTool.ReadDataBindingDbToolName, DeleteDataBindingDbTool.DeleteDataBindingDbToolName],
 				"read-data-binding-db → delete-data-binding-db: check what the binding ships, then delete it."),
+			[],
+			[]);
+	}
+
+	private const string PrintableIdFieldName = "printable-id";
+	private const string PrintableFileNameFieldName = "file-name";
+	private const string ExamplePrintableId = "6f5b7c1e-2d34-4a8b-9c0d-1e2f3a4b5c6d";
+
+	private static ToolOutputContract PrintableFileOutput(string fileNameDescription) =>
+		new("command-execution-result", null,
+			[
+				"exit-code != 0",
+				"execution-log-messages[*].message-type == Error"
+			],
+			[
+				Field(ExitCodeFieldName, NumberType, "0 on success, 1 on failure."),
+				Field("execution-log-messages", ArrayType, "One info message on success, or one error message naming the cause: an unknown or non-MS Word printable, an invalid or too large template, an empty template, an answer that is not a document, or a local path rule. Failures carry no machine-readable code."),
+				Field(PrintableFileNameFieldName, StringType, fileNameDescription),
+				Field("byte-count", NumberType, "Size of the file in bytes."),
+				Field(FormatFieldName, StringType, "docx or pdf, decided by the document's signature, not by the extension."),
+				Field("sha256", StringType, "Lower-case hex SHA-256 of the file; compare it to check that two documents are the same.")
+			]);
+
+	private static ToolContractField PrintableIdField() =>
+		Field(PrintableIdFieldName, StringType, "Id of the MS Word printable (SysModuleReport.Id), a GUID: the templateId list-printables returns.");
+
+	private static ToolContractDefinition BuildUploadPrintableTemplate() {
+		return new ToolContractDefinition(
+			UploadPrintableTemplateTool.ToolName,
+			"Uploads a printable template. " +
+			"Replaces the template of the MS Word printable with the .docx at file-name, sent whole in one request with the printable designer's query shape. " +
+			"Needs forms authentication: an environment with no login and password in clio is refused before any request. " +
+			"The file must exist, be a .docx (ZIP signature) and fit the smaller of 10 MB and the FileImportMaxFileSize setting (MB, 0 = no limit); every check runs before the request. " +
+			"Re-running with the same file leaves the same template. For MS Word printables, read get-guidance name=word-printable.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PrintableIdFieldName, PrintableFileNameFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					PrintableIdField(),
+					Field(PrintableFileNameFieldName, StringType, "Absolute path of an existing .docx file.")
+				]),
+			PrintableFileOutput("Absolute path of the uploaded file."),
+			CommonErrorContract,
+			[EnvironmentNameParameterAlias()],
+			[],
+			[
+				Example("Upload a template", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PrintableIdFieldName] = ExamplePrintableId,
+					[PrintableFileNameFieldName] = "C:/work/ContactCard.docx"
+				})
+			],
+			Flow([ListPrintablesTool.ToolName, UploadPrintableTemplateTool.ToolName, DownloadPrintableTemplateTool.ToolName],
+				"list-printables -> upload-printable-template -> download-printable-template: find the id, upload, then compare the sha256 of the download."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildDownloadPrintableTemplate() {
+		return new ToolContractDefinition(
+			DownloadPrintableTemplateTool.ToolName,
+			"Saves a printable template. " +
+			"Writes the .docx template of the MS Word printable to a new file-name in an existing directory and never overwrites, so a retry needs a new path. " +
+			"An empty template, or an answer that is not a .docx (for example a login page), is an error that leaves no file. " +
+			"For MS Word printables, read get-guidance name=word-printable.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PrintableIdFieldName, PrintableFileNameFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					PrintableIdField(),
+					Field(PrintableFileNameFieldName, StringType, "Absolute path of a new file in an existing directory.")
+				]),
+			PrintableFileOutput("Absolute path of the saved template."),
+			CommonErrorContract,
+			[EnvironmentNameParameterAlias()],
+			[],
+			[
+				Example("Save a template", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PrintableIdFieldName] = ExamplePrintableId,
+					[PrintableFileNameFieldName] = "C:/work/ContactCard-check.docx"
+				})
+			],
+			Flow([ListPrintablesTool.ToolName, DownloadPrintableTemplateTool.ToolName],
+				"list-printables -> download-printable-template: find the id, then save the template."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildGeneratePrintable() {
+		const string recordIdFieldName = "record-id";
+		return new ToolContractDefinition(
+			GeneratePrintableTool.ToolName,
+			"Generates a printable. " +
+			"Runs the MS Word printable for one record-id with the report service in one session and writes the document to a new file-name in an existing directory; never overwrites. " +
+			"The printable's ConvertInPDF is passed on: the result is a PDF only when the environment has a PDF converter, else a .docx. " +
+			"The report is fetched once and never retried, because fetching it consumes it. For MS Word printables, read get-guidance name=word-printable.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PrintableIdFieldName, recordIdFieldName, PrintableFileNameFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					PrintableIdField(),
+					Field(recordIdFieldName, StringType, "Id of a record of the printable's entity, a GUID."),
+					Field(PrintableFileNameFieldName, StringType, "Absolute path of a new file in an existing directory; the extension does not choose the format.")
+				]),
+			PrintableFileOutput("Absolute path of the generated document."),
+			CommonErrorContract,
+			[EnvironmentNameParameterAlias()],
+			[],
+			[
+				Example("Generate a document for one contact", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PrintableIdFieldName] = ExamplePrintableId,
+					[recordIdFieldName] = "410006e1-ca4e-4502-a9ec-e54d922d2c00",
+					[PrintableFileNameFieldName] = "C:/work/contact-card-output"
+				})
+			],
+			Flow([ListPrintablesTool.ToolName, GeneratePrintableTool.ToolName],
+				"list-printables -> generate-printable: find the id, then generate one document."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildBindPrintable() {
+		const string entityNameFieldName = "entity-name";
+		return new ToolContractDefinition(
+			BindPrintableTool.ToolName,
+			"Binds printables to a package. " +
+			"Saves MS Word printables, their table parts and their templates into package-name as one SysModuleReport_<Entity> and one SysModuleReportTable_<Entity> binding per entity, key Id, install type 0, every column but Id and the report Caption updated on install. " +
+			"A re-run adds ids and never drops one; a binding of the package that already holds a selected printable is reused and reset to those settings, each change a warning. " +
+			"Every check runs before the first save: an editable package, no selected row bound in another editable package, a row bound only in product packages reachable through the package's dependencies, every referenced schema and column available there, the module row bound there, and a non-empty template. " +
+			"A binding this call created is deleted when a later step fails; one that existed is kept and the error says not to export the package before a successful re-run. " +
+			"To drop printables, run delete-data-binding-db on both bindings, then bind-printable with the ids to keep; remove-data-binding-row-db deletes the live printable. " +
+			"For MS Word printables, read get-guidance name=word-printable.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, PackageNameFieldName],
+				EnvironmentPackageFields(
+					Field(PrintableIdFieldName, ArrayType, "Array of MS Word printable ids (the templateId list-printables returns). Pass this or entity-name, not both; a missing id, another printable type or an empty template refuses the whole call."),
+					Field(entityNameFieldName, StringType, "Bind every MS Word printable of this entity (its SysEntitySchema or its module's entity). Skips, with a warning, a printable bound only in non-editable packages; name it in printable-id to bind it."))),
+			new ToolOutputContract("command-execution-result", null,
+				[
+					"exit-code != 0",
+					"execution-log-messages[*].message-type == Error"
+				],
+				[
+					Field(ExitCodeFieldName, NumberType, "0 on success, 1 on failure."),
+					Field("execution-log-messages", ArrayType, "One info message on success, or one error message: a refusal before any save ends with 'Nothing was changed.'; a failure after a save names what was deleted, what was kept and the package dependency change."),
+					Field("result", ObjectType, "On success: package, bindings (per entity: entity, report-binding, table-binding, printables with id, caption, table-part-count and template-sha256, bound-printable-count, report-modified-on-utc, table-modified-on-utc), dependencies-added, dependencies-removed and warnings.")
+				]),
+			CommonErrorContract,
+			EnvironmentPackageAliases(),
+			[],
+			[
+				Example("Bind printables by id", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PackageNameFieldName] = ExamplePackageName,
+					[PrintableIdFieldName] = new[] { ExamplePrintableId }
+				}),
+				Example("Bind every printable of an entity", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[PackageNameFieldName] = ExamplePackageName,
+					[entityNameFieldName] = "Contact"
+				})
+			],
+			Flow([ListPrintablesTool.ToolName, BindPrintableTool.ToolName],
+				"list-printables -> bind-printable: find the ids, then bind them into the package."),
 			[],
 			[]);
 	}
@@ -5629,7 +5812,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateDataBinding() {
 		return new ToolContractDefinition(
 			CreateDataBindingTool.CreateDataBindingToolName,
-			"Creates or regenerates a local package data binding from a built-in template or a runtime entity schema, or with `from-environment` writes one existing DB binding to disk exactly as the platform package export does (only that binding folder; no environment-wide export). For workflow selection, call get-guidance with name `data-bindings`.",
+			"Creates or regenerates a local binding. It builds the package binding from a built-in template or a runtime entity schema, or with `from-environment` writes one existing DB binding to disk exactly as the platform package export does (only that binding folder; no environment-wide export). For workflow selection, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[PackageNameFieldName, WorkspacePathFieldName],
 				[
@@ -5639,9 +5822,10 @@ internal static class ToolContractCatalog {
 						Field(WorkspacePathFieldName, StringType, DataBindingWorkspacePathDescription),
 						Field(BindingNameFieldName, StringType, "Optional binding folder name; defaults to the schema name. A plain folder name, without path separators or '..'."),
 						Field("install-type", NumberType, "Optional descriptor install type; defaults to 0."),
-						Field(ValuesFieldName, StringType, "Optional JSON object keyed by column name for the initial row."),
+						Field(ValuesFieldName, StringType, "Optional JSON object keyed by column name for the initial row. A binary (Binary, File) or image-content column takes base64 or a file path inside the workspace. Without values, a column of an unsupported type is skipped with a warning."),
 						Field("localizations", StringType, "Optional JSON object keyed by culture name (for example en-US) then column name. Localization-only columns are included in the descriptor without inventing base values. Input validation failures preserve existing binding files."),
-						Field(FromEnvironmentFieldName, BooleanType, "Optional. When true, writes the existing DB binding of `package-name` from `environment-name` to disk as the platform package export does: the DB binding UId, its columns, its stored rows and every culture's Localization file. The binding is `binding-name`, or `schema-name` when `binding-name` is omitted. Replaces only that binding folder. Requires `environment-name`; cannot be combined with `values` or `localizations`.")
+						Field(FromEnvironmentFieldName, BooleanType, "Optional. When true, writes the existing DB binding of `package-name` from `environment-name` to disk as the platform package export does: the DB binding UId, its columns, its stored rows and every culture's Localization file. The binding is `binding-name`, or `schema-name` when `binding-name` is omitted. Replaces only that binding folder. Requires `environment-name`; cannot be combined with `values` or `localizations`."),
+						Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription + " The stored marks are those of the existing descriptor.json; cannot be combined with `from-environment`.")
 					],
 					Validators: [
 						new ToolContractValidator(
@@ -5732,7 +5916,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildAddDataBindingRow() {
 		return new ToolContractDefinition(
 			AddDataBindingRowTool.AddDataBindingRowToolName,
-			"Adds or replaces one row in an existing local package data binding. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
+			"Adds or replaces a row in a local binding. The package data binding must already exist. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 					[PackageNameFieldName, BindingNameFieldName, WorkspacePathFieldName, ValuesFieldName],
 					[
@@ -5771,7 +5955,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildRemoveDataBindingRow() {
 		return new ToolContractDefinition(
 			RemoveDataBindingRowTool.RemoveDataBindingRowToolName,
-			"Removes one row from an existing local package data binding by key value. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
+			"Removes one row from a local binding. It matches the row by key value in an existing package data binding. For workflow selection and verification discipline, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[PackageNameFieldName, BindingNameFieldName, WorkspacePathFieldName, KeyValueFieldName],
 				[
@@ -6256,7 +6440,7 @@ internal static class ToolContractCatalog {
 		return FileTwinOf(
 			inline,
 			ExecuteEsqToFileTool.ToolName,
-			"Writes the rows of a raw EntitySchemaQuery (ESQ) SelectQuery to a local JSON file and returns the path and the row count instead of the rows. " +
+			"Writes raw ESQ query rows to a local file. It writes the rows of an EntitySchemaQuery (ESQ) SelectQuery to a local JSON file and returns the path and the row count instead of the rows. " +
 			"Takes the same query, environment-name and timeout as execute-esq and validates, runs and parses the query the same way, so a query that fails on execute-esq fails here with the same error and no file. " +
 			"The file holds exactly the rows array execute-esq returns inline, or the whole response body when it has no rows array (count is then absent). " +
 			$"The inline {ExecuteEsqTool.MaxResponseSizeBytes}-byte budget does not apply; the response is capped at {ExecuteEsqToFileTool.MaxResponseSizeBytes} bytes instead.",
@@ -6286,7 +6470,7 @@ internal static class ToolContractCatalog {
 		return FileTwinOf(
 			inline,
 			ComponentInfoToFileTool.ToolName,
-			"Writes the documentation markdown of a get-component-info response to a local file and returns every other field of that response plus the file path and the section headings. " +
+			"Writes component docs to a local file. It writes the documentation markdown of a get-component-info response to the file and returns every other field of that response plus the file path and the section headings. " +
 			"Takes the same arguments as get-component-info and resolves the same catalog version; only `documentation` is replaced. " +
 			"When the response carries no documentation (list mode, or a component without docs), nothing is written and the response is exactly the get-component-info response.",
 			"Required path for the documentation markdown file, confined to the workspace or the OS temp directory. The file must not already exist, so a retry must use a different path.",
@@ -6305,7 +6489,7 @@ internal static class ToolContractCatalog {
 		return FileTwinOf(
 			inline,
 			RequestInfoToFileTool.ToolName,
-			"Writes the documentation markdown of a get-request-info response to a local file and returns every other field of that response plus the file path and the section headings. " +
+			"Writes request docs to a local file. It writes the documentation markdown of a get-request-info response to the file and returns every other field of that response plus the file path and the section headings. " +
 			"Takes the same arguments as get-request-info and resolves the same catalog version; only `documentation` is replaced. " +
 			"When the response carries no documentation (list mode, or a request without docs), nothing is written and the response is exactly the get-request-info response.",
 			"Required path for the documentation markdown file, confined to the workspace or the OS temp directory. The file must not already exist, so a retry must use a different path.",
@@ -6381,7 +6565,7 @@ internal static class ToolContractCatalog {
 		return FileTwinOf(
 			inline,
 			ListEntityClientSchemasToFileTool.ToolName,
-			"Writes the page-role graph of an entity to a local JSON file and returns the path and the number of classic, freedom and unknown sections and edit pages instead of the lists. " +
+			"Writes the page roles of an entity to a file. It writes the page-role graph of the entity to a local JSON file and returns the path and the number of classic, freedom and unknown sections and edit pages instead of the lists. " +
 			"Takes the same arguments as list-entity-client-schemas; the file holds exactly the response that tool returns inline.",
 			"Required path for the JSON file, confined to the workspace or the OS temp directory. The file must not already exist, so a retry must use a different path.",
 			EnvelopeOutput(
@@ -7315,7 +7499,7 @@ internal static class ToolContractCatalog {
 			new ToolInputSchemaContract([], []),
 			StructuredResultOutput(
 				Field(StatusFieldName, StringType, "Overall infrastructure assertion status: pass, partial, or fail."),
-				Field("exit-code", NumberType, "Overall infrastructure assertion exit code."),
+				Field(ExitCodeFieldName, NumberType, "Overall infrastructure assertion exit code."),
 				Field("summary", StringType, "Human-readable summary of the assertion sweep."),
 				Field(SectionsFieldName, ObjectType, "Per-scope assertion results (k8, local, filesystem)."),
 				Field("database-candidates", ArrayType, "Normalized database candidates discovered across passing sections.")),
@@ -7672,7 +7856,7 @@ internal static class ToolContractCatalog {
 				"execution-log-messages[*].message-type == Error"
 			],
 			[
-				Field("exit-code", NumberType, "Process exit code."),
+				Field(ExitCodeFieldName, NumberType, "Process exit code."),
 				Field("execution-log-messages", ArrayType, "Structured log messages."),
 				Field("log-file-path", StringType, "Optional operation log path."),
 				Field(SiteResponseFieldName, ObjectType, SiteResponseDescription + " Present on the failed result of a "

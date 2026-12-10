@@ -13,6 +13,10 @@ read-data-binding-db - report which columns a DB-first data binding actually shi
 Reads a remote DB-first package data binding and reports its entity schema, the
 number of bound rows, the exact set of bound columns, and each row's values.
 
+The column list includes every column the binding stores, binary columns included. A
+binary value is printed as `<binary, N bytes>` (its decoded size, read from the binding's
+stored snapshot), never its content.
+
 A binding ships **only** the columns it was created with, and that projection is
 the transfer contract: a column that was never passed is absent from the package,
 install supplies no default for it, and the row arrives on the next environment

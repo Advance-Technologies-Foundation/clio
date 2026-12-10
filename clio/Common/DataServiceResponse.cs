@@ -116,6 +116,34 @@ internal static class DataServiceResponse {
 		}
 	}
 
+	/// <summary>
+	/// Reads the warning a service puts in a successful envelope: <c>success</c> true with a non-empty
+	/// <c>errorInfo.message</c>. The binding save answers this way when it accepts a row that another package also binds.
+	/// </summary>
+	/// <param name="response">The raw response body of a call that <see cref="ThrowIfUnsuccessful(string,string)"/>
+	/// already accepted.</param>
+	/// <returns>The warning text, or <see langword="null"/> when the envelope carries none or is not an envelope.</returns>
+	internal static string? ReadSuccessWarning(string? response) {
+		if (string.IsNullOrWhiteSpace(response)) {
+			return null;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(response);
+			JsonElement root = document.RootElement;
+			if (root.ValueKind is not JsonValueKind.Object
+				|| !root.TryGetProperty("success", out JsonElement success) || success.ValueKind is not JsonValueKind.True
+				|| !root.TryGetProperty("errorInfo", out JsonElement errorInfo) || errorInfo.ValueKind is not JsonValueKind.Object
+				|| !errorInfo.TryGetProperty("message", out JsonElement message) || message.ValueKind is not JsonValueKind.String) {
+				return null;
+			}
+			string? text = message.GetString();
+			return string.IsNullOrWhiteSpace(text) ? null : text;
+		}
+		catch (JsonException) {
+			return null;
+		}
+	}
+
 	private static string BuildProtectedObjectGuidance(string errorMessage) {
 		if (errorMessage is null
 			|| !errorMessage.Contains("does not have permissions for the", StringComparison.OrdinalIgnoreCase)) {

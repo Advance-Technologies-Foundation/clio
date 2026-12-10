@@ -907,7 +907,11 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the response should preserve the requested binding tool order");
 
 		ToolContractDefinition createContract = response.Tools.Single(tool => tool.Name == CreateDataBindingDbTool.CreateDataBindingDbToolName);
-		createContract.Description.Should().Contain("primary key plus columns referenced",
+		createContract.Description.Should().Contain(
+			"every column the binding already stores",
+			because: "the canonical DB-first create contract should say a re-save keeps the stored columns");
+		createContract.Description.Should().Contain(
+			"plus the primary key and the columns the rows reference",
 			because: "the canonical DB-first create contract should explain the subset-column projection rule");
 		createContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
@@ -932,8 +936,9 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the canonical contract should expose a realistic multi-row lookup seeding example");
 
 		ToolContractDefinition upsertContract = response.Tools.Single(tool => tool.Name == UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName);
-		upsertContract.Description.Should().Contain("bound rows and the requested upsert payload",
-			because: "the canonical DB-first upsert contract should explain how projected binding metadata is rebuilt");
+		upsertContract.Description.Should().Contain(
+			"keeps every stored column plus the primary key and the columns of the upsert payload",
+			because: "the canonical DB-first upsert contract should explain which columns the re-save keeps");
 		upsertContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					CreateDataBindingDbTool.CreateDataBindingDbToolName,
@@ -944,8 +949,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the DB-first upsert contract should advertise the missing-binding failure mode");
 
 		ToolContractDefinition removeContract = response.Tools.Single(tool => tool.Name == RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName);
-		removeContract.Description.Should().Contain("remaining bound rows",
-			because: "the canonical DB-first remove contract should explain how projected binding metadata is rebuilt after deletion");
+		removeContract.Description.Should().Contain("re-saved with every column it stores",
+			because: "the canonical DB-first remove contract should explain which columns the re-save keeps after deletion");
 		removeContract.Description.Should().Contain("package schema data record",
 			because: "the DB-first remove contract should document the final-row lifecycle cleanup");
 	}
