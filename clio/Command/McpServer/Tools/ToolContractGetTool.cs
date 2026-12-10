@@ -1469,13 +1469,11 @@ internal static class ToolContractCatalog {
 		string name,
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
 		out ToolContractDefinition contract) {
-		if (Contracts.TryGetValue(name, out contract)) {
-			return true;
-		}
-		if (McpToolRegistrySchemaContract.TryBuild(toolInvokerRegistry, name, out contract)) {
-			return true;
-		}
-		if (toolInvokerRegistry is null && McpToolSchemaCatalog.TryGetSchemaContract(name, out contract)) {
+		if (Contracts.TryGetValue(name, out contract)
+			|| McpToolRegistrySchemaContract.TryBuild(toolInvokerRegistry, name, out contract)
+			|| (toolInvokerRegistry is null && McpToolSchemaCatalog.TryGetSchemaContract(name, out contract))) {
+			// Whichever source wrote the contract, its aliases come from the binding code (row 93).
+			contract = McpArgumentAliasCatalog.WithDerivedAliases(name, contract);
 			return true;
 		}
 		contract = null;
