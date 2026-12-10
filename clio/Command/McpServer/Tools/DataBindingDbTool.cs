@@ -33,7 +33,7 @@ public class CreateDataBindingDbTool(
 		+ "A re-save keeps every column the binding already stores, plus the columns the rows name. A binary column "
 		+ "(Binary, File) is bound with a null value and never written; set a printable template with "
 		+ "upload-printable-template. Platform warnings of the save are reported.")]
-	public CommandExecutionResult CreateDataBindingDb(
+	public DataBindingDbExecutionResult CreateDataBindingDb(
 		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows, force-update-columns, refresh (optional)")]
 		[Required]
 		CreateDataBindingDbArgs args) {
@@ -41,7 +41,7 @@ public class CreateDataBindingDbTool(
 			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
 			CreateDataBindingDbArgs.ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return CommandExecutionResult.FromValidationError(aliasError);
+			return DataBindingDbExecutionResult.FromArgumentError(CommandExecutionResult.FromValidationError(aliasError));
 		}
 		CreateDataBindingDbOptions options = new() {
 			Environment = args.EnvironmentName,
@@ -52,7 +52,9 @@ public class CreateDataBindingDbTool(
 			ForceUpdateColumns = ForceUpdateColumnsArgument.ToOption(args.ForceUpdateColumns),
 			Refresh = args.Refresh ?? false
 		};
-		return InternalExecute<CreateDataBindingDbCommand>(options);
+		CreateDataBindingDbCommand? ran = null;
+		CommandExecutionResult result = InternalExecute<CreateDataBindingDbCommand>(options, command => ran = command);
+		return DataBindingDbExecutionResult.From(result, ran?.Outcome);
 	}
 }
 
@@ -77,7 +79,7 @@ public class UpsertDataBindingRowDbTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Upserts a single row in a remote DB-first data binding. The re-save keeps every column the binding "
 		+ "already stores. A binary column (Binary, File) takes only null and is never written.")]
-	public CommandExecutionResult UpsertDataBindingRowDb(
+	public DataBindingDbExecutionResult UpsertDataBindingRowDb(
 		[Description("Parameters: environment-name, package-name, binding-name, values (all required)")]
 		[Required]
 		UpsertDataBindingRowDbArgs args) {
@@ -85,7 +87,7 @@ public class UpsertDataBindingRowDbTool(
 			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
 			UpsertDataBindingRowDbArgs.ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return CommandExecutionResult.FromValidationError(aliasError);
+			return DataBindingDbExecutionResult.FromArgumentError(CommandExecutionResult.FromValidationError(aliasError));
 		}
 		UpsertDataBindingRowDbOptions options = new() {
 			Environment = args.EnvironmentName,
@@ -93,7 +95,9 @@ public class UpsertDataBindingRowDbTool(
 			BindingName = args.BindingName,
 			ValuesJson = args.ValuesJson
 		};
-		return InternalExecute<UpsertDataBindingRowDbCommand>(options);
+		UpsertDataBindingRowDbCommand? ran = null;
+		CommandExecutionResult result = InternalExecute<UpsertDataBindingRowDbCommand>(options, command => ran = command);
+		return DataBindingDbExecutionResult.From(result, ran?.Outcome);
 	}
 }
 
@@ -117,7 +121,7 @@ public class RemoveDataBindingRowDbTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("DELETES THE LIVE RECORD by primary-key value, not just its binding, then drops the package schema data record when no bound rows remain. No confirm argument and no undo, so get the user's agreement first. To stop shipping a value without destroying the row, upsert the binding instead.")]
-	public CommandExecutionResult RemoveDataBindingRowDb(
+	public DataBindingDbExecutionResult RemoveDataBindingRowDb(
 		[Description("Parameters: environment-name, package-name, binding-name, key-value (all required)")]
 		[Required]
 		RemoveDataBindingRowDbArgs args) {
@@ -125,7 +129,7 @@ public class RemoveDataBindingRowDbTool(
 			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
 			RemoveDataBindingRowDbArgs.ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return CommandExecutionResult.FromValidationError(aliasError);
+			return DataBindingDbExecutionResult.FromArgumentError(CommandExecutionResult.FromValidationError(aliasError));
 		}
 		RemoveDataBindingRowDbOptions options = new() {
 			Environment = args.EnvironmentName,
@@ -133,7 +137,9 @@ public class RemoveDataBindingRowDbTool(
 			BindingName = args.BindingName,
 			KeyValue = args.KeyValue
 		};
-		return InternalExecute<RemoveDataBindingRowDbCommand>(options);
+		RemoveDataBindingRowDbCommand? ran = null;
+		CommandExecutionResult result = InternalExecute<RemoveDataBindingRowDbCommand>(options, command => ran = command);
+		return DataBindingDbExecutionResult.From(result, ran?.Outcome);
 	}
 }
 
@@ -158,7 +164,7 @@ public class DeleteDataBindingDbTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Deletes a DB-first data binding from the package; the bound records stay in the table. "
 		+ "Use it to drop a binding created by mistake or left empty. The next package export ships without it.")]
-	public CommandExecutionResult DeleteDataBindingDb(
+	public DataBindingDbExecutionResult DeleteDataBindingDb(
 		[Description("Parameters: environment-name, package-name, binding-name (all required)")]
 		[Required]
 		DeleteDataBindingDbArgs args) {
@@ -168,7 +174,9 @@ public class DeleteDataBindingDbTool(
 			BindingName = args.BindingName
 		};
 		// One delete-data-binding-db call sends one write, the binding delete; everything before it reads.
-		return InternalExecute<DeleteDataBindingDbCommand>(options, soleWriteCall: true);
+		DeleteDataBindingDbCommand? ran = null;
+		CommandExecutionResult result = InternalExecute<DeleteDataBindingDbCommand>(options, command => ran = command, soleWriteCall: true);
+		return DataBindingDbExecutionResult.From(result, ran?.Outcome);
 	}
 }
 
@@ -202,7 +210,7 @@ public class ReadDataBindingDbTool(
 		+ "The column set is what the binding stores, binary columns included; a binary value is shown as "
 		+ "<binary, N bytes>, never its content. "
 		+ "Prints bound values — treat a binding over a settings or credential schema as sensitive output.")]
-	public CommandExecutionResult ReadDataBindingDb(
+	public DataBindingDbExecutionResult ReadDataBindingDb(
 		[Description("Parameters: environment-name, package-name, binding-name (all required)")]
 		[Required]
 		ReadDataBindingDbArgs args){
@@ -210,14 +218,16 @@ public class ReadDataBindingDbTool(
 			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
 			ReadDataBindingDbArgs.ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return CommandExecutionResult.FromValidationError(aliasError);
+			return DataBindingDbExecutionResult.FromArgumentError(CommandExecutionResult.FromValidationError(aliasError));
 		}
 		ReadDataBindingDbOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
 			BindingName = args.BindingName
 		};
-		return InternalExecute<ReadDataBindingDbCommand>(options);
+		ReadDataBindingDbCommand? ran = null;
+		CommandExecutionResult result = InternalExecute<ReadDataBindingDbCommand>(options, command => ran = command);
+		return DataBindingDbExecutionResult.From(result, ran?.Outcome);
 	}
 
 }

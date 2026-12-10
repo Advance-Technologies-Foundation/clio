@@ -100,10 +100,20 @@ public class ReadDataBindingDbOptions : EnvironmentOptions {
 /// </summary>
 public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbService, ILogger logger)
 	: Command<CreateDataBindingDbOptions> {
+	/// <summary>What the last <see cref="Execute"/> did, for a caller that reads it as data (the MCP tool).</summary>
+	public DataBindingDbOutcome? Outcome { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(CreateDataBindingDbOptions options) {
+		Outcome = null;
 		try {
 			DataBindingResult result = dataBindingDbService.CreateBinding(options);
+			Outcome = new DataBindingDbOutcome {
+				BindingName = result.BindingName,
+				PackageName = options.PackageName,
+				RowsCreated = result.CreatedRows,
+				RowsSkipped = result.SkippedRows
+			};
 			foreach (DataBindingCreatedRow row in result.CreatedRows) {
 				string valuesPreview = string.Join(", ",
 					row.Values
@@ -140,6 +150,7 @@ public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 			return 0;
 		}
 		catch (Exception exception) {
+			Outcome = DataBindingDbOutcome.FromFailure(exception);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -151,14 +162,20 @@ public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 /// </summary>
 public class UpsertDataBindingRowDbCommand(IDataBindingDbService dataBindingDbService, ILogger logger)
 	: Command<UpsertDataBindingRowDbOptions> {
+	/// <summary>What the last <see cref="Execute"/> did, for a caller that reads it as data (the MCP tool).</summary>
+	public DataBindingDbOutcome? Outcome { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(UpsertDataBindingRowDbOptions options) {
+		Outcome = null;
 		try {
 			dataBindingDbService.UpsertRow(options);
+			Outcome = new DataBindingDbOutcome { BindingName = options.BindingName, PackageName = options.PackageName };
 			logger.WriteInfo("Done");
 			return 0;
 		}
 		catch (Exception exception) {
+			Outcome = DataBindingDbOutcome.FromFailure(exception);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -171,14 +188,20 @@ public class UpsertDataBindingRowDbCommand(IDataBindingDbService dataBindingDbSe
 /// </summary>
 public class RemoveDataBindingRowDbCommand(IDataBindingDbService dataBindingDbService, ILogger logger)
 	: Command<RemoveDataBindingRowDbOptions> {
+	/// <summary>What the last <see cref="Execute"/> did, for a caller that reads it as data (the MCP tool).</summary>
+	public DataBindingDbOutcome? Outcome { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(RemoveDataBindingRowDbOptions options) {
+		Outcome = null;
 		try {
 			dataBindingDbService.RemoveRow(options);
+			Outcome = new DataBindingDbOutcome { BindingName = options.BindingName, PackageName = options.PackageName };
 			logger.WriteInfo("Done");
 			return 0;
 		}
 		catch (Exception exception) {
+			Outcome = DataBindingDbOutcome.FromFailure(exception);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -190,10 +213,19 @@ public class RemoveDataBindingRowDbCommand(IDataBindingDbService dataBindingDbSe
 /// </summary>
 public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbService, ILogger logger)
 	: Command<DeleteDataBindingDbOptions> {
+	/// <summary>What the last <see cref="Execute"/> did, for a caller that reads it as data (the MCP tool).</summary>
+	public DataBindingDbOutcome? Outcome { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(DeleteDataBindingDbOptions options) {
+		Outcome = null;
 		try {
 			int boundRowCount = dataBindingDbService.DeleteBinding(options);
+			Outcome = new DataBindingDbOutcome {
+				BindingName = options.BindingName,
+				PackageName = options.PackageName,
+				BoundRowCount = boundRowCount
+			};
 			logger.WriteInfo(
 				$"Deleted binding '{options.BindingName}' from package '{options.PackageName}' "
 				+ $"({boundRowCount} bound {(boundRowCount == 1 ? "row" : "rows")}). The records stay in the table.");
@@ -201,6 +233,7 @@ public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 			return 0;
 		}
 		catch (Exception exception) {
+			Outcome = DataBindingDbOutcome.FromFailure(exception);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -214,10 +247,22 @@ public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 public class ReadDataBindingDbCommand(IDataBindingDbService dataBindingDbService, ILogger logger)
 	: Command<ReadDataBindingDbOptions> {
 
+	/// <summary>What the last <see cref="Execute"/> did, for a caller that reads it as data (the MCP tool).</summary>
+	public DataBindingDbOutcome? Outcome { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(ReadDataBindingDbOptions options) {
+		Outcome = null;
 		try {
 			BoundBindingProjection projection = dataBindingDbService.ReadBinding(options);
+			Outcome = new DataBindingDbOutcome {
+				BindingName = projection.BindingName,
+				PackageName = options.PackageName,
+				SchemaName = projection.EntitySchemaName,
+				BindingUId = projection.BindingUId,
+				Columns = projection.GetColumns(),
+				Rows = projection.Rows
+			};
 			logger.WriteInfo($"binding: {projection.BindingName}");
 			logger.WriteInfo($"schema:  {projection.EntitySchemaName}");
 			logger.WriteInfo($"uId:     {projection.BindingUId}");
@@ -233,6 +278,7 @@ public class ReadDataBindingDbCommand(IDataBindingDbService dataBindingDbService
 			return 0;
 		}
 		catch (Exception exception) {
+			Outcome = DataBindingDbOutcome.FromFailure(exception);
 			logger.WriteError(exception.Message);
 			return 1;
 		}
@@ -665,20 +711,20 @@ internal sealed class DataBindingDbService(
 			savedSchema = bindingSchema;
 		}
 		catch (Exception exception) when (localizationFailure is not null && exception is not OperationCanceledException) {
-			throw new InvalidOperationException(
+			throw new DataBindingDbException(DataBindingDbException.TranslationsFailedBindingNotSaved,
 				$"{localizationFailure.Message}{DescribeWrittenLocalizations(localizationFailure)}"
 				+ $"{DescribeCreatedRows(createdRows)} Saving binding "
 				+ $"'{bindingName}' of package '{options.PackageName}' then failed too, so the binding was NOT saved: "
 				+ exception.Message,
-				exception);
+				exception, [.. createdRows.Select(row => row.Id)]);
 		}
 
 		if (localizationFailure is not null) {
-			throw new InvalidOperationException(
+			throw new DataBindingDbException(DataBindingDbException.TranslationsFailedBindingSaved,
 				$"{localizationFailure.Message}{DescribeWrittenLocalizations(localizationFailure)}"
 				+ $"{DescribeCreatedRows(createdRows)} The rows and binding '{bindingName}' of package "
 				+ $"'{options.PackageName}' were saved; run the same call again to retry the translations.",
-				localizationFailure);
+				localizationFailure, [.. createdRows.Select(row => row.Id)]);
 		}
 
 		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema);
@@ -912,7 +958,7 @@ internal sealed class DataBindingDbService(
 				AddToBoundIds(boundRecordIds, existingId);
 				Dictionary<string, string?> skippedValues = row.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString());
 				skippedValues["Id"] = existingId;
-				skippedRows.Add(new DataBindingCreatedRow(existingId, skippedValues));
+				skippedRows.Add(new DataBindingCreatedRow(existingId, skippedValues, DataBindingCreatedRow.MatchedByName));
 			} else if (RowExistsInTable(schemaName, rowId)) {
 				// Row already exists in the table (matched by Id): register the binding for it without
 				// rewriting the row. Lets a row with no Name column (e.g. SysSchemaAdminUnitRight) be bound
@@ -923,7 +969,8 @@ internal sealed class DataBindingDbService(
 				AddToBoundIds(boundRecordIds, rowId);
 				skippedRows.Add(new DataBindingCreatedRow(
 					rowId,
-					row.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString())));
+					row.ToDictionary(kv => kv.Key, kv => kv.Value?.ToString()),
+					DataBindingCreatedRow.MatchedById));
 			} else {
 				InsertEntityRow(schemaName, row, schema.SchemaColumns);
 				if (rowName is not null) {
@@ -1237,7 +1284,7 @@ internal sealed class DataBindingDbService(
 		string? notFoundMessage = null) {
 		PackageDataBindingRef? binding = bindingWriter.FindBinding(packageUId, bindingName);
 		if (binding is null) {
-			throw new InvalidOperationException(
+			throw new DataBindingDbException(DataBindingDbException.BindingNotFound,
 				notFoundMessage ?? $"Binding '{bindingName}' was not found in the remote environment.");
 		}
 
@@ -1908,6 +1955,59 @@ internal sealed record DataBindingColumnPolicy(
 	IReadOnlyCollection<string> ForceUpdateColumns);
 
 /// <summary>
+/// What a data-binding command did, as data: the binding it acted on, the rows it created, skipped or read, and on a
+/// failure its stable <see cref="ErrorCode"/>. The command's log messages stay as they were; this is the same answer
+/// for a caller that must not parse them.
+/// </summary>
+public sealed record DataBindingDbOutcome {
+
+	/// <summary>The code of a failure no <see cref="DataBindingDbException"/> classifies.</summary>
+	public const string Failed = "failed";
+
+	/// <summary><c>null</c> on success; otherwise a <see cref="DataBindingDbException"/> code or <see cref="Failed"/>.</summary>
+	public string? ErrorCode { get; init; }
+
+	/// <summary>The binding the command acted on.</summary>
+	public string? BindingName { get; init; }
+
+	/// <summary>The binding's package.</summary>
+	public string? PackageName { get; init; }
+
+	/// <summary>The entity schema the binding carries rows for (read).</summary>
+	public string? SchemaName { get; init; }
+
+	/// <summary>The binding's package-schema-data identifier (read).</summary>
+	public Guid? BindingUId { get; init; }
+
+	/// <summary>The rows the call inserted (create).</summary>
+	public IReadOnlyList<DataBindingCreatedRow>? RowsCreated { get; init; }
+
+	/// <summary>The rows the call bound to existing records without writing them (create).</summary>
+	public IReadOnlyList<DataBindingCreatedRow>? RowsSkipped { get; init; }
+
+	/// <summary>On a failed create, the ids of the rows it inserted before it failed.</summary>
+	public IReadOnlyList<string>? CreatedRowIds { get; init; }
+
+	/// <summary>The column names the binding ships (read).</summary>
+	public IReadOnlyList<string>? Columns { get; init; }
+
+	/// <summary>The bound rows, each as column name to value text (read).</summary>
+	public IReadOnlyList<IReadOnlyDictionary<string, string>>? Rows { get; init; }
+
+	/// <summary>The number of rows the deleted binding carried (delete).</summary>
+	public int? BoundRowCount { get; init; }
+
+	/// <summary>The outcome of a command that threw <paramref name="exception"/>.</summary>
+	public static DataBindingDbOutcome FromFailure(Exception exception) =>
+		exception is DataBindingDbException classified
+			? new DataBindingDbOutcome {
+				ErrorCode = classified.ErrorCode,
+				CreatedRowIds = classified.CreatedRowIds.Count == 0 ? null : classified.CreatedRowIds
+			}
+			: new DataBindingDbOutcome { ErrorCode = Failed };
+}
+
+/// <summary>
 /// Result of a <see cref="DataBindingDbService.CreateBinding"/> operation.
 /// </summary>
 public sealed record DataBindingResult(
@@ -1926,6 +2026,41 @@ internal sealed record DataBindingDbRowInput(
 /// <summary>
 /// Represents a single row created by <see cref="DataBindingDbService.CreateBinding"/>.
 /// </summary>
+/// <param name="Id">The row's id: the inserted id, or the id of the existing record the row was bound to.</param>
+/// <param name="Values">The row's column values as text.</param>
+/// <param name="MatchedBy">For a skipped row, how it matched an existing record: <see cref="MatchedByName"/> or
+/// <see cref="MatchedById"/>; <c>null</c> for a created row.</param>
 public sealed record DataBindingCreatedRow(
 	string Id,
-	IReadOnlyDictionary<string, string?> Values);
+	IReadOnlyDictionary<string, string?> Values,
+	string? MatchedBy = null) {
+
+	/// <summary>The row's Name matched an existing record, whose id the row was bound to.</summary>
+	public const string MatchedByName = "name";
+
+	/// <summary>The row's Id matched an existing record.</summary>
+	public const string MatchedById = "id";
+}
+
+/// <summary>
+/// A data-binding refusal or failure with a stable <see cref="ErrorCode"/>, so a caller can branch on the code
+/// instead of on the message, which stays as it was.
+/// </summary>
+public sealed class DataBindingDbException(string errorCode, string message, Exception? innerException = null,
+	IReadOnlyList<string>? createdRowIds = null) : InvalidOperationException(message, innerException) {
+
+	/// <summary>The binding does not exist in the package.</summary>
+	public const string BindingNotFound = "binding-not-found";
+
+	/// <summary>The rows and the binding were saved, but a translation write failed; the same call retries it.</summary>
+	public const string TranslationsFailedBindingSaved = "translations-failed-binding-saved";
+
+	/// <summary>A translation write failed and saving the binding then failed too: the binding was not saved.</summary>
+	public const string TranslationsFailedBindingNotSaved = "translations-failed-binding-not-saved";
+
+	/// <summary>One of the codes above.</summary>
+	public string ErrorCode { get; } = errorCode;
+
+	/// <summary>The ids of the rows this call inserted before it failed; empty when it inserted none.</summary>
+	public IReadOnlyList<string> CreatedRowIds { get; } = createdRowIds ?? [];
+}

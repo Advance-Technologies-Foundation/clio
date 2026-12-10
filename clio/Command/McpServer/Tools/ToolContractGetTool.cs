@@ -5340,8 +5340,12 @@ internal static class ToolContractCatalog {
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
 						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			CommandExecutionOutput(),
-			CommonErrorContract,
+			DataBindingDbOutput("binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids"),
+			DataBindingDbErrors(
+				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
+					"Rows and binding saved, a translation failed; rerun the call."),
+				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingNotSaved,
+					"A translation failed and the binding was NOT saved.")),
 			EnvironmentPackageSchemaAliases(),
 			[],
 			[
@@ -5381,13 +5385,10 @@ internal static class ToolContractCatalog {
 					EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(ValuesFieldName, StringType, "JSON object keyed by column name. Referenced columns become part of the projected binding metadata."))),
-			CommandExecutionOutput(),
-			new ToolErrorContract([
-				..CommonErrorContract.Codes,
-				new ToolErrorCodeContract("binding-not-found",
+			DataBindingDbOutput("binding-name", "package-name"),
+			DataBindingDbErrors(BindingNotFoundError(
 					"The specified binding does not exist in the remote environment. " +
-					"Create it first with create-data-binding-db.")
-			]),
+					"Create it first with create-data-binding-db.")),
 			EnvironmentPackageAliases(
 				BindingNameParameterAlias()),
 			[],
@@ -5414,8 +5415,9 @@ internal static class ToolContractCatalog {
 				EnvironmentPackageFields(
 						Field(BindingNameFieldName, StringType, BindingNameDescription),
 						Field(KeyValueFieldName, StringType, "Primary-key value of the row to remove."))),
-			CommandExecutionOutput(),
-			CommonErrorContract,
+			DataBindingDbOutput("binding-name", "package-name"),
+			DataBindingDbErrors(BindingNotFoundError(
+				"The binding does not exist in that package.")),
 			[
 				..EnvironmentPackageAliases(
 					BindingNameParameterAlias()),
@@ -5448,12 +5450,9 @@ internal static class ToolContractCatalog {
 				[EnvironmentNameFieldName, PackageNameFieldName, BindingNameFieldName],
 				EnvironmentPackageFields(
 					Field(BindingNameFieldName, StringType, BindingNameDescription))),
-			CommandExecutionOutput(),
-			new ToolErrorContract([
-				..CommonErrorContract.Codes,
-				new ToolErrorCodeContract("binding-not-found",
-					"The specified binding does not exist in that package on the remote environment. Nothing was deleted.")
-			]),
+			DataBindingDbOutput("binding-name", "package-name", "bound-row-count"),
+			DataBindingDbErrors(BindingNotFoundError(
+					"The specified binding does not exist in that package on the remote environment. Nothing was deleted.")),
 			EnvironmentPackageAliases(
 				BindingNameParameterAlias()),
 			[],
@@ -7846,6 +7845,40 @@ internal static class ToolContractCatalog {
 			[],
 			[]);
 	}
+
+	// The data-binding tools answer a command-execution-result plus what the command did as data. The extra fields
+	// are read from DataBindingDbExecutionResult's own [JsonPropertyName]/[Description], so this contract states
+	// exactly what the tool serializes.
+	// Each tool lists only the fields it sets (error-code always).
+	private static ToolOutputContract DataBindingDbOutput(params string[] fieldNames) {
+		ToolOutputContract output = CommandExecutionOutput();
+		ToolContractField[] structured = [.. typeof(DataBindingDbExecutionResult)
+			.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+			.Select(property => (Property: property, Name: property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name))
+			.Where(entry => entry.Name is "error-code" || fieldNames.Contains(entry.Name))
+			.Select(entry => Field(entry.Name!, DataBindingFieldType(entry.Property.PropertyType),
+				entry.Property.GetCustomAttribute<DescriptionAttribute>()?.Description ?? string.Empty))];
+		// error-code is set exactly when exit-code != 0, so it adds no failure signal.
+		return output with { Fields = [.. output.Fields, .. structured] };
+	}
+
+	private static string DataBindingFieldType(Type type) =>
+		type == typeof(string) || Nullable.GetUnderlyingType(type) == typeof(Guid) ? StringType
+		: Nullable.GetUnderlyingType(type) == typeof(int) ? NumberType
+		: ArrayType;
+
+	private static ToolErrorContract DataBindingDbErrors(params ToolErrorCodeContract[] codes) =>
+		new([
+			..CommonErrorContract.Codes,
+			.. codes,
+			new ToolErrorCodeContract(DataBindingDbExecutionResult.ArgumentErrorCode,
+				"An argument was refused."),
+			new ToolErrorCodeContract(DataBindingDbOutcome.Failed,
+				"Other failure; see the log.")
+		]);
+
+	private static ToolErrorCodeContract BindingNotFoundError(string message) =>
+		new(DataBindingDbException.BindingNotFound, message);
 
 	private static ToolOutputContract CommandExecutionOutput() {
 		return new ToolOutputContract(

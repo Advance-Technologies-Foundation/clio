@@ -153,6 +153,10 @@ and removes on-disk items the database does not have, so commit on-disk work tha
 database yet first, and run it before the next `pkg-to-db`, which makes the database match the
 disk.
 
+## MCP answer
+
+The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, `rows-created` (`id`, `values`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`). A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `binding-not-found`, `argument`, or `failed` for any other reason. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer the same `error-code`.
+
 ## Examples
 
 ```bash
