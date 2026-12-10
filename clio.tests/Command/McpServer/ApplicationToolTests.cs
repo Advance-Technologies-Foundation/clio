@@ -1480,6 +1480,34 @@ public sealed class ApplicationToolTests {
 			because: "description and optional extension fields should remain optional in the MCP contract");
 	}
 
+	[TestCase("ab")]
+	[TestCase(101)]
+	[Category("Unit")]
+	[Description("create-app refuses a name outside Creatio's 3-100 character range before the Data Forge probe and before the create service, so the caller learns the rule without any site call.")]
+	public async Task ApplicationCreate_Should_Reject_Name_Outside_Creatio_Length_Range_Before_Any_Site_Call(object name) {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox",
+			Name: name is int length ? new string('a', length) : (string)name,
+			Code: "UsrCodexApp"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "Creatio refuses such a name, so clio must not send it");
+		result.Error.Should().Match("*3 to 100 characters*",
+			because: "the refusal must state the range the caller has to meet");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<EnvironmentSettings>(default!);
+		enrichmentService.DidNotReceiveWithAnyArgs().Enrich(default!, default!, default);
+		applicationCreateService.DidNotReceiveWithAnyArgs()
+			.CreateApplication(default(EnvironmentSettings)!, default!);
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Returns a structured error envelope when optional-template-data-json is invalid.")]

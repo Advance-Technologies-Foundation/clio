@@ -2133,7 +2133,7 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription
 						+ PassthroughEnvironmentNameSuffix),
-					Field("name", StringType, "Application display name."),
+					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
 					Field(TemplateCodeFieldName, StringType, "Optional technical template code: AppFreedomUI, AppFreedomUIv2, AppWithHomePage or EmptyApp. Defaults to AppFreedomUI when omitted."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
