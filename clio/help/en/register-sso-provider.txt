@@ -26,6 +26,23 @@ DESCRIPTION
     CLIO_OIDC_CLIENT_SECRET environment variable. Prefer the file or environment
     variable to avoid leaking the secret into shell history.
 
+    Just-In-Time (JIT) user provisioning is set per provider. --use-jit turns it
+    on for employees (company users) and --ssp-use-jit for external (portal)
+    users: a user who signs in through the provider is then created or updated
+    in Creatio. Each flag is sent only when its option is given; clio never
+    sends false. A provider registered without them gets the server default:
+    both flags off, except that Creatio turns both on for the identity-v3
+    provider unless the DisableOpenIdUserProvisioning setting is on. The flags
+    need a Creatio version whose api/SsoProvider/Register accepts useJit /
+    sspUseJit; without the options the command works with older versions as
+    before.
+
+    With JIT on, every identity the provider authenticates gets a Creatio
+    account without administrator approval, and an existing matched user is
+    updated from the provider's claims. Turn it on only for an issuer whose
+    user population you control; --ssp-use-jit opens self-registration of
+    portal users to everyone that issuer can authenticate.
+
 SYNOPSIS
     register-sso-provider --code <code> --name <name> --issuer-url <url>
                           --oidc-client-id <id> [options]
@@ -50,6 +67,14 @@ OPTIONS
                                         Default: <issuer-url>/.well-known/openid-configuration
 
     --logout-url                        End-session endpoint URL for single logout
+
+    --use-jit                           Turn on Just-In-Time provisioning of employees
+                                        (company users) for this provider
+                                        Not sent when omitted: the server default applies
+
+    --ssp-use-jit                       Turn on Just-In-Time provisioning of external
+                                        (portal) users for this provider
+                                        Not sent when omitted: the server default applies
 
     --format                            Output format: text (default) or json
                                         Default: text
@@ -83,6 +108,12 @@ EXAMPLES
         --oidc-client-id my-client-id \
         --oidc-client-secret-file ./okta.secret --format json
         Register with a secret file and print the full JSON payload
+
+    clio register-sso-provider -e development \
+        --code okta --name Okta --issuer-url https://my-org.okta.com \
+        --oidc-client-id my-client-id \
+        --oidc-client-secret-file ./okta.secret --use-jit --ssp-use-jit
+        Register a provider that provisions employees and external users on sign-in
 
 RETURN VALUES
     0       Provider registered successfully
