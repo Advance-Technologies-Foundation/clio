@@ -29,7 +29,10 @@ OPTIONS
     --version              Creatio version used to select the UI project
                            template, for example 10.0.0 (8.3 is read as 8.3.0).
                            Omitted, or 8.3.4 and later (10.x included), uses the
-                           current template.
+                           current template. For 10.1 and later it declares
+                           @creatio-devkit/common and @creatio/interface-designer
+                           ^0.1001.0 (the SDK line that ships the styling and
+                           design-token AI guides); 8.3.4 and 10.0 keep ^0.1000.3.
                            An older version uses the closest legacy template
                            (8.0.3, 8.0.8 or 8.0.10). A version below 8.0.3 or an
                            invalid value is rejected before anything is written.

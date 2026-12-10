@@ -3098,7 +3098,8 @@ internal static class ToolContractCatalog {
 			Preconditions: [
 				ODataCreateTool.RowCountLimitDescription,
 				"The batch is bounded in wall-clock time as well as row count: rows are POSTed sequentially, and once the batch budget is spent the first row that was not attempted is reported with record-created=false and the reason, and no further row is sent.",
-				"Binary columns (file or image Data, Edm.Stream in $metadata) cannot be written through OData. Use upload-file for a file attached to a record and upload-image for an image."
+				"Binary columns (file or image Data, Edm.Stream in $metadata) cannot be written through OData. Use upload-file for a file attached to a record and upload-image for an image.",
+				"With verify (the default), a row without an Id is sent with an Id clio generates when $metadata declares the entity's Id a GUID (the first such batch of an entity in a clio process reads $metadata once; a failed read is tried again after five minutes, or sooner by a batch that reads $metadata for a date-time literal); verify=false sends it as written. creatio.client sends a request again after a 401, a sign-in redirect or a 403 while the sign-in changed, without telling clio; with its own Id, such a second send of the row is expected to be refused as a duplicate key (not yet measured on a stand) instead of creating a second record. If Creatio answers a created row with another Id, the later rows of the batch go without one, no row keeps sent-id, and a warning says so."
 			]);
 	}
 
@@ -3114,7 +3115,7 @@ internal static class ToolContractCatalog {
 			"and compared with what was sent: diverged lists each field Creatio stored with a different value (field, sent, stored), typically an entity rule that replaced it " +
 			"during the save, which re-sending will not change; success stays true. A failed read-back gives verified=false and verification-note, never a failed call. " +
 			"A PATCH that gets no answer within 30 s fails with diagnostic.side-effect unknown, because Creatio may still apply it; " +
-			"re-sending the same call sets the same values again, but if the first PATCH was applied it is a second update and can run update-time business processes again - read the record first when processes react to its changes. Never performs a keyless mass update.",
+			"re-sending the same call sets the same values again, but if the first PATCH was applied it is a second update and can run update-time business processes again - read the record first when processes react to its changes. creatio.client can also send the PATCH a second time out of clio's sight, after a 401, a sign-in redirect or a 403 while the sign-in changed, with the same effect. Never performs a keyless mass update.",
 			new ToolInputSchemaContract(
 				[EntityFieldName, "id", ConfirmFieldName, EnvironmentNameFieldName],
 				[
@@ -5737,7 +5738,8 @@ internal static class ToolContractCatalog {
 			"treats the rest as inherited. Layer properties include parent-schema-name, " +
 			"indexes-count, ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view. " +
 			"The merged view returns the effective use-live-editing (Enable live data update) the runtime uses, or null " +
-			"when the site cannot prove it; a package layer can switch that flag on but never off. " +
+			"when the site cannot prove it; a package layer switches that flag off only when it depends on the " +
+			"package that holds true (measured on Creatio 10.2.1166 and 10.3.1314, 2026-12-09). " +
 			"Set required-only=true to return only columns marked required in schema metadata; " +
 			"schema column counts remain unfiltered. Dynamic business rules and default values are not evaluated.",
 			// package-name is NOT required here: the emitted tool schema makes it optional and its own text
@@ -7127,7 +7129,7 @@ internal static class ToolContractCatalog {
 					Field(EmptyFieldName, BooleanType,
 						"When true, scaffold the 'ui-project-Empty' minimal template instead of the default 'ui-project' template. Default false."),
 					Field(CreatioVersionFieldName, StringType,
-						"Optional Creatio version used to select the UI project template, for example '10.0.0' ('8.3' is read as 8.3.0). Omitted, or 8.3.4 and later (10.x included), selects the current template; an older version selects the closest legacy template (8.0.3, 8.0.8 or 8.0.10); a version below 8.0.3 or an unparsable value is rejected before anything is written. The success output names the template used and the @creatio-devkit/common range written to package.json.")
+						"Optional Creatio version used to select the UI project template, for example '10.0.0' ('8.3' is read as 8.3.0). Omitted, or 8.3.4 and later (10.x included), selects the current template; 10.1 and later also get @creatio-devkit/common and @creatio/interface-designer ^0.1001.0, whose package ships the styling and design-token AI guides, while 8.3.4 and 10.0 keep ^0.1000.3; an older version selects the closest legacy template (8.0.3, 8.0.8 or 8.0.10); a version below 8.0.3 or an unparsable value is rejected before anything is written. The success output names the template used and the @creatio-devkit/common range written to package.json.")
 				],
 				Validators: [
 					new ToolContractValidator(
@@ -7648,7 +7650,7 @@ internal static class ToolContractCatalog {
 		+ ReadBackScopeDescription;
 
 	private const string ODataCreateVerifyDescription =
-		"Optional, default true: read the created rows back by Id after the batch (batched GETs of up to 16 Ids within the batch time budget) and report each row's divergences; the batch's unchecked counts the created rows the read-back did not check. false skips the read-back. "
+		"Optional, default true: read the created rows back by Id after the batch (batched GETs of up to 16 Ids within the batch time budget) and report each row's divergences; the batch's unchecked counts the created rows the read-back did not check. false skips it and sends the rows as written: no Id is added to a row without one, and no record is read back. "
 		+ ReadBackScopeDescription;
 
 	private static ToolOutputContract ODataCreateBatchOutput() {
@@ -7670,12 +7672,17 @@ internal static class ToolContractCatalog {
 				Field(ResultsFieldName, ArrayType,
 					"Per-row outcomes for every attempted row; each item has index, success, id, error, diagnostic, "
 					+ "record-created (true inserted / false definitely not inserted / null UNKNOWN) and, when "
-					+ "record-created is null or Creatio rejected the row before writing it, retry-guidance. "
+					+ "record-created is null, Creatio rejected the row before writing it, or a failed row was found by its sent Id, retry-guidance. "
 					+ "Creatio rejects a row while reading the request body - an unknown column, a value of the "
 					+ "wrong type, or any value for a binary column - and that row is reported as false with "
 					+ "diagnostic side-effect none. A null record-created means Creatio failed the call "
 					+ "but may already have written the row - verify with odata-read before re-sending, a retry "
-					+ "duplicates it. A failed row the site answered also carries site-response. "
+					+ "duplicates it. A row sent with clio's Id whose result is unknown is read back by that Id: found "
+					+ "makes it a created row (success and record-created true; the failed answer is in site-response "
+					+ "when the site answered, and in retry-guidance); otherwise it stays null and adds sent-id - read it "
+					+ "back by that Id and by the values sent, and re-send it only if neither read finds it, only with that "
+					+ "Id, never without it. "
+					+ "A failed row the site answered also carries site-response. "
 					+ "A created row also carries verified (absent when verify=false), diverged and verification-note from the read-back after the batch. "
 					+ ODataWriteForeignKeyHintDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented any row from being attempted."),

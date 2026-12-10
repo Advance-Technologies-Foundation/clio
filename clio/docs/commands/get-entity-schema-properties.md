@@ -38,14 +38,16 @@ There are two modes, selected by the presence of `--package`:
 Merged mode reports the effective `use-live-editing` (**Enable live data update**),
 the value the runtime uses, at the cost of one extra designer read
 (`EntitySchemaDesignerService.svc/GetSchema` with `useFullHierarchy`). A package layer
-can switch the flag on but never off: the platform stores it only as `true`, and a
-layer that does not store it inherits the layer below. The merged value is `null`,
+switches the flag off only when it depends on the package that holds `true`; written
+anywhere else, `false` persists in that layer and changes nothing the runtime sees
+(measured on Creatio 10.2.1166 and 10.3.1314, 2026-12-09). The merged value is `null`,
 displayed as `<unknown: the site did not return the full-hierarchy value>` in the CLI,
-when that read fails or the site does not compose the full package hierarchy
-(`Feature-AutoAddPackageDependencies` off).
+when that read fails or the site does not confirm it composed the full package hierarchy
+(`Feature-AutoAddPackageDependencies` off) — an answer without that confirmation is
+trusted in neither direction.
 
 When you supply `--package`, `use-live-editing` reports the selected layer as its own
-dependencies see it, which can be `false` while the effective value is `true`.
+dependencies see it, which can differ from the effective value in either direction.
 
 This is the canonical verification path after create-entity-schema.
 Structured output includes `virtual`, which is `true` when the schema has no physical database table.
