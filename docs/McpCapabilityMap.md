@@ -437,6 +437,11 @@ answer.) The proof needs all three of these:
 | `odata-delete` | a DELETE per id, sent without a body (so the client can repeat it through a 307 or 308 unseen); with `ids`, a refused id sent again in a later pass; with cascade, owned rows first | always `unknown`, on the call and on each item |
 | `sync-schemas`, per operation | the entity-schema and data-binding writes above, with retries for transient faults | always `unknown` |
 
+The MS Word printable tools (`bind-printable`, `upload-printable-template`, `download-printable-template`,
+`generate-printable`) return no `site-response` or `diagnostic`. `bind-printable` makes every refusal before its first
+save. After a failed save it deletes only the bindings that call created, matched by UId, and its result names the
+bindings that remain.
+
 **A write can be sent twice without clio seeing it.** creatio.client, the HTTP client clio uses, sends a request
 again after a 401, after a redirect to the sign-in page, and (cookie sessions) after a 403 when the sign-in changed
 while the request was in flight. It does so for every verb, signs in first, and shows clio only the second answer;
