@@ -46,7 +46,7 @@ public sealed class PassthroughToolClassificationGuardTests {
 		// A tool that declares its passthrough posture on its own [McpToolDeclaration] attribute (single-source
 		// contract, ADR mcp-contract-single-source D5) is classified there; the registry keeps rows only for
 		// tools that have not migrated yet.
-		HashSet<string> declaredPostures = McpToolDeclarationScanner.Scan(ProductionAssembly)
+		HashSet<string> declaredPostures = McpToolDeclarationScanner.ScanPostures(ProductionAssembly)
 			.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		IReadOnlyList<string> missingFromRegistry = discoveredToolNames
 			.Where(name => !PassthroughToolClassificationRegistry.Classification.ContainsKey(name)

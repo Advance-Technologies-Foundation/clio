@@ -51,4 +51,34 @@ public static class McpToolDeclarationScanner {
 		}
 		return declarations;
 	}
+
+	/// <summary>
+	/// Returns the declared passthrough posture of every scanned tool, keyed by the tool's canonical name.
+	/// The passthrough classification guard reads this so a migrated tool's posture lives on its own
+	/// declaration (ADR mcp-contract-single-source D5) instead of a parallel registry row.
+	/// </summary>
+	/// <param name="assembly">The assembly whose tool types are scanned.</param>
+	/// <returns>The declared postures by canonical tool name; a tool that declares no posture is absent.</returns>
+	public static IReadOnlyDictionary<string, McpToolPassthroughClassification> ScanPostures(Assembly assembly) {
+		ArgumentNullException.ThrowIfNull(assembly);
+		Dictionary<string, McpToolPassthroughClassification> postures = new(StringComparer.OrdinalIgnoreCase);
+		const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic |
+			BindingFlags.Instance | BindingFlags.Static;
+		foreach (Type toolType in assembly.GetTypes()) {
+			if (toolType.GetCustomAttribute<McpServerToolTypeAttribute>() is null) {
+				continue;
+			}
+			foreach (MethodInfo method in toolType.GetMethods(flags)) {
+				McpServerToolAttribute toolAttribute = method.GetCustomAttribute<McpServerToolAttribute>();
+				if (toolAttribute is null || string.IsNullOrWhiteSpace(toolAttribute.Name)) {
+					continue;
+				}
+				McpToolPassthroughClassification posture = McpToolDeclarationReader.GetPassthrough(method);
+				if (posture != McpToolPassthroughClassification.Unspecified) {
+					postures.TryAdd(toolAttribute.Name, posture);
+				}
+			}
+		}
+		return postures;
+	}
 }

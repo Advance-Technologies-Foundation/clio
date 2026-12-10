@@ -29,12 +29,20 @@ the tool method, next to `[McpServerTool]` and `[McpToolExecution]`:
 
 ```csharp
 [McpToolDeclaration(
-    Effect = McpToolDeclarationEffect.Read,
-    Scope = McpToolDeclarationScope.Environment,
-    HostPaths = [new McpToolHostPathFact("destination-folder", McpToolPathKind.Folder, McpToolPathAccess.Write)],
-    NotHostPaths = [new McpToolNotHostPathFact("file-name", "a bare file name clio writes directly inside destination-folder")],
-    Passthrough = McpToolPassthrough.Posture.NotApplicable)]
+    Effect = McpToolEffect.Read,
+    RebuildsEnvironment = McpToolEnvironmentImpact.None,
+    Scope = McpToolScope.Environment,
+    Connections = McpToolConnections.None,
+    Passthrough = McpToolPassthroughClassification.NotApplicable)]
+[McpToolHostPathFact("destination-folder", Kind = McpHostPathKind.Folder, Access = McpHostPathAccess.Write)]
+[McpToolNotHostPathFact("file-name",
+    "a bare file name clio writes directly inside destination-folder; a directory part is refused")]
 ```
+
+Each list axis is a REPEATED attribute on the tool method (`AllowMultiple = true`, one attribute per
+entry), not a nested array: C# attribute arguments accept only constants, typeof expressions and arrays of
+attribute parameter types — never an arbitrary attribute instance — so a repeated nested attribute is the
+only shape that carries per-entry values without parallel arrays that can silently misalign.
 
 The attribute is the single source of truth for the mechanical facts. Readers (`McpToolFactsReader`,
 `_meta["clio/facts"]` attachment, the passthrough classification test) project from it.

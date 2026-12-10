@@ -139,11 +139,14 @@ McpCapabilityMap.md + docs        per tool                               <- copy
 <pre><code>[McpServerTool(Name = "download-package", ReadOnly = false, Destructive = false, ...)]
 [McpToolExecution(Location = InProcess, BudgetPolicy = None, RequiresClientRequests = Progress)]
 [McpToolDeclaration(                                   // &lt;- the ONE declaration
-    Effect = Read,                                     //    effect / scope / connections
+    Effect = Read,                                     //    effect / impact / scope / connections
+    RebuildsEnvironment = None,
     Scope = Environment,
-    HostPaths     = [ new("destination-folder", Folder, Write) ],
-    NotHostPaths  = [ new("file-name", "a bare file name clio writes inside destination-folder") ],
+    Connections = None,
     Passthrough = NotApplicable)]                      //    posture, co-located
+[McpToolHostPathFact("destination-folder", Kind = Folder, Access = Write)]   // &lt;- one attribute per entry
+[McpToolNotHostPathFact("file-name",
+    "a bare file name clio writes inside destination-folder")]
 public async Task&lt;DownloadPackageResult&gt; Download(...) { ... }</code></pre>
 
 <h3>What stays curated — and why that is right</h3>

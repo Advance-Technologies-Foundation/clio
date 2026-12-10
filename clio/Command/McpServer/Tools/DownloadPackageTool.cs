@@ -56,13 +56,13 @@ public sealed class DownloadPackageTool(
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 	// The tool's ONE declaration of its mechanical facts (ADR mcp-contract-single-source): readers project
 	// from here, and the mcp-tool-facts.json entry is the migration shim this prototype retires for this tool.
-	[McpToolDeclaration(Effect = McpToolEffect.Read, RebuildsEnvironment = false,
+	[McpToolDeclaration(Effect = McpToolEffect.Read,
+		RebuildsEnvironment = McpToolEnvironmentImpact.None,
 		Scope = McpToolScope.Environment, Connections = McpToolConnections.None,
-		HostPathArguments = ["destination-folder"],
-		HostPathKinds = [McpHostPathKind.Folder], HostPathAccesses = [McpHostPathAccess.Write],
-		NotHostPathArguments = ["file-name"],
-		NotHostPathWhys = ["a bare file name clio writes directly inside destination-folder; a directory part is refused"],
 		Passthrough = McpToolPassthroughClassification.NotApplicable)]
+	[McpToolHostPathFact("destination-folder", Kind = McpHostPathKind.Folder, Access = McpHostPathAccess.Write)]
+	[McpToolNotHostPathFact("file-name",
+		"a bare file name clio writes directly inside destination-folder; a directory part is refused")]
 	[McpToolExecution(Location = McpToolExecutionLocation.InProcess,
 		Lifetime = McpToolExecutionLifetime.NotApplicable, OperationFamily = McpToolOperationFamily.None,
 		BudgetPolicy = McpToolBudgetPolicy.None,
