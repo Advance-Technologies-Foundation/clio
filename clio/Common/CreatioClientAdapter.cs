@@ -13,6 +13,21 @@ using Creatio.Client.Dto;
 namespace Clio.Common;
 
 public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingApplicationClient {
+	#region Constants: Internal
+
+	/// <summary>
+	/// The deadline, in milliseconds, of one file download: the site preparing the archive plus the whole transfer.
+	/// </summary>
+	/// <remarks>
+	/// Without it the NuGet client applies its own default of 100 seconds to the send and every body read, which
+	/// cancels a large download such as dconf's CoreBin. The deadline stays finite because the download takes no
+	/// cancellation token: nothing else ends a transfer the site stalls. See
+	/// docs/knowledge/Common/creatio-client-downloadfile-default-deadline-covers-the-body.md.
+	/// </remarks>
+	internal const int FileDownloadTimeoutMilliseconds = 30 * 60 * 1000;
+
+	#endregion
+
 	#region Fields: Private
 
 	private readonly ICreatioClientTransport _transport;
@@ -238,7 +253,8 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 		// short-lived flows (cliogate file fetch) where session expiry mid-download is
 		// uncommon; wrapping it would require either a pre-flight probe or a post-download
 		// file-content sniff, both of which add I/O for very little practical gain.
-		_loginDiagnostics.TrackRequest(() => Client.DownloadFile(absoluteUrl, filePath, requestData));
+		_loginDiagnostics.TrackRequest(
+			() => Client.DownloadFile(absoluteUrl, filePath, requestData, FileDownloadTimeoutMilliseconds));
 	}
 
 	/// <inheritdoc />

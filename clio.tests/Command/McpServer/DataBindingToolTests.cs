@@ -186,6 +186,36 @@ public sealed class DataBindingToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("Refuses a legacy camelCase environment argument on create-data-binding with the exact rename, before any file is written.")]
+	public void CreateDataBinding_Should_Refuse_A_Legacy_Environment_Argument() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		CreateDataBindingTool tool = new(
+			Container.GetRequiredService<CreateDataBindingCommand>(),
+			Container.GetRequiredService<ILogger>(),
+			commandResolver,
+			Container.GetRequiredService<IDataBindingTemplateCatalog>());
+		CreateDataBindingArgs args = new(PackageName: _packageName, WorkspacePath: _workspaceRoot, SchemaName: "SysSettings") {
+			ExtensionData = new Dictionary<string, System.Text.Json.JsonElement> {
+				["environmentName"] = System.Text.Json.JsonSerializer.SerializeToElement("dev")
+			}
+		};
+
+		Dictionary<string, string> before = _mockFileSystem.AllFiles
+			.ToDictionary(path => path, path => _mockFileSystem.File.ReadAllText(path));
+
+		// Act
+		CommandExecutionResult result = tool.CreateDataBinding(args);
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "a legacy argument name is a caller-actionable validation error");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("'environmentName' -> 'environment-name'"),
+			because: "the failure must name the exact rename that fixes the call");
+		_mockFileSystem.AllFiles.ToDictionary(path => path, path => _mockFileSystem.File.ReadAllText(path))
+			.Should().BeEquivalentTo(before, because: "a refused call writes nothing");
+	}
+
+	[Test]
 	[Description("Creates a templated binding through the MCP wrapper without requiring environment-based command resolution and auto-generates the GUID primary key when the initial values omit it.")]
 	public void CreateDataBinding_Should_Create_Files_Offline_For_Templated_Schema() {
 		// Arrange

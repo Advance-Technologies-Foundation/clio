@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
 using ModelContextProtocol.Server;
@@ -27,17 +29,28 @@ public class CreateDataBindingDbTool(
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Creates a DB-first package data binding by saving data directly to the remote Creatio database. "
 		+ "A row may carry 'localizations' (culture -> column -> text) to store lookup values in other cultures; "
-		+ "re-running it with existing rows adds translations without rewriting the rows.")]
+		+ "re-running it with existing rows adds translations without rewriting the rows. "
+		+ "A re-save keeps every column the binding already stores, plus the columns the rows name. A binary column "
+		+ "(Binary, File) is bound with a null value and never written; set a printable template with "
+		+ "upload-printable-template. Platform warnings of the save are reported.")]
 	public CommandExecutionResult CreateDataBindingDb(
-		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows (optional)")]
+		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows, force-update-columns, refresh (optional)")]
 		[Required]
 		CreateDataBindingDbArgs args) {
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
+			CreateDataBindingDbArgs.ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return CommandExecutionResult.FromValidationError(aliasError);
+		}
 		CreateDataBindingDbOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
 			SchemaName = args.SchemaName,
 			BindingName = args.BindingName,
-			RowsJson = args.RowsJson
+			RowsJson = args.RowsJson,
+			ForceUpdateColumns = ForceUpdateColumnsArgument.ToOption(args.ForceUpdateColumns),
+			Refresh = args.Refresh ?? false
 		};
 		return InternalExecute<CreateDataBindingDbCommand>(options);
 	}
@@ -62,11 +75,18 @@ public class UpsertDataBindingRowDbTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Upserts a single row in a remote DB-first data binding.")]
+	[Description("Upserts a single row in a remote DB-first data binding. The re-save keeps every column the binding "
+		+ "already stores. A binary column (Binary, File) takes only null and is never written.")]
 	public CommandExecutionResult UpsertDataBindingRowDb(
 		[Description("Parameters: environment-name, package-name, binding-name, values (all required)")]
 		[Required]
 		UpsertDataBindingRowDbArgs args) {
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
+			UpsertDataBindingRowDbArgs.ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return CommandExecutionResult.FromValidationError(aliasError);
+		}
 		UpsertDataBindingRowDbOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
@@ -101,6 +121,12 @@ public class RemoveDataBindingRowDbTool(
 		[Description("Parameters: environment-name, package-name, binding-name, key-value (all required)")]
 		[Required]
 		RemoveDataBindingRowDbArgs args) {
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
+			RemoveDataBindingRowDbArgs.ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return CommandExecutionResult.FromValidationError(aliasError);
+		}
 		RemoveDataBindingRowDbOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
@@ -170,14 +196,22 @@ public class ReadDataBindingDbTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Reports what a DB-first package data binding ships: entity schema, row count, the bound column set, and "
+		"Reads a DB-first binding and what it ships. It reports the entity schema, row count, the bound column set, and "
 		+ "each row's values. Only the columns a binding was created with transfer, so check this rather than the "
 		+ "live record. Localizable columns appear inline here but in a Localization folder in a package export. "
+		+ "The column set is what the binding stores, binary columns included; a binary value is shown as "
+		+ "<binary, N bytes>, never its content. "
 		+ "Prints bound values — treat a binding over a settings or credential schema as sensitive output.")]
 	public CommandExecutionResult ReadDataBindingDb(
 		[Description("Parameters: environment-name, package-name, binding-name (all required)")]
 		[Required]
 		ReadDataBindingDbArgs args){
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".",
+			ReadDataBindingDbArgs.ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return CommandExecutionResult.FromValidationError(aliasError);
+		}
 		ReadDataBindingDbOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
@@ -206,7 +240,13 @@ public sealed record ReadDataBindingDbArgs(
 	[property: Description("Binding folder name, i.e. the SysPackageSchemaData.Name")]
 	[property: Required]
 	string BindingName
-);
+) {
+	internal const string ValidArguments = "Valid: environment-name, package-name, binding-name.";
+
+	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>create-data-binding-db</c> MCP tool.
@@ -234,9 +274,28 @@ public sealed record CreateDataBindingDbArgs(
 	[property: JsonPropertyName("rows")]
 	[property: Description("Optional JSON array of row objects, each with a 'values' key containing column name-value pairs "
 		+ "and an optional 'localizations' key keyed by culture, then column, with text values, e.g. "
-		+ "[{\"values\":{\"Name\":\"New\"},\"localizations\":{\"uk-UA\":{\"Name\":\"Нове\"}}}]")]
-	string? RowsJson = null
-);
+		+ "[{\"values\":{\"Name\":\"New\"},\"localizations\":{\"uk-UA\":{\"Name\":\"Нове\"}}}]. "
+		+ "A binary column takes only null: it is bound with the value the record holds and never written.")]
+	string? RowsJson = null,
+
+	[property: JsonPropertyName("force-update-columns")]
+	[property: Description(ForceUpdateColumnsArgument.Description)]
+	IReadOnlyList<string>? ForceUpdateColumns = null,
+
+	[property: JsonPropertyName("refresh")]
+	[property: Description("When true, re-saves the existing binding as stored (columns, keys, marks, install type) "
+		+ "with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. "
+		+ "Refused for an unknown binding, with rows, with a schema-name other than the binding's, for a binding that "
+		+ "stores no rows, and when none of its rows exists any more. Accepts force-update-columns.")]
+	bool? Refresh = null
+) {
+	internal const string ValidArguments =
+		"Valid: environment-name, package-name, schema-name, binding-name, rows, force-update-columns, refresh.";
+
+	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>upsert-data-binding-row-db</c> MCP tool.
@@ -258,10 +317,17 @@ public sealed record UpsertDataBindingRowDbArgs(
 	string BindingName,
 
 	[property: JsonPropertyName("values")]
-	[property: Description("Row values as JSON object keyed by column name")]
+	[property: Description("Row values as JSON object keyed by column name. A binary column takes only null: it is "
+		+ "bound with the value the record holds and never written.")]
 	[property: Required]
 	string ValuesJson
-);
+) {
+	internal const string ValidArguments = "Valid: environment-name, package-name, binding-name, values.";
+
+	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>remove-data-binding-row-db</c> MCP tool.
@@ -286,7 +352,36 @@ public sealed record RemoveDataBindingRowDbArgs(
 	[property: Description("Primary-key value of the row to remove")]
 	[property: Required]
 	string KeyValue
-);
+) {
+	internal const string ValidArguments = "Valid: environment-name, package-name, binding-name, key-value.";
+
+	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
+
+/// <summary>
+/// The <c>force-update-columns</c> argument of the binding tools: an array of column names in MCP, a comma-separated
+/// list on the CLI.
+/// </summary>
+internal static class ForceUpdateColumnsArgument {
+	/// <summary>The argument description, shared by both binding tools.</summary>
+	internal const string Description = "Optional array of columns an install overwrites on an environment that already "
+		+ "has the row: the complete set of 'update on install' marks, replacing the stored ones. The key columns are kept "
+		+ "and cannot be listed; every listed column must be bound. An empty array clears every mark (each cleared mark "
+		+ "is warned about). Omit it to keep the stored marks.";
+
+	/// <summary>
+	/// Maps the MCP value to the CLI option: <see langword="null"/> stays omitted, and an empty array becomes the
+	/// single empty entry the CLI parser gives for <c>""</c>, which clears every mark.
+	/// </summary>
+	internal static IEnumerable<string>? ToOption(IReadOnlyList<string>? columns) {
+		if (columns is null) {
+			return null;
+		}
+		return columns.Count == 0 ? [string.Empty] : columns;
+	}
+}
 
 /// <summary>
 /// Arguments for the <c>delete-data-binding-db</c> MCP tool.

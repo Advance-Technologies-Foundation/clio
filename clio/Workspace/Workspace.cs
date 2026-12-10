@@ -195,9 +195,10 @@ public class Workspace : IWorkspace{
 	}
 
 	public void Install(string creatioPackagesZipName = null, bool useApplicationInstaller = false,
-			bool createBackup = true) {
+			bool createBackup = true, bool allowPackagesOnlyBackup = false) {
 		IEnumerable<string> filteredPackages = GetFilteredPackages();
-		_workspaceInstaller.Install(filteredPackages, creatioPackagesZipName, useApplicationInstaller, createBackup);
+		_workspaceInstaller.Install(filteredPackages, creatioPackagesZipName, useApplicationInstaller, createBackup,
+			allowPackagesOnlyBackup);
 	}
 
 	public void InstallUsingApplicationInstaller(string creatioPackagesZipName = null) {

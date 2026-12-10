@@ -27,6 +27,15 @@ public class CreateDataBindingDbOptions : EnvironmentOptions {
 
 	[Option("rows", Required = false, HelpText = "JSON array of row objects, each with a 'values' key containing column values and an optional 'localizations' key (culture -> column -> text)")]
 	public string? RowsJson { get; set; }
+
+	/// <summary>Gets or sets the complete set of "update on install" marks; null keeps the stored marks, an empty
+	/// list clears them.</summary>
+	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the stored ones. The key columns are kept and cannot be listed; every listed column must be bound. \"\" clears every mark. Omitted: a re-save keeps the stored marks")]
+	public IEnumerable<string>? ForceUpdateColumns { get; set; }
+
+	/// <summary>Gets or sets whether the existing binding is re-saved as stored with its live rows.</summary>
+	[Option("refresh", Required = false, HelpText = "Re-save the existing binding as stored (columns, keys, marks, install type) with the rows that still exist on the environment, so its snapshot takes the live values. Cannot be combined with --rows; --schema must be the binding's schema")]
+	public bool Refresh { get; set; }
 }
 
 /// <summary>
@@ -236,18 +245,30 @@ public class ReadDataBindingDbCommand(IDataBindingDbService dataBindingDbService
 /// </summary>
 public interface IDataBindingDbService {
 	/// <summary>
-	/// Creates a remote DB-first binding for the specified schema.
+	/// Creates a remote DB-first binding for the specified schema, or re-saves an existing one.
 	/// </summary>
+	/// <remarks>
+	/// Every save keeps the columns the binding already stores, plus the primary key and the columns the rows
+	/// reference; a binary column is bound with <c>null</c> and never written. <c>ForceUpdateColumns</c> replaces the
+	/// "update on install" marks, and <c>Refresh</c> re-saves the binding as stored with its live rows, writing no row.
+	/// </remarks>
+	/// <exception cref="InvalidOperationException">The request is refused before any write, or the save succeeded but
+	/// the post-save check found a column that is not stored; the message says which.</exception>
 	DataBindingResult CreateBinding(CreateDataBindingDbOptions options);
 
 	/// <summary>
-	/// Upserts a single row in a remote DB-first binding.
+	/// Upserts a single row in a remote DB-first binding. The re-save keeps every stored column.
 	/// </summary>
+	/// <exception cref="InvalidOperationException">The request is refused, or the save succeeded but the post-save
+	/// check found a column that is not stored; in that case the row write has already happened.</exception>
 	void UpsertRow(UpsertDataBindingRowDbOptions options);
 
 	/// <summary>
-	/// Removes a row from a remote DB-first binding and deletes the package schema data record when empty.
+	/// Removes a row from a remote DB-first binding and deletes the package schema data record when empty. When rows
+	/// remain, the binding is re-saved with every column it stores.
 	/// </summary>
+	/// <exception cref="InvalidOperationException">The request is refused, or the re-save succeeded but the post-save
+	/// check found a column that is not stored.</exception>
 	void RemoveRow(RemoveDataBindingRowDbOptions options);
 
 	/// <summary>
@@ -286,10 +307,17 @@ public sealed record BoundBindingProjection(
 	IReadOnlyList<IReadOnlyDictionary<string, string>> Rows) {
 
 	/// <summary>
-	///     Every column name the binding ships, across all rows, in stable order.
+	///     The column names the binding stores (<c>SysPackageSchemaDataColumn</c>). The row read hides some of them,
+	///     binary columns among them, so <see cref="GetColumns"/> adds these.
+	/// </summary>
+	public IReadOnlyList<string> StoredColumns { get; init; } = [];
+
+	/// <summary>
+	///     Every column name the binding ships, across all rows and the stored columns, in stable order.
 	/// </summary>
 	public IReadOnlyList<string> GetColumns() =>
-		Rows.SelectMany(row => row.Keys).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)
+		Rows.SelectMany(row => row.Keys).Concat(StoredColumns).Distinct(StringComparer.Ordinal)
+			.OrderBy(name => name, StringComparer.Ordinal)
 			.ToArray();
 }
 
@@ -534,22 +562,31 @@ internal sealed class DataBindingDbService(
 	IApplicationClient applicationClient,
 	IServiceUrlBuilder serviceUrlBuilder,
 	IPackageDataBindingWriter bindingWriter,
-	IDataBindingDbLocalizer localizer) : IDataBindingDbService {
+	IDataBindingDbLocalizer localizer,
+	IBindingBinaryColumnTypeResolver binaryColumnTypeResolver,
+	IDataBindingSnapshotReader snapshotReader,
+	ILogger logger) : IDataBindingDbService {
 
 	/// <summary>Creatio runtime <c>dataValueType</c> of a native Color column.</summary>
 	private const int ColorRuntimeDataValueType = 18;
+
+	/// <summary>
+	/// Creatio runtime <c>dataValueType</c> of a binary column (Binary or File; the runtime cannot tell them apart). A
+	/// binding carries its live value; the DB path never writes it.
+	/// </summary>
+	private const int BinaryRuntimeDataValueType = DataBindingColumnRules.BinaryRuntimeDataValueType;
 	private const int DateTimeRuntimeDataValueType = 7;
 	private const int DateRuntimeDataValueType = 8;
 	private const int TimeRuntimeDataValueType = 9;
 
 	/// <summary>
 	/// Creatio runtime <c>dataValueType</c>s of text columns, as the platform's <c>DataValueType</c> enum numbers them:
-	/// Text (1), HashText (23), SecureText (24), the sized text types 26-30 (ShortText, MediumText, MaxSizeText,
+	/// Text (1), HashText (23), SecureText (24), the sized text types 27-30 (ShortText, MediumText, MaxSizeText,
 	/// LongText; normalized to Text for a query parameter), PhoneText (42), RichText (43), WebText (44) and EmailText
-	/// (45). 31-33 are Float1-3, numbers.
+	/// (45). 26 is Mapping, not text, and 31-34 are Float1-4, numbers.
 	/// </summary>
 	internal static readonly IReadOnlyCollection<int> TextRuntimeDataValueTypes =
-		new HashSet<int> { 1, 23, 24, 26, 27, 28, 29, 30, 42, 43, 44, 45 };
+		new HashSet<int> { 1, 23, 24, 27, 28, 29, 30, 42, 43, 44, 45 };
 
 	public DataBindingResult CreateBinding(CreateDataBindingDbOptions options) {
 		ArgumentNullException.ThrowIfNull(options);
@@ -559,6 +596,11 @@ internal sealed class DataBindingDbService(
 		string bindingName = string.IsNullOrWhiteSpace(options.BindingName)
 			? options.SchemaName
 			: options.BindingName.Trim();
+
+		IReadOnlyList<string>? requestedMarks = DataBindingForceUpdateMarks.Normalize(options.ForceUpdateColumns);
+		if (options.Refresh) {
+			return RefreshBinding(options, packageRef, bindingName, requestedMarks);
+		}
 
 		DataBindingDbSchema schema = bindingWriter.FetchSchema(options.SchemaName);
 		List<DataBindingDbRowInput>? rowInputs = ParseRowsJson(options.RowsJson);
@@ -581,6 +623,12 @@ internal sealed class DataBindingDbService(
 			: [];
 		List<string> boundRecordIds = ExtractBoundRecordIds(existingBoundRows);
 		RefuseSecretSettingValueRows(options.SchemaName, existingBoundRows, rows);
+		// Projected before any row is written: the rows add only their Id, which is always projected, and a refused
+		// column or mark then leaves the table as it was.
+		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
+			schema, packageRef, storedShape, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
+		DataBindingColumnPolicy? columnPolicy =
+			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
 
 		Dictionary<string, string> existingNameToId = ShouldFetchExistingNames(schema, rows)
 			? FetchExistingEntityNameToId(options.SchemaName)
@@ -601,16 +649,20 @@ internal sealed class DataBindingDbService(
 				localizationFailure = exception;
 			}
 		}
+		DataBindingDbSchema? savedSchema = null;
+		Guid savedBindingUId = Guid.Empty;
 		try {
-			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
-				schema, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
 			if (existingBindingUId.HasValue) {
 				bindingWriter.ResaveBinding(
-					packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds,
-					existingBindingUId.Value, storedShape);
+					packageRef, bindingName, new DataBindingContent(options.SchemaName, bindingSchema, boundRecordIds),
+					existingBindingUId.Value, storedShape, columnPolicy);
+				savedBindingUId = existingBindingUId.Value;
 			} else {
-				bindingWriter.SaveBinding(packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds);
+				savedBindingUId = bindingWriter.SaveBinding(
+					packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds,
+					columnPolicy: columnPolicy);
 			}
+			savedSchema = bindingSchema;
 		}
 		catch (Exception exception) when (localizationFailure is not null && exception is not OperationCanceledException) {
 			throw new InvalidOperationException(
@@ -629,7 +681,108 @@ internal sealed class DataBindingDbService(
 				localizationFailure);
 		}
 
+		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema);
 		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites);
+	}
+
+	/// <summary>
+	/// Re-saves an existing binding as it is stored - columns, keys, marks and install type - with the bound rows that
+	/// still exist on the environment, so the platform takes a fresh snapshot of their values.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The call names rows, the binding does not exist or delivers another
+	/// schema, it stores no rows, or none of its rows exists any more; nothing is saved in any of these cases.</exception>
+	private DataBindingResult RefreshBinding(CreateDataBindingDbOptions options, PackageRef packageRef, string bindingName,
+		IReadOnlyList<string>? requestedMarks) {
+		if (!string.IsNullOrWhiteSpace(options.RowsJson)) {
+			throw new InvalidOperationException(
+				"--refresh re-saves the binding with the rows it already stores; it cannot be combined with --rows. "
+				+ "Add rows without --refresh, or with upsert-data-binding-row-db.");
+		}
+		PackageDataBindingRef existing = bindingWriter.FindBinding(packageRef.UId, bindingName)
+			?? throw new InvalidOperationException(
+				$"Binding '{bindingName}' does not exist in package '{packageRef.Name}', so there is nothing to refresh. "
+				+ "Check the binding name, or create the binding without --refresh.");
+		if (!string.Equals(existing.EntitySchemaName, options.SchemaName, StringComparison.OrdinalIgnoreCase)) {
+			throw new InvalidOperationException(string.IsNullOrWhiteSpace(existing.EntitySchemaName)
+				? $"Binding '{bindingName}' of package '{packageRef.Name}' exists, but the environment did not report "
+					+ $"which entity schema it delivers, so it cannot be confirmed as a binding of '{options.SchemaName}'."
+				: $"Binding '{bindingName}' of package '{packageRef.Name}' delivers schema '{existing.EntitySchemaName}', "
+					+ $"not '{options.SchemaName}'. --refresh re-saves the binding as stored; pass its own schema.");
+		}
+
+		StoredBindingShape? storedShape = bindingWriter.ReadStoredShape(packageRef, existing.UId);
+		List<Dictionary<string, JsonNode?>> boundRows = bindingWriter.FetchBoundRows(existing.UId);
+		List<string> boundIds = ExtractBoundRecordIds(boundRows);
+		if (boundIds.Count == 0) {
+			throw new InvalidOperationException(
+				$"Binding '{bindingName}' of package '{packageRef.Name}' stores no rows, so there is nothing to refresh.");
+		}
+		IReadOnlyCollection<Guid> liveIds = bindingWriter.FindExistingRowIds(options.SchemaName,
+			boundIds.Select(id => Guid.TryParse(id, out Guid parsed) ? parsed : Guid.Empty)
+				.Where(id => id != Guid.Empty).Distinct().ToList());
+		List<string> keptIds = boundIds
+			.Where(id => Guid.TryParse(id, out Guid parsed) && liveIds.Contains(parsed))
+			.ToList();
+		if (keptIds.Count == 0) {
+			throw new InvalidOperationException(
+				$"None of the {boundIds.Count} row(s) of binding '{bindingName}' of package '{packageRef.Name}' exists in "
+				+ $"'{options.SchemaName}' any more, so a refresh would ship an empty binding. Nothing was saved; delete "
+				+ "the binding with delete-data-binding-db if it is no longer needed.");
+		}
+		foreach (string droppedId in boundIds.Except(keptIds, StringComparer.OrdinalIgnoreCase)) {
+			logger.WriteWarning(
+				$"Row '{droppedId}' of binding '{bindingName}' no longer exists in '{options.SchemaName}', so the "
+				+ "refreshed binding no longer ships it.");
+		}
+
+		DataBindingDbSchema schema = bindingWriter.FetchSchema(options.SchemaName);
+		HashSet<string> kept = new(keptIds, StringComparer.OrdinalIgnoreCase);
+		List<Dictionary<string, JsonNode?>> keptRows = boundRows
+			.Where(row => ExtractBoundRecordIds([row]).Any(kept.Contains))
+			.ToList();
+		// A refresh re-snapshots every live value, so the SecureText guard of the other DB-path saves applies here too.
+		RefuseSecretSettingValueRows(options.SchemaName, keptRows);
+		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, keptRows);
+		DataBindingColumnPolicy? columnPolicy =
+			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
+		bindingWriter.ResaveBinding(packageRef, bindingName,
+			new DataBindingContent(options.SchemaName, bindingSchema, keptIds), existing.UId, storedShape, columnPolicy);
+		VerifySavedColumns(packageRef, bindingName, existing.UId, bindingSchema);
+		logger.WriteInfo($"Binding '{bindingName}' of package '{packageRef.Name}' refreshed with {keptIds.Count} row(s).");
+		return new DataBindingResult(bindingName, [], [], []);
+	}
+
+	/// <summary>
+	/// Builds the column policy for the marks a call set with <c>force-update-columns</c>: the stored key columns (or
+	/// <c>Id</c> for a new binding) with exactly the requested marks. Warns about each stored mark the call cleared.
+	/// </summary>
+	/// <returns><see langword="null"/> when the call set no marks, so the writer keeps the stored ones.</returns>
+	/// <exception cref="InvalidOperationException">A requested column is a key column or is not bound.</exception>
+	private DataBindingColumnPolicy? BuildRequestedColumnPolicy(string bindingName, string packageName,
+		DataBindingDbSchema bindingSchema, StoredBindingShape? storedShape, IReadOnlyList<string>? requestedMarks) {
+		if (requestedMarks is null) {
+			return null;
+		}
+		DataBindingColumnPolicy? stored = null;
+		if (storedShape is not null) {
+			stored = storedShape.ToColumnPolicy(bindingSchema, out IReadOnlyList<string> undeliveredKeys);
+			if (undeliveredKeys.Count > 0) {
+				logger.WriteWarning(
+					PackageDataBindingWriter.BuildUndeliveredKeysWarning(bindingName, packageName, undeliveredKeys));
+			}
+		}
+		IReadOnlyCollection<string> keys = stored?.KeyColumns
+			?? bindingSchema.SchemaColumns
+				.Select(column => column.Name)
+				.Where(name => string.Equals(name, "Id", StringComparison.OrdinalIgnoreCase))
+				.ToList();
+		IReadOnlyList<string> marks = DataBindingForceUpdateMarks.Resolve(
+			bindingName, requestedMarks, bindingSchema.SchemaColumns.Select(column => column.Name), keys);
+		IReadOnlyList<string> cleared = DataBindingForceUpdateMarks.Cleared(stored?.ForceUpdateColumns ?? [], marks);
+		if (cleared.Count > 0) {
+			logger.WriteWarning(DataBindingForceUpdateMarks.BuildClearedWarning(bindingName, cleared));
+		}
+		return new DataBindingColumnPolicy(keys, marks);
 	}
 
 	/// <summary>
@@ -808,6 +961,9 @@ internal sealed class DataBindingDbService(
 		List<string> existingIds = ExtractBoundRecordIds(existingBoundRows);
 		bool rowAlreadyBound = existingIds.Contains(rowId, StringComparer.OrdinalIgnoreCase);
 		RefuseSecretSettingValueRows(entitySchemaName, existingBoundRows, SingleRowSet(values));
+		// The projection can refuse (a stored secret column); decide it before the live row changes.
+		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
+			schema, packageRef, storedShape, existingBoundRows, SingleRowSet(values));
 
 		if (rowAlreadyBound || RowExistsInTable(entitySchemaName, rowId)) {
 			// Update whether the row is already bound to this package OR exists in the table but is not yet
@@ -819,10 +975,10 @@ internal sealed class DataBindingDbService(
 		if (!rowAlreadyBound) {
 			existingIds.Add(rowId);
 		}
-			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, existingBoundRows, SingleRowSet(values));
 
-		bindingWriter.ResaveBinding(
-			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId, storedShape);
+		bindingWriter.ResaveBinding(packageRef, options.BindingName,
+			new DataBindingContent(schema.SchemaName, bindingSchema, existingIds), bindingUId, storedShape);
+		VerifySavedColumns(packageRef, options.BindingName, bindingUId, bindingSchema);
 	}
 
 	/// <inheritdoc />
@@ -833,13 +989,121 @@ internal sealed class DataBindingDbService(
 		PackageRef packageRef = bindingWriter.ResolvePackage(options.PackageName);
 		(string entitySchemaName, Guid bindingUId) = LookupBindingInfo(packageRef.UId, options.BindingName);
 		List<Dictionary<string, JsonNode?>> boundRows = bindingWriter.FetchBoundRows(bindingUId);
+		StoredBindingShape? storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
+		IReadOnlyList<StoredBindingColumn> storedColumns = storedShape?.Columns ?? [];
+		IReadOnlyDictionary<string, IReadOnlyDictionary<string, long>> binarySizes =
+			ReadBinaryValueSizes(packageRef.Name, options.BindingName, storedColumns);
 		IReadOnlyList<IReadOnlyDictionary<string, string>> rows = boundRows
-			.Select(row => (IReadOnlyDictionary<string, string>)row.ToDictionary(
-				pair => pair.Key,
-				pair => FormatBoundValue(pair.Value),
-				StringComparer.Ordinal))
+			.Select(row => (IReadOnlyDictionary<string, string>)WithBinaryValues(
+				row.ToDictionary(pair => pair.Key, pair => FormatBoundValue(pair.Value), StringComparer.Ordinal),
+				binarySizes))
 			.ToArray();
-		return new BoundBindingProjection(options.BindingName, entitySchemaName, bindingUId, rows);
+		List<string> storedColumnNames = storedColumns
+			.Select(column => column.Name)
+			.Where(name => !string.IsNullOrWhiteSpace(name))
+			.Distinct(StringComparer.Ordinal)
+			.ToList();
+		return new BoundBindingProjection(options.BindingName, entitySchemaName, bindingUId, rows) {
+			StoredColumns = storedColumnNames
+		};
+	}
+
+	/// <summary>
+	/// Reads the decoded size of every binary value the binding stores, keyed by row <c>Id</c> and then by column
+	/// name. The display read hides binary columns, so the sizes come from the stored snapshot
+	/// (<c>SysPackageSchemaData.Data</c>); the content itself is never returned.
+	/// </summary>
+	private IReadOnlyDictionary<string, IReadOnlyDictionary<string, long>> ReadBinaryValueSizes(
+		string packageName, string bindingName, IReadOnlyList<StoredBindingColumn> storedColumns) {
+		Dictionary<Guid, string> binaryColumns = storedColumns
+			.Where(column => DataValueTypeMap.IsBinary(column.DataValueTypeUId) && column.UId != Guid.Empty)
+			.GroupBy(column => column.UId)
+			.ToDictionary(group => group.Key, group => group.First().Name);
+		if (binaryColumns.Count == 0) {
+			return new Dictionary<string, IReadOnlyDictionary<string, long>>(StringComparer.OrdinalIgnoreCase);
+		}
+
+		Guid? idColumnUId = storedColumns
+			.FirstOrDefault(column => string.Equals(column.Name, "Id", StringComparison.OrdinalIgnoreCase))?.UId;
+		Dictionary<string, IReadOnlyDictionary<string, long>> sizes = new(StringComparer.OrdinalIgnoreCase);
+		JsonArray? packageData;
+		try {
+			DataBindingSnapshot snapshot = snapshotReader.Read(packageName, bindingName);
+			// A stored snapshot can start with a byte-order mark (PostgreSQL), which the JSON parser rejects.
+			string data = snapshot.Data.TrimStart(DataBindingSnapshotReader.SnapshotLeadingMarks);
+			packageData = idColumnUId is null ? null : JsonNode.Parse(data)?["PackageData"] as JsonArray;
+		}
+		catch (Exception exception) when (exception is InvalidOperationException or JsonException) {
+			logger.WriteWarning(
+				$"The sizes of the binary values of binding '{bindingName}' could not be read, so they are not printed: "
+				+ SensitiveErrorTextRedactor.Redact(exception.Message));
+			return sizes;
+		}
+		if (packageData is null) {
+			return sizes;
+		}
+
+		foreach (JsonNode? item in packageData) {
+			if (item?["Row"] is not JsonArray cells) {
+				continue;
+			}
+
+			Dictionary<string, long> rowSizes = ReadRowBinarySizes(cells, idColumnUId, binaryColumns, out string? rowId);
+			if (!string.IsNullOrWhiteSpace(rowId)) {
+				sizes[rowId] = rowSizes;
+			}
+		}
+
+		return sizes;
+	}
+
+	/// <summary>Reads one stored row: its primary key and the decoded size of each of its binary values.</summary>
+	private static Dictionary<string, long> ReadRowBinarySizes(JsonArray cells, Guid? idColumnUId,
+		IReadOnlyDictionary<Guid, string> binaryColumns, out string? rowId) {
+		rowId = null;
+		Dictionary<string, long> rowSizes = new(StringComparer.Ordinal);
+		foreach (JsonNode? cell in cells) {
+			if (cell is not JsonObject cellObject
+				|| !Guid.TryParse(cellObject["SchemaColumnUId"]?.ToString(), out Guid columnUId)) {
+				continue;
+			}
+
+			if (columnUId == idColumnUId) {
+				rowId = cellObject["Value"]?.ToString();
+			} else if (binaryColumns.TryGetValue(columnUId, out string? columnName)) {
+				rowSizes[columnName] = DecodedBase64Length(cellObject["Value"]?.ToString());
+			}
+		}
+		return rowSizes;
+	}
+
+	/// <summary>The decoded length of a base64 value, counted without decoding it.</summary>
+	private static long DecodedBase64Length(string? base64) {
+		if (string.IsNullOrEmpty(base64)) {
+			return 0;
+		}
+
+		int padding = 0;
+		if (base64.EndsWith("==", StringComparison.Ordinal)) {
+			padding = 2;
+		}
+		else if (base64.EndsWith('=')) {
+			padding = 1;
+		}
+		return base64.Length / 4L * 3 - padding;
+	}
+
+	/// <summary>Adds each stored binary value of the row as <c>&lt;binary, N bytes&gt;</c>.</summary>
+	private static Dictionary<string, string> WithBinaryValues(Dictionary<string, string> row,
+		IReadOnlyDictionary<string, IReadOnlyDictionary<string, long>> binarySizes) {
+		if (row.TryGetValue("Id", out string? rowId) && rowId is not null
+			&& binarySizes.TryGetValue(rowId, out IReadOnlyDictionary<string, long>? rowSizes)) {
+			foreach ((string column, long size) in rowSizes) {
+				row[column] = $"<binary, {size} bytes>";
+			}
+		}
+
+		return row;
 	}
 
 	/// <summary>
@@ -885,21 +1149,24 @@ internal sealed class DataBindingDbService(
 			row.TryGetValue("Id", out JsonNode? idNode) &&
 			string.Equals(idNode?.ToString(), options.KeyValue, StringComparison.OrdinalIgnoreCase));
 		StoredBindingShape? storedShape = null;
+		DataBindingDbSchema? bindingSchema = null;
 		if (boundIds.Count > 0) {
 			RefuseSecretSettingValueRows(entitySchemaName, boundRows);
-			// Read what the binding stores before the row is deleted, so a failed read leaves nothing half-written.
+			// Read what the binding stores and decide the projection, which can refuse, before the row is deleted, so a
+			// failed read or a refusal leaves nothing half-written.
 			storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
+			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
+			bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, boundRows);
 		}
 		DeleteEntityRow(entitySchemaName, options.KeyValue);
 
-		if (boundIds.Count == 0) {
+		if (bindingSchema is null) {
 			bindingWriter.DeleteBinding(packageRef, options.BindingName);
 		}
 		else {
-			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
-			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, boundRows);
-			bindingWriter.ResaveBinding(
-				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId, storedShape);
+			bindingWriter.ResaveBinding(packageRef, options.BindingName,
+				new DataBindingContent(entitySchemaName, bindingSchema, boundIds), bindingUId, storedShape);
+			VerifySavedColumns(packageRef, options.BindingName, bindingUId, bindingSchema);
 		}
 	}
 
@@ -997,6 +1264,11 @@ internal sealed class DataBindingDbService(
 			}
 
 			int dataValueType = ResolveInsertDataValueType(kv.Key, schemaColumns);
+			if (dataValueType == BinaryRuntimeDataValueType) {
+				// Bound, never written: the binding snapshots the live value.
+				continue;
+			}
+
 			columnItems[kv.Key] = new {
 				expressionType = 2,
 				parameter = new {
@@ -1029,6 +1301,11 @@ internal sealed class DataBindingDbService(
 		var columnItems = new Dictionary<string, object>();
 		foreach (KeyValuePair<string, JsonNode?> kv in values) {
 			int dataValueType = ResolveInsertDataValueType(kv.Key, schemaColumns);
+			if (dataValueType == BinaryRuntimeDataValueType) {
+				// Bound, never written: the binding snapshots the live value.
+				continue;
+			}
+
 			columnItems[kv.Key] = new {
 				expressionType = 2,
 				parameter = new {
@@ -1133,7 +1410,7 @@ internal sealed class DataBindingDbService(
 			.FirstOrDefault(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase));
 		int dataValueType = col?.DataValueType ?? 1;
 		// Normalize text subtypes to 1 (Text) for Insert/Update query parameters
-		if (dataValueType is 26 or 27 or 28 or 29 or 30) {
+		if (dataValueType is 27 or 28 or 29 or 30) {
 			dataValueType = 1;
 		}
 
@@ -1193,30 +1470,32 @@ internal sealed class DataBindingDbService(
 			return;
 		}
 
-		foreach (Dictionary<string, JsonNode?> row in rows) {
-			foreach (KeyValuePair<string, JsonNode?> requested in row) {
-				if (string.IsNullOrWhiteSpace(requested.Key)) {
-					continue;
-				}
-
-				DataBindingSchemaColumn? column = schema.SchemaColumns
-					.FirstOrDefault(col => string.Equals(col.Name, requested.Key, StringComparison.OrdinalIgnoreCase));
-				if (column is null) {
-					continue;
-				}
-
-				PackageDataBindingWriter.ResolveBindingDataTypeValueUId(column);
-				if (column.DataValueType == ColorRuntimeDataValueType) {
-					//Checked here as well as at the write parameter so the whole request is rejected before
-					//the first POST: validating only inside InsertEntityRow would leave earlier rows of the
-					//same create already inserted on the stand when a later one carries a malformed Color.
-					ConvertColorValue(requested.Key, requested.Value);
-				}
-				else if (IsDateOrTimeDataValueType(column.DataValueType)) {
-					//Same reason as Color: a number or an object under a date column is refused before the first POST.
-					ConvertDateOrTimeValue(requested.Key, requested.Value, column.DataValueType);
-				}
+		foreach (KeyValuePair<string, JsonNode?> requested in rows.SelectMany(row => row)
+			.Where(requested => !string.IsNullOrWhiteSpace(requested.Key))) {
+			DataBindingSchemaColumn? column = schema.SchemaColumns
+				.FirstOrDefault(col => string.Equals(col.Name, requested.Key, StringComparison.OrdinalIgnoreCase));
+			if (column is not null) {
+				ValidateRequestedValue(column, requested.Key, requested.Value);
 			}
+		}
+	}
+
+	private static void ValidateRequestedValue(DataBindingSchemaColumn column, string columnName, JsonNode? value) {
+		if (column.DataValueType == BinaryRuntimeDataValueType) {
+			RefuseBinaryValue(columnName, value);
+			return;
+		}
+
+		PackageDataBindingWriter.ResolveBindingDataTypeValueUId(column);
+		if (column.DataValueType == ColorRuntimeDataValueType) {
+			//Checked here as well as at the write parameter so the whole request is rejected before
+			//the first POST: validating only inside InsertEntityRow would leave earlier rows of the
+			//same create already inserted on the stand when a later one carries a malformed Color.
+			ConvertColorValue(columnName, value);
+		}
+		else if (IsDateOrTimeDataValueType(column.DataValueType)) {
+			//Same reason as Color: a number or an object under a date column is refused before the first POST.
+			ConvertDateOrTimeValue(columnName, value, column.DataValueType);
 		}
 	}
 
@@ -1298,21 +1577,111 @@ internal sealed class DataBindingDbService(
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 
-	private static DataBindingDbSchema BuildBindingSchemaProjection(
+	/// <summary>
+	/// Refuses a non-null value for a binary column. The DB path binds a binary column (its live value is
+	/// snapshotted on save) but never writes one; the printable template is set with <c>upload-printable-template</c>.
+	/// </summary>
+	private static void RefuseBinaryValue(string columnName, JsonNode? value) {
+		if (value is null) {
+			return;
+		}
+
+		throw new InvalidOperationException(
+			$"Column '{columnName}' is binary, and the DB path never writes a binary value. Pass null to bind the "
+			+ "value the record already holds; to set the template file of an MS Word printable, use "
+			+ "upload-printable-template.");
+	}
+
+	/// <summary>
+	/// Builds the column set a save sends: the columns the binding already stores, the columns the request names and
+	/// <see cref="PlatformRequiredBindingColumns"/>.
+	/// </summary>
+	/// <remarks>
+	/// A stored column is matched to the runtime schema by column UId (by name when the UId does not match) and keeps
+	/// its stored data-value type without a support check, so a binding that holds a column clio cannot write - a
+	/// File template among them - keeps it. A stored column the schema no longer has is dropped with a warning: it
+	/// would fail every later save. A requested column that is not stored is checked for support, and a new binary
+	/// column takes File or Binary from the designer schema. The display read hides binary columns, so the stored
+	/// rows, not the read, decide what an existing binding keeps.
+	/// </remarks>
+	private DataBindingDbSchema BuildBindingSchemaProjection(
 		DataBindingDbSchema runtimeSchema,
+		PackageRef package,
+		StoredBindingShape? storedShape,
 		params IEnumerable<Dictionary<string, JsonNode?>>?[] rowSets) {
 		HashSet<string> referencedColumns = CollectReferencedColumnNames(rowSets);
 		if (PlatformRequiredBindingColumns.TryGetValue(runtimeSchema.SchemaName, out string[]? requiredColumns)) {
 			referencedColumns.UnionWith(requiredColumns);
 		}
-		List<DataBindingSchemaColumn> projectedColumns = SelectBindingSchemaColumns(runtimeSchema.SchemaColumns, referencedColumns);
-		ValidateBindingSchemaColumnsSupported(projectedColumns);
+
+		Dictionary<Guid, DataBindingSchemaColumn> projected = [];
+		List<string> droppedColumns = [];
+		foreach (StoredBindingColumn stored in storedShape?.Columns ?? []) {
+			DataBindingSchemaColumn? runtimeColumn = DataBindingColumnRules.FindRuntimeColumn(runtimeSchema.SchemaColumns, stored);
+			if (runtimeColumn is null) {
+				droppedColumns.Add(string.IsNullOrWhiteSpace(stored.Name) ? stored.UId.ToString() : stored.Name);
+				continue;
+			}
+			// A stored column keeps its stored type without a type check, except a hash or a secret: a re-save makes the
+			// platform snapshot the live value into the package.
+			DataBindingColumnRules.ThrowIfSecret(runtimeColumn);
+
+			projected[runtimeColumn.UId] = stored.DataValueTypeUId == Guid.Empty
+				? runtimeColumn
+				: runtimeColumn with { TemplateDataTypeValueUId = stored.DataValueTypeUId };
+		}
+
+		List<DataBindingSchemaColumn> requested = SelectBindingSchemaColumns(runtimeSchema.SchemaColumns, referencedColumns)
+			.Where(column => !projected.ContainsKey(column.UId))
+			.Select(column => DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
+				runtimeSchema.SchemaName, package, column, logger.WriteWarning))
+			.ToList();
+		ValidateBindingSchemaColumnsSupported(requested);
+		foreach (DataBindingSchemaColumn column in requested) {
+			projected[column.UId] = column;
+		}
+
+		if (droppedColumns.Count > 0) {
+			logger.WriteWarning(
+				$"Schema '{runtimeSchema.SchemaName}' no longer has column(s) {FormatNames(droppedColumns)} that the "
+				+ "binding stores; they were dropped from the binding.");
+		}
+
+		List<DataBindingSchemaColumn> projectedColumns = runtimeSchema.SchemaColumns
+			.Where(column => projected.ContainsKey(column.UId))
+			.Select(column => projected[column.UId])
+			.ToList();
 		return new DataBindingDbSchema(
 			runtimeSchema.EntitySchemaUId,
 			runtimeSchema.SchemaName,
 			projectedColumns.Select(col => col.Name).ToList(),
 			projectedColumns);
 	}
+
+	/// <summary>
+	/// Re-reads the columns the binding stores after a save and fails when a projected column is missing. The save is
+	/// already committed, so this reports rather than replays it.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">A projected column is not stored.</exception>
+	private void VerifySavedColumns(PackageRef package, string bindingName, Guid bindingUId,
+		DataBindingDbSchema bindingSchema) {
+		StoredBindingShape? saved = bindingWriter.ReadStoredShape(package, bindingUId);
+		if (saved is null) {
+			throw new InvalidOperationException(
+				$"Binding '{bindingName}' of package '{package.Name}' was saved, but its registration was not found "
+				+ "when it was read back.");
+		}
+
+		List<string> missing = DataBindingColumnRules.MissingStoredColumns(saved, bindingSchema);
+		if (missing.Count > 0) {
+			throw new InvalidOperationException(
+				$"Binding '{bindingName}' of package '{package.Name}' was saved, but column(s) {FormatNames(missing)} "
+				+ "are not stored.");
+		}
+	}
+
+	private static string FormatNames(IEnumerable<string> names) =>
+		string.Join(", ", names.Select(name => $"'{name}'"));
 
 	private static IEnumerable<Dictionary<string, JsonNode?>> SingleRowSet(Dictionary<string, JsonNode?> row) {
 		yield return row;

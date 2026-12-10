@@ -9,6 +9,7 @@ Creates a DB-first package data binding by persisting row data directly to the r
 ```bash
 clio create-data-binding-db -e <ENVIRONMENT_NAME> --package <PACKAGE_NAME> --schema <SCHEMA_NAME>
 [--binding-name <BINDING_NAME>] [--rows <JSON_ARRAY>]
+[--force-update-columns <COLUMNS>] [--refresh]
 ```
 
 ## Options
@@ -22,6 +23,15 @@ clio create-data-binding-db -e <ENVIRONMENT_NAME> --package <PACKAGE_NAME> --sch
 --rows                     JSON array of row objects, each with a 'values' key and an
 optional 'localizations' key (culture -> column -> text):
 [{"values":{"Col":"Value"},"localizations":{"uk-UA":{"Col":"..."}}}]
+--force-update-columns     Comma-separated columns an install overwrites on an environment
+                           that already has the row: the complete set of "update on
+                           install" marks, replacing the stored ones. Key columns are kept
+                           and cannot be listed; every listed column must be bound.
+                           "" clears every mark. Omitted: a re-save keeps the stored marks
+--refresh                  Re-save the existing binding as stored (columns, keys, marks,
+                           install type) with the rows that still exist on the environment,
+                           so its snapshot takes the live values. Cannot be combined with
+                           --rows; --schema must be the binding's schema
 -H, --help                 Show this help
 ```
 
@@ -30,12 +40,27 @@ optional 'localizations' key (culture -> column -> text):
 Resolves the package UId from the remote environment, fetches the entity schema column
 list from Creatio, and calls SchemaDataDesignerService.svc/SaveSchema to create or
 update the binding schema data record in the DB.
-SaveSchema metadata is projected to the primary key plus the columns referenced by
-currently bound or requested rows, so unrelated runtime-only columns do not block
-Account-like schemas. Explicitly requested unsupported runtime columns still fail.
-A re-save of an existing binding keeps what it already stores: its install type and, for the
-columns it still delivers, its key columns and "update on install" marks (for example the mark
-on Name that the case designer or the case tools set on a stage value binding).
+Columns of every save: the columns the binding already stores (matched to the runtime
+schema by column UId, then by name, and sent with their stored type, so a stored column
+clio could not add itself, for example a File template column, is kept), plus the
+primary key and the columns the rows and their translations reference, plus the columns the platform
+requires (SysSettings and TextValue of a SysSettingsValue binding). Unrelated
+runtime-only columns do not block Account-like schemas. A stored column the schema no
+longer has is dropped with a warning naming it. A requested column of an unsupported
+runtime type still fails.
+A re-save of an existing binding keeps what it already stores: its install type and, for
+the columns it still delivers, its key columns and "update on install" marks (for example
+the mark on Name that the case designer or the case tools set on a stage value binding).
+Binary and File columns: a row may name one only with null. The column is bound (the
+platform snapshots its live value into the package) and never written to the record; a
+non-null value is refused before anything is written. To change the .docx template of an
+MS Word printable, use upload-printable-template, then bind the column with null. A new
+binary column takes the File type when the designer schema says File, otherwise Binary
+(with a warning when the designer schema could not be read).
+After the save clio reads the stored columns back; when a projected column is missing, the
+call fails with "Binding '<binding>' of package '<package>' was saved, but column(s)
+'<columns>' are not stored." The save is not repeated. A warning the platform returns with
+a successful save is printed as a warning.
 A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` as well, even when
 the rows omit them: the platform reads both while it saves that binding and fails with
 `Value "TextValue" was not found.` without them. Only projected columns ship: name the value
@@ -90,6 +115,28 @@ the package carries every culture and an install on another site brings them alo
   that package and is also added to this binding, so its translations ship with this package; the other
   package's binding keeps its previous translations until it is saved again.
 
+### Update on install marks
+
+With `--force-update-columns` (comma-separated), the list is the complete set of columns
+an install overwrites on an environment that already has the row. It replaces the stored
+marks; the stored key columns stay as they are. "" clears every mark, and one warning
+names the cleared columns ("Binding '<binding>' no longer updates column(s) ... on
+install"). A listed key column fails ("... are key columns ..."), and so does a listed
+column the binding does not bind ("... are not bound by '<binding>' ..."); SysSettings and
+TextValue of a SysSettingsValue binding count as bound. Both checks run before any row is
+written. Without the option a re-save keeps the stored marks.
+
+### Refresh
+
+`--refresh` re-saves the existing binding as it is stored (columns, key columns,
+marks and install type) with the bound rows that still exist in the entity table, so the
+package snapshot takes their live values. No row is written. --force-update-columns may
+be combined with it. Nothing is saved when --rows is given, the binding does not exist,
+--schema differs from the binding's schema (or the environment does not report it), the
+binding stores no rows, or none of its rows exists any more. Each bound row that no
+longer exists is dropped and named in a warning. On success it prints "Binding
+'<binding>' of package '<package>' refreshed with N row(s)."
+
 After remote mutation, read back from Creatio instead of treating the request payload
 or install log as proof.
 To sync the result to a local workspace, use restore-workspace separately.
@@ -117,6 +164,12 @@ clio create-data-binding-db -e dev --package Custom --schema SysSettings \
 
 clio create-data-binding-db -e dev --package UsrRepairJob --schema UsrRepairStatus \
 --rows "[{\"values\":{\"Name\":\"New\"},\"localizations\":{\"uk-UA\":{\"Name\":\"Нове\"}}}]"
+
+clio create-data-binding-db -e dev --package Custom --schema SysSettings \
+--binding-name UsrMyBinding --force-update-columns Name,Description
+
+clio create-data-binding-db -e dev --package Custom --schema SysModuleReport \
+--binding-name SysModuleReport_Custom --refresh
 ```
 
 - [Clio Command Reference](../../Commands.md#create-data-binding-db)

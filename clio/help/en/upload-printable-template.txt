@@ -1,0 +1,27 @@
+upload-printable-template
+Upload an existing .docx file as the template of an MS Word printable.
+
+Usage:
+  clio upload-printable-template --printable-id <guid> --file-name <path/file.docx> -e <environment>
+
+--printable-id  Required. Id of the MS Word printable (SysModuleReport.Id), a GUID.
+                list-printables prints it as templateId.
+--file-name     Required. Path to an existing .docx file.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+Sends the file in one request, as the printable designer does
+(WordReportingDesignService UploadReportTemplate). Replaces the printable's template on
+the environment; running it again with the same file gives the same result.
+Requires forms authentication: the login and password of the environment must be
+registered in clio. An OAuth-only environment is refused before any request.
+Before the request the file must exist, have the .docx extension, be non-empty, start with
+the ZIP signature, and fit the smaller of 10 MB and the FileImportMaxFileSize system
+setting (in MB; 0 means no limit).
+Errors name the cause: not a valid .docx template, or a concurrent upload removed its
+temporary file (run the upload again); the printable does not exist or is not an MS Word
+printable; the environment rejected the template; the file is too large (with the
+environment's limit in MB).
+Prints a JSON receipt with file-name (absolute path), byte-count, format (docx) and sha256.
+
+MCP: upload-printable-template (destructive) through clio-run, with
+environment-name, printable-id and absolute file-name.

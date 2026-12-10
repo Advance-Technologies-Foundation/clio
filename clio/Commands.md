@@ -687,6 +687,16 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`upload-file`](docs/commands/upload-file.md) - Upload a local file into a file entity, attach it to a record and print the file id
 <a id="upload-image"></a>
 - [`upload-image`](docs/commands/upload-image.md) - Upload a local image to an environment and print its image id
+<a id="list-printables"></a>
+- [`list-printables`](docs/commands/list-printables.md) - List the MS Word printables of an environment with their ids (templateId)
+<a id="upload-printable-template"></a>
+- [`upload-printable-template`](docs/commands/upload-printable-template.md) - Upload a .docx file as the template of an MS Word printable
+<a id="download-printable-template"></a>
+- [`download-printable-template`](docs/commands/download-printable-template.md) - Save the .docx template of an MS Word printable to a new file
+<a id="generate-printable"></a>
+- [`generate-printable`](docs/commands/generate-printable.md) - Generate an MS Word printable for one record and save the .docx or .pdf to a new file
+<a id="bind-printable"></a>
+- [`bind-printable`](docs/commands/bind-printable.md) - Bind MS Word printables, their table parts and templates into a package (destructive)
 
 ## Record rights
 

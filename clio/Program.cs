@@ -67,6 +67,11 @@ internal class Program {
 		typeof(DeveloperModeOptions),
 		typeof(SysSettingsOptions),
 		typeof(DownloadSysSettingFileOptions),
+		typeof(UploadPrintableTemplateOptions),
+		typeof(DownloadPrintableTemplateOptions),
+		typeof(GeneratePrintableOptions),
+		typeof(ListPrintablesOptions),
+		typeof(BindPrintableOptions),
 		typeof(FeatureOptions),
 		typeof(SetFileContentStorageConnectionStringOptions),
 		typeof(PingAppOptions),
@@ -619,6 +624,11 @@ internal class Program {
 			DeveloperModeOptions opts => SetDeveloperMode(opts),
 			SysSettingsOptions opts => Resolve<SysSettingsCommand>(opts).Execute(opts),
 			DownloadSysSettingFileOptions opts => Resolve<DownloadSysSettingFileCommand>(opts).Execute(opts),
+			UploadPrintableTemplateOptions opts => Resolve<UploadPrintableTemplateCommand>(opts).Execute(opts),
+			DownloadPrintableTemplateOptions opts => Resolve<DownloadPrintableTemplateCommand>(opts).Execute(opts),
+			GeneratePrintableOptions opts => Resolve<GeneratePrintableCommand>(opts).Execute(opts),
+			ListPrintablesOptions opts => Resolve<ListPrintablesCommand>(opts).Execute(opts),
+			BindPrintableOptions opts => Resolve<BindPrintableCommand>(opts).Execute(opts),
 			FeatureOptions opts => Resolve<FeatureCommand>(opts).Execute(opts),
 			SetFileContentStorageConnectionStringOptions opts =>
 				Resolve<SetFileContentStorageConnectionStringCommand>(opts).Execute(opts),
@@ -1164,7 +1174,9 @@ internal class Program {
 					}
 				} while (again);
 				Thread.Sleep(1000);
-				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData, 60000);
+				// The archive is ready, but a large one still takes longer than a minute to transfer.
+				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData,
+					CreatioClientAdapter.FileDownloadTimeoutMilliseconds);
 			}
 			Console.WriteLine("Download packages ({0}) completed.", packageName);
 		}
