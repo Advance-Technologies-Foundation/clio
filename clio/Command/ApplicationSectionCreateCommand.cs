@@ -134,6 +134,19 @@ public interface IApplicationSectionCreateService {
 		ApplicationSectionCreateRequest request,
 		int? insertTimeoutMsOverride = null, int? readbackTimeoutMsOverride = null,
 		bool enableContentionRetry = false, Action<string>? reportStage = null);
+
+	/// <summary>
+	/// Resolves the section code <see cref="CreateSection(EnvironmentSettings, ApplicationSectionCreateRequest, int?, int?, bool, Action{string})"/>
+	/// would use for <paramref name="request"/>, without creating anything. Runs the same request validation and the
+	/// same code resolution as the real call, and reads only the <c>SchemaNamePrefix</c> system setting; it does not
+	/// look the application up.
+	/// </summary>
+	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
+	/// <param name="request">Section creation request payload.</param>
+	/// <returns>The resolved section code and the prefix it was resolved with.</returns>
+	/// <exception cref="ArgumentException">The request is refused for the same reason the real call would refuse it.</exception>
+	ResolvedCreationIdentity ResolveSectionIdentity(EnvironmentSettings environmentSettings,
+		ApplicationSectionCreateRequest request);
 }
 
 /// <summary>
@@ -309,6 +322,16 @@ public sealed class ApplicationSectionCreateService(
 			readbackTimeoutMsOverride,
 			enableContentionRetry,
 			reportStage);
+	}
+
+	/// <inheritdoc />
+	public ResolvedCreationIdentity ResolveSectionIdentity(EnvironmentSettings environmentSettings,
+		ApplicationSectionCreateRequest request) {
+		ArgumentNullException.ThrowIfNull(environmentSettings);
+		ArgumentNullException.ThrowIfNull(request);
+		ValidateRequest(request);
+		string schemaNamePrefix = SysSettingCodes.ReadSchemaNamePrefix(sysSettingsManagerFactory(environmentSettings));
+		return new ResolvedCreationIdentity(ResolveSectionCode(request, schemaNamePrefix), schemaNamePrefix);
 	}
 
 	/// <inheritdoc />

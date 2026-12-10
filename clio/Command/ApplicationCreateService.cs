@@ -53,7 +53,26 @@ public interface IApplicationCreateService
 	/// <exception cref="ArgumentNullException"><paramref name="environmentSettings"/> is <c>null</c>.</exception>
 	ApplicationInfoResult CreateApplication(EnvironmentSettings environmentSettings, ApplicationCreateRequest request,
 		Action<string>? reportStage = null);
+
+	/// <summary>
+	/// Resolves the name and code <see cref="CreateApplication(EnvironmentSettings, ApplicationCreateRequest, Action{string})"/>
+	/// would send for <paramref name="request"/>, without creating anything. Runs the same request validation and the
+	/// same name/code resolution as the real call, and reads only the <c>SchemaNamePrefix</c> system setting.
+	/// </summary>
+	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
+	/// <param name="request">Application creation request payload.</param>
+	/// <returns>The resolved application name and code, and the prefix they were resolved with.</returns>
+	/// <exception cref="ArgumentException">The request is refused for the same reason the real call would refuse it.</exception>
+	ResolvedCreationIdentity ResolveIdentity(EnvironmentSettings environmentSettings, ApplicationCreateRequest request);
 }
+
+/// <summary>
+/// The identity a create call would give a new application or section, resolved without creating it.
+/// </summary>
+/// <param name="Code">The full code, SchemaNamePrefix included, exactly as the create call would send it.</param>
+/// <param name="SchemaNamePrefix">The environment's SchemaNamePrefix the code was resolved with; empty when none is set.</param>
+/// <param name="Name">The resolved application name, or <c>null</c> for a section.</param>
+public sealed record ResolvedCreationIdentity(string Code, string SchemaNamePrefix, string? Name = null);
 
 /// <summary>
 /// Default CreateApp-backed implementation for the application MCP tool family.
@@ -302,6 +321,30 @@ public sealed class ApplicationCreateService(
 			?? throw new InvalidOperationException("CreateApp returned an empty response.");
 	}
 
+	/// <inheritdoc />
+	public ResolvedCreationIdentity ResolveIdentity(EnvironmentSettings environmentSettings, ApplicationCreateRequest request)
+	{
+		ArgumentNullException.ThrowIfNull(environmentSettings);
+		ArgumentNullException.ThrowIfNull(request);
+		ValidateRequest(request);
+		string schemaNamePrefix = ReadSchemaNamePrefix(sysSettingsManagerFactory(environmentSettings));
+		(string name, string code) = ResolveNameAndCode(request, schemaNamePrefix);
+		return new ResolvedCreationIdentity(code, schemaNamePrefix, name);
+	}
+
+	// The one name/code resolution: the real create call (ResolveRequest) and ResolveIdentity both run it, so a
+	// resolve-only answer is the code the create call sends.
+	private static (string Name, string Code) ResolveNameAndCode(ApplicationCreateRequest request, string schemaNamePrefix)
+	{
+		string? resolvedCode = string.IsNullOrWhiteSpace(request.Code)
+			? null
+			: SanitizeCode(request.Code, schemaNamePrefix);
+		string resolvedName = string.IsNullOrWhiteSpace(request.Name)
+			? DeriveNameFromCode(resolvedCode!, schemaNamePrefix)
+			: request.Name.Trim();
+		return (resolvedName, resolvedCode ?? GenerateCodeFromName(resolvedName, schemaNamePrefix));
+	}
+
 	private static ResolvedApplicationCreateRequest ResolveRequest(
 		ApplicationCreateRequest request,
 		IApplicationClient client,
@@ -310,14 +353,7 @@ public sealed class ApplicationCreateService(
 		ILogger logger,
 		string schemaNamePrefix)
 	{
-		string? resolvedCode = string.IsNullOrWhiteSpace(request.Code)
-			? null
-			: SanitizeCode(request.Code, schemaNamePrefix);
-		string resolvedName = string.IsNullOrWhiteSpace(request.Name)
-			? DeriveNameFromCode(resolvedCode!, schemaNamePrefix)
-			: request.Name.Trim();
-
-		resolvedCode ??= GenerateCodeFromName(resolvedName, schemaNamePrefix);
+		(string resolvedName, string resolvedCode) = ResolveNameAndCode(request, schemaNamePrefix);
 		if (!string.IsNullOrWhiteSpace(request.IconBackground)) {
 			ApplicationSectionColorPalette.ValidateOrThrow(request.IconBackground.Trim());
 		}

@@ -766,6 +766,8 @@ internal static class ToolContractCatalog {
 	private const string SuccessFalseSignal = "success == false";
 	private const string SuccessFieldName = "success";
 	private const string TemplateCodeFieldName = "template-code";
+	private const string ResolveOnlyFieldName = "resolve-only";
+	private const string ResolvedCodeFieldName = "resolved-code";
 	private const string TitleLocalizationsFieldName = "title-localizations";
 	private const string ToolSucceededDescription = "Whether the tool succeeded.";
 	private const string ApplicationNameFieldName = "application-name";
@@ -2141,7 +2143,8 @@ internal static class ToolContractCatalog {
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
 					Field("client-type-id", StringType, "Optional client type identifier."),
 					Field("optional-template-data-json", StringType, "Optional JSON object for advanced template configuration."),
-					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages (_MobileFormPage, _MobileListPage) for the main entity in addition to web pages. Set false for a web-only application.")
+					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages (_MobileFormPage, _MobileListPage) for the main entity in addition to web pages. Set false for a web-only application."),
+					Field(ResolveOnlyFieldName, BooleanType, ApplicationCreateArgs.ResolveOnlyDescription)
 				],
 				Validators: [
 					new ToolContractValidator(
@@ -2175,6 +2178,8 @@ internal static class ToolContractCatalog {
 				Field("entities", ArrayType, "Application entities. Each entity includes `virtual`, and each entity `columns` item carries a vocabulary unified with the sync-schemas write surfaces so it round-trips without translation: `name`, `caption`, canonical `type` (with `data-value-type` kept as a legacy alias), canonical `reference-schema-name` (with `reference-schema` kept as a legacy alias), and `required`. A column with a default additionally carries `default-value-config` (`source` Const/Settings/SystemValue/Sequence; `value` for Const — the stable record GUID for a lookup column, otherwise a scalar; `value-source` for Settings/SystemValue; `sequence-prefix` + `sequence-number-of-chars` for Sequence); absent means no default. Send a column back to sync-schemas update-entity by adding the `action` verb — send `default-value-config` back as-is to re-apply the default, or send `{\"source\": \"None\"}` to remove it."),
 				Field(PagesFieldName, ArrayType, AppInfoPagesDescription),
 				Field("schema-name-prefix", StringType, "Active SchemaNamePrefix resolved from the environment. Use as the prefix for all subsequent custom schema codes (lookups, columns, supporting entities). Empty string means no prefix is configured."),
+				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the application code the call would create, SchemaNamePrefix included. Absent on a real create."),
+				Field("resolved-name", StringType, "resolve-only answers only: the application name the call would create. Absent on a real create."),
 				Field("dataforge", ObjectType, "Optional Data Forge enrichment diagnostics including health/status/coverage, warnings, and a compact context-summary."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(WarningsFieldName, ArrayType, NavigationCacheWarningsDescription),
@@ -2245,6 +2250,7 @@ internal static class ToolContractCatalog {
 					Field("entity-schema-name", StringType, "Optional existing entity schema name. When provided, the section reuses that entity. The object must exist (validated before creation, with a clear error otherwise); several sections may target the same object, so reuse is allowed."),
 					Field("code", StringType, "Optional explicit section code (Latin identifier). When omitted, the code is generated from the caption; required when the caption has no Latin letters or digits — for a non-Latin caption such as 'Контакти' pass an English code like 'Contacts'."),
 					Field(WithMobilePagesFieldName, BooleanType, "Create mobile pages in addition to web pages."),
+					Field(ResolveOnlyFieldName, BooleanType, ApplicationSectionCreateArgs.ResolveOnlyDescription),
 					Field(PackageNameFieldName, StringType, "Optional package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or the outcome cannot be predicted (several editable candidates, or a new package would be created), the call is refused before any change and the error names the package the platform would use. clio never changes the application's current package: make the package current in the Application Hub first.")
 				],
 				Validators: [
@@ -2283,7 +2289,9 @@ internal static class ToolContractCatalog {
 				Field("section-created", StringType, "Side-effect verification outcome on classified errors: 'true', 'false', 'unknown', or 'in-progress'. 'in-progress' is not a verification outcome — it means the section is still being created server-side after the MCP response deadline returned early; do NOT retry create-app-section, poll list-app-sections / get-app-info until the section appears."),
 				Field("retry-guidance", StringType, "Actionable next step for the classified failure. Follow it instead of blind retries."),
 				Field(WarningsFieldName, ArrayType, NavigationCacheWarningsDescription),
-				Field(NextStepFieldName, StringType, NavigationCacheNextStepDescription)
+				Field(NextStepFieldName, StringType, NavigationCacheNextStepDescription),
+				Field(ResolvedCodeFieldName, StringType, "resolve-only answers only: the section code the call would create, SchemaNamePrefix included. Absent on a real create."),
+				Field("schema-name-prefix", StringType, "resolve-only answers only: the SchemaNamePrefix the code was resolved with.")
 			),
 			CommonErrorContract,
 			[

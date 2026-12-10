@@ -250,6 +250,53 @@ public sealed class ApplicationCreateServiceTests {
 			Arg.Any<string>());
 	}
 
+	[TestCase("Usr", "Codex App", "UsrCodexApp", "UsrCodexApp")]
+	[TestCase("Usr", "Codex App", "codex app", "UsrCodexApp")]
+	[TestCase("Usr", "Orders 2024", null, "UsrOrders2024")]
+	[TestCase("", "Codex App", "CodexApp", "CodexApp")]
+	[Description("resolve-only answers the exact code CreateApplication then sends for the same request, because both run the same name/code resolution with the same SchemaNamePrefix read; the resolution itself reads only that setting and opens no client.")]
+	public void ResolveIdentity_Should_Return_The_Code_CreateApplication_Sends(
+		string prefix, string name, string? code, string expectedCode) {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("SchemaNamePrefix").Returns(prefix);
+		ApplicationCreateRequest request = _fullRequest with { Name = name, Code = code };
+		ConfigureCreateSuccessForCode(expectedCode);
+		_applicationInfoService.GetApplicationInfo("sandbox", Arg.Any<string?>(), Arg.Any<string>())
+			.Returns(new ApplicationInfoResult("pkg-uid", "PrimaryPkg", []));
+
+		// Act
+		ResolvedCreationIdentity identity = _sut.ResolveIdentity(_environment, request);
+		_applicationClientFactory.DidNotReceiveWithAnyArgs().CreateOwnedEnvironmentClient(default!);
+		_sut.CreateApplication("sandbox", request);
+
+		// Assert
+		identity.Code.Should().Be(expectedCode, because: "the resolved code follows clio's own code rules");
+		identity.SchemaNamePrefix.Should().Be(prefix, because: "the answer names the prefix it was resolved with");
+		identity.Name.Should().Be(name.Trim(), because: "the resolved name is the one CreateApp is sent");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.EndsWith("CreateApp", StringComparison.Ordinal)),
+			Arg.Is<string>(body => body.Contains($"\"code\":\"{identity.Code}\"", StringComparison.Ordinal)));
+	}
+
+	[TestCase("!!!", "*contains no valid characters*")]
+	[TestCase(null, "*3 to 100 characters*")]
+	[Description("resolve-only refuses a request for the same reason the real create call would, and contacts nothing beyond the SchemaNamePrefix read.")]
+	public void ResolveIdentity_Should_Refuse_Like_CreateApplication(string? code, string expectedMessage) {
+		// Arrange
+		ApplicationCreateRequest request = code is null
+			? _fullRequest with { Name = "ab", Code = "UsrCodexApp" }
+			: _fullRequest with { Code = code };
+
+		// Act
+		Action resolve = () => _sut.ResolveIdentity(_environment, request);
+
+		// Assert
+		resolve.Should().Throw<ArgumentException>().WithMessage(expectedMessage,
+			because: "a resolve-only refusal must be the refusal the create call gives");
+		_applicationClientFactory.DidNotReceiveWithAnyArgs().CreateOwnedEnvironmentClient(default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
 	[Test]
 	[Description("Rejects create requests that omit both name and code before any remote calls are made.")]
 	public void CreateApplication_Should_Reject_Missing_Name_And_Code() {

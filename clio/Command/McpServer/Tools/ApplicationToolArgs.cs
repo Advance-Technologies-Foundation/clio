@@ -115,8 +115,17 @@ public sealed record ApplicationCreateArgs(
 
 	[property: JsonPropertyName("name-localizations")]
 	[property: Description("Rejected. create-app is scalar-only and does not accept localization maps.")]
-	IReadOnlyDictionary<string, string>? NameLocalizations = null
-);
+	IReadOnlyDictionary<string, string>? NameLocalizations = null,
+
+	[property: JsonPropertyName("resolve-only")]
+	[property: Description(ApplicationCreateArgs.ResolveOnlyDescription)]
+	bool? ResolveOnly = null
+) {
+	internal const string ResolveOnlyDescription =
+		"Optional. true returns the application code (and name) this call would create, in `resolved-code` and " +
+		"`resolved-name`, without creating anything: the same validation and code rules as the real call, and the " +
+		"site's SchemaNamePrefix is the only thing read. A refusal is the one the real call would give.";
+}
 
 /// <summary>
 /// Optional CreateApp template data for the <c>create-app</c> tool.
@@ -192,8 +201,18 @@ public sealed record ApplicationSectionCreateArgs(
 
 	[property: JsonPropertyName("package-name")]
 	[property: Description("Optional package the section must land in. Creatio always creates a section in the application's current package; when that is not this package, or cannot be predicted, the call is refused before any change and the error names the package the platform would use. clio never changes the application's current package — make the package current in the Application Hub first.")]
-	string? PackageName = null
-);
+	string? PackageName = null,
+
+	[property: JsonPropertyName("resolve-only")]
+	[property: Description(ApplicationSectionCreateArgs.ResolveOnlyDescription)]
+	bool? ResolveOnly = null
+) {
+	internal const string ResolveOnlyDescription =
+		"Optional. true returns the section code this call would create, in `resolved-code`, without creating " +
+		"anything: the same validation and code rules as the real call (explicit code, or one generated from the " +
+		"caption), and the site's SchemaNamePrefix is the only thing read; the application is not looked up. A " +
+		"refusal is the one the real call would give.";
+}
 
 /// <summary>
 /// MCP arguments for the <c>delete-app-section</c> tool.

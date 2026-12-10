@@ -1510,6 +1510,92 @@ public sealed class ApplicationToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("create-app with resolve-only=true answers the code from the create service's own resolution and creates nothing: no Data Forge probe and no CreateApplication call.")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Return_The_Resolved_Code_Without_Creating() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(
+				Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
+			.Returns(resolvedSettings);
+		applicationCreateService.ResolveIdentity(resolvedSettings, Arg.Any<ApplicationCreateRequest>())
+			.Returns(new ResolvedCreationIdentity("UsrCodexApp", "Usr", "Codex App"));
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "Codex App", Code: "codex app", ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a resolvable request answers with its code");
+		result.ResolvedCode.Should().Be("UsrCodexApp", because: "the code comes from the service's resolution");
+		result.ResolvedName.Should().Be("Codex App", because: "the resolved name is returned with it");
+		result.SchemaNamePrefix.Should().Be("Usr", because: "the answer names the prefix it was resolved with");
+		result.ApplicationId.Should().BeNull(because: "nothing was created, so there is no application identity");
+		result.NextStep.Should().Contain("nothing was created", because: "the answer must not read as a creation");
+		applicationCreateService.Received(1).ResolveIdentity(resolvedSettings,
+			Arg.Is<ApplicationCreateRequest>(request => request.Name == "Codex App" && request.Code == "codex app"));
+		applicationCreateService.DidNotReceiveWithAnyArgs().CreateApplication(default(EnvironmentSettings)!, default!);
+		enrichmentService.DidNotReceiveWithAnyArgs().Enrich(default!, default!, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app with resolve-only=true still runs the real call's pre-site validation, so a name outside 3-100 is refused without resolving anything.")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Keep_The_Real_Call_Validation() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
+			Substitute.For<IApplicationCreateEnrichmentService>());
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "ab", Code: "UsrCodexApp", ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the real call would refuse this name");
+		result.Error.Should().Match("*3 to 100 characters*", because: "the refusal is the real call's refusal");
+		applicationCreateService.DidNotReceiveWithAnyArgs().ResolveIdentity(default!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app-section with resolve-only=true answers the code from the section service's own resolution and creates nothing.")]
+	public void ApplicationSectionCreate_ResolveOnly_Should_Return_The_Resolved_Code_Without_Creating() {
+		// Arrange
+		IApplicationSectionCreateService applicationSectionCreateService = Substitute.For<IApplicationSectionCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(
+				Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
+			.Returns(resolvedSettings);
+		applicationSectionCreateService.ResolveSectionIdentity(resolvedSettings, Arg.Any<ApplicationSectionCreateRequest>())
+			.Returns(new ResolvedCreationIdentity("UsrOrderItems", "Usr"));
+		ApplicationSectionCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationSectionCreateService);
+
+		// Act
+		ApplicationSectionContextResponse result = tool.ApplicationSectionCreate(new ApplicationSectionCreateArgs(
+			ApplicationCode: "UsrOrdersApp", Caption: "Order items", EnvironmentName: "sandbox", ResolveOnly: true),
+			null!, null!, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a resolvable request answers with its code");
+		result.ResolvedCode.Should().Be("UsrOrderItems", because: "the code comes from the service's resolution");
+		result.SchemaNamePrefix.Should().Be("Usr", because: "the answer names the prefix it was resolved with");
+		result.Section.Should().BeNull(because: "nothing was created");
+		applicationSectionCreateService.Received(1).ResolveSectionIdentity(resolvedSettings,
+			Arg.Is<ApplicationSectionCreateRequest>(request => request.Caption == "Order items"));
+		applicationSectionCreateService.DidNotReceiveWithAnyArgs().CreateSection(
+			default(EnvironmentSettings)!, default!, default, default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns a structured error envelope when optional-template-data-json is invalid.")]
 	public async Task ApplicationCreate_Should_Return_Error_When_OptionalTemplateDataJson_Is_Invalid() {
 		// Arrange

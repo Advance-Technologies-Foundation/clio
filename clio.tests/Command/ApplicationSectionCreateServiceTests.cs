@@ -455,6 +455,49 @@ public sealed class ApplicationSectionCreateServiceTests {
 			because: "the entity schema name should match the prefix-derived section code");
 	}
 
+	[TestCase("Usr", "TestSection", null, "UsrTestSection")]
+	[TestCase("Tst", "TestSection", null, "TstTestSection")]
+	[TestCase("", "TestSection", null, "TestSection")]
+	[TestCase("MyPrefix", "2024 Orders", null, "MyPrefix_2024Orders")]
+	[TestCase("Usr", "Contacts", "usrContacts", "UsrContacts")]
+	[Description("resolve-only answers the exact section code CreateSection then creates for the same request, because both run the same code resolution with the same SchemaNamePrefix read; the resolution looks nothing else up.")]
+	public void ResolveSectionIdentity_Should_Return_The_Code_CreateSection_Uses(
+		string prefix, string caption, string? code, string expectedCode) {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("SchemaNamePrefix").Returns(prefix);
+		ApplicationSectionCreateRequest request = new(ApplicationCode: "UsrOrdersApp", Caption: caption, Code: code);
+
+		// Act
+		ResolvedCreationIdentity identity = _sut.ResolveSectionIdentity(_environmentSettings, request);
+		_applicationInfoService.DidNotReceiveWithAnyArgs().FindApplicationId(default(EnvironmentSettings)!, default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+		SetUpPrefixTestMocks(expectedCode);
+		ApplicationSectionCreateResult created = _sut.CreateSection("sandbox", request);
+
+		// Assert
+		identity.Code.Should().Be(expectedCode, because: "the resolved code follows clio's own section-code rules");
+		identity.SchemaNamePrefix.Should().Be(prefix, because: "the answer names the prefix it was resolved with");
+		created.Section.Code.Should().Be(identity.Code,
+			because: "resolve-only must answer the code the real call creates");
+	}
+
+	[TestCase("Контакти", null, "*no Latin letters or digits*")]
+	[TestCase("Contacts", "Контакти", "*invalid*")]
+	[Description("resolve-only refuses a section request for the same reason the real create call would, before any lookup or write.")]
+	public void ResolveSectionIdentity_Should_Refuse_Like_CreateSection(string caption, string? code, string expectedMessage) {
+		// Arrange
+		ApplicationSectionCreateRequest request = new(ApplicationCode: "UsrOrdersApp", Caption: caption, Code: code);
+
+		// Act
+		Action resolve = () => _sut.ResolveSectionIdentity(_environmentSettings, request);
+
+		// Assert
+		resolve.Should().Throw<ArgumentException>().WithMessage(expectedMessage,
+			because: "a resolve-only refusal must be the refusal the create call gives");
+		_applicationInfoService.DidNotReceiveWithAnyArgs().FindApplicationId(default(EnvironmentSettings)!, default!);
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
 	[Test]
 	[Description("Rejects requests that omit application-code before any remote calls are made.")]
 	public void CreateSection_Should_Reject_Missing_ApplicationCode() {
