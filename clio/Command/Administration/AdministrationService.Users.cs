@@ -16,7 +16,7 @@ public sealed partial class AdministrationService {
 		RequireContact(contactId);
 		if (ListUnits(id, null, null, 0, 1).GetArrayLength() != 0
 			|| ListUnits(null, login, null, 0, 1).GetArrayLength() != 0) {
-			throw new ArgumentException("The account ID or login already exists. Inspect it and use update explicitly.");
+			throw new AdministrationConflictException("The account ID or login already exists. Inspect it and use update explicitly.");
 		}
 		// Membership is deliberately separate: native creation saves the account before assigning a role.
 		SaveUser(new Dictionary<string, object> {

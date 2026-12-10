@@ -49,5 +49,16 @@ Use get-tool-contract for inspect-user (read-only) or manage-user (destructive),
 
 Success is exit-code 0 with one Info JSON message. Failure has a nonzero exit code and an Error message. Raw server errors are omitted because administration responses can echo sensitive input.
 
+The MCP answer also carries that JSON as data in `result`, and a failure carries `error-code`; branch on it, not on the message text:
+
+| error-code | Meaning |
+|---|---|
+| `already-exists` | The account ID or login a create names already exists. Nothing was written. |
+| `site-refused` | Creatio refused the call, for example its password policy refused the new password. The site's text is not shown. |
+| `readback-differs` | The call was sent, but the account read back differs from the request. Partial changes may exist. |
+| `argument` | An argument or precondition was refused before any write. |
+| `version` | The site's Creatio version is below the floor for create and password (exit code 78). |
+| `failed` | Any other failure. Partial changes may exist. |
+
 
 Create and password actions require Creatio 10.1.585.0 or newer. Older native implementations can log the password payload. The CLI/MCP version gate rejects older, unknown and unversioned development builds before reading the secret reference.
