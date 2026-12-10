@@ -107,6 +107,10 @@ internal sealed class InstallerFailureClassificationTests : BaseClioModuleTests 
 	private void ArrangeServer(string response, string initialLog, string completeLog) {
 		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>())
 			.Returns(response);
+		// The backup goes through the same client; it answers as for a backup Creatio made, so the case reaches
+		// the install answer it classifies.
+		_applicationClient.ExecutePostRequest(Arg.Is<string>(url => url.Contains("Backup")), Arg.Any<string>(),
+			Arg.Any<int>()).Returns("{\"success\":true}");
 		_applicationLogProvider.GetInstallationLog(Arg.Any<IApplicationClient>(), Arg.Any<EnvironmentSettings>())
 			.Returns(initialLog, completeLog, completeLog, completeLog);
 	}

@@ -405,6 +405,28 @@ internal class CloneEnvironmentsCommandTests : BaseCommandTests<CloneEnvironment
 		workingDirectoriesProvider.Received(1).DeleteDirectoryIfExists("TempPath");
 	}
 
+	[TestCase(null, null)]
+	[TestCase(false, false)]
+	[TestCase(true, true)]
+	[Category("Unit")]
+	[Description("clone-env hands allow-packages-only-backup to push-pkg as given, so a packages-only backup of the combined archive is taken only when the caller set it.")]
+	public void Execute_ShouldPassAllowPackagesOnlyBackupToPushPkg_WhenTheOptionIsGiven(bool? allow, bool? expected) {
+		// Arrange
+		CloneEnvironmentCommand command = CreateCommand(out PullPkgCommand _,
+			out PushPackageCommand pushPackageCommand, out IWorkingDirectoriesProvider _);
+		CloneEnvironmentOptions options = new() {
+			Source = "sourceEnv", Target = "targetEnv", AllowPackagesOnlyBackup = allow
+		};
+
+		// Act
+		command.Execute(options);
+
+		// Assert
+		pushPackageCommand.Received(1).Execute(Arg.Is<PushPkgOptions>(arg => arg.AllowPackagesOnlyBackup == expected));
+		pushPackageCommand.ReceivedCalls().Should().ContainSingle(
+			because: "the combined archive is installed once, with the caller's choice about a packages-only backup");
+	}
+
 	private static CloneEnvironmentCommand CreateCommand(out PullPkgCommand pullPkgCommand,
 		out PushPackageCommand pushPackageCommand, out IWorkingDirectoriesProvider workingDirectoriesProvider) {
 		pullPkgCommand = Substitute.For<PullPkgCommand>();

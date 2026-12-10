@@ -212,6 +212,37 @@ public sealed class AppTargetPackageResolverTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("A Maintainer system setting with trailing spaces still matches the package maintainer, because app creation trims both values, unlike the exact rule of the package-data commands.")]
+	public void Predict_ShouldReturnCurrentPackage_WhenSystemMaintainerHasTrailingSpaces() {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("Maintainer").Returns($"{Maintainer}  ");
+		RespondToSelects(links: Links(Link("current-uid", "UsrCurrent", current: true)));
+
+		// Act
+		AppTargetPackagePrediction prediction = Predict();
+
+		// Assert
+		prediction.Kind.Should().Be(AppTargetPackageKind.Current,
+			because: "the setting is trimmed before it is compared, so the package stays editable");
+		prediction.PackageName.Should().Be("UsrCurrent", because: "that is the editable package linked as Current");
+	}
+
+	[Test]
+	[Description("A package maintainer with surrounding spaces still matches the Maintainer system setting, because app creation trims both values.")]
+	public void Predict_ShouldReturnCurrentPackage_WhenPackageMaintainerHasSurroundingSpaces() {
+		// Arrange
+		RespondToSelects(links: Links(Link("current-uid", "UsrCurrent", current: true, maintainer: $" {Maintainer} ")));
+
+		// Act
+		AppTargetPackagePrediction prediction = Predict();
+
+		// Assert
+		prediction.Kind.Should().Be(AppTargetPackageKind.Current,
+			because: "the package maintainer is trimmed before it is compared, so the package stays editable");
+		prediction.PackageName.Should().Be("UsrCurrent", because: "that is the editable package linked as Current");
+	}
+
+	[Test]
 	[Description("A blank Maintainer system setting makes nothing editable instead of matching every package with a blank maintainer.")]
 	public void Predict_ShouldReturnNewPackage_WhenSystemMaintainerIsBlank() {
 		// Arrange

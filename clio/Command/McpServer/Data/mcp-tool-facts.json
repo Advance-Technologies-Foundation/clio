@@ -26,6 +26,7 @@
   "advise-theme-palette": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
   "apply-default-record-rights": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "assert-infrastructure": {"effect": "read", "rebuilds-environment": false, "scope": "machine", "connections": "none"},
+  "bind-printable": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "build-theme": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-directory", "kind": "folder", "access": "write"}
   ]},
@@ -125,6 +126,14 @@
   "download-configuration-by-environment": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
+  "download-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "destination-folder", "kind": "folder", "access": "write"}
+  ], "not-host-paths": [
+      {"argument": "file-name", "why": "a bare file name clio writes directly inside destination-folder; a directory part is refused"}
+  ]},
+  "download-printable-template": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "write"}
+  ]},
   "download-sys-setting-file": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "file-name", "kind": "file", "access": "write"}
   ]},
@@ -152,6 +161,9 @@
   "find-empty-iis-port": {"effect": "read", "rebuilds-environment": false, "scope": "machine", "connections": "none"},
   "find-entity-schema": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "finish-hotfix": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "generate-printable": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "write"}
+  ]},
   "generate-process-model": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "destination-path", "kind": "file-or-folder", "access": "write"}
   ]},
@@ -519,6 +531,9 @@
   "update-theme": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "update-toolkit": {"effect": "change", "rebuilds-environment": false, "scope": "machine", "connections": "none", "host-paths": [
       {"argument": "repo", "kind": "folder", "access": "read", "or": "url"}
+  ]},
+  "upload-printable-template": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+      {"argument": "file-name", "kind": "file", "access": "read"}
   ]},
   "upload-file": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "file", "kind": "file", "access": "read"}

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
@@ -66,6 +67,43 @@ public class GetProcessSignatureToolTests {
 		response.Error.Should().Contain("missing",
 			because: "the failure should surface the unresolved environment name");
 		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[TestCase("60532CFD-8645-4A54-BE81-BEF507AA2339", "System.Decimal", TestName = "Float0 is decimal")]
+	[TestCase("6CC9CBE3-A486-4ED3-BEA6-5C96F36D77FF", "System.Decimal", TestName = "Money0 is decimal")]
+	[TestCase("8842ED44-069A-4FAE-B1A2-EE17384689EB", "System.Decimal", TestName = "Money1 is decimal")]
+	[TestCase("85FF33CE-D57D-4197-9E9B-C2DCB1CFC35E", "System.Decimal", TestName = "Money3 is decimal")]
+	[TestCase("57EE4C31-5EC4-45FA-B95D-3A2868AA89A8", "System.Single", TestName = "Float stays single")]
+	[TestCase("B7342B7A-5DDE-40de-AA7C-24D2A57B3202", "System.Object", TestName = "Binary stays object")]
+	[TestCase("BA40CFC5-F554-4C26-8F57-1BB29CF43C4E", "System.Object", TestName = "File stays object")]
+	[Category("Unit")]
+	[Description("Reports the CLR type of a Float or Money precision variant as decimal and keeps plain Float, Binary and File as they were in the process signature.")]
+	public void TryGetSignature_Should_Report_The_Clr_Type_Of_Precision_And_Binary_Parameters(string dataValueTypeUId,
+		string expectedClrType) {
+		// Arrange
+		ProcessModelType model = new(Guid.NewGuid(), "UsrPrecisionProcess") {
+			Name = "Precision process",
+			Parameters = [
+				new ProcessParameter {
+					Name = "Amount",
+					DataValueType = Guid.Parse(dataValueTypeUId),
+					Direction = ProcessParameterDirection.Input
+				}
+			]
+		};
+		IProcessModelGenerator generator = Substitute.For<IProcessModelGenerator>();
+		generator.Generate(Arg.Any<GenerateProcessModelCommandOptions>()).Returns(model);
+		GetProcessSignatureCommand command = new(generator, ConsoleLogger.Instance);
+
+		// Act
+		bool ok = command.TryGetSignature(
+			new GetProcessSignatureOptions { ProcessName = "UsrPrecisionProcess" },
+			out GetProcessSignatureResponse response);
+
+		// Assert
+		ok.Should().BeTrue(because: "the process resolved successfully");
+		response.Parameters.Single().ClrType.Should().Be(expectedClrType,
+			because: "the signature types a parameter from the same map the process model uses");
 	}
 
 	[Test]

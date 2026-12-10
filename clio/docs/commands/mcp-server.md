@@ -88,6 +88,43 @@ and the `update-knowledge --source creatio-curated` call that checks for a newer
 proceeds, so an operator with no network keeps working. A clean successful check renews freshness even
 when the published generation has not changed; a rejected publisher candidate does not.
 
+A host that embeds clio can pin the built-in source to a published bundle it serves itself: set
+`CLIO_KNOWLEDGE_CURATED_API_BASE_URL` to a loopback `http` or `https` base URL such as
+`http://127.0.0.1:<port>/` (a path prefix is kept; user info, a query or a fragment are not accepted;
+`https` needs a certificate .NET trusts). Any other value is ignored without a warning and clio uses
+`https://api.github.com/`, so the host should check the activated `libraryVersion` itself.
+
+- **Requests.** clio sends `GET repos/Advance-Technologies-Foundation/clio-knowledge/releases/latest`
+  (or `releases/tags/<tag>` to repair an installed revision) under that base URL, with
+  `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`. It then downloads the
+  asset with `Accept: application/octet-stream`, only from a loopback URL with the same scheme and
+  port, and follows a redirect only if it stays on them.
+- **Answers.** The release request is answered with `200` and at most 1 MiB of JSON, never a redirect.
+  The JSON has a `MAJOR.MINOR.PATCH` `tag_name`, `draft` and `prerelease` false, `immutable` true
+  (without it the update still succeeds, with an advisory that the assets could be replaced), and
+  exactly one asset named `clio-knowledge-bundle.zip` with `state` `uploaded`, a `content_type` of
+  `application/zip`, `application/x-zip-compressed` or `application/octet-stream`, its `size` (at most
+  40 MiB, equal to the download's `Content-Length`), a `digest` of `sha256:` and 64 lower-case hex
+  characters, and its download `url`. `CuratedKnowledgeLocationOverrideContractTests` serves this
+  minimal release. Discovery (`releases/latest`) does not download a release whose tag is already
+  active, so answering `200` every time is enough. An `ETag` is optional: clio keeps a quoted one only
+  within one update and sends it as `If-None-Match` only when that update asks for the latest release
+  again, where a `304` ends the update.
+- **Trust.** The bundle is verified exactly as one from GitHub: the compiled-in signing key, its
+  digests and its compatibility ranges.
+- **Clio home.** Every `mcp-server` or `mcp-http` start saves the base URL as the source's location in
+  the clio home's `appsettings.json`, and later checks, including the refresh a guidance read starts,
+  use the saved location, so keep the server running while the host runs. An `mcp-server` or
+  `mcp-http` started on the same home without the variable points the source back at GitHub, and a
+  curated Git override saved in the home takes precedence over the variable. The cache is kept in that
+  home too, and its bundle sequence only moves forward: a home that already accepted a newer bundle
+  keeps serving it and refuses an older pin at every update check, downloading the asset again each
+  time. It warns once per process, and after three days without a completed check it reports the
+  source as stale.
+  Run clio with the host's own `CLIO_HOME`.
+
+This variable, the values it accepts and these requests are a supported contract.
+
 Startup stays offline, but the cache does not stay frozen: a **guidance read** is what refreshes it.
 When the cached generation is due for verification, a `get-guidance` lookup answers immediately from
 the active generation and starts the publisher check beside the answer — the same
@@ -100,7 +137,7 @@ closes the gap the MCP verbs had — they are excluded from the CLI startup upda
 installation used only through MCP never refreshed at all (ENG-99899).
 
 The refresh is cheap in the ordinary case: the release transport compares the published tag against
-the active revision and stops there — one conditional metadata request, no download, no signature
+the active revision and stops there — one metadata request, no download, no signature
 check, no generation switch. The bundle is fetched only when the publisher really moved, and the new
 generation activates on the next guidance lookup without a restart.
 

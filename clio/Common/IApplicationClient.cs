@@ -18,6 +18,28 @@ public interface IApplicationClient {
 
 	void DownloadFile(string url, string filePath, string requestData);
 
+	/// <summary>
+	/// Posts <paramref name="requestData"/> to <paramref name="url"/> and writes a successful answer to
+	/// <paramref name="filePath"/>, bounded by <paramref name="requestTimeout"/> instead of the transport's default.
+	/// </summary>
+	/// <param name="url">
+	/// A site-relative route, such as <c>ServiceModel/PackageInstallerService.svc/GetZipPackages</c>. The client resolves
+	/// it once against the site, adding the <c>0/</c> prefix a .NET Framework site needs; do not pass a URL already built
+	/// with <see cref="IServiceUrlBuilder"/>.
+	/// </param>
+	/// <param name="filePath">The file the answer is written to.</param>
+	/// <param name="requestData">The request body.</param>
+	/// <param name="requestTimeout">The deadline in milliseconds across the send and every read of the body.</param>
+	/// <remarks>
+	/// Defaulted rather than abstract for the same reason as <see cref="ExecutePutRequest"/>: an implementation
+	/// outside this repository keeps compiling. It refuses rather than falling back to the default deadline, because
+	/// a caller that names a deadline relies on it.
+	/// </remarks>
+	void DownloadFile(string url, string filePath, string requestData, int requestTimeout) =>
+		throw new NotSupportedException(
+			$"{GetType().Name} does not implement a download with its own deadline. Use a client that overrides "
+			+ $"{nameof(DownloadFile)}(url, filePath, requestData, requestTimeout).");
+
 	string ExecuteDeleteRequest(string url, string requestData, int requestTimeout = Timeout.Infinite,
 		int maxAttempts = 1, int delaySec = 1);
 

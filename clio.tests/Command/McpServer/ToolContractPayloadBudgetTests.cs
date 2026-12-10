@@ -195,6 +195,35 @@ public sealed class ToolContractPayloadBudgetTests {
 	// "Deletes a package." (its name already says pkg and remote). The resident sentence the toolkit mirrors
 	// and the (D) sentence are unchanged. Both payments together: measured 18650, 38 under; the object index
 	// grows by the one new entry, still under its ceiling without a re-pin.
+	// upload-printable-template, download-printable-template and generate-printable (ENG-109311), three more lines,
+	// measured 18860 (172 over) with the list-printables description change. Paid by purpose lines, not the ceiling:
+	// the three new purposes are short ("Uploads a printable template.", "Saves a printable template.", "Generates a
+	// printable document."; an apostrophe costs 6 bytes, because the encoder escapes it), and first sentences that the
+	// 48-character cut truncated were shortened to fit it, the rest of each old first sentence moved to the next one:
+	// the data-binding family the same ticket changes (create-data-binding, create-data-binding-db,
+	// add-data-binding-row, remove-data-binding-row, remove-data-binding-row-db, upsert-data-binding-row-db,
+	// read-data-binding-db), list-printables, and the file-transfer siblings of the new tools
+	// (download-sys-setting-file, upload-file, upload-image, odata-read-to-file, execute-esq-to-file,
+	// get-component-info-to-file, get-request-info-to-file, list-entity-client-schemas-to-file). Measured 18686,
+	// 2 under; the object index above measured 49357, under its ceiling without a re-pin.
+	// bind-printable (ENG-109311 story 5), one more long-tail tool and line with the purpose "Binds printables to a
+	// package.": measured 18739, 51 over. Paid by first sentences that said the environment or the product twice, the
+	// tool name and the environment-name argument already saying it, with nothing else changed: restart-by-environment-name
+	// and restart-by-credentials ("Restarts a Creatio instance by ..." -> "Restarts Creatio by ..."), list-printables
+	// (" of an environment" dropped; its second sentence names the environment), create-package ("a new, empty,
+	// editable Creatio package" -> "an empty, editable package"), delete-schema ("a Creatio environment" -> "an
+	// environment"), generate-process-model ("a C# process model file" -> "a C# model file") and
+	// remove-package-dependency ("package dependencies" -> "dependencies"). Measured 18664, 24 under.
+	// download-package, one more long-tail tool and line with the purpose "Downloads packages as one zip.": measured
+	// 18703, 15 over. Paid by siblings whose first sentences the cut truncated; the rest of each old first sentence is
+	// now its second: download-configuration-by-environment -> "Downloads configuration from an environment.",
+	// download-configuration-by-build -> "Downloads configuration from a build.", download-sys-setting-file -> "Saves a
+	// Binary system setting to a file." Measured 18680, 8 under.
+	// Both lines meeting in one tree (ENG-109311 merged with download-package) measured 18704, 16 over. Paid by three
+	// ENG-109311 first sentences, nothing else changed: list-printables ("Lists the MS Word printables." -> "Lists Word
+	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
+	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
+	// "a local binding", as its siblings say). Measured 18683, 5 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
