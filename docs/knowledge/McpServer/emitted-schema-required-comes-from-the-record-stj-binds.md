@@ -43,10 +43,12 @@ surfaces contradicting each other. That is exactly what happened to `get-entity-
 record was relaxed, the curated contract still listed `package-name` as required, and an agent planning
 the call from `get-tool-contract` therefore always sent it — which switches the tool from the merged
 all-packages view (49 own columns) to a single package layer (0 own columns) and silently hides every
-column it was looking for. `CuratedContracts_Should_AgreeWithEmittedSchema_ForResidentTools` is the
-comparison; the scope is the resident set because those are the tools whose emitted schema a strict
-client actually validates against (a long-tail tool is dispatched through `clio-run`, so `clio-run`'s
-schema is what gates the payload). `get-guidance` is the one documented exception: its `name` parameter
+column it was looking for. `CuratedContracts_Should_AgreeWithEmittedSchema_ForEveryCuratedTool` is the
+comparison, over every curated tool. It once covered only the resident set, on the reasoning that a
+long-tail tool is gated by `clio-run`'s schema; but `clio-run` refuses a child call with the same
+missing-argument check against the CHILD's emitted schema (`McpToolErrorFilter.TryCreateMissingArgumentError`),
+and an agent or gateway plans the call from `get-tool-contract` either way. Widening it found
+`create-app` demanding `template-code`, which its record defaults to `AppFreedomUI`. `get-guidance` is the one documented exception: its `name` parameter
 is nullable so a legacy-alias payload reaches the tool and returns a typed answer instead of an SDK
 binding error, while the curated contract keeps stating that a name is what the caller must supply.
 
