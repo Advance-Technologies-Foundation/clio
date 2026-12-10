@@ -375,8 +375,12 @@ internal static class ForceUpdateColumnsArgument {
 	/// Maps the MCP value to the CLI option: <see langword="null"/> stays omitted, and an empty array becomes the
 	/// single empty entry the CLI parser gives for <c>""</c>, which clears every mark.
 	/// </summary>
-	internal static IEnumerable<string>? ToOption(IReadOnlyList<string>? columns) =>
-		columns is null ? null : columns.Count == 0 ? [string.Empty] : columns;
+	internal static IEnumerable<string>? ToOption(IReadOnlyList<string>? columns) {
+		if (columns is null) {
+			return null;
+		}
+		return columns.Count == 0 ? [string.Empty] : columns;
+	}
 }
 
 /// <summary>
