@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Clio.Mcp.E2E.Support.Configuration;
 using FluentAssertions;
+using FluentAssertions.Execution;
 
 namespace Clio.Mcp.E2E.Support.Creatio;
 
@@ -604,17 +605,26 @@ internal static class BusinessRuleAddonReadback {
 				string.Equals(ReadString(candidate["expression"]?["path"]), expectedTargetPath, StringComparison.Ordinal));
 
 			JsonObject value = item["value"]!.AsObject();
+			string payload = value.ToJsonString();
+			// One scope per target, and the persisted payload in every message: this shape is only
+			// observable on a live stand, so a surprise here has to be readable from one CI run.
+			using AssertionScope scope = new();
 			ReadString(value["typeName"]).Should().Be(
 				"Terrasoft.Core.BusinessRules.Models.Expressions.BusinessRuleEmptyValueExpression",
-				because: "clearing a lookup is carried by the empty-value expression class; a null value would be dropped from the payload");
-			ReadString(value["type"]).Should().Be("Const",
-				because: "the empty-value expression keeps the Const discriminator - the platform vocabulary has no Empty member");
+				because: "clearing a lookup is carried by the empty-value expression class; a null value would be dropped from the payload. Persisted: {0}",
+				payload);
+			value["type"].Should().BeNull(
+				because: "the platform re-serializes the metadata from its own model and drops the Const discriminator, because BusinessRuleExpressionType.Const is the enum's zero member and the default is omitted. clio still sends \"type\": \"Const\" on the way in, exactly as the designer does; SysValue survives a round trip only because it is non-zero. Persisted: {0}",
+				payload);
 			ReadString(value["dataValueTypeName"]).Should().Be("Lookup",
-				because: "the cleared target keeps its lookup data value type");
+				because: "the cleared target keeps its lookup data value type. Persisted: {0}",
+				payload);
 			ReadString(value["value"]).Should().Be("00000000-0000-0000-0000-000000000000",
-				because: "the platform stores the all-zeros GUID as the empty lookup payload");
+				because: "the platform stores the all-zeros GUID as the empty lookup payload. Persisted: {0}",
+				payload);
 			value["referenceSchemaName"].Should().BeNull(
-				because: "the empty-value expression must stay byte-identical to the apply-filter clear child, which emits no reference schema");
+				because: "the empty-value expression must stay byte-identical to the apply-filter clear child, which emits no reference schema. Persisted: {0}",
+				payload);
 		}
 	}
 
