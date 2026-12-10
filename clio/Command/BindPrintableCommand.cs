@@ -213,7 +213,7 @@ internal sealed class PrintableBinder(
 		cancellationToken.ThrowIfCancellationRequested();
 
 		List<EntityPlan> plans = printables
-			.GroupBy(row => row.EntityName!, StringComparer.OrdinalIgnoreCase)
+			.GroupBy(row => row.EntityName, StringComparer.OrdinalIgnoreCase)
 			.Select(group => PlanEntity(call, group.Key, group.ToList(), tableParts, reportIndex, tableIndex))
 			.ToList();
 		plans = ShareBindingIds(plans);
@@ -249,35 +249,9 @@ internal sealed class PrintableBinder(
 	private List<PrintableRow> Select(CallScope call, BindPrintableRequest request, IReadOnlyList<Guid> requestedIds,
 		BindingIndex reportIndex) {
 		bool entityMode = requestedIds.Count == 0;
-		List<PrintableRow> rows;
-		if (entityMode) {
-			string entity = request.EntityName!.Trim();
-			rows = reader.ReadMsWordPrintables()
-				.Where(row => string.Equals(row.EntityName, entity, StringComparison.OrdinalIgnoreCase))
-				.OrderBy(row => row.Caption, StringComparer.OrdinalIgnoreCase)
-				.ToList();
-			if (rows.Count == 0) {
-				throw Refuse($"No MS Word printable of entity '{entity}' was found.");
-			}
-		} else {
-			rows = reader.ReadPrintables(requestedIds).ToList();
-			List<Guid> missing = requestedIds.Where(id => rows.All(row => row.Id != id)).ToList();
-			List<string> refusals = [];
-			if (missing.Count > 0) {
-				refusals.Add($"not found: {Quote(missing)}");
-			}
-			List<PrintableRow> otherType = rows.Where(row => row.TypeId != MsWordTypeId).ToList();
-			if (otherType.Count > 0) {
-				refusals.Add($"not MS Word printables: {Describe(otherType)}");
-			}
-			List<PrintableRow> noEntity = rows.Where(row => row.EntityName is null).ToList();
-			if (noEntity.Count > 0) {
-				refusals.Add($"with neither an entity nor a module entity: {Describe(noEntity)}");
-			}
-			if (refusals.Count > 0) {
-				throw Refuse($"Printable(s) refused - {string.Join("; ", refusals)}.");
-			}
-		}
+		List<PrintableRow> rows = entityMode
+			? ReadEntityPrintables(request.EntityName.Trim())
+			: ReadRequestedPrintables(requestedIds);
 
 		List<PrintableRow> selected = [];
 		List<PrintableRow> skipped = [];
@@ -304,10 +278,42 @@ internal sealed class PrintableBinder(
 		}
 		if (selected.Count == 0) {
 			throw Refuse(
-				$"Every MS Word printable of entity '{request.EntityName!.Trim()}' is bound only in non-editable packages, so "
+				$"Every MS Word printable of entity '{request.EntityName.Trim()}' is bound only in non-editable packages, so "
 				+ $"each was skipped: {Describe(skipped)}. Name them with --printable-id to bind them.");
 		}
 		return selected;
+	}
+
+	private List<PrintableRow> ReadEntityPrintables(string entity) {
+		List<PrintableRow> rows = reader.ReadMsWordPrintables()
+			.Where(row => string.Equals(row.EntityName, entity, StringComparison.OrdinalIgnoreCase))
+			.OrderBy(row => row.Caption, StringComparer.OrdinalIgnoreCase)
+			.ToList();
+		if (rows.Count == 0) {
+			throw Refuse($"No MS Word printable of entity '{entity}' was found.");
+		}
+		return rows;
+	}
+
+	private List<PrintableRow> ReadRequestedPrintables(IReadOnlyList<Guid> requestedIds) {
+		List<PrintableRow> rows = reader.ReadPrintables(requestedIds).ToList();
+		List<Guid> missing = requestedIds.Where(id => rows.All(row => row.Id != id)).ToList();
+		List<string> refusals = [];
+		if (missing.Count > 0) {
+			refusals.Add($"not found: {Quote(missing)}");
+		}
+		List<PrintableRow> otherType = rows.Where(row => row.TypeId != MsWordTypeId).ToList();
+		if (otherType.Count > 0) {
+			refusals.Add($"not MS Word printables: {Describe(otherType)}");
+		}
+		List<PrintableRow> noEntity = rows.Where(row => row.EntityName is null).ToList();
+		if (noEntity.Count > 0) {
+			refusals.Add($"with neither an entity nor a module entity: {Describe(noEntity)}");
+		}
+		if (refusals.Count > 0) {
+			throw Refuse($"Printable(s) refused - {string.Join("; ", refusals)}.");
+		}
+		return rows;
 	}
 
 	private void CheckTablePartCollisions(CallScope call, IReadOnlyList<PrintableTablePartRow> tableParts,
@@ -440,7 +446,7 @@ internal sealed class PrintableBinder(
 		IEnumerable<(string Schema, IReadOnlyList<string> Columns)> bound = plans
 			.Select(plan => (ReportSchema, plan.ReportProjection.Schema.ColumnNames))
 			.Concat(plans.Where(plan => plan.Table is not null)
-				.Select(plan => (TableSchema, plan.Table!.Projection.Schema.ColumnNames)));
+				.Select(plan => (TableSchema, plan.Table.Projection.Schema.ColumnNames)));
 		foreach (IGrouping<string, (string Schema, IReadOnlyList<string> Columns)> schema in bound.GroupBy(entry =>
 			entry.Schema)) {
 			List<string> columns = schema.SelectMany(entry => entry.Columns)
@@ -466,7 +472,7 @@ internal sealed class PrintableBinder(
 		Guid primaryColumnUId = bindingWriter.FetchSchema(ModuleSchema).SchemaColumns
 			.First(column => string.Equals(column.Name, IdColumn, StringComparison.OrdinalIgnoreCase)).UId;
 		IReadOnlyCollection<Guid> bound = reader.ReadSnapshotRowIds(ModuleSchema, primaryColumnUId, call.ClosureUIds);
-		List<PrintableRow> unbound = withModule.Where(row => !bound.Contains(row.ModuleId!.Value)).ToList();
+		List<PrintableRow> unbound = withModule.Where(row => !bound.Contains(row.ModuleId.Value)).ToList();
 		if (unbound.Count > 0) {
 			throw Refuse(
 				$"The module of printable(s) {string.Join(", ", unbound.Select(row => $"{Describe(row)} (module {row.ModuleId})"))} "
@@ -552,8 +558,9 @@ internal sealed class PrintableBinder(
 	private Guid Save(BindingTarget binding, PackageRef package, DataBindingDbSchema schema, IReadOnlyList<Guid> ids,
 		DataBindingColumnPolicy policy, SaveTracker tracker, bool isReport) {
 		tracker.AnySaveSent = true;
-		Guid uid = bindingWriter.SaveBindingWithInstallType(package, binding.Name, binding.SchemaName, schema,
-			ids.Select(id => id.ToString()).ToList(), binding.ExistingUId, policy, EditableInstallType, tracker.Warnings);
+		Guid uid = bindingWriter.SaveBindingWithInstallType(package, binding.Name,
+			new DataBindingContent(binding.SchemaName, schema, ids.Select(id => id.ToString()).ToList()), binding.ExistingUId,
+			policy, EditableInstallType, tracker.Warnings);
 		if (binding.ExistingUId is null) {
 			if (isReport) {
 				tracker.ReportCreatedUId = uid;
@@ -578,35 +585,8 @@ internal sealed class PrintableBinder(
 		HashSet<string> d5 = new([IdColumn, .. columns], StringComparer.OrdinalIgnoreCase);
 		Dictionary<Guid, DataBindingSchemaColumn> projected = [];
 		HashSet<string> keptForce = new(StringComparer.OrdinalIgnoreCase);
-		List<string> dropped = [];
-		foreach (StoredBindingColumn column in stored?.Columns ?? []) {
-			DataBindingSchemaColumn? runtimeColumn = DataBindingColumnRules.FindRuntimeColumn(runtime.SchemaColumns, column);
-			if (runtimeColumn is null || NeverBoundColumns.Contains(runtimeColumn.Name, StringComparer.OrdinalIgnoreCase)) {
-				dropped.Add(runtimeColumn?.Name ?? (string.IsNullOrWhiteSpace(column.Name) ? column.UId.ToString() : column.Name));
-				continue;
-			}
-			RefuseSecret(runtimeColumn, binding.Name);
-			projected[runtimeColumn.UId] = column.DataValueTypeUId == Guid.Empty
-				? runtimeColumn
-				: runtimeColumn with { TemplateDataTypeValueUId = column.DataValueTypeUId };
-			if (column.IsForceUpdate && !d5.Contains(runtimeColumn.Name)) {
-				keptForce.Add(runtimeColumn.Name);
-			}
-		}
-		foreach (string name in d5) {
-			DataBindingSchemaColumn runtimeColumn = runtime.SchemaColumns.FirstOrDefault(column =>
-					string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))
-				?? throw Refuse($"Schema '{binding.SchemaName}' has no column '{name}' on this environment.");
-			if (projected.ContainsKey(runtimeColumn.UId)) {
-				continue;
-			}
-			RefuseSecret(runtimeColumn, binding.Name);
-			DataBindingSchemaColumn withType = DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
-				binding.SchemaName, package, runtimeColumn, warnings.Add);
-			// Called for its refusal of a type a binding cannot carry; the planning catch makes it a refusal.
-			_ = PackageDataBindingWriter.ResolveBindingDataTypeValueUId(withType);
-			projected[withType.UId] = withType;
-		}
+		List<string> dropped = ProjectStoredColumns(binding, runtime, stored, d5, projected, keptForce);
+		AddRequiredColumns(binding, package, runtime, d5, projected, warnings);
 		if (dropped.Count > 0) {
 			warnings.Add($"Binding '{binding.Name}': column(s) {Quote(dropped)} were dropped from the binding.");
 		}
@@ -623,6 +603,50 @@ internal sealed class PrintableBinder(
 				.ToList());
 		return new Projection(new DataBindingDbSchema(runtime.EntitySchemaUId, runtime.SchemaName,
 			ordered.Select(column => column.Name).ToList(), ordered), policy);
+	}
+
+	/// <summary>Projects the stored columns that still exist and may be bound; returns the names of the dropped ones.</summary>
+	private static List<string> ProjectStoredColumns(BindingTarget binding, DataBindingDbSchema runtime,
+		StoredBindingShape? stored, HashSet<string> d5, Dictionary<Guid, DataBindingSchemaColumn> projected,
+		HashSet<string> keptForce) {
+		List<string> dropped = [];
+		foreach (StoredBindingColumn column in stored?.Columns ?? []) {
+			DataBindingSchemaColumn? runtimeColumn = DataBindingColumnRules.FindRuntimeColumn(runtime.SchemaColumns, column);
+			if (runtimeColumn is null || NeverBoundColumns.Contains(runtimeColumn.Name, StringComparer.OrdinalIgnoreCase)) {
+				dropped.Add(runtimeColumn?.Name ?? DescribeStoredColumn(column));
+				continue;
+			}
+			RefuseSecret(runtimeColumn, binding.Name);
+			projected[runtimeColumn.UId] = column.DataValueTypeUId == Guid.Empty
+				? runtimeColumn
+				: runtimeColumn with { TemplateDataTypeValueUId = column.DataValueTypeUId };
+			if (column.IsForceUpdate && !d5.Contains(runtimeColumn.Name)) {
+				keptForce.Add(runtimeColumn.Name);
+			}
+		}
+		return dropped;
+	}
+
+	private static string DescribeStoredColumn(StoredBindingColumn column) =>
+		string.IsNullOrWhiteSpace(column.Name) ? column.UId.ToString() : column.Name;
+
+	/// <summary>Adds the columns the binding always carries (D5) that the stored shape did not already project.</summary>
+	private void AddRequiredColumns(BindingTarget binding, PackageRef package, DataBindingDbSchema runtime,
+		HashSet<string> d5, Dictionary<Guid, DataBindingSchemaColumn> projected, List<string> warnings) {
+		foreach (string name in d5) {
+			DataBindingSchemaColumn runtimeColumn = runtime.SchemaColumns.FirstOrDefault(column =>
+					string.Equals(column.Name, name, StringComparison.OrdinalIgnoreCase))
+				?? throw Refuse($"Schema '{binding.SchemaName}' has no column '{name}' on this environment.");
+			if (projected.ContainsKey(runtimeColumn.UId)) {
+				continue;
+			}
+			RefuseSecret(runtimeColumn, binding.Name);
+			DataBindingSchemaColumn withType = DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
+				binding.SchemaName, package, runtimeColumn, warnings.Add);
+			// Called for its refusal of a type a binding cannot carry; the planning catch makes it a refusal.
+			_ = PackageDataBindingWriter.ResolveBindingDataTypeValueUId(withType);
+			projected[withType.UId] = withType;
+		}
 	}
 
 	private static void ReportResetSettings(BindingTarget binding, StoredBindingShape stored,
@@ -691,13 +715,37 @@ internal sealed class PrintableBinder(
 	private PrintableBindingException Fail(SaveTracker tracker, PackageRef package, Exception exception,
 		PrintablePackageInfo target, IReadOnlyList<string> dependenciesBefore) {
 		string cause = DescribeCause(exception);
-		EntityPlan plan = tracker.Plan;
 		List<string> parts = [];
 		string? lead = exception.Message.Contains(AutoAddDependenciesException, StringComparison.OrdinalIgnoreCase)
 			? $"The environment refused to add the package dependencies binding '{CurrentBinding(tracker)}' needs: {cause}."
 			: null;
 		parts.Add(lead ?? $"Binding '{CurrentBinding(tracker)}' of package '{package.Name}' failed at {DescribeStep(tracker.Step)}: {cause}.");
 
+		DeleteCreated(tracker, package, parts);
+		string? unclear = DescribeUnclearSave(tracker, package);
+		if (unclear is not null) {
+			parts.Add(unclear);
+		}
+		string? kept = DescribeKeptSaved(tracker);
+		if (kept is not null) {
+			parts.Add(kept);
+		}
+		if (tracker.Completed.Count > 0) {
+			parts.Add($"The bindings of entity(ies) {Quote(tracker.Completed.Select(binding => binding.Entity))} were saved "
+				+ "completely.");
+		}
+		parts.Add(DescribeDependencyChange(target, dependenciesBefore, tracker));
+		List<string> warnings = tracker.Warnings.Distinct(StringComparer.Ordinal).ToList();
+		if (warnings.Count > 0) {
+			parts.Add($"Warnings so far: {string.Join(" ", warnings)}");
+		}
+		return new PrintableBindingException(string.Join(" ", parts.Where(part => !string.IsNullOrEmpty(part))));
+	}
+
+	/// <summary>Deletes the bindings this call created and adds to <paramref name="parts"/> what was deleted, what was
+	/// already gone and what could not be deleted.</summary>
+	private void DeleteCreated(SaveTracker tracker, PackageRef package, List<string> parts) {
+		EntityPlan plan = tracker.Plan;
 		List<string> deleted = [];
 		List<string> gone = [];
 		List<string> deleteFailures = [];
@@ -717,10 +765,11 @@ internal sealed class PrintableBinder(
 			parts.Add($"Deleting what this call created failed too: {string.Join("; ", deleteFailures)}. Delete it with "
 				+ $"delete-data-binding-db --package {package.Name} --binding-name <name>. {DoNotExport}");
 		}
-		string? unclear = DescribeUnclearSave(tracker, package);
-		if (unclear is not null) {
-			parts.Add(unclear);
-		}
+	}
+
+	/// <summary>Names the bindings that existed before, were saved and so were kept; null when there are none.</summary>
+	private static string? DescribeKeptSaved(SaveTracker tracker) {
+		EntityPlan plan = tracker.Plan;
 		List<string> keptSaved = [];
 		if (tracker.ReportSaved && tracker.ReportCreatedUId is null) {
 			keptSaved.Add(plan.Report.Name);
@@ -728,22 +777,13 @@ internal sealed class PrintableBinder(
 		if (tracker.TableSaved && tracker.TableCreatedUId is null && plan.Table is not null) {
 			keptSaved.Add(plan.Table.Binding.Name);
 		}
-		if (keptSaved.Count > 0) {
-			string notSaved = plan.Table is not null && !tracker.TableSaved
-				? $"; binding '{plan.Table.Binding.Name}' was not saved"
-				: string.Empty;
-			parts.Add($"Binding(s) {Quote(keptSaved)} existed before and were saved, so they were kept{notSaved}. {DoNotExport}");
+		if (keptSaved.Count == 0) {
+			return null;
 		}
-		if (tracker.Completed.Count > 0) {
-			parts.Add($"The bindings of entity(ies) {Quote(tracker.Completed.Select(binding => binding.Entity))} were saved "
-				+ "completely.");
-		}
-		parts.Add(DescribeDependencyChange(target, dependenciesBefore, tracker));
-		List<string> warnings = tracker.Warnings.Distinct(StringComparer.Ordinal).ToList();
-		if (warnings.Count > 0) {
-			parts.Add($"Warnings so far: {string.Join(" ", warnings)}");
-		}
-		return new PrintableBindingException(string.Join(" ", parts.Where(part => !string.IsNullOrEmpty(part))));
+		string notSaved = plan.Table is not null && !tracker.TableSaved
+			? $"; binding '{plan.Table.Binding.Name}' was not saved"
+			: string.Empty;
+		return $"Binding(s) {Quote(keptSaved)} existed before and were saved, so they were kept{notSaved}. {DoNotExport}";
 	}
 
 	/// <summary>Deletes a binding this call created, but only while the package still registers it under the UId the
@@ -869,7 +909,7 @@ internal sealed class PrintableBinder(
 		Dictionary<string, List<Guid>> reportIds = Union(plans.Select(plan => (plan.Report, plan.ReportIds)));
 		Dictionary<string, List<Guid>> tableIds = Union(plans
 			.Where(plan => plan.Table is not null)
-			.Select(plan => (plan.Table!.Binding, plan.Table.Ids)));
+			.Select(plan => (plan.Table.Binding, plan.Table.Ids)));
 		return plans.Select(plan => plan with {
 				ReportIds = reportIds[plan.Report.Name],
 				Table = plan.Table is null ? null : plan.Table with { Ids = tableIds[plan.Table.Binding.Name] }
@@ -950,7 +990,8 @@ internal sealed class PrintableBinder(
 			bindings.Where(binding => BoundIds(binding).Contains(rowId)).Select(binding => binding.Package);
 
 		public List<PrintableSchemaBinding> TargetBindingsHolding(Guid packageUId, IReadOnlyCollection<Guid> ids) =>
-			bindings.Where(binding => binding.Package.UId == packageUId && BoundIds(binding).Any(ids.Contains)).ToList();
+			bindings.Where(binding => binding.Package.UId == packageUId && BoundIds(binding).Any(id => ids.Contains(id)))
+				.ToList();
 	}
 }
 

@@ -198,7 +198,7 @@ public sealed class PrintableFiles(IFileSystem fileSystem) : IPrintableFiles {
 
 	/// <inheritdoc />
 	public PrintableFileReceipt Write(string destination, byte[] bytes, string format) {
-		string directory = fileSystem.Path.GetDirectoryName(destination)!;
+		string directory = fileSystem.Path.GetDirectoryName(destination);
 		string temporary = fileSystem.Path.Combine(directory, $".clio-{Guid.NewGuid():N}.tmp");
 		try {
 			using (Stream stream = fileSystem.FileStream.New(temporary, FileMode.CreateNew, FileAccess.Write,
@@ -373,15 +373,18 @@ public sealed class PrintableTemplateUploader(
 		}
 	}
 
-	private static string? Bound(string? value) =>
-		value is null ? null : value.Length <= 16 ? value : value[..16];
+	private static string? Bound(string? value) {
+		if (value is null || value.Length <= 16) {
+			return value;
+		}
+		return value[..16];
+	}
 
 	private static bool TryGet(JsonElement element, string name, out JsonElement value) {
-		foreach (JsonProperty property in element.EnumerateObject()) {
-			if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) {
-				value = property.Value;
-				return true;
-			}
+		foreach (JsonProperty property in element.EnumerateObject()
+			.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))) {
+			value = property.Value;
+			return true;
 		}
 		value = default;
 		return false;

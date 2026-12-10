@@ -784,7 +784,7 @@ internal sealed class DataBindingService(
 					(stored.ColumnUId != Guid.Empty && column.ColumnUId == stored.ColumnUId)
 					|| string.Equals(column.ColumnName, stored.ColumnName, StringComparison.OrdinalIgnoreCase)))
 			.Where(column => column is not null && !column.IsKey)
-			.Select(column => column!.ColumnName)
+			.Select(column => column.ColumnName)
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 		IReadOnlyList<string> marks = storedMarks;

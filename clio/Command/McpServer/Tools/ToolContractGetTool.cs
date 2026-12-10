@@ -566,6 +566,8 @@ internal static class ToolContractCatalog {
 	private const string DetailFieldName = "detail";
 	private const string DryRunFieldName = "dry-run";
 	private const string EmailIdFieldName = "email-id";
+	private const string ExitCodeFieldName = "exit-code";
+	private const string FormatFieldName = "format";
 	private const string ConfirmFieldName = "confirm";
 	private const string EntityFieldName = "entity";
 	private const string EntitySchemaNameDescription = "Entity schema name.";
@@ -3018,11 +3020,11 @@ internal static class ToolContractCatalog {
 			EmailTemplateTool.UpdateToolName,
 			"Updates one legacy or Beefree email-content variant for an existing BulkEmail or EmailTemplate host. The write requires confirm=true and the checksum returned by an immediately preceding get-email-template call. A missing Beefree row is created, enabling a lossless get-source then update-target copy without converting PageJson into legacy TemplateConfig.",
 			new ToolInputSchemaContract(
-				[EmailIdFieldName, EnvironmentNameFieldName, "format", "expected-checksum", ConfirmFieldName],
+				[EmailIdFieldName, EnvironmentNameFieldName, FormatFieldName, "expected-checksum", ConfirmFieldName],
 				[
 					Field(EmailIdFieldName, StringType, "GUID of the existing BulkEmail or EmailTemplate host record."),
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
-					Field("format", StringType, "beefree or legacy."),
+					Field(FormatFieldName, StringType, "beefree or legacy."),
 					Field("expected-checksum", StringType, "Checksum returned by get-email-template for this exact variant."),
 					Field(ConfirmFieldName, BooleanType, "Must be true. False or omitted performs no remote write."),
 					Field("language", StringType, "Optional Beefree language code; empty selects the default variant."),
@@ -3043,7 +3045,7 @@ internal static class ToolContractCatalog {
 				Field(SuccessFieldName, BooleanType, "Whether the guarded update succeeded."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(EmailIdFieldName, StringType, "Updated host record Id."),
-				Field("format", StringType, "Updated storage format."),
+				Field(FormatFieldName, StringType, "Updated storage format."),
 				Field("created", BooleanType, "Whether a new language/format storage row was created."),
 				Field("checksum", StringType, "Checksum of the content written.")),
 			CommonErrorContract,
@@ -5406,11 +5408,11 @@ internal static class ToolContractCatalog {
 				"execution-log-messages[*].message-type == Error"
 			],
 			[
-				Field("exit-code", NumberType, "0 on success, 1 on failure."),
+				Field(ExitCodeFieldName, NumberType, "0 on success, 1 on failure."),
 				Field("execution-log-messages", ArrayType, "One info message on success, or one error message naming the cause: an unknown or non-MS Word printable, an invalid or too large template, an empty template, an answer that is not a document, or a local path rule. Failures carry no machine-readable code."),
 				Field(PrintableFileNameFieldName, StringType, fileNameDescription),
 				Field("byte-count", NumberType, "Size of the file in bytes."),
-				Field("format", StringType, "docx or pdf, decided by the document's signature, not by the extension."),
+				Field(FormatFieldName, StringType, "docx or pdf, decided by the document's signature, not by the extension."),
 				Field("sha256", StringType, "Lower-case hex SHA-256 of the file; compare it to check that two documents are the same.")
 			]);
 
@@ -5443,7 +5445,7 @@ internal static class ToolContractCatalog {
 					[PrintableFileNameFieldName] = "C:/work/ContactCard.docx"
 				})
 			],
-			Flow(["list-printables", UploadPrintableTemplateTool.ToolName, DownloadPrintableTemplateTool.ToolName],
+			Flow([ListPrintablesTool.ToolName, UploadPrintableTemplateTool.ToolName, DownloadPrintableTemplateTool.ToolName],
 				"list-printables -> upload-printable-template -> download-printable-template: find the id, upload, then compare the sha256 of the download."),
 			[],
 			[]);
@@ -5474,7 +5476,7 @@ internal static class ToolContractCatalog {
 					[PrintableFileNameFieldName] = "C:/work/ContactCard-check.docx"
 				})
 			],
-			Flow(["list-printables", DownloadPrintableTemplateTool.ToolName],
+			Flow([ListPrintablesTool.ToolName, DownloadPrintableTemplateTool.ToolName],
 				"list-printables -> download-printable-template: find the id, then save the template."),
 			[],
 			[]);
@@ -5508,7 +5510,7 @@ internal static class ToolContractCatalog {
 					[PrintableFileNameFieldName] = "C:/work/contact-card-output"
 				})
 			],
-			Flow(["list-printables", GeneratePrintableTool.ToolName],
+			Flow([ListPrintablesTool.ToolName, GeneratePrintableTool.ToolName],
 				"list-printables -> generate-printable: find the id, then generate one document."),
 			[],
 			[]);
@@ -5536,7 +5538,7 @@ internal static class ToolContractCatalog {
 					"execution-log-messages[*].message-type == Error"
 				],
 				[
-					Field("exit-code", NumberType, "0 on success, 1 on failure."),
+					Field(ExitCodeFieldName, NumberType, "0 on success, 1 on failure."),
 					Field("execution-log-messages", ArrayType, "One info message on success, or one error message: a refusal before any save ends with 'Nothing was changed.'; a failure after a save names what was deleted, what was kept and the package dependency change."),
 					Field("result", ObjectType, "On success: package, bindings (per entity: entity, report-binding, table-binding, printables with id, caption and table-part-count, bound-printable-count, report-modified-on-utc, table-modified-on-utc), dependencies-added, dependencies-removed and warnings.")
 				]),
@@ -5555,7 +5557,7 @@ internal static class ToolContractCatalog {
 					[entityNameFieldName] = "Contact"
 				})
 			],
-			Flow(["list-printables", BindPrintableTool.ToolName],
+			Flow([ListPrintablesTool.ToolName, BindPrintableTool.ToolName],
 				"list-printables -> bind-printable: find the ids, then bind them into the package."),
 			[],
 			[]);
@@ -7422,7 +7424,7 @@ internal static class ToolContractCatalog {
 			new ToolInputSchemaContract([], []),
 			StructuredResultOutput(
 				Field(StatusFieldName, StringType, "Overall infrastructure assertion status: pass, partial, or fail."),
-				Field("exit-code", NumberType, "Overall infrastructure assertion exit code."),
+				Field(ExitCodeFieldName, NumberType, "Overall infrastructure assertion exit code."),
 				Field("summary", StringType, "Human-readable summary of the assertion sweep."),
 				Field(SectionsFieldName, ObjectType, "Per-scope assertion results (k8, local, filesystem)."),
 				Field("database-candidates", ArrayType, "Normalized database candidates discovered across passing sections.")),
@@ -7778,7 +7780,7 @@ internal static class ToolContractCatalog {
 				"execution-log-messages[*].message-type == Error"
 			],
 			[
-				Field("exit-code", NumberType, "Process exit code."),
+				Field(ExitCodeFieldName, NumberType, "Process exit code."),
 				Field("execution-log-messages", ArrayType, "Structured log messages."),
 				Field("log-file-path", StringType, "Optional operation log path."),
 				Field(SiteResponseFieldName, ObjectType, SiteResponseDescription + " Present on the failed result of a "

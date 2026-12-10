@@ -123,78 +123,97 @@ internal sealed class PrintableColumnCheck(
 	}
 
 	private string? ResolveBase(Context context, PrintableReferenceBase referenceBase, Guid? tablePartObjectUId,
-		string? reportEntity) =>
-		referenceBase == PrintableReferenceBase.ReportEntity
-			? reportEntity
-			: tablePartObjectUId is { } objectUId ? ReadSchemaName(context, objectUId) : null;
+		string? reportEntity) {
+		if (referenceBase == PrintableReferenceBase.ReportEntity) {
+			return reportEntity;
+		}
+		return tablePartObjectUId is { } objectUId ? ReadSchemaName(context, objectUId) : null;
+	}
 
 	/// <summary>Walks a column path from <paramref name="schemaName"/> and checks every schema and column on it.</summary>
 	/// <returns>The schema the path ends in, or <see langword="null"/> when the walk stopped on a finding.</returns>
 	private string? WalkPath(Context context, string owner, string schemaName, IReadOnlyList<MetaPathSegment> segments) {
 		string current = schemaName;
 		for (int index = 0; index < segments.Count; index++) {
-			bool isLast = index == segments.Count - 1;
 			DataBindingSchema? runtime = ReadRuntimeSchema(context, current);
 			if (runtime is null) {
 				context.Warnings.Add($"{owner}: schema '{current}' was not found on the environment, so the path was not checked.");
 				return null;
 			}
-			switch (segments[index]) {
-				case ColumnSegment forward: {
-					DataBindingSchemaColumn? column = runtime.Columns.FirstOrDefault(candidate => candidate.UId == forward.ColumnUId);
-					if (column is null) {
-						context.Warnings.Add($"{owner}: column {forward.ColumnUId} was not found in schema '{current}'.");
-						return null;
-					}
-					if (!CheckColumnAvailable(context, owner, runtime, column)) {
-						return null;
-					}
-					if (isLast) {
-						return current;
-					}
-					if (string.IsNullOrWhiteSpace(column.ReferenceSchemaName)) {
-						context.Warnings.Add(
-							$"{owner}: column '{current}.{column.Name}' is not a lookup, so the rest of the path was not checked.");
-						return null;
-					}
-					current = column.ReferenceSchemaName;
-					break;
-				}
-				case ReverseSegment reverse: {
-					if (reverse.LeftColumnUId is { } leftColumnUId) {
-						DataBindingSchemaColumn? left = runtime.Columns.FirstOrDefault(candidate => candidate.UId == leftColumnUId);
-						if (left is null) {
-							context.Warnings.Add($"{owner}: column {leftColumnUId} was not found in schema '{current}'.");
-							return null;
-						}
-						if (!CheckColumnAvailable(context, owner, runtime, left)) {
-							return null;
-						}
-					}
-					string? reverseSchema = ReadSchemaName(context, reverse.SchemaUId);
-					if (reverseSchema is null) {
-						context.Warnings.Add($"{owner}: schema {reverse.SchemaUId} was not found on the environment.");
-						return null;
-					}
-					if (!CheckSchemaAvailable(context, owner, reverseSchema)) {
-						return null;
-					}
-					DataBindingSchema? reverseRuntime = ReadRuntimeSchema(context, reverseSchema);
-					DataBindingSchemaColumn? back = reverseRuntime?.Columns.FirstOrDefault(candidate =>
-						candidate.UId == reverse.ColumnUId);
-					if (reverseRuntime is null || back is null) {
-						context.Warnings.Add($"{owner}: column {reverse.ColumnUId} was not found in schema '{reverseSchema}'.");
-						return null;
-					}
-					if (!CheckColumnAvailable(context, owner, reverseRuntime, back)) {
-						return null;
-					}
-					current = reverseSchema;
-					break;
-				}
+			WalkStep step = segments[index] switch {
+				ColumnSegment forward => StepForward(context, owner, current, runtime, forward, index == segments.Count - 1),
+				ReverseSegment reverse => StepReverse(context, owner, current, runtime, reverse),
+				_ => WalkStep.Next(current)
+			};
+			if (step.IsEnd) {
+				return step.Schema;
 			}
+			current = step.Schema;
 		}
 		return current;
+	}
+
+	/// <summary>One step of <see cref="WalkPath"/>: the schema the walk continues from, or the end of the walk with its
+	/// result (<see langword="null"/> when the path could not be checked).</summary>
+	private readonly record struct WalkStep(bool IsEnd, string? Schema) {
+		public static WalkStep Next(string schema) => new(false, schema);
+		public static WalkStep End(string? schema) => new(true, schema);
+	}
+
+	private WalkStep StepForward(Context context, string owner, string current, DataBindingSchema runtime,
+		ColumnSegment forward, bool isLast) {
+		DataBindingSchemaColumn? column = runtime.Columns.FirstOrDefault(candidate => candidate.UId == forward.ColumnUId);
+		if (column is null) {
+			context.Warnings.Add($"{owner}: column {forward.ColumnUId} was not found in schema '{current}'.");
+			return WalkStep.End(null);
+		}
+		if (!CheckColumnAvailable(context, owner, runtime, column)) {
+			return WalkStep.End(null);
+		}
+		if (isLast) {
+			return WalkStep.End(current);
+		}
+		if (string.IsNullOrWhiteSpace(column.ReferenceSchemaName)) {
+			context.Warnings.Add(
+				$"{owner}: column '{current}.{column.Name}' is not a lookup, so the rest of the path was not checked.");
+			return WalkStep.End(null);
+		}
+		return WalkStep.Next(column.ReferenceSchemaName);
+	}
+
+	private WalkStep StepReverse(Context context, string owner, string current, DataBindingSchema runtime,
+		ReverseSegment reverse) {
+		if (reverse.LeftColumnUId is { } leftColumnUId && !CheckLeftColumn(context, owner, current, runtime, leftColumnUId)) {
+			return WalkStep.End(null);
+		}
+		string? reverseSchema = ReadSchemaName(context, reverse.SchemaUId);
+		if (reverseSchema is null) {
+			context.Warnings.Add($"{owner}: schema {reverse.SchemaUId} was not found on the environment.");
+			return WalkStep.End(null);
+		}
+		if (!CheckSchemaAvailable(context, owner, reverseSchema)) {
+			return WalkStep.End(null);
+		}
+		DataBindingSchema? reverseRuntime = ReadRuntimeSchema(context, reverseSchema);
+		DataBindingSchemaColumn? back = reverseRuntime?.Columns.FirstOrDefault(candidate =>
+			candidate.UId == reverse.ColumnUId);
+		if (reverseRuntime is null || back is null) {
+			context.Warnings.Add($"{owner}: column {reverse.ColumnUId} was not found in schema '{reverseSchema}'.");
+			return WalkStep.End(null);
+		}
+		return CheckColumnAvailable(context, owner, reverseRuntime, back)
+			? WalkStep.Next(reverseSchema)
+			: WalkStep.End(null);
+	}
+
+	private bool CheckLeftColumn(Context context, string owner, string current, DataBindingSchema runtime,
+		Guid leftColumnUId) {
+		DataBindingSchemaColumn? left = runtime.Columns.FirstOrDefault(candidate => candidate.UId == leftColumnUId);
+		if (left is null) {
+			context.Warnings.Add($"{owner}: column {leftColumnUId} was not found in schema '{current}'.");
+			return false;
+		}
+		return CheckColumnAvailable(context, owner, runtime, left);
 	}
 
 	private void CheckFilter(Context context, PrintableFilterReference filter, string rootSchema) {
@@ -344,7 +363,7 @@ internal sealed class PrintableColumnCheck(
 			&& (candidate.UId == column.UId
 				|| string.Equals(candidate.Name, column.Name, StringComparison.OrdinalIgnoreCase)));
 
-	private string DescribeMissingDependency(Context context, IReadOnlyList<PrintablePackageInfo> definers) {
+	private static string DescribeMissingDependency(Context context, IReadOnlyList<PrintablePackageInfo> definers) {
 		List<string> names = definers.Select(package => package.Name)
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();

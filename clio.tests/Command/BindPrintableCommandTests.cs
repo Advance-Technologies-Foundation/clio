@@ -128,8 +128,8 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 		actual.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected);
 
 	private void AssertNoSave() =>
-		_writer.DidNotReceiveWithAnyArgs().SaveBindingWithInstallType(default, default, default, default, default, default,
-			default, default, default);
+		_writer.DidNotReceiveWithAnyArgs().SaveBindingWithInstallType(default, default, default, default, default,
+			default, default);
 
 	private static object Parse(params string[] args) {
 		using Parser parser = new(settings => settings.HelpWriter = null);
@@ -154,12 +154,12 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 
 		// Assert
 		Received.InOrder(() => {
-			_writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), ReportContact, ReportSchema,
-				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), null, Arg.Any<DataBindingColumnPolicy>(), 0,
-				Arg.Any<ICollection<string>>());
-			_writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), TableContact, TableSchema,
-				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), null, Arg.Any<DataBindingColumnPolicy>(), 0,
-				Arg.Any<ICollection<string>>());
+			_writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), ReportContact,
+				Arg.Is<DataBindingContent>(content => content.EntitySchemaName == ReportSchema), null,
+				Arg.Any<DataBindingColumnPolicy>(), 0, Arg.Any<ICollection<string>>());
+			_writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), TableContact,
+				Arg.Is<DataBindingContent>(content => content.EntitySchemaName == TableSchema), null,
+				Arg.Any<DataBindingColumnPolicy>(), 0, Arg.Any<ICollection<string>>());
 		});
 		_env.Saves.Should().HaveCount(2, because: "one pair is saved for one entity");
 		_env.Saves.Should().OnlyContain(save => save.InstallType == 0, because: "both bindings use install type 0");
@@ -1543,12 +1543,14 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 				StoredShapes.GetValueOrDefault(call.ArgAt<Guid>(1)));
 			writer.FindExistingRowIds(Arg.Any<string>(), Arg.Any<IReadOnlyCollection<Guid>>()).Returns(call =>
 				call.ArgAt<IReadOnlyCollection<Guid>>(1).Where(id => !GoneIds.Contains(id)).ToList());
-			writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
-					Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
-					Arg.Any<DataBindingColumnPolicy>(), Arg.Any<int>(), Arg.Any<ICollection<string>>())
-				.Returns(call => Save(new SaveCall(call.ArgAt<PackageRef>(0), call.ArgAt<string>(1), call.ArgAt<string>(2),
-					call.ArgAt<DataBindingDbSchema>(3), call.ArgAt<IReadOnlyList<string>>(4).ToList(), call.ArgAt<Guid?>(5),
-					call.ArgAt<DataBindingColumnPolicy>(6), call.ArgAt<int>(7), call.ArgAt<ICollection<string>>(8))));
+			writer.SaveBindingWithInstallType(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<DataBindingContent>(),
+					Arg.Any<Guid?>(), Arg.Any<DataBindingColumnPolicy>(), Arg.Any<int>(), Arg.Any<ICollection<string>>())
+				.Returns(call => {
+					DataBindingContent content = call.ArgAt<DataBindingContent>(2);
+					return Save(new SaveCall(call.ArgAt<PackageRef>(0), call.ArgAt<string>(1), content.EntitySchemaName,
+						content.Schema, content.BoundRecordIds.ToList(), call.ArgAt<Guid?>(3),
+						call.ArgAt<DataBindingColumnPolicy>(4), call.ArgAt<int>(5), call.ArgAt<ICollection<string>>(6)));
+				});
 			writer.When(target => target.DeleteBinding(Arg.Any<PackageRef>(), Arg.Any<string>())).Do(call => {
 				if (DeleteFailure is not null) {
 					throw new InvalidOperationException(DeleteFailure);

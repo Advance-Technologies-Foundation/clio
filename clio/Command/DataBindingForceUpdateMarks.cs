@@ -32,7 +32,6 @@ internal static class DataBindingForceUpdateMarks {
 		return raw
 			.Select(value => value?.Trim())
 			.Where(value => !string.IsNullOrEmpty(value))
-			.Select(value => value!)
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 	}

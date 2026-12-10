@@ -28,9 +28,14 @@ internal sealed record PrintableRow(
 	string? MacrosList) {
 
 	/// <summary>The entity the printable is bound under: <c>SysEntitySchema</c>, else the module's entity.</summary>
-	public string? EntityName => !string.IsNullOrWhiteSpace(EntitySchemaName)
-		? EntitySchemaName
-		: string.IsNullOrWhiteSpace(ModuleEntitySchemaName) ? null : ModuleEntitySchemaName;
+	public string? EntityName {
+		get {
+			if (!string.IsNullOrWhiteSpace(EntitySchemaName)) {
+				return EntitySchemaName;
+			}
+			return string.IsNullOrWhiteSpace(ModuleEntitySchemaName) ? null : ModuleEntitySchemaName;
+		}
+	}
 }
 
 /// <summary>One table part (<c>SysModuleReportTable</c> row) of a printable.</summary>
@@ -67,11 +72,13 @@ internal enum PrintableReferenceBase {
 }
 
 /// <summary>One segment of a <c>metaPath</c>.</summary>
-internal abstract record MetaPathSegment;
+/// <param name="ColumnUId">The column the segment names: the forward column, or the column of the reverse schema that
+/// points back.</param>
+internal abstract record MetaPathSegment(Guid ColumnUId);
 
 /// <summary>A forward segment: a column of the current schema.</summary>
 /// <param name="ColumnUId">The column UId.</param>
-internal sealed record ColumnSegment(Guid ColumnUId) : MetaPathSegment;
+internal sealed record ColumnSegment(Guid ColumnUId) : MetaPathSegment(ColumnUId);
 
 /// <summary>
 /// A reverse segment <c>[schema:column(:leftColumn)]</c>: the rows of <paramref name="SchemaUId"/> whose
@@ -83,7 +90,8 @@ internal sealed record ColumnSegment(Guid ColumnUId) : MetaPathSegment;
 /// <param name="ColumnUId">Its column that points at the current schema.</param>
 /// <param name="LeftColumnUId">The column of the current schema it points at; <see langword="null"/> for the primary
 /// column.</param>
-internal sealed record ReverseSegment(Guid SchemaUId, Guid ColumnUId, Guid? LeftColumnUId) : MetaPathSegment;
+internal sealed record ReverseSegment(Guid SchemaUId, Guid ColumnUId, Guid? LeftColumnUId)
+	: MetaPathSegment(ColumnUId);
 
 /// <summary>A schema a printable names by UId.</summary>
 /// <param name="Owner">What names it, for messages.</param>
@@ -222,33 +230,39 @@ internal sealed class PrintableColumnReferenceReader : IPrintableColumnReference
 			return;
 		}
 		foreach (JToken field in fields) {
-			if (field is not JObject fieldObject) {
+			if (field is JObject fieldObject) {
+				ReadField(collector, owner, referenceBase, tablePartObjectUId, fieldObject);
+			} else {
 				collector.Warnings.Add($"The {fieldListName} of {owner} holds an entry that is not a field; it was skipped.");
-				continue;
 			}
-			string caption = fieldObject.Value<string>("caption") ?? fieldObject.Value<string>("metaPathCaption") ?? "?";
-			string fieldOwner = $"{owner}, field '{caption}'";
-			string? metaPath = fieldObject["metaPath"]?.Type == JTokenType.String ? fieldObject.Value<string>("metaPath") : null;
-			if (string.IsNullOrWhiteSpace(metaPath)) {
-				collector.Warnings.Add($"{fieldOwner} has no metaPath, so it was not checked.");
-				continue;
-			}
-			IReadOnlyList<MetaPathSegment>? segments = AddPath(collector, fieldOwner, referenceBase, tablePartObjectUId,
-				metaPath);
-			JToken? subFilters = fieldObject["subFilters"];
-			if (segments is null || subFilters is null || subFilters.Type == JTokenType.Null) {
-				continue;
-			}
-			// A field's subFilters filter the rows of its last reverse segment; without one they filter the base.
-			int lastReverse = segments.Select((segment, index) => segment is ReverseSegment ? index : -1).Max();
-			IReadOnlyList<MetaPathSegment> rootPath = lastReverse < 0 ? [] : segments.Take(lastReverse + 1).ToList();
-			string? subFiltersText = subFilters.Type == JTokenType.String
-				? subFilters.Value<string>()
-				: subFilters.ToString(Formatting.None);
-			if (!string.IsNullOrWhiteSpace(subFiltersText)) {
-				ReadFilter(collector, $"{fieldOwner} (subFilters)", referenceBase, tablePartObjectUId, rootPath,
-					subFiltersText);
-			}
+		}
+	}
+
+	/// <summary>Records the <c>metaPath</c> of one field and the filters of its <c>subFilters</c>.</summary>
+	private static void ReadField(Collector collector, string owner, PrintableReferenceBase referenceBase,
+		Guid? tablePartObjectUId, JObject fieldObject) {
+		string caption = fieldObject.Value<string>("caption") ?? fieldObject.Value<string>("metaPathCaption") ?? "?";
+		string fieldOwner = $"{owner}, field '{caption}'";
+		string? metaPath = fieldObject["metaPath"]?.Type == JTokenType.String ? fieldObject.Value<string>("metaPath") : null;
+		if (string.IsNullOrWhiteSpace(metaPath)) {
+			collector.Warnings.Add($"{fieldOwner} has no metaPath, so it was not checked.");
+			return;
+		}
+		IReadOnlyList<MetaPathSegment>? segments = AddPath(collector, fieldOwner, referenceBase, tablePartObjectUId,
+			metaPath);
+		JToken? subFilters = fieldObject["subFilters"];
+		if (segments is null || subFilters is null || subFilters.Type == JTokenType.Null) {
+			return;
+		}
+		// A field's subFilters filter the rows of its last reverse segment; without one they filter the base.
+		int lastReverse = segments.Select((segment, index) => segment is ReverseSegment ? index : -1).Max();
+		IReadOnlyList<MetaPathSegment> rootPath = lastReverse < 0 ? [] : segments.Take(lastReverse + 1).ToList();
+		string? subFiltersText = subFilters.Type == JTokenType.String
+			? subFilters.Value<string>()
+			: subFilters.ToString(Formatting.None);
+		if (!string.IsNullOrWhiteSpace(subFiltersText)) {
+			ReadFilter(collector, $"{fieldOwner} (subFilters)", referenceBase, tablePartObjectUId, rootPath,
+				subFiltersText);
 		}
 	}
 
@@ -272,11 +286,7 @@ internal sealed class PrintableColumnReferenceReader : IPrintableColumnReference
 	internal static IReadOnlyList<MetaPathSegment>? ParseMetaPath(string metaPath, out string? error) {
 		error = null;
 		string path = metaPath.Trim();
-		int prefixLength = 0;
-		while (prefixLength < MaxPrefixLength && prefixLength < path.Length
-			&& PrefixCharacters.Contains(path[prefixLength])) {
-			prefixLength++;
-		}
+		int prefixLength = CountPrefix(path);
 		path = path[prefixLength..];
 		List<string> parts = SplitSegments(path);
 		if (parts.Count == 0 || parts.Any(string.IsNullOrWhiteSpace)) {
@@ -289,27 +299,44 @@ internal sealed class PrintableColumnReferenceReader : IPrintableColumnReference
 		}
 		List<MetaPathSegment> segments = [];
 		for (int index = 0; index < parts.Count; index++) {
-			string part = parts[index].Trim();
-			if (part.StartsWith('[')) {
-				if (index == parts.Count - 1) {
-					error = "ends with a reverse segment";
-					return null;
-				}
-				ReverseSegment? reverse = ParseReverse(part);
-				if (reverse is null) {
-					error = $"has a malformed reverse segment '{part}'";
-					return null;
-				}
-				segments.Add(reverse);
-				continue;
-			}
-			if (!Guid.TryParse(part, out Guid columnUId)) {
-				error = $"has a segment '{part}' that is not a column UId";
+			MetaPathSegment? segment = ParseSegment(parts[index].Trim(), index == parts.Count - 1, out error);
+			if (segment is null) {
 				return null;
 			}
-			segments.Add(new ColumnSegment(columnUId));
+			segments.Add(segment);
 		}
 		return segments;
+	}
+
+	private static int CountPrefix(string path) {
+		int prefixLength = 0;
+		while (prefixLength < MaxPrefixLength && prefixLength < path.Length
+			&& PrefixCharacters.Contains(path[prefixLength])) {
+			prefixLength++;
+		}
+		return prefixLength;
+	}
+
+	/// <summary>Parses one segment of a <c>metaPath</c>; <see langword="null"/>, with <paramref name="error"/>, when it is
+	/// malformed.</summary>
+	private static MetaPathSegment? ParseSegment(string part, bool isLast, out string? error) {
+		error = null;
+		if (part.StartsWith('[')) {
+			if (isLast) {
+				error = "ends with a reverse segment";
+				return null;
+			}
+			ReverseSegment? reverse = ParseReverse(part);
+			if (reverse is null) {
+				error = $"has a malformed reverse segment '{part}'";
+			}
+			return reverse;
+		}
+		if (!Guid.TryParse(part, out Guid columnUId)) {
+			error = $"has a segment '{part}' that is not a column UId";
+			return null;
+		}
+		return new ColumnSegment(columnUId);
 	}
 
 	private static List<string> SplitSegments(string path) {
@@ -364,7 +391,7 @@ internal sealed class PrintableColumnReferenceReader : IPrintableColumnReference
 	private static void CollectFilterConditions(Collector collector, string owner, PrintableReferenceBase referenceBase,
 		Guid? tablePartObjectUId, IReadOnlyList<MetaPathSegment> rootPath, JObject filter) {
 		string? columnPath = filter["leftExpression"]?["columnPath"]?.Type == JTokenType.String
-			? filter["leftExpression"]!.Value<string>("columnPath")
+			? filter["leftExpression"].Value<string>("columnPath")
 			: null;
 		if (!string.IsNullOrWhiteSpace(columnPath) && columnPath.Contains('[')) {
 			// A reverse join filters another schema, and its nested conditions resolve against that schema.

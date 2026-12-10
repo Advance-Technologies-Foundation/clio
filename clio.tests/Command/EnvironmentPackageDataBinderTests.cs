@@ -463,8 +463,11 @@ public sealed class EnvironmentPackageDataBinderTests {
 		sut.BindSysSettingsValue(LoginLogoCode);
 
 		// Assert
-		environment.WriterLogger.Received().WriteWarning(Arg.Is<string>(message =>
-			message.Contains("already bound in package Other")));
+		environment.WriterLogger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
+			.Select(call => call.GetArguments()[0] as string)
+			.Should().Contain(message => message != null && message.Contains("already bound in package Other"),
+				because: "the platform warning of a successful save reaches the caller");
 	}
 
 	[Test]

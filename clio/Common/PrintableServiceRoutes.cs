@@ -74,6 +74,10 @@ internal static class PrintableServiceRoutes {
 			? id
 			: throw new ArgumentException($"{argumentName} must be a GUID; got '{Truncate(value)}'.", argumentName);
 
-	private static string Truncate(string value) =>
-		value is null ? string.Empty : value.Length <= 64 ? value : value[..64] + "...";
+	private static string Truncate(string value) {
+		if (value is null) {
+			return string.Empty;
+		}
+		return value.Length <= 64 ? value : value[..64] + "...";
+	}
 }

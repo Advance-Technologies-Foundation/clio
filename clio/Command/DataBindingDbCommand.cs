@@ -654,7 +654,7 @@ internal sealed class DataBindingDbService(
 		try {
 			if (existingBindingUId.HasValue) {
 				bindingWriter.ResaveBinding(
-					packageRef, bindingName, options.SchemaName, bindingSchema, boundRecordIds,
+					packageRef, bindingName, new DataBindingContent(options.SchemaName, bindingSchema, boundRecordIds),
 					existingBindingUId.Value, storedShape, columnPolicy);
 				savedBindingUId = existingBindingUId.Value;
 			} else {
@@ -681,7 +681,7 @@ internal sealed class DataBindingDbService(
 				localizationFailure);
 		}
 
-		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema!);
+		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema);
 		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites);
 	}
 
@@ -745,8 +745,8 @@ internal sealed class DataBindingDbService(
 		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, keptRows);
 		DataBindingColumnPolicy? columnPolicy =
 			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
-		bindingWriter.ResaveBinding(packageRef, bindingName, options.SchemaName, bindingSchema, keptIds, existing.UId,
-			storedShape, columnPolicy);
+		bindingWriter.ResaveBinding(packageRef, bindingName,
+			new DataBindingContent(options.SchemaName, bindingSchema, keptIds), existing.UId, storedShape, columnPolicy);
 		VerifySavedColumns(packageRef, bindingName, existing.UId, bindingSchema);
 		logger.WriteInfo($"Binding '{bindingName}' of package '{packageRef.Name}' refreshed with {keptIds.Count} row(s).");
 		return new DataBindingResult(bindingName, [], [], []);
@@ -976,8 +976,8 @@ internal sealed class DataBindingDbService(
 			existingIds.Add(rowId);
 		}
 
-		bindingWriter.ResaveBinding(
-			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId, storedShape);
+		bindingWriter.ResaveBinding(packageRef, options.BindingName,
+			new DataBindingContent(schema.SchemaName, bindingSchema, existingIds), bindingUId, storedShape);
 		VerifySavedColumns(packageRef, options.BindingName, bindingUId, bindingSchema);
 	}
 
@@ -1048,21 +1048,7 @@ internal sealed class DataBindingDbService(
 				continue;
 			}
 
-			string? rowId = null;
-			Dictionary<string, long> rowSizes = new(StringComparer.Ordinal);
-			foreach (JsonNode? cell in cells) {
-				if (cell is not JsonObject cellObject
-					|| !Guid.TryParse(cellObject["SchemaColumnUId"]?.ToString(), out Guid columnUId)) {
-					continue;
-				}
-
-				if (columnUId == idColumnUId) {
-					rowId = cellObject["Value"]?.ToString();
-				} else if (binaryColumns.TryGetValue(columnUId, out string? columnName)) {
-					rowSizes[columnName] = DecodedBase64Length(cellObject["Value"]?.ToString());
-				}
-			}
-
+			Dictionary<string, long> rowSizes = ReadRowBinarySizes(cells, idColumnUId, binaryColumns, out string? rowId);
 			if (!string.IsNullOrWhiteSpace(rowId)) {
 				sizes[rowId] = rowSizes;
 			}
@@ -1071,13 +1057,39 @@ internal sealed class DataBindingDbService(
 		return sizes;
 	}
 
+	/// <summary>Reads one stored row: its primary key and the decoded size of each of its binary values.</summary>
+	private static Dictionary<string, long> ReadRowBinarySizes(JsonArray cells, Guid? idColumnUId,
+		IReadOnlyDictionary<Guid, string> binaryColumns, out string? rowId) {
+		rowId = null;
+		Dictionary<string, long> rowSizes = new(StringComparer.Ordinal);
+		foreach (JsonNode? cell in cells) {
+			if (cell is not JsonObject cellObject
+				|| !Guid.TryParse(cellObject["SchemaColumnUId"]?.ToString(), out Guid columnUId)) {
+				continue;
+			}
+
+			if (columnUId == idColumnUId) {
+				rowId = cellObject["Value"]?.ToString();
+			} else if (binaryColumns.TryGetValue(columnUId, out string? columnName)) {
+				rowSizes[columnName] = DecodedBase64Length(cellObject["Value"]?.ToString());
+			}
+		}
+		return rowSizes;
+	}
+
 	/// <summary>The decoded length of a base64 value, counted without decoding it.</summary>
 	private static long DecodedBase64Length(string? base64) {
 		if (string.IsNullOrEmpty(base64)) {
 			return 0;
 		}
 
-		int padding = base64.EndsWith("==", StringComparison.Ordinal) ? 2 : base64.EndsWith('=') ? 1 : 0;
+		int padding = 0;
+		if (base64.EndsWith("==", StringComparison.Ordinal)) {
+			padding = 2;
+		}
+		else if (base64.EndsWith('=')) {
+			padding = 1;
+		}
 		return base64.Length / 4L * 3 - padding;
 	}
 
@@ -1152,8 +1164,8 @@ internal sealed class DataBindingDbService(
 			bindingWriter.DeleteBinding(packageRef, options.BindingName);
 		}
 		else {
-			bindingWriter.ResaveBinding(
-				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId, storedShape);
+			bindingWriter.ResaveBinding(packageRef, options.BindingName,
+				new DataBindingContent(entitySchemaName, bindingSchema, boundIds), bindingUId, storedShape);
 			VerifySavedColumns(packageRef, options.BindingName, bindingUId, bindingSchema);
 		}
 	}
@@ -1458,35 +1470,32 @@ internal sealed class DataBindingDbService(
 			return;
 		}
 
-		foreach (Dictionary<string, JsonNode?> row in rows) {
-			foreach (KeyValuePair<string, JsonNode?> requested in row) {
-				if (string.IsNullOrWhiteSpace(requested.Key)) {
-					continue;
-				}
-
-				DataBindingSchemaColumn? column = schema.SchemaColumns
-					.FirstOrDefault(col => string.Equals(col.Name, requested.Key, StringComparison.OrdinalIgnoreCase));
-				if (column is null) {
-					continue;
-				}
-
-				if (column.DataValueType == BinaryRuntimeDataValueType) {
-					RefuseBinaryValue(requested.Key, requested.Value);
-					continue;
-				}
-
-				PackageDataBindingWriter.ResolveBindingDataTypeValueUId(column);
-				if (column.DataValueType == ColorRuntimeDataValueType) {
-					//Checked here as well as at the write parameter so the whole request is rejected before
-					//the first POST: validating only inside InsertEntityRow would leave earlier rows of the
-					//same create already inserted on the stand when a later one carries a malformed Color.
-					ConvertColorValue(requested.Key, requested.Value);
-				}
-				else if (IsDateOrTimeDataValueType(column.DataValueType)) {
-					//Same reason as Color: a number or an object under a date column is refused before the first POST.
-					ConvertDateOrTimeValue(requested.Key, requested.Value, column.DataValueType);
-				}
+		foreach (KeyValuePair<string, JsonNode?> requested in rows.SelectMany(row => row)
+			.Where(requested => !string.IsNullOrWhiteSpace(requested.Key))) {
+			DataBindingSchemaColumn? column = schema.SchemaColumns
+				.FirstOrDefault(col => string.Equals(col.Name, requested.Key, StringComparison.OrdinalIgnoreCase));
+			if (column is not null) {
+				ValidateRequestedValue(column, requested.Key, requested.Value);
 			}
+		}
+	}
+
+	private static void ValidateRequestedValue(DataBindingSchemaColumn column, string columnName, JsonNode? value) {
+		if (column.DataValueType == BinaryRuntimeDataValueType) {
+			RefuseBinaryValue(columnName, value);
+			return;
+		}
+
+		PackageDataBindingWriter.ResolveBindingDataTypeValueUId(column);
+		if (column.DataValueType == ColorRuntimeDataValueType) {
+			//Checked here as well as at the write parameter so the whole request is rejected before
+			//the first POST: validating only inside InsertEntityRow would leave earlier rows of the
+			//same create already inserted on the stand when a later one carries a malformed Color.
+			ConvertColorValue(columnName, value);
+		}
+		else if (IsDateOrTimeDataValueType(column.DataValueType)) {
+			//Same reason as Color: a number or an object under a date column is refused before the first POST.
+			ConvertDateOrTimeValue(columnName, value, column.DataValueType);
 		}
 	}
 

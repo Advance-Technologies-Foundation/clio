@@ -117,6 +117,8 @@ internal sealed class PrintableBindingReader(
 	IDataBindingSnapshotReader snapshotReader) : IPrintableBindingReader {
 
 	private const string EntitySchemaManagerName = "EntitySchemaManager";
+	private const string PackageUIdPath = "SysPackage.UId";
+	private const string PackageUIdAlias = "PackageUId";
 	private const int TemplateReadTimeout = 100_000;
 
 	/// <summary>The most dependency levels the closure read follows. The visited set already stops cycles; a deeper
@@ -201,7 +203,7 @@ internal sealed class PrintableBindingReader(
 					new("DependOnPackage.UId", "UId"), new("DependOnPackage.Name", "Name"),
 					new("DependOnPackage.Maintainer", "Maintainer"), new("DependOnPackage.InstallType", "InstallType")
 				],
-				"SysPackage.UId", frontier.Select(uid => uid.ToString()).ToList(), SelectQueryHelper.GuidDataValueType));
+				PackageUIdPath, frontier.Select(uid => uid.ToString()).ToList(), SelectQueryHelper.GuidDataValueType));
 			frontier = [];
 			foreach (DependencyDto row in rows.Where(row => row.UId != Guid.Empty && !closure.ContainsKey(row.UId))) {
 				closure[row.UId] = new PrintablePackageInfo(row.UId, row.Name ?? string.Empty, row.Maintainer,
@@ -221,7 +223,7 @@ internal sealed class PrintableBindingReader(
 	public IReadOnlyList<string> ReadDirectDependencyNames(Guid packageUId) =>
 		Select<DependencyDto>(SelectQueryHelper.BuildSelectQuery("SysPackageDependency",
 				[new("DependOnPackage.UId", "UId"), new("DependOnPackage.Name", "Name")],
-				[new SelectQueryHelper.SelectQueryFilterDefinition("SysPackage.UId", packageUId.ToString(),
+				[new SelectQueryHelper.SelectQueryFilterDefinition(PackageUIdPath, packageUId.ToString(),
 					SelectQueryHelper.GuidDataValueType)]))
 			.Select(row => row.Name ?? row.UId.ToString())
 			.Distinct(StringComparer.OrdinalIgnoreCase)
@@ -233,7 +235,7 @@ internal sealed class PrintableBindingReader(
 		Select<BindingDto>(SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
 				[
 					Column("UId"), Column("Name"), new("SysSchema.Name", "SchemaName"),
-					new("SysPackage.UId", "PackageUId"), new("SysPackage.Name", "PackageName"),
+					new(PackageUIdPath, PackageUIdAlias), new("SysPackage.Name", "PackageName"),
 					new("SysPackage.Maintainer", "PackageMaintainer"), new("SysPackage.InstallType", "PackageInstallType")
 				],
 				[new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", schemaName, SelectQueryHelper.TextDataValueType)]))
@@ -257,7 +259,7 @@ internal sealed class PrintableBindingReader(
 		HashSet<Guid> ids = [];
 		// The registrations first, without their data, so only the closure's bindings are downloaded.
 		List<string> bindingUIds = Select<SnapshotDto>(SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
-				[Column("UId"), new("SysPackage.UId", "PackageUId")],
+				[Column("UId"), new(PackageUIdPath, PackageUIdAlias)],
 				[new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", schemaName,
 					SelectQueryHelper.TextDataValueType)]))
 			.Where(row => packages.Contains(row.PackageUId))
@@ -267,7 +269,7 @@ internal sealed class PrintableBindingReader(
 			return ids;
 		}
 		foreach (SnapshotDto row in Select<SnapshotDto>(SelectQueryHelper.BuildSelectQueryWithInFilter(
-					"SysPackageSchemaData", [new("SysPackage.UId", "PackageUId"), Column("Data")], "UId", bindingUIds,
+					"SysPackageSchemaData", [new(PackageUIdPath, PackageUIdAlias), Column("Data")], "UId", bindingUIds,
 					SelectQueryHelper.GuidDataValueType))
 				.Where(row => packages.Contains(row.PackageUId))) {
 			try {
@@ -299,7 +301,7 @@ internal sealed class PrintableBindingReader(
 	public IReadOnlyList<PrintablePackageInfo> ReadSchemaLayers(string schemaName) =>
 		Select<SchemaLayerDto>(SelectQueryHelper.BuildSelectQuery("SysSchema",
 				[
-					Column("ExtendParent"), new("SysPackage.UId", "PackageUId"), new("SysPackage.Name", "PackageName"),
+					Column("ExtendParent"), new(PackageUIdPath, PackageUIdAlias), new("SysPackage.Name", "PackageName"),
 					new("SysPackage.Maintainer", "PackageMaintainer"), new("SysPackage.InstallType", "PackageInstallType")
 				],
 				[
@@ -319,7 +321,7 @@ internal sealed class PrintableBindingReader(
 		List<(Guid Id, string? File)> rows = ReadSnapshotRows(snapshot.Data, idColumnUId, fileColumnUId);
 		Dictionary<Guid, string> hashes = [];
 		foreach ((Guid id, string? file) in rows.Where(row => !string.IsNullOrEmpty(row.File))) {
-			hashes[id] = PrintableDocumentFormat.Sha256(Convert.FromBase64String(file!));
+			hashes[id] = PrintableDocumentFormat.Sha256(Convert.FromBase64String(file));
 		}
 		return new PrintableBindingSnapshot(snapshot.Descriptor?.Descriptor?.ModifiedOnUtc,
 			rows.Select(row => row.Id).ToHashSet(), hashes);
@@ -343,24 +345,34 @@ internal sealed class PrintableBindingReader(
 			return rows;
 		}
 		foreach (JsonArray row in packageData.Select(item => item?["Row"]).OfType<JsonArray>()) {
-			Guid id = Guid.Empty;
-			string? value = null;
-			foreach (JsonObject cell in row.OfType<JsonObject>()) {
-				if (!Guid.TryParse(cell["SchemaColumnUId"]?.ToString(), out Guid columnUId)) {
-					continue;
-				}
-				if (columnUId == idColumnUId && Guid.TryParse(cell["Value"]?.ToString(), out Guid parsed)) {
-					id = parsed;
-				} else if (valueColumnUId != Guid.Empty && columnUId == valueColumnUId) {
-					value = cell["Value"] is JsonValue scalar && scalar.TryGetValue(out string? text) ? text : null;
-				}
-			}
+			(Guid id, string? value) = ReadSnapshotRow(row, idColumnUId, valueColumnUId);
 			if (id != Guid.Empty) {
 				rows.Add((id, value));
 			}
 		}
 		return rows;
 	}
+
+	/// <summary>Reads one stored row: its primary key, <see cref="Guid.Empty"/> when it has none, and the value of
+	/// <paramref name="valueColumnUId"/>.</summary>
+	private static (Guid Id, string? Value) ReadSnapshotRow(JsonArray row, Guid idColumnUId, Guid valueColumnUId) {
+		Guid id = Guid.Empty;
+		string? value = null;
+		foreach (JsonObject cell in row.OfType<JsonObject>()) {
+			if (!Guid.TryParse(cell["SchemaColumnUId"]?.ToString(), out Guid columnUId)) {
+				continue;
+			}
+			if (columnUId == idColumnUId && Guid.TryParse(cell["Value"]?.ToString(), out Guid parsed)) {
+				id = parsed;
+			} else if (valueColumnUId != Guid.Empty && columnUId == valueColumnUId) {
+				value = ReadText(cell["Value"]);
+			}
+		}
+		return (id, value);
+	}
+
+	private static string? ReadText(JsonNode? node) =>
+		node is JsonValue scalar && scalar.TryGetValue(out string? text) ? text : null;
 
 	private static PrintableRow ToPrintable(PrintableDto row) =>
 		new(row.Id, row.Caption ?? string.Empty, row.TypeId,

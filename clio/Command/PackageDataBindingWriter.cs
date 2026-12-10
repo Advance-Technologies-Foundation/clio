@@ -133,9 +133,7 @@ internal interface IPackageDataBindingWriter {
 	/// </summary>
 	/// <param name="package">The package that receives the binding.</param>
 	/// <param name="bindingName">The binding folder name.</param>
-	/// <param name="entitySchemaName">Name of the entity schema the binding delivers.</param>
-	/// <param name="schema">The projected schema describing the columns the binding delivers.</param>
-	/// <param name="boundRecordIds">Ids of the rows the binding delivers.</param>
+	/// <param name="content">The entity, the projected schema and the ids of the rows the binding delivers.</param>
 	/// <param name="existingBindingUId">UId of the binding to update in place, or null to create one.</param>
 	/// <param name="columnPolicy">The key and "update on install" marks to save.</param>
 	/// <param name="installType">The install type to save.</param>
@@ -146,9 +144,7 @@ internal interface IPackageDataBindingWriter {
 	Guid SaveBindingWithInstallType(
 		PackageRef package,
 		string bindingName,
-		string entitySchemaName,
-		DataBindingDbSchema schema,
-		IReadOnlyList<string> boundRecordIds,
+		DataBindingContent content,
 		Guid? existingBindingUId,
 		DataBindingColumnPolicy columnPolicy,
 		int installType,
@@ -162,9 +158,7 @@ internal interface IPackageDataBindingWriter {
 	/// </summary>
 	/// <param name="package">The package that owns the binding.</param>
 	/// <param name="bindingName">The binding folder name.</param>
-	/// <param name="entitySchemaName">Name of the entity schema the binding delivers.</param>
-	/// <param name="schema">The projected schema describing the columns the binding delivers.</param>
-	/// <param name="boundRecordIds">Ids of the rows the binding delivers.</param>
+	/// <param name="content">The entity, the projected schema and the ids of the rows the binding delivers.</param>
 	/// <param name="bindingUId">UId of the binding to update in place.</param>
 	/// <param name="storedShape">
 	/// What the binding stores; <see langword="null"/> when <see cref="ReadStoredShape"/> found no registration,
@@ -178,9 +172,7 @@ internal interface IPackageDataBindingWriter {
 	void ResaveBinding(
 		PackageRef package,
 		string bindingName,
-		string entitySchemaName,
-		DataBindingDbSchema schema,
-		IReadOnlyList<string> boundRecordIds,
+		DataBindingContent content,
 		Guid bindingUId,
 		StoredBindingShape storedShape,
 		DataBindingColumnPolicy columnPolicy = null);
@@ -390,9 +382,7 @@ internal sealed class PackageDataBindingWriter(
 	public Guid SaveBindingWithInstallType(
 		PackageRef package,
 		string bindingName,
-		string entitySchemaName,
-		DataBindingDbSchema schema,
-		IReadOnlyList<string> boundRecordIds,
+		DataBindingContent content,
 		Guid? existingBindingUId,
 		DataBindingColumnPolicy columnPolicy,
 		int installType,
@@ -400,9 +390,9 @@ internal sealed class PackageDataBindingWriter(
 		SaveBindingCore(new BindingSaveRequest {
 			Package = package,
 			BindingName = bindingName,
-			EntitySchemaName = entitySchemaName,
-			Schema = schema,
-			BoundRecordIds = boundRecordIds,
+			EntitySchemaName = content.EntitySchemaName,
+			Schema = content.Schema,
+			BoundRecordIds = content.BoundRecordIds,
 			ExistingBindingUId = existingBindingUId,
 			ColumnPolicy = columnPolicy ?? throw new ArgumentNullException(nameof(columnPolicy)),
 			InstallType = installType,
@@ -413,18 +403,16 @@ internal sealed class PackageDataBindingWriter(
 	public void ResaveBinding(
 		PackageRef package,
 		string bindingName,
-		string entitySchemaName,
-		DataBindingDbSchema schema,
-		IReadOnlyList<string> boundRecordIds,
+		DataBindingContent content,
 		Guid bindingUId,
 		StoredBindingShape storedShape,
 		DataBindingColumnPolicy columnPolicy = null) =>
 		_ = SaveBindingCore(new BindingSaveRequest {
 			Package = package,
 			BindingName = bindingName,
-			EntitySchemaName = entitySchemaName,
-			Schema = schema,
-			BoundRecordIds = boundRecordIds,
+			EntitySchemaName = content.EntitySchemaName,
+			Schema = content.Schema,
+			BoundRecordIds = content.BoundRecordIds,
 			ExistingBindingUId = bindingUId,
 			ColumnPolicy = columnPolicy
 		}, storedShape);
@@ -912,6 +900,15 @@ internal sealed class PackageDataBindingWriter(
 		public string Id { get; init; }
 	}
 }
+
+/// <summary>What a binding save delivers: the entity, the projected schema of its columns and the ids of its rows.</summary>
+/// <param name="EntitySchemaName">Name of the entity schema the binding delivers.</param>
+/// <param name="Schema">The projected schema describing the columns the binding delivers.</param>
+/// <param name="BoundRecordIds">Ids of the rows the binding delivers.</param>
+internal sealed record DataBindingContent(
+	string EntitySchemaName,
+	DataBindingDbSchema Schema,
+	IReadOnlyList<string> BoundRecordIds);
 
 /// <summary>What an existing package data binding stores that SaveSchema would otherwise reset.</summary>
 /// <param name="InstallType">The stored install type.</param>
