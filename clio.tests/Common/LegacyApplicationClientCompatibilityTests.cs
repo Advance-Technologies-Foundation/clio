@@ -5,6 +5,7 @@ using Clio.Common;
 using Clio.Common.Responses;
 using Creatio.Client.Dto;
 using FluentAssertions;
+using NSubstitute;
 using NUnit.Framework;
 
 namespace Clio.Tests.Common;
@@ -47,6 +48,35 @@ public class LegacyApplicationClientCompatibilityTests {
 			because: "a default that quietly returned null would let a failed write look like a "
 				+ "successful one")
 			.WithMessage($"*{nameof(LegacyApplicationClient)}*");
+	}
+
+	[Test]
+	[Description("A client written before the download deadline existed refuses a download with a deadline instead of ignoring it")]
+	public void LegacyImplementer_ShouldThrowNotSupported_WhenADownloadWithADeadlineIsCalled() {
+		// Arrange
+		IApplicationClient client = new LegacyApplicationClient();
+
+		// Act
+		Action act = () => client.DownloadFile("/x", "/tmp/file.zip", "[]", 600_000);
+
+		// Assert
+		act.Should().Throw<NotSupportedException>(
+			because: "a default that fell back to the transport's own deadline would break the bound the caller asked for")
+			.WithMessage($"*{nameof(LegacyApplicationClient)}*");
+	}
+
+	[Test]
+	[Description("The lease that wraps a factory's client passes a download with a deadline on with every argument")]
+	public void ApplicationClientLease_ShouldForwardADownloadWithADeadline_WhenCalled() {
+		// Arrange
+		IApplicationClient wrapped = Substitute.For<IApplicationClient>();
+		ApplicationClientLease lease = new(wrapped);
+
+		// Act
+		lease.DownloadFile("/x", "/tmp/file.zip", "[]", 600_000);
+
+		// Assert
+		wrapped.Received(1).DownloadFile("/x", "/tmp/file.zip", "[]", 600_000);
 	}
 
 	[Test]

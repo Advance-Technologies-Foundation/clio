@@ -438,6 +438,21 @@ http.createServer((request, response) => {
       }] });
       return;
     }
+    if (config.ZipPackagesAnswerBase64 && request.method === "POST"
+      && url.endsWith("/ServiceModel/PackageInstallerService.svc/GetZipPackages")) {
+      // download-package: the answer is served as given, with a 200 either way, the way a site whose session expired
+      // answers a download with its sign-in page.
+      const answer = Buffer.from(config.ZipPackagesAnswerBase64, "base64");
+      const isZip = answer.length >= 2 && answer[0] === 0x50 && answer[1] === 0x4B;
+      setTimeout(() => {
+        response.writeHead(200, {
+          "Content-Type": isZip ? "application/octet-stream" : "text/html; charset=utf-8",
+          "Content-Length": answer.length
+        });
+        response.end(answer);
+      }, config.ZipPackagesAnswerDelayMilliseconds || 0);
+      return;
+    }
     if (config.DesignerPackageName && !config.AuthRejectedSelectQuerySchemaName && !config.HtmlSelectQuerySchemaName
       && request.method === "POST"
       && (url === "/DataService/json/SyncReply/SelectQuery" || url === "/0/DataService/json/SyncReply/SelectQuery")) {
@@ -1021,6 +1036,14 @@ http.createServer((request, response) => {
 /// background can check its package before the background gallery step.
 /// </param>
 /// <param name="ThemePackageLocked">Whether the package named by <paramref name="ThemePackageName"/> is locked.</param>
+/// <param name="ZipPackagesAnswerBase64">
+/// When set, <c>PackageInstallerService.svc/GetZipPackages</c> answers 200 with these bytes (base64), as a zip when they
+/// start with the zip signature and as an HTML page otherwise, so download-package can be driven with no live site.
+/// Pair it with <paramref name="ThemePackageName"/> for the package-list check.
+/// </param>
+/// <param name="ZipPackagesAnswerDelayMilliseconds">
+/// How long the <c>GetZipPackages</c> answer is held back, so a slow download can be observed (its progress heartbeat).
+/// </param>
 internal sealed record RuntimeDetectionStubServerConfiguration(
 	bool NetCoreHealthEnabled,
 	bool NetFrameworkHealthEnabled,
@@ -1055,7 +1078,9 @@ internal sealed record RuntimeDetectionStubServerConfiguration(
 	string? BackgroundGalleryImageId = null,
 	bool BackgroundGalleryListsRegistration = false,
 	string? ThemePackageName = null,
-	bool ThemePackageLocked = false);
+	bool ThemePackageLocked = false,
+	string? ZipPackagesAnswerBase64 = null,
+	int ZipPackagesAnswerDelayMilliseconds = 0);
 
 /// <summary>
 /// One request served by <see cref="RuntimeDetectionStubServer"/>, as reported by
