@@ -51,6 +51,25 @@ public sealed class ManageUserOptions : EnvironmentOptions {
 	public bool Confirm { get; set; }
 }
 
+/// <summary>
+/// The stable <c>error-code</c> values of <c>manage-user</c> and <c>inspect-user</c>. A caller branches on these, not on
+/// the message text, which stays as it is.
+/// </summary>
+public static class ManageUserErrorCodes {
+	/// <summary>The account ID or login a create names already exists; nothing was written.</summary>
+	public const string AlreadyExists = "already-exists";
+	/// <summary>Creatio refused the call, for example its password policy; the site's text is not shown.</summary>
+	public const string SiteRefused = "site-refused";
+	/// <summary>The call was sent, but the account read back differs from the request; partial changes may exist.</summary>
+	public const string ReadbackDiffers = "readback-differs";
+	/// <summary>An argument or precondition was refused before any write.</summary>
+	public const string Argument = "argument";
+	/// <summary>The site's Creatio version is below the floor for create and password.</summary>
+	public const string Version = "version";
+	/// <summary>Any other failure; partial changes may exist.</summary>
+	public const string Failed = "failed";
+}
+
 /// <summary>Executes validated account operations with safe structured output.</summary>
 public sealed class ManageUserCommand(IAdministrationService administration, ILogger logger, IClioSecretFileReader secrets)
 	: Command<ManageUserOptions> {
@@ -59,8 +78,16 @@ public sealed class ManageUserCommand(IAdministrationService administration, ILo
 	internal const string BothReferencesMessage =
 		"Supply one password reference, password-file or password-env, not both.";
 
+	/// <summary>The <see cref="ManageUserErrorCodes"/> value of the last failed <see cref="Execute"/>; null on success.</summary>
+	public string ErrorCode { get; private set; }
+
+	/// <summary>The last successful <see cref="Execute"/>'s answer, the same JSON it logs; null on failure.</summary>
+	public JsonElement? Result { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(ManageUserOptions options) {
+		ErrorCode = null;
+		Result = null;
 		try {
 			if (options.Action is not ("list" or "lock-status") && !options.Confirm) {
 				throw new ArgumentException("Mutations require --confirm.");
@@ -85,11 +112,18 @@ public sealed class ManageUserCommand(IAdministrationService administration, ILo
 				default: throw new ArgumentException("Unknown user action. Use list, create, update, delete, lock-status, unlock or password.");
 			}
 			logger.WriteInfo(JsonSerializer.Serialize(result));
+			Result = JsonSerializer.SerializeToElement(result);
 			return 0;
 		} catch (Exception ex) when (ex is ArgumentException or AdministrationStateException) {
+			ErrorCode = ex switch {
+				AdministrationConflictException => ManageUserErrorCodes.AlreadyExists,
+				AdministrationStateException => ManageUserErrorCodes.ReadbackDiffers,
+				_ => ManageUserErrorCodes.Argument
+			};
 			logger.WriteError(ex.Message);
 			return 1;
-		} catch (Exception) {
+		} catch (Exception ex) {
+			ErrorCode = ex is AdministrationRefusedException ? ManageUserErrorCodes.SiteRefused : ManageUserErrorCodes.Failed;
 			// Transport and server errors can echo credentials. Never expose their body or inner exception.
 			logger.WriteError("The user operation failed. Check permissions and inspect the account before retrying; partial changes may exist.");
 			return 1;
