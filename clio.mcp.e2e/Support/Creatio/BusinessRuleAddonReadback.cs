@@ -600,15 +600,15 @@ internal static class BusinessRuleAddonReadback {
 		actions.Should().NotBeNullOrEmpty(
 			because: "the persisted cleared-lookup rule should carry its set-values action");
 		JsonArray items = actions!.OfType<JsonObject>().First()["items"]!.AsArray();
+		// This shape is observable only on a live stand, so a surprise here has to be fully readable
+		// from one CI run rather than one field at a time.
+		using AssertionScope scope = new();
 		foreach (string expectedTargetPath in expectedTargetPaths) {
 			JsonObject item = items.OfType<JsonObject>().Single(candidate =>
 				string.Equals(ReadString(candidate["expression"]?["path"]), expectedTargetPath, StringComparison.Ordinal));
 
 			JsonObject value = item["value"]!.AsObject();
 			string payload = value.ToJsonString();
-			// One scope per target, and the persisted payload in every message: this shape is only
-			// observable on a live stand, so a surprise here has to be readable from one CI run.
-			using AssertionScope scope = new();
 			ReadString(value["typeName"]).Should().Be(
 				"Terrasoft.Core.BusinessRules.Models.Expressions.BusinessRuleEmptyValueExpression",
 				because: "clearing a lookup is carried by the empty-value expression class; a null value would be dropped from the payload. Persisted: {0}",
