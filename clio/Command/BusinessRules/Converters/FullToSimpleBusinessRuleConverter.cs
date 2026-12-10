@@ -161,7 +161,9 @@ internal static class FullToSimpleBusinessRuleConverter {
 		};
 	}
 
-	private static BusinessRuleExpression ConvertExpression(JsonObject expressionObject) {
+	private static BusinessRuleExpression ConvertExpression(
+		JsonObject expressionObject,
+		bool isSetValuesValue = false) {
 		string typeName = GetString(expressionObject, TypeNameProperty) ?? string.Empty;
 		string type = GetString(expressionObject, "type") ?? string.Empty;
 		string? uId = GetString(expressionObject, "uId");
@@ -198,8 +200,21 @@ internal static class FullToSimpleBusinessRuleConverter {
 			};
 		}
 
+		if (isSetValuesValue
+			&& string.Equals(typeName, BusinessRuleEmptyValueExpressionTypeName, StringComparison.Ordinal)) {
+			// Matched on typeName before the generic Const fallback, and the stored all-zeros GUID is dropped:
+			// returning it would hand the caller a record Id to re-send for a value that means "cleared". Today
+			// that still round-trips, because an all-zeros GUID on a Lookup is read as empty; once the
+			// clearable set widens past Lookup it would not - a Text target would take it as the literal
+			// string and write it into the field instead of emptying it (ENG-106293). Scoped to the value of a
+			// set-values item, matching the write side: a condition operand is never cleared, so one stored
+			// against a condition keeps its payload and stays re-submittable.
+			return new BusinessRuleExpression(ConstExpressionType, value: null) {
+				UId = uId
+			};
+		}
+
 		if (string.Equals(typeName, BusinessRuleValueExpressionTypeName, StringComparison.Ordinal)
-			|| string.Equals(typeName, BusinessRuleEmptyValueExpressionTypeName, StringComparison.Ordinal)
 			|| string.Equals(type, ConstExpressionType, StringComparison.OrdinalIgnoreCase)) {
 			return new BusinessRuleExpression(ConstExpressionType, value: ToJsonElement(expressionObject[ValueProperty])) {
 				UId = uId
@@ -314,7 +329,8 @@ internal static class FullToSimpleBusinessRuleConverter {
 				?? throw new InvalidOperationException("set-values item has no expression."));
 			BusinessRuleExpression value = ConvertExpression(
 				itemObject[ValueProperty] as JsonObject
-				?? throw new InvalidOperationException("set-values item has no value."));
+				?? throw new InvalidOperationException("set-values item has no value."),
+				isSetValuesValue: true);
 			items.Add(new BusinessRuleSetValueItem(expression, value) {
 				UId = GetString(itemObject, "uId")
 			});

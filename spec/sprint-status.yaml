@@ -5348,6 +5348,99 @@ stories:
     depends_on: []
     blocks:
       - story-eng-91849-timer-start-element-4
+
+  # business-rule-set-values-empty-value (ENG-106293), added 2026-12-08.
+  # Upstream artifact is a SPEC from /bmad-spec, not a full PRD; there is no ADR - the design decision is recorded
+  # inside the spec (C1 reuse BusinessRuleEmptyValueExpression; Non-goals: no Empty type token, no clear-values action).
+  # The `adr:` key is therefore absent from these rows on purpose. `test_plan:` points at the qa-planner output
+  # (Phase 4), written 2026-12-08.
+  # GATE: story 4 is a live-stand verification (CAP-05). No type beyond Lookup may be admitted to the clearable set
+  # until story 4 records a runtime result for it; an unverified type stays refused.
+  # C7: story 3 carries a companion pull request in the `clio-knowledge` repository (libraryVersion + sequence bump);
+  # it cannot be satisfied inside this repository and must not be dropped when the clio PR merges.
+  - id: story-business-rule-set-values-empty-value-1
+    title: "A set-values item can clear a Lookup"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-1.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on: []
+    blocks:
+      - story-business-rule-set-values-empty-value-2
+      - story-business-rule-set-values-empty-value-3
+      - story-business-rule-set-values-empty-value-4
+  - id: story-business-rule-set-values-empty-value-2
+    title: "The empty value survives read then update"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: S
+    status: review
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-2.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+    blocks:
+      - story-business-rule-set-values-empty-value-4
+    note: >-
+      C4: the apply-filter clear/populate child-rule collapse must be pinned by a test when FullToSimple's
+      empty-value mapping changes.
+  - id: story-business-rule-set-values-empty-value-3
+    title: "An agent finds the empty form on the first attempt"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio + clio-knowledge"
+    size: M
+    status: review
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-3.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+    blocks: []
+    note: >-
+      Two pull requests. The clio half (MCP [Description] text, tool-contract text, rejection-message review)
+      rides in the story-1 pull request rather than its own, so the server and the contract that describes it
+      can never ship apart - that sequencing hazard was the reason this row blocked story 1's release.
+      The clio-knowledge one is Advance-Technologies-Foundation/clio-knowledge#399 (business-rules article
+      set-then-clear example, routing entry, libraryVersion 1.15.317 -> 1.15.318, C7). Both are open and
+      linked from each other, but they cannot merge together: review required the article to name the
+      minimum clio version inline, and that version exists only after #2063 is released. #399 holds a
+      placeholder its own publish gate refuses. Order: merge #2063, release, write the released version
+      into #399, merge it. The tool contract carries the clearing form meanwhile, so only get-guidance
+      lags.
+  - id: story-business-rule-set-values-empty-value-4
+    title: "Prove the field clears at runtime, then decide which types may clear"
+    feature: "business-rule-set-values-empty-value"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-106293
+    file: spec/stories/story-business-rule-set-values-empty-value-4.md
+    prd: spec/prd/spec-business-rule-set-values-empty-value.md
+    test_plan: spec/test-plans/tp-business-rule-set-values-empty-value.md
+    depends_on:
+      - story-business-rule-set-values-empty-value-1
+      - story-business-rule-set-values-empty-value-2
+    blocks: []
+    note: >-
+      2026-12-10, stand semse-a (SEMSE 10.3.1408): criterion 2 observed end to end - ticking the Boolean
+      driver filled the Lookup, unticking visibly cleared it, and both states were read back over OData,
+      the cleared one as the all-zeros GUID. Criteria 1 and 3 observed twice. Criterion 4 exercised with
+      the pin temporarily widened: the platform refused to save a MediumText or DateTime clear at all, so
+      NOTHING widened - the clearable set stays Lookup only, no clio source changed, and the story-3
+      article stays correct. Two traps recorded under docs/knowledge/Command/: the pin matches the
+      resolved column type (a Text250 column is MediumText, never Text), and widening the pin alone is
+      not enough. An earlier attempt on localEnv could not reach any record page - that stand carries a
+      non-stock Shell build on which even the stock Contacts card fails to render.
+      Still standing for anyone who returns to this: widening beyond Lookup needs a stand result of its
+      own and, if the call is not obvious, spec/adr/adr-business-rule-set-values-empty-value.md first.
+
   # --- eng-109311-printable-package-binding (ENG-109311 clio: create the package data binding of an MS Word printable automatically (row, table parts, template file)) - added 2026-12-09 ---
   # note: merge order clio -> clio-knowledge before the clio release; flips to knowledge first if word-printable is split (ADR D11)
   - id: story-eng-109311-printable-package-binding-1

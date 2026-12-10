@@ -1973,6 +1973,243 @@ public sealed class SimpleToFullBusinessRuleConverterTests {
 		};
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Emits the platform empty-value expression for every spelling of an empty set-values constant on a Lookup target.")]
+	[TestCase((string?)null)]
+	[TestCase("null")]
+	[TestCase("\"00000000-0000-0000-0000-000000000000\"")]
+	public void ToMetadata_Should_Emit_Empty_Value_Expression_For_Cleared_Lookup(string? rawValue) {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		BusinessRule rule = CreateClearLookupRule("Owner", rawValue);
+
+		// Act
+		BusinessRuleMetadataDto metadata = SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, rule, "UsrTask");
+
+		// Assert
+		BusinessRuleExpressionMetadataDto value = SingleSetValueItem(metadata).Value;
+		value.TypeName.Should().Be(BusinessRuleConstants.BusinessRuleEmptyValueExpressionTypeName,
+			because: "emptiness rides on the expression class: the platform type vocabulary has no Empty member");
+		value.Type.Should().Be("Const",
+			because: "the empty-value expression stays a Const expression on the wire");
+		value.DataValueTypeName.Should().Be("Lookup",
+			because: "the cleared target keeps its lookup data value type");
+		value.Value.Should().Be(Guid.Empty.ToString(),
+			because: "the platform stores the all-zeros GUID as the empty lookup payload");
+		value.ReferenceSchemaName.Should().BeNull(
+			because: "the apply-filter clear child emits no referenceSchemaName and the user-authored item must match it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Emits the same empty-value expression for an omitted value, an explicit JSON null and the all-zeros GUID.")]
+	public void ToMetadata_Should_Emit_Identical_Expression_For_Every_Empty_Spelling() {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+
+		// Act
+		string omitted = SerializeWithoutUId(SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, CreateClearLookupRule("Owner", null), "UsrTask")).Value);
+		string explicitNull = SerializeWithoutUId(SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, CreateClearLookupRule("Owner", "null"), "UsrTask")).Value);
+		string zeroGuid = SerializeWithoutUId(SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(
+				columnMap,
+				CreateClearLookupRule("Owner", "\"00000000-0000-0000-0000-000000000000\""),
+				"UsrTask")).Value);
+
+		// Assert
+		explicitNull.Should().Be(omitted,
+			because: "a JSON null and an omitted value reach the converter as the same input and must emit the same metadata");
+		zeroGuid.Should().Be(omitted,
+			because: "the all-zeros GUID is the same request to clear the lookup, spelled the way the platform stores it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Serializes a cleared lookup with the empty-value typeName and a non-null value payload.")]
+	public void ToMetadata_Should_Serialize_Cleared_Lookup_With_Non_Null_Value() {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		BusinessRule rule = CreateClearLookupRule("Owner", null);
+
+		// Act
+		BusinessRuleMetadataDto metadata = SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, rule, "UsrTask");
+		JsonElement serialized = JsonSerializer.SerializeToElement(
+			SingleSetValueItem(metadata).Value, BusinessRuleConstants.JsonOptions);
+
+		// Assert
+		serialized.GetProperty("typeName").GetString().Should()
+			.Be(BusinessRuleConstants.BusinessRuleEmptyValueExpressionTypeName,
+				because: "the outgoing payload must carry the empty-value expression class");
+		serialized.TryGetProperty("value", out JsonElement value).Should().BeTrue(
+			because: "JsonOptions drops a null value, so nothing may travel as a serialized null");
+		value.ValueKind.Should().Be(JsonValueKind.String,
+			because: "the empty lookup payload is the all-zeros GUID string, not a JSON null");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Emits a cleared lookup expression that matches the apply-filter clear child byte for byte.")]
+	public void ToMetadata_Should_Emit_Cleared_Lookup_Matching_ApplyFilter_Clear_Child() {
+		// Arrange
+		IReadOnlyDictionary<string, BusinessRuleAttributeDescriptor> attributeMap =
+			new Dictionary<string, BusinessRuleAttributeDescriptor>(StringComparer.Ordinal) {
+				["Status"] = new("Status", "Text", null),
+				["City"] = new("City", "Lookup", "City"),
+				["Country"] = new("Country", "Lookup", "Country"),
+				["City.Country"] = new("City.Country", "Lookup", "Country")
+			};
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("City", 10, "City"));
+		BusinessRule applyFilterRule = new(
+			"Filter city by country",
+			new BusinessRuleConditionGroup(
+				"AND",
+				[
+					new BusinessRuleCondition(
+						new BusinessRuleExpression("AttributeValue", "Status"),
+						"equal",
+						new BusinessRuleExpression("Const", null, Json("Draft")))
+				]),
+			[
+				new ApplyFilterBusinessRuleAction("City", "Country", "Country", null, clearValue: true, populateValue: false)
+			]);
+
+		// Act
+		string userAuthored = SerializeWithoutUId(SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, CreateClearLookupRule("City", null), "UsrOrder")).Value);
+		IReadOnlyList<BusinessRuleMetadataDto> applyFilterMetadata =
+			SimpleToFullBusinessRuleConverter.ToEntityMetadata(attributeMap, applyFilterRule, "UsrOrder");
+		string autogeneratedChild = SerializeWithoutUId(SingleSetValueItem(applyFilterMetadata[1]).Value);
+
+		// Assert
+		userAuthored.Should().Be(autogeneratedChild,
+			because: "the only shape proven against a live environment is the one apply-filter already emits, so a user-authored clear must be indistinguishable from it");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps emitting an ordinary value expression with a reference schema for a real lookup GUID.")]
+	public void ToMetadata_Should_Emit_Value_Expression_For_Real_Lookup_Guid() {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		BusinessRule rule = CreateClearLookupRule("Owner", "\"11111111-1111-1111-1111-111111111111\"");
+
+		// Act
+		BusinessRuleMetadataDto metadata = SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, rule, "UsrTask");
+
+		// Assert
+		BusinessRuleExpressionMetadataDto value = SingleSetValueItem(metadata).Value;
+		value.TypeName.Should().Be(BusinessRuleConstants.BusinessRuleValueExpressionTypeName,
+			because: "the empty branch must key on the empty form only and never swallow an ordinary lookup constant");
+		value.ReferenceSchemaName.Should().Be("Contact",
+			because: "an ordinary lookup constant still carries the target reference schema");
+		JsonSerializer.SerializeToElement(value, BusinessRuleConstants.JsonOptions)
+			.GetProperty("value").GetString().Should().Be("11111111-1111-1111-1111-111111111111",
+				because: "a real record Id is assigned unchanged");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses to emit an empty-value expression for a target type that is not in the clearable set.")]
+	[TestCase(1, "TextResult")]
+	[TestCase(8, "StartDate")]
+	[TestCase(12, "Completed")]
+	public void ToMetadata_Should_Reject_Empty_Value_For_Target_Type_Outside_The_Clearable_Set(
+		int dataValueType,
+		string columnName) {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn(columnName, dataValueType));
+		BusinessRule rule = CreateClearLookupRule(columnName, null);
+
+		// Act
+		Action act = () => SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, rule, "UsrTask");
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(
+			because: "the validator gate lives in another class; the emitter must refuse a type it cannot represent instead of stamping the Lookup type onto another column");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Preserves a caller-supplied block uId on a cleared lookup and mints a fresh one when none is supplied.")]
+	public void ToMetadata_Should_Preserve_Supplied_Block_UId_On_Cleared_Lookup() {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		string suppliedUId = "33333333-3333-3333-3333-333333333333";
+		BusinessRule suppliedRule = CreateClearLookupRule("Owner", null, suppliedUId);
+
+		// Act
+		string preserved = SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, suppliedRule, "UsrTask")).Value.UId;
+		string firstGenerated = SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, CreateClearLookupRule("Owner", null), "UsrTask")).Value.UId;
+		string secondGenerated = SingleSetValueItem(
+			SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, CreateClearLookupRule("Owner", null), "UsrTask")).Value.UId;
+
+		// Assert
+		preserved.Should().Be(suppliedUId,
+			because: "a block uId read back from the server must survive an update or the rule loses block identity");
+		Guid.TryParse(firstGenerated, out Guid parsed).Should().BeTrue(
+			because: "an absent uId must still produce a parseable block identity");
+		parsed.Should().NotBe(Guid.Empty,
+			because: "a minted block identity must not be the empty GUID");
+		secondGenerated.Should().NotBe(firstGenerated,
+			because: "each minted block identity must be distinct, as the apply-filter clear child relies on");
+	}
+
+	private static BusinessRule CreateClearLookupRule(string targetPath, string? rawValue, string? valueUId = null) =>
+		new(
+			"Clear the lookup",
+			new BusinessRuleConditionGroup(
+				"AND",
+				[
+					new BusinessRuleCondition(
+						new BusinessRuleExpression("AttributeValue", "Status", null),
+						"equal",
+						new BusinessRuleExpression("Const", null, Json("Draft")))
+				]),
+			[
+				new SetValuesBusinessRuleAction(
+					new List<BusinessRuleSetValueItem> {
+						new(
+							new BusinessRuleExpression("AttributeValue", targetPath, null),
+							new BusinessRuleExpression("Const", null, rawValue is null ? null : JsonRaw(rawValue)) {
+								UId = valueUId
+							})
+					})
+			]);
+
+	private static BusinessRuleSetValueItemMetadataDto SingleSetValueItem(BusinessRuleMetadataDto metadata) {
+		FieldSelectionBusinessRuleActionMetadataDto action = metadata.Cases.Single().Actions.Single()
+			.Should().BeOfType<FieldSelectionBusinessRuleActionMetadataDto>(
+				because: "a set-values action persists as field-selection metadata").Subject;
+		return ((List<BusinessRuleSetValueItemMetadataDto>)action.Items!).Single();
+	}
+
+	private static string SerializeWithoutUId(BusinessRuleExpressionMetadataDto expression) {
+		JsonNode? node = JsonSerializer.SerializeToNode(expression, BusinessRuleConstants.JsonOptions);
+		// Both producers mint their own uId, so a raw comparison would be flaky and get weakened
+		// rather than fixed - drop the field before comparing the shapes.
+		node!.AsObject().Remove("uId");
+		return node.ToJsonString();
+	}
+
 	private static BusinessRule CreateFormulaRule(string targetPath, string formula) =>
 		new(
 			"Formula rule",

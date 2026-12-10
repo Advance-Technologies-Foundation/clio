@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Clio.Common;
 using Clio.Package;
 using static Clio.Command.BusinessRules.BusinessRuleConstants;
+using static Clio.Command.BusinessRules.BusinessRuleHelpers;
 
 namespace Clio.Command.BusinessRules;
 
@@ -108,6 +109,15 @@ internal sealed class BusinessRuleLookupReferenceValidator(
 			|| !IsConstExpression(item.Value)
 			|| item.Value.Value is null
 			|| string.IsNullOrWhiteSpace(item.Expression?.Path)) {
+			return false;
+		}
+
+		if (IsEmptyGuidValue(item.Value.Value.Value)) {
+			// An all-zeros Id is the marker a set-values item uses to clear its target, never a record to
+			// resolve, so probing for it would raise the misleading not-found that sent agents hunting for an
+			// Id (ENG-106293). Checked before the reference is built, so clearing a lookup whose reference
+			// schema cannot be resolved is not reported as unresolved metadata either. Scoped to the action
+			// path: the same Id in a condition is still probed.
 			return false;
 		}
 

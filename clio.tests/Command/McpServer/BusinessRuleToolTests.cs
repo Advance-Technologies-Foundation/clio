@@ -783,6 +783,31 @@ public sealed class BusinessRuleToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("States in the Const value description how an empty value clears a Lookup target.")]
+	public void BusinessRuleExpression_Value_Description_Should_State_The_Empty_Form() {
+		// Arrange
+		string description = typeof(BusinessRuleExpression)
+			.GetProperty(nameof(BusinessRuleExpression.Value))!
+			.GetCustomAttribute<ComponentDescriptionAttribute>()!.Description;
+
+		// Act
+		string normalized = description.ToLowerInvariant();
+
+		// Assert
+		// Single words, not a phrase: the facts have to be present, but a test that pins the phrasing gets
+		// rewritten rather than heeded the first time someone improves the prose.
+		normalized.Should().Contain("clear",
+			because: "ENG-106293 was a discoverability failure: an agent reading this description must find the clearing form without trial and error");
+		normalized.Should().Contain("null",
+			because: "an explicit null is one of the two spellings of an empty value");
+		normalized.Should().Contain("omit",
+			because: "an omitted value is the other spelling and reaches the validator as the same input");
+		normalized.Should().Contain("condition",
+			because: "this description is shared with condition operands, which are never cleared - saying so is what keeps the contract from contradicting the server again");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("States in the create-page-business-rules rules description which condition attributes are accepted and which are rejected.")]
 	public void PageBusinessRuleCreate_Rules_Description_Should_State_Accepted_And_Rejected_Attributes() {
 		// Arrange

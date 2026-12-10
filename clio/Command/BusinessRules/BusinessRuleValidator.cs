@@ -307,8 +307,9 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		}
 
 		if (string.Equals(item.Value.Type, ConstExpressionType, StringComparison.OrdinalIgnoreCase)) {
-			if (item.Value.Value is null) {
-				throw new ArgumentException("rule.actions[*].items[*].value.value is required when value.type is 'Const'.");
+			if (IsEmptySetValueConstant(item.Value.Value, targetDataValueTypeName)) {
+				ValidateClearableTarget(targetDataValueTypeName);
+				return;
 			}
 
 			ValidateSetValueConstant(item.Value.Value.Value, targetDataValueTypeName);
@@ -330,6 +331,17 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		}
 
 		throw new ArgumentException("rule.actions[*].items[*].value.type must be 'Const', 'Formula', or 'AttributeValue'.");
+	}
+
+	private static void ValidateClearableTarget(string targetDataValueTypeName) {
+		if (ClearableSetValueDataValueTypeNames.Contains(targetDataValueTypeName)) {
+			return;
+		}
+
+		throw new ArgumentException(
+			"rule.actions[*].items[*].value.value is required when value.type is 'Const'. An empty value "
+			+ "(null, omitted, or the all-zeros GUID) clears the target and is currently supported for "
+			+ $"{ClearableSetValueDataValueTypesDescription} targets only.");
 	}
 
 	private static void ValidateSetValueFormula(
@@ -369,7 +381,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 	}
 
 	private static Action<JsonElement> ResolveSetValueConstantValidator(string targetDataValueTypeName) {
-		if (string.Equals(targetDataValueTypeName, "Lookup", StringComparison.Ordinal)) {
+		if (IsLookupDataValueType(targetDataValueTypeName)) {
 			return value => ValidateGuidString(value,
 				"rule.actions[*].items[*].value.value must be a GUID string when the target attribute is a Lookup.");
 		}
@@ -603,7 +615,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 	private static void ValidateConstantValue(JsonElement value, OperandType valueType, string fieldName) {
 		string dataValueTypeName = valueType.DataValueTypeName;
 		switch (dataValueTypeName) {
-			case "Lookup":
+			case LookupDataValueTypeName:
 				ValidateGuidString(value, $"{fieldName}.value must be a GUID string when compared against a Lookup operand.");
 				return;
 			case "Guid":
@@ -646,7 +658,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 	}
 
 	private static bool IsLookupValueType(OperandType type) =>
-		string.Equals(type.DataValueTypeName, "Lookup", StringComparison.OrdinalIgnoreCase);
+		string.Equals(type.DataValueTypeName, LookupDataValueTypeName, StringComparison.OrdinalIgnoreCase);
 
 	private static string Describe(OperandType type) =>
 		string.IsNullOrWhiteSpace(type.ReferenceSchemaName)
@@ -672,7 +684,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 
 		public OperandType AsValueType() =>
 			string.Equals(DataValueTypeName, "ObjectList", StringComparison.OrdinalIgnoreCase)
-				? new OperandType("Lookup", ReferenceSchemaName)
+				? new OperandType(LookupDataValueTypeName, ReferenceSchemaName)
 				: this;
 	}
 
@@ -829,7 +841,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 		BusinessRuleAttributeDescriptor descriptor,
 		string path,
 		string fieldName) {
-		if (!string.Equals(descriptor.DataValueTypeName, "Lookup", StringComparison.OrdinalIgnoreCase)) {
+		if (!string.Equals(descriptor.DataValueTypeName, LookupDataValueTypeName, StringComparison.OrdinalIgnoreCase)) {
 			throw new ArgumentException($"Attribute '{path}' in {fieldName} must be a Lookup.");
 		}
 
@@ -846,7 +858,7 @@ internal sealed class BusinessRuleValidator(IBusinessRuleLookupReferenceValidato
 				$"apply-filter compares target path '{leftDescriptor.Path}' ({leftDescriptor.DataValueTypeName}) to source path '{rightDescriptor.Path}' ({rightDescriptor.DataValueTypeName}). Both sides must have the same data value type.");
 		}
 
-		if (string.Equals(leftDescriptor.DataValueTypeName, "Lookup", StringComparison.OrdinalIgnoreCase)
+		if (string.Equals(leftDescriptor.DataValueTypeName, LookupDataValueTypeName, StringComparison.OrdinalIgnoreCase)
 			&& !string.Equals(leftDescriptor.ReferenceSchemaName, rightDescriptor.ReferenceSchemaName, StringComparison.OrdinalIgnoreCase)) {
 			throw new ArgumentException(
 				$"apply-filter compares lookup path '{leftDescriptor.Path}' ({leftDescriptor.ReferenceSchemaName}) to '{rightDescriptor.Path}' ({rightDescriptor.ReferenceSchemaName}). Both lookup sides must reference the same schema.");

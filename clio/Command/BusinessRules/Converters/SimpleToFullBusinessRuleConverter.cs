@@ -402,6 +402,18 @@ internal static class SimpleToFullBusinessRuleConverter {
 				item.Value.UId);
 		}
 
+		if (IsEmptySetValueConstant(item.Value.Value, dataValueTypeName)) {
+			if (!ClearableSetValueDataValueTypeNames.Contains(dataValueTypeName)) {
+				// The validator is the gate, but it is a different class on a different call: without this the
+				// converter would stamp a Lookup type onto another column and the rule would save, report
+				// success and never clear the field.
+				throw new InvalidOperationException(
+					$"Clearing a set-values target is not supported for data value type '{dataValueTypeName}'.");
+			}
+
+			return BuildEmptyValueExpression(item.Value.UId, dataValueTypeName);
+		}
+
 		object? value = ConvertJsonElement(item.Value.Value!.Value, dataValueTypeName);
 		return new BusinessRuleExpressionMetadataDto {
 			TypeName = BusinessRuleValueExpressionTypeName,
@@ -607,7 +619,7 @@ internal static class SimpleToFullBusinessRuleConverter {
 									UId = Guid.NewGuid().ToString(),
 									Enabled = true,
 									Expression = BuildAttributeExpression(targetDescriptor, action.Target, targetDescriptor.DataValueTypeName, true),
-									Value = BuildEmptyLookupExpression()
+									Value = BuildEmptyValueExpression()
 								}
 							}
 						}
@@ -706,18 +718,20 @@ internal static class SimpleToFullBusinessRuleConverter {
 			TypeName = BusinessRuleFilterLookupExpressionTypeName,
 			UId = Guid.NewGuid().ToString(),
 			Type = ConstExpressionType,
-			DataValueTypeName = "Lookup",
+			DataValueTypeName = LookupDataValueTypeName,
 			ReferenceSchemaName = descriptor.ReferenceSchemaName,
 			Path = path,
 			FilterExpression = string.IsNullOrWhiteSpace(filterExpression) ? "null" : filterExpression
 		};
 
-	private static BusinessRuleExpressionMetadataDto BuildEmptyLookupExpression() =>
+	private static BusinessRuleExpressionMetadataDto BuildEmptyValueExpression(
+		string? uId = null,
+		string dataValueTypeName = LookupDataValueTypeName) =>
 		new() {
 			TypeName = BusinessRuleEmptyValueExpressionTypeName,
-			UId = Guid.NewGuid().ToString(),
+			UId = ResolveBlockUId(uId),
 			Type = ConstExpressionType,
-			DataValueTypeName = "Lookup",
+			DataValueTypeName = dataValueTypeName,
 			Value = Guid.Empty.ToString()
 		};
 
