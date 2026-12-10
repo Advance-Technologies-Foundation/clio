@@ -296,6 +296,80 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			Arg.Is<KnowledgeSourceConfiguration>(source => source.Location == GitHubApiBase));
 	}
 
+	[Test]
+	[Description("A path prefix given without a trailing slash is kept: the release request still goes under /kb/.")]
+	public void Retrieve_ShouldKeepThePathPrefix_WhenTheBaseUrlHasNoTrailingSlash() {
+		// Arrange
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl));
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request(baseUrl: "http://127.0.0.1:41234/kb"));
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
+			because: "a host may set the prefix with or without the trailing slash");
+		api.Requests[0].Url.Should().Be(LatestUrl, because: "the prefix is not dropped from the release request");
+	}
+
+	[Test]
+	[Description("A repair asks for its exact tag and never sends If-None-Match, even when the update holds an entity tag.")]
+	public void Retrieve_ShouldSendNoEntityTag_WhenRepairingAnInstalledRevision() {
+		// Arrange
+		const string entityTag = "\"pinned-1.15.317\"";
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(AssetUrl)) { EntityTag = entityTag };
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request(catalogFingerprint: entityTag,
+			exactRevision: PinnedTag));
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
+			because: "a 304 would leave the damaged revision unrepaired");
+		api.Requests[0].IfNoneMatch.Should().BeNull(because: "a repair's tag request is never conditional");
+	}
+
+	[Test]
+	[Description("Any loopback host is accepted for the asset: with a 127.0.0.1 base, a localhost asset on the same scheme and port is downloaded.")]
+	public void Retrieve_ShouldAcceptTheAsset_WhenItIsOnAnotherLoopbackHostWithTheSameSchemeAndPort() {
+		// Arrange
+		const string localhostAsset = "http://localhost:41234/kb/assets/clio-knowledge-bundle.zip";
+		using LoopbackReleasesApi api = new(CreateMinimalReleaseJson(localhostAsset)) { ServedAsset = localhostAsset };
+		KnowledgeGitHubReleaseTransport transport = api.Transport();
+
+		// Act
+		KnowledgeTransportResult result = transport.Retrieve(Request());
+
+		// Assert
+		result.Status.Should().Be(KnowledgeTransportStatus.Downloaded,
+			because: "127.0.0.1 and localhost are the same loopback server to a host");
+		api.Requests.Select(request => request.Url).Should().Equal([LatestUrl, localhostAsset],
+			because: "the asset is requested where the release declares it");
+	}
+
+	[Test]
+	[Description("A curated Git override saved in the clio home wins over the variable: a start with the variable set leaves it untouched.")]
+	public void Prepare_ShouldKeepTheSavedGitOverride_WhenTheVariableIsSet() {
+		// Arrange
+		ISettingsRepository settings = SettingsWith(new KnowledgeSourceConfiguration {
+			LibraryId = CuratedKnowledgeSourceDefaults.LibraryId,
+			Type = KnowledgeSourceType.Git,
+			Location = CuratedKnowledgeSourceDefaults.GitRepositoryLocation,
+			Priority = CuratedKnowledgeSourceDefaults.Priority,
+			Participation = KnowledgeSourceParticipation.Authoritative
+		});
+		ICuratedKnowledgeBootstrapService service = BootstrapService(settings);
+		using EnvironmentVariableScope scope = new(Variable, LoopbackBase);
+
+		// Act
+		CuratedKnowledgeBootstrapResult result = service.Prepare();
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a saved Git override is a valid configuration, not a failure");
+		settings.DidNotReceive().EnsureKnowledgeSource(Arg.Any<string>(), Arg.Any<KnowledgeSourceConfiguration>());
+	}
+
 	private static KnowledgeSourceConfiguration SourceResolvedWith(string? variableValue) {
 		using EnvironmentVariableScope scope = new(Variable, variableValue);
 		return CuratedKnowledgeSourceDefaults.CreateConfiguration();
@@ -320,8 +394,9 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 			Substitute.For<IKnowledgeSourceManagementService>(),
 			TimeProvider.System);
 
-	private static KnowledgeTransportRequest Request(string? catalogFingerprint = null, string? exactRevision = null) {
-		using EnvironmentVariableScope scope = new(Variable, LoopbackBase);
+	private static KnowledgeTransportRequest Request(string? catalogFingerprint = null, string? exactRevision = null,
+		string baseUrl = LoopbackBase) {
+		using EnvironmentVariableScope scope = new(Variable, baseUrl);
 		return new KnowledgeTransportRequest(
 			"creatio-curated",
 			CuratedKnowledgeSourceDefaults.CreateConfiguration(),
@@ -379,6 +454,8 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 
 		internal string? AssetRedirect { get; init; }
 
+		internal string ServedAsset { get; init; } = AssetUrl;
+
 		internal IReadOnlyList<RecordedRequest> Requests {
 			get {
 				lock (_requests) {
@@ -427,7 +504,7 @@ public sealed class CuratedKnowledgeLocationOverrideContractTests {
 				redirect.Headers.Location = new Uri(AssetRedirect, UriKind.Absolute);
 				return Task.FromResult(redirect);
 			}
-			if (url == AssetUrl || url == AssetRedirect) {
+			if (url == ServedAsset || url == AssetRedirect) {
 				return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
 					Content = new ByteArrayContent(BundleBytes)
 				});

@@ -61,7 +61,9 @@ internal static class CuratedKnowledgeSourceDefaults {
 	/// guidance read starts, use the saved location. A server started without the variable on the same
 	/// home therefore points the source back at GitHub, a curated Git override saved there takes
 	/// precedence over the variable, and the cache and its forward-only sequence high-water mark are shared
-	/// too; a host that pins a bundle runs clio with its own <c>CLIO_HOME</c>.
+	/// too. A home that already accepted a newer bundle refuses an older pin at every update check, downloading
+	/// the asset again each time, warns once per process, and after three days without a completed check reports
+	/// the source as stale; a host that pins a bundle runs clio with its own <c>CLIO_HOME</c>.
 	/// </para>
 	/// <para>
 	/// The name, the accepted values and the requests clio sends to that URL are a contract with such

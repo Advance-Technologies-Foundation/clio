@@ -118,7 +118,9 @@ A host that embeds clio can pin the built-in source to a published bundle it ser
   `mcp-http` started on the same home without the variable points the source back at GitHub, and a
   curated Git override saved in the home takes precedence over the variable. The cache is kept in that
   home too, and its bundle sequence only moves forward: a home that already accepted a newer bundle
-  refuses an older pin, keeps serving the newer one and reports the refusal at its next update check.
+  keeps serving it and refuses an older pin at every update check, downloading the asset again each
+  time. It warns once per process, and after three days without a completed check it reports the
+  source as stale.
   Run clio with the host's own `CLIO_HOME`.
 
 This variable, the values it accepts and these requests are a supported contract.
