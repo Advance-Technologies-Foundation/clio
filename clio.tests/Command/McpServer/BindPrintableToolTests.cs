@@ -50,7 +50,7 @@ public sealed class BindPrintableToolTests : BaseClioModuleTests {
 
 	private static PrintableBindingReceipt Receipt() => new("UsrTarget",
 		[new EntityPrintableBinding("Contact", "SysModuleReport_Contact", null,
-			[new BoundPrintable(Guid.Parse(PrintableId), "Contact card", 0)], 1, "2025-12-09T10:00:00Z", null)],
+			[new BoundPrintable(Guid.Parse(PrintableId), "Contact card", 0, "ab12")], 1, "2025-12-09T10:00:00Z", null)],
 		[], [], []);
 
 	private BindPrintableTool Tool() => new(Container.GetRequiredService<ILogger>(), _resolver);

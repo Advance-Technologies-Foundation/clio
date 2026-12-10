@@ -42,8 +42,9 @@ To drop printables, run delete-data-binding-db on both bindings, then bind-print
 ids to keep. remove-data-binding-row-db deletes the live printable, so it is not a removal
 route.
 
-Prints a JSON receipt with the bindings per entity, the bound printables, the new
-ModifiedOnUtc, the package dependency change and the warnings.
+Prints a JSON receipt with the bindings per entity, the bound printables with the SHA-256 of
+each stored template (template-sha256), the new ModifiedOnUtc of each binding (UTC), the package
+dependency change and the warnings.
 
 MCP: bind-printable through clio-run, with environment-name, package-name and printable-id
 (an array of strings) or entity-name.

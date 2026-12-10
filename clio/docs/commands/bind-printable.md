@@ -164,9 +164,10 @@ included.
 ## Output
 
 The CLI prints a JSON receipt: `package`, `bindings` (per entity: `entity`, `report-binding`,
-`table-binding`, `printables` with `id`, `caption` and `table-part-count`, `bound-printable-count`,
-`report-modified-on-utc`, `table-modified-on-utc`), `dependencies-added`, `dependencies-removed` and
-`warnings`. The warnings include the environment's own save warnings when the MCP tool runs it.
+`table-binding`, `printables` with `id`, `caption`, `table-part-count` and `template-sha256`,
+`bound-printable-count`, `report-modified-on-utc`, `table-modified-on-utc`), `dependencies-added`,
+`dependencies-removed` and `warnings`. `template-sha256` is the SHA-256 (lowercase hex) of the template the
+binding stores, which the post-check compared with the printable's live template. The two times are UTC. The warnings include the environment's own save warnings when the MCP tool runs it.
 
 ## MCP
 

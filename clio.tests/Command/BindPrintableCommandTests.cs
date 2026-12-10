@@ -1034,8 +1034,10 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 		receipt.Package.Should().Be(FakeEnvironment.TargetName, because: "the receipt names the target");
 		EntityPrintableBinding binding = receipt.Bindings.Should().ContainSingle(because: "one entity was bound").Subject;
 		binding.Should().BeEquivalentTo(new EntityPrintableBinding("Contact", ReportContact, TableContact,
-				[new BoundPrintable(printable.Id, "Contact card", 2)], 1, "2025-12-09T10:00:00Z", "2025-12-09T10:01:00Z"),
-			because: "the receipt carries the binding names, the printables, the count and the converted ModifiedOn values");
+				[new BoundPrintable(printable.Id, "Contact card", 2, PrintableTestData.Sha256(_env.Templates[printable.Id]))],
+				1, "2025-12-09T10:00:00Z", "2025-12-09T10:01:00Z"),
+			because: "the receipt carries the binding names, the printables with the stored template's hash, the count and "
+				+ "the converted ModifiedOn values");
 		receipt.DependenciesAdded.Should().BeEmpty(because: "no dependency changed");
 		receipt.DependenciesRemoved.Should().BeEmpty(because: "no dependency changed");
 		receipt.Warnings.Should().BeEmpty(because: "a clean bind has no warnings");

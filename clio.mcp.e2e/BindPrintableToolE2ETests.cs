@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -90,6 +91,13 @@ public sealed class BindPrintableToolE2ETests : McpContractFixtureBase {
 				because: "a printable with a table part gets the table-part binding");
 			SinglePrintable(firstBinding, printableId).GetProperty("table-part-count").GetInt32().Should().Be(1,
 				because: "the first run binds the one table part");
+			SinglePrintable(firstBinding, printableId).GetProperty("template-sha256").GetString().Should().Be(
+				PrintableProbeClient.Sha256(template),
+				because: "the receipt reports the hash of the template the binding stores, which is the uploaded file");
+			DateTimeOffset.Parse(firstBinding.GetProperty("report-modified-on-utc").GetString()!, CultureInfo.InvariantCulture)
+				.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(10),
+					because: "the binding was saved moments ago and the receipt reports its ModifiedOn in UTC, not in the "
+						+ "session's zone");
 			PrintableProbeClient.AssertExitCode(reportRead, 0, "the report binding must be readable");
 			PrintableProbeClient.BinarySize(reportRead, printableId).Should().Be(new FileInfo(template).Length,
 				because: "File is stored in the binding with the template's bytes");

@@ -5540,7 +5540,7 @@ internal static class ToolContractCatalog {
 				[
 					Field(ExitCodeFieldName, NumberType, "0 on success, 1 on failure."),
 					Field("execution-log-messages", ArrayType, "One info message on success, or one error message: a refusal before any save ends with 'Nothing was changed.'; a failure after a save names what was deleted, what was kept and the package dependency change."),
-					Field("result", ObjectType, "On success: package, bindings (per entity: entity, report-binding, table-binding, printables with id, caption and table-part-count, bound-printable-count, report-modified-on-utc, table-modified-on-utc), dependencies-added, dependencies-removed and warnings.")
+					Field("result", ObjectType, "On success: package, bindings (per entity: entity, report-binding, table-binding, printables with id, caption, table-part-count and template-sha256, bound-printable-count, report-modified-on-utc, table-modified-on-utc), dependencies-added, dependencies-removed and warnings.")
 				]),
 			CommonErrorContract,
 			EnvironmentPackageAliases(),

@@ -58,12 +58,13 @@ internal sealed class DataBindingSnapshotReader(
 
 	/// <inheritdoc />
 	public DataBindingSnapshot Read(string packageName, string bindingName) {
+		TimeSpan sessionOffset = ReadSessionOffset();
 		RegistrationRow registration = ReadRegistration(packageName, bindingName);
 		DataBindingDescriptorFile descriptor = new() {
 			Descriptor = new DataBindingDescriptor {
 				UId = registration.UId,
 				Name = registration.Name,
-				ModifiedOnUtc = ReadModifiedOnUtc(registration.Id),
+				ModifiedOnUtc = ToDescriptorModifiedOn(registration.ModifiedOn, sessionOffset, registration.Id),
 				InstallType = registration.InstallType,
 				Schema = new DataBindingSchemaRef {
 					UId = registration.SchemaUId,
@@ -85,7 +86,7 @@ internal sealed class DataBindingSnapshotReader(
 		List<RegistrationRow> rows = Select<RegistrationRow>(
 			RegistrationSchemaName,
 			[
-				Column("Id"), Column("UId"), Column("Name"), Column("InstallType"),
+				Column("Id"), Column("UId"), Column("Name"), Column("InstallType"), Column("ModifiedOn"),
 				new SelectQueryHelper.SelectQueryColumnDefinition("SysSchema.UId", "SchemaUId"),
 				new SelectQueryHelper.SelectQueryColumnDefinition("SysSchema.Name", "SchemaName"),
 				Column("Data")
@@ -147,24 +148,46 @@ internal sealed class DataBindingSnapshotReader(
 	}
 
 	/// <summary>
-	/// Reads the registration's <c>ModifiedOn</c> in UTC, which the descriptor carries as <c>ModifiedOnUtc</c>.
+	/// Reads the offset of this session's time zone, which every <c>DateTime</c> value DataService returns in this
+	/// session is in.
 	/// </summary>
 	/// <remarks>
-	/// Over OData, not DataService: a DataService select returns a date in the connected user's time zone without
-	/// an offset, while OData returns it in UTC. The value is cut to whole seconds, as the platform's descriptor
-	/// does (<c>Descriptor.ModifiedOnUtc</c> stores <c>DateTimeUtilities.GetDateTimeTillSeconds</c>): a binding saved
-	/// on PostgreSQL keeps milliseconds in <c>ModifiedOn</c>, which the export does not write.
+	/// The offset and the registration are read through the same client, so in the same session. Measured on a
+	/// .NET 10 stand (see <c>docs/knowledge/platform/dataservice-returns-datetimes-in-the-session-zone.md</c>): a
+	/// session applies its zone at its first DataService or <c>GetApplicationInfo</c> request, and from then on
+	/// DataService AND OData return session-local times, OData labelling them with a <c>Z</c>. An OData read after
+	/// the registration select was therefore off by the session offset; a DataService read converted with this
+	/// offset is not. The offset is the session's CURRENT one, so a <c>ModifiedOn</c> written before a daylight-saving
+	/// change comes out off by that change; the receipt of <c>bind-printable</c> reads a binding saved seconds earlier.
 	/// </remarks>
-	private string ReadModifiedOnUtc(Guid registrationId) {
-		string url = serviceUrlBuilder.Build($"odata/{RegistrationSchemaName}({registrationId})?$select=ModifiedOn");
-		string response = applicationClient.ExecuteGetRequest(url);
-		string? modifiedOn = JsonNode.Parse(response)?["ModifiedOn"]?.GetValue<string>();
-		if (!DateTimeOffset.TryParse(modifiedOn, CultureInfo.InvariantCulture,
-				DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTimeOffset modifiedOnUtc)) {
+	private TimeSpan ReadSessionOffset() =>
+		CompilationHistoryReader.ParseSessionOffset(applicationClient.ExecutePostRequest(
+			serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationInfo), "{}"));
+
+	/// <summary>
+	/// Converts the registration's <c>ModifiedOn</c>, as DataService returns it, to the descriptor's
+	/// <c>ModifiedOnUtc</c> (<c>/Date(ms)/</c>, in UTC).
+	/// </summary>
+	/// <param name="modifiedOn">The DataService value: the session's local time with no offset marker. A value
+	/// that carries a zone is taken as that zone says.</param>
+	/// <param name="sessionOffset">The session's offset from UTC (<c>userTimezoneOffset</c>).</param>
+	/// <param name="registrationId">The registration, for the refusal.</param>
+	/// <remarks>
+	/// The value is cut to whole seconds, as the platform's descriptor does (<c>Descriptor.ModifiedOnUtc</c> stores
+	/// <c>DateTimeUtilities.GetDateTimeTillSeconds</c>): a binding saved on PostgreSQL keeps milliseconds in
+	/// <c>ModifiedOn</c>, which the export does not write.
+	/// </remarks>
+	/// <exception cref="InvalidOperationException">The value is missing or not a date.</exception>
+	internal static string ToDescriptorModifiedOn(string? modifiedOn, TimeSpan sessionOffset, Guid registrationId) {
+		if (!DateTime.TryParse(modifiedOn, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind,
+				out DateTime parsed)) {
 			throw new InvalidOperationException(
 				$"The environment returned no readable ModifiedOn for binding registration '{registrationId}'.");
 		}
 
+		DateTimeOffset modifiedOnUtc = parsed.Kind == DateTimeKind.Unspecified
+			? new DateTimeOffset(parsed, sessionOffset)
+			: new DateTimeOffset(parsed.ToUniversalTime(), TimeSpan.Zero);
 		return $"/Date({modifiedOnUtc.ToUnixTimeSeconds() * 1000})/";
 	}
 
@@ -222,6 +245,7 @@ internal sealed class DataBindingSnapshotReader(
 		public Guid UId { get; init; }
 		public string Name { get; init; } = string.Empty;
 		public int InstallType { get; init; }
+		public string? ModifiedOn { get; init; }
 		public Guid SchemaUId { get; init; }
 		public string SchemaName { get; init; } = string.Empty;
 		public string? Data { get; init; }

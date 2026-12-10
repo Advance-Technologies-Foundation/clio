@@ -41,10 +41,13 @@ public sealed record BindPrintableRequest(string PackageName, IReadOnlyList<stri
 /// <param name="Id">The printable id.</param>
 /// <param name="Caption">The printable caption.</param>
 /// <param name="TablePartCount">How many table parts of it are bound.</param>
+/// <param name="TemplateSha256">The SHA-256 (lowercase hex) of the template file the binding stores, which the
+/// post-check compared with the printable's live template.</param>
 public sealed record BoundPrintable(
 	[property: JsonPropertyName("id")] Guid Id,
 	[property: JsonPropertyName("caption")] string Caption,
-	[property: JsonPropertyName("table-part-count")] int TablePartCount);
+	[property: JsonPropertyName("table-part-count")] int TablePartCount,
+	[property: JsonPropertyName("template-sha256")] string TemplateSha256);
 
 /// <summary>The binding pair of one entity.</summary>
 /// <param name="Entity">The entity.</param>
@@ -547,7 +550,7 @@ internal sealed class PrintableBinder(
 			}
 			return new EntityPrintableBinding(plan.Entity, plan.Report.Name, plan.Table?.Binding.Name,
 				plan.Printables.Select(row => new BoundPrintable(row.Id, row.Caption,
-					plan.TableParts.Count(part => part.PrintableId == row.Id))).ToList(),
+					plan.TableParts.Count(part => part.PrintableId == row.Id), reportSnapshot.FileHashes[row.Id])).ToList(),
 				plan.ReportIds.Count, FormatModifiedOn(reportSnapshot.ModifiedOnUtc),
 				FormatModifiedOn(tableSnapshot?.ModifiedOnUtc));
 		} catch (Exception exception) when (exception is not OutOfMemoryException) {
