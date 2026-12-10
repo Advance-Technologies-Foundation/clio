@@ -63,8 +63,9 @@ first reason — routing the rules through production prose would let a reword s
 coverage.
 
 The uniqueness holds for the 120-character purpose, which `detail=index-entries` serves. The default
-`tool-index` line cuts it to 48 characters, and there five pairs come out identical (measured 2026-10-12):
-the two `clear-redis-db-by-*` tools, the two `download-configuration-by-*`, the two
+`tool-index` line cuts it to 48 characters, and there four pairs come out identical (measured 2026-10-12;
+the two `download-configuration-by-*` tools left the list on 2026-12-10, when their first sentences became
+"…from an environment." and "…from a build."): the two `clear-redis-db-by-*` tools, the two
 `link-from-repository-by-*`, `install-dashboards-migrator` / `install-process-builder` and
 `get-component-info-to-file` / `get-request-info-to-file`. That is accepted: each pair differs in its tool
 NAME, which is on the same line, and keeping 48 characters is what keeps the reply inline. A pair whose
