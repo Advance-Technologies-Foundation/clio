@@ -86,6 +86,10 @@ row[0]: HomePageUId=4e48900d-..., Id=0e743480-..., LoaderId=3707a058-..., Name=L
 | 0 | The binding was read. |
 | 1 | The package or the binding does not exist on the environment; the message says which. |
 
+## MCP answer
+
+The MCP `read-data-binding-db` tool answers the log lines above in `execution-log-messages`, and the same read as data: `schema-name`, `binding-uid`, `binding-name`, `package-name`, `columns` and `rows` (each row as column name to value text). A failure carries `error-code`: `binding-not-found`, or `failed` for any other reason. Branch on those fields, not on the log text.
+
 ## Output sensitivity
 
 The report includes each bound row's **values**, not just the column names. That is

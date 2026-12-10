@@ -2191,7 +2191,9 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 
 		// Assert
 		result.SkippedRows.Should().ContainSingle(row => row.Id == existingNewId,
-			because: "a Name-bearing row already present by Name must be reported as skipped and reuse the existing Id, not create a duplicate");
+			because: "a Name-bearing row already present by Name must be reported as skipped and reuse the existing Id, not create a duplicate")
+			.Which.MatchedBy.Should().Be(DataBindingCreatedRow.MatchedByName,
+				because: "a caller must be able to tell a Name match, whose id is the existing record's, from an Id match");
 		result.CreatedRows.Should().BeEmpty(
 			because: "the seed path dedups by Name, so replaying an already-present Name creates no new row");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
@@ -2248,6 +2250,12 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		// Assert
 		result.Should().Be(0,
 			because: "create-data-binding-db should register a row that already exists in the table by Id without inserting a duplicate");
+		_createCommand.Outcome!.RowsSkipped.Should().ContainSingle(row => row.Id == existingRowId,
+			because: "the outcome carries the skipped row as data, beside its log line")
+			.Which.MatchedBy.Should().Be(DataBindingCreatedRow.MatchedById,
+				because: "this row matched an existing record by its Id");
+		_createCommand.Outcome.RowsCreated.Should().BeEmpty(because: "nothing was inserted");
+		_createCommand.Outcome.ErrorCode.Should().BeNull(because: "the call succeeded");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			"http://localhost/0/DataService/json/SyncReply/InsertQuery",
 			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
@@ -3053,6 +3061,8 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			because: "a binding that is absent from the package cannot be deleted and must not be reported as deleted");
 		_logger.Received(1).WriteError(
 			"Binding 'UsrMissingBinding' was not found in package 'TestPkg'. Nothing was deleted.");
+		_deleteCommand.Outcome!.ErrorCode.Should().Be(DataBindingDbException.BindingNotFound,
+			because: "a missing binding has a stable code a caller can branch on instead of the sentence");
 		_applicationClient.DidNotReceive().ExecutePostRequest(
 			Arg.Is<string>(url => url.Contains("DeletePackageSchemaDataRequest")),
 			Arg.Any<string>(),
