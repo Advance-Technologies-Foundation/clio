@@ -21,19 +21,34 @@ internal static class McpArgumentAliasCatalog {
 	/// <summary>The scope of an alias of a top-level argument.</summary>
 	internal const string ParameterScope = "parameter";
 
-	private const int MaxDepth = 4;
-
 	/// <summary>
 	/// Returns the aliases the binding of <paramref name="method"/>'s arguments declares, in declaration order.
 	/// </summary>
 	/// <param name="method">The MCP tool method.</param>
-	internal static IReadOnlyList<ToolContractAlias> Derive(MethodInfo method) {
+	internal static IReadOnlyList<ToolContractAlias> Derive(MethodInfo method) =>
+		Derive(method, typeof(McpArgumentAliasCatalog).Assembly);
+
+	/// <summary>
+	/// <see cref="Derive(MethodInfo)"/> for records of <paramref name="ownAssembly"/>, so a test can walk records of
+	/// its own. A parameter that is a list of records has the scope <c>&lt;parameter&gt;[]</c>. An alias reached twice
+	/// (one record bound by two parameters) is listed once.
+	/// </summary>
+	internal static IReadOnlyList<ToolContractAlias> Derive(MethodInfo method, Assembly ownAssembly) {
 		ArgumentNullException.ThrowIfNull(method);
+		ArgumentNullException.ThrowIfNull(ownAssembly);
 		List<ToolContractAlias> aliases = [];
-		foreach (Type argumentType in method.GetParameters().Select(parameter => parameter.ParameterType).Where(IsArgumentRecord)) {
-			Collect(argumentType, string.Empty, aliases, [], 0);
+		foreach (ParameterInfo parameter in method.GetParameters()) {
+			if (TryGetItemRecord(parameter.ParameterType, ownAssembly, out Type itemType)) {
+				Collect(itemType, parameter.Name + "[]", aliases, [], ownAssembly);
+			} else if (IsArgumentRecord(parameter.ParameterType, ownAssembly)) {
+				Collect(parameter.ParameterType, string.Empty, aliases, [], ownAssembly);
+			}
 		}
-		return aliases;
+		List<ToolContractAlias> distinct = [];
+		foreach (ToolContractAlias alias in aliases.Where(alias => !distinct.Any(seen => SameAlias(seen, alias)))) {
+			distinct.Add(alias);
+		}
+		return distinct;
 	}
 
 	/// <summary>
@@ -61,8 +76,11 @@ internal static class McpArgumentAliasCatalog {
 		&& string.Equals(left.CanonicalName, right.CanonicalName, StringComparison.OrdinalIgnoreCase)
 		&& string.Equals(left.Alias, right.Alias, StringComparison.OrdinalIgnoreCase);
 
-	private static void Collect(Type type, string scope, List<ToolContractAlias> aliases, HashSet<Type> path, int depth) {
-		if (depth > MaxDepth || !path.Add(type)) {
+	// No depth limit: every level of nesting is walked, so a mark is never dropped. The path of records being walked
+	// stops a record that contains itself, directly or through others.
+	private static void Collect(Type type, string scope, List<ToolContractAlias> aliases, HashSet<Type> path,
+		Assembly ownAssembly) {
+		if (!path.Add(type)) {
 			return;
 		}
 		foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance)) {
@@ -75,10 +93,10 @@ internal static class McpArgumentAliasCatalog {
 					scope.Length == 0 ? ParameterScope : scope, mark.CanonicalName, jsonName, mark.Status, mark.Message));
 				continue;
 			}
-			if (TryGetItemRecord(property.PropertyType, out Type? itemType)) {
-				Collect(itemType, Join(scope, jsonName + "[]"), aliases, path, depth + 1);
-			} else if (IsArgumentRecord(property.PropertyType)) {
-				Collect(property.PropertyType, Join(scope, jsonName), aliases, path, depth + 1);
+			if (TryGetItemRecord(property.PropertyType, ownAssembly, out Type itemType)) {
+				Collect(itemType, Join(scope, jsonName + "[]"), aliases, path, ownAssembly);
+			} else if (IsArgumentRecord(property.PropertyType, ownAssembly)) {
+				Collect(property.PropertyType, Join(scope, jsonName), aliases, path, ownAssembly);
 			}
 		}
 		path.Remove(type);
@@ -86,7 +104,7 @@ internal static class McpArgumentAliasCatalog {
 
 	private static string Join(string scope, string name) => scope.Length == 0 ? name : $"{scope}.{name}";
 
-	private static bool TryGetItemRecord(Type type, out Type itemType) {
+	private static bool TryGetItemRecord(Type type, Assembly ownAssembly, out Type itemType) {
 		itemType = null;
 		if (type == typeof(string) || IsDictionary(type)) {
 			return false;
@@ -99,15 +117,16 @@ internal static class McpArgumentAliasCatalog {
 			return false;
 		}
 		itemType = enumerable.GetGenericArguments()[0];
-		return IsArgumentRecord(itemType);
+		return IsArgumentRecord(itemType, ownAssembly);
 	}
 
 	// A record clio binds JSON into: a class of clio's own assembly. Framework types (the MCP server, the
 	// request context, JsonElement, dictionaries) carry no aliases.
-	private static bool IsArgumentRecord(Type type) =>
+	private static bool IsArgumentRecord(Type type, Assembly ownAssembly) =>
 		type.IsClass
+		&& !type.IsArray
 		&& type != typeof(string)
-		&& type.Assembly == typeof(McpArgumentAliasCatalog).Assembly
+		&& type.Assembly == ownAssembly
 		&& !IsDictionary(type)
 		&& !typeof(Delegate).IsAssignableFrom(type);
 

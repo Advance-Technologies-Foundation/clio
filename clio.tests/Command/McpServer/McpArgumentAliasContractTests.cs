@@ -120,6 +120,48 @@ public sealed class McpArgumentAliasContractTests {
 			because: "the status is the one the binding applies");
 	}
 
+	[Test]
+	[Description("Every mark on a record the independent walker reaches is published by some tool's contract, with its alias, canonical name and status, so no walker limit can hide a mark (PR #2083 review).")]
+	public void Every_Mark_The_Independent_Walker_Finds_Should_Be_Published() {
+		// Arrange
+		McpToolInvokerRegistry registry = EmittedSchemaProbe.BuildProductionRegistry();
+		ToolContractAlias[] published = [.. registry.ToolNames
+			.SelectMany(toolName => ToolContractCatalog.GetContracts([toolName], registry).Tools.Single().Aliases)];
+
+		// Act
+		string[] unpublished = [.. ArgumentRecords()
+			.SelectMany(type => type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+			.Select(property => (Json: property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name,
+				Mark: property.GetCustomAttribute<McpArgumentAliasAttribute>(), property.DeclaringType))
+			.Where(entry => entry.Json is not null && entry.Mark is not null)
+			.Where(entry => !published.Any(alias => alias.Alias == entry.Json
+				&& alias.CanonicalName == entry.Mark!.CanonicalName && alias.Status == entry.Mark.Status))
+			.Select(entry => $"{entry.DeclaringType!.Name}.{entry.Json} -> {entry.Mark!.CanonicalName}")
+			.Distinct()];
+
+		// Assert
+		unpublished.Should().BeEmpty(because: "a mark that no contract publishes is an alias callers are never told about");
+	}
+
+	[Test]
+	[Description("create-entity-schema reads 'title' and a column's 'caption' as the en-US title when no title-localizations are sent, as the accepted aliases promise (PR #2083 review).")]
+	public void Create_Path_Should_Read_Title_And_Caption_As_The_EnUs_Title() {
+		// Arrange
+		CreateEntitySchemaArgs args = new("UsrPkg", "UsrVehicle", null!, "dev",
+			Columns: [new CreateEntitySchemaColumnArgs("UsrModel", "Text") { LegacyCaption = "Model" }]) {
+			LegacyTitle = "Vehicle"
+		};
+
+		// Act
+		Clio.Command.CreateEntitySchemaOptions options = CreateEntitySchemaTool.CreateOptions(args, null, false);
+
+		// Assert
+		options.TitleLocalizations.Should().ContainKey("en-US", because: "the alias fills the en-US title")
+			.WhoseValue.Should().Be("Vehicle", because: "title is read as the en-US title");
+		options.Columns.Should().ContainSingle(because: "one column was sent")
+			.Which.Should().Contain("Model", because: "the column's caption is read as its en-US title");
+	}
+
 	private static bool LooksLikeAlias(PropertyInfo property) =>
 		// "Alias" alone is a value named alias (a knowledge source's alias), not a second spelling of an argument.
 		(property.Name.EndsWith("Alias", StringComparison.Ordinal) && property.Name != "Alias")
