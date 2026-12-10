@@ -244,6 +244,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		VerifySchemaFlagPersisted(options.IsDBView, reloadedSchema.IsDBView, "Database-view flag", schema.Name);
 		VerifySchemaFlagPersisted(options.UseLiveEditing, reloadedSchema.UseLiveEditing,
 			"Enable live data update", schema.Name);
+		WarnWhenLiveEditingSwitchOffHasNoEffect(options.UseLiveEditing, reloadedSchema.UId, schema.Name, options);
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(
 				$"Primary-display column set to '{requestedColumnName}' for schema '{options.SchemaName}'.");
@@ -258,6 +259,31 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			_logger.WriteInfo(
 				$"Schema caption set to '{localization.Value}' ({localization.Key}) for schema '{options.SchemaName}'.");
 		}
+	}
+
+	/// <summary>
+	/// Warns when a request to switch Enable live data update off persisted into the written layer while the value
+	/// the runtime uses stayed on.
+	/// </summary>
+	/// <remarks>
+	/// Only a layer that depends on the package holding <see langword="true"/> switches the flag off for the
+	/// runtime; writing <see langword="false"/> in a layer outside that dependency chain persists and still
+	/// changes nothing the runtime sees (reproduced on Creatio 10.2.1166 and 10.3.1314 on 2026-12-09). The claim
+	/// is therefore made only from the effective value read back after the write, never from the written layer
+	/// alone: an unknown effective value warns about nothing, and a failure of that read leaves the write
+	/// successful.
+	/// </remarks>
+	private void WarnWhenLiveEditingSwitchOffHasNoEffect(bool? requested, Guid schemaUId, string schemaName,
+		RemoteCommandOptions options) {
+		if (requested != false
+			|| ReadEffectiveUseLiveEditing(schemaUId, options, _ => true) != true) {
+			return;
+		}
+		_logger.WriteWarning(
+			$"Enable live data update was saved as false for schema '{schemaName}', but the value the runtime uses "
+			+ "is still true: a package layer switches the flag off only when it depends on the package that holds "
+			+ "true. Write it from a package that depends on that one, or read the effective value with "
+			+ "get-entity-schema-properties without --package.");
 	}
 
 	/// <summary>
@@ -683,15 +709,28 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// over the full package hierarchy.
 	/// </summary>
 	/// <remarks>
-	/// The platform stores the flag in a layer's metadata only when it is <see langword="true"/>, and a layer that
-	/// does not store it inherits the layer below. No layer can therefore switch it off once a lower layer has
-	/// switched it on, so a <see langword="true"/> answer is final. A <see langword="false"/> answer is trusted only
-	/// when the site confirms it composed the full hierarchy; a site with <c>Feature-AutoAddPackageDependencies</c>
-	/// off answers with the requested layer alone, which can be <see langword="false"/> while the runtime is
-	/// <see langword="true"/>. Any failure of this extra read returns <see langword="null"/> ("unknown") so the
-	/// merged read itself still succeeds; an expired session is not swallowed.
+	/// A package layer that depends on the package holding <see langword="true"/> turns the flag off for the
+	/// runtime; a layer that does not depend on it leaves the flag on whatever it writes. Reproduced on Creatio
+	/// 10.2.1166 and 10.3.1314 on 2026-12-09. Neither answer is therefore final on its own, so the value is
+	/// trusted only when the site confirms it composed the full hierarchy. A site with
+	/// <c>Feature-AutoAddPackageDependencies</c> off answers with the requested layer alone, which can differ
+	/// from the runtime value in both directions. Any failure of this extra read returns <see langword="null"/>
+	/// ("unknown") so the merged read itself still succeeds; an expired session is not swallowed.
 	/// </remarks>
-	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, GetEntitySchemaPropertiesOptions options) {
+	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) =>
+		ReadEffectiveUseLiveEditing(schemaUId, options, IsBestEffortReadFailure);
+
+	/// <summary>
+	/// Performs the full-hierarchy read behind <see cref="ResolveEffectiveUseLiveEditing"/>, degrading to
+	/// <see langword="null"/> ("unknown") for every failure <paramref name="isRecoverable"/> admits.
+	/// </summary>
+	/// <param name="isRecoverable">
+	/// The caller's policy. A read taken before anything changed admits only the best-effort transport and parse
+	/// failures, so an expired session still reaches the caller. A read taken after a write that already persisted
+	/// and published admits everything: reporting that write as failed is worse than an unknown effective value.
+	/// </param>
+	private bool? ReadEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options,
+		Func<Exception, bool> isRecoverable) {
 		if (schemaUId == Guid.Empty) {
 			return null;
 		}
@@ -701,8 +740,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			if (schema == null) {
 				return null;
 			}
-			return (schema.UseLiveEditing || schema.IsFullHierarchyDesignSchema) ? schema.UseLiveEditing : null;
-		} catch (Exception exception) when (IsBestEffortReadFailure(exception)) {
+			return schema.IsFullHierarchyDesignSchema ? schema.UseLiveEditing : null;
+		} catch (Exception exception) when (isRecoverable(exception)) {
 			_logger.WriteDebug($"Effective Enable live data update could not be read: {exception.Message}");
 			return null;
 		}

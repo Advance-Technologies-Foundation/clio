@@ -206,7 +206,7 @@ public static class EntitySchemaPrompt {
 		 because custom columns are frequently added in a package other than the one that defines the schema).
 		 The merged view returns the effective `use-live-editing` (Enable live data update) the runtime uses,
 		 or null when the site cannot prove it. Set `package-name` to inspect one package layer; that layer's
-		 `use-live-editing` can be false while the effective value is true.
+		 `use-live-editing` can differ from the effective value in either direction.
 		 IMPORTANT: an empty `columns` list (or `own-column-count: 0`) from a single-package read does NOT prove a
 		 column is absent. Before concluding a field is missing, re-read without `package-name`, or use
 		 `{FindEntitySchemaTool.FindEntitySchemaToolName}` to find the package that customizes the schema.
