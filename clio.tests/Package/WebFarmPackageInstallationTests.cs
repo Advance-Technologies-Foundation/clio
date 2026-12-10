@@ -180,6 +180,26 @@ internal sealed class WebFarmPackageInstallationTests {
 	}
 
 	[Test]
+	[Description("CreateBackup refuses an archive that carries several apps through the gateway; with allow-packages-only-backup clio asks CreatePackageBackup on the same design pod and installs.")]
+	public void Install_ShouldBackUpThroughCreatePackageBackupOnDesignPod_WhenCreateBackupRefusesSeveralAppsAndPackagesOnlyIsAllowed() {
+		// Arrange
+		using WebFarmGatewayStub gateway = new(WebFarmGatewayMode.WebFarm, appInfoBackupRefusesSeveralApps: true);
+		EnvironmentSettings environmentSettings = CreateEnvironment(gateway);
+		string packagePath = CreatePackageArchive();
+		PackageInstaller installer = CreateInstaller(environmentSettings);
+
+		// Act
+		bool result = installer.Install(packagePath, environmentSettings, allowPackagesOnlyBackup: true);
+
+		// Assert
+		result.Should().BeTrue(
+			because: $"the packages-only backup confirmed the backup; gateway saw: {string.Join("; ", gateway.Requests)}");
+		AssertInstalledOnDesignPod(gateway, "the refused operation is asked first, on the same session");
+		gateway.PodsServing("/CreatePackageBackup").Should().Equal([WebFarmGatewayStub.DesignPod],
+			because: "the fallback backup belongs to the same installation session");
+	}
+
+	[Test]
 	[Description("ENG-102757: a design pod that is still restarting after a previous installation (the gateway answers 503) is waited for, and the installation then runs on it instead of failing.")]
 	public void Install_ShouldWaitForTheDesignPod_WhenItIsRestarting() {
 		// Arrange

@@ -133,7 +133,8 @@ public sealed class PushWorkspaceTool(
 		PushWorkspaceCommandOptions options = new() {
 			Environment = args.EnvironmentName,
 			UseApplicationInstaller = true,
-			SkipBackup = args.SkipBackup
+			SkipBackup = args.SkipBackup,
+			AllowPackagesOnlyBackup = args.AllowPackagesOnlyBackup
 		};
 		return ExecuteInWorkspace(args.WorkspacePath, options, () => InternalExecute<PushWorkspaceCommand>(options));
 	}
@@ -191,8 +192,12 @@ public sealed record PushWorkspaceArgs(
 	string WorkspacePath,
 
 	[property: JsonPropertyName("skip-backup")]
-	[property: Description("When true, skips package backup before workspace install")]
-	bool? SkipBackup = null
+	[property: Description("When true, installs without the backup Creatio otherwise makes first. Use it only when Creatio refuses the backup and the installation must go ahead without one")]
+	bool? SkipBackup = null,
+
+	[property: JsonPropertyName("allow-packages-only-backup")]
+	[property: Description(McpToolDescriptions.AllowPackagesOnlyBackup)]
+	bool? AllowPackagesOnlyBackup = null
 );
 
 /// <summary>
