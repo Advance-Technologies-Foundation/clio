@@ -37,8 +37,8 @@ public sealed class ODataFileModeSuccessE2ETests {
 
 	/// <summary>
 	/// Body size the stub is told to stream for the oversized-response test: far past
-	/// <see cref="ODataFileContract.MaxResponseBytes"/>, so "cut off near the limit" and "drained the whole
-	/// body" are separated by hundreds of megabytes rather than by a margin socket buffering can cross.
+	/// <see cref="ODataFileContract.MaxResponseBytes"/>, so "the transfer was abandoned" and "the whole body
+	/// was drained" are separated by hundreds of megabytes rather than by a margin socket buffering can cross.
 	/// </summary>
 	private const int OversizedResponseBytes = 512 * 1024 * 1024;
 
@@ -255,12 +255,19 @@ public sealed class ODataFileModeSuccessE2ETests {
 					// rests on - the client-side assertion above already pins the overshoot to one read buffer
 					// regardless of host load. How much the stub gets into the socket before the abandoned read
 					// stops draining it is set by the OS socket buffers and by how fast the agent schedules the
-					// producer against the consumer: locally ~72 MiB, on a CI agent 165 MiB has been seen
-					// against this same 64 MiB ceiling. So this one is pinned to half the BODY, which still
-					// fails a buffered implementation (it would report the full 512 MiB) without turning
-					// socket buffering on a loaded agent into a red build.
-					sent.Should().BeLessThan(OversizedResponseBytes / 2,
-						because: "the transfer must be abandoned rather than drained; a figure at or past half "
+					// producer against the consumer, and it has grown with load every time it was measured:
+					// ~72 MiB locally, 165 MiB on a CI agent (which moved this bound off twice the ceiling),
+					// 284,098,560 bytes - 53% of the body - on a loaded TeamCity agent, which moves it off
+					// half the body now. A fraction of the body is a line load keeps walking over, so this
+					// one is pinned as far out as it can go and still mean something: the producer has to be
+					// short of the body by more than clio's entire ceiling. A buffered implementation runs
+					// the body to its end and reports all 512 MiB, so it still fails here. If a loaded agent
+					// ever crosses this too, do NOT shave a third fraction - drop to
+					// `< OversizedResponseBytes` (the producer did not finish the body, the only wholly
+					// load-independent form of this signal) or have the stub report completion instead of a
+					// byte count. See docs/knowledge/Tests/oversized-response-e2e-server-byte-count-measures-agent-load.md.
+					sent.Should().BeLessThan(AbandonedTransferMaxSentBytes,
+						because: "the transfer must be abandoned rather than drained; a figure this close to "
 							+ $"the body means the whole response was read before it was rejected (server sent {sent} bytes)");
 
 					// Assert - the session survives the refusal and still answers the next call.
@@ -292,6 +299,15 @@ public sealed class ODataFileModeSuccessE2ETests {
 	/// a change to it should make this assertion fail and be re-read rather than adapt silently.
 	/// </summary>
 	private const long CopyBufferBytes = 81920;
+
+	/// <summary>
+	/// Most the stub may have pushed out for the oversized transfer to count as abandoned rather than
+	/// drained: the body less <see cref="ODataFileContract.MaxResponseBytes"/>. A client that buffers the
+	/// whole response before applying the ceiling lets the stub run the body to its end, so it reports
+	/// <see cref="OversizedResponseBytes"/> in full; an abandoned transfer leaves a shortfall wider than
+	/// everything clio was ever allowed to read.
+	/// </summary>
+	private const long AbandonedTransferMaxSentBytes = OversizedResponseBytes - ODataFileContract.MaxResponseBytes;
 
 	/// <summary>
 	/// Pulls the byte count out of the "Response is at least N bytes, which exceeds the M-byte limit."
