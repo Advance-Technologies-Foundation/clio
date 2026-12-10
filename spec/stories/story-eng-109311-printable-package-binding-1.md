@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: review
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -65,12 +65,12 @@ a package never ships without its template while clio reports "Done"
 
 ## Definition of Done
 
-- [ ] TC-U-01 to TC-U-11, TC-U-30 and the story's part of TC-U-28 implemented and green.
-- [ ] `TextRuntimeDataValueTypes` comment corrected.
-- [ ] Contracts and docs of `create-data-binding-db`, `create-data-binding`, `read-data-binding-db`,
+- [x] TC-U-01 to TC-U-11, TC-U-30 and the story's part of TC-U-28 implemented and green. The bullets without a unit test of their own are listed in the test plan (unit coverage check).
+- [x] `TextRuntimeDataValueTypes` comment corrected.
+- [x] Contracts and docs of `create-data-binding-db`, `create-data-binding`, `read-data-binding-db`,
   `upsert-data-binding-row-db` and `remove-data-binding-row-db` reviewed and updated.
-- [ ] `DataBindingDbPrompt.cs` and `DataBindingPrompt.cs` describe the new column rule and binary files.
-- [ ] MCP plumbing for every new or changed tool:
+- [x] `DataBindingDbPrompt.cs` and `DataBindingPrompt.cs` describe the new column rule and binary files.
+- [x] MCP plumbing for every new or changed tool:
   - curated contract and `CanonicalToolNames` entry;
   - facts entry with host paths;
   - `[McpToolExecution]`;
@@ -78,5 +78,5 @@ a package never ships without its template while clio reports "Done"
   - passthrough classification;
   - redaction;
   - an interface and DI registration for every service (TC-U-28).
-- [ ] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
-- [ ] No new `CLIO*` warnings in the changed files.
+- [x] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
+- [x] No new `CLIO*` warnings in the changed files.

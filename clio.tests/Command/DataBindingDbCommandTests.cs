@@ -527,6 +527,51 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("Refuses remove-data-binding-row-db on a binding that stores a HashText column before the live row is deleted, so a refusal leaves the record and the binding as they were.")]
+	public void RemoveDataBindingRowDb_Should_Refuse_A_Stored_Secret_Column_Before_Deleting_The_Row() {
+		// Arrange
+		ArrangeStoredPrintableBinding(includeHashColumn: true);
+		Guid otherRowId = Guid.Parse("0b3c5d7e-9f11-4a2b-8c3d-4e5f60718293");
+		_boundSchemaDataItemsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object?> { ["Id"] = ExistingRowId, ["Name"] = "Contract" },
+			new Dictionary<string, object?> { ["Id"] = otherRowId, ["Name"] = "Invoice" }
+		});
+		RemoveDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			KeyValue = otherRowId.ToString()
+		};
+
+		// Act
+		int result = _removeCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a binding that stores a hash column is never re-saved");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("DeleteQuery"),
+			because: "the refusal comes before the live row is deleted");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema"),
+			because: "nothing is saved after a refusal");
+	}
+
+	[Test]
+	[Description("Refuses upsert-data-binding-row-db on a binding that stores a HashText column before the live row is written.")]
+	public void UpsertDataBindingRowDb_Should_Refuse_A_Stored_Secret_Column_Before_Writing_The_Row() {
+		// Arrange
+		ArrangeStoredPrintableBinding(includeHashColumn: true);
+		UpsertDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			ValuesJson = $$"""{"Id":"{{ExistingRowId}}","Name":"Contract 2"}"""
+		};
+
+		// Act
+		int result = _upsertCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a binding that stores a hash column is never re-saved");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("UpdateQuery") || post.Url.Contains("InsertQuery"),
+			because: "the refusal comes before the live row is written");
+	}
+
+	[Test]
 	[Description("Refuses --refresh on a SysSettingsValue binding whose kept row belongs to a SecureText setting, before any write.")]
 	public void CreateDataBindingDb_Should_Refuse_A_Refresh_Of_A_SecureText_Setting_Row() {
 		// Arrange

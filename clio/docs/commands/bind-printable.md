@@ -120,8 +120,9 @@ during the checks. The table-part snapshot must hold every table part.
 | A save or a check after a save fails | `Binding '<name>' of package '<target>' failed at <step>: <cause>.` |
 | Template changed between the check and the save | `... the template of printable '<caption>' (<id>) changed during the run; run again.` |
 
-A refusal before any save ends with `Nothing was changed.`. A failure after a save names the bindings
-that were deleted (`created by this call were deleted`), the bindings that were kept (`existed before
+A refusal before any save ends with `Nothing was changed.`, and so does a failed read before the first save (`The printables could not be read: ...`). A failure after a save names the bindings
+that were deleted (`created by this call were deleted`), the ones already gone from the package
+(`were no longer in the package, so nothing was deleted`), the bindings that were kept (`existed before
 and were saved, so they were kept`), the entities that were saved completely, and the dependency
 change (`The environment changed the dependencies of '<target>': added ...` or `No package dependency
 changed.`).

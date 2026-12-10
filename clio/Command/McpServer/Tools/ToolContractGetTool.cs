@@ -5544,7 +5544,7 @@ internal static class ToolContractCatalog {
 			EnvironmentPackageAliases(),
 			[],
 			[
-				Example("Bind two printables", new Dictionary<string, object?> {
+				Example("Bind printables by id", new Dictionary<string, object?> {
 					[EnvironmentNameFieldName] = ExampleEnvironmentName,
 					[PackageNameFieldName] = ExamplePackageName,
 					[PrintableIdFieldName] = new[] { ExamplePrintableId }

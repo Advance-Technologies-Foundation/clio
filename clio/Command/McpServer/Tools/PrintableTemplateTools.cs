@@ -35,8 +35,8 @@ public sealed class UploadPrintableTemplateTool(ILogger logger, IToolCommandReso
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return PrintableFileResult.Failure(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.FileName) || !System.IO.Path.IsPathFullyQualified(args.FileName)) {
-			return PrintableFileResult.Failure("file-name must be the absolute path of an existing .docx file.");
+		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
+			return PrintableFileResult.Failure("file-name must be the local absolute path of an existing .docx file; a network share or device path is refused.");
 		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
 			return PrintableFileResult.Failure("environment-name and printable-id are required.");
@@ -77,8 +77,8 @@ public sealed class DownloadPrintableTemplateTool(ILogger logger, IToolCommandRe
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return PrintableFileResult.Failure(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.FileName) || !System.IO.Path.IsPathFullyQualified(args.FileName)) {
-			return PrintableFileResult.Failure("file-name must be an absolute path including the destination filename.");
+		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
+			return PrintableFileResult.Failure("file-name must be a local absolute path including the destination filename; a network share or device path is refused.");
 		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)) {
 			return PrintableFileResult.Failure("environment-name and printable-id are required.");
@@ -119,8 +119,8 @@ public sealed class GeneratePrintableTool(ILogger logger, IToolCommandResolver c
 		if (!string.IsNullOrWhiteSpace(argumentError)) {
 			return PrintableFileResult.Failure(argumentError);
 		}
-		if (string.IsNullOrWhiteSpace(args.FileName) || !System.IO.Path.IsPathFullyQualified(args.FileName)) {
-			return PrintableFileResult.Failure("file-name must be an absolute path including the destination filename.");
+		if (!PrintableToolPaths.IsLocalAbsolutePath(args.FileName)) {
+			return PrintableFileResult.Failure("file-name must be a local absolute path including the destination filename; a network share or device path is refused.");
 		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName) || string.IsNullOrWhiteSpace(args.PrintableId)
 			|| string.IsNullOrWhiteSpace(args.RecordId)) {
@@ -184,6 +184,23 @@ public sealed record GeneratePrintableArgs(
 	/// <summary>Unknown arguments, refused with the valid names.</summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
+
+/// <summary>The path rule of the printable template tools.</summary>
+internal static class PrintableToolPaths {
+
+	/// <summary>
+	/// Accepts a fully qualified path on a local drive, and refuses a UNC share (<c>\\host\share</c>) and a device path
+	/// (<c>\\?\</c>, <c>\\.\</c>). The tools read and write files for an agent: a share would send environment data
+	/// off the machine, and on Windows the user's credentials with it.
+	/// </summary>
+	/// <param name="path">The <c>file-name</c> argument.</param>
+	/// <returns><see langword="true"/> when the path is absolute and local.</returns>
+	internal static bool IsLocalAbsolutePath(string? path) =>
+		!string.IsNullOrWhiteSpace(path)
+		&& System.IO.Path.IsPathFullyQualified(path)
+		&& !path.StartsWith(@"\\", System.StringComparison.Ordinal)
+		&& !path.StartsWith("//", System.StringComparison.Ordinal);
 }
 
 /// <summary>Argument descriptions shared by the printable template tools.</summary>

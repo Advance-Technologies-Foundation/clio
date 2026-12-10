@@ -273,7 +273,13 @@ internal sealed class PrintableColumnCheck(
 			return true;
 		}
 		// The closure's layers first: usually the root layer owns the column, and one read settles it.
-		if (layers.Where(context.InClosure).Any(layer => OwnsColumn(context, runtime.Name, layer, column))) {
+		List<PrintablePackageInfo> closureLayers = layers.Where(context.InClosure).ToList();
+		if (closureLayers.Any(layer => OwnsColumn(context, runtime.Name, layer, column))) {
+			return true;
+		}
+		// A column the parent schema defines (Id, CreatedOn and the like) is owned by no layer. One read of the parent
+		// settles it; without it, every layer outside the closure would be read, at seconds per read.
+		if (IsParentColumn(context, runtime.Name, closureLayers, column)) {
 			return true;
 		}
 		List<PrintablePackageInfo> outsideDefiners = outside
@@ -289,24 +295,54 @@ internal sealed class PrintableColumnCheck(
 	}
 
 	/// <summary>Whether the schema's designer read in the layer package's context lists the column as an own column.</summary>
-	private bool OwnsColumn(Context context, string schemaName, PrintablePackageInfo layer, DataBindingSchemaColumn column) {
-		(string, Guid) key = (schemaName, layer.UId);
-		if (!context.Session.LayerDesignSchemas.TryGetValue(key, out EntityDesignSchemaDto? design)) {
-			design = designerClient.TryGetSchemaDesignItem(
-					new GetSchemaDesignItemRequestDto {
-						Name = schemaName,
-						PackageUId = layer.UId,
-						UseFullHierarchy = true,
-						Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
-					},
-					new RemoteCommandOptions())
-				?.Schema;
-			context.Session.LayerDesignSchemas[key] = design;
+	private bool OwnsColumn(Context context, string schemaName, PrintablePackageInfo layer, DataBindingSchemaColumn column) =>
+		ListsColumn(ReadLayerDesign(context, schemaName, layer)?.Columns, column);
+
+	/// <summary>
+	/// Whether the parent schema defines the column. The parent's name comes from a closure layer's designer read; the
+	/// parent is read in that layer's package context, which depends on the parent's package.
+	/// </summary>
+	private bool IsParentColumn(Context context, string schemaName, IReadOnlyList<PrintablePackageInfo> closureLayers,
+		DataBindingSchemaColumn column) {
+		foreach (PrintablePackageInfo layer in closureLayers) {
+			string? parentName = ReadLayerDesign(context, schemaName, layer)?.ParentSchema?.Name;
+			if (string.IsNullOrWhiteSpace(parentName)) {
+				continue;
+			}
+			EntityDesignSchemaDto? parent = ReadLayerDesign(context, parentName, layer);
+			return parent is not null
+				&& ListsColumn((parent.Columns ?? []).Concat(parent.InheritedColumns ?? []), column);
 		}
-		return (design?.Columns ?? []).Any(candidate => candidate is not null
+		return false;
+	}
+
+	/// <summary>Reads the schema's designer item in the layer package's context, once per session.</summary>
+	private EntityDesignSchemaDto? ReadLayerDesign(Context context, string schemaName, PrintablePackageInfo layer) {
+		(string, Guid) key = (schemaName, layer.UId);
+		if (context.Session.LayerDesignSchemas.TryGetValue(key, out EntityDesignSchemaDto? design)) {
+			return design;
+		}
+		design = designerClient.TryGetSchemaDesignItem(
+				new GetSchemaDesignItemRequestDto {
+					Name = schemaName,
+					PackageUId = layer.UId,
+					UseFullHierarchy = true,
+					Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
+				},
+				new RemoteCommandOptions())
+			?.Schema;
+		context.Session.LayerDesignSchemas[key] = design;
+		if (design is null) {
+			context.Warnings.Add($"Schema '{schemaName}' could not be read in the context of package '{layer.Name}', so the "
+				+ "columns that package adds were not checked.");
+		}
+		return design;
+	}
+
+	private static bool ListsColumn(IEnumerable<EntitySchemaColumnDto>? columns, DataBindingSchemaColumn column) =>
+		(columns ?? []).Any(candidate => candidate is not null
 			&& (candidate.UId == column.UId
 				|| string.Equals(candidate.Name, column.Name, StringComparison.OrdinalIgnoreCase)));
-	}
 
 	private string DescribeMissingDependency(Context context, IReadOnlyList<PrintablePackageInfo> definers) {
 		List<string> names = definers.Select(package => package.Name)

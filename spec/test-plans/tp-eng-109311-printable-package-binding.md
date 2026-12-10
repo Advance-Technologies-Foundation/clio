@@ -234,6 +234,23 @@ printable. The original template was restored afterwards.
 - **Row bound in another package.** A `SaveSchema` in a second package for a row that is already bound answers
   `success: true`. Its `errorInfo.message` names the other binding and package, as D2 states.
 
+**Unit coverage check** (2026-12-10). Every TC-U case was checked against the tests on the branch. All of them have
+tests. The bullets below have no unit test of their own:
+- TC-U-04: an ImageContent column takes its type from runtime type 14, not from the designer; the test asserts the
+  ImageContent UId and that no designer read is made.
+- TC-U-06: the workplace placement caller has no test of its own for a stored `File`. It saves through
+  `IDataBindingDbService.CreateBinding`, the path of `create-data-binding-db`, whose stored-`File` test covers it. `ObjectRightsPackageBinder` and
+  `LookupRegistrationService` have no platform-warning test; the warning is read in the shared writer, which is tested
+  (TC-U-09).
+- TC-U-12: the natural key kept after `""` and the union with the platform-required columns are tested on
+  `create-data-binding-db` only.
+- TC-U-15: the `Content-Range` header is set inside creatio.client's `UploadImageAsync`, which clio does not wrap, so
+  no unit test can see it. The stand check of stories 1-3 shows it accepted, also for a 9.0 MB template.
+- TC-U-28: the contract and `CanonicalToolNames` membership of the new tools are covered by the reflective MCP surface
+  tests (facts coverage, contract catalog), not by tool-specific tests.
+- TC-U-29: the object index needed no re-pin; it stays under its ceiling. The line-index swaps are recorded in
+  `ToolContractPayloadBudgetTests`.
+
 ## Traceability
 
 | R | AC (stories) | TC |

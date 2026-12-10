@@ -1200,8 +1200,8 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 	}
 
 	[Test]
-	[Description("The table save fails after the report binding was created, and the package no longer registers it: no delete is sent, and the binding is reported as deleted.")]
-	public void Bind_Should_Report_A_Created_Binding_That_Is_Already_Gone_As_Deleted() {
+	[Description("The table save fails after the report binding was created, and the package no longer registers it: no delete is sent, and the binding is reported as no longer in the package, not as deleted.")]
+	public void Bind_Should_Report_A_Created_Binding_That_Is_Already_Gone_As_Gone() {
 		// Arrange
 		PrintableRow printable = _env.AddPrintable("Contact card");
 		_env.AddTablePart(printable, "Activities");
@@ -1217,8 +1217,9 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 
 		// Assert
 		_writer.DidNotReceiveWithAnyArgs().DeleteBinding(default, default);
-		message.Should().Contain($"Binding(s) '{ReportContact}' created by this call were deleted.",
-				because: "a created binding the package no longer registers needs no delete")
+		message.Should().Contain($"Binding(s) '{ReportContact}' created by this call were no longer in the package, so "
+				+ "nothing was deleted.", because: "a created binding the package no longer registers needs no delete")
+			.And.NotContain("created by this call were deleted", because: "clio deleted nothing")
 			.And.NotContain("is no longer the one this call created", because: "no other binding took its name");
 	}
 

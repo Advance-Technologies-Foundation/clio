@@ -36,7 +36,7 @@ Success prints a receipt, never the file content:
 
 The `generate-printable` tool is a long-tail tool: read its contract with `get-tool-contract` and
 dispatch it through `clio-run`. Arguments: `environment-name`, `printable-id`, `record-id` and an
-absolute `file-name` on the MCP server host. The result carries `exit-code`,
+local absolute `file-name` on the MCP server host (a network share or a device path is refused). The result carries `exit-code`,
 `execution-log-messages`, `file-name`, `byte-count`, `format` and `sha256`.
 
 ## See also

@@ -28,9 +28,9 @@ public class CreateDataBindingDbOptions : EnvironmentOptions {
 	[Option("rows", Required = false, HelpText = "JSON array of row objects, each with a 'values' key containing column values and an optional 'localizations' key (culture -> column -> text)")]
 	public string? RowsJson { get; set; }
 
-	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the stored ones. The key columns are kept and cannot be listed; every listed column must be bound. \"\" clears every mark. Omitted: a re-save keeps the stored marks")]
 	/// <summary>Gets or sets the complete set of "update on install" marks; null keeps the stored marks, an empty
 	/// list clears them.</summary>
+	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the stored ones. The key columns are kept and cannot be listed; every listed column must be bound. \"\" clears every mark. Omitted: a re-save keeps the stored marks")]
 	public IEnumerable<string>? ForceUpdateColumns { get; set; }
 
 	/// <summary>Gets or sets whether the existing binding is re-saved as stored with its live rows.</summary>
@@ -961,6 +961,9 @@ internal sealed class DataBindingDbService(
 		List<string> existingIds = ExtractBoundRecordIds(existingBoundRows);
 		bool rowAlreadyBound = existingIds.Contains(rowId, StringComparer.OrdinalIgnoreCase);
 		RefuseSecretSettingValueRows(entitySchemaName, existingBoundRows, SingleRowSet(values));
+		// The projection can refuse (a stored secret column); decide it before the live row changes.
+		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
+			schema, packageRef, storedShape, existingBoundRows, SingleRowSet(values));
 
 		if (rowAlreadyBound || RowExistsInTable(entitySchemaName, rowId)) {
 			// Update whether the row is already bound to this package OR exists in the table but is not yet
@@ -972,8 +975,6 @@ internal sealed class DataBindingDbService(
 		if (!rowAlreadyBound) {
 			existingIds.Add(rowId);
 		}
-		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
-			schema, packageRef, storedShape, existingBoundRows, SingleRowSet(values));
 
 		bindingWriter.ResaveBinding(
 			packageRef, options.BindingName, schema.SchemaName, bindingSchema, existingIds, bindingUId, storedShape);
@@ -1136,19 +1137,21 @@ internal sealed class DataBindingDbService(
 			row.TryGetValue("Id", out JsonNode? idNode) &&
 			string.Equals(idNode?.ToString(), options.KeyValue, StringComparison.OrdinalIgnoreCase));
 		StoredBindingShape? storedShape = null;
+		DataBindingDbSchema? bindingSchema = null;
 		if (boundIds.Count > 0) {
 			RefuseSecretSettingValueRows(entitySchemaName, boundRows);
-			// Read what the binding stores before the row is deleted, so a failed read leaves nothing half-written.
+			// Read what the binding stores and decide the projection, which can refuse, before the row is deleted, so a
+			// failed read or a refusal leaves nothing half-written.
 			storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
+			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
+			bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, boundRows);
 		}
 		DeleteEntityRow(entitySchemaName, options.KeyValue);
 
-		if (boundIds.Count == 0) {
+		if (bindingSchema is null) {
 			bindingWriter.DeleteBinding(packageRef, options.BindingName);
 		}
 		else {
-			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
-			DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, boundRows);
 			bindingWriter.ResaveBinding(
 				packageRef, options.BindingName, entitySchemaName, bindingSchema, boundIds, bindingUId, storedShape);
 			VerifySavedColumns(packageRef, options.BindingName, bindingUId, bindingSchema);

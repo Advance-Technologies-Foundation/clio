@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -154,6 +153,38 @@ internal sealed class PrintableBinder(
 	public PrintableBindingReceipt Bind(BindPrintableRequest request, CancellationToken cancellationToken = default) {
 		ArgumentNullException.ThrowIfNull(request);
 		List<string> warnings = [];
+		CallPlan plan;
+		try {
+			plan = PlanCall(request, warnings, cancellationToken);
+		} catch (Exception exception) when (exception is not PrintableBindingException
+			and not OperationCanceledException and not OutOfMemoryException) {
+			// Nothing has been saved yet, so every failure of the reads is a refusal, and the caller can rely on it.
+			throw Refuse($"The printables could not be read: {exception.Message}");
+		}
+		(PrintablePackageInfo target, CallScope call, List<EntityPlan> plans, Dictionary<Guid, string> templateHashes,
+			IReadOnlyList<string> dependenciesBefore) = plan;
+		List<EntityPrintableBinding> results = [];
+		// From the first save on, cancellation is ignored: stopping between two saves leaves half a pair.
+		foreach (EntityPlan entityPlan in plans) {
+			results.Add(SaveEntity(call, entityPlan, templateHashes, results, dependenciesBefore));
+		}
+		List<string> added = [];
+		List<string> removed = [];
+		try {
+			(added, removed) = DiffDependencies(dependenciesBefore, reader.ReadDirectDependencyNames(target.UId));
+		} catch (Exception exception) when (exception is not OutOfMemoryException) {
+			warnings.Add($"Every binding was saved, but the package dependencies could not be read afterwards: "
+				+ $"{exception.Message}");
+		}
+		return new PrintableBindingReceipt(target.Name, results, added, removed, warnings.Distinct(StringComparer.Ordinal).ToList());
+	}
+
+	/// <summary>Everything a call decides before its first save.</summary>
+	private sealed record CallPlan(PrintablePackageInfo Target, CallScope Call, List<EntityPlan> Plans,
+		Dictionary<Guid, string> TemplateHashes, IReadOnlyList<string> DependenciesBefore);
+
+	/// <summary>Reads, checks and plans the call; it sends no write.</summary>
+	private CallPlan PlanCall(BindPrintableRequest request, List<string> warnings, CancellationToken cancellationToken) {
 		IReadOnlyList<Guid> requestedIds = ParseRequest(request);
 
 		PrintablePackageInfo target = reader.ReadPackage(request.PackageName)
@@ -192,20 +223,7 @@ internal sealed class PrintableBinder(
 		cancellationToken.ThrowIfCancellationRequested();
 
 		IReadOnlyList<string> dependenciesBefore = reader.ReadDirectDependencyNames(target.UId);
-		List<EntityPrintableBinding> results = [];
-		// From the first save on, cancellation is ignored: stopping between two saves leaves half a pair.
-		foreach (EntityPlan plan in plans) {
-			results.Add(SaveEntity(call, plan, templateHashes, results, dependenciesBefore));
-		}
-		List<string> added = [];
-		List<string> removed = [];
-		try {
-			(added, removed) = DiffDependencies(dependenciesBefore, reader.ReadDirectDependencyNames(target.UId));
-		} catch (Exception exception) when (exception is not OutOfMemoryException) {
-			warnings.Add($"Every binding was saved, but the package dependencies could not be read afterwards: "
-				+ $"{exception.Message}");
-		}
-		return new PrintableBindingReceipt(target.Name, results, added, removed, warnings.Distinct(StringComparer.Ordinal).ToList());
+		return new CallPlan(target, call, plans, templateHashes, dependenciesBefore);
 	}
 
 	private static IReadOnlyList<Guid> ParseRequest(BindPrintableRequest request) {
@@ -585,7 +603,8 @@ internal sealed class PrintableBinder(
 			RefuseSecret(runtimeColumn, binding.Name);
 			DataBindingSchemaColumn withType = DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
 				binding.SchemaName, package, runtimeColumn, warnings.Add);
-			PackageDataBindingWriter.ResolveBindingDataTypeValueUId(withType);
+			// Called for its refusal of a type a binding cannot carry; the planning catch makes it a refusal.
+			_ = PackageDataBindingWriter.ResolveBindingDataTypeValueUId(withType);
 			projected[withType.UId] = withType;
 		}
 		if (dropped.Count > 0) {
@@ -680,15 +699,19 @@ internal sealed class PrintableBinder(
 		parts.Add(lead ?? $"Binding '{CurrentBinding(tracker)}' of package '{package.Name}' failed at {DescribeStep(tracker.Step)}: {cause}.");
 
 		List<string> deleted = [];
+		List<string> gone = [];
 		List<string> deleteFailures = [];
 		if (tracker.TableCreatedUId is { } tableUId && plan.Table is not null) {
-			TryDelete(package, plan.Table.Binding.Name, tableUId, deleted, deleteFailures);
+			TryDelete(package, plan.Table.Binding.Name, tableUId, deleted, gone, deleteFailures);
 		}
 		if (tracker.ReportCreatedUId is { } reportUId) {
-			TryDelete(package, plan.Report.Name, reportUId, deleted, deleteFailures);
+			TryDelete(package, plan.Report.Name, reportUId, deleted, gone, deleteFailures);
 		}
 		if (deleted.Count > 0) {
 			parts.Add($"Binding(s) {Quote(deleted)} created by this call were deleted.");
+		}
+		if (gone.Count > 0) {
+			parts.Add($"Binding(s) {Quote(gone)} created by this call were no longer in the package, so nothing was deleted.");
 		}
 		if (deleteFailures.Count > 0) {
 			parts.Add($"Deleting what this call created failed too: {string.Join("; ", deleteFailures)}. Delete it with "
@@ -726,11 +749,11 @@ internal sealed class PrintableBinder(
 	/// <summary>Deletes a binding this call created, but only while the package still registers it under the UId the
 	/// save returned: another run may have replaced it since.</summary>
 	private void TryDelete(PackageRef package, string bindingName, Guid createdUId, List<string> deleted,
-		List<string> failures) {
+		List<string> gone, List<string> failures) {
 		try {
 			PackageDataBindingRef? current = bindingWriter.FindBinding(package.UId, bindingName);
 			if (current is null) {
-				deleted.Add(bindingName);
+				gone.Add(bindingName);
 				return;
 			}
 			if (current.UId != createdUId) {

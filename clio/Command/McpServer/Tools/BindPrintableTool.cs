@@ -81,8 +81,13 @@ public sealed record BindPrintableResult(
 	[property: JsonPropertyName("result")] PrintableBindingReceipt? Receipt) {
 
 	/// <summary>Builds a success result.</summary>
+	/// <remarks>
+	/// The warnings are redacted like a failure message: some carry an exception's or the environment's own text.
+	/// </remarks>
 	internal static BindPrintableResult Success(PrintableBindingReceipt receipt) =>
-		new(0, [new InfoMessage("Printables bound.")], receipt);
+		new(0, [new InfoMessage("Printables bound.")], receipt with {
+			Warnings = receipt.Warnings.Select(SensitiveErrorTextRedactor.Redact).ToList()
+		});
 
 	/// <summary>Builds a failure result; the message is redacted.</summary>
 	internal static BindPrintableResult Failure(string message) =>

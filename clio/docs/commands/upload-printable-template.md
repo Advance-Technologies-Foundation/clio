@@ -44,8 +44,8 @@ Success prints a receipt, never the file content:
 
 The `upload-printable-template` tool is a long-tail tool: read its contract with
 `get-tool-contract` and dispatch it through `clio-run`; it is marked destructive (it replaces the template on
-the environment). Arguments: `environment-name`, `printable-id` and an absolute `file-name` on the
-MCP server host. The result carries `exit-code`, `execution-log-messages`, `file-name`,
+the environment). Arguments: `environment-name`, `printable-id` and a local absolute `file-name` on the
+MCP server host; a network share (`\\host\share`) or a device path is refused. The result carries `exit-code`, `execution-log-messages`, `file-name`,
 `byte-count`, `format` and `sha256`.
 
 ## See also

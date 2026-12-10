@@ -430,6 +430,57 @@ public sealed class PrintableColumnCheckTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("A column the parent schema defines is settled by one read of the parent in a closure layer's context, and no layer outside the closure is read.")]
+	public void CheckBoundColumns_Should_Settle_A_Parent_Column_Without_Reading_Outside_Layers() {
+		// Arrange
+		PrintableColumnCheckSession session = new();
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(call => {
+				GetSchemaDesignItemRequestDto request = call.Arg<GetSchemaDesignItemRequestDto>();
+				EntityDesignSchemaDto schema = request.Name == "BaseEntity"
+					? new EntityDesignSchemaDto {
+						Name = "BaseEntity",
+						Columns = [new EntitySchemaColumnDto { UId = ContractId.UId, Name = ContractId.Name }]
+					}
+					: new EntityDesignSchemaDto {
+						Name = request.Name,
+						Columns = request.PackageUId == CrtContract.UId
+							? [new EntitySchemaColumnDto { UId = ContractAccount.UId, Name = ContractAccount.Name }]
+							: [new EntitySchemaColumnDto { UId = ContractAmount.UId, Name = ContractAmount.Name }],
+						ParentSchema = new EntityDesignSchemaDto { Name = "BaseEntity" }
+					};
+				return new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> { Schema = schema };
+			});
+
+		// Act
+		PrintableColumnCheckResult result = _check.CheckBoundColumns(_scope, "Contract", ["Id"], session);
+
+		// Assert
+		result.Errors.Should().BeEmpty(because: "the parent schema defines Id, so every package has it");
+		AssertDesignerReads("Contract", CrtContract, 1);
+		AssertDesignerReads("BaseEntity", CrtContract, 1);
+		AssertDesignerReads("Contract", CrtOrderContract, 0);
+	}
+
+	[Test]
+	[Description("A layer whose designer read fails is a warning naming the schema and the package, not a silent pass.")]
+	public void CheckBoundColumns_Should_Warn_When_A_Layer_Cannot_Be_Read() {
+		// Arrange
+		PrintableColumnCheckSession session = new();
+		_designerClient.TryGetSchemaDesignItem(
+				Arg.Is<GetSchemaDesignItemRequestDto>(request => request.PackageUId == CrtOrderContract.UId),
+				Arg.Any<RemoteCommandOptions>())
+			.Returns((Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto>)null);
+
+		// Act
+		PrintableColumnCheckResult result = _check.CheckBoundColumns(_scope, "Contract", ["Amount"], session);
+
+		// Assert
+		result.Warnings.Should().Contain(warning => warning.Contains("'Contract'") && warning.Contains("'CrtOrderContractMgmtApp'"),
+			because: "an unread layer leaves its columns unchecked, and the caller must know");
+	}
+
+	[Test]
 	[Description("Layer and designer reads are cached per session: one designer read per schema and layer across two printables and the bound-column check.")]
 	public void Check_Should_Cache_Designer_Reads_Per_Session() {
 		// Arrange

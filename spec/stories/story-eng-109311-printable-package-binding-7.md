@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: review
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -56,8 +56,8 @@ agents stop sending people to the Configuration section, and nobody rediscovers 
 
 ## Definition of Done
 
-- [ ] Docs, capability map, templates and knowledge records done.
-- [ ] TC-U-29 green after the trigger lines.
-- [ ] clio-knowledge PR opened.
-- [ ] PR statements written.
-- [ ] `make check-knowledge` reviewed.
+- [x] Docs, capability map, templates and knowledge records done.
+- [x] TC-U-29 green after the trigger lines.
+- [x] clio-knowledge PR opened: https://github.com/Advance-Technologies-Foundation/clio-knowledge/pull/403.
+- [x] PR statements written.
+- [x] `make check-knowledge` reviewed (`scripts/check-knowledge-applies-to.py`: every record resolves).

@@ -30,7 +30,7 @@ Success prints a receipt, never the file content:
 
 The `download-printable-template` tool is a long-tail tool: read its contract with
 `get-tool-contract` and dispatch it through `clio-run`. Arguments: `environment-name`,
-`printable-id` and an absolute `file-name` on the MCP server host. It creates a local file, so it
+`printable-id` and a local absolute `file-name` on the MCP server host (a network share or a device path is refused). It creates a local file, so it
 is not read-only, and it is not destructive because it never overwrites. The result carries
 `exit-code`, `execution-log-messages`, `file-name`, `byte-count`, `format` and `sha256`.
 

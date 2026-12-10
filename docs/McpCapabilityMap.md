@@ -757,7 +757,8 @@ MS Word printable templates:
   `entity-name`. Refuses a non-editable package, a row bound in another editable package and a column
   outside the package's dependencies before any save; a re-run adds ids (`Destructive=true`, idempotent).
 
-All three file tools return `file-name`, `byte-count`, `format` and `sha256`, never the content.
+All three file tools take a local absolute `file-name`: a network share or a device path is refused. They return
+`file-name`, `byte-count`, `format` and `sha256`, never the content.
 
 ### 6. Workspace Bootstrap And Local Delivery
 

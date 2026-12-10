@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -188,7 +187,7 @@ internal sealed class PrintableBindingReader(
 		PackageDto? row = rows.FirstOrDefault(candidate =>
 			string.Equals(candidate.Name, packageName, StringComparison.OrdinalIgnoreCase));
 		return row is null ? null : new PrintablePackageInfo(row.UId, row.Name ?? packageName, row.Maintainer,
-			row.InstallType);
+			row.InstallType ?? PackageEditabilityCheck.UnknownInstallType);
 	}
 
 	/// <inheritdoc />
@@ -206,7 +205,7 @@ internal sealed class PrintableBindingReader(
 			frontier = [];
 			foreach (DependencyDto row in rows.Where(row => row.UId != Guid.Empty && !closure.ContainsKey(row.UId))) {
 				closure[row.UId] = new PrintablePackageInfo(row.UId, row.Name ?? string.Empty, row.Maintainer,
-					row.InstallType);
+					row.InstallType ?? PackageEditabilityCheck.UnknownInstallType);
 				frontier.Add(row.UId);
 			}
 		}
@@ -240,7 +239,7 @@ internal sealed class PrintableBindingReader(
 				[new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", schemaName, SelectQueryHelper.TextDataValueType)]))
 			.Select(row => new PrintableSchemaBinding(row.UId, row.Name ?? string.Empty, row.SchemaName ?? schemaName,
 				new PrintablePackageInfo(row.PackageUId, row.PackageName ?? string.Empty, row.PackageMaintainer,
-					row.PackageInstallType)))
+					row.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType)))
 			.ToList();
 
 	/// <inheritdoc />
@@ -310,7 +309,7 @@ internal sealed class PrintableBindingReader(
 				]))
 			.OrderBy(row => row.ExtendParent)
 			.Select(row => new PrintablePackageInfo(row.PackageUId, row.PackageName ?? string.Empty, row.PackageMaintainer,
-				row.PackageInstallType))
+				row.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType))
 			.ToList();
 
 	/// <inheritdoc />
@@ -410,14 +409,14 @@ internal sealed class PrintableBindingReader(
 		public Guid UId { get; init; }
 		public string? Name { get; init; }
 		public string? Maintainer { get; init; }
-		public int InstallType { get; init; }
+		public int? InstallType { get; init; }
 	}
 
 	private sealed class DependencyDto {
 		[JsonConverter(typeof(LenientGuidConverter))] public Guid UId { get; init; }
 		public string? Name { get; init; }
 		public string? Maintainer { get; init; }
-		public int InstallType { get; init; }
+		public int? InstallType { get; init; }
 	}
 
 	private sealed class BindingDto {
@@ -427,7 +426,7 @@ internal sealed class PrintableBindingReader(
 		[JsonConverter(typeof(LenientGuidConverter))] public Guid PackageUId { get; init; }
 		public string? PackageName { get; init; }
 		public string? PackageMaintainer { get; init; }
-		public int PackageInstallType { get; init; }
+		public int? PackageInstallType { get; init; }
 	}
 
 	private sealed class SnapshotDto {
@@ -445,7 +444,7 @@ internal sealed class PrintableBindingReader(
 		[JsonConverter(typeof(LenientGuidConverter))] public Guid PackageUId { get; init; }
 		public string? PackageName { get; init; }
 		public string? PackageMaintainer { get; init; }
-		public int PackageInstallType { get; init; }
+		public int? PackageInstallType { get; init; }
 	}
 
 	/// <summary>Reads a GUID column that DataService sends as an empty string when the lookup is empty.</summary>

@@ -41,9 +41,9 @@ public class CreateDataBindingOptions : EnvironmentOptions {
 	[Option("install-type", Required = false, Default = 0, HelpText = "Descriptor install type")]
 	public int InstallType { get; set; }
 
-	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the ones in the existing descriptor.json. The key column cannot be listed; every listed column must be in the binding. \"\" clears every mark. Omitted: the marks of the existing descriptor are kept. Cannot be combined with --from-environment")]
 	/// <summary>Gets or sets the complete set of "update on install" marks; null keeps the marks of the existing
 	/// descriptor, an empty list clears them.</summary>
+	[Option("force-update-columns", Required = false, Separator = ',', HelpText = "Comma-separated columns an install overwrites on an environment that already has the row: the complete set of 'update on install' marks, replacing the ones in the existing descriptor.json. The key column cannot be listed; every listed column must be in the binding. \"\" clears every mark. Omitted: the marks of the existing descriptor are kept. Cannot be combined with --from-environment")]
 	public IEnumerable<string>? ForceUpdateColumns { get; set; }
 
 	[Option("values", Required = false, HelpText = "Row values as JSON object keyed by column name. Lookup and image-reference columns may use {\"value\":\"...\",\"displayValue\":\"...\"}; if displayValue is omitted, create-data-binding resolves it from Creatio when runtime lookup data is available. Image content columns accept either a base64 string or a path to a file inside the workspace to encode")]
@@ -1737,7 +1737,7 @@ internal sealed class DataBindingValueConverter : IDataBindingValueConverter {
 				+ "Copy the file into the workspace instead of linking to it.");
 		}
 		if (_fileSystem.ExistsFile(filePath)) {
-			return Convert.ToBase64String(_fileSystem.ReadAllBytes(filePath));
+			return ReadWorkspaceFileAsBase64(filePath);
 		}
 		if (Base64.IsValid(text)) {
 			return text;
@@ -1782,6 +1782,21 @@ internal sealed class DataBindingValueConverter : IDataBindingValueConverter {
 			return null;
 		}
 
+		return ReadWorkspaceFileAsBase64(filePath);
+	}
+
+	/// <summary>
+	/// Reads a workspace file for a binding value as base64, refusing a file over
+	/// <see cref="SysSettingsManager.MaxBinaryValueBytes"/> before it is read: the bytes, the base64 text and the JSON
+	/// hold about 2.3 times the file in memory, and the platform installs no value that large.
+	/// </summary>
+	private string ReadWorkspaceFileAsBase64(string filePath) {
+		long size = _fileSystem.GetFileSize(filePath);
+		if (size > SysSettingsManager.MaxBinaryValueBytes) {
+			throw new InvalidOperationException(
+				$"File '{filePath}' is {size} bytes; a binding value read from a file is limited to "
+				+ $"{SysSettingsManager.MaxBinaryValueBytes / (1024 * 1024)} MB.");
+		}
 		return Convert.ToBase64String(_fileSystem.ReadAllBytes(filePath));
 	}
 }

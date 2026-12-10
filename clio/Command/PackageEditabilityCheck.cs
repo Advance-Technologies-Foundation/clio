@@ -47,6 +47,12 @@ internal sealed class PackageEditabilityCheck(IApplicationClient applicationClie
 	/// <summary>The <c>InstallType</c> of a package that was not installed from an archive.</summary>
 	internal const int EditableInstallType = 0;
 
+	/// <summary>
+	/// Stands for an <c>InstallType</c> that the environment did not return, for example when column rights hide it.
+	/// Such a package is never editable: the check fails closed.
+	/// </summary>
+	internal const int UnknownInstallType = -1;
+
 	private const string MaintainerSettingCode = "Maintainer";
 
 	/// <inheritdoc />
@@ -71,6 +77,10 @@ internal sealed class PackageEditabilityCheck(IApplicationClient applicationClie
 		if (string.IsNullOrEmpty(systemMaintainer)) {
 			return new PackageEditability(false,
 				$"the {MaintainerSettingCode} system setting is not set, so no package of this environment is editable");
+		}
+		if (installType == UnknownInstallType) {
+			return new PackageEditability(false,
+				$"the install type of package '{packageName}' could not be read, so it is not treated as editable");
 		}
 		if (installType != EditableInstallType) {
 			return new PackageEditability(false,

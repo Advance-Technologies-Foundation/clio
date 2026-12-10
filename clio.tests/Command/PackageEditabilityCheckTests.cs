@@ -103,7 +103,7 @@ public sealed class PackageEditabilityCheckTests : BaseClioModuleTests {
 
 	[TestCase(1)]
 	[TestCase(2)]
-	[TestCase(-1)]
+	[TestCase(3)]
 	[Description("A package whose install type is not 0 is not editable even with the right maintainer, and the reason names the install type.")]
 	public void Evaluate_Should_Refuse_An_Install_Type_Other_Than_Zero(int installType) {
 		// Arrange
@@ -115,6 +115,22 @@ public sealed class PackageEditabilityCheckTests : BaseClioModuleTests {
 		// Assert
 		result.IsEditable.Should().BeFalse(because: "a package installed from an archive or by a third party is not editable");
 		result.Reason.Should().Contain($"InstallType {installType}", because: "the reason names the install type as the cause");
+		result.Reason.Should().Contain(packageName, because: "the reason names the package");
+	}
+
+	[Test]
+	[Description("A package whose install type the environment did not return is not editable, and the reason says it could not be read.")]
+	public void Evaluate_Should_Refuse_A_Package_Whose_Install_Type_Was_Not_Read() {
+		// Arrange
+		const string packageName = "UsrTarget";
+
+		// Act
+		PackageEditability result = _check.Evaluate(packageName, Maintainer, PackageEditabilityCheck.UnknownInstallType,
+			Maintainer);
+
+		// Assert
+		result.IsEditable.Should().BeFalse(because: "a missing install type must not read as 0, the editable value");
+		result.Reason.Should().Contain("could not be read", because: "the reason names the missing value as the cause");
 		result.Reason.Should().Contain(packageName, because: "the reason names the package");
 	}
 

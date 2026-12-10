@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: review
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -63,11 +63,11 @@ document
 
 ## Definition of Done
 
-- [ ] TC-U-14 to TC-U-18, the story's part of TC-U-28, and TC-U-29 implemented and green.
-- [ ] `ICreatioApplicationClient.ExecuteGetRequestBoundedAsync` is used, with no direct `HttpClient`.
-- [ ] Docs for the three new verbs and `list-printables`: help, `docs/commands`, `Commands.md`, `WikiAnchors.txt`.
-- [ ] `clio/Command/McpServer/AGENTS.md` no longer calls `list-printables` an unregistered verb.
-- [ ] MCP plumbing for every new or changed tool:
+- [x] TC-U-14 to TC-U-18, the story's part of TC-U-28, and TC-U-29 implemented and green. The bullets without a unit test of their own are listed in the test plan (unit coverage check).
+- [x] `ICreatioApplicationClient.ExecuteGetRequestBoundedAsync` is used, with no direct `HttpClient`.
+- [x] Docs for the three new verbs and `list-printables`: help, `docs/commands`, `Commands.md`, `WikiAnchors.txt`.
+- [x] `clio/Command/McpServer/AGENTS.md` no longer calls `list-printables` an unregistered verb.
+- [x] MCP plumbing for every new or changed tool:
   - curated contract and `CanonicalToolNames` entry;
   - facts entry with host paths;
   - `[McpToolExecution]`;
@@ -75,5 +75,5 @@ document
   - passthrough classification;
   - redaction;
   - an interface and DI registration for every service (TC-U-28).
-- [ ] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
-- [ ] No new `CLIO*` warnings in the changed files.
+- [x] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
+- [x] No new `CLIO*` warnings in the changed files.

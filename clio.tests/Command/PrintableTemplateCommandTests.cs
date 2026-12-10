@@ -595,6 +595,22 @@ public sealed class GeneratePrintableCommandTests : BaseCommandTests<GeneratePri
 		_client.DidNotReceiveWithAnyArgs().ExecutePostRequest(default, default, default, default, default);
 		FileSystem.File.ReadAllText(_destination).Should().Be("keep me", because: "the existing file is untouched");
 	}
+
+	[Test]
+	[Description("The download path rules apply: a destination in a missing directory is refused before any request.")]
+	public void Generate_Should_Refuse_A_Destination_In_A_Missing_Directory() {
+		// Arrange
+		string destination = Path.Combine(_directory, "missing", "output");
+
+		// Act
+		Action act = () => Generate(fileName: destination);
+
+		// Assert
+		act.Should().Throw<Exception>(because: "generate needs an existing directory, as download does");
+		_client.DidNotReceiveWithAnyArgs().ExecutePostRequest(default, default, default, default, default);
+		FileSystem.Directory.Exists(Path.Combine(_directory, "missing")).Should().BeFalse(
+			because: "generate never creates a directory");
+	}
 }
 
 [Property("Module", "Command")]

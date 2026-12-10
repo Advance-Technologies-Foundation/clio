@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: in-progress
+**Status**: review
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -68,12 +68,12 @@ the printable installs complete on every environment that has the package's depe
 
 ## Definition of Done
 
-- [ ] TC-U-19 to TC-U-27, TC-U-31, the story's part of TC-U-28, and TC-U-29 implemented and green.
-- [ ] The message table written, the limits measured (the template size, the call time under the 60 s MCP limit), and the
+- [x] TC-U-19 to TC-U-27, TC-U-31, the story's part of TC-U-28, and TC-U-29 implemented and green. The bullets without a unit test of their own are listed in the test plan (unit coverage check).
+- [x] The message table written, the limits measured (the template size, the call time under the 60 s MCP limit), and the
   behaviour past the limit stated.
-- [ ] Concurrent runs on one package stated as last-writer-wins.
-- [ ] Docs for the verb: help, `docs/commands`, `Commands.md`, `WikiAnchors.txt`.
-- [ ] MCP plumbing for every new or changed tool:
+- [x] Concurrent runs on one package stated as last-writer-wins.
+- [x] Docs for the verb: help, `docs/commands`, `Commands.md`, `WikiAnchors.txt`.
+- [x] MCP plumbing for every new or changed tool:
   - curated contract and `CanonicalToolNames` entry;
   - facts entry with host paths;
   - `[McpToolExecution]`;
@@ -81,5 +81,5 @@ the printable installs complete on every environment that has the package's depe
   - passthrough classification;
   - redaction;
   - an interface and DI registration for every service (TC-U-28).
-- [ ] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
-- [ ] No new `CLIO*` warnings in the changed files.
+- [x] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
+- [x] No new `CLIO*` warnings in the changed files.

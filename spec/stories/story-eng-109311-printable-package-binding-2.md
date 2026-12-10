@@ -10,7 +10,7 @@
 
 **Test plan**: [tp-eng-109311-printable-package-binding.md](../test-plans/tp-eng-109311-printable-package-binding.md)
 
-**Status**: ready-for-dev
+**Status**: review
 
 **Repo**: clio. One clio PR covers the code stories; story 7 adds the clio-knowledge PR.
 
@@ -53,8 +53,8 @@ a re-installed package really replaces the changed values, and a stale snapshot 
 
 ## Definition of Done
 
-- [ ] TC-U-12, TC-U-13 and the story's part of TC-U-28 implemented and green.
-- [ ] Contracts, facts, docs and the two data-binding prompts updated.
-- [ ] Knowledge record `savebinding-replaces-the-stored-column-marks-and-install-type.md` updated.
-- [ ] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
-- [ ] No new `CLIO*` warnings in the changed files.
+- [x] TC-U-12, TC-U-13 and the story's part of TC-U-28 implemented and green. The bullets without a unit test of their own are listed in the test plan (unit coverage check).
+- [x] Contracts, facts, docs and the two data-binding prompts updated.
+- [x] Knowledge record `savebinding-replaces-the-stored-column-marks-and-install-type.md` updated.
+- [x] New test classes derive from `BaseCommandTests<TOptions>` or carry the `Unit` category and the `Module` property.
+- [x] No new `CLIO*` warnings in the changed files.

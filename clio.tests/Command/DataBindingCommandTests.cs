@@ -29,6 +29,7 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 	private IBindingBinaryColumnTypeResolver _binaryColumnTypeResolver = null!;
 	private static readonly Guid FileTypeUId = Guid.Parse("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e");
 	private static readonly Guid BinaryTypeUId = Guid.Parse("b7342b7a-5dde-40de-aa7c-24d2a57b3202");
+	private static readonly Guid ImageContentTypeUId = Guid.Parse("fa6e6e49-b996-475e-a77e-73904e4c5a88");
 
 	public override void Setup() {
 		base.Setup();
@@ -443,6 +444,28 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 	}
 
 	[Test]
+	[Description("Refuses a binary value read from a workspace file over the binding value limit, before the file is read, naming the file and the limit.")]
+	public void Execute_Should_Refuse_A_Binary_File_Over_The_Size_Limit() {
+		// Arrange
+		string bigFile = WorkspacePath("assets", "big.bin");
+		FileSystem.File.WriteAllBytes(bigFile, new byte[SysSettingsManager.MaxBinaryValueBytes + 1]);
+		_binaryColumnTypeResolver.Resolve("UsrBinaryBinding", "UsrFile", Arg.Any<Guid>()).Returns((FileTypeUId, true));
+		CreateDataBindingOptions options = BinaryBindingOptions(new Dictionary<string, string> {
+			["Name"] = "Template row",
+			["UsrFile"] = Path.Combine("assets", "big.bin")
+		});
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "a value over the limit would exhaust memory and never install");
+		_logger.Received().WriteError(Arg.Is<string>(message => message.Contains(bigFile) && message.Contains("10 MB")));
+		FileSystem.Directory.Exists(WorkspacePath("packages", PackageName, "Data", "UsrBinaryBinding")).Should().BeFalse(
+			because: "nothing is written after the refusal");
+	}
+
+	[Test]
 	[Description("Refuses a binary value that names a file outside the workspace, naming the path.")]
 	public void Execute_Should_Refuse_A_Binary_File_Outside_The_Workspace() {
 		// Arrange
@@ -811,6 +834,9 @@ internal sealed class CreateDataBindingCommandTests : BaseCommandTests<CreateDat
 			because: "the selected image-content column should be written to the row payload");
 		dataJson.Should().Contain("\"Value\": \"AQID\"",
 			because: "the command should base64-encode the file bytes for image-content values");
+		ReadDescriptorColumnType("UsrImageBinding", "UsrImage").Should().Be(ImageContentTypeUId,
+			because: "runtime type 14 maps to ImageContent by itself, so this column needs no designer read");
+		_binaryColumnTypeResolver.DidNotReceiveWithAnyArgs().Resolve(default!, default!, default);
 	}
 
 	[Test]

@@ -149,6 +149,27 @@ public sealed class PrintableTemplateToolTests : BaseClioModuleTests {
 		_resolver.ReceivedCalls().Should().BeEmpty(because: "a refused call resolves nothing");
 	}
 
+	[TestCase(@"\\host\share\Invoice.docx")]
+	[TestCase("//host/share/Invoice.docx")]
+	[TestCase(@"\\?\C:\Invoice.docx")]
+	[TestCase(@"\\.\C:\Invoice.docx")]
+	[Description("A network share or a device path is refused without reaching a service, so environment data never leaves the machine through these tools.")]
+	public void PrintableTools_Should_Refuse_A_Network_Or_Device_Path(string fileName) {
+		// Arrange
+		ILogger logger = Container.GetRequiredService<ILogger>();
+
+		// Act
+		PrintableFileResult[] results = [
+			new UploadPrintableTemplateTool(logger, _resolver).Upload(new UploadPrintableTemplateArgs("env", PrintableId, fileName)),
+			new DownloadPrintableTemplateTool(logger, _resolver).Download(new DownloadPrintableTemplateArgs("env", PrintableId, fileName)),
+			new GeneratePrintableTool(logger, _resolver).Generate(new GeneratePrintableArgs("env", PrintableId, RecordId, fileName))
+		];
+
+		// Assert
+		results.Should().OnlyContain(result => result.ExitCode == 1, because: "only a local absolute path is accepted");
+		_resolver.ReceivedCalls().Should().BeEmpty(because: "a refused call resolves nothing");
+	}
+
 	[TestCase("environmentName", "'environmentName' -> 'environment-name'")]
 	[TestCase("printableId", "Valid: environment-name, printable-id, file-name")]
 	[Description("A legacy argument is refused with its rename, and an unknown one with the valid names, before any resolution.")]
