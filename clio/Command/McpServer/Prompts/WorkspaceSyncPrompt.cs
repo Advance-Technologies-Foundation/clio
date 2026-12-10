@@ -27,6 +27,9 @@ public static class WorkspaceSyncPrompt {
 		 `{workspacePath}` to Creatio environment `{environmentName}`.
 		 Pass `workspace-path` exactly as provided and use `environment-name` `{environmentName}`.
 		 Include `skip-backup` only when you explicitly want to skip the pre-install package backup.
+		 Include `allow-packages-only-backup` true only when Creatio refuses the app-aware backup with
+		 ValidateException, as it does for an archive whose packages carry more than one app's descriptor, and the user
+		 accepts a backup of the packages only.
 		 """;
 
 	/// <summary>

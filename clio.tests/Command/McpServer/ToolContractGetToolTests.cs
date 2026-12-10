@@ -89,6 +89,26 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The curated push-workspace contract tells agents that a backup Creatio does not confirm fails the push, and that skip-backup is only for a backup Creatio refuses.")]
+	public void PushWorkspaceContract_ShouldDescribeTheUnconfirmedBackupAndWhenToSkipIt() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result =
+			tool.GetToolContracts(new ToolContractGetArgs([PushWorkspaceTool.PushWorkspaceToolName]));
+
+		// Assert
+		ToolContractDefinition contract = result.Tools!.Single();
+		contract.Description.Should().Contain("does not confirm the backup before it",
+			because: "the agent must learn that an unconfirmed backup fails the push with exit code 1");
+		contract.InputSchema.Properties.Single(field => field.Name == "skip-backup").Description
+			.Should().Contain("only when Creatio refuses the backup",
+				because: "the agent should not skip the backup by default");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Publishes a curated place-section-in-workplace contract whose required fields match the tool and which carries the confirm-with-the-user and re-login duties.")]
 	public void PlaceSectionInWorkplaceContract_ShouldCarryRequiredFieldsAndDuties() {
 		// Arrange

@@ -63,6 +63,62 @@ public sealed class InstallApplicationCommandTests : BaseCommandTests<InstallApp
 		_logger.DidNotReceive().WriteError(Arg.Any<string>());
 	}
 
+	[TestCase(null, true)]
+	[TestCase(false, true)]
+	[TestCase(true, false)]
+	[Description("Asks the installer for a backup unless skip-backup is explicitly true, like push-pkg and push-workspace.")]
+	public void Execute_ShouldAskForABackup_UnlessSkipBackupIsTrue(bool? skipBackup, bool expectedCreateBackup) {
+		// Arrange
+		InstallApplicationOptions options = new() {
+			Name = @"C:\Packages\app.gz",
+			SkipBackup = skipBackup
+		};
+		_applicationInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(), Arg.Any<string>(),
+				Arg.Any<bool?>(), Arg.Any<bool>())
+			.Returns(true);
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the installer reported success");
+		_applicationInstaller.Received(1).Install(
+			options.Name,
+			Arg.Any<EnvironmentSettings>(),
+			options.ReportPath,
+			options.CheckCompilationErrors,
+			expectedCreateBackup);
+	}
+
+	[TestCase(null, false)]
+	[TestCase(false, false)]
+	[TestCase(true, true)]
+	[Description("Allows the installer a packages-only backup, when Creatio refuses the app-aware one, only when allow-packages-only-backup is explicitly true.")]
+	public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow,
+		bool expectedAllow) {
+		// Arrange
+		InstallApplicationOptions options = new() {
+			Name = @"C:\Packages\app.gz",
+			AllowPackagesOnlyBackup = allow
+		};
+		_applicationInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(), Arg.Any<string>(),
+				Arg.Any<bool?>(), Arg.Any<bool>(), Arg.Any<bool>())
+			.Returns(true);
+
+		// Act
+		int result = _command.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the installer reported success");
+		_applicationInstaller.Received(1).Install(
+			options.Name,
+			Arg.Any<EnvironmentSettings>(),
+			options.ReportPath,
+			options.CheckCompilationErrors,
+			true,
+			expectedAllow);
+	}
+
 	[Test]
 	[Description("GH-1299: names the package that failed instead of the bare \"Error\" line when the application installer reports failure.")]
 	public void Execute_Should_Log_Error_And_Return_One_When_Installer_Fails() {

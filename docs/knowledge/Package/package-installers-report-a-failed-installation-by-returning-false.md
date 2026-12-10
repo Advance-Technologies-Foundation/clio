@@ -11,16 +11,18 @@ applies-to:
   - clio/Command/ApplicationManager.cs
   - clio/Package/NuGet/InstallNugetPackage.cs
   - clio/Command/CloneEnvironmentCommand.cs
-date: 2026-11-11
+date: 2026-12-08
 ---
 
-**What is true** — the installers return `false` for an installation that ran and failed: the service's
-response says it failed, the install log lacks the success marker, or the backup before it could not be
-created. Each of these writes `[ERR] - Package installation failed: <reason>` first. A package that is not
+**What is true** — the installers return `false` for an installation that failed or was stopped: the service's
+response says it failed, the install log lacks the success marker, or Creatio did not confirm the backup
+before it. Each of these writes `[ERR] - Package installation failed: <reason>` first. A package that is not
 found by its path also returns `false`, after a plain `WriteLine`. Failures to reach the environment -
-upload, login, the design-node session, a body that is not JSON - throw instead. So does an invalid gzip
-archive on the application-installer path (`ThrowInvalidGZipArchiveInstallException`); the package
-installer returns `false` for it. Every caller checks the bool. `push-pkg` and `install-application` close
+upload, login, the design-node session, an install answer that is not JSON under a 2xx or unknown
+status - throw instead. So does an invalid gzip archive on the application-installer path
+(`ThrowInvalidGZipArchiveInstallException`); the package installer returns `false` for it. Both return
+`false`, after the same `[ERR]` line, for a backup request that fails in transport. Every caller checks the
+bool. `push-pkg` and `install-application` close
 with `PushPackageCommand.BuildFailureMessage`, `apply-environment-manifest` records the entry as failed, and
 `WorkspaceInstaller` (push-workspace), `WorkspaceMerger` (merge-workspaces), `ApplicationManager.Install`
 (deploy-app) and `InstallNugetPackage` (install-nuget-pkg) throw an `InvalidOperationException` naming what
