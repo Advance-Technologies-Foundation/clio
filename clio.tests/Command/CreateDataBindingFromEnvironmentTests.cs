@@ -26,6 +26,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 	private const string PackageName = "TestPkg";
 	private const string BindingName = "SysDetail_TestPkg";
 	private const string SelectUrl = "http://localhost/0/DataService/json/SyncReply/SelectQuery";
+	private const string ApplicationInfoUrl = "http://localhost/0/ServiceModel/ApplicationInfoService.svc/GetApplicationInfo";
 	private const string RegistrationId = "0292fcc5-22f0-44c0-9677-f602c7f09d7e";
 	private const string BindingUId = "dba513e4-9693-4900-9008-a9d76f938c6e";
 	private const char ByteOrderMark = '﻿';
@@ -45,7 +46,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 	private string _registrationRowsJson = string.Empty;
 	private string _localizationRowsJson = string.Empty;
 	private string _columnRowsJson = string.Empty;
-	private string _modifiedOnResponseJson = string.Empty;
+	private string _applicationInfoJson = string.Empty;
 	private readonly List<string> _registrationRequestBodies = [];
 
 	public override void Setup() {
@@ -57,6 +58,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 				["UId"] = BindingUId,
 				["Name"] = BindingName,
 				["InstallType"] = 1,
+				["ModifiedOn"] = "2026-11-10T12:50:57.000",
 				["SchemaUId"] = "363c2008-c733-407d-9b01-9e6a7cd9a77a",
 				["SchemaName"] = "SysDetail",
 				["Data"] = StoredData
@@ -75,7 +77,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 			ColumnRow("49ad8ee2-65a6-4cdd-b8f6-85c2f10a54dc", "Caption", isKey: false, isForceUpdate: false,
 				"ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd")
 		});
-		_modifiedOnResponseJson = """{"@odata.context":"x","ModifiedOn":"2026-11-10T12:50:57Z"}""";
+		_applicationInfoJson = ApplicationInfo(0);
 	}
 
 	public override void TearDown() {
@@ -97,14 +99,15 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 		base.AdditionalRegistrations(containerBuilder);
 		_applicationClient = Substitute.For<IApplicationClient>();
 		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(callInfo => BuildSelectResponse(callInfo.ArgAt<string>(1)));
-		_applicationClient.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(_ => _modifiedOnResponseJson);
+			.Returns(callInfo => callInfo.ArgAt<string>(0) == ApplicationInfoUrl
+				? _applicationInfoJson
+				: BuildSelectResponse(callInfo.ArgAt<string>(1)));
 		_logger = Substitute.For<ILogger>();
 		IWorkspacePathBuilder workspacePathBuilder = Substitute.For<IWorkspacePathBuilder>();
 		workspacePathBuilder.RootPath.Returns(WorkspaceRoot);
 		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select).Returns(SelectUrl);
+		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationInfo).Returns(ApplicationInfoUrl);
 		serviceUrlBuilder.Build(Arg.Any<string>()).Returns(callInfo => $"http://localhost/0/{callInfo.ArgAt<string>(0)}");
 
 		containerBuilder.AddTransient(_ => _applicationClient);
@@ -117,7 +120,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 	[Description("Writes ModifiedOnUtc cut to whole seconds, as the platform's descriptor does, when the stored ModifiedOn carries milliseconds (seen on PostgreSQL) (ENG-106290).")]
 	public void Execute_ShouldWriteModifiedOnInWholeSeconds_WhenStoredModifiedOnHasMilliseconds() {
 		// Arrange
-		_modifiedOnResponseJson = """{"@odata.context":"x","ModifiedOn":"2026-11-17T14:51:42.5227391Z"}""";
+		SetStoredModifiedOn("2026-11-17T14:51:42.522");
 
 		// Act
 		int result = _command.Execute(FromEnvironmentOptions());
@@ -127,6 +130,66 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 		JsonNode.Parse(ReadBindingFile("descriptor.json"))!["Descriptor"]!["ModifiedOnUtc"]!.GetValue<string>()
 			.Should().Be("/Date(1794927102000)/",
 				because: "the export writes the registration's ModifiedOn without its milliseconds");
+	}
+
+	[TestCase(0, "2026-11-10T12:50:57.000")]
+	[TestCase(120, "2026-11-10T14:50:57.000")]
+	[TestCase(-300, "2026-11-10T07:50:57.000")]
+	[Description("Converts the registration's ModifiedOn, which DataService returns in the session's time zone without an offset, to UTC with the session's userTimezoneOffset, so ModifiedOnUtc names the same instant whatever zone the session is in.")]
+	public void Execute_ShouldWriteModifiedOnInUtc_WhenSessionIsInAnotherZone(int offsetMinutes, string sessionLocal) {
+		// Arrange
+		_applicationInfoJson = ApplicationInfo(offsetMinutes);
+		SetStoredModifiedOn(sessionLocal);
+
+		// Act
+		int result = _command.Execute(FromEnvironmentOptions());
+
+		// Assert
+		result.Should().Be(0, because: "the stored binding is readable");
+		JsonNode.Parse(ReadBindingFile("descriptor.json"))!["Descriptor"]!["ModifiedOnUtc"]!.GetValue<string>()
+			.Should().Be("/Date(1794315057000)/",
+				because: "12:50:57 UTC is the same instant in every session zone, and the descriptor stores UTC");
+	}
+
+	[Test]
+	[Description("Reads ModifiedOn through DataService in the same session as the offset, never over OData: once a session has applied its zone, OData returns session-local times labelled Z.")]
+	public void Execute_ShouldNotReadModifiedOnOverOData_WhenFromEnvironment() {
+		// Act
+		int result = _command.Execute(FromEnvironmentOptions());
+
+		// Assert
+		result.Should().Be(0, because: "the stored binding is readable");
+		_applicationClient.DidNotReceive().ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_applicationClient.Received(1).ExecutePostRequest(ApplicationInfoUrl, Arg.Any<string>(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<int>());
+		_registrationRequestBodies.Should().ContainSingle(because: "the registration is read in one select")
+			.Which.Should().Contain("\"ModifiedOn\"", because: "ModifiedOn is read with the registration, through DataService");
+	}
+
+	[TestCase("2026-11-10T12:50:57Z")]
+	[TestCase("2026-11-10T14:50:57+02:00")]
+	[Description("Takes a ModifiedOn that carries its own zone as that zone says, and does not apply the session offset to it again.")]
+	public void ToDescriptorModifiedOn_ShouldIgnoreSessionOffset_WhenValueCarriesAZone(string modifiedOn) {
+		// Act
+		string result = DataBindingSnapshotReader.ToDescriptorModifiedOn(modifiedOn, TimeSpan.FromMinutes(120), Guid.Empty);
+
+		// Assert
+		result.Should().Be("/Date(1794315057000)/", because: "a value with a zone already names its instant");
+	}
+
+	[Test]
+	[Description("Refuses, and writes nothing, when the environment does not report the session's time-zone offset, because ModifiedOn could not be converted to UTC.")]
+	public void Execute_ShouldFailAndWriteNothing_WhenSessionOffsetIsMissing() {
+		// Arrange
+		_applicationInfoJson = """{"applicationInfo":{"sysValues":{}}}""";
+
+		// Act
+		int result = _command.Execute(FromEnvironmentOptions());
+
+		// Assert
+		result.Should().Be(1, because: "a ModifiedOn in an unknown zone cannot be written as UTC");
+		_logger.Received(1).WriteError(Arg.Is<string>(message => message.Contains("time-zone offset")));
+		FileSystem.Directory.Exists(BindingPath()).Should().BeFalse(because: "a refused call writes nothing");
 	}
 
 	[Test]
@@ -157,6 +220,47 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 			.Should().BeTrue(because: "the stored key flag must survive");
 		columns.Single(column => column!["ColumnName"]!.GetValue<string>() == "DetailSchemaUId")!["IsForceUpdate"]!
 			.GetValue<bool>().Should().BeTrue(because: "the stored IsForceUpdate flag must survive");
+	}
+
+	[Test]
+	[Description("Copies a stored File column and its base64 value as they are, so the template file of a printable reaches the package folder.")]
+	public void Execute_ShouldCopyStoredFileColumnAndValue_WhenFromEnvironment() {
+		// Arrange
+		const string fileTypeUId = "ba40cfc5-f554-4c26-8f57-1bb29cf43c4e";
+		const string fileColumnUId = "52d2c1a2-6b0e-4b8a-9d0b-6c2a7d0e1f11";
+		string templateBase64 = Convert.ToBase64String([0x50, 0x4B, 0x03, 0x04]);
+		string storedData = "{\"PackageData\":[{\"Row\":[{\"SchemaColumnUId\":\"ae0e45ca-c495-4fe7-a39d-3ab7278e1617\","
+			+ "\"Value\":\"68b50750-f294-4211-aee8-c5288b29ecb5\"},{\"SchemaColumnUId\":\"" + fileColumnUId
+			+ "\",\"Value\":\"" + templateBase64 + "\"}]}]}";
+		_registrationRowsJson = JsonSerializer.Serialize(new[] {
+			new Dictionary<string, object> {
+				["Id"] = RegistrationId,
+				["UId"] = BindingUId,
+				["Name"] = BindingName,
+				["InstallType"] = 0,
+				["ModifiedOn"] = "2026-11-10T12:50:57.000",
+				["SchemaUId"] = "363c2008-c733-407d-9b01-9e6a7cd9a77a",
+				["SchemaName"] = "SysDetail",
+				["Data"] = storedData
+			}
+		});
+		_localizationRowsJson = "[]";
+		_columnRowsJson = JsonSerializer.Serialize(new[] {
+			ColumnRow("ae0e45ca-c495-4fe7-a39d-3ab7278e1617", "Id", isKey: true, isForceUpdate: false,
+				"23018567-a13c-4320-8687-fd6f9e3699bd"),
+			ColumnRow(fileColumnUId, "File", isKey: false, isForceUpdate: false, fileTypeUId)
+		});
+
+		// Act
+		int result = _command.Execute(FromEnvironmentOptions());
+
+		// Assert
+		result.Should().Be(0, because: "the binding exists on the environment");
+		ReadBindingFile("data.json").Should().Contain(templateBase64,
+			because: "the stored template bytes are copied as they are");
+		JsonNode.Parse(ReadBindingFile("descriptor.json"))!["Descriptor"]!["Columns"]!.AsArray()
+			.Single(column => column!["ColumnName"]!.GetValue<string>() == "File")!["DataTypeValueUId"]!
+			.GetValue<string>().Should().Be(fileTypeUId, because: "the stored File type is kept, not re-derived");
 	}
 
 	[Test]
@@ -377,7 +481,7 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 				_columnRowsJson = "[]";
 				break;
 			default:
-				_modifiedOnResponseJson = """{"ModifiedOn":null}""";
+				SetStoredModifiedOn(null);
 				break;
 		}
 
@@ -569,6 +673,15 @@ internal sealed class CreateDataBindingFromEnvironmentTests : BaseClioModuleTest
 		BindingName = BindingName,
 		FromEnvironment = true
 	};
+
+	private static string ApplicationInfo(int offsetMinutes) =>
+		"{\"applicationInfo\":{\"sysValues\":{\"userTimezoneOffset\":" + offsetMinutes + "}}}";
+
+	private void SetStoredModifiedOn(string? modifiedOn) {
+		JsonArray rows = JsonNode.Parse(_registrationRowsJson)!.AsArray();
+		rows[0]!["ModifiedOn"] = modifiedOn;
+		_registrationRowsJson = rows.ToJsonString();
+	}
 
 	private string BuildSelectResponse(string body) {
 		string? rootSchemaName = JsonNode.Parse(body)?["rootSchemaName"]?.GetValue<string>();

@@ -1,0 +1,28 @@
+generate-printable
+Generate an MS Word printable for one record and save the document to a new file.
+
+Usage:
+  clio generate-printable --printable-id <guid> --record-id <guid> --file-name <path/filename> -e <environment>
+
+--printable-id  Required. Id of the MS Word printable (SysModuleReport.Id), a GUID.
+                list-printables prints it as templateId.
+--record-id     Required. Id of a record of the printable's entity, a GUID.
+--file-name     Required. Destination including filename, in an existing directory; must not exist.
+                The format (.docx or .pdf) comes from the document, not from the extension.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+The printable must exist and be an MS Word printable. Calls ReportService CreateReport and
+then GetReportFile in the same session; GetReportFile consumes the report key, so it is
+called once and never retried.
+The printable's ConvertInPDF is passed on: the result is a PDF only when the environment
+has a PDF converter, otherwise a .docx.
+The format is decided by the document's signature (PK = docx, %PDF = pdf), not by the
+file-name extension. Any other answer fails with its first 80 characters quoted; no file is
+written. The answer is read up to 50 MB.
+Never overwrites: an existing destination or a missing directory is refused before any
+request.
+Prints a JSON receipt with file-name (absolute path), byte-count, format (docx or pdf) and
+sha256, never the file content.
+
+MCP: generate-printable through clio-run, with environment-name, printable-id, record-id
+and absolute file-name.

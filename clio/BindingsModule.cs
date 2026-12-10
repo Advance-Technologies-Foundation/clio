@@ -492,6 +492,19 @@ public class BindingsModule {
 		services.AddTransient<SysSettingsCommand>();
 		services.AddTransient<IDownloadSysSettingFileService, DownloadSysSettingFileService>();
 		services.AddTransient<DownloadSysSettingFileCommand>();
+		services.AddTransient<IPrintableFiles, PrintableFiles>();
+		services.AddTransient<IPrintableTemplateUploader, PrintableTemplateUploader>();
+		services.AddTransient<IPrintableTemplateDownloader, PrintableTemplateDownloader>();
+		services.AddTransient<IPrintableReportGenerator, PrintableReportGenerator>();
+		services.AddTransient<UploadPrintableTemplateCommand>();
+		services.AddTransient<DownloadPrintableTemplateCommand>();
+		services.AddTransient<GeneratePrintableCommand>();
+		services.AddTransient<IPackageEditabilityCheck, PackageEditabilityCheck>();
+		services.AddTransient<IPrintableColumnReferenceReader, PrintableColumnReferenceReader>();
+		services.AddTransient<IPrintableBindingReader, PrintableBindingReader>();
+		services.AddTransient<IPrintableColumnCheck, PrintableColumnCheck>();
+		services.AddTransient<IPrintableBinder, PrintableBinder>();
+		services.AddTransient<BindPrintableCommand>();
 		services.AddTransient<BuildInfoCommand>();
 		services.AddTransient<BuildDockerImageCommand>();
 		services.AddTransient<InstallSkillsCommand>();
@@ -1037,6 +1050,7 @@ public class BindingsModule {
 		services.AddTransient<IDataBindingValueConverter, DataBindingValueConverter>();
 		services.AddTransient<IDataBindingDisplayValueResolver, DataBindingDisplayValueResolver>();
 		services.AddTransient<IDataBindingSnapshotReader, DataBindingSnapshotReader>();
+		services.AddTransient<IBindingBinaryColumnTypeResolver, BindingBinaryColumnTypeResolver>();
 		services.AddTransient<IDataBindingService, DataBindingService>();
 		services.AddTransient<ILookupRegistrationService, LookupRegistrationService>();
 		services.AddTransient<CreateDataBindingCommand>();

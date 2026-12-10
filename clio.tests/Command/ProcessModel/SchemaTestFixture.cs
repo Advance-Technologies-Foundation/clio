@@ -365,4 +365,155 @@ public class SchemaTestFixture{
 		result.Should().NotBeNull(because: "a present TimeZoneOffset must resolve to a real TimeZoneInfo");
 		result!.Id.Should().Be("UTC", because: "the exact configured offset must be resolved, not a fallback");
 	}
+
+	[TestCase(0, "23018567-a13c-4320-8687-fd6f9e3699bd", TestName = "0 Guid")]
+	[TestCase(1, "8b3f29bb-ea14-4ce5-a5c5-293a929b6ba2", TestName = "1 Text")]
+	[TestCase(4, "6b6b74e2-820d-490e-a017-2b73d4ccf2b0", TestName = "4 Integer")]
+	[TestCase(5, "57ee4c31-5ec4-45fa-b95d-3a2868aa89a8", TestName = "5 Float")]
+	[TestCase(6, "969093e2-2b4e-463b-883a-3d3b8c61f0cd", TestName = "6 Money")]
+	[TestCase(7, "d21e9ef4-c064-4012-b286-fa1a8171da44", TestName = "7 DateTime")]
+	[TestCase(8, "603d4960-a1a2-45e9-b232-206a54421b01", TestName = "8 Date")]
+	[TestCase(9, "04cc757b-8f06-482c-8a1a-0c0e171d2410", TestName = "9 Time")]
+	[TestCase(10, "b295071f-7ea9-4e62-8d1a-919bf3732ff2", TestName = "10 Lookup")]
+	[TestCase(12, "90b65bf8-0ffc-4141-8779-2420877af907", TestName = "12 Boolean")]
+	[TestCase(13, "b7342b7a-5dde-40de-aa7c-24d2a57b3202", TestName = "13 Binary (map default for Blob)")]
+	[TestCase(14, "fa6e6e49-b996-475e-a77e-73904e4c5a88", TestName = "14 ImageContent")]
+	[TestCase(16, "b039feb0-ee7c-4884-8aa6-d6d45d84316f", TestName = "16 ImageReference")]
+	[TestCase(18, "dafb71f9-ee9f-4e0b-a4d7-37aa15987155", TestName = "18 Color")]
+	[TestCase(27, "325a73b8-0f47-44a0-8412-7606f78003ac", TestName = "27 ShortText")]
+	[TestCase(28, "ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd", TestName = "28 MediumText")]
+	[TestCase(29, "c0f04627-4620-4bc0-84e5-9419dc8516b1", TestName = "29 MaxSizeText")]
+	[TestCase(30, "5ca35f10-a101-4c67-a96a-383da6afacfc", TestName = "30 LongText")]
+	[TestCase(31, "07ba84ce-0bf7-44b4-9f2c-7b15032eb98c", TestName = "31 Float1")]
+	[TestCase(32, "5cc8060d-6d10-4773-89fc-8c12d6f659a6", TestName = "32 Float2")]
+	[TestCase(33, "3f62414e-6c25-4182-bcef-a73c9e396f31", TestName = "33 Float3")]
+	[TestCase(34, "ff22e049-4d16-46ee-a529-92d8808932dc", TestName = "34 Float4")]
+	[TestCase(40, "a4aaf398-3531-4a0d-9d75-a587f5b5b59e", TestName = "40 Float8")]
+	[TestCase(42, "26cba63c-daf1-4f36-b2ea-73c0d675d90c", TestName = "42 PhoneText")]
+	[TestCase(43, "79bccffa-8c8b-4863-b376-a69d2244182b", TestName = "43 RichText")]
+	[TestCase(44, "26cba64c-daf1-4f36-b2ea-73c0d695d90c", TestName = "44 WebText")]
+	[TestCase(45, "66cba64c-daf1-4f36-b8ea-73c0d695d90c", TestName = "45 EmailText")]
+	[TestCase(47, "60532cfd-8645-4a54-be81-bef507aa2339", TestName = "47 Float0")]
+	[TestCase(48, "6cc9cbe3-a486-4ed3-bea6-5c96f36d77ff", TestName = "48 Money0")]
+	[TestCase(49, "8842ed44-069a-4fae-b1a2-ee17384689eb", TestName = "49 Money1")]
+	[TestCase(50, "85ff33ce-d57d-4197-9e9b-c2dcb1cfc35e", TestName = "50 Money3")]
+	[Description("Maps every supported runtime dataValueType code to the data-value-type identifier the platform's DataValueType enum gives it.")]
+	public void FromRuntimeValueType_Should_Follow_The_Platform_Enum_For_Every_Supported_Code(int runtimeType,
+		string expectedUId) {
+		// Act
+		Guid dataValueTypeUId = DataValueTypeMap.FromRuntimeValueType(runtimeType);
+
+		// Assert
+		dataValueTypeUId.Should().Be(Guid.Parse(expectedUId),
+			because: $"runtime code {runtimeType} is that type in Terrasoft.Core.Entities.Filters.DataValueType");
+	}
+
+	[TestCase(23, "HashText", "a hash is never shipped")]
+	[TestCase(24, "SecureText", "a secret value is never shipped")]
+	[TestCase(39, "CompositeObjectList", "not a stored column value")]
+	[Description("Refuses HashText, SecureText and CompositeObjectList with a reason that names the type.")]
+	public void FromRuntimeValueType_Should_Refuse_A_Named_Type_With_Its_Reason(int runtimeType, string typeName,
+		string reason) {
+		// Act
+		Action act = () => DataValueTypeMap.FromRuntimeValueType(runtimeType);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(
+				because: "a binding never carries this type")
+			.Which.Message.Should().Contain(typeName, because: "the caller must see which type was refused")
+			.And.Contain(reason, because: "the caller must see why it was refused");
+	}
+
+	[TestCase(2)]
+	[TestCase(3)]
+	[TestCase(11)]
+	[TestCase(15)]
+	[TestCase(17)]
+	[TestCase(19)]
+	[TestCase(20)]
+	[TestCase(21)]
+	[TestCase(22)]
+	[TestCase(25)]
+	[TestCase(26)]
+	[TestCase(35)]
+	[TestCase(36)]
+	[TestCase(37)]
+	[TestCase(38)]
+	[TestCase(41)]
+	[TestCase(46)]
+	[TestCase(51)]
+	[TestCase(-1)]
+	[Description("Refuses every runtime dataValueType code the platform enum does not define as a bindable column type.")]
+	public void FromRuntimeValueType_Should_Refuse_Every_Unsupported_Code(int runtimeType) {
+		// Act
+		Action act = () => DataValueTypeMap.FromRuntimeValueType(runtimeType);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(
+				because: "an unsupported code must not be guessed into a wrong type")
+			.Which.Message.Should().Contain($"'{runtimeType}'", because: "the caller must see which code was refused");
+	}
+
+	[TestCase("60532cfd-8645-4a54-be81-bef507aa2339", TestName = "Float0")]
+	[TestCase("6cc9cbe3-a486-4ed3-bea6-5c96f36d77ff", TestName = "Money0")]
+	[TestCase("8842ed44-069a-4fae-b1a2-ee17384689eb", TestName = "Money1")]
+	[TestCase("85ff33ce-d57d-4197-9e9b-c2dcb1cfc35e", TestName = "Money3")]
+	[Description("Resolves Float0, Money0, Money1 and Money3 to plain decimal, and the binding converter converts their values.")]
+	public void Resolve_Should_Map_The_Precision_Variants_To_Decimal(string dataValueTypeUId) {
+		// Arrange
+		Guid typeUId = Guid.Parse(dataValueTypeUId);
+		DataBindingValueConverter converter = new(Substitute.For<IFileSystem>());
+
+		// Act
+		Type clrType = DataValueTypeMap.Resolve(typeUId);
+		object? value = converter.ConvertValue(System.Text.Json.Nodes.JsonValue.Create(12.5m), typeUId, "Amount",
+			allowEmptyString: false);
+
+		// Assert
+		clrType.Should().Be(typeof(decimal),
+			because: "the converter matches typeof(decimal) exactly, so a precision variant resolved to object was "
+				+ "written as text");
+		value.Should().Be(12.5m, because: "the value of a precision variant is converted as a number");
+	}
+
+	[TestCase("b7342b7a-5dde-40de-aa7c-24d2a57b3202", TestName = "Binary")]
+	[TestCase("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e", TestName = "File")]
+	[Description("Keeps Binary and File out of process typing and localization: Resolve stays object and IsStringLike is false, while IsBinary marks them for the binding branch.")]
+	public void Binary_Types_Should_Keep_Resolve_Unchanged_And_Not_Be_String_Like(string dataValueTypeUId) {
+		// Arrange
+		Guid typeUId = Guid.Parse(dataValueTypeUId);
+		DataBindingValueConverter converter = new(Substitute.For<IFileSystem>());
+
+		// Act
+		Type clrType = DataValueTypeMap.Resolve(typeUId);
+
+		// Assert
+		clrType.Should().Be(typeof(object),
+			because: "process codegen, get-process-signature and run-process read the same map and must not change");
+		converter.IsStringLike(typeUId).Should().BeFalse(
+			because: "a binary value never joins a localization row");
+		DataValueTypeMap.IsBinary(typeUId).Should().BeTrue(
+			because: "the binding path gives binary values their own base64 branch");
+	}
+
+	[TestCase("b7342b7a-5dde-40de-aa7c-24d2a57b3202", TestName = "Binary")]
+	[TestCase("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e", TestName = "File")]
+	[Description("Writes a base64 binary value given with no workspace as it is, and refuses a value that is not base64.")]
+	public void ConvertValue_Should_Keep_Base64_For_A_Binary_Column_And_Refuse_Other_Text(string dataValueTypeUId) {
+		// Arrange
+		Guid typeUId = Guid.Parse(dataValueTypeUId);
+		DataBindingValueConverter converter = new(Substitute.For<IFileSystem>());
+		string base64 = Convert.ToBase64String([1, 2, 3, 4]);
+
+		// Act
+		object? value = converter.ConvertValue(System.Text.Json.Nodes.JsonValue.Create(base64), typeUId, "File",
+			allowEmptyString: false);
+		Action notBase64 = () => converter.ConvertValue(System.Text.Json.Nodes.JsonValue.Create("not base64!"), typeUId,
+			"File", allowEmptyString: false);
+
+		// Assert
+		value.Should().Be(base64, because: "a binding stores a binary value as a base64 string");
+		notBase64.Should().Throw<Exception>(because: "text that is not base64 cannot be a binary value")
+			.Which.Message.Should().Contain("File", because: "the refused column is named");
+	}
 }

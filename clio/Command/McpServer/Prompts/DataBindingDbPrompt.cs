@@ -46,8 +46,14 @@ public static class DataBindingDbPrompt {
 		 When the app is multilingual, ask the user for translations and put them in each row's optional
 		 `localizations` key, keyed by culture, then column (for example `uk-UA` → `Name` → text); only active cultures and
 		 localizable columns are accepted. To translate rows that already exist, call the tool again with the same rows.
-		 DB-first binding metadata is projected from the primary key plus the columns referenced by currently bound or requested rows.
+		 The saved column set is every column the binding already stores, plus the primary key and the columns the rows reference;
+		 a stored column the schema no longer has is dropped with a warning naming it.
 		 Unrelated runtime-only columns are not blockers, but explicitly requested unsupported runtime columns still fail.
+		 A binary column (Binary or File) may be named in a row only with `null`: it is bound, and the platform stores the
+		 live value; write the file itself through its own tool, for example `upload-printable-template` for a printable template.
+		 `force-update-columns` is the complete list of columns marked "update on install": it replaces the stored marks, an
+		 empty list clears them (each cleared mark is named in a warning), and a key or unbound column is refused.
+		 `refresh` re-saves the existing binding as stored with the bound rows that still exist, and names each dropped row.
 		 A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves it; a row of a SecureText setting is refused, so its secret never ships.
 		 After the remote mutation, read back from Creatio instead of treating the request payload or install log as proof.
 		 To sync the result to a local workspace after the DB write, use `restore-workspace` separately.
@@ -72,7 +78,7 @@ public static class DataBindingDbPrompt {
 		 The binding must already exist. If it does not, call `{CreateDataBindingDbTool.CreateDataBindingDbToolName}`
 		 first and then retry the row upsert.
 		 Pass `environment-name` `{environmentName}` and `values` `{values}` exactly as provided.
-		 SaveSchema metadata is rebuilt from the primary key plus the columns present in the bound rows and the requested upsert payload.
+		 The binding keeps every column it stores, plus the primary key and the columns of the upsert payload.
 		 After the remote mutation, read back from Creatio instead of treating the request payload or install log as proof.
 		 To sync the result to a local workspace after the DB write, use `restore-workspace` separately.
 		 {FileSystemModeNote}
@@ -96,7 +102,7 @@ public static class DataBindingDbPrompt {
 		 set to `data-bindings` when the overall binding path is not already fixed.
 		 Pass `environment-name` `{environmentName}` exactly as provided.
 		 When the last bound row is removed, the tool also deletes the package schema data record from the remote DB.
-		 When rows remain, SaveSchema metadata is rebuilt from the primary key plus the columns present in the remaining bound rows.
+		 When rows remain, the binding is re-saved with every column it stores.
 		 After the remote mutation, read back from Creatio instead of treating the request payload or install log as proof.
 		 {FileSystemModeNote}
 		 """;

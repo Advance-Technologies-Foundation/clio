@@ -156,6 +156,83 @@ public sealed class DataBindingDbToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("Binds force-update-columns as a string array and refresh as a boolean from the MCP payload of create-data-binding-db.")]
+	public void CreateDataBindingDbArgs_Should_Bind_Force_Update_Columns_And_Refresh() {
+		// Arrange
+		const string payload = """{"environment-name":"dev","package-name":"Pkg","schema-name":"UsrDoc","force-update-columns":["Name","File"],"refresh":true}""";
+
+		// Act
+		CreateDataBindingDbArgs? args = JsonSerializer.Deserialize<CreateDataBindingDbArgs>(payload,
+			Clio.BindingsModule.CreateMcpSerializerOptions());
+
+		// Assert
+		args!.ForceUpdateColumns.Should().Equal(["Name", "File"], because: "the marks arrive as an array of column names");
+		args.Refresh.Should().BeTrue(because: "refresh is a boolean argument");
+		args.ExtensionData.Should().BeNullOrEmpty(because: "both arguments are declared, so nothing is refused");
+	}
+
+	[TestCase(null, null)]
+	[TestCase(new string[0], new[] { "" })]
+	[TestCase(new[] { "Name" }, new[] { "Name" })]
+	[Description("Maps the MCP force-update-columns value to the CLI option: omitted stays omitted, and an empty array becomes the empty value that clears every mark.")]
+	public void ForceUpdateColumnsArgument_Should_Map_The_Mcp_Value_To_The_Cli_Option(string[]? mcp, string[]? expected) {
+		// Act
+		IEnumerable<string>? option = ForceUpdateColumnsArgument.ToOption(mcp);
+		IReadOnlyList<string>? marks = DataBindingForceUpdateMarks.Normalize(option);
+
+		// Assert
+		if (expected is null) {
+			option.Should().BeNull(because: "an omitted argument keeps the stored marks");
+			marks.Should().BeNull(because: "an omitted argument keeps the stored marks");
+		} else {
+			option.Should().Equal(expected, because: "the CLI parser gives one empty entry for an empty value");
+			marks.Should().Equal(expected.Where(column => column.Length > 0),
+				because: "an empty array clears every mark and a list sets exactly those marks");
+		}
+	}
+
+	[TestCase("create")]
+	[TestCase("upsert")]
+	[TestCase("remove")]
+	[TestCase("read")]
+	[Description("Refuses a legacy camelCase environment argument on the DB-first binding tools with the exact rename, before resolving any command.")]
+	public void DataBindingDbTools_Should_Refuse_A_Legacy_Environment_Argument(string tool) {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		ILogger logger = Container.GetRequiredService<ILogger>();
+		Dictionary<string, JsonElement> extension = new() {
+			["environmentName"] = JsonSerializer.SerializeToElement("dev")
+		};
+
+		// Act
+		CommandExecutionResult result = tool switch {
+			"create" => new CreateDataBindingDbTool(Container.GetRequiredService<CreateDataBindingDbCommand>(), logger,
+				commandResolver).CreateDataBindingDb(new CreateDataBindingDbArgs(null!, PackageName, "SysSettings") {
+					ExtensionData = extension
+				}),
+			"upsert" => new UpsertDataBindingRowDbTool(Container.GetRequiredService<UpsertDataBindingRowDbCommand>(), logger,
+				commandResolver).UpsertDataBindingRowDb(new UpsertDataBindingRowDbArgs(null!, PackageName, "SysSettings", "{}") {
+					ExtensionData = extension
+				}),
+			"remove" => new RemoveDataBindingRowDbTool(Container.GetRequiredService<RemoveDataBindingRowDbCommand>(), logger,
+				commandResolver).RemoveDataBindingRowDb(new RemoveDataBindingRowDbArgs(null!, PackageName, "SysSettings",
+					ExistingRowId.ToString()) {
+					ExtensionData = extension
+				}),
+			_ => new ReadDataBindingDbTool(Container.GetRequiredService<ReadDataBindingDbCommand>(), logger,
+				commandResolver).ReadDataBindingDb(new ReadDataBindingDbArgs(null!, PackageName, "SysSettings") {
+					ExtensionData = extension
+				})
+		};
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "a legacy argument name is a caller-actionable validation error");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("'environmentName' -> 'environment-name'"),
+			because: "the failure must name the exact rename that fixes the call");
+		commandResolver.ReceivedCalls().Should().BeEmpty(because: "nothing runs for a refused call");
+	}
+
+	[Test]
 	[Description("Calls SchemaDataDesignerService.svc/SaveSchema through the MCP wrapper and resolves the command via the environment-aware command resolver.")]
 	public void CreateDataBindingDb_Should_Call_SaveSchema() {
 		// Arrange
@@ -369,8 +446,14 @@ public sealed class DataBindingDbToolTests : BaseClioModuleTests {
 			because: "the prompt should steer standalone lookup seeding back to the supported MCP path");
 		createPrompt.Should().Contain("values",
 			because: "the create prompt should explain the required row wrapper shape");
-		createPrompt.Should().Contain("projected from the primary key plus the columns referenced",
-			because: "the create prompt should explain the DB-first subset-column projection rule");
+		createPrompt.Should().Contain("every column the binding already stores",
+			because: "the create prompt should explain that a save keeps the stored columns");
+		createPrompt.Should().Contain("force-update-columns",
+			because: "the create prompt should explain the update-on-install marks");
+		createPrompt.Should().Contain("`refresh`",
+			because: "the create prompt should explain the refresh of an existing binding");
+		createPrompt.Should().Contain("only with `null`",
+			because: "the create prompt should explain the binary-column rule");
 		createPrompt.Should().Contain("read back from Creatio",
 			because: "the create prompt should require remote read-back instead of trusting mutation intent");
 		upsertPrompt.Should().Contain(UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName,
@@ -385,8 +468,8 @@ public sealed class DataBindingDbToolTests : BaseClioModuleTests {
 			because: "the upsert prompt should state the existing-binding precondition");
 		upsertPrompt.Should().Contain(CreateDataBindingDbTool.CreateDataBindingDbToolName,
 			because: "the upsert prompt should tell callers to create the binding first when needed");
-		upsertPrompt.Should().Contain("bound rows and the requested upsert payload",
-			because: "the upsert prompt should explain how projected binding metadata is rebuilt");
+		upsertPrompt.Should().Contain("every column it stores, plus the primary key and the columns of the upsert payload",
+			because: "the upsert prompt should explain which columns the re-save keeps");
 		upsertPrompt.Should().Contain("read back from Creatio",
 			because: "the upsert prompt should require remote read-back instead of trusting mutation intent");
 		removePrompt.Should().Contain(RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName,
@@ -397,8 +480,8 @@ public sealed class DataBindingDbToolTests : BaseClioModuleTests {
 			because: "the remove prompt should name the canonical binding guide explicitly");
 		removePrompt.Should().Contain("package schema data record",
 			because: "the remove prompt should mention the cleanup of orphaned package schema data");
-		removePrompt.Should().Contain("remaining bound rows",
-			because: "the remove prompt should explain how projected binding metadata is rebuilt after deletion");
+		removePrompt.Should().Contain("re-saved with every column it stores",
+			because: "the remove prompt should explain which columns the re-save keeps after deletion");
 		removePrompt.Should().Contain("read back from Creatio",
 			because: "the remove prompt should require remote read-back instead of trusting mutation intent");
 	}
@@ -552,6 +635,11 @@ public sealed class DataBindingDbToolTests : BaseClioModuleTests {
 	private static string BuildApplicationClientResponse(string url, string body) {
 		if (url.Contains("RuntimeEntitySchemaRequest", StringComparison.Ordinal)) {
 			return SchemaResponseJson;
+		}
+
+		if (url.Contains("SelectQuery", StringComparison.Ordinal) && body.Contains("\"SysPackageSchemaDataColumn\"", StringComparison.Ordinal)) {
+			// The columns the binding stores, before and after the save: the post-save check reads them back.
+			return """{"success":true,"rows":[{"ColumnName":"Id","IsKey":true,"IsForceUpdate":false},{"ColumnName":"Name","IsKey":false,"IsForceUpdate":false}]}""";
 		}
 
 		if (url.Contains("SelectQuery", StringComparison.Ordinal)) {

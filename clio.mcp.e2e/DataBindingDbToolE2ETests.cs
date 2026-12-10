@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Allure.NUnit;
@@ -1029,5 +1031,218 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			"(?is)(invalid-parameter-type|an error occurred invoking|failed to deserialize argument|failed|must be a JSON object)",
 			because: "the diagnostic should describe a binding-layer failure whether it is raised natively, wrapped by the clio-run executor, or named as the required argument shape");
 	}
+
+	#region Printable File column (ENG-109311)
+
+	private const string PrintableSchema = "SysModuleReport";
+	private static readonly System.TimeSpan PrintableCaseTimeout = System.TimeSpan.FromMinutes(10);
+	private bool _printablesSwept;
+
+	[Test]
+	[Description("Binds a probe printable's File with create-data-binding-db, the row naming File with null, then re-saves the binding with no rows: read-data-binding-db still lists File with the template's size.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureTag(ReadDbToolName)]
+	[AllureName("create-data-binding-db keeps a stored File column on a re-save")]
+	public async Task CreateDataBindingDb_Should_Keep_File_On_A_Resave_Without_Rows() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid printableId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			string template = await CreateProbePrintableAsync(client, ledger, printableId, suffix, token);
+			CommandExecutionEnvelope created = await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, [printableId]), token);
+
+			// Act
+			CommandExecutionEnvelope resaved = await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, null), token);
+			CommandExecutionEnvelope read = await client.ReadBindingAsync(packageName, bindingName, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(created, 0, "File is bound with null and adopted from the live row");
+			PrintableProbeClient.AssertExitCode(resaved, 0, "a re-save with no rows keeps the binding's rows");
+			PrintableProbeClient.AssertExitCode(read, 0, "the binding must be readable");
+			PrintableProbeClient.BinarySize(read, printableId).Should().Be(new FileInfo(template).Length,
+				because: "the re-save keeps the stored File column, so the snapshot still holds the template");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("Marks File with force-update-columns, uploads another template and refreshes the binding: the snapshot's File value becomes the new template, its hash included, ModifiedOn advances at full precision, and a refresh of an unknown binding is refused.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureName("create-data-binding-db --refresh re-snapshots a new template")]
+	public async Task CreateDataBindingDb_Should_Refresh_The_Snapshot_With_A_New_Template() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid printableId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			await CreateProbePrintableAsync(client, ledger, printableId, suffix, token);
+			Dictionary<string, object?> createArgs = PrintableBindingArgs(client, packageName, bindingName, [printableId]);
+			createArgs["force-update-columns"] = new[] { "File" };
+			PrintableProbeClient.AssertExitCode(await client.CallCommandAsync(CreateDbToolName, createArgs, token), 0,
+				"the binding with a force-updated File must be created");
+			string? modifiedBefore = await client.ReadBindingModifiedOnAsync(packageName, bindingName, token);
+			string newTemplate = PrintableProbeClient.WriteTemplateVariant(ledger, suffix, $"{bindingName} refreshed");
+			await client.UploadTemplateAsync(printableId, newTemplate, token);
+			Dictionary<string, object?> refreshArgs = PrintableBindingArgs(client, packageName, bindingName, null);
+			refreshArgs["refresh"] = true;
+			Dictionary<string, object?> unknownArgs = PrintableBindingArgs(client, packageName, $"{bindingName}Missing", null);
+			unknownArgs["refresh"] = true;
+
+			// Act
+			CommandExecutionEnvelope refreshed = await client.CallCommandAsync(CreateDbToolName, refreshArgs, token);
+			CommandExecutionEnvelope unknown = await client.CallCommandAsync(CreateDbToolName, unknownArgs, token);
+			string? modifiedAfter = await client.ReadBindingModifiedOnAsync(packageName, bindingName, token);
+			ExportedBinding exported = await client.ExportBindingAsync(ledger, packageName, bindingName, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(refreshed, 0, "a refresh re-saves the binding as stored");
+			JsonElement file = PrintableProbeClient.DescriptorColumn(exported.Descriptor, "File");
+			file.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(because: "the refresh keeps the stored mark");
+			string? value = PrintableProbeClient.ExportedValue(exported.Data, printableId,
+				file.GetProperty("ColumnUId").GetGuid());
+			value.Should().NotBeNull(because: "the snapshot holds the printable's File value");
+			System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Convert.FromBase64String(value!)))
+				.ToLowerInvariant().Should().Be(PrintableProbeClient.Sha256(newTemplate),
+					because: "the refresh snapshots the template uploaded after the binding was created");
+			modifiedBefore.Should().NotBeNull(because: "the binding exists before the refresh");
+			modifiedAfter.Should().NotBeNull(because: "the binding exists after the refresh");
+			System.DateTimeOffset.Parse(modifiedAfter!, CultureInfo.InvariantCulture).Should().BeAfter(
+				System.DateTimeOffset.Parse(modifiedBefore!, CultureInfo.InvariantCulture),
+				because: "the refresh saves the binding again, so ModifiedOn advances");
+			PrintableProbeClient.AssertExitCode(unknown, 1, "there is nothing to refresh in a binding that does not exist");
+			PrintableProbeClient.Text(unknown).Should().Contain("does not exist",
+				because: "the refusal says the binding is unknown");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("A binding holds two probe printables with File. upsert-data-binding-row-db changes the first one's Caption: the binding still lists File for both, and the live template is unchanged. remove-data-binding-row-db on the second keeps File for the first and deletes the second printable's live row, as the tool does.")]
+	[AllureTag(UpsertRowDbToolName)]
+	[AllureTag(RemoveRowDbToolName)]
+	[AllureName("upsert and remove row keep a stored File column")]
+	public async Task UpsertAndRemoveRowDb_Should_Keep_File_Of_The_Other_Rows() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid firstId = System.Guid.NewGuid();
+		System.Guid secondId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			string template = await CreateProbePrintableAsync(client, ledger, firstId, $"{suffix}A", token);
+			await CreateProbePrintableAsync(client, ledger, secondId, $"{suffix}B", token);
+			PrintableProbeClient.AssertExitCode(await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, [firstId, secondId]), token), 0,
+				"the binding of two printables with File must be created");
+			long templateSize = new FileInfo(template).Length;
+			string downloaded = PrintableProbeClient.NewTempPath(ledger, suffix, ".docx");
+
+			// Act
+			CommandExecutionEnvelope upserted = await client.CallCommandAsync(UpsertRowDbToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["package-name"] = packageName,
+					["binding-name"] = bindingName,
+					["values"] = JsonSerializer.Serialize(new Dictionary<string, object?> {
+						["Id"] = firstId, ["Caption"] = $"{bindingName}Renamed"
+					})
+				}, token);
+			CommandExecutionEnvelope afterUpsert = await client.ReadBindingAsync(packageName, bindingName, token);
+			CommandExecutionEnvelope download = await client.CallCommandAsync(DownloadPrintableTemplateTool.ToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["printable-id"] = firstId.ToString(),
+					["file-name"] = downloaded
+				}, token);
+			CommandExecutionEnvelope removed = await client.CallCommandAsync(RemoveRowDbToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["package-name"] = packageName,
+					["binding-name"] = bindingName,
+					["key-value"] = secondId.ToString()
+				}, token);
+			CommandExecutionEnvelope afterRemove = await client.ReadBindingAsync(packageName, bindingName, token);
+			string? secondLive = await client.ReadFirstIdAsync(PrintableSchema, "Id", secondId.ToString(), token);
+			if (secondLive is null) {
+				ledger.Printables.Remove(secondId);
+			}
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(upserted, 0, "the Caption of the first printable must be updated");
+			PrintableProbeClient.AssertExitCode(afterUpsert, 0, "the binding must be readable after the upsert");
+			PrintableProbeClient.BinarySize(afterUpsert, firstId).Should().Be(templateSize,
+				because: "an upsert of a non-binary column keeps the stored File of the row it changes");
+			PrintableProbeClient.BinarySize(afterUpsert, secondId).Should().Be(templateSize,
+				because: "an upsert keeps the stored File of the other rows");
+			PrintableProbeClient.AssertExitCode(download, 0, "the live template must be downloadable");
+			PrintableProbeClient.Sha256(downloaded).Should().Be(PrintableProbeClient.Sha256(template),
+				because: "the DB path never writes a binary value, so the live template is unchanged");
+			PrintableProbeClient.AssertExitCode(removed, 0, "the second row must be removed from the binding");
+			PrintableProbeClient.AssertExitCode(afterRemove, 0, "the binding must be readable after the removal");
+			PrintableProbeClient.BinarySize(afterRemove, firstId).Should().Be(templateSize,
+				because: "removing another row keeps the stored File of the first");
+			PrintableProbeClient.Text(afterRemove).Should().NotContain($"Id={secondId}",
+				because: "the removed row is no longer bound");
+			secondLive.Should().BeNull(because: "remove-data-binding-row-db also deletes the live record");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	private async Task<PrintableProbeClient> StartPrintableCaseAsync() {
+		PrintableProbeClient client = await PrintableProbeClient.StartAsync(Session, "DB-first printable binding E2E",
+			sweep: !_printablesSwept);
+		_printablesSwept = true;
+		return client;
+	}
+
+	/// <summary>Creates a probe printable of Contact with the committed template and returns the template's path.</summary>
+	private static async Task<string> CreateProbePrintableAsync(PrintableProbeClient client, ProbeLedger ledger,
+		System.Guid printableId, string suffix, CancellationToken token) {
+		string contactEntityId = await client.ReadContactEntityIdAsync(token);
+		await client.CreatePrintableAsync(printableId, $"{PrintableProbeClient.Prefix}{suffix}", contactEntityId, token);
+		ledger.Printables.Add(printableId);
+		string template = PrintableProbeClient.CopyTemplate(ledger, suffix);
+		await client.UploadTemplateAsync(printableId, template, token);
+		return template;
+	}
+
+	/// <summary>The create-data-binding-db arguments of a SysModuleReport binding; each row binds File with null.</summary>
+	private static Dictionary<string, object?> PrintableBindingArgs(PrintableProbeClient client, string packageName,
+		string bindingName, IReadOnlyList<System.Guid>? printableIds) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = client.EnvironmentName,
+			["package-name"] = packageName,
+			["schema-name"] = PrintableSchema,
+			["binding-name"] = bindingName
+		};
+		if (printableIds is not null) {
+			args["rows"] = JsonSerializer.Serialize(printableIds.Select(id => new Dictionary<string, object?> {
+				["values"] = new Dictionary<string, object?> { ["Id"] = id, ["File"] = null }
+			}));
+		}
+		return args;
+	}
+
+	#endregion
 
 }

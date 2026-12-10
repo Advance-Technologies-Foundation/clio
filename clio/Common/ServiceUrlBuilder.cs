@@ -552,7 +552,35 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     Reads an entity schema by UId as the designer composes it (EntitySchemaDesignerService GetSchema);
 		///     with <c>useFullHierarchy</c> it is composed over every installed package, as the runtime sees it.
 		/// </summary>
-		GetEntitySchemaDesignSchema = 141
+		GetEntitySchemaDesignSchema = 141,
+
+		/// <summary>
+		///     Uploads the .docx template of an MS Word printable (WordReporting <c>WordReportingDesignService</c>
+		///     <c>UploadReportTemplate</c>). The raw body is the file; with a <c>Content-Range</c> header the service reads
+		///     <c>reportId</c> and the file-upload parameters from the query string. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildUploadTemplateUrl"/>.
+		/// </summary>
+		UploadPrintableTemplate = 142,
+
+		/// <summary>
+		///     Base path of the .docx template download of an MS Word printable (WordReporting
+		///     <c>WordReportingDesignService</c> <c>DownloadReportTemplate/{reportId}</c>, a GET). Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildDownloadTemplateUrl"/>.
+		/// </summary>
+		DownloadPrintableTemplate = 143,
+
+		/// <summary>
+		///     Generates a report into the session (CrtNUI <c>ReportService</c> <c>CreateReport</c>, wrapped JSON). The
+		///     answer is the report key <c>ReportCacheKey_&lt;guid&gt;</c>, valid only in the same session.
+		/// </summary>
+		CreatePrintableReport = 144,
+
+		/// <summary>
+		///     Base path of the report download (CrtNUI <c>ReportService</c> <c>GetReportFile/{key}</c>, a GET). The read
+		///     consumes the key, so it is never retried. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildGetReportFileUrl"/>.
+		/// </summary>
+		GetPrintableReportFile = 145
 
 	}
 
@@ -707,6 +735,10 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.DesignReady, "api/Probes/DesignReady"},
 		{KnownRoute.CancelProcessExecution, "ServiceModel/ProcessEngineService.svc/CancelExecution"},
 		{KnownRoute.GetEntityConnections, "/rest/EntityConnectionsService/GetConnections"},
+		{KnownRoute.UploadPrintableTemplate, "/rest/WordReportingDesignService/UploadReportTemplate"},
+		{KnownRoute.DownloadPrintableTemplate, "/rest/WordReportingDesignService/DownloadReportTemplate"},
+		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
+		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

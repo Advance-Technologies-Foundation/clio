@@ -437,6 +437,11 @@ answer.) The proof needs all three of these:
 | `odata-delete` | a DELETE per id, sent without a body (so the client can repeat it through a 307 or 308 unseen); with `ids`, a refused id sent again in a later pass; with cascade, owned rows first | always `unknown`, on the call and on each item |
 | `sync-schemas`, per operation | the entity-schema and data-binding writes above, with retries for transient faults | always `unknown` |
 
+The MS Word printable tools (`bind-printable`, `upload-printable-template`, `download-printable-template`,
+`generate-printable`) return no `site-response` or `diagnostic`. `bind-printable` makes every refusal before its first
+save. After a failed save it deletes only the bindings that call created, matched by UId, and its result names the
+bindings that remain.
+
 **A write can be sent twice without clio seeing it.** creatio.client, the HTTP client clio uses, sends a request
 again after a 401, after a redirect to the sign-in page, and (cookie sessions) after a 403 when the sign-in changed
 while the request was in flight. It does so for every verb, signs in first, and shows clio only the second answer;
@@ -733,6 +738,29 @@ Record file attachments:
   (login/password) on the environment. On a failure after the file was sent, `file-id` is still set:
   read that record before you upload again. Use it instead of `odata-create` for a file: OData cannot
   write the binary `Data` column, and `odata-create` names such a column and points to `upload-file`.
+
+MS Word printable templates:
+
+- `upload-printable-template`
+  Upload a local `.docx` as the template of an MS Word printable. Takes `environment-name`,
+  `printable-id` (the `templateId` from `list-printables`) and an absolute `file-name`. Replaces the
+  template (`Destructive=true`, idempotent). Requires forms-auth credentials; the file must fit the
+  smaller of 10 MB and `FileImportMaxFileSize`.
+- `download-printable-template`
+  Save the printable's `.docx` template to a new absolute `file-name`; never overwrites.
+- `generate-printable`
+  Generate the printable for one `record-id` and save the `.docx` or `.pdf` to a new absolute
+  `file-name`; the format comes from the document.
+- `list-printables`
+  List the MS Word printables with their ids, optionally for one entity (`entity-name`).
+- `bind-printable`
+  Bind MS Word printables, their table parts and templates into `package-name` as
+  `SysModuleReport_<Entity>` and `SysModuleReportTable_<Entity>`. Takes `printable-id` (array) or
+  `entity-name`. Refuses a non-editable package, a row bound in another editable package and a column
+  outside the package's dependencies before any save; a re-run adds ids (`Destructive=true`, idempotent).
+
+All three file tools take a local absolute `file-name`: a network share or a device path is refused. They return
+`file-name`, `byte-count`, `format` and `sha256`, never the content.
 
 ### 6. Workspace Bootstrap And Local Delivery
 

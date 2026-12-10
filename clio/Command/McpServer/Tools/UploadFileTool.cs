@@ -38,8 +38,8 @@ public class UploadFileTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false),
-	 Description("Upload a local file into a Creatio file entity (for example ContactFile, AccountFile or " +
-		"KnowledgeBaseFile) and attach it to a record. Use it instead of odata-create for a file: OData cannot " +
+	 Description("Uploads a file and attaches it to a record. It stores a local file in a Creatio file entity (for example " +
+		"ContactFile, AccountFile or KnowledgeBaseFile) attached to a record. Use it instead of odata-create for a file: OData cannot " +
 		"write the binary Data column. Additive only - each call creates a new file record. The file is read back " +
 		"and compared byte for byte before success is reported. Limit: 10 MB. Requires forms-auth credentials on " +
 		"the environment (login/password). Returns { success, file-id, error? }; file-id is also set on a failure " +
