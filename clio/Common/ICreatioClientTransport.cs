@@ -53,11 +53,10 @@ internal interface ICreatioClientTransport : IDisposable {
 	string CallConfigurationService(string serviceName, string serviceMethod, string requestData,
 		int requestTimeout);
 
-	/// <summary>Downloads a POST response straight to <paramref name="filePath"/>.</summary>
-	/// <param name="url">Absolute request URL.</param>
-	/// <param name="filePath">Destination the response body is written to.</param>
-	/// <param name="requestData">JSON request body.</param>
-	/// <param name="requestTimeout">Deadline in milliseconds across the send and every body read.</param>
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string)"/>
+	void DownloadFile(string url, string filePath, string requestData);
+
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string, int)"/>
 	void DownloadFile(string url, string filePath, string requestData, int requestTimeout);
 
 	/// <summary>

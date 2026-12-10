@@ -257,6 +257,13 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 			() => Client.DownloadFile(absoluteUrl, filePath, requestData, FileDownloadTimeoutMilliseconds));
 	}
 
+	/// <inheritdoc />
+	/// <remarks>Not wrapped through ReauthExecutor, for the reason the overload above gives.</remarks>
+	public void DownloadFile(string url, string filePath, string requestData, int requestTimeout) {
+		string absoluteUrl = _serviceUrlBuilder?.Build(url) ?? url;
+		_loginDiagnostics.TrackRequest(() => Client.DownloadFile(absoluteUrl, filePath, requestData, requestTimeout));
+	}
+
 	public string ExecuteDeleteRequest(string url, string requestData, int requestTimeout = Timeout.Infinite,
 		int maxAttempts = 1, int delaySec = 1) {
 		// DELETE has no read-shaped caller in clio: every site is an OData record deletion or a

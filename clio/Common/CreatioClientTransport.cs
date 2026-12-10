@@ -164,6 +164,10 @@ internal sealed class CreatioClientTransport : ICreatioClientTransport {
 	}
 
 	/// <inheritdoc />
+	public void DownloadFile(string url, string filePath, string requestData) =>
+		Client.DownloadFile(url, filePath, requestData);
+
+	/// <inheritdoc />
 	public void DownloadFile(string url, string filePath, string requestData, int requestTimeout) =>
 		Client.DownloadFile(url, filePath, requestData, requestTimeout);
 
