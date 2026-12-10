@@ -469,6 +469,46 @@ internal class CreatioClientAdapterReauthTests {
 		// is the ENG-90393 behaviour this change must not remove
 	}
 
+	[TestCase(false, "http://localhost/0/ServiceModel/PackageInstallerService.svc/GetZipPackages",
+		TestName = "DownloadFile_ShouldResolveTheSiteRelativeRoute_ForANetFrameworkSite")]
+	[TestCase(true, "http://localhost/ServiceModel/PackageInstallerService.svc/GetZipPackages",
+		TestName = "DownloadFile_ShouldResolveTheSiteRelativeRoute_ForANetCoreSite")]
+	[Description("A download with a deadline resolves its site-relative route through the real URL builder, with the 0/ prefix only on .NET Framework, as download-package sends it")]
+	public void DownloadFile_ShouldResolveTheSiteRelativeRoute(bool isNetCore, string expectedUrl) {
+		// Arrange
+		ICreatioClientTransport transport = Substitute.For<ICreatioClientTransport>();
+		IServiceUrlBuilder urlBuilder = new ServiceUrlBuilder(new EnvironmentSettings {
+			Uri = "http://localhost",
+			IsNetCore = isNetCore
+		});
+		CreatioClientAdapter adapter = new(transport, urlBuilder, Substitute.For<IReauthExecutor>(), ownsClient: false);
+		string route = ServiceUrlBuilder.KnownRoutes[ServiceUrlBuilder.KnownRoute.GetZipPackage];
+
+		// Act
+		adapter.DownloadFile(route, "/tmp/x.zip", "[\"UsrPkg\"]", 600_000);
+
+		// Assert
+		transport.Received(1).DownloadFile(expectedUrl, "/tmp/x.zip", "[\"UsrPkg\"]", 600_000);
+		// because: the route is resolved once, by the adapter, with the framework prefix the site needs
+	}
+
+	[Test]
+	[Description("A download with a deadline reaches the transport with the URL, file, body and deadline it was given")]
+	public void DownloadFile_ShouldPassTheDeadlineToTheTransport_WhenADeadlineIsGiven() {
+		// Arrange
+		ICreatioClientTransport transport = Substitute.For<ICreatioClientTransport>();
+		CreatioClientAdapter adapter = new(transport, reauthExecutor: null);
+
+		// Act
+		adapter.DownloadFile("https://host/0/ServiceModel/x.svc/Get", "/tmp/x.zip", "[\"UsrPkg\"]", 600_000);
+
+		// Assert
+		transport.Received(1).DownloadFile("https://host/0/ServiceModel/x.svc/Get", "/tmp/x.zip", "[\"UsrPkg\"]",
+			600_000);
+		transport.DidNotReceive().DownloadFile(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+		// because: the caller's deadline replaces the transport default; the overload without one must not run
+	}
+
 	#endregion
 
 }

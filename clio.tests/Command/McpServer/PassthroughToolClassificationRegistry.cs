@@ -313,6 +313,9 @@ internal static class PassthroughToolClassificationRegistry {
 			["download-configuration-by-environment"] = PassthroughClassification.NotApplicable,
 			// Environment-scoped BaseTool path; outside the original resident-tool passthrough audit.
 			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it writes on clio's machine with stored
+			// credentials); otherwise the BaseTool path (ResolveFromCallContainer). Added after the ENG-93347 audit.
+			[DownloadPackageTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
 			["export-schema"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), not part of the ENG-93347 passthrough audit
