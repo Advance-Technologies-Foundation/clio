@@ -56,9 +56,13 @@ public sealed class EmailTemplateToolTests {
 		get.InputSchema.Required.Should().BeEquivalentTo(["email-id", "environment-name"],
 			because: "a read needs both the host identity and the target environment");
 		ToolContractDefinition update = response.Tools.Single(tool => tool.Name == EmailTemplateTool.UpdateToolName);
-		update.InputSchema.Required.Should().Contain(
-			["email-id", "environment-name", "format", "expected-checksum", "confirm"],
-			because: "the destructive contract must advertise every write guard");
+		update.InputSchema.Required.Should().BeEquivalentTo(
+			["email-id", "environment-name", "format", "expected-checksum"],
+			because: "the contract requires what the emitted schema requires: an omitted confirm is a valid call " +
+				"that writes nothing, so it is not a missing argument");
+		update.InputSchema.Properties.Should().ContainSingle(field => field.Name == "confirm")
+			.Which.Description.Should().StartWith("Must be true",
+				because: "the destructive contract must still advertise the confirm write guard");
 		update.PreferredFlow.Tools.Should().Equal(
 			[EmailTemplateTool.GetToolName, EmailTemplateTool.UpdateToolName],
 			because: "the contract must force a fresh read before an optimistic update");

@@ -2129,13 +2129,13 @@ internal static class ToolContractCatalog {
 			"Creates a Creatio application and returns installed application identity plus the created application context envelope and Data Forge enrichment diagnostics. " +
 			NavigationCacheContractNote,
 			new ToolInputSchemaContract(
-				["name", "code", TemplateCodeFieldName],
+				["name", "code"],
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription
 						+ PassthroughEnvironmentNameSuffix),
 					Field("name", StringType, "Application display name, 3 to 100 characters after trimming; any other length is refused before any site call."),
 					Field("code", StringType, "Application code (business-meaningful part; SchemaNamePrefix is auto-applied by clio)."),
-					Field(TemplateCodeFieldName, StringType, "Technical template code such as AppFreedomUI."),
+					Field(TemplateCodeFieldName, StringType, "Optional technical template code: AppFreedomUI, AppFreedomUIv2, AppWithHomePage or EmptyApp. Defaults to AppFreedomUI when omitted."),
 					Field(IconBackgroundFieldName, StringType, "Optional hex color in #RRGGBB format from the Freedom UI palette. A random palette color is assigned when omitted."),
 					Field(DescriptionFieldName, StringType, "Optional application description."),
 					Field(IconIdFieldName, StringType, "Optional icon GUID or 'auto'."),
@@ -3023,7 +3023,7 @@ internal static class ToolContractCatalog {
 			EmailTemplateTool.UpdateToolName,
 			"Updates one legacy or Beefree email-content variant for an existing BulkEmail or EmailTemplate host. The write requires confirm=true and the checksum returned by an immediately preceding get-email-template call. A missing Beefree row is created, enabling a lossless get-source then update-target copy without converting PageJson into legacy TemplateConfig.",
 			new ToolInputSchemaContract(
-				[EmailIdFieldName, EnvironmentNameFieldName, FormatFieldName, "expected-checksum", ConfirmFieldName],
+				[EmailIdFieldName, EnvironmentNameFieldName, FormatFieldName, "expected-checksum"],
 				[
 					Field(EmailIdFieldName, StringType, "GUID of the existing BulkEmail or EmailTemplate host record."),
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
@@ -3134,7 +3134,7 @@ internal static class ToolContractCatalog {
 			"A PATCH that gets no answer within 30 s fails with diagnostic.side-effect unknown, because Creatio may still apply it; " +
 			"re-sending the same call sets the same values again, but if the first PATCH was applied it is a second update and can run update-time business processes again - read the record first when processes react to its changes. creatio.client can also send the PATCH a second time out of clio's sight, after a 401, a sign-in redirect or a 403 while the sign-in changed, with the same effect. Never performs a keyless mass update.",
 			new ToolInputSchemaContract(
-				[EntityFieldName, "id", ConfirmFieldName, EnvironmentNameFieldName],
+				[EntityFieldName, "id", EnvironmentNameFieldName],
 				[
 					Field(EntityFieldName, StringType, "Creatio OData entity set name such as Contact or Account."),
 					Field("id", StringType, "GUID of the record to update. Required; a keyless mass update is rejected."),

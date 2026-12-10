@@ -172,21 +172,20 @@ public sealed class EmittedSchemaRequiredContractTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Every resident tool's curated required set matches the required set its emitted schema advertises, because the two surfaces are read by the same agent — get-tool-contract to plan the call and tools/list to validate it — and a disagreement makes one of them a documented lie (issue #965).")]
-	public void CuratedContracts_Should_AgreeWithEmittedSchema_ForResidentTools() {
+	[Description("Every curated tool's required set matches the required set its emitted schema advertises, resident or not, because get-tool-contract is how an agent plans the call, the emitted schema is what the missing-argument filter enforces, and a disagreement makes the contract a documented lie (issue #965; create-app demanded a template-code its record defaults to AppFreedomUI).")]
+	public void CuratedContracts_Should_AgreeWithEmittedSchema_ForEveryCuratedTool() {
 		// Arrange
 		McpToolInvokerRegistry registry = EmittedSchemaProbe.BuildProductionRegistry();
-		// Scope is the RESIDENT surface on purpose: those are the tools whose emitted schema a strict
-		// client actually validates a payload against, because they ship in tools/list. A long-tail tool is
-		// dispatched through clio-run, so it is clio-run's schema — not its own — that gates the payload.
-		string[] curatedResidentTools = [.. registry.ToolNames
-			.Where(McpCoreToolProfile.IsResident)
+		// Every curated tool, not only the resident ones: a long-tail tool reached through clio-run is still
+		// refused by McpToolErrorFilter when it omits a name its OWN emitted schema requires, and an agent or
+		// gateway that plans the call from get-tool-contract must see that same set, no more and no less.
+		string[] curatedTools = [.. registry.ToolNames
 			.Where(ToolContractCatalog.CuratedToolNames.Contains)
 			.OrderBy(name => name, StringComparer.Ordinal)];
 
 		// Act
 		List<string> disagreements = [];
-		foreach (string toolName in curatedResidentTools) {
+		foreach (string toolName in curatedTools) {
 			ToolContractDefinition curated = ToolContractCatalog
 				.GetContracts([toolName], registry).Tools.Single();
 			using JsonDocument emitted = EmittedSchemaProbe.EmittedInputSchema(toolName);
@@ -204,13 +203,17 @@ public sealed class EmittedSchemaRequiredContractTests {
 		}
 
 		// Assert
-		disagreements.Should().BeEmpty(
+		string.Join(Environment.NewLine, disagreements).Should().BeEmpty(
 			because: "this is the comparison that was missing: the emitted-schema guards above pass while a " +
 				"curated contract still demands a field the tool's own description tells the caller to omit, " +
 				"which is how get-entity-schema-properties kept asking for package-name and denying every " +
 				"agent the merged, all-packages column view");
-		curatedResidentTools.Length.Should().BeGreaterThan(1,
-			because: "the comparison must cover a real population of resident curated tools, not an empty one");
+		curatedTools.Length.Should().BeGreaterThan(1,
+			because: "the comparison must cover a real population of curated tools, not an empty one");
+		curatedTools.Should().Contain(ApplicationCreateTool.ApplicationCreateToolName,
+			because: "create-app is a long-tail tool, and the guard must reach past the resident surface to cover it");
+		curatedTools.Should().Contain(tool => !McpCoreToolProfile.IsResident(tool),
+			because: "a scope that quietly shrinks back to resident tools would let a long-tail contract drift again");
 	}
 
 	[Test]
