@@ -152,7 +152,7 @@ create a section only if UsrOrders is the package Creatio will use; refuse other
 ## Notes
 
 - --application-code is required.
-- The MCP `create-app-section` tool also accepts `resolve-only: true`. It runs the same validation and code rules as a real create (the explicit code, or one generated from the caption), reads only the `SchemaNamePrefix` system setting, and returns the section code as `resolved-code`. The application is not looked up and nothing is created; a refusal is the one a real create would give.
+- The MCP `create-app-section` tool also accepts `resolve-only: true`. It runs the same checks and code rules as a real create (the explicit code, or one generated from the caption, and the caption's script against the profile culture), reads only the `SchemaNamePrefix` system setting and the profile culture, and returns the section code as `resolved-code`. Nothing is created. The application is not looked up, so a refusal that needs it (an unknown application, a package the platform would not use) comes only from a real create.
 - When --entity-schema-name is provided, the section reuses that entity. The
   object must exist (validated before creation); several sections may target
   the same object, so reuse is allowed.

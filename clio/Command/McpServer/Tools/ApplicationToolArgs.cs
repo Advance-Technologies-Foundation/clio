@@ -123,8 +123,9 @@ public sealed record ApplicationCreateArgs(
 ) {
 	internal const string ResolveOnlyDescription =
 		"Optional. true returns the application code (and name) this call would create, in `resolved-code` and " +
-		"`resolved-name`, without creating anything: the same validation and code rules as the real call, and the " +
-		"site's SchemaNamePrefix is the only thing read. A refusal is the one the real call would give.";
+		"`resolved-name`, without creating anything: the real call's checks (name length, icon background, the " +
+		"name's script against the profile culture) and code rules, reading only the site's SchemaNamePrefix and " +
+		"the profile culture. A refusal is the one the real call would give.";
 }
 
 /// <summary>
@@ -210,8 +211,9 @@ public sealed record ApplicationSectionCreateArgs(
 	internal const string ResolveOnlyDescription =
 		"Optional. true returns the section code this call would create, in `resolved-code`, without creating " +
 		"anything: the same validation and code rules as the real call (explicit code, or one generated from the " +
-		"caption), and the site's SchemaNamePrefix is the only thing read; the application is not looked up. A " +
-		"refusal is the one the real call would give.";
+		"caption, and the caption's script against the profile culture), reading only the site's SchemaNamePrefix " +
+		"and the profile culture. The application is not looked up, so a refusal that needs it (an unknown " +
+		"application, a package-name the platform would not use) comes only from the real call.";
 }
 
 /// <summary>

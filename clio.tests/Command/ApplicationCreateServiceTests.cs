@@ -278,6 +278,35 @@ public sealed class ApplicationCreateServiceTests {
 			Arg.Is<string>(body => body.Contains($"\"code\":\"{identity.Code}\"", StringComparison.Ordinal)));
 	}
 
+	[TestCase("Контакти", null, Description = "name script does not match the en-US profile culture")]
+	[TestCase("Codex App", "#123456", Description = "icon background outside the palette")]
+	[TestCase("Codex App", "not-a-color", Description = "icon background that is not a color")]
+	[Description("resolve-only refuses with the real create call's own exception and message for every pre-write check the real call runs: the profile-culture script guard and the icon-background palette (PR #2082 review).")]
+	public void ResolveIdentity_Should_Refuse_With_The_Real_Calls_Exception(string name, string? iconBackground) {
+		// Arrange
+		ApplicationCreateRequest request = _fullRequest with { Name = name, Code = "UsrCodexApp", IconBackground = iconBackground };
+
+		// Act
+		Exception? real = Catch(() => _sut.CreateApplication(_environment, request));
+		Exception? resolved = Catch(() => _sut.ResolveIdentity(_environment, request));
+
+		// Assert
+		real.Should().NotBeNull(because: "the real call refuses this request");
+		resolved.Should().NotBeNull(because: "resolve-only must refuse what the real call refuses");
+		resolved!.GetType().Should().Be(real!.GetType(), because: "the refusal is the real call's refusal");
+		resolved.Message.Should().Be(real.Message, because: "a caller reads the same message either way");
+		_applicationClient.DidNotReceiveWithAnyArgs().ExecutePostRequest(default!, default!);
+	}
+
+	private static Exception? Catch(Action action) {
+		try {
+			action();
+			return null;
+		} catch (Exception exception) {
+			return exception;
+		}
+	}
+
 	[TestCase("!!!", "*contains no valid characters*")]
 	[TestCase(null, "*3 to 100 characters*")]
 	[Description("resolve-only refuses a request for the same reason the real create call would, and contacts nothing beyond the SchemaNamePrefix read.")]

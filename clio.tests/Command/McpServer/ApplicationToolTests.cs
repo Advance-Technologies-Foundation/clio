@@ -1564,6 +1564,32 @@ public sealed class ApplicationToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("create-app with resolve-only=true answers the service's refusal as a failure envelope carrying its message (PR #2082 review).")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Answer_The_Service_Refusal() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
+			.Returns(new EnvironmentSettings { Uri = "https://sandbox.example.com" });
+		applicationCreateService.ResolveIdentity(Arg.Any<EnvironmentSettings>(), Arg.Any<ApplicationCreateRequest>())
+			.Returns(_ => throw new ArgumentException("icon-background '#123456' is not a Freedom UI palette color."));
+		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
+			Substitute.For<IApplicationCreateEnrichmentService>());
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "Codex App", Code: "UsrCodexApp", IconBackground: "#123456",
+			ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the service refused the request");
+		result.Error.Should().Contain("is not a Freedom UI palette color", because: "the refusal message reaches the caller");
+		result.ResolvedCode.Should().BeNull(because: "a refused request has no resolved code");
+		applicationCreateService.DidNotReceiveWithAnyArgs().CreateApplication(default(EnvironmentSettings)!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("create-app-section with resolve-only=true answers the code from the section service's own resolution and creates nothing.")]
 	public void ApplicationSectionCreate_ResolveOnly_Should_Return_The_Resolved_Code_Without_Creating() {
 		// Arrange
