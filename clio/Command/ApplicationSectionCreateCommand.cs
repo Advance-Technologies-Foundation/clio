@@ -134,6 +134,19 @@ public interface IApplicationSectionCreateService {
 		ApplicationSectionCreateRequest request,
 		int? insertTimeoutMsOverride = null, int? readbackTimeoutMsOverride = null,
 		bool enableContentionRetry = false, Action<string>? reportStage = null);
+
+	/// <summary>
+	/// Resolves the section code <see cref="CreateSection(EnvironmentSettings, ApplicationSectionCreateRequest, int?, int?, bool, Action{string})"/>
+	/// would use for <paramref name="request"/>, without creating anything. Runs the same request validation and the
+	/// same culture check and code resolution as the real call, and reads only the <c>SchemaNamePrefix</c> system setting and the profile culture; it does not
+	/// look the application up.
+	/// </summary>
+	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
+	/// <param name="request">Section creation request payload.</param>
+	/// <returns>The resolved section code and the prefix it was resolved with.</returns>
+	/// <exception cref="ArgumentException">The request is refused for the same reason the real call would refuse it.</exception>
+	ResolvedCreationIdentity ResolveSectionIdentity(EnvironmentSettings environmentSettings,
+		ApplicationSectionCreateRequest request);
 }
 
 /// <summary>
@@ -340,6 +353,25 @@ public sealed class ApplicationSectionCreateService(
 			reportStage);
 	}
 
+	/// <inheritdoc />
+	public ResolvedCreationIdentity ResolveSectionIdentity(EnvironmentSettings environmentSettings,
+		ApplicationSectionCreateRequest request) {
+		ArgumentNullException.ThrowIfNull(environmentSettings);
+		ArgumentNullException.ThrowIfNull(request);
+		ValidateRequest(request);
+		// The real call's checks, in the real call's order: profile culture, prefix, section code.
+		EnsureTextMatchesProfileCulture(captionCultureResolver.Resolve(environmentSettings, null), request);
+		string schemaNamePrefix = SysSettingCodes.ReadSchemaNamePrefix(sysSettingsManagerFactory(environmentSettings));
+		return new ResolvedCreationIdentity(ResolveSectionCode(request, schemaNamePrefix), schemaNamePrefix);
+	}
+
+	// ENG-91044: the stored caption is localized under the PROFILE culture (the caption-culture override only picks
+	// the readback value), so text whose script does not match it is refused. Shared by create and resolve-only.
+	private static void EnsureTextMatchesProfileCulture(string profileCulture, ApplicationSectionCreateRequest request) {
+		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCulture, request.Caption, "caption");
+		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCulture, request.Description, "description");
+	}
+
 	private ApplicationSectionCreateResult CreateSectionCore(
 		string serializationGuardKey,
 		EnvironmentSettings environmentSettings,
@@ -360,9 +392,7 @@ public sealed class ApplicationSectionCreateService(
 		// not the stored language. Validate the written text against the profile culture (override =
 		// null), so a non-matching --caption-culture cannot smuggle the wrong language past the guard
 		// (e.g. Cyrillic text stored under an 'en-US' profile).
-		string profileCultureForCaption = resolveCaptionCulture(null);
-		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCultureForCaption, request.Caption, "caption");
-		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCultureForCaption, request.Description, "description");
+		EnsureTextMatchesProfileCulture(resolveCaptionCulture(null), request);
 		ISysSettingsManager sysSettingsManager = sysSettingsManagerFactory(environmentSettings);
 		ApplicationInfoResult beforeInfo;
 		ResolvedApplicationSectionCreateRequest resolvedRequest;

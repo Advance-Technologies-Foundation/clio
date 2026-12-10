@@ -1575,7 +1575,9 @@ public sealed record SchemaSyncOperation(
 	public bool? IsDBView { get; init; }
 
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[JsonExtensionData]
