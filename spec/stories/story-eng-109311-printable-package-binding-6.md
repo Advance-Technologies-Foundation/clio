@@ -48,7 +48,8 @@ the guidance states only what was observed on both runtimes
 ## Definition of Done
 
 - [x] TC-I-01 to TC-I-10 green on both stands.
-- [ ] TC-01 to TC-03 recorded. TC-01 and TC-02 passed in both directions; TC-03 is not run, because the .NET 10 stand
-  has no printables (see the test plan).
+- [x] TC-01 to TC-03 recorded. TC-01 and TC-02 passed in both directions. TC-03 passed across the two platforms,
+  .NET 10 -> .NET Framework, with a second .NET 10 stand as source; the .NET Framework -> .NET 10 direction is not run,
+  because removing an archive-installed package there needs cliogate (see the test plan).
 - [x] The .docx fixture committed under `clio.mcp.e2e/Assets/`, with a README entry (provenance and SHA-256) and a csproj
   item.

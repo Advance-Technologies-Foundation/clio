@@ -155,7 +155,7 @@ The two-stand run and the manual cases are recorded here, then copied to Jira.
 | TC-I-01 to TC-I-10 | green on 2026-12-09 (10 of 10); see below | green on 2026-12-10 (10 of 10); see below |
 | TC-01 | passed as source A, with the .NET 10 stand as B (2026-12-10) | passed as source A, with the .NET Framework stand as B (2026-12-10) |
 | TC-02 | passed as source A, with the .NET 10 stand as B (2026-12-10) | passed as source A, with the .NET Framework stand as B (2026-12-10) |
-| TC-03 | not run: the .NET 10 stand has no printables | not run: the .NET 10 stand has no printables |
+| TC-03 | passed as B, with a second .NET 10 stand as source A (2026-12-10) | not run: the first .NET 10 stand has no printables; the reverse direction is not run (see below) |
 
 **E2E run of story 6** (.NET Framework stand, 2026-12-09).
 - **Prerequisites.** WordReporting and CrtNUI are installed. The fixtures now check both and skip when either is
@@ -206,8 +206,25 @@ The two-stand run and the manual cases are recorded here, then copied to Jira.
     leftover was unlocked and deleted, TC-02 ran with that stand as B, and cliogate was then unlocked and deleted.
   - Deleting the package does not delete its data. The admin operation `CanUseLoggerDashboard` and its grant to System
     administrators, created by that install, stay on the stand.
-- **TC-03: not run.** The .NET 10 stand has no Contract printable and no contract product package. TC-03 needs a
-  second stand that has them.
+- **TC-03: passed (2026-12-10), .NET 10 -> .NET Framework.** The first .NET 10 stand has no Contract printable, so
+  source A was a second .NET 10 stand, and B was the .NET Framework stand. clio was built at 5e8fa6cac (Release,
+  net10.0).
+  - Both stands have the same product data: the Contract printable `ac39a15e-333b-9e8e-625a-8cae7dcb5304`, bound in
+    `CoreContracts` and `CrtOrderContractMgmtApp`, with the table part `Product in contract` and the same template
+    bytes.
+  - A's template could not tell the install apart, so B's template was first replaced with a marker document. A's
+    printable was not changed.
+  - On A, a disposable package was created with dependencies `CoreContracts` and `CrtOrderContractMgmtApp`.
+    `bind-printable --printable-id` exited 0: one printable with one table part, no dependency added. The environment
+    warned that the table part is also bound in `CrtOrderContractMgmtApp`.
+  - The exported package carried A's template in `SysModuleReport_Contract` (File force-updated, install type 0).
+    `push-pkg` on B exited 0.
+  - Result: B's Contract printable holds the user package's template, not the marker. B's printable row (apart from
+    File and `ModifiedOn`), its table part and the product bindings are unchanged; the install added only the user
+    package's two bindings.
+  - Cleanup: the package was deleted on both stands, and B's template was restored to its backup (same SHA-256).
+  - **Not run: .NET Framework -> .NET 10.** Removing an archive-installed package on a .NET stand needs cliogate, and
+    cliogate is not approved for the second .NET 10 stand.
 
 **Stand checks of stories 1-3** (.NET Framework stand, 2026-12-09). The branch's own commands, run against the Contract
 printable. The original template was restored afterwards.
