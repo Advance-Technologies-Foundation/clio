@@ -135,6 +135,30 @@
 		public bool RequireChecksum { get; set; }
 
 		/// <summary>
+		/// Gets or sets the UId of the layer a new replacing schema replaces. Together with
+		/// <see cref="ParentPackageName"/>, <see cref="ParentChecksum"/> and <see cref="TargetPackageUId"/> it turns the
+		/// write into a guarded create (ENG-109662): the replacing schema is created in the target package only while
+		/// the top layer of the page, as seen from that package, is still this layer with this checksum; otherwise the
+		/// write is refused and nothing is created. A target package that already holds a layer of the page is refused.
+		/// </summary>
+		[Option("parent-schema-uid", Required = false, HelpText = "Guarded create: UId of the layer the new replacing schema replaces. Needs --parent-package-name, --parent-checksum and --target-package-uid")]
+		public string? ParentSchemaUId { get; set; }
+
+		/// <summary>Gets or sets the package of the replaced layer. See <see cref="ParentSchemaUId"/>.</summary>
+		[Option("parent-package-name", Required = false, HelpText = "Guarded create: package that stores the replaced layer")]
+		public string? ParentPackageName { get; set; }
+
+		/// <summary>
+		/// Gets or sets the <c>SysSchema.Checksum</c> the replaced layer must still have. A blank or unreadable stored
+		/// checksum refuses the create. See <see cref="ParentSchemaUId"/>.
+		/// </summary>
+		[Option("parent-checksum", Required = false, HelpText = "Guarded create: SysSchema checksum the replaced layer must still have; a blank or unreadable checksum refuses the create")]
+		public string? ParentChecksum { get; set; }
+
+		/// <summary>Gets a value indicating whether the write is a guarded create (<see cref="ParentSchemaUId"/>).</summary>
+		internal bool HasParentGuard => ParentSchemaUId is not null || ParentPackageName is not null || ParentChecksum is not null;
+
+		/// <summary>
 		/// Gets or sets the editable schema UId recorded in the baseline. MCP-internal: populated
 		/// from <c>.clio-pages/{schema}/meta.json</c> by the MCP layer; not exposed as a CLI option
 		/// because it only makes sense together with the on-disk baseline.
@@ -311,6 +335,7 @@
 		private readonly IPageUnresolvedMergeDetector? _unresolvedMergeDetector;
 		private readonly IPageLayerInspector? _pageLayerInspector;
 		private readonly IWidgetFilterValidator? _widgetFilterValidator;
+		private readonly IPageReplacingParentGuard? _replacingParentGuard;
 
 		/// <summary>
 		/// Initializes a new instance of the <see cref="PageUpdateCommand"/> class.
@@ -341,6 +366,8 @@
 		/// (<see cref="PageUpdateOptions.EnforcePackageChoice"/>). Optional only for hand-built test constructions;
 		/// DI always supplies it. Without it the check does not run.</param>
 		/// <param name="widgetFilterValidator">Optional: without it widget filters are not checked.</param>
+		/// <param name="replacingParentGuard">Checks the replaced layer of a guarded create (ENG-109662). DI always
+		/// supplies it; without it a guarded create is refused rather than let through unchecked.</param>
 		[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 			Justification = "DI constructor: each collaborator owns a separate write concern. The factory creates a fresh stateful diff interpreter per hierarchy; bundling unrelated services would hide dependencies.")]
 		public PageUpdateCommand(
@@ -354,7 +381,8 @@
 			Func<IJsonDiffApplier> viewConfigApplierFactory = null,
 			IPageUnresolvedMergeDetector? unresolvedMergeDetector = null,
 			IPageLayerInspector? pageLayerInspector = null,
-			IWidgetFilterValidator? widgetFilterValidator = null) {
+			IWidgetFilterValidator? widgetFilterValidator = null,
+			IPageReplacingParentGuard? replacingParentGuard = null) {
 			_applicationClient = applicationClient;
 			_serviceUrlBuilder = serviceUrlBuilder;
 			_logger = logger;
@@ -366,6 +394,7 @@
 			_unresolvedMergeDetector = unresolvedMergeDetector;
 			_pageLayerInspector = pageLayerInspector;
 			_widgetFilterValidator = widgetFilterValidator;
+			_replacingParentGuard = replacingParentGuard;
 		}
 
 		/// <summary>
@@ -1125,6 +1154,15 @@
 			response = null;
 			PromoteConditionalBaselineWhenTargetMatches(options, context);
 			options.ConflictCheckApplied = false;
+			// A guarded create carries its own baseline (the replaced layer), so it neither needs nor reads the
+			// editable-schema baseline below; force is refused for it up front.
+			if (options.HasParentGuard) {
+				options.ConflictCheckApplied = true;
+				PageDesignerHierarchySchema parent = context.IsCreateReplacing
+					? context.ResolutionHierarchy?.FirstOrDefault()
+					: null;
+				return TryCheckReplacingParent(options, context, parent, out response);
+			}
 			if (options.Force) return true;
 			bool hasChecksum = !string.IsNullOrWhiteSpace(options.ExpectedChecksum);
 			// A baseline that names an editable schema but recorded a blank checksum (get-page of an unpublished
@@ -1168,6 +1206,69 @@
 				return false;
 			}
 			return TryCompareWithServerChecksum(options, context, out response);
+		}
+
+		/// <summary>
+		/// Checks a guarded create (ENG-109662): the target package must hold no layer of the page yet, and
+		/// <paramref name="parent"/> - the layer the new schema replaces - must still match the caller's parent
+		/// preconditions.
+		/// </summary>
+		/// <returns><c>true</c> when the create may go on; <c>false</c> with a conflict response otherwise.</returns>
+		private bool TryCheckReplacingParent(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				PageDesignerHierarchySchema parent,
+				out PageUpdateResponse response) {
+			response = null;
+			PageConflictDetails refusal;
+			if (!context.IsCreateReplacing) {
+				refusal = new PageConflictDetails {
+					Reason = PageConflictReasons.SchemaCreatedExternally,
+					ActualSchemaUId = context.EditableSchemaUId
+				};
+			} else if (_replacingParentGuard is null) {
+				response = new PageUpdateResponse {
+					Success = false,
+					SchemaName = options.SchemaName,
+					Error = "The parent-layer check of a guarded create is not available, so nothing was written."
+				};
+				return false;
+			} else {
+				refusal = _replacingParentGuard.Check(options, parent);
+			}
+			if (refusal is null) return true;
+			response = CreateConflictResponse(options, refusal);
+			response.Error = PageReplacingParentGuard.DescribeRefusal(options.SchemaName, refusal);
+			return false;
+		}
+
+		/// <summary>
+		/// For a guarded create, reads the replaced layer from the target package again and re-checks it, then
+		/// re-checks that the target package still holds no layer of the page, right before the save request.
+		/// </summary>
+		/// <returns><c>true</c> when the save may be sent; <c>false</c> with a failure response otherwise.</returns>
+		private bool TryRecheckReplacingParentBeforeSave(
+				PageUpdateOptions options,
+				EditableSchemaContext context,
+				out PageUpdateResponse response) {
+			if (!TryGetHierarchy(context.ResolutionHierarchyAnchorUId, context.DesignPackageUId, options.SchemaName,
+					out IReadOnlyList<PageDesignerHierarchySchema> hierarchy, out response)) {
+				response.Error += " Nothing was written.";
+				return false;
+			}
+			PageDesignerHierarchySchema top = hierarchy[0];
+			if (SchemaUIdsMatch(top.PackageUId, context.DesignPackageUId)) {
+				response = CreateConflictResponse(options, new PageConflictDetails {
+					Reason = PageConflictReasons.SchemaCreatedExternally,
+					ActualSchemaUId = top.UId
+				});
+				response.Error = PageReplacingParentGuard.DescribeRefusal(options.SchemaName, response.ConflictDetails);
+				return false;
+			}
+			if (!TryCheckReplacingParent(options, context, top, out response)) return false;
+			if (!TryRecheckAbsenceBeforeSave(options, context, out response)) return false;
+			options.ConflictGuarantee = PageUpdateResponse.ConflictGuaranteeParentChecked;
+			return true;
 		}
 
 		/// <summary>
@@ -1342,6 +1443,7 @@
 				EditableSchemaContext context,
 				out PageUpdateResponse response) {
 			response = null;
+			if (options.HasParentGuard) return TryRecheckReplacingParentBeforeSave(options, context, out response);
 			if (!options.RequireChecksum || options.ConflictCheckApplied != true) return true;
 			if (context.IsCreateReplacing) {
 				if (!TryRecheckAbsenceBeforeSave(options, context, out response)) return false;
@@ -1445,15 +1547,22 @@
 				PageUpdateResponse response) {
 			bool baselineInPlay = options.Force
 				|| options.ExpectedSchemaAbsent
+				|| options.HasParentGuard
 				|| !string.IsNullOrWhiteSpace(options.ExpectedChecksum);
 			if (!baselineInPlay) return;
 			response.SavedSchemaUId = context.EditableSchemaUId;
+			if (options.HasParentGuard) {
+				// The created layer is addressed by UId and package from now on (get-page schema-uid / package-name,
+				// update-page target-schema-uid, delete-schema), so the response names both.
+				response.SavedPackageUId = context.DesignPackageUId;
+				response.SavedPackageName = TryQueryPackageName(context.DesignPackageUId);
+			}
 			try {
 				// Under require-checksum the new baseline is read from the row this save wrote, not from
 				// whichever row of a UId stored in several packages a UId-only read returns first.
 				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdInPackage(
 					_applicationClient, _serviceUrlBuilder, context.EditableSchemaUId,
-					options.RequireChecksum ? context.SavedSchemaPackageUId : null,
+					options.RequireChecksum || options.HasParentGuard ? context.SavedSchemaPackageUId : null,
 					(ChecksumColumnName, ChecksumColumnName), (ModifiedOnColumnName, ModifiedOnColumnName));
 				if (row is null) return;
 				response.NewChecksum = row[ChecksumColumnName]?.ToString();
@@ -1461,6 +1570,15 @@
 			} catch {
 				// best-effort — the save already succeeded; null NewChecksum signals the MCP layer
 				// to delete the on-disk baseline rather than keep a stale one.
+			}
+		}
+
+		private string TryQueryPackageName(string packageUId) {
+			try {
+				return PageSchemaMetadataHelper.QueryPackageName(_applicationClient, _serviceUrlBuilder, packageUId);
+			} catch {
+				// best-effort - the save already succeeded and savedPackageUId names the package.
+				return null;
 			}
 		}
 
@@ -1474,7 +1592,9 @@
 			response = null;
 			// No inspector only in hand-built test constructions: DI always supplies one
 			// (PageUpdateCommandResolutionTests pins that), as it does every other optional collaborator here.
+			// A guarded create (ENG-109662) names its target and refuses an existing layer itself.
 			if (!options.EnforcePackageChoice
+				|| options.HasParentGuard
 				|| _pageLayerInspector is null
 				|| !string.IsNullOrWhiteSpace(options.TargetSchemaUId)) {
 				return true;
@@ -2136,7 +2256,8 @@
 			// A require-checksum create already ran the strict absence query (TryRecheckAbsenceBeforeSave), which
 			// refuses an inconclusive read. That query stays the last read before SaveSchema: a second, lenient lookup
 			// here would widen the window, and its discarded errors would let a failed read pass as "still absent".
-			bool strictAbsenceChecked = options.ConflictGuarantee == PageUpdateResponse.ConflictGuaranteeAbsenceChecked;
+			bool strictAbsenceChecked = options.ConflictGuarantee is PageUpdateResponse.ConflictGuaranteeAbsenceChecked
+				or PageUpdateResponse.ConflictGuaranteeParentChecked;
 			if (absenceExpected && !strictAbsenceChecked
 				&& FindReplacingSchemaInDesignPackage(context) is { } createdMeanwhile) {
 				response = CreateSchemaCreatedExternallyConflict(options, createdMeanwhile);
@@ -2259,6 +2380,9 @@
 			}
 			if (options.RequireChecksum && options.Force) {
 				return new PageUpdateResponse { Success = false, Error = RequireChecksumWithForceError };
+			}
+			if (PageReplacingParentGuard.ValidateArguments(options) is { } parentGuardError) {
+				return new PageUpdateResponse { Success = false, Error = parentGuardError };
 			}
 			if (string.IsNullOrWhiteSpace(options.Body)) {
 				return new PageUpdateResponse {
