@@ -35,6 +35,11 @@ package has no table-part binding of the entity, only the report binding is save
 ## Membership
 
 - **A re-run adds.** The selected ids are added to the ids the binding already holds; none is dropped.
+- **Carried printables.** Saving a report binding re-snapshots every printable it holds, not only the
+  selected ones, and an install updates all of them. The MS Word printables the binding already held
+  pass the same template checks (non-empty, .docx) before the first save, and the receipt lists them
+  under `carried-printables` with the SHA-256 of the template the binding now stores. A held printable
+  of another type is re-saved as it is, with a warning.
 - **Reuse.** A binding of the target package that already holds a selected printable of the entity
   (or a selected table part) is used instead of the default name, separately for each schema. When
   the selected rows of one entity sit in two bindings of one schema, the call is refused and names
@@ -57,7 +62,8 @@ package has no table-part binding of the entity, only the report binding is save
 
 Every check runs before any save, in this order:
 
-1. the target package exists and is editable;
+1. the target package exists and is editable (when the `Maintainer` system setting cannot be read,
+   the refusal says so; the usual cause is a user without system administrator rights);
 2. collisions, as above;
 3. the column check: every schema and column the printable references must be available in the
    target package or a package it depends on. This covers the printable's entity and its module's
@@ -93,8 +99,7 @@ during the checks. The table-part snapshot must hold every table part.
 - A binding that **existed** before is kept, because a save re-snapshots it and cannot be undone. The
   message names it and says *do not export the package before a successful re-run*.
 - When the delete fails too, the message names both failures and `delete-data-binding-db`.
-- The command cannot be cancelled once it runs. Through MCP, the host stops the worker only at its
-  budget (see Limits).
+- The command cannot be cancelled once it runs (see Limits).
 - The environment adds package dependencies before it validates a save, so the target's dependencies
   are read before and after the saves and every result and failure lists the difference.
 
@@ -118,6 +123,9 @@ during the checks. The table-part snapshot must hold every table part.
 | Template that is not a .docx | `The template of printable(s) ... starts with "<prefix>" is not a .docx document.` |
 | The environment refuses the dependencies a save needs | `The environment refused to add the package dependencies binding '<name>' needs:` |
 | A save or a check after a save fails | `Binding '<name>' of package '<target>' failed at <step>: <cause>.` |
+| Maintainer system setting cannot be read | `The Maintainer system setting could not be read, so whether package '<target>' is editable cannot be checked:` |
+| A printable the binding already holds has no template, or not a .docx one | `Binding(s) '<name>' also hold printables this call did not select.` |
+| The template of a printable the binding already holds cannot be read | `The template of printable '<caption>' (<id>), which binding '<name>' already holds and this call would save again, could not be read:` |
 | Template changed between the check and the save | `... the template of printable '<caption>' (<id>) changed during the run; run again.` |
 
 A refusal before any save ends with `Nothing was changed.`, and so does a failed read before the first save (`The printables could not be read: ...`). A failure after a save names the bindings
@@ -154,9 +162,14 @@ included.
   are looked at. A refusal before any save took about 2 s.
 - The binding snapshot holds every bound template base64-encoded, and the post-check reads it whole,
   so its read grows with the templates the binding holds.
-- The MCP call runs in a worker that the MCP host stops at its budget, 120 s by default. A worker
-  stopped after the first save can leave a created binding behind: run the command again, or delete
-  the binding with `delete-data-binding-db`. Bind many printables in several calls.
+- The MCP tool runs inside the MCP server process, and clio sets it no time limit: 70 printables in one
+  call took 2 min 39 s. A client that only stops waiting does not stop the call. A client that restarts
+  the MCP server ends it with the process, possibly between the report save and the table save, and a
+  binding the call created is then not deleted: Claude Code desktop gives up on a call after 60 s and
+  restarts the server on its next call. After a call the client gave up on, read the bindings with
+  `read-data-binding-db`, or run the command again (a re-run adds and never drops), before exporting
+  the package.
+- A re-run for one printable re-reads the template of every printable the binding already holds.
 - The collision check reads the rows of every `SysModuleReport` and `SysModuleReportTable` binding of
   the environment, templates included, and the module and lookup checks read the snapshots of the
   dependencies' bindings of `SysModule` and of each filter's lookup schema.
@@ -165,7 +178,8 @@ included.
 
 The CLI prints a JSON receipt: `package`, `bindings` (per entity: `entity`, `report-binding`,
 `table-binding`, `printables` with `id`, `caption`, `table-part-count` and `template-sha256`,
-`bound-printable-count`, `report-modified-on-utc`, `table-modified-on-utc`), `dependencies-added`,
+`carried-printables` with `id`, `caption` and `template-sha256`, `bound-printable-count`,
+`report-modified-on-utc`, `table-modified-on-utc`), `dependencies-added`,
 `dependencies-removed` and `warnings`. `template-sha256` is the SHA-256 (lowercase hex) of the template the
 binding stores, which the post-check compared with the printable's live template. The two times are UTC. The warnings include the environment's own save warnings when the MCP tool runs it.
 

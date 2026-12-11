@@ -56,7 +56,9 @@ platform snapshots its live value into the package) and never written to the rec
 non-null value is refused before anything is written. To change the .docx template of an
 MS Word printable, use upload-printable-template, then bind the column with null. A new
 binary column takes the File type when the designer schema says File, otherwise Binary
-(with a warning when the designer schema could not be read).
+(with a warning when the designer schema could not be read). A SysModuleReport binding that
+does not carry File gets a warning, because the package then ships the printables without their
+template; the warning points to bind-printable. Other binary columns left out are not named.
 After the save clio reads the stored columns back; when a projected column is missing, the
 call fails with "Binding '<binding>' of package '<package>' was saved, but column(s)
 '<columns>' are not stored." The save is not repeated. A warning the platform returns with

@@ -31,7 +31,8 @@ Refusals from the environment name the cause:
 - the environment did not accept the file as a valid `.docx` template, or a concurrent upload
   removed its temporary file (the platform cleans temporary upload rows globally) — run the upload again;
 - the printable does not exist or is not an MS Word printable;
-- the environment rejected the template;
+- the environment could not save the template (error code 405, which the platform returns for any
+  failure of the save; the usual cause is that the user has no right to change printables);
 - the file is too large — the message carries the environment's limit in MB.
 
 Success prints a receipt, never the file content:

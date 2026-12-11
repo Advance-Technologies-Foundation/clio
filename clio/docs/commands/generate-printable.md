@@ -13,7 +13,11 @@ clio generate-printable -e dev --printable-id 4f41bcc2-7ed0-45e8-a1fd-474918966d
 | `--file-name` | Yes | Destination path including filename, in an existing directory; must not exist. The format (`.docx` or `.pdf`) comes from the document, not from the extension. |
 | `-e`, `--environment` | Standard environment selection | Registered environment; standard URI/login/OAuth options also apply. |
 
-The printable must exist and be an MS Word printable. The command calls `ReportService`
+The printable must exist and be an MS Word printable, and the record must be found in the
+printable's entity (its `SysEntitySchema`, else its module's entity), read with the user's rights:
+for a record that does not exist or belongs to another entity the report service would answer
+with a document whose fields are all blank, so the command refuses before generating. A printable
+with neither entity is generated without this check. The command calls `ReportService`
 `CreateReport` and then `GetReportFile` in the same session. `GetReportFile` consumes the report
 key, so it is called once and never retried.
 

@@ -18,9 +18,12 @@ public sealed class BindPrintableTool(ILogger logger, IToolCommandResolver comma
 
 	/// <summary>Binds MS Word printables, their table parts and templates into a package.</summary>
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
-	[McpToolExecution(Location = McpToolExecutionLocation.Worker,
-		Lifetime = McpToolExecutionLifetime.PerCall, OperationFamily = McpToolOperationFamily.None,
-		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+	// InProcess: one call runs for minutes (70 printables took 2 min 39 s), longer than any worker budget (120 s per
+	// call), and a worker killed between the report save and the table save leaves a half-bound package. In the host
+	// clio sets the call no limit; only a client that restarts the server (Claude Code desktop after 60 s) ends it.
+	[McpToolExecution(Location = McpToolExecutionLocation.InProcess,
+		Lifetime = McpToolExecutionLifetime.NotApplicable, OperationFamily = McpToolOperationFamily.None,
+		BudgetPolicy = McpToolBudgetPolicy.None,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Binds printables to a package. " +
 		"Saves MS Word printables with their table parts and template into package-name as SysModuleReport_<Entity> and SysModuleReportTable_<Entity>; a re-run adds ids and never drops one. " +
