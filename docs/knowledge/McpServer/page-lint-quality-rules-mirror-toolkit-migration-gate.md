@@ -1,5 +1,5 @@
 ---
-description: The page-lint code-quality rule ids and thresholds are duplicated on purpose in the CAADT toolkit's Classic-to-Freedom migration engine, which blocks on them; change both sides together
+description: The CAADT toolkit's Classic-to-Freedom migration gate blocks on these page-lint rule ids; its v2 branch reads them from clio lint-page through an advisory policy table, its main still holds an own copy; keep rule ids, data and that policy in step
 applies-to:
   - clio/Command/McpServer/Tools/PageBodyAstLinter.Quality.cs
   - clio/Command/McpServer/Tools/PageBodyAstLinter.Runtime.cs
@@ -11,8 +11,8 @@ applies-to:
   - clio/Command/McpServer/Tools/PageValidateTool.cs
   - clio/Command/McpServer/Tools/ComponentRegistryClient.cs
   - clio/Command/McpServer/Tools/PageUpdateTool.cs
-ticket: ENG-108577
-date: 2026-12-02
+ticket: ENG-109943
+date: 2026-12-11
 ---
 
 **What is true** — the twelve code-quality rules of `PageBodyAstLinter.Quality.cs`
@@ -20,9 +20,14 @@ date: 2026-12-02
 `catch-log-only`, `catch-discards-error`, `numeric-comparison-type`, `sequential-independent-awaits`,
 `guid-literal-data-reference`, `handler-without-next`, `designer-readonly-binding`,
 `rights-read-not-batched`, `classic-api-in-freedom-code`) and their thresholds (60 lines, 3 nested
-functions, 2 sequential independent awaits) also exist, under the same ids and with the same numbers, in
-the `classic-to-freedom-migration` engine of `creatio-ai-app-development-toolkit`. There they are a
-BLOCKING `--verify` gate on the pages the migration builds; here they are save-time warnings only.
+functions, 2 sequential independent awaits) are a BLOCKING `--verify` gate on the pages the
+`classic-to-freedom-migration` engine of `creatio-ai-app-development-toolkit` builds; here they are save-time
+warnings only. How the toolkit gets them depends on its branch. On `feature/ENG-106456-migration-improvements-v2`
+(ENG-108580) the toolkit keeps no copy: `--verify` runs `clio lint-page` on each built page and its modules, and its
+policy table (`engine/clio-lint.mjs`, `CLIO_RULES` and `POLICY`) decides per rule id; a rule the table does not mark
+advisory blocks, and a rule id it does not know is shown as a noted `clio-rule-not-in-policy`. On the toolkit's `main`,
+until v2 merges there, `engine/quality.mjs` still holds its own copy under the same ids and numbers (its numeric
+bindings count only a `const`).
 Both sides also lint the client modules a page imports (`TryLintClientModule`, reached through
 `validate-page` with a module body and on every `update-client-unit-schema` save, which returns the
 findings as `warnings`) with the single-node and per-function rules: function length,
@@ -101,13 +106,21 @@ in a finding's `data` cannot be written as JSON (`lint-page` would lose the whol
 The conformance corpus `clio.tests/Command/McpServer/Fixtures/lint-conformance/` pins the expected
 findings of all 21 page rules (and of the three C# source-schema rules, see
 `csharp-schema-lint-mirrors-toolkit-csharp-engine.md`) on synthetic fixtures; port a changed toolkit fixture there.
-Nothing shares code between the two: the toolkit engine parses the built page itself with its own
-vendored acorn.
+On the toolkit's `main` nothing is shared: its engine parses the built page with its own vendored acorn. On v2 the
+toolkit reads this linter's report, recorded per rule under its `engine-tests/classic-to-freedom/fixtures/clio-lint/`
+and checked against a live clio by hand (`clio-lint-conformance.mjs`).
 
-**Why it is this way** — the migration gate must run offline on the pages it reads back, with no
-clio version coupling: a gate that depended on clio's output would silently pass on every older clio.
-The save-time warnings, in turn, reach every flow that writes a page, not only the migration.
+**Why it is this way** — the toolkit first kept its own copy so the gate ran offline with no clio version coupling.
+Two copies had to be moved together by hand, so ENG-108580 made clio the one detector: the toolkit decides only
+what a finding does to the run. The coupling that brought is handled there: a clio without `lint-page` (older than
+its `CLIO_LINT_PAGE_RELEASE`) gives no findings, and the gate rows then block with the update command instead of
+passing. The save-time warnings, in turn, reach every flow that writes a page, not only the migration.
 
-**What breaks if you ignore it** — a rule or threshold changed on one side only makes the two
-disagree without any test failing: an agent sees no warning when it saves a page in clio, then the
-migration blocks the same page at `--verify` (or the other way round, a warned page passes the gate).
+**What breaks if you ignore it** — "change both sides" now means: a rule id or the shape of its `data` changed here
+must move the toolkit's `CLIO_RULES`, its `POLICY` predicates and its recorded reports in the same step. A renamed id
+drops the finding onto the noted `clio-rule-not-in-policy` row, so a page the gate should block passes; a changed
+`data` field silently changes what the advisory predicates decide. A detection change here reaches the v2 gate only
+with a clio release that has it, so raise the toolkit's `CLIO_LINT_PAGE_RELEASE` when the gate depends on it. Until
+v2 merges into the toolkit's `main`, a detection change made here only still disagrees with `main`'s own copy: an
+agent sees a warning when it saves a page in clio while that toolkit passes the same page at `--verify` (or the other
+way round).
