@@ -8,7 +8,7 @@ namespace Clio.Command.McpServer.Prompts;
 /// <summary>
 /// Prompt helpers for Creatio system setting MCP tools.
 /// </summary>
-[McpServerPromptType, Description("Prompts for creating, reading, listing, and updating Creatio system settings")]
+[McpServerPromptType, Description("Prompts for creating, reading, listing, and updating Creatio system settings and their properties")]
 public static class SysSettingPrompt {
 
 	/// <summary>
@@ -137,4 +137,32 @@ public static class SysSettingPrompt {
 		 platform deployments — treat single-day or single-hour deltas as a platform quirk rather than a tool error.
 		 """;
 	}
+
+	/// <summary>
+	/// Builds a prompt that directs the agent to change the properties of a Creatio system setting through MCP.
+	/// </summary>
+	[McpServerPrompt(Name = SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName),
+		Description("Prompt to change the name, description, caching or personal flag of a Creatio system setting")]
+	public static string UpdateSysSettingDefinition(
+		[Required]
+		[Description("Creatio environment name")]
+		string environmentName,
+		[Required]
+		[Description("Existing sys-setting code")]
+		string code) =>
+		$"""
+		 Use clio mcp server `clio-run` with command `{SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName}`
+		 to change the properties of sys-setting `{code}` on environment `{environmentName}`. Read the current
+		 definition with `{SysSettingGetTool.GetSysSettingToolName}` first, then pass `environment-name`, `code` and
+		 ONLY the properties the user asked to change: `name`, `description` (an empty string clears it),
+		 `is-cacheable`, `is-personal`. Pass `dry-run: true` to preview. Never pass `value` or `value-file-path`:
+		 this tool never changes the value, use `{SysSettingUpdateTool.UpdateSysSettingToolName}` for that. Do not try
+		 to change the code, value type, Lookup schema or portal flag: they are refused, and the refusal names the
+		 alternative. Caching cannot be turned on for Binary, LongText, MaxSizeText, SecureText, Date, Time or
+		 DateTime settings. The name and description are written in the connected user's profile culture only.
+		 Report every warning to the user. A `package-bindings` entry still ships the old properties. Re-create the
+		 binding (get-guidance name=sys-settings) only when it has `editable: true`, and for an `unverified: true`
+		 entry check it with read-data-binding-db first: it may not ship this setting at all. Report an
+		 `editable: false` package to the user; do not change it.
+		 """;
 }

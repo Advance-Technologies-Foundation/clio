@@ -224,6 +224,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
 	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
 	// "a local binding", as its siblings say). Measured 18683, 5 under.
+	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
+	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
+	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
+	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
+	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

@@ -42,7 +42,7 @@ namespace Clio.Command
 
 	}
 
-	public class SysSettingsCommand : Command<SysSettingsOptions> {
+	public partial class SysSettingsCommand : Command<SysSettingsOptions> {
 
 		private const string LookupTypeName = "Lookup";
 		private const string BinaryTypeName = "Binary";
@@ -66,14 +66,17 @@ namespace Clio.Command
 		private readonly IFileSystem _fileSystem;
 		private readonly IOperationCorrelationIdProvider _correlationIds;
 		private readonly ISysSettingFailureClassifier _failures;
+		private readonly IPackageEditabilityCheck _packageEditability;
 
 		public SysSettingsCommand(ISysSettingsManager sysSettingsManager, ILogger logger, IFileSystem fileSystem,
-			IOperationCorrelationIdProvider correlationIds, ISysSettingFailureClassifier failures){
+			IOperationCorrelationIdProvider correlationIds, ISysSettingFailureClassifier failures,
+			IPackageEditabilityCheck packageEditability){
 			_sysSettingsManager = sysSettingsManager;
 			_logger = logger;
 			_fileSystem = fileSystem;
 			_correlationIds = correlationIds;
 			_failures = failures;
+			_packageEditability = packageEditability;
 		}
 
 		/// <summary>
@@ -437,7 +440,8 @@ namespace Clio.Command
 		/// Categorizes network, authentication, and validation failures into a non-throwing error
 		/// envelope for MCP callers.
 		/// </summary>
-		public SysSettingGetResult TryGetSysSetting(GetSysSettingArgs args) => ReadSysSetting(args, report: true);
+		public SysSettingGetResult TryGetSysSetting(GetSysSettingArgs args) =>
+			ReadSysSetting(args, report: true, includeDefinition: true);
 
 		/// <summary>
 		/// The same read, classified but NOT logged - for a caller that treats a failed read as a normal,
@@ -455,16 +459,23 @@ namespace Clio.Command
 		/// read to an agent as evidence of failure.
 		/// </remarks>
 		public SysSettingGetResult TryGetSysSettingQuietly(GetSysSettingArgs args) =>
-			ReadSysSetting(args, report: false);
+			ReadSysSetting(args, report: false, includeDefinition: false);
 
-		private SysSettingGetResult ReadSysSetting(GetSysSettingArgs args, bool report) {
+		//includeDefinition is off for a probe: it needs only the value, and the definition costs one or two queries.
+		private SysSettingGetResult ReadSysSetting(GetSysSettingArgs args, bool report, bool includeDefinition) {
 			try {
 				if (string.IsNullOrWhiteSpace(args.Code)) {
 					throw new ArgumentException("code is required.");
 				}
 				(string value, string typeName) = _sysSettingsManager.GetAllUsersDefaultWithType(args.Code);
 				string maskedValue = ApplySecureTextMask(typeName, value ?? string.Empty);
-				return new SysSettingGetResult(true, args.Code, maskedValue);
+				SysSettingDefinitionSnapshot definition = includeDefinition ? TryReadDefinitionForGet(args.Code) : null;
+				return definition is null
+					? new SysSettingGetResult(true, args.Code, maskedValue)
+					: new SysSettingGetResult(true, args.Code, maskedValue, Id: definition.Id, Name: definition.Name,
+						Description: definition.Description, ValueTypeName: definition.ValueTypeName,
+						ReferenceSchemaName: definition.ReferenceSchemaName, IsCacheable: definition.IsCacheable,
+						IsPersonal: definition.IsPersonal, IsSSPAvailable: definition.IsSSPAvailable);
 			} catch (Exception ex) {
 				//Classification is unconditional; only the LOG LINE is the caller's choice. A probe still gets
 				//the category and cause on its envelope if it wants them - it just does not put a red line and
@@ -474,6 +485,17 @@ namespace Clio.Command
 					: _failures.Categorize(ex, ReadOperationLabel, _correlationIds.New());
 				return new SysSettingGetResult(false, args.Code, string.Empty, failure.Error,
 					failure.Category, failure.Cause, failure.RecoveryAction, failure.CorrelationId);
+			}
+		}
+
+		//The value is already read; a failed definition read must not take it away, so only the definition fields
+		//are left out.
+		private SysSettingDefinitionSnapshot TryReadDefinitionForGet(string code) {
+			try {
+				return _sysSettingsManager.GetSysSettingDefinition(code);
+			} catch (Exception ex) when (IsEnvironmentReadFailure(ex)) {
+				_logger.WriteDebug($"The definition of sys-setting '{Shown(code)}' could not be read ({ex.GetType().Name}).");
+				return null;
 			}
 		}
 

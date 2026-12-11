@@ -3461,6 +3461,97 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("Returns the update-sys-setting-definition contract: required environment-name and code, the four properties and dry-run, the result envelope fields and the get-then-update flow.")]
+	public void ToolContractGet_Should_Return_UpdateSysSettingDefinition_Contract() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
+		]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the long-tail tool is reachable only through its contract");
+		ToolContractDefinition contract = result.Tools!.Single();
+		contract.InputSchema.Required.Should().BeEquivalentTo(["environment-name", "code"],
+			because: "every other argument is optional");
+		contract.InputSchema.Properties.Select(property => property.Name).Should().BeEquivalentTo(
+			["environment-name", "code", "name", "description", "is-cacheable", "is-personal", "dry-run"],
+			because: "the contract lists exactly the arguments the tool accepts");
+		contract.OutputContract.Fields.Select(field => field.Name).Should().Contain(
+			["status", "changed", "before", "after", "value-unchanged", "user-or-role-value-count",
+				"duplicate-name-codes", "package-bindings", "warnings", "correlation-id"],
+			because: "an agent reads the facts and warnings from these fields");
+		contract.Description.Should().Contain("Never changes the value",
+			because: "the contract must keep the value boundary visible");
+		contract.PreferredFlow!.Tools.Should().Equal(
+			[SysSettingGetTool.GetSysSettingToolName, SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName],
+			because: "the setting is read before it is changed");
+		contract.PreferredFlow.Notes.Should().Contain("read-data-binding-db",
+			because: "an unverified binding is checked before its package is changed");
+		contract.Examples.Should().ContainSingle(because: "the contract shows one rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Every status and warning kind update-sys-setting-definition can return is named in its contract, so the hand-written lists cannot fall behind the constants.")]
+	public void ToolContractGet_ShouldNameEveryDefinitionStatusAndWarningKind_WhenNewOnesAreAdded() {
+		// Arrange
+		ToolContractGetTool tool = new();
+		string[] statuses = ConstantValues(typeof(SysSettingDefinitionStatuses));
+		string[] warningKinds = ConstantValues(typeof(SysSettingDefinitionWarningKinds));
+
+		// Act
+		ToolContractDefinition contract = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
+		])).Tools!.Single();
+
+		// Assert
+		string[] statusTokens = KebabTokens(contract.OutputContract.Fields.Single(field => field.Name == "status").Description);
+		string[] warningTokens = KebabTokens(contract.OutputContract.Fields.Single(field => field.Name == "warnings").Description);
+		statuses.Should().NotBeEmpty(because: "the reflection must find the status constants");
+		statusTokens.Should().Contain(statuses,
+			because: "an agent branches on the status, and a status missing from the contract has no documented meaning");
+		warningKinds.Should().NotBeEmpty(because: "the reflection must find the warning-kind constants");
+		warningTokens.Should().Contain(warningKinds,
+			because: "an agent reports each warning kind, and an unlisted kind reads as an unknown one");
+	}
+
+	// Whole kebab-case words, so a kind that is the prefix of another (duplicate-name, duplicate-name-not-checked)
+	// is not found inside the longer one.
+	private static string[] KebabTokens(string text) =>
+		Regex.Matches(text, "[a-z]+(?:-[a-z]+)*", RegexOptions.None, RegexTimeout)
+			.Select(match => match.Value)
+			.ToArray();
+
+	private static string[] ConstantValues(Type holder) =>
+		holder.GetFields(BindingFlags.Public | BindingFlags.Static)
+			.Where(field => field.IsLiteral && field.FieldType == typeof(string))
+			.Select(field => (string)field.GetRawConstantValue()!)
+			.ToArray();
+
+	[Test]
+	[Category("Unit")]
+	[Description("The get-sys-setting contract lists the definition fields the tool now returns with the value.")]
+	public void ToolContractGet_Should_List_Definition_Fields_In_GetSysSetting_Contract() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingGetTool.GetSysSettingToolName
+		]));
+
+		// Assert
+		result.Tools!.Single().OutputContract.Fields.Select(field => field.Name).Should().Contain(
+			["id", "name", "description", "value-type-name", "reference-schema-name", "is-cacheable", "is-personal",
+				"is-ssp-available"],
+			because: "an agent reads the stored properties before it changes them");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns the canonical list-sys-settings contract documenting that Binary settings are listed (value shown as <binary>) and written via value-file-path.")]
 	public void ToolContractGet_Should_Return_ListSysSettings_Contract_With_Binary_Note() {
 		ToolContractGetTool tool = new();

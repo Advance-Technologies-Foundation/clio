@@ -88,6 +88,20 @@ public sealed class WorkplaceRepositoryTests {
 		missingDataMatches.Should().BeNull(because: "missing data says nothing about the binding");
 	}
 
+	[Test]
+	[Description("Bound data with a lone UTF-16 surrogate, which JsonDocument refuses with an ArgumentException, is reported as unknown.")]
+	public void BindingDataShipsRow_ShouldReportUnknown_WhenDataHasALoneSurrogate() {
+		// Arrange
+		Guid row = Guid.NewGuid();
+		string data = BoundData(row, Guid.NewGuid()).Replace("My applications", "My \uD800 applications");
+
+		// Act
+		bool? ships = WorkplaceRepository.BindingDataShipsRow(data, row);
+
+		// Assert
+		ships.Should().BeNull(because: "one unreadable binding must be listed as unverified, not fail the whole scan");
+	}
+
 	private static string BoundData(Guid id, Guid lookup) => $$"""
 		{"PackageData":[{"Row":[
 		  {"SchemaColumnUId":"{{IdColumnUId}}","Value":"{{id}}"},

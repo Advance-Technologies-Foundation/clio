@@ -1,0 +1,33 @@
+update-sys-setting-definition
+Change the name, description, caching or personal flag of an existing system setting. Never the value.
+
+Usage:
+  clio update-sys-setting-definition --code <code> [--name <name>] [--description <text>]
+       [--is-cacheable true|false] [--is-personal true|false] [--dry-run] -e <environment>
+
+--code          Required. Code of an existing system setting.
+--name          New display name. Blank is refused.
+--description   New description. An empty string ("") clears it.
+--is-cacheable  New caching flag. true is refused for Binary, LongText, MaxSizeText, SecureText,
+                Date, Time and DateTime settings that are not cached now.
+--is-personal   New "save value for current user" flag.
+--dry-run       Show what would change, and write nothing.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+Pass at least one of --name, --description, --is-cacheable, --is-personal; an omitted one is kept.
+The code, value type, Lookup schema and portal flag are never changed: a different one is refused,
+and the stored values are sent back. Changing the type means a new setting (create-sys-setting).
+The value is never changed; use set-syssetting or MCP update-sys-setting for the value.
+Name and description are written in the connected user's profile culture only.
+The connected user needs permission to manage system settings.
+
+Prints JSON: status, changed, before, after, value-unchanged, user-or-role-value-count,
+duplicate-name-codes, package-bindings and warnings. A package that ships this setting still
+carries the old properties: its next install writes them back unless the package is updated.
+If someone else changes the setting while clio checks it, nothing is written (status failed).
+Exit code 0 for updated, no-change and preview; 1 for a refusal or a failure.
+
+Example:
+  clio update-sys-setting-definition -e dev --code UsrDeliveryMode --name "Default delivery mode" --dry-run
+
+MCP: clio-run command=update-sys-setting-definition (contract: get-tool-contract).

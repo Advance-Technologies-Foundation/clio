@@ -534,6 +534,9 @@
   "update-sys-setting": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "value-file-path", "kind": "file", "access": "read"}
   ]},
+  "update-sys-setting-definition": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "dry-run", "value": "true", "effect": "read"}
+  ]},
   "update-theme": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "update-toolkit": {"effect": "change", "rebuilds-environment": false, "scope": "machine", "connections": "none", "host-paths": [
       {"argument": "repo", "kind": "folder", "access": "read", "or": "url"}
