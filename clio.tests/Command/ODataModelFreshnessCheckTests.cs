@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Common;
 using FluentAssertions;
@@ -24,17 +25,20 @@ public sealed class ODataModelFreshnessCheckTests {
 
 	private IApplicationClient _client = null!;
 	private IRetryDelay _retryDelay = null!;
+	private FakeClock _clock = null!;
 	private ODataModelFreshnessCheck _check = null!;
 	private static readonly ODataModelExpectation Vehicle = new("UsrVehicle", ["UsrRating", "UsrOwnerId"]);
 
 	[SetUp]
 	public void SetUp() {
 		_client = Substitute.For<IApplicationClient>();
+		_clock = new FakeClock();
 		_retryDelay = Substitute.For<IRetryDelay>();
+		_retryDelay.When(delay => delay.Wait(Arg.Any<TimeSpan>())).Do(call => _clock.Advance(call.Arg<TimeSpan>()));
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(Arg.Any<string>()).Returns(call => Site + call.Arg<string>());
 		_check = new ODataModelFreshnessCheck(_client, urlBuilder, new JsonConverter(), _retryDelay,
-			Substitute.For<ILogger>());
+			Substitute.For<ILogger>(), _clock);
 		// 8.3.4 has no status method: the default here is "unsupported" (an HTML 404 page).
 		StatusAnswers("<html><title>404 - Not Found</title></html>");
 	}
@@ -58,33 +62,84 @@ public sealed class ODataModelFreshnessCheckTests {
 			.Returns(Stale400, Stale400, Fresh200);
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeTrue(because: "the third probe answered a collection");
 		result.NotConfirmed.Should().BeEmpty();
-		result.RebuildReRequested.Should().BeFalse(because: "the model turned fresh before the re-request round");
+		result.Unreachable.Should().BeEmpty();
+		result.Probed.Should().BeTrue();
+		result.RebuildReRequested.Should().BeFalse(because: "the model turned fresh before half the budget passed");
 		_client.Received(3).ExecuteGetRequest(ProbeUrl, ODataModelFreshnessCheck.ProbeTimeoutMs, 1, 0);
 		_retryDelay.Received(2).Wait(ODataModelFreshnessCheck.PollInterval);
 	}
 
 	[Test]
-	[Description("APD-20112: when the model stays stale, one more RunODataBuild is requested once, the wait stays bounded, and the entity and its columns come back as not confirmed.")]
-	public void WaitUntilFresh_ShouldReRequestOnce_AndGiveUpWithinTheBudget_WhenTheModelStaysStale() {
+	[Description("APD-20112: when the model stays stale, one more RunODataBuild is requested once half the budget has passed, the wait stays within the budget, and the entity and its columns come back as not confirmed.")]
+	public void WaitUntilFresh_ShouldReRequestOnceAtHalfTheBudget_AndGiveUpWithinIt_WhenTheModelStaysStale() {
 		// Arrange
+		TimeSpan? reRequestedAt = null;
 		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(Stale400);
+		_client.ExecutePostRequest(RunBuildUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				reRequestedAt = _clock.Now;
+				return "{}";
+			});
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeFalse();
 		result.NotConfirmed.Should().ContainSingle().Which.Should().Be(Vehicle);
 		result.RebuildReRequested.Should().BeTrue();
 		_client.Received(1).ExecutePostRequest(RunBuildUrl, "{}", Arg.Any<int>(), 1, 0);
-		_retryDelay.Received(ODataModelFreshnessCheck.PollAttemptCount).Wait(ODataModelFreshnessCheck.PollInterval);
-		_client.Received(ODataModelFreshnessCheck.PollAttemptCount + 1)
-			.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		reRequestedAt.Should().Be(ODataModelFreshnessCheck.ReRequestAfter,
+			because: "the re-request is time-based: the first round at or after half the budget");
+		_clock.Now.Should().BeLessThanOrEqualTo(ODataModelFreshnessCheck.Budget);
+	}
+
+	[Test]
+	[Description("APD-20112 review #4: slow probes cannot stretch the check past its budget - every request gets at most the time left, and the check stops when it is spent.")]
+	public void WaitUntilFresh_ShouldKeepEveryRequestWithinTheBudget_WhenProbesAreSlow() {
+		// Arrange: three entities whose probes each take their whole timeout.
+		ODataModelExpectation[] slow = [
+			new("UsrA", ["UsrX"]), new("UsrB", ["UsrX"]), new("UsrC", ["UsrX"])
+		];
+		List<int> timeouts = [];
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => {
+				int timeout = call.ArgAt<int>(1);
+				timeouts.Add(timeout);
+				_clock.Advance(TimeSpan.FromMilliseconds(timeout));
+				return Stale400;
+			});
+
+		// Act
+		ODataModelFreshness result = Poll(slow);
+
+		// Assert
+		_clock.Now.Should().BeLessThanOrEqualTo(ODataModelFreshnessCheck.Budget,
+			because: "the budget bounds the whole check, requests included");
+		timeouts.Should().OnlyContain(timeout => timeout <= ODataModelFreshnessCheck.ProbeTimeoutMs);
+		timeouts.Should().Contain(timeout => timeout < ODataModelFreshnessCheck.ProbeTimeoutMs,
+			because: "the last request gets only the time left");
+		result.NotConfirmed.Should().HaveCount(3);
+		result.Unreachable.Should().BeEmpty(because: "a request cut short by the budget is stale, not an access problem");
+	}
+
+	[Test]
+	[Description("APD-20112 review #4: the re-request fires at half the budget even when the status says a build is running at that moment.")]
+	public void WaitUntilFresh_ShouldReRequestAtHalfTheBudget_WhateverTheStatusSays() {
+		// Arrange
+		StatusAnswers("""{"value":true,"success":true}""");
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.RebuildReRequested.Should().BeTrue();
+		_client.Received(1).ExecutePostRequest(RunBuildUrl, "{}", Arg.Any<int>(), 1, 0);
 	}
 
 	[Test]
@@ -96,7 +151,7 @@ public sealed class ODataModelFreshnessCheckTests {
 		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(Stale400, Fresh200);
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeTrue();
@@ -105,20 +160,19 @@ public sealed class ODataModelFreshnessCheckTests {
 	}
 
 	[Test]
-	[Description("APD-20112: where the status method exists, the probe is skipped while a build runs, and no extra build is requested on top of a running one.")]
-	public void WaitUntilFresh_ShouldNotProbeOrReRequest_WhileTheStatusSaysABuildRuns() {
+	[Description("APD-20112: where the status method exists, the probe is skipped while a build runs, and the result says no read ran.")]
+	public void WaitUntilFresh_ShouldNotProbe_WhileTheStatusSaysABuildRuns() {
 		// Arrange
 		StatusAnswers("""{"value":true,"success":true}""");
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeFalse();
 		result.BuildStatusReadable.Should().BeTrue();
-		result.RebuildReRequested.Should().BeFalse(because: "a build is running, so another request could only stack builds");
+		result.Probed.Should().BeFalse(because: "the warning must not claim a read that never ran");
 		_client.DidNotReceiveWithAnyArgs().ExecuteGetRequest(default!, default, default, default);
-		_client.DidNotReceive().ExecutePostRequest(RunBuildUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
 	[Test]
@@ -129,28 +183,118 @@ public sealed class ODataModelFreshnessCheckTests {
 		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(Fresh200);
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeTrue();
 		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
-	[Test]
-	[Description("APD-20112: a 500 or a transport fault during the rebuild counts as stale, never as an exception out of the check.")]
-	public void WaitUntilFresh_ShouldTreatAFaultingProbeAsStale() {
+	[TestCase("<html><head><title>500 - Internal server error.</title></head></html>")]
+	[TestCase("<html><head><title>404 - File or directory not found.</title></head></html>")]
+	[Description("APD-20112: a 500 page during the rebuild, or a 404 for an entity set the model does not have yet, is stale and waited for.")]
+	public void WaitUntilFresh_ShouldWaitForAnErrorPageThatMeansAStaleModel(string page) {
 		// Arrange
-		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns(_ => throw new System.Net.Http.HttpRequestException("500"), _ => Fresh200);
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(page, Fresh200);
 
 		// Act
-		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], _ => { });
+		ODataModelFreshness result = Poll(Vehicle);
 
 		// Assert
 		result.Confirmed.Should().BeTrue();
 	}
 
+	[TestCase("<html><head><title>401 - Unauthorized: Access is denied.</title></head></html>")]
+	[TestCase("<html><head><title>403 - Forbidden: Access is denied.</title></head></html>")]
+	[TestCase("")]
+	[TestCase("<html><body>Sign in</body></html>")]
+	[Description("APD-20112 review #8: a refused read (401/403), no answer at all or a page that is not OData is an access problem: reported as unreachable at once, never waited for.")]
+	public void WaitUntilFresh_ShouldReportAnAccessProblemAtOnce_WithoutWaiting(string answer) {
+		// Arrange
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(answer);
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Confirmed.Should().BeFalse();
+		result.Unreachable.Should().ContainSingle().Which.Should().Be(Vehicle);
+		result.NotConfirmed.Should().BeEmpty();
+		_retryDelay.DidNotReceiveWithAnyArgs().Wait(default);
+		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("APD-20112 review #1: a single round probes once, requests one more rebuild when stale, and answers at once without asking the status.")]
+	public void WaitUntilFresh_SingleRound_ShouldProbeOnceAndReRequest_WithoutWaiting() {
+		// Arrange
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(Stale400);
+
+		// Act
+		ODataModelFreshness result = _check.WaitUntilFresh([Vehicle], ODataModelCheckMode.SingleRound, _ => { },
+			CancellationToken.None);
+
+		// Assert
+		result.Confirmed.Should().BeFalse();
+		result.NotConfirmed.Should().ContainSingle();
+		result.RebuildReRequested.Should().BeTrue();
+		result.BuildStatusReadable.Should().BeNull(because: "a single round does not ask the status");
+		result.Mode.Should().Be(ODataModelCheckMode.SingleRound);
+		_retryDelay.DidNotReceiveWithAnyArgs().Wait(default);
+		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_client.DidNotReceive().ExecutePostRequest(StatusUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("APD-20112 review #6: a cancelled call stops the check at the next round instead of holding the tenant lock for the whole budget.")]
+	public void WaitUntilFresh_ShouldStop_WhenTheCallIsCancelled() {
+		// Arrange
+		using CancellationTokenSource cancellation = new();
+		int probes = 0;
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				if (++probes == 2) {
+					cancellation.Cancel();
+				}
+				return Stale400;
+			});
+
+		// Act
+		Action act = () => _check.WaitUntilFresh([Vehicle], ODataModelCheckMode.Poll, _ => { }, cancellation.Token);
+
+		// Assert
+		act.Should().Throw<OperationCanceledException>();
+		probes.Should().Be(2);
+	}
+
+	[Test]
+	[Description("APD-20112 review #7: an entity name that is not a schema identifier never goes into the probe URL.")]
+	public void WaitUntilFresh_ShouldNotSendAnInvalidEntityName() {
+		// Act
+		ODataModelFreshness result = Poll(new ODataModelExpectation("UsrVehicle?$expand=x", ["UsrRating"]));
+
+		// Assert
+		result.Unreachable.Should().ContainSingle();
+		_client.DidNotReceiveWithAnyArgs().ExecuteGetRequest(default!, default, default, default);
+	}
+
+	private ODataModelFreshness Poll(params ODataModelExpectation[] expectations) =>
+		_check.WaitUntilFresh(expectations, ODataModelCheckMode.Poll, _ => { }, CancellationToken.None);
+
 	private void StatusAnswers(string first, params string[] rest) =>
 		_client.ExecutePostRequest(StatusUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(first, rest);
+
+	/// <summary>A clock that moves only when the test moves it.</summary>
+	private sealed class FakeClock : TimeProvider {
+		private long _ticks;
+
+		public TimeSpan Now => TimeSpan.FromTicks(_ticks);
+
+		public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+		public override long GetTimestamp() => _ticks;
+
+		public void Advance(TimeSpan by) => _ticks += by.Ticks;
+	}
 }

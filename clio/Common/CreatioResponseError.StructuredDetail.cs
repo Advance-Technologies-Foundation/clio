@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Clio.Command.McpServer;
 
 namespace Clio.Common;
 
@@ -240,7 +241,7 @@ internal static partial class CreatioResponseError {
 		bool? binary;
 		try {
 			binary = selectNamesBinaryColumn?.Invoke();
-		} catch (Exception) {
+		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
 			// The question is diagnostic only; a failure to answer it leaves the cause open.
 			binary = null;
 		}

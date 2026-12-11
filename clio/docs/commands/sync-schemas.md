@@ -25,26 +25,38 @@ in clio under the environment's lock:
 
 Until it finishes, every clio call to that environment waits. Wait the time the note names, then
 submit the same batch once more: the schema operations already applied replay as
-`already-satisfied`, and the reply carries every operation's result, `odata-model` and any OData
-warning. Leave out seed rows that have neither a `Name` nor an `Id`; they would be inserted again.
+`already-satisfied`, it reads OData once without waiting, and the reply carries every operation's
+result, `odata-model` and any OData warning. Leave out seed rows that have neither a `Name` nor an `Id`; they would be inserted again.
 
 ## OData model check
 
 Publishing a schema change only **queues** the OData rebuild (`RunODataBuild`); OData keeps serving
 the old model until that background build finishes, so an `odata-read` or `odata-create` that names a
-new column fails meanwhile. After a change OData sees — a new schema, or an added, renamed or retyped
-column — `sync-schemas` therefore reads OData before it answers:
+new column fails meanwhile. So before it answers, `sync-schemas` reads OData for what the batch's
+successful operations name — a new schema with its columns, an added or a renamed column:
 
 ```
 GET odata/<Entity>?$select=Id,<new columns>&$top=0
 ```
 
 A lookup column is selected as `<Name>Id`; binary columns, virtual entities and DB-view entities are
-not probed. The read repeats every 5 s for at most 90 s. Where the platform has
-`IsODataBuildRunning`, the read is skipped while a build is reported running; platforms without it
-(8.3.4 answers 404) rely on the read alone. When the model is still stale halfway through and no build
-is running, one more `RunODataBuild` is requested. A caption, description, default or required-flag
-change does not alter the OData model, queues no rebuild and is not checked.
+not probed; a later rename or remove in the same batch replaces or drops the earlier name. The probes
+come from the batch itself, so a re-submitted batch checks the same columns.
+
+- **A call whose operations changed the OData model** (created, reconciled, or an applied add, remove,
+  rename or retype) repeats the read every 5 s for at most 90 s, every request included. Where the
+  platform has `IsODataBuildRunning`, the read is skipped while a build is reported running; platforms
+  without it (8.3.4 answers 404) rely on the read alone. Once 45 s have passed with the model still
+  stale, one more `RunODataBuild` is requested.
+- **A call that changed nothing OData sees** — a re-submit whose operations replay as
+  `already-satisfied` — reads OData once, requests one more `RunODataBuild` when the model is still
+  stale, and answers at once.
+
+A read the site refuses (401/403), leaves unanswered or answers with something that is not OData is
+reported in `unreachable` at once: that is an access or connection problem, not a stale model. A
+same-name type or reference change cannot be confirmed by a read (the old model selects the column
+too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
+required-flag change does not alter the OData model and is not checked.
 
 The reply reports the check in `odata-model`:
 
@@ -59,16 +71,14 @@ The reply reports the check in `odata-model`:
 }
 ```
 
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
 When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
 with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
-is rebuilt". `success` still describes the schema operations: they are saved and published, and
+is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be
+checked". `success` still describes the schema operations: they are saved and published, and
 replaying them cannot rebuild OData faster. Do not edit the schema again. To rebuild, submit the same
-batch again in a minute (its operations replay as `already-satisfied`, and it checks the OData model
-again and requests one more rebuild while it is stale), or, with the user's OK, run `compile-creatio`.
-
-An unconfirmed change is remembered by the clio server process, so the next `sync-schemas` call to
-the same environment checks it again even when its own operations change nothing. A clio restart
-forgets it.
+batch again in a minute (its operations replay as `already-satisfied`; it reads OData once and
+requests one more rebuild while the model is stale), or, with the user's OK, run `compile-creatio`.
 
 ## When to Use
 

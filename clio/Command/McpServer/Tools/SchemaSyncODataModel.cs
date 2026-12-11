@@ -3,18 +3,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Clio.Command.EntitySchemaDesigner;
 
 namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
-/// The <c>odata-model</c> member of a <c>sync-schemas</c> reply: whether OData already serves the entities and
-/// columns the batch changed (APD-20112). Absent when the batch changed nothing OData exposes.
+/// The <c>odata-model</c> member of a <c>sync-schemas</c> reply: whether OData serves the entities and columns the
+/// batch's operations name (APD-20112). Absent when the batch names nothing OData exposes.
 /// </summary>
 public sealed class SchemaSyncODataModel {
 
-	/// <summary>Every changed entity answered an OData read of its new columns.</summary>
+	/// <summary>Every checked entity answered an OData read of its columns, and no column is left unverified.</summary>
 	[JsonPropertyName("confirmed")]
 	public bool Confirmed { get; init; }
 
@@ -27,8 +26,21 @@ public sealed class SchemaSyncODataModel {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<SchemaSyncODataEntity>? NotConfirmed { get; init; }
 
+	/// <summary>The entities, with their columns, whose OData read could not run (refused, no answer, not
+	/// OData): an access or connection problem, not a stale model.</summary>
+	[JsonPropertyName("unreachable")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<SchemaSyncODataEntity>? Unreachable { get; init; }
+
+	/// <summary>Same-name type or reference changes: an OData read selects the column on the old model too, so it
+	/// cannot confirm them.</summary>
+	[JsonPropertyName("unverified")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<SchemaSyncODataEntity>? Unverified { get; init; }
+
 	/// <summary><c>read</c> when the site reported its OData build status, <c>unavailable</c> when it has no
-	/// usable status method (8.3.4 answers 404); the OData read decides either way.</summary>
+	/// usable status method (8.3.4 answers 404), <c>not-read</c> when the check did not ask (one probe round, or
+	/// nothing to probe); the OData read decides either way.</summary>
 	[JsonPropertyName("build-status")]
 	public string BuildStatus { get; init; } = string.Empty;
 
@@ -49,66 +61,116 @@ public sealed record SchemaSyncODataEntity(
 	[property: JsonPropertyName("columns")] IReadOnlyList<string> Columns);
 
 /// <summary>
-/// The OData expectations a tenant still has to confirm, kept across <c>sync-schemas</c> calls in this clio process.
+/// What one <c>sync-schemas</c> operation tells the OData check: the columns it names, in order, and whether it
+/// changed the OData model on this call. Derived from the operation itself, so a re-submitted batch whose
+/// operations replay as already-satisfied checks the same columns.
 /// </summary>
-/// <remarks>
-/// A call that answered IN PROGRESS lost its reply, and a call whose check ran out of budget left the model stale.
-/// Either way the caller re-submits the batch, whose schema operations then replay as already-satisfied and change
-/// nothing - so without this ledger the re-run would have nothing to check and would report plain success while
-/// OData is still stale. Entries leave the ledger only when a probe confirms them. It is in-process only: a clio
-/// restart forgets it, which costs the re-check, never a false failure.
-/// </remarks>
-public sealed class SchemaSyncODataLedger {
+/// <param name="Entity">The entity schema name.</param>
+/// <param name="ChangedModel">Whether this call changed what OData exposes (created, reconciled, or an applied
+/// add, remove, rename or retype); only then may the check wait for the rebuild.</param>
+/// <param name="Columns">The column steps, applied in order.</param>
+internal sealed record SchemaSyncODataChange(string Entity, bool ChangedModel, IReadOnlyList<SchemaSyncODataColumnStep> Columns);
 
-	/// <summary>The process-wide ledger the MCP server uses.</summary>
-	internal static SchemaSyncODataLedger Shared { get; } = new();
+/// <summary>What one column step means for the OData check.</summary>
+internal enum SchemaSyncODataColumnKind {
+	/// <summary>The column must be selectable as <see cref="SchemaSyncODataColumnStep.Property"/>.</summary>
+	Present,
 
-	private readonly Dictionary<string, Dictionary<string, List<string>>> _pending =
+	/// <summary>The column was renamed to <see cref="SchemaSyncODataColumnStep.NewColumn"/>.</summary>
+	Renamed,
+
+	/// <summary>The column is gone.</summary>
+	Removed,
+
+	/// <summary>A same-name type or reference change, which an OData read cannot confirm.</summary>
+	Unverified
+}
+
+/// <summary>One column step of a <see cref="SchemaSyncODataChange"/>.</summary>
+/// <param name="Kind">What the step means.</param>
+/// <param name="Column">The column code the step names.</param>
+/// <param name="Property">The OData property to select (a lookup as <c>&lt;Name&gt;Id</c>); null when it cannot be
+/// probed (binary) or nothing is selected.</param>
+/// <param name="NewColumn">The new column code of a rename.</param>
+internal sealed record SchemaSyncODataColumnStep(SchemaSyncODataColumnKind Kind, string Column, string? Property = null,
+	string? NewColumn = null);
+
+/// <summary>
+/// Folds the <see cref="SchemaSyncODataChange"/> of a batch's successful operations, in order, into what the OData
+/// check probes: a later rename replaces the earlier name, a later remove drops it.
+/// </summary>
+internal sealed class SchemaSyncODataBatch {
+
+	private readonly List<string> _entities = [];
+	private readonly Dictionary<string, List<(string Column, string? Property)>> _present =
 		new(StringComparer.OrdinalIgnoreCase);
-	private readonly object _sync = new();
+	private readonly Dictionary<string, List<string>> _unverified = new(StringComparer.OrdinalIgnoreCase);
 
-	/// <summary>Adds an expectation for <paramref name="tenantKey"/>, merging columns of an entity already pending.</summary>
-	internal void Add(string tenantKey, ODataModelExpectation expectation) {
-		lock (_sync) {
-			if (!_pending.TryGetValue(tenantKey, out Dictionary<string, List<string>>? entities)) {
-				entities = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-				_pending[tenantKey] = entities;
+	/// <summary>Whether an operation of this call changed the OData model.</summary>
+	public bool ChangedModel { get; private set; }
+
+	/// <summary>Adds one operation's change.</summary>
+	public void Add(SchemaSyncODataChange change) {
+		string entity = change.Entity.Trim();
+		if (!ODataModelFreshnessCheck.IsIdentifier(entity)) {
+			// Never put an unvalidated name into the probe URL; such an entity is not checked.
+			return;
+		}
+		ChangedModel |= change.ChangedModel;
+		if (!_present.TryGetValue(entity, out List<(string Column, string? Property)>? present)) {
+			present = [];
+			_present[entity] = present;
+			_unverified[entity] = [];
+			_entities.Add(entity);
+		}
+		List<string> unverified = _unverified[entity];
+		foreach (SchemaSyncODataColumnStep step in change.Columns) {
+			int index = present.FindIndex(item => string.Equals(item.Column, step.Column, StringComparison.OrdinalIgnoreCase));
+			switch (step.Kind) {
+				case SchemaSyncODataColumnKind.Present when index < 0:
+					present.Add((step.Column, step.Property));
+					break;
+				case SchemaSyncODataColumnKind.Renamed:
+					unverified.RemoveAll(name => string.Equals(name, step.Column, StringComparison.OrdinalIgnoreCase));
+					if (index >= 0) {
+						present.RemoveAt(index);
+					}
+					present.Add((step.NewColumn!, step.Property));
+					break;
+				case SchemaSyncODataColumnKind.Removed:
+					unverified.RemoveAll(name => string.Equals(name, step.Column, StringComparison.OrdinalIgnoreCase));
+					if (index >= 0) {
+						present.RemoveAt(index);
+					}
+					break;
+				case SchemaSyncODataColumnKind.Unverified
+					when !unverified.Contains(step.Column, StringComparer.OrdinalIgnoreCase):
+					unverified.Add(step.Column);
+					break;
 			}
-			if (!entities.TryGetValue(expectation.EntityName, out List<string>? columns)) {
-				columns = [];
-				entities[expectation.EntityName] = columns;
-			}
-			// Kept in the order the caller named them, so the warning lists them the way the batch did.
-			columns.AddRange(expectation.Properties.Where(property =>
-				!columns.Contains(property, StringComparer.OrdinalIgnoreCase)));
 		}
 	}
 
-	/// <summary>The expectations still pending for <paramref name="tenantKey"/>.</summary>
-	internal IReadOnlyList<ODataModelExpectation> Pending(string tenantKey) {
-		lock (_sync) {
-			return _pending.TryGetValue(tenantKey, out Dictionary<string, List<string>>? entities)
-				? [.. entities.Select(pair => new ODataModelExpectation(pair.Key, [.. pair.Value]))]
-				: [];
-		}
-	}
+	/// <summary>The probes: per entity, the OData properties of its present columns, in the order named.</summary>
+	public IReadOnlyList<ODataModelExpectation> Expectations =>
+		[.. _entities
+			.Where(entity => _present[entity].Count > 0)
+			.Select(entity => new ODataModelExpectation(entity,
+				[.. _present[entity].Select(item => item.Property).OfType<string>()
+					.Where(property => !string.Equals(property, "Id", StringComparison.OrdinalIgnoreCase))
+					.Distinct(StringComparer.OrdinalIgnoreCase)]))];
 
-	/// <summary>Replaces the pending set of <paramref name="tenantKey"/> with what a check left unconfirmed.</summary>
-	internal void Replace(string tenantKey, IReadOnlyList<ODataModelExpectation> stillPending) {
-		lock (_sync) {
-			_pending.Remove(tenantKey);
-		}
-		foreach (ODataModelExpectation expectation in stillPending) {
-			Add(tenantKey, expectation);
-		}
-	}
+	/// <summary>The same-name type or reference changes, per entity.</summary>
+	public IReadOnlyList<SchemaSyncODataEntity> Unverified =>
+		[.. _entities.Where(entity => _unverified[entity].Count > 0)
+			.Select(entity => new SchemaSyncODataEntity(entity, [.. _unverified[entity]]))];
 }
 
 /// <summary>
 /// Turns the schema changes of one <c>sync-schemas</c> operation into the OData properties a read must be able to
 /// select, and words the result of the check.
 /// </summary>
-internal static partial class SchemaSyncODataExpectations {
+internal static class SchemaSyncODataExpectations {
 
 	/// <summary>
 	/// The OData property name of a column, or <see langword="null"/> when it cannot be probed: a lookup is
@@ -118,7 +180,7 @@ internal static partial class SchemaSyncODataExpectations {
 	/// <param name="columnName">The column code.</param>
 	/// <param name="typeName">The column type as the caller or the server named it; may be null.</param>
 	internal static string? ToODataProperty(string? columnName, string? typeName) {
-		if (string.IsNullOrWhiteSpace(columnName) || !IdentifierPattern().IsMatch(columnName.Trim())) {
+		if (string.IsNullOrWhiteSpace(columnName) || !IsIdentifier(columnName.Trim())) {
 			return null;
 		}
 		string name = columnName.Trim();
@@ -135,18 +197,52 @@ internal static partial class SchemaSyncODataExpectations {
 	}
 
 	/// <summary>
-	/// The OData property an add, rename or retype makes selectable, or <see langword="null"/> for a remove (nothing
-	/// new to select) or a change OData does not see.
+	/// What a requested update-entity column operation means for the OData check, or <see langword="null"/> for a
+	/// change OData does not see (a caption, a default, required). An add or a rename names the column OData must
+	/// serve; a remove drops it; a same-name type or reference change cannot be confirmed by an OData read.
 	/// </summary>
-	/// <param name="operation">The applied column operation.</param>
-	/// <param name="existingType">The column's type before the change, used when the operation names none.</param>
-	internal static string? ToODataProperty(UpdateEntitySchemaOperationArgs operation, string? existingType) {
-		if (!ChangesContract(operation)
-			|| string.Equals(operation.Action?.Trim(), "remove", StringComparison.OrdinalIgnoreCase)) {
+	/// <param name="operation">The requested column operation.</param>
+	/// <param name="existingType">The column's type on the server, used when the operation names none.</param>
+	internal static SchemaSyncODataColumnStep? ToColumnStep(UpdateEntitySchemaOperationArgs operation,
+		string? existingType) {
+		string? column = operation.ResolveColumnName()?.Trim();
+		if (string.IsNullOrEmpty(column) || !ChangesContract(operation)) {
 			return null;
 		}
-		string? name = !string.IsNullOrWhiteSpace(operation.NewName) ? operation.NewName : operation.ResolveColumnName();
-		return ToODataProperty(name, operation.ResolveType() ?? existingType);
+		string action = operation.Action?.Trim() ?? string.Empty;
+		string? type = operation.ResolveType() ?? existingType;
+		if (action.Equals("remove", StringComparison.OrdinalIgnoreCase)) {
+			return new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Removed, column);
+		}
+		if (action.Equals("add", StringComparison.OrdinalIgnoreCase)) {
+			return new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Present, column, ToODataProperty(column, type));
+		}
+		string? newName = operation.NewName?.Trim();
+		if (!string.IsNullOrEmpty(newName) && !string.Equals(newName, column, StringComparison.OrdinalIgnoreCase)) {
+			// The new name is served only by a model rebuilt after the change, type change included.
+			return new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Renamed, column,
+				ToODataProperty(newName, type), newName);
+		}
+		return new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Unverified, column);
+	}
+
+	/// <summary>
+	/// The change of a create-lookup/create-entity that succeeded: the entity must answer with Id and every
+	/// requested column; the columns a reconcile retyped in place cannot be confirmed by a read.
+	/// </summary>
+	/// <param name="entity">The schema name.</param>
+	/// <param name="changedModel">Whether this call created or reconciled the schema.</param>
+	/// <param name="columns">The requested columns as (name, type).</param>
+	/// <param name="retypedInPlace">The existing columns a reconcile modified.</param>
+	internal static SchemaSyncODataChange ForCreate(string entity, bool changedModel,
+		IEnumerable<(string? Name, string? Type)> columns, IEnumerable<string> retypedInPlace) {
+		List<SchemaSyncODataColumnStep> steps = [new(SchemaSyncODataColumnKind.Present, "Id", "Id")];
+		steps.AddRange(columns
+			.Where(column => !string.IsNullOrWhiteSpace(column.Name))
+			.Select(column => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Present, column.Name!.Trim(),
+				ToODataProperty(column.Name, column.Type))));
+		steps.AddRange(retypedInPlace.Select(name => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Unverified, name)));
+		return new SchemaSyncODataChange(entity, changedModel, steps);
 	}
 
 	/// <summary>
@@ -167,30 +263,51 @@ internal static partial class SchemaSyncODataExpectations {
 	/// <summary>The top-level warning for one entity OData did not confirm (APD-20112 AC-3).</summary>
 	internal static string BuildNotConfirmedWarning(ODataModelExpectation expectation, ODataModelFreshness freshness) {
 		string columns = string.Join(", ", expectation.Properties);
-		string reRequested = freshness.RebuildReRequested ? ", requested one more OData rebuild," : string.Empty;
+		string waited = Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
+		string reRequested = freshness.RebuildReRequested ? " and requested one more OData rebuild" : string.Empty;
+		string what = freshness.Mode == ODataModelCheckMode.SingleRound
+			? $"This call changed nothing OData sees, so clio read OData once, without waiting{reRequested}; the read "
+				+ "selecting those columns still failed."
+			: freshness.Probed
+				? $"clio waited {waited} s{reRequested}, and an OData read selecting those columns still failed."
+				: $"clio waited {waited} s{reRequested}; the site reported an OData build running the whole time, so "
+					+ "no OData read was tried.";
 		return $"the OData model of {expectation.EntityName} is not confirmed; OData reads of the new columns may fail "
-			+ $"until it is rebuilt (columns: {columns}). clio waited "
-			+ $"{Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture)} s{reRequested} "
-			+ $"and an OData read selecting those columns still failed. The schema change itself is saved and published. "
+			+ $"until it is rebuilt (columns: {columns}). {what} The schema change itself is saved and published. "
 			+ "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
-			+ "already-satisfied, it checks the OData model again and requests one more OData rebuild while the model "
-			+ "is stale), or, with the user's OK, run compile-creatio (a full configuration build).";
+			+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is stale), "
+			+ "or, with the user's OK, run compile-creatio (a full configuration build).";
 	}
+
+	/// <summary>The top-level warning for one entity whose OData read could not run.</summary>
+	internal static string BuildUnreachableWarning(ODataModelExpectation expectation) =>
+		$"the OData model of {expectation.EntityName} could not be checked (columns: "
+		+ $"{string.Join(", ", expectation.Properties)}): the OData read was refused, got no answer or was not "
+		+ "answered by OData. That is an access or connection problem, not a stale model, so clio did not wait for "
+		+ "it. The schema change itself is saved and published. Check the environment's URL and credentials, for "
+		+ $"example with odata-read on {expectation.EntityName}.";
 
 	/// <summary>Builds the <c>odata-model</c> member from a finished check.</summary>
 	internal static SchemaSyncODataModel ToModel(IReadOnlyList<ODataModelExpectation> checkedExpectations,
-		ODataModelFreshness freshness) =>
+		ODataModelFreshness freshness, IReadOnlyList<SchemaSyncODataEntity> unverified) =>
 		new() {
-			Confirmed = freshness.Confirmed,
+			Confirmed = freshness.Confirmed && unverified.Count == 0,
 			Checked = [.. checkedExpectations.Select(e => e.EntityName)],
-			NotConfirmed = freshness.Confirmed
+			NotConfirmed = freshness.NotConfirmed.Count == 0
 				? null
 				: [.. freshness.NotConfirmed.Select(e => new SchemaSyncODataEntity(e.EntityName, e.Properties))],
-			BuildStatus = freshness.BuildStatusReadable ? "read" : "unavailable",
+			Unreachable = freshness.Unreachable.Count == 0
+				? null
+				: [.. freshness.Unreachable.Select(e => new SchemaSyncODataEntity(e.EntityName, e.Properties))],
+			Unverified = unverified.Count == 0 ? null : unverified,
+			BuildStatus = freshness.BuildStatusReadable switch {
+				true => "read",
+				false => "unavailable",
+				null => "not-read"
+			},
 			RebuildReRequested = freshness.RebuildReRequested,
 			WaitedSeconds = (int)Math.Round(freshness.Waited.TotalSeconds)
 		};
 
-	[GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant)]
-	private static partial Regex IdentifierPattern();
+	private static bool IsIdentifier(string name) => ODataModelFreshnessCheck.IsIdentifier(name);
 }

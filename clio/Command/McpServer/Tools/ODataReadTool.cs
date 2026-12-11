@@ -536,10 +536,6 @@ public sealed class ODataReadTool(
 		return parts.Count > 0 ? string.Join(" and ", parts) : null;
 	}
 
-	/// <summary>Builds the OData request path both read paths issue, including the query string.</summary>
-	/// <param name="args">The bound tool arguments.</param>
-	/// <param name="selectColumns">Normalized $select list, or null.</param>
-	/// <param name="expandEntries">Parsed $expand entries, or null.</param>
 	/// <summary>
 	/// Whether <paramref name="selectColumns"/> names a binary (<c>Edm.Stream</c>/<c>Edm.Binary</c>) column of
 	/// <paramref name="entity"/>, read from the service metadata. Asked only after Creatio answered the null
@@ -562,6 +558,10 @@ public sealed class ODataReadTool(
 			&& pair.Value is "Edm.Stream" or "Edm.Binary"));
 	}
 
+	/// <summary>Builds the OData request path both read paths issue, including the query string.</summary>
+	/// <param name="args">The bound tool arguments.</param>
+	/// <param name="selectColumns">Normalized $select list, or null.</param>
+	/// <param name="expandEntries">Parsed $expand entries, or null.</param>
 	internal static string BuildRequestPath(ODataReadArgs args, string[]? selectColumns,
 			IReadOnlyList<ODataExpandEntry>? expandEntries) =>
 		$"odata/{args.Entity.Trim()}{BuildQueryString(args, selectColumns, expandEntries)}";

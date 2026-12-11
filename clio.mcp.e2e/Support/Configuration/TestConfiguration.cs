@@ -7,6 +7,9 @@ using System.Runtime.CompilerServices;
 namespace Clio.Mcp.E2E.Support.Configuration;
 
 internal static class TestConfiguration {
+
+	/// <summary>The MCP response deadline, in seconds, pinned for every e2e-spawned server.</summary>
+	internal const string SuiteResponseDeadlineSeconds = "150";
 	private static string? _sharedClioHome;
 
 	public static McpE2ESettings Load() {
@@ -35,7 +38,8 @@ internal static class TestConfiguration {
 		// test of the deadline sets its own value. run-process reads it too (RunProcessTool.RunProcessResponseDeadline),
 		// so its stand tests keep their verdicts as well. An explicit value from configuration is preserved.
 		if (!settings.ProcessEnvironmentVariables.ContainsKey(McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar)) {
-			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "150";
+			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] =
+				SuiteResponseDeadlineSeconds;
 		}
 		if (!string.IsNullOrWhiteSpace(_sharedClioHome)) {
 			settings.ProcessEnvironmentVariables["CLIO_HOME"] = _sharedClioHome;

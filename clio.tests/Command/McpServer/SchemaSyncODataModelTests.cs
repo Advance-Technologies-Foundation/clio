@@ -23,8 +23,8 @@ namespace Clio.Tests.Command.McpServer;
 public sealed class SchemaSyncODataModelTests {
 	private IToolCommandResolver _resolver = null!;
 	private IODataModelFreshnessCheck _check = null!;
-	private SchemaSyncODataLedger _ledger = null!;
 	private List<IReadOnlyList<ODataModelExpectation>> _checked = null!;
+	private List<ODataModelCheckMode> _modes = null!;
 
 	[SetUp]
 	public void SetUp() {
@@ -36,9 +36,9 @@ public sealed class SchemaSyncODataModelTests {
 			.Returns(_ => new PassingUpdateCommand());
 		_check = Substitute.For<IODataModelFreshnessCheck>();
 		_checked = [];
+		_modes = [];
 		_resolver.Resolve<IODataModelFreshnessCheck>(Arg.Any<EnvironmentOptions>()).Returns(_check);
 		Answer(confirmed: true);
-		_ledger = new SchemaSyncODataLedger();
 	}
 
 	[Test]
@@ -58,7 +58,7 @@ public sealed class SchemaSyncODataModelTests {
 		response.ODataModel!.Confirmed.Should().BeTrue();
 		response.ODataModel.Checked.Should().Equal("UsrVehicle");
 		response.Warnings.Should().BeNull(because: "a confirmed model needs no warning");
-		_ledger.Pending("tenant-a").Should().BeEmpty(because: "a confirmed expectation leaves the ledger");
+		_modes.Should().Equal([ODataModelCheckMode.Poll], because: "this call created the entity, so it may wait for the rebuild");
 	}
 
 	[Test]
@@ -83,26 +83,23 @@ public sealed class SchemaSyncODataModelTests {
 		response.Warnings![0].Should().ContainAll("compile-creatio", "with the user's OK", "submit this sync-schemas batch again");
 		string json = JsonSerializer.Serialize(response);
 		json.Should().Contain("\"warnings\":[").And.Contain("\"odata-model\":{\"confirmed\":false");
-		_ledger.Pending("tenant-a").Should().ContainSingle(because: "the next sync-schemas call must check it again");
+		response.Warnings[0].Should().Contain("clio waited 90 s and requested one more OData rebuild, and an OData read selecting those columns still failed.");
 	}
 
 	[Test]
-	[Description("APD-20112: a re-submitted batch whose operations replay as already-satisfied still checks what an earlier call left unconfirmed, so the re-run cannot report plain success over a stale model.")]
-	public async Task SchemaSync_ShouldCheckAgain_OnAReplayThatChangesNothing_WhenAnEarlierChangeIsUnconfirmed() {
+	[Description("APD-20112 review #1: a re-submitted batch whose operations replay as already-satisfied checks the same columns from its own operations, in one round, so the re-run cannot report plain success over a stale model.")]
+	public async Task SchemaSync_ShouldCheckOnce_OnAReplayThatChangesNothing() {
 		// Arrange
-		Answer(confirmed: false);
-		await Tool(Convergence(SchemaConvergenceOutcome.Create)).SchemaSync(CreateVehicle());
-		Answer(confirmed: true);
 		SchemaSyncTool replay = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
 
 		// Act
 		SchemaSyncResponse response = await replay.SchemaSync(CreateVehicle());
 
 		// Assert
-		_checked.Should().HaveCount(2);
-		_checked[1].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])]);
+		_checked.Should().ContainSingle();
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])]);
+		_modes.Should().Equal([ODataModelCheckMode.SingleRound], because: "the replay changed nothing, so it must not wait");
 		response.ODataModel!.Confirmed.Should().BeTrue();
-		_ledger.Pending("tenant-a").Should().BeEmpty();
 	}
 
 	[Test]
@@ -122,7 +119,7 @@ public sealed class SchemaSyncODataModelTests {
 
 		// Assert
 		response.Success.Should().BeTrue();
-		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default!);
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
 		response.ODataModel.Should().BeNull();
 		response.Warnings.Should().BeNull();
 	}
@@ -163,7 +160,7 @@ public sealed class SchemaSyncODataModelTests {
 
 		// Assert
 		response.Success.Should().BeTrue();
-		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default!);
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
 	}
 
 	[Test]
@@ -186,7 +183,7 @@ public sealed class SchemaSyncODataModelTests {
 		response.InProgress.Should().StartWith("IN PROGRESS — sync-schemas on 'dev' is still running");
 		response.InProgress.Should().ContainAll("answered at its response deadline of 0 s",
 			"every clio call to this environment waits", "submit the same batch once more",
-			"replay as already-satisfied", "odata-model");
+			"replay as already-satisfied", "reads OData once without waiting", "odata-model");
 		JsonSerializer.Serialize(response).Should().Contain("\"in-progress\":\"IN PROGRESS");
 		SpinWait.SpinUntil(() => _checked.Count == 1, TimeSpan.FromSeconds(10)).Should().BeTrue(
 			because: "the batch goes on in clio and still runs its OData check");
@@ -204,6 +201,173 @@ public sealed class SchemaSyncODataModelTests {
 		attribute.BudgetPolicy.Should().Be(Clio.Command.McpServer.McpToolBudgetPolicy.ParentKillExtended);
 	}
 
+	[Test]
+	[Description("APD-20112 review #1: under the response deadline, the first call answers IN PROGRESS while the stale-model poll runs; a re-submit after it finished reads once and carries the AC-3 warning within the deadline.")]
+	public async Task SchemaSync_ShouldDeliverTheWarning_OnAReSubmitWithinTheDeadline_WhenTheModelStaysStale() {
+		// Arrange
+		Answer(confirmed: false, reRequested: true, pollDuration: TimeSpan.FromMilliseconds(800));
+		SchemaSyncTool first = Tool(Convergence(SchemaConvergenceOutcome.Create));
+		first.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
+		SchemaSyncResponse firstReply = await first.SchemaSync(CreateVehicle());
+		SpinWait.SpinUntil(() => _checked.Count == 1, TimeSpan.FromSeconds(10)).Should().BeTrue();
+		SchemaSyncTool replay = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
+		replay.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
+
+		// Act
+		SchemaSyncResponse response = await replay.SchemaSync(CreateVehicle());
+
+		// Assert
+		firstReply.InProgress.Should().NotBeNull(because: "the poll outlives the deadline");
+		response.InProgress.Should().BeNull(because: "the re-submit changed nothing, so it reads once and answers");
+		response.Success.Should().BeTrue();
+		response.Warnings.Should().ContainSingle().Which.Should().StartWith(
+			"the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it is rebuilt (columns: UsrRating, UsrOwnerId). This call changed nothing OData sees, so clio read OData once, without waiting and requested one more OData rebuild; the read selecting those columns still failed.");
+		response.ODataModel!.Confirmed.Should().BeFalse();
+		response.ODataModel.BuildStatus.Should().Be("not-read");
+		_modes.Should().Equal(ODataModelCheckMode.Poll, ODataModelCheckMode.SingleRound);
+	}
+
+	[Test]
+	[Description("APD-20112 review #1: when the background poll confirmed the model, the re-submit's reply carries odata-model.confirmed=true, not a bare success.")]
+	public async Task SchemaSync_ShouldReportTheConfirmation_OnAReSubmit_AfterTheBackgroundCheckConfirmed() {
+		// Arrange
+		Answer(confirmed: true, pollDuration: TimeSpan.FromMilliseconds(800));
+		SchemaSyncTool first = Tool(Convergence(SchemaConvergenceOutcome.Create));
+		first.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
+		await first.SchemaSync(CreateVehicle());
+		SpinWait.SpinUntil(() => _checked.Count == 1, TimeSpan.FromSeconds(10)).Should().BeTrue();
+		SchemaSyncTool replay = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
+		replay.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
+
+		// Act
+		SchemaSyncResponse response = await replay.SchemaSync(CreateVehicle());
+
+		// Assert
+		response.InProgress.Should().BeNull();
+		response.ODataModel.Should().NotBeNull(because: "the re-submit checks the columns its own operations name");
+		response.ODataModel!.Confirmed.Should().BeTrue();
+		response.ODataModel.Checked.Should().Equal("UsrVehicle");
+		response.Warnings.Should().BeNull();
+	}
+
+	[Test]
+	[Description("APD-20112 review #2: a later call that renames a column checks only the new name; nothing an earlier call named lingers.")]
+	public async Task SchemaSync_ShouldNotCheckAnOldName_AfterALaterRename() {
+		// Arrange
+		Answer(confirmed: false);
+		await Tool(Convergence(SchemaConvergenceOutcome.Create)).SchemaSync(CreateVehicle());
+		SchemaSyncTool rename = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied,
+			existing: [("UsrRating", "Integer")]));
+
+		// Act
+		await rename.SchemaSync(new SchemaSyncArgs("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrVehicle", UpdateOperations: [
+				new UpdateEntitySchemaOperationArgs("modify", "UsrRating", NewName: "UsrScore")
+			])
+		]));
+
+		// Assert
+		_checked.Should().HaveCount(2);
+		_checked[1].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrScore"])]);
+	}
+
+	[Test]
+	[Description("APD-20112 review #2: within one batch a later rename replaces and a later remove drops a column an earlier operation named.")]
+	public async Task SchemaSync_ShouldFollowRenamesAndRemoves_WithinOneBatch() {
+		// Arrange
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create,
+			existing: [("UsrRating", "Integer"), ("UsrOwner", "Lookup")]));
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			CreateVehicle().Operations.Single(),
+			new SchemaSyncOperation("update-entity", "UsrVehicle", UpdateOperations: [
+				new UpdateEntitySchemaOperationArgs("modify", "UsrRating", NewName: "UsrScore"),
+				new UpdateEntitySchemaOperationArgs("remove", "UsrOwner")
+			])
+		]);
+
+		// Act
+		await tool.SchemaSync(args);
+
+		// Assert
+		_checked.Should().ContainSingle();
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrScore"])]);
+	}
+
+	[Test]
+	[Description("APD-20112 review #3: a same-name retype passes an OData read on the old model too, so it is reported as unverified and never as confirmed:true.")]
+	public async Task SchemaSync_ShouldReportASameNameRetypeAsUnverified_NotConfirmed() {
+		// Arrange
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied,
+			existing: [("UsrRating", "Integer")]));
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrVehicle", UpdateOperations: [
+				new UpdateEntitySchemaOperationArgs("modify", "UsrRating", Type: "ShortText")
+			])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		response.ODataModel.Should().NotBeNull();
+		response.ODataModel!.Confirmed.Should().BeFalse();
+		response.ODataModel.Unverified.Should().BeEquivalentTo([new SchemaSyncODataEntity("UsrVehicle", ["UsrRating"])]);
+		response.ODataModel.BuildStatus.Should().Be("not-read");
+		JsonSerializer.Serialize(response).Should().Contain("\"unverified\":[{\"entity\":\"UsrVehicle\",\"columns\":[\"UsrRating\"]}]");
+	}
+
+	[Test]
+	[Description("APD-20112 review #8: an entity whose OData read could not run is reported as an access problem, not as a stale model.")]
+	public async Task SchemaSync_ShouldWordAnUnreachableEntityAsAnAccessProblem() {
+		// Arrange
+		Answer(confirmed: false, unreachable: true);
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create));
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		response.ODataModel!.Unreachable.Should().BeEquivalentTo(
+			[new SchemaSyncODataEntity("UsrVehicle", ["UsrRating", "UsrOwnerId"])]);
+		response.ODataModel.NotConfirmed.Should().BeNull();
+		response.Warnings.Should().ContainSingle().Which.Should().Be(
+			"the OData model of UsrVehicle could not be checked (columns: UsrRating, UsrOwnerId): the OData read was refused, got no answer or was not answered by OData. That is an access or connection problem, not a stale model, so clio did not wait for it. The schema change itself is saved and published. Check the environment's URL and credentials, for example with odata-read on UsrVehicle.");
+	}
+
+	[Test]
+	[Description("APD-20112 review #9: when the site reported a build running for the whole budget, the warning does not claim a read that never ran.")]
+	public async Task SchemaSync_ShouldNotClaimAFailedRead_WhenNoProbeRan() {
+		// Arrange
+		Answer(confirmed: false, probed: false);
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create));
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		response.Warnings.Should().ContainSingle().Which.Should().Contain(
+			"clio waited 90 s; the site reported an OData build running the whole time, so no OData read was tried.")
+			.And.NotContain("still failed");
+	}
+
+	[Test]
+	[Description("APD-20112 review #7: a schema name that is not an identifier never reaches the probe.")]
+	public async Task SchemaSync_ShouldNotProbeAnEntityNameThatIsNotAnIdentifier() {
+		// Arrange
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create));
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("create-entity", "UsrVehicle?$top=1", TitleLocalizations: Titles("Vehicle"),
+				ParentSchemaName: "BaseEntity")
+		]);
+
+		// Act
+		await tool.SchemaSync(args);
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+	}
+
 	[TestCase("UsrOwner", "Lookup", "UsrOwnerId")]
 	[TestCase("UsrPhoto", "ImageLookup", "UsrPhotoId")]
 	[TestCase("UsrRating", "Integer", "UsrRating")]
@@ -214,19 +378,34 @@ public sealed class SchemaSyncODataModelTests {
 		SchemaSyncODataExpectations.ToODataProperty(name, type).Should().Be(expected);
 	}
 
-	private void Answer(bool confirmed, bool reRequested = false) {
-		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<Action<string>>())
+	/// <summary>
+	/// Fakes the check. <paramref name="pollDuration"/> models the real poll, which outlives the response deadline
+	/// when the model stays stale; a single round answers at once.
+	/// </summary>
+	private void Answer(bool confirmed, bool reRequested = false, TimeSpan? pollDuration = null, bool probed = true,
+		bool unreachable = false) {
+		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => {
 				IReadOnlyList<ODataModelExpectation> expectations = call.Arg<IReadOnlyList<ODataModelExpectation>>();
-				_checked.Add(expectations);
-				return new ODataModelFreshness(confirmed, confirmed ? [] : expectations, false, reRequested,
-					TimeSpan.FromSeconds(90));
+				ODataModelCheckMode mode = call.Arg<ODataModelCheckMode>();
+				if (mode == ODataModelCheckMode.Poll && pollDuration is { } duration) {
+					Thread.Sleep(duration);
+				}
+				lock (_checked) {
+					_checked.Add(expectations);
+					_modes.Add(mode);
+				}
+				IReadOnlyList<ODataModelExpectation> failed = confirmed ? [] : expectations;
+				return new ODataModelFreshness(confirmed, unreachable ? [] : failed, unreachable ? failed : [],
+					mode == ODataModelCheckMode.Poll ? false : null, reRequested,
+					mode == ODataModelCheckMode.Poll ? TimeSpan.FromSeconds(90) : TimeSpan.Zero, probed, mode);
 			});
 	}
 
 	private SchemaSyncTool Tool(ISchemaConvergenceService convergence) =>
 		new(_resolver, ConsoleLogger.Instance, new OptionSuggestionService(), convergence,
-			retryDelay: Substitute.For<IRetryDelay>(), oDataLedger: _ledger);
+			retryDelay: Substitute.For<IRetryDelay>());
 
 	private static SchemaSyncArgs CreateVehicle() =>
 		new("dev", "UsrPkg", [

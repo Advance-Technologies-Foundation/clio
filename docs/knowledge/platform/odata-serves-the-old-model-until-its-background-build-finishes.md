@@ -20,4 +20,5 @@ stale for more than ten minutes. 8.3.4 has no `IsODataBuildRunning` (404).
 **What breaks if you ignore it** — a tool that returns right after the publish reports success while
 `odata-read`/`odata-create` of the new column fail, and the server's text reads like a typo or, for the
 500, like the binary-column (Edm.Stream) case, so the agent edits a correct schema. Waiting on
-`IsODataBuildRunning` alone proves nothing on 8.3.4; the `$select=Id,<columns>&$top=0` read is the signal.
+`IsODataBuildRunning` alone proves nothing on 8.3.4; the `$select=Id,<columns>&$top=0` read is the signal. That read
+cannot confirm a same-name type or reference change: the old model selects the column too.
