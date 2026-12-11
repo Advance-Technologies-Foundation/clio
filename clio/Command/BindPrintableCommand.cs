@@ -114,7 +114,8 @@ public sealed class PrintableBindingException(string message) : InvalidOperation
 /// of the entity is reused, and is reset to install type 0, key <c>Id</c> and the D5 marks. A binding created by this
 /// call is deleted when a later step fails; one that existed before is kept, and the failure says so. A caller's
 /// cancellation is honored until the first save and ignored from then on; the CLI command and the MCP tool pass none, so
-/// for them the call runs to its end (the MCP tool runs in the server process, which sets it no time limit). Saving a
+/// for them the call runs to its end unless its process ends (the MCP tool runs in the server process, which sets it no
+/// time limit; a client that restarts the server ends it). Saving a
 /// report binding re-snapshots every printable it holds, so the printables it already held pass the template checks
 /// too and are listed as carried. Concurrent runs on one package are last-writer-wins.</para>
 /// </remarks>

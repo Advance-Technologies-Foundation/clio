@@ -163,9 +163,12 @@ included.
 - The binding snapshot holds every bound template base64-encoded, and the post-check reads it whole,
   so its read grows with the templates the binding holds.
 - The MCP tool runs inside the MCP server process, and clio sets it no time limit: 70 printables in one
-  call took 2 min 39 s. An MCP client that stops waiting earlier does not stop the call: it always runs
-  to its end. Read the bindings with `read-data-binding-db`, or run the command again
-  (a re-run adds and never drops), before exporting the package.
+  call took 2 min 39 s. A client that only stops waiting does not stop the call. A client that restarts
+  the MCP server ends it with the process, possibly between the report save and the table save, and a
+  binding the call created is then not deleted: Claude Code desktop gives up on a call after 60 s and
+  restarts the server on its next call. After a call the client gave up on, read the bindings with
+  `read-data-binding-db`, or run the command again (a re-run adds and never drops), before exporting
+  the package.
 - A re-run for one printable re-reads the template of every printable the binding already holds.
 - The collision check reads the rows of every `SysModuleReport` and `SysModuleReportTable` binding of
   the environment, templates included, and the module and lookup checks read the snapshots of the

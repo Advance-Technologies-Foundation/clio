@@ -20,7 +20,7 @@ public sealed class BindPrintableTool(ILogger logger, IToolCommandResolver comma
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
 	// InProcess: one call runs for minutes (70 printables took 2 min 39 s), longer than any worker budget (120 s per
 	// call), and a worker killed between the report save and the table save leaves a half-bound package. In the host
-	// the call runs to its end, as the documentation says.
+	// clio sets the call no limit; only a client that restarts the server (Claude Code desktop after 60 s) ends it.
 	[McpToolExecution(Location = McpToolExecutionLocation.InProcess,
 		Lifetime = McpToolExecutionLifetime.NotApplicable, OperationFamily = McpToolOperationFamily.None,
 		BudgetPolicy = McpToolBudgetPolicy.None,

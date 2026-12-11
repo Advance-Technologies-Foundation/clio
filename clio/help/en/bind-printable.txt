@@ -52,7 +52,9 @@ each stored template (template-sha256), the printables the binding already held
 and the warnings.
 
 The command cannot be cancelled once it runs. Through MCP it runs in the server process with no
-time limit set by clio; a client that stops waiting does not stop it.
+time limit set by clio; a client that stops waiting does not stop it, but a client that restarts
+the MCP server ends it (Claude Code desktop does after 60 s). Then read the bindings with
+read-data-binding-db, or run the command again, before exporting the package.
 
 MCP: bind-printable through clio-run, with environment-name, package-name and printable-id
 (an array of strings) or entity-name.
