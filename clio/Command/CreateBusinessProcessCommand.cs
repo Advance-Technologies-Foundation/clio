@@ -328,6 +328,12 @@ public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 
 	/// <summary>Overrides the target package from the descriptor (the package the process is created in).</summary>
 	public string PackageName { get; set; } = string.Empty;
+
+	/// <summary>
+	/// Runs every check the build runs before BuildProcess - the descriptor's keys, the preconfigured pages, the
+	/// package floor - and stops there: nothing is written.
+	/// </summary>
+	public bool ResolveOnly { get; set; }
 }
 
 /// <summary>
@@ -341,7 +347,21 @@ public interface ICreateBusinessProcessService {
 	/// <param name="request">Build request (descriptor JSON content + optional overrides).</param>
 	/// <returns>Structured build result with the created schema identity.</returns>
 	CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request);
+
+	/// <summary>
+	/// Runs the checks <see cref="BuildProcess"/> runs before its one write, and stops there: the descriptor's keys
+	/// and the preconfigured pages (site reads only). A refusal is the one the build would give before sending.
+	/// </summary>
+	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="request">Build request (descriptor JSON content + optional overrides).</param>
+	/// <returns>The process name and package the build would send.</returns>
+	CreateBusinessProcessResolution ResolveProcess(string environmentName, CreateBusinessProcessRequest request);
 }
+
+/// <summary>What a resolve-only call checked: the process name and package the build would send.</summary>
+/// <param name="Name">The descriptor's process name.</param>
+/// <param name="PackageName">The package the process would be created in.</param>
+public sealed record CreateBusinessProcessResolution(string Name, string PackageName);
 
 /// <summary>
 /// Default ProcessDesignService-backed implementation of <see cref="ICreateBusinessProcessService"/>.
@@ -359,7 +379,17 @@ public sealed class CreateBusinessProcessService(
 	};
 
 	/// <inheritdoc />
-	public CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request) {
+	public CreateBusinessProcessResolution ResolveProcess(string environmentName, CreateBusinessProcessRequest request) {
+		JsonObject descriptor = PrepareDescriptor(environmentName, request, out _);
+		return new CreateBusinessProcessResolution(ReadText(descriptor, "name"), ReadText(descriptor, "packageName"));
+	}
+
+	private static string ReadText(JsonObject descriptor, string key) =>
+		descriptor[key] is JsonValue value && value.TryGetValue(out string text) ? text : null;
+
+	// Every step before the one write, shared by the build and resolve-only, so a resolve-only refusal is the build's.
+	private JsonObject PrepareDescriptor(string environmentName, CreateBusinessProcessRequest request,
+			out EnvironmentSettings environmentSettings) {
 		if (string.IsNullOrWhiteSpace(environmentName)) {
 			throw new ArgumentException("Environment name is required.", nameof(environmentName));
 		}
@@ -369,7 +399,7 @@ public sealed class CreateBusinessProcessService(
 			throw new ArgumentException("Process descriptor content is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
+		environmentSettings = settingsRepository.FindEnvironment(environmentName)
 			?? throw new InvalidOperationException(
 				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
 		JsonObject descriptor = ParseDescriptor(request.DescriptorJson);
@@ -392,6 +422,11 @@ public sealed class CreateBusinessProcessService(
 			logger.WriteWarning(pageWarning);
 		}
 
+		return descriptor;
+	}
+
+	public CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request) {
+		JsonObject descriptor = PrepareDescriptor(environmentName, request, out EnvironmentSettings environmentSettings);
 		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildProcess, environmentSettings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the descriptor is wrapped under a "request" property.
@@ -523,6 +558,19 @@ public class CreateBusinessProcessCommand(
 
 			if (string.IsNullOrWhiteSpace(options.DescriptorJson)) {
 				throw new InvalidOperationException("A process descriptor is required.");
+			}
+
+			if (options.ResolveOnly) {
+				CreateBusinessProcessResolution resolution = createBusinessProcessService.ResolveProcess(
+					options.Environment,
+					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName));
+				logger.WriteInfo($"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
+					+ "passed every check the build runs before sending; BuildProcess was not called and nothing was "
+					+ "written.");
+				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
+					logger.WriteWarning(warning);
+				}
+				return 0;
 			}
 
 			CreateBusinessProcessResult result = createBusinessProcessService.BuildProcess(
