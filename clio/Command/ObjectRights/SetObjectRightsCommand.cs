@@ -275,7 +275,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (TurnsSwitch(change)
 				? !ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchWriteRequests, change.SchemaName, "save",
 					"the save, the schema save of the switch, its publish and the read-backs need", "nothing was changed",
-					_logger)
+					_logger, OperationPermissionsSwitchStore.PublishCost)
 				: !ObjectRightsCommandInput.HasTimeToSave(requestOptions, change.SchemaName, _logger)) {
 			return 1;
 		}
@@ -954,13 +954,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ $"'{target.Existing.PackageName}', so no second binding would be written.";
 	}
 
-	// The requests a call that turns the switch makes from the row save on: the row save, the schema layer read, its
-	// save, its database structure save, the publish, the layer read-back and the rights read-back.
-	private const int SwitchWriteRequests = 7;
+	// The requests a call that turns the switch makes from the row save on, besides the publish: the row save, the
+	// store's designer requests (layer read, its save, the layer read-back, the database structure save) and the rights
+	// read-back. The publish is counted by its own cost (OperationPermissionsSwitchStore.PublishCost: the OData gate's
+	// wait plus the build), not as one request.
+	private const int SwitchWriteRequests = 1 + OperationPermissionsSwitchStore.DesignerRequests + 1;
 
-	// The requests of the switch write alone, once the rows are saved (or unchanged): layer read, save, structure save,
-	// publish, layer read-back and the rights read-back.
-	private const int SwitchStoreRequests = 6;
+	// The same, once the rows are saved (or unchanged): the store's designer requests and the rights read-back.
+	private const int SwitchStoreRequests = OperationPermissionsSwitchStore.DesignerRequests + 1;
 
 	// Whether the call turns the switch, and so stores it in the object's schema.
 	private static bool TurnsSwitch(Change change) =>
@@ -983,9 +984,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ "package is refused while that binding exists: add a replacing schema of the object to "
 				+ $"'{target.PackageName}', or remove that binding and name a package that holds a layer of the schema."
 			: target.BasePackageLocked
-				? " Its own package is locked (a product object), so the switch can only go into a replacing schema of the "
-					+ "object in an editable package (InstallType 0): create one there (for example by adding a column to "
-					+ "the object in that package), then pass package naming it."
+				? " Its own package is locked (a product object), so the switch can only go into a replacing object in an "
+					+ "editable package (InstallType 0): create a replacing object of it in such a package, then pass "
+					+ "package naming that package."
 				: " Pass package naming a package that holds a layer of the schema and is unlocked (InstallType 0).";
 		return $"the 'Use operation permissions' switch is stored in the object's schema, in {schemaPackages}, and is "
 			+ $"written into the schema layer of the package that receives the rows, '{target.PackageName}', which holds "
@@ -1037,8 +1038,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (actual.AdministratedByOperations != value) {
 			_logger.WriteError($"Error: {change.Label}: the switch was stored {SwitchState(value)} in the object's schema "
 				+ $"layer in package '{target.PackageName}' and published, but get-object-rights reads operation "
-				+ $"permissions {SwitchState(actual.AdministratedByOperations)}. The object is not "
-				+ (value ? "restricted" : "open to all internal users") + " until the rights service applies it.");
+				+ $"permissions {SwitchState(actual.AdministratedByOperations)}. Publishing again does not change that when a "
+				+ "layer of the object's schema in a package that depends on "
+				+ $"'{target.PackageName}' holds {SwitchState(!value)} and decides the value: read get-entity-schema-properties "
+				+ "in each package that has the object, and set it there, or compile the configuration with compile-creatio "
+				+ "(ask the user first: it reloads the application for every user) as the manual fallback.");
 			return 1;
 		}
 		return null;
@@ -1058,15 +1062,16 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		string state = SwitchState(value);
 		string package = $"package '{target.PackageName}'";
 		// What the running application may hold, by what the schema layer holds after the failure.
-		string Runtime(string afterReload) => rowsSent
+		string treatedAs = value ? "restricted by its rows" : "open to all internal users";
+		string Runtime(string reload) => rowsSent
 			? $" The rows were saved, and with them the request to turn operation permissions {state}: the running "
-				+ $"application may already treat the object as {(value ? "restricted by its rows" : "open to all internal users")} "
-				+ $"until its next reload, {afterReload}."
+				+ $"application may already treat the object as {treatedAs}. {reload}"
 			: "";
-		string runtime = Runtime($"which returns it to the stored {SwitchState(!value)}");
+		string runtime = Runtime($"Its next reload undoes that: the layer still holds {SwitchState(!value)}.");
 		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchStoreRequests, change.SchemaName,
 				"schema save of the switch", "the schema save, its publish and the read-backs need",
-				$"the switch was not stored.{runtime} The rows are not bound", _logger)) {
+				$"the switch was not stored.{runtime} The rows are not bound", _logger,
+				OperationPermissionsSwitchStore.PublishCost)) {
 			return 1;
 		}
 		OperationPermissionsSwitchResult result = _switchStore.Write(change.SchemaName, target.PackageName,
@@ -1080,17 +1085,22 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				return 1;
 			case OperationPermissionsSwitchStatus.StoredNotPublished:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
-					+ $"the object's schema layer in {package}, but publishing the configuration failed: {result.Error}. "
-					+ "The rights service applies the stored value only after a publish or the next reload, so "
-					+ $"get-object-rights may still read {SwitchState(!value)}; the rows are not bound."
-					+ $"{Runtime($"which applies the stored {state}")}{retry}");
+					+ $"the object's schema layer in {package}, but {result.FailedStep ?? OperationPermissionsSwitchStore.PublishStep} "
+					+ $"failed: {result.Error}. Nothing was published, so the rights service applies the stored value only "
+					+ $"after a publish or the next reload, and get-object-rights may still read {SwitchState(!value)}; the "
+					+ "rows are not bound."
+					+ Runtime($"The layer holds {state} as well, so a reload keeps the object {treatedAs}.")
+					+ retry + " If the re-run reports nothing to change while the object still behaves as before, compile "
+					+ "the configuration with compile-creatio (ask the user first: it reloads the application for every "
+					+ "user) as the manual fallback.");
 				return 1;
 			case OperationPermissionsSwitchStatus.OutcomeUnknown:
 				_logger.WriteError($"Error: {change.Label}: storing the 'Use operation permissions' switch {state} in the "
 					+ $"object's schema layer in {package} got no answer: {result.Error}. It may or may not be stored, and "
 					+ "nothing was published; the rows are not bound. Read the layer with get-entity-schema-properties "
 					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
-					+ $"{Runtime("which applies whatever the layer holds")}{retry}");
+					+ Runtime("Whether its next reload keeps that depends on what the layer holds.")
+					+ retry);
 				return 1;
 			case OperationPermissionsSwitchStatus.Stored:
 				wrote = true;

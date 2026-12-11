@@ -6,6 +6,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -40,28 +43,38 @@ public sealed class SetObjectRightsTool(
 	// options, so they count against the window the save needs; the package lookups and the bound-row reads of
 	// bindings made by hand are not bounded) and the binding write after it, which is not under the budget: an
 	// interruption there leaves the rights saved and the binding stale, and re-running the same call binds them.
-	// A call that turns the switch (enable- or disable-operation-permissions) also stores it in the object's schema:
-	// the layer read, its save, its database structure save, the publish and the layer read-back, then the rights
-	// read-back — seven requests from the row save on, six from the switch store on. Each designer request keeps the
-	// call's one attempt of at most 25 s; the publish is a configuration build (BuildWorkspace +
-	// BuildChangedConfiguration) under EntitySchemaPublisher's own limit, since a request timeout would cut a build
-	// short. Such a call gets McpSwitchCallBudget (300 s): the row save is sent only while 7 × 25 s are left, the schema
-	// save only while 6 × 25 s are, so neither write starts when it cannot finish. The tool is declared
-	// ParentKillExtended, like the other tools whose call builds the configuration, so moving it into a worker would
-	// not kill it at 120 s mid-publish. A call interrupted during the publish leaves the switch stored and unpublished;
-	// re-running it sees get-object-rights read the old value and publishes.
+	// A call that turns the switch (enable- or disable-operation-permissions) also stores it in the object's schema and
+	// publishes the configuration. The publish is not one request: the OData gate first waits out a running OData
+	// build (up to 90 s) and the build itself takes 25-45 s, so OperationPermissionsSwitchStore.PublishCost (135 s)
+	// counts it in the time gates, and the publish request gets what is left of the call's deadline, not 60 minutes.
+	// The row save goes out only while 6 x 25 s + 135 s are left, the schema save only while 5 x 25 s + 135 s are,
+	// within McpSwitchCallBudget (360 s, leaving 75 s for the reads before the row save).
+	// That is longer than an MCP client waits: Claude Code desktop gives up on a call after 60 s and restarts the
+	// server on its next call (McpProgressHeartbeat.DefaultResponseDeadline), which would kill the publish. So a
+	// switch call runs under the same heartbeat and response-deadline envelope as compile-creatio and
+	// create-app-section: progress beats while it works, and if it has not finished by the response deadline (45 s by
+	// default) the call answers an IN PROGRESS note and the work goes on in the server, under the object's write lease
+	// and the tenant lock, until its own 360 s limit. The note tells the caller to wait that out before reading the
+	// object, because a read sent sooner queues behind the work. The tool is declared ParentKillExtended, like the
+	// other tools whose call builds the configuration, so moving it into a worker would not kill it at 120 s.
 	internal const int McpRequestTimeoutMilliseconds = 25_000;
 
 	internal static readonly TimeSpan McpCallBudget = TimeSpan.FromSeconds(100);
 
-	internal static readonly TimeSpan McpSwitchCallBudget = TimeSpan.FromSeconds(300);
+	internal static readonly TimeSpan McpSwitchCallBudget = TimeSpan.FromSeconds(360);
+
+	/// <summary>
+	/// Test seam for the response deadline of a switch call; <see langword="null"/> in production, where
+	/// <see cref="McpProgressHeartbeat.DefaultResponseDeadline"/> applies.
+	/// </summary>
+	internal TimeSpan? ResponseDeadlineOverride { get; set; }
 
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
 		Lifetime = McpToolExecutionLifetime.PerCall,
 		OperationFamily = McpToolOperationFamily.None,
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillExtended,
-		RequiresClientRequests = McpToolClientRequests.None,
+		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
 	[Description("Changes object permissions. Grants or revokes OBJECT operation permissions (read/create/edit/delete) for one role on ONE object, or moves or removes that role's row — the SysEntitySchemaOperationRight / \"Object permissions\" layer (DESTRUCTIVE — changes access rights). " +
@@ -72,14 +85,17 @@ public sealed class SetObjectRightsTool(
 		"The rows are a priority list: a user in several roles gets the highest matching row, and a row with an operation cleared denies it to users for whom it is that row. A new row goes at the lowest priority; the result names the rows above the grantee's row. " +
 		"To make operations ONE role's alone (e.g. only HR can read/edit), grant them with exclusive=true (plus enable-operation-permissions when off): the role's row goes first and every other row, All employees included, has them cleared; a plain enabling grant keeps All employees with every operation ABOVE the new row, so it restricts nothing. " +
 		"To change where the grantee's row sits, pass grantee with ONE of position (0 = highest) or above (a role id whose single row it goes directly above): e.g. above All employees, so a narrower role's row decides first for its members. remove-row=true deletes the grantee's row: its members are then decided by the next matching row, which can WIDEN their access. Each is a call of its own (no operations, revoke or switch flag); the other rows keep their relative order and are renumbered 0..n-1. Preview first: it lists the rows before and after and every role, external roles included, whose access widens or narrows. " +
-		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration when that layer changes or the rights service still reads the old value (a publish can take minutes); no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A failure says exactly what was stored and published; re-running the same call repairs it. A revoke never turns them off; one that would leave no granting row is refused. " +
+		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration when that layer changes or the rights service still reads the old value (a publish can take minutes); no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A failure says exactly what was stored and published; re-running the same call repairs it. Such a call streams notifications/progress; if it has not finished within the MCP response deadline (45 s by default) it answers success=false with an IN PROGRESS note while the work goes on in clio: do NOT re-run it, wait as the note says, then check with get-object-rights. A revoke never turns them off; one that would leave no granting row is refused. " +
 		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
-	public ObjectRightsToolResponse SetObjectRights(
+	public async Task<ObjectRightsToolResponse> SetObjectRights(
 		[Description("Parameters: environment-name, entity-schema-name (required); grantee and operations (required for a grant or revoke); grantee and one of position, above, remove-row (to move or remove a row); revoke, enable-operation-permissions, disable-operation-permissions, exclusive, package, preview (optional).")]
 		[Required]
-		SetObjectRightsArgs args) {
+		SetObjectRightsArgs args,
+		global::ModelContextProtocol.Server.McpServer server = null,
+		RequestContext<CallToolRequestParams> requestContext = null,
+		CancellationToken cancellationToken = default) {
 		// A long-tail tool reached through clio-run: the flat-argument classifier never sees this wrapped payload,
 		// and the serializer silently DROPS unknown keys. On a destructive tool that turns a typo into the opposite
 		// change ({"revok":true} binds Revoke=false and GRANTS), so refuse before any read or write.
@@ -88,11 +104,49 @@ public sealed class SetObjectRightsTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return ObjectRightsToolResponse.FromValidationError(aliasError);
 		}
+		SetObjectRightsOptions options = BuildOptions(args);
+		if (!WritesSwitch(options)) {
+			return Run(options);
+		}
 		try {
-			return ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(BuildOptions(args)));
+			return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+				server,
+				requestContext?.Params?.ProgressToken,
+				ToolName,
+				() => Run(options),
+				deadline: ResponseDeadlineOverride,
+				cancellationToken: cancellationToken).ConfigureAwait(false);
+		} catch (McpResponseDeadlineExceededException) {
+			return ObjectRightsToolResponse.FromValidationError(InProgressMessage(options,
+				ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline));
+		}
+	}
+
+	private ObjectRightsToolResponse Run(SetObjectRightsOptions options) {
+		try {
+			return ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(options));
 		} catch (Exception ex) {
 			return ObjectRightsToolResponse.FromError(ex);
 		}
+	}
+
+	// A confirmed call that turns the switch: it may store the switch in the schema and publish.
+	internal static bool WritesSwitch(SetObjectRightsOptions options) =>
+		!options.Preview && (options.EnableOperationPermissions || options.DisableOperationPermissions);
+
+	/// <summary>The answer of a switch call still running at the response deadline.</summary>
+	internal static string InProgressMessage(SetObjectRightsOptions options, TimeSpan responseDeadline) {
+		string state = options.EnableOperationPermissions ? "ON" : "OFF";
+		return $"IN PROGRESS — set-object-rights on '{options.EntitySchemaName}' in '{options.Environment}' is still "
+			+ $"running: it saves the rows, stores the 'Use operation permissions' switch {state} in the object's schema "
+			+ "and publishes the configuration, which can take minutes. This call answered at its response deadline of "
+			+ $"{responseDeadline.TotalSeconds:0} s so the client does not drop it; nothing is confirmed yet, and the "
+			+ "work goes on in clio. Do NOT run the call again. It stops itself within "
+			+ $"{McpSwitchCallBudget.TotalSeconds:0} s of its start: wait that long, then call get-object-rights "
+			+ $"entity-schema-name={options.EntitySchemaName} (a read sent sooner waits behind this call and can itself "
+			+ $"time out). If it reads operation permissions {state} with the rows you asked for, the call took effect; "
+			+ "if not, run the same set-object-rights call once more: it stores and publishes what is missing and says "
+			+ "what it did.";
 	}
 
 	/// <summary>The command options an MCP call runs with.</summary>

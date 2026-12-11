@@ -65,6 +65,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(before, before, after);
 		_resolver = Substitute.For<IToolCommandResolver>();
 		_capturedSet = null;
+		_switchStore = null;
 		_capturedGet = null;
 		_resolver.Resolve<SetObjectRightsCommand>(Arg.Do<EnvironmentOptions>(o => _capturedSet = (SetObjectRightsOptions)o))
 			.Returns(_ => SetCommand());
@@ -76,9 +77,15 @@ public sealed class ObjectRightsToolBehaviourTests {
 		new(_reader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
-			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.SwitchStore(), Substitute.For<IInteractiveConsole>(), _logger);
+			_switchStore ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.SwitchStore(),
+			Substitute.For<IInteractiveConsole>(), _logger);
+
+	private IOperationPermissionsSwitchStore _switchStore;
 
 	private SetObjectRightsTool SetTool() => new(SetCommand(), _logger, _resolver);
+
+	private ObjectRightsToolResponse Set(SetObjectRightsArgs args) =>
+		SetTool().SetObjectRights(args).GetAwaiter().GetResult();
 
 	private GetObjectRightsTool GetTool() => new(new GetObjectRightsCommand(_reader, _connected, Substitute.For<IObjectRecordCounter>(), _logger), _logger, _resolver);
 
@@ -107,7 +114,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 			$$"""{"environment-name":"dev","entity-schema-name":"UsrFoo","grantee":"{{Grantee}}","operations":"read","{{unknown}}":true}""");
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(args);
+		ObjectRightsToolResponse response = Set(args);
 
 		// Assert
 		response.Success.Should().BeFalse(because: "an unknown argument name must be refused, not silently dropped");
@@ -140,7 +147,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read,create,edit");
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(args);
+		ObjectRightsToolResponse response = Set(args);
 
 		// Assert
 		response.Success.Should().BeTrue(because: $"the grant was saved and read back. Error: {response.Error}");
@@ -165,7 +172,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read,create,edit", Preview: true);
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(args);
+		ObjectRightsToolResponse response = Set(args);
 
 		// Assert
 		response.Success.Should().BeTrue(because: "a preview of an allowed change is not a failure");
@@ -183,9 +190,9 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs disable = new("dev", "UsrFoo", DisableOperationPermissions: true);
 
 		// Act
-		SetTool().SetObjectRights(grant);
+		Set(grant);
 		SetObjectRightsOptions grantOptions = _capturedSet;
-		SetTool().SetObjectRights(disable);
+		Set(disable);
 
 		// Assert
 		grantOptions.EnableOperationPermissions.Should().BeTrue(because: "enable-operation-permissions maps through");
@@ -202,7 +209,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", Package: "UsrAppRights");
 
 		// Act
-		SetTool().SetObjectRights(args);
+		Set(args);
 
 		// Assert
 		_capturedSet.Should().NotBeNull(because: "the command must have been resolved for the call");
@@ -219,7 +226,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 			.Returns(before, before, before with { AdministratedByOperations = false });
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(
+		ObjectRightsToolResponse response = Set(
 			new SetObjectRightsArgs("dev", "UsrFoo", DisableOperationPermissions: true));
 
 		// Assert
@@ -254,7 +261,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, Operations: operations, Revoke: revoke);
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(args);
+		ObjectRightsToolResponse response = Set(args);
 
 		// Assert
 		response.Success.Should().BeFalse(because: "a call with no named operation is refused");
@@ -272,7 +279,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 				new[] { new RoleOperationRights(AllEmployees, "All employees", 0, true, true, true, true) }));
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
+		ObjectRightsToolResponse response = Set(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
 
 		// Assert
 		response.Success.Should().BeFalse(because: "turning operation permissions on must be named in the arguments");
@@ -305,7 +312,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 			.Returns(_ => throw new ArgumentException("failed at " + SecretUri));
 
 		// Act
-		ObjectRightsToolResponse response = SetTool().SetObjectRights(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
+		ObjectRightsToolResponse response = Set(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
 
 		// Assert
 		response.Success.Should().BeFalse(because: "a thrown command is a failure");
@@ -364,5 +371,67 @@ public sealed class ObjectRightsToolBehaviourTests {
 		response.Success.Should().BeFalse(because: "an exception is a failure");
 		response.Error.Should().Contain("[redacted-uri]", because: "exception text is redacted");
 		response.Error.Should().NotContain("tenant.example", because: "the host must not leak");
+	}
+
+	[Test]
+	[Description("Round 4 MJ1: a switch call that has not finished by the response deadline answers an IN PROGRESS note (not a verdict) that tells the caller not to re-run and when to read the object back, while the work goes on.")]
+	public void SetObjectRights_ShouldAnswerInProgress_WhenASwitchCallOutlivesTheResponseDeadline() {
+		// Arrange
+		using System.Threading.ManualResetEventSlim release = new(false);
+		using System.Threading.ManualResetEventSlim storeReached = new(false);
+		_switchStore = Substitute.For<IOperationPermissionsSwitchStore>();
+		_switchStore.Write(default, default, default, default, default, default).ReturnsForAnyArgs(_ => {
+			storeReached.Set();
+			release.Wait(TimeSpan.FromSeconds(10));
+			return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Stored);
+		});
+		SetObjectRightsTool tool = SetTool();
+		tool.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(200);
+		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
+
+		// Act
+		ObjectRightsToolResponse response = tool.SetObjectRights(args).GetAwaiter().GetResult();
+
+		// Assert
+		storeReached.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the work goes on past the deadline");
+		release.Set();
+		response.Success.Should().BeFalse(because: "nothing is confirmed yet");
+		response.Error.Should().StartWith("IN PROGRESS").And.Contain("Do NOT run the call again")
+			.And.Contain($"within {SetObjectRightsTool.McpSwitchCallBudget.TotalSeconds:0} s of its start")
+			.And.Contain("get-object-rights entity-schema-name=UsrFoo");
+	}
+
+	[Test]
+	[Description("Round 4 MJ1: a switch call that finishes within the response deadline returns its own result through the envelope.")]
+	public void SetObjectRights_ShouldReturnTheResult_WhenASwitchCallFinishesInTime() {
+		// Arrange
+		SetObjectRightsTool tool = SetTool();
+		tool.ResponseDeadlineOverride = TimeSpan.FromSeconds(30);
+		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
+
+		// Act
+		ObjectRightsToolResponse response = tool.SetObjectRights(args).GetAwaiter().GetResult();
+
+		// Assert
+		(response.Output ?? response.Error).Should().NotStartWith("IN PROGRESS",
+			because: "a finished call answers with its own verdict");
+	}
+
+	[TestCase(true, false, false, true)]
+	[TestCase(false, true, false, true)]
+	[TestCase(true, false, true, false)]
+	[TestCase(false, false, false, false)]
+	[Description("Round 4 MJ1: only a confirmed call that turns the switch runs under the response-deadline envelope; a preview or a call without a switch flag answers inline.")]
+	public void WritesSwitch_ShouldSelectOnlyConfirmedSwitchCalls(bool enable, bool disable, bool preview, bool expected) {
+		// Arrange
+		SetObjectRightsOptions options = new() {
+			EnableOperationPermissions = enable, DisableOperationPermissions = disable, Preview = preview
+		};
+
+		// Act
+		bool writes = SetObjectRightsTool.WritesSwitch(options);
+
+		// Assert
+		writes.Should().Be(expected);
 	}
 }

@@ -58,6 +58,39 @@ public sealed class EntitySchemaPublisherTests
 	}
 
 	[Test]
+	[Description("Round 4 MJ1: with a caller deadline, the publish request's timeout is what is left of it after the OData gate, less the caller's reserve, instead of the 60-minute default.")]
+	public void PublishSavedChanges_ShouldBoundThePublishTimeout_WhenADeadlineIsGiven() {
+		// Arrange
+		TimeSpan elapsed = TimeSpan.Zero;
+		RequestDeadline deadline = new(TimeSpan.FromSeconds(300), () => elapsed);
+		_oDataBuildGate.When(g => g.WaitUntilIdle(_options, "UsrVehicle")).Do(_ => elapsed = TimeSpan.FromSeconds(90));
+
+		// Act
+		_publisher.PublishSavedChanges(_options, "UsrVehicle", "was saved", ODataContractImpact.Unchanged, deadline,
+			TimeSpan.FromSeconds(25));
+
+		// Assert
+		_client.Received(1).PublishConfigurationChanges(_options, 185_000);
+	}
+
+	[Test]
+	[Description("Round 4 MJ1: when the OData gate used up the caller's deadline, the publish is not sent and the failure says so.")]
+	public void PublishSavedChanges_ShouldNotSendThePublish_WhenTheDeadlineIsUsedUp() {
+		// Arrange
+		TimeSpan elapsed = TimeSpan.Zero;
+		RequestDeadline deadline = new(TimeSpan.FromSeconds(100), () => elapsed);
+		_oDataBuildGate.When(g => g.WaitUntilIdle(_options, "UsrVehicle")).Do(_ => elapsed = TimeSpan.FromSeconds(90));
+
+		// Act
+		Action act = () => _publisher.PublishSavedChanges(_options, "UsrVehicle", "was saved",
+			ODataContractImpact.Unchanged, deadline, TimeSpan.FromSeconds(25));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*time limit*the publish was not sent*");
+		_client.DidNotReceiveWithAnyArgs().PublishConfigurationChanges(default, default);
+	}
+
+	[Test]
 	[Description("Publishes the configuration and then requests the OData rebuild when the mutation changed the OData contract.")]
 	public void PublishSavedChanges_ShouldPublishThenRebuild_WhenImpactIsChanged() {
 		// Arrange — capture the order the client is called in.

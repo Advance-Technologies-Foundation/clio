@@ -23,17 +23,26 @@ public enum OperationPermissionsSwitchStatus {
 	/// <summary>Nothing was stored: the layer could not be read, the save was refused, or the layer dropped the value.</summary>
 	NotStored,
 
-	/// <summary>The schema layer holds the value, but the publish that makes the rights service apply it failed.</summary>
+	/// <summary>
+	/// The schema layer holds the value, but a step after the save failed (<see cref="OperationPermissionsSwitchResult.FailedStep"/>:
+	/// its database structure save or the publish that makes the rights service apply it), so nothing was published.
+	/// </summary>
 	StoredNotPublished,
 
-	/// <summary>The schema save got no answer (a timeout or a broken connection): the value may or may not be stored.</summary>
+	/// <summary>
+	/// The schema save, or the layer read that checks it, got no answer (a timeout or a broken connection): the value
+	/// may or may not be stored. Nothing was published.
+	/// </summary>
 	OutcomeUnknown
 }
 
 /// <summary>The outcome of writing the stored switch.</summary>
 /// <param name="Status">What the write did.</param>
 /// <param name="Error">Why it did not finish, display-safe and redacted; <see langword="null"/> when it finished.</param>
-public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus Status, string Error = null) {
+/// <param name="FailedStep">The step that failed after the layer was saved, phrased for a message ("publishing the
+/// configuration", "saving the object's database structure"); <see langword="null"/> otherwise.</param>
+public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus Status, string Error = null,
+	string FailedStep = null) {
 
 	/// <summary>Whether the switch is stored and published.</summary>
 	public bool Succeeded => Status is OperationPermissionsSwitchStatus.AlreadyStored
@@ -55,8 +64,9 @@ public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitch
 public interface IOperationPermissionsSwitchStore {
 	/// <summary>
 	/// Writes <paramref name="value"/> into the object's schema layer in the package: reads the layer; when it holds the
-	/// other value saves it through the entity schema designer and publishes; when it already holds the value publishes
-	/// only if <paramref name="publishWhenStored"/>; then reads the layer back.
+	/// other value saves it through the entity schema designer, reads the layer back, saves the database structure and
+	/// publishes; when it already holds the value publishes only if <paramref name="publishWhenStored"/>. The publish
+	/// is bounded by the deadline of <paramref name="requestOptions"/>.
 	/// </summary>
 	/// <param name="schemaName">The object's code.</param>
 	/// <param name="packageName">The package whose layer of the schema receives the switch.</param>
@@ -76,6 +86,22 @@ internal sealed class OperationPermissionsSwitchStore(
 	IEntitySchemaPublisher publisher) : IOperationPermissionsSwitchStore {
 
 	internal const string PublishContext = "had its 'Use operation permissions' switch saved";
+
+	internal const string PublishStep = "publishing the configuration";
+
+	internal const string DbStructureStep = "saving the object's database structure";
+
+	/// <summary>
+	/// What the publish can take, counted in the callers' time gates: the OData gate waits out a running OData
+	/// entities build for up to <see cref="ODataBuildGate.PollAttemptCount"/> polls of
+	/// <see cref="ODataBuildGate.PollInterval"/> (90 s), and the publish itself takes 25-45 s (ODataBuildGate).
+	/// </summary>
+	internal static readonly TimeSpan PublishCost =
+		ODataBuildGate.PollInterval * ODataBuildGate.PollAttemptCount + TimeSpan.FromSeconds(45);
+
+	/// <summary>The designer requests of a store besides the publish: the layer read, its save, its database
+	/// structure save and the layer read-back.</summary>
+	internal const int DesignerRequests = 4;
 
 	/// <inheritdoc />
 	public OperationPermissionsSwitchResult Write(string schemaName, string packageName, Guid packageUId, bool value,
@@ -102,26 +128,30 @@ internal sealed class OperationPermissionsSwitchStore(
 					? OperationPermissionsSwitchStatus.OutcomeUnknown
 					: OperationPermissionsSwitchStatus.NotStored, ex);
 			}
+			// The layer is read back BEFORE the publish, so a save the layer dropped publishes nothing, and every
+			// failure from here to the publish can say truthfully that nothing was published.
+			try {
+				if (ReadLayer(schemaName, packageUId, options).AdministratedByOperations != value) {
+					return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.NotStored,
+						$"the designer answered success, but the schema layer in package '{packageName}' still holds "
+						+ (value ? "OFF" : "ON"));
+				}
+			} catch (Exception ex) when (IsDesignerFailure(ex)) {
+				return Result(OperationPermissionsSwitchStatus.OutcomeUnknown, ex);
+			}
 			try {
 				designerClient.SaveSchemaDbStructure(
 					response?.SchemaUId is { } uid && uid != Guid.Empty ? uid : layer.UId, options);
 			} catch (Exception ex) when (IsDesignerFailure(ex)) {
-				return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex);
+				return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex, DbStructureStep);
 			}
 		}
 		try {
-			publisher.PublishSavedChanges(options, schemaName, PublishContext, ODataContractImpact.Unchanged);
+			// The publish is bounded by the call's own limit, less one request for the rights read-back after it.
+			publisher.PublishSavedChanges(options, schemaName, PublishContext, ODataContractImpact.Unchanged,
+				requestOptions?.Deadline, TimeSpan.FromMilliseconds(options.TimeOut));
 		} catch (Exception ex) when (IsDesignerFailure(ex)) {
-			return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex);
-		}
-		try {
-			if (ReadLayer(schemaName, packageUId, options).AdministratedByOperations != value) {
-				return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.NotStored,
-					$"the designer answered success, but the schema layer in package '{packageName}' still holds "
-					+ (value ? "OFF" : "ON"));
-			}
-		} catch (Exception ex) when (IsDesignerFailure(ex)) {
-			return Result(OperationPermissionsSwitchStatus.OutcomeUnknown, ex);
+			return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex, PublishStep);
 		}
 		return new OperationPermissionsSwitchResult(stored
 			? OperationPermissionsSwitchStatus.Published
@@ -141,8 +171,8 @@ internal sealed class OperationPermissionsSwitchStore(
 		return schema;
 	}
 
-	// The call's own limits: on MCP one attempt of at most the call's request timeout. The publish keeps its own
-	// limit (EntitySchemaPublisher): it is a configuration build, which a request timeout would cut short.
+	// The call's own limits: on MCP one attempt of at most the call's request timeout. The publish is not cut to a
+	// request timeout (a configuration build needs longer): it gets what is left of the call's deadline instead.
 	private static RemoteCommandOptions ToRemoteOptions(CreatioRequestOptions requestOptions) {
 		CreatioRequestOptions source = requestOptions ?? new CreatioRequestOptions();
 		return new RemoteCommandOptions {
@@ -153,6 +183,7 @@ internal sealed class OperationPermissionsSwitchStore(
 	private static bool IsDesignerFailure(Exception ex) =>
 		ex is EntitySchemaDesignerException or ArgumentException || ObjectRightsSupport.IsServiceFailure(ex);
 
-	private static OperationPermissionsSwitchResult Result(OperationPermissionsSwitchStatus status, Exception ex) =>
-		new(status, ObjectRightsSupport.DisplayFailure(ex));
+	private static OperationPermissionsSwitchResult Result(OperationPermissionsSwitchStatus status, Exception ex,
+		string failedStep = null) =>
+		new(status, ObjectRightsSupport.DisplayFailure(ex), failedStep);
 }

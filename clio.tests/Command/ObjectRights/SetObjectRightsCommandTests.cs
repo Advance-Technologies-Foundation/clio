@@ -445,6 +445,67 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 	[Test]
 	[Category("Unit")]
+	[Description("Round 4 MJ1: the time gate counts the publish by its real cost (the OData gate's wait plus the build), not as one request: a limit that covered seven 25 s requests no longer lets the row save go out.")]
+	public void Execute_ShouldSendNothing_WhenTheTimeLimitCoversRequestsButNotThePublish() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => {
+			o.EnableOperationPermissions = true; o.TimeOut = 25_000; o.CallBudget = TimeSpan.FromSeconds(250);
+		}));
+
+		// Assert
+		exitCode.Should().Be(1, because: "6 requests of 25 s plus a 135 s publish do not fit in 250 s");
+		ErrorContains("nothing was changed", because: "nothing was sent");
+		NothingSaved();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 4 NIT: a failed database structure save is named as that step, not as the publish.")]
+	public void Execute_ShouldNameTheFailedStep_WhenTheStructureSaveFails() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		_switchStore.Write(default, default, default, default, default, default).ReturnsForAnyArgs(
+			new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.StoredNotPublished, "boom",
+				OperationPermissionsSwitchStore.DbStructureStep));
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1);
+		ErrorContains("but saving the object's database structure failed: boom", because: "the step that failed is named");
+		_errors.Should().NotContain(m => m.Contains("publishing the configuration failed"),
+			because: "the publish was never sent");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 4 m2: when the published switch still reads the old value, the error does not promise that waiting fixes it: it names a dependent package's layer as a cause and compile-creatio as the manual fallback.")]
+	public void Execute_ShouldNameTheManualFallback_WhenThePublishedSwitchStillReadsTheOldValue() {
+		// Arrange
+		ObjectRightsInfo before = Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, ""));
+		ObjectIs(before);
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>())
+			.Returns(_ => before, _ => Info(false, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		StoreAnswers(OperationPermissionsSwitchStatus.Published);
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1);
+		ErrorContains("Publishing again does not change that when a layer of the object's schema in a package that depends on",
+			because: "a re-run would only publish again");
+		ErrorContains("compile-creatio", because: "the manual fallback is named");
+		_errors.Should().NotContain(m => m.Contains("until the rights service applies it"),
+			because: "waiting does not fix an overriding layer");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Round 3 M2: turning operation permissions off stores OFF in the schema too, asking for a publish because get-object-rights read ON before the call.")]
 	public void Execute_ShouldStoreTheSwitchOff_WhenDisabling() {
 		// Arrange
@@ -475,8 +536,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ErrorContains("switch was NOT stored ON", because: "the failure names what did not happen");
 		ErrorContains("SaveSchema answered success: false", because: "the designer's refusal reaches the caller");
 		ErrorContains("Nothing was published", because: "the caller learns the publish did not run");
-		ErrorContains("may already treat the object as restricted by its rows until its next reload",
-			because: "SaveAdministratedObject already changed the running application's copy");
+		ErrorContains("may already treat the object as restricted by its rows. Its next reload undoes that: the layer still holds OFF.",
+			because: "SaveAdministratedObject already changed the running application's copy, and the layer still holds the old value");
 		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
 	}
 
@@ -497,8 +558,9 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 			because: "the failure says what was stored and what failed");
 		ErrorContains("may already treat the object as open to all internal users",
 			because: "the disable already reached the running application");
-		ErrorContains("until its next reload, which applies the stored OFF",
-			because: "the layer holds OFF, so a reload keeps the new value rather than returning to the old one");
+		ErrorContains("The layer holds OFF as well, so a reload keeps the object open to all internal users.",
+			because: "the layer holds the new value, so a reload keeps it rather than changing the state");
+		ErrorContains("compile-creatio", because: "a manual fallback is named for a re-run that finds nothing to change");
 		ErrorContains("Run the same call again", because: "a re-run publishes what is missing");
 	}
 
@@ -592,7 +654,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Assert
 		exitCode.Should().Be(1, because: "the switch cannot be stored in 'Custom'");
 		ErrorContains("Its own package is locked (a product object)", because: "the cause is named");
-		ErrorContains("replacing schema of the object in an editable package", because: "the path that works is named");
+		ErrorContains("create a replacing object of it in such a package", because: "the usual remedy is named");
 	}
 
 	[Test]

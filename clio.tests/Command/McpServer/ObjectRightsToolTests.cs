@@ -324,8 +324,9 @@ public class ObjectRightsToolTests {
 		options.TimeOut.Should().Be(25_000, because: "each designer request keeps the call's request timeout");
 		options.MaxAttempts.Should().Be(1, because: "a retry would multiply the wait");
 		options.CallBudget.Should().Be(SetObjectRightsTool.McpSwitchCallBudget);
-		(options.CallBudget!.Value.TotalMilliseconds).Should().BeGreaterThanOrEqualTo(8.0 * options.TimeOut,
-			because: "the row save, the schema save, its structure save, the publish and the read-backs must fit");
+		(options.CallBudget!.Value - Clio.Command.ObjectRights.OperationPermissionsSwitchStore.PublishCost)
+			.TotalMilliseconds.Should().BeGreaterThanOrEqualTo(9.0 * options.TimeOut,
+				because: "the reads before the row save, the row save, the store's designer requests, the read-back and the publish's own cost must fit");
 		System.Reflection.CustomAttributeExtensions.GetCustomAttribute<Clio.Command.McpServer.McpToolExecutionAttribute>(
 				typeof(SetObjectRightsTool).GetMethod(nameof(SetObjectRightsTool.SetObjectRights))!)!
 			.BudgetPolicy.Should().Be(Clio.Command.McpServer.McpToolBudgetPolicy.ParentKillExtended,

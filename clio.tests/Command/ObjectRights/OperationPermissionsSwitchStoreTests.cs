@@ -80,16 +80,21 @@ public class OperationPermissionsSwitchStoreTests {
 
 		// Assert
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.Stored, because: "the layer was saved, published and read back");
-		JObject expected = JObject.FromObject(JsonConvert.DeserializeObject<EntityDesignSchemaDto>(LayerJson)!);
-		expected["administratedByOperations"] = true;
-		JToken.DeepEquals(JObject.FromObject(_saved), expected).Should().BeTrue(
-			because: "the SaveSchema body is the layer read with only the switch changed");
+		// Every field the site served comes back with its value, compared with the RAW JSON rather than a DTO
+		// round-trip, so a field the save drops fails here.
+		JObject sent = JObject.Parse(JsonConvert.SerializeObject(_saved));
+		foreach (JProperty served in JObject.Parse(LayerJson).Properties()) {
+			JToken expected = served.Name == "administratedByOperations" ? new JValue(true) : served.Value;
+			JToken.DeepEquals(sent[served.Name], expected).Should().BeTrue(
+				because: $"the SaveSchema body sends '{served.Name}' as the layer held it (only the switch changes)");
+		}
 		_designer.Received().GetSchemaDesignItem(Arg.Is<GetSchemaDesignItemRequestDto>(r =>
 			r.Name == "UsrHrDocument" && r.PackageUId == PackageUId && !r.UseFullHierarchy), Arg.Any<RemoteCommandOptions>());
 		_designer.Received(1).SaveSchemaDbStructure(Guid.Parse("22222222-2222-2222-2222-222222222222"),
 			Arg.Any<RemoteCommandOptions>());
 		_publisher.Received(1).PublishSavedChanges(Arg.Any<RemoteCommandOptions>(), "UsrHrDocument",
-			OperationPermissionsSwitchStore.PublishContext, ODataContractImpact.Unchanged);
+			OperationPermissionsSwitchStore.PublishContext, ODataContractImpact.Unchanged,
+			Arg.Any<RequestDeadline>(), Arg.Any<TimeSpan>());
 	}
 
 	[Test]
@@ -119,7 +124,7 @@ public class OperationPermissionsSwitchStoreTests {
 		// Assert
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.AlreadyStored);
 		_designer.DidNotReceiveWithAnyArgs().SaveSchema(default, default);
-		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default);
+		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
 	}
 
 	[Test]
@@ -135,7 +140,8 @@ public class OperationPermissionsSwitchStoreTests {
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.Published);
 		_designer.DidNotReceiveWithAnyArgs().SaveSchema(default, default);
 		_publisher.Received(1).PublishSavedChanges(Arg.Any<RemoteCommandOptions>(), "UsrHrDocument",
-			OperationPermissionsSwitchStore.PublishContext, ODataContractImpact.Unchanged);
+			OperationPermissionsSwitchStore.PublishContext, ODataContractImpact.Unchanged,
+			Arg.Any<RequestDeadline>(), Arg.Any<TimeSpan>());
 	}
 
 	[Test]
@@ -144,7 +150,7 @@ public class OperationPermissionsSwitchStoreTests {
 		// Arrange
 		_layerValue = false;
 		_publisher.When(p => p.PublishSavedChanges(Arg.Any<RemoteCommandOptions>(), Arg.Any<string>(),
-				Arg.Any<string>(), Arg.Any<ODataContractImpact>()))
+				Arg.Any<string>(), Arg.Any<ODataContractImpact>(), Arg.Any<RequestDeadline>(), Arg.Any<TimeSpan>()))
 			.Do(_ => throw new InvalidOperationException("BuildWorkspace failed. password=hunter2"));
 
 		// Act
@@ -170,7 +176,7 @@ public class OperationPermissionsSwitchStoreTests {
 
 		// Assert
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.OutcomeUnknown);
-		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default);
+		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
 	}
 
 	[Test]
@@ -187,7 +193,7 @@ public class OperationPermissionsSwitchStoreTests {
 		// Assert
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.NotStored);
 		result.Error.Should().Contain("SaveSchema failed.");
-		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default);
+		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
 	}
 
 	[Test]
@@ -204,6 +210,61 @@ public class OperationPermissionsSwitchStoreTests {
 		// Assert
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.NotStored);
 		result.Error.Should().Contain("still holds OFF", because: "only the stored value counts");
+	}
+
+	[Test]
+	[Description("Round 4 MJ1: the publish is bounded by the call's own deadline, keeping one request timeout for the rights read-back after it.")]
+	public void Write_ShouldBoundThePublishByTheCallsDeadline() {
+		// Arrange
+		_layerValue = false;
+		RequestDeadline deadline = new(TimeSpan.FromSeconds(360));
+
+		// Act
+		_store.Write("UsrHrDocument", "UsrHrApp", PackageUId, true, true, CallLimits with { Deadline = deadline });
+
+		// Assert
+		_publisher.Received(1).PublishSavedChanges(Arg.Any<RemoteCommandOptions>(), "UsrHrDocument",
+			OperationPermissionsSwitchStore.PublishContext, ODataContractImpact.Unchanged, deadline,
+			TimeSpan.FromMilliseconds(25_000));
+	}
+
+	[Test]
+	[Description("Round 4 m1: the layer is read back BEFORE the publish, so a read-back that gets no answer leaves the outcome unknown with nothing published, and the message that says so is true.")]
+	public void Write_ShouldPublishNothing_WhenTheLayerReadBackFails() {
+		// Arrange
+		_layerValue = false;
+		int reads = 0;
+		_designer.GetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => ++reads == 1
+				? new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+					Success = true, Schema = JsonConvert.DeserializeObject<EntityDesignSchemaDto>(LayerJson)!
+				}
+				: throw new TimeoutException("The operation has timed out."));
+
+		// Act
+		OperationPermissionsSwitchResult result = Write(true);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.OutcomeUnknown);
+		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
+		_designer.DidNotReceiveWithAnyArgs().SaveSchemaDbStructure(default, default);
+	}
+
+	[Test]
+	[Description("Round 4 NIT: a database structure save that fails after the layer was stored is reported as stored and not published, naming that step rather than the publish.")]
+	public void Write_ShouldNameTheStructureStep_WhenSaveSchemaDbStructureFails() {
+		// Arrange
+		_layerValue = false;
+		_designer.When(d => d.SaveSchemaDbStructure(Arg.Any<Guid>(), Arg.Any<RemoteCommandOptions>()))
+			.Do(_ => throw new InvalidOperationException("SaveSchemaDbStructure failed."));
+
+		// Act
+		OperationPermissionsSwitchResult result = Write(true);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.StoredNotPublished);
+		result.FailedStep.Should().Be(OperationPermissionsSwitchStore.DbStructureStep);
+		_publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
 	}
 
 	[Test]
