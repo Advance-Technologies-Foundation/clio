@@ -262,7 +262,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	#region Methods: Private
 
 	private static string CouldNotVerify(string what, Exception exception) =>
-		$"Could not verify {what}: {UntrustedText.Fenced(exception.Message)}";
+		$"Could not verify {what}: {UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception.Message))}";
 
 	/// <summary>
 	/// Resolves the application the way <c>uninstall-app-remote</c> does: by identifier when the argument is a GUID,
@@ -435,7 +435,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 			answer = _sqlScriptExecutor.Execute($"SELECT COUNT(*) AS \"RowCount\" FROM \"{entity}\"",
 				_applicationClient, _environmentSettings) ?? string.Empty;
 		} catch (Exception exception) {
-			return (null, 0, exception.Message);
+			return (null, 0, SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
 		if (answer.StartsWith(SqlErrorPrefix, StringComparison.Ordinal)) {
 			return MissingTableMarkers.Any(marker => answer.Contains(marker, StringComparison.OrdinalIgnoreCase))
@@ -501,7 +501,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 			try {
 				folder = _packageFolderResolver.Resolve(null, package, environmentPath);
 			} catch (Exception exception) {
-				warnings.Add($"Could not check the local folder of package '{package}': {exception.Message}");
+				warnings.Add($"Could not check the local folder of package '{package}': {SensitiveErrorTextRedactor.Redact(exception.Message)}");
 				continue;
 			}
 			if (folder.IsResolved) {
