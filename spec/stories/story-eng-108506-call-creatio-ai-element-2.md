@@ -37,4 +37,5 @@ an LLM step stays correct as the Sub-agent evolves, without silently losing a ma
 ## Definition of Done
 
 - [x] TC-U-09 implemented and green.
-- [ ] e2e TC-I-04 and TC-I-06 implemented and run green on a stand.
+- [x] e2e TC-I-04 and TC-I-06 implemented.
+- [ ] e2e TC-I-04 and TC-I-06 run green on a stand.

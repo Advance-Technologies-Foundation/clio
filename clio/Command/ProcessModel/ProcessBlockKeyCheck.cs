@@ -727,7 +727,7 @@ internal static class ProcessBlockKeyCheck {
 				return RefusesEntryListShape(value, where, path, "attachments", "attachment");
 			}
 			if (child == CreatioAiFile) {
-				return RefusesEntryListShape(value, where, path, "files", "file");
+				return RefusesEntryListShape(value, where, path, "files", "files slot");
 			}
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);

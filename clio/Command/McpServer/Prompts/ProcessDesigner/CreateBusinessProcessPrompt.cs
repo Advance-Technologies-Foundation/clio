@@ -147,8 +147,9 @@ public static class CreateBusinessProcessPrompt {
 		 writing it - that guide owns the block.
 		 To call a Creatio.ai Sub-agent (the designer's "Call Creatio.ai" element, CrtCopilot), add a `callCreatioAi`
 		 element with a `creatioAi` block (`agent` - the Sub-agent's code or caption - or `agentUId`, and `files`, the
-		 files handed to it) - not a generic `userTask` naming `ExecuteIntentUserTask`, which is refused. Only an
-		 active Sub-agent whose "Where to use" is Workflows can be called; an unknown one is refused with the
+		 files handed to it) - not a generic `userTask` naming `ExecuteIntentUserTask`, which is refused. Only a
+		 Sub-agent whose "Where to use" is Workflows and that is Active (or In development, for a user who may
+		 develop AI skills) can be called; an unknown one is refused with the
 		 candidates. The element's parameters come from the Sub-agent: bind its inputs with `mappings` onto the
 		 element, read its outputs and the fixed ones (`ResponseText`, `ExecutionStatus`, `ErrorMessage`, ...) like
 		 any element output, and branch on its status with `flows[].results` naming the status codes

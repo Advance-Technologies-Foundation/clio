@@ -159,7 +159,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			JsonNode.DeepEquals(after, block).Should().BeTrue(
 				because: $"re-applying the described block changes nothing; before {block.ToJsonString()}, after {after.ToJsonString()}");
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -196,16 +196,17 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			}
 			await ShouldNotExistAsync(context, processName);
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
-	// RF12, the package's ProcessMappingService wording: a collection input takes only a full CompositeObjectList.
+	// RF12, the package's ProcessMappingService wording: a typed non-collection source falls to the generic type check,
+	// an entity collection to the Sub-agent check that names ResultCompositeObjectList.
 	[TestCase("""{ "elementName": "Ai1", "elementParameter": "KnowledgeArticles", "processParameter": "IssueText" }""",
-		new[] { "'KnowledgeArticles'", "full collection" }, TestName = "A text process parameter onto the collection input")]
+		new[] { "'KnowledgeArticles'", "incompatible data value types" }, TestName = "A text process parameter onto the collection input")]
 	[TestCase("""{ "elementName": "Ai1", "elementParameter": "KnowledgeArticles", "sourceElement": "ReadData1", "sourceElementParameter": "ResultEntityCollection" }""",
 		new[] { "an entity collection is not passed to a Sub-agent", "ResultCompositeObjectList" }, TestName = "Read data ResultEntityCollection")]
-	[Description("TC-I-03: a Text process parameter and a Read data ResultEntityCollection mapped onto the Sub-agent's CompositeObjectList input are refused - the first because the input takes a full collection only, the second naming ResultCompositeObjectList as the collection to map instead. Nothing is created: describe of the process name answers that it was not found.")]
+	[Description("TC-I-03: a Text process parameter and a Read data ResultEntityCollection mapped onto the Sub-agent's CompositeObjectList input are refused - the first by the generic type check (a Text value is not a CompositeObjectList), the second naming ResultCompositeObjectList as the collection to map instead. Nothing is created: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a non-collection source onto a Sub-agent collection input")]
 	public async Task CreateBusinessProcess_Should_RefuseANonCollectionSource_OntoTheCollectionInput(string mappingJson,
@@ -234,7 +235,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			}
 			await ShouldNotExistAsync(context, processName);
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -317,12 +318,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			JsonNode.DeepEquals(replayedBlock, second).Should().BeTrue(
 				because: $"the described block round-trips; before {second.ToJsonString()}, after {replayedBlock.ToJsonString()}");
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
 	[Test]
-	[Description("TC-I-06: setFlowResults selects status branches on flows leaving a Call Creatio.ai element by code (ExecutedSuccessfully) and by the designer's en-US caption alias (Execution Error), and describe returns both as codes (ExecutedSuccessfully, FailedToExecute); a status outside the eight (InProgress) is refused listing the codes the element offers.")]
+	[Description("TC-I-06: setFlowResults re-selects two status branches leaving a Call Creatio.ai element (built on placeholder codes beside a default flow, as the flow-kind rules require) by code (ExecutedSuccessfully) and by the designer's en-US caption alias (Execution Error), and describe returns both as codes (ExecutedSuccessfully, FailedToExecute); a status outside the eight (InProgress) is refused listing the codes the element offers.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process setFlowResults selects Call Creatio.ai status branches by code and caption")]
 	public async Task ModifyBusinessProcess_Should_SelectStatusBranches_ByCodeAndCaption() {
@@ -334,9 +335,11 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			await ArrangeProcessAsync(context, created, processName, Descriptor(processName, "[]",
 				[StartJson, AiElementJson("Ai1", $$"""{ "agent": "{{WorkflowsAgent}}" }"""), EndJson("EndOk"), EndJson("EndFail"), EndJson("EndElse")],
 				"""
-				[ { "source": "StartEvent1", "target": "Ai1" }, { "source": "Ai1", "target": "EndOk" },
-				  { "source": "Ai1", "target": "EndFail" }, { "source": "Ai1", "target": "EndElse", "kind": "default" } ]
-				""", "[]"), "the process with three flows leaving the element");
+				[ { "source": "StartEvent1", "target": "Ai1" },
+				  { "source": "Ai1", "target": "EndOk", "kind": "conditional", "results": ["InsufficientPermissions"] },
+				  { "source": "Ai1", "target": "EndFail", "kind": "conditional", "results": ["IntentNotFound"] },
+				  { "source": "Ai1", "target": "EndElse", "kind": "default" } ]
+				""", "[]"), "the process with two status branches and a default branch leaving the element");
 
 			// Act
 			CallToolResult selected = await ModifyAsync(context, processName, """
@@ -361,7 +364,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				log.Should().Contain(code, because: "the refusal lists every status code the element offers");
 			}
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -414,13 +417,13 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			Text(slots[1], "processParameter").Should().Be("Doc", because: "the second slot reads the File process parameter");
 			ShouldHaveLanded(resync, "resync on an element with files slots is accepted");
 			JsonNode.DeepEquals(resyncedBlock["files"], builtBlock["files"]).Should().BeTrue(
-				because: $"a resync never touches the files slots; before {Json(builtBlock["files"])}, after {Json(resyncedBlock["files"])}");
+				because: $"a resync never touches the files slots; before {TimerStartE2ESupport.Json(builtBlock["files"])}, after {TimerStartE2ESupport.Json(resyncedBlock["files"])}");
 			ShouldBeRefused(refused, "a files entry takes no constant");
 			LogText(refused).Should().Contain("creatioAi.files[0].value", because: "the refusal names the entry and the member");
 			LogText(refused).Should().Contain("no constant form", because: "the refusal says why a value cannot pass a file");
 			await ShouldNotExistAsync(context, refusedName);
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -460,7 +463,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				because: "callcreatioai is a known build type");
 			response.HasErrors.Should().NotBe(true, because: "Start -> Call Creatio.ai -> End violates no connection rule");
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -502,7 +505,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			JsonNode.DeepEquals(Comparable(builtBlock), Comparable(designerBlock)).Should().BeTrue(
 				because: $"the builder writes what the designer stores; designer {designerBlock.ToJsonString()}, built {builtBlock.ToJsonString()}");
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -540,7 +543,10 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 			// Assert
 			if (run.Status is "running" or "still-running") {
-				Assert.Ignore($"The Call Creatio.ai instance of '{processName}' was still waiting after the run-process wait "
+				// The instance still waits on the async call: deleting its schema would leave it orphaned, so the process
+				// is kept for the developer to inspect or cancel, and the message names it.
+				created.Remove(processName);
+				Assert.Ignore($"The Call Creatio.ai instance of '{processName}' (process kept) was still waiting after the run-process wait "
 					+ $"(status {run.Status}): the call completes asynchronously, and an async failure can leave the element "
 					+ "waiting. Check the stand's AI service and its EnableStandaloneApi / CanRunCreatioAIApi setup.");
 			}
@@ -553,7 +559,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 					because: "a failed call reports why in ErrorMessage");
 			}
 		} finally {
-			await DeleteProcessesAsync(context, created);
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
 	}
 
@@ -766,13 +772,6 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			because: "a refused build creates nothing, so describing it finds no process");
 	}
 
-	/// <summary>Removes every process a test built, newest first; a failed delete is reported, not thrown.</summary>
-	private static async Task DeleteProcessesAsync(ProcessDesignerArrangeContext context, List<string> created) {
-		for (int index = created.Count - 1; index >= 0; index--) {
-			await DeleteProcessAsync(context.EnvironmentName, created[index]);
-		}
-	}
-
 	private static void IgnoreUnlessDestructiveTestsAreAllowed(string what) {
 		if (!TestConfiguration.Load().AllowDestructiveMcpTests) {
 			Assert.Ignore($"Set McpE2E:AllowDestructiveMcpTests=true to run {what}.");
@@ -833,7 +832,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	private static JsonObject Input(JsonObject block, string name) =>
 		(block["inputs"] as JsonArray ?? []).OfType<JsonObject>()
 			.Should().ContainSingle(input => Text(input, "name") == name,
-				because: $"the Sub-agent declares the input {name}; the inputs read: {Json(block["inputs"])}").Which;
+				because: $"the Sub-agent declares the input {name}; the inputs read: {TimerStartE2ESupport.Json(block["inputs"])}").Which;
 
 	private static List<JsonObject> FileSlots(JsonObject block) {
 		block["files"].Should().BeOfType<JsonArray>(
@@ -846,7 +845,6 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	private static List<string> Strings(JsonObject owner, string key) =>
 		[.. (owner[key] as JsonArray ?? []).Select(item => item?.GetValue<string>() ?? string.Empty)];
 
-	private static string Json(JsonNode? node) => node?.ToJsonString() ?? "null";
 
 	#endregion
 

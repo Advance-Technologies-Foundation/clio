@@ -1031,12 +1031,12 @@ public sealed class ProcessBlockKeyCheckTests {
 
 		// Assert
 		create.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
-		create.Error.Should().Contain("'creatioAi.files' takes a LIST of file entries, so a single object",
+		create.Error.Should().Contain("'creatioAi.files' takes a LIST of files slot entries, so a single object",
 			because: "the refusal names the member and the shape it takes");
 		create.Error.Should().Contain("\"files\": [", because: "the refusal shows the array shape");
 		modify.Error.Should().Contain("'elementUpdate.creatioAi.files[1]' is not an object",
 			because: "each wrong entry is named by its index");
-		modify.Error.Should().Contain("Each file entry is an object naming one source",
+		modify.Error.Should().Contain("Each files slot entry is an object naming one source",
 			because: "the refusal names the entry kind of this block, not the email attachment");
 	}
 

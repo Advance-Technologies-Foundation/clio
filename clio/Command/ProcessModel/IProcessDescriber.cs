@@ -895,8 +895,9 @@ public sealed class DescribedElement {
 	/// <c>callcreatioai</c>): its <c>creatioAi</c> block read from the element. <c>null</c> for every other element and
 	/// on a server that predates the element.
 	/// <para>The write members - <c>agent</c> (the Sub-agent's code), <c>agentUId</c> and <c>files</c> - read back in
-	/// their write shape, so the block is sent back unchanged; every other member is describe-only and draws a warning
-	/// there. See <see cref="DescribedCreatioAi"/>.</para>
+	/// their write shape, so while <c>inSync</c> is true the block is sent back unchanged; every other member is
+	/// describe-only and draws a warning there. Sending back a drifted block re-syncs the element, and with
+	/// <c>found: false</c> the raw UId in <c>agent</c> is refused, so drop it first. See <see cref="DescribedCreatioAi"/>.</para>
 	/// </summary>
 	[JsonPropertyName("creatioAi")]
 	public DescribedCreatioAi CreatioAi { get; set; }

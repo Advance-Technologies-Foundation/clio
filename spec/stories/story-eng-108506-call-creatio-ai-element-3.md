@@ -40,4 +40,5 @@ the files reach the Sub-agent row by row, and an agent does not have to rediscov
 
 - [x] TC-U-04 implemented and green.
 - [ ] clio-knowledge PR merged; TC-U-18 green after the re-pin.
-- [ ] e2e TC-I-08 to TC-I-10 implemented; run on a stand (TC-I-09 needs a working AI service).
+- [x] e2e TC-I-08 to TC-I-10 implemented.
+- [ ] e2e TC-I-08 to TC-I-10 run on a stand (TC-I-09 needs a working AI service).

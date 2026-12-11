@@ -49,5 +49,5 @@ saved
 - [ ] clio-knowledge PR merged; `curated-knowledge-names.json` re-pinned to its generation.
 - [x] Unit tests TC-U-01 to TC-U-06 and TC-U-08 to TC-U-14 implemented and green.
 - [x] TC-U-07, TC-U-15, TC-U-16 and TC-U-17 green on the rebundled archive.
-- [ ] e2e TC-I-01 to TC-I-07 implemented (skip with a reason without CrtCopilot or a Workflows-mode Sub-agent).
+- [x] e2e TC-I-01 to TC-I-07 implemented (skip with a reason without CrtCopilot or a Workflows-mode Sub-agent).
 - [ ] e2e run green on a stand with CrtCopilot and the cut installed.
