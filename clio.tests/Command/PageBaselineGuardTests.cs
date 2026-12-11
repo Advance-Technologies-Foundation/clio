@@ -1293,6 +1293,45 @@ public sealed class PageBaselineGuardTests {
 	}
 
 	[Test]
+	[Description("ENG-109662: a guarded create (parent-*) with no baseline is checked against the replaced layer, so it gets no did-not-run warning.")]
+	public void TryArm_ShouldNotWarnDidNotRun_ForAGuardedCreate() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions("dev");
+		options.TargetPackageUId = "99999999-8888-7777-6666-555555555555";
+		options.ParentSchemaUId = SchemaUId;
+		options.ParentPackageName = "CrtBase";
+		options.ParentChecksum = "parent-sum";
+
+		// Act
+		(_, _, string warning) = _guard.TryArm(options, OutputDirectory);
+
+		// Assert
+		warning.Should().BeNull(because: "the guarded create is not unchecked: its parent check governs the save");
+	}
+
+	[Test]
+	[Description("ENG-109662: a successful guarded create into another target than the get-page baseline describes must not be reported as NOT checked.")]
+	public void ForSaveOutcome_ShouldNotReportAGuardedCreateAsUnchecked_WhenTheBaselineDescribesAnotherTarget() {
+		// Arrange
+		AddMetaWithBaseline("dev", "abc");
+		PageUpdateOptions options = CreateOptions("dev");
+		options.TargetPackageUId = "99999999-8888-7777-6666-555555555555";
+		options.ParentSchemaUId = SchemaUId;
+		options.ParentPackageName = "CrtBase";
+		options.ParentChecksum = "parent-sum";
+		(_, _, string warning) = _guard.TryArm(options, OutputDirectory);
+		options.ConflictCheckApplied = true;
+		options.ResolvedWriteTarget = "a new replacing schema";
+
+		// Act
+		string outcome = PageBaselineGuard.ForSaveOutcome(warning, options, saveSucceeded: true);
+
+		// Assert
+		(outcome ?? string.Empty).Should().NotContain("NOT checked",
+			because: "the save was checked against the replaced layer (conflictGuarantee parent-checked)");
+	}
+
+	[Test]
 	[Description("A successful save keeps the did-not-run warning unchanged.")]
 	public void ForSaveOutcome_ShouldKeepTheWarning_WhenTheSaveSucceeds() {
 		// Arrange

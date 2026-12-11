@@ -32,12 +32,12 @@ public sealed class PageGetTool(
 	// description stays terse while still carrying the agent-facing consequences
 	// ToolContractGetToolTests pins here; the full contract lives in ToolContractCatalog.BuildPageGet.
 	[Description(
-		"Get a Freedom UI page. Writes body.js (editable body), bundle.json (merged view) and meta.json to .clio-pages/{schema-name}/, returning paths. " +
-		"REPLACES that directory every call (recursive delete of this clio scratch tree; Destructive=false), so in-place edits are lost; save via update-page/sync-pages. " +
-		"Paths are on the MCP SERVER host, unreadable off that filesystem. " +
+		"Get a Freedom UI page: writes body.js (editable body), bundle.json (merged), meta.json to .clio-pages/{schema-name}/, returns paths. " +
+		"REPLACES that directory every call (recursive delete; Destructive=false): save edits via update-page/sync-pages. " +
+		"Paths: MCP SERVER host. " +
 		"output-directory anchors it at your project root. " +
 		"page.packageChoice.required: ask which package to write to. " +
-		"BEFORE editing, call get-guidance `page-modification` (`mobile-page-modification` if meta.json says schema-type mobile); follow its pre-edit checklist.")]
+		"BEFORE editing, call get-guidance `page-modification` (`mobile-page-modification` for schema-type mobile); follow its pre-edit checklist.")]
 	public PageGetResponse GetPage(
 		[Description("schema-name (required); environment-name preferred; uri/login/password fallback only.")]
 		[Required] PageGetArgs args) {
@@ -51,7 +51,9 @@ public sealed class PageGetTool(
 			Environment = args.EnvironmentName,
 			Uri = args.Uri,
 			Login = args.Login,
-			Password = args.Password
+			Password = args.Password,
+			SchemaUId = args.SchemaUId,
+			PackageName = args.PackageName
 		};
 		return ExecuteWithCleanLog(options, () => {
 			PageGetCommand resolvedCommand;
@@ -63,6 +65,17 @@ public sealed class PageGetTool(
 			resolvedCommand.TryGetPage(options, out PageGetResponse response);
 			if (!response.Success) {
 				return response;
+			}
+			if (options.IsExactLayerRead) {
+				// ENG-109662: the layer's own body travels inline. Writing it to .clio-pages/{schema-name}/ would
+				// replace the name-keyed baseline that update-page and sync-pages compare against with another layer's.
+				return new PageGetResponse {
+					Success = true,
+					Page = response.Page.ForResponse(args.IncludeOperations ?? false),
+					Raw = response.Raw,
+					Editable = response.Editable,
+					Warnings = response.Warnings
+				};
 			}
 			PageGetResponse written = pageFileWriter.WritePageFiles(
 				response, args.SchemaName, args.EnvironmentName, args.Uri, args.OutputDirectory);
@@ -95,10 +108,18 @@ public sealed record PageGetArgs(
 	string SchemaName,
 
 	[property: JsonPropertyName("output-directory")]
-	[property: Description("Optional. Directory to anchor .clio-pages output under (typically your project root). Defaults to the auto-detected workspace root.")]
+	[property: Description("Optional. Anchors .clio-pages output (your project root); default: auto-detected workspace root.")]
 	string? OutputDirectory = null,
 
 	[property: JsonPropertyName("include-operations")]
-	[property: Description("true lists page.ownBodySummary.viewConfigDiffOps; default: viewConfigDiffOpCounts (count per operation type). meta.json keeps the full list.")]
-	bool? IncludeOperations = null
+	[property: Description("true lists page.ownBodySummary.viewConfigDiffOps; default: viewConfigDiffOpCounts per type. meta.json has all.")]
+	bool? IncludeOperations = null,
+
+	[property: JsonPropertyName("schema-uid")]
+	[property: Description("One layer (+package-name): raw.body inline, no files.")]
+	string? SchemaUId = null,
+
+	[property: JsonPropertyName("package-name")]
+	[property: Description("Package of that layer.")]
+	string? PackageName = null
 ) : ConnectionArgsBase;

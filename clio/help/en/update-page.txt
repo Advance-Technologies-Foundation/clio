@@ -275,6 +275,24 @@ DESCRIPTION
 	before the save, too). --require-checksum cannot be combined with --force.
 	Without it the behaviour above is unchanged.
 
+	GUARDED CREATE OF A REPLACING SCHEMA: --parent-schema-uid,
+	--parent-package-name and --parent-checksum, together with
+	--target-package-uid, create the replacing schema of the page in that package
+	only while the layer it replaces - the top layer of the page as seen from the
+	target package - is still that UId in that package with that checksum (take
+	it from get-page --schema-uid --package-name). Otherwise the write is refused
+	with a conflict and nothing is written: "parent-changed" (another layer, or
+	the target package does not depend on the parent's package),
+	"parent-checksum-mismatch", "parent-checksum-unavailable" (a blank or
+	unreadable checksum refuses: the check fails closed), or
+	"schema-created-externally" (the target package already holds a layer; a
+	guarded create never writes into an existing schema). The parent and the
+	absence of a layer in the target package are read again right before the
+	save (conflictGuarantee "parent-checked"); this is NOT atomic. The response
+	names the created layer: savedSchemaUId, savedPackageUId, savedPackageName and
+	newChecksum. The three arguments go together and cannot be combined with
+	--target-schema-uid, --expected-checksum or --force.
+
 	WRITE MODES:
     --mode replace (default) saves the body verbatim. --mode append loads the
     current schema body from the server and merges your incoming fragment into it.
@@ -480,6 +498,18 @@ OPTIONS
     --remove-resources                 JSON array of resource keys to remove
                                        from the page's own localizableStrings;
                                        requires --expected-checksum
+
+    --parent-schema-uid                Guarded create: UId of the layer the new
+                                       replacing schema replaces. Needs
+                                       --parent-package-name, --parent-checksum
+                                       and --target-package-uid
+
+    --parent-package-name              Guarded create: package that stores the
+                                       replaced layer
+
+    --parent-checksum                  Guarded create: SysSchema checksum the
+                                       replaced layer must still have; a blank
+                                       or unreadable checksum refuses the create
 
     --uri                    -u       Application uri
 

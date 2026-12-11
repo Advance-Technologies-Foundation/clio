@@ -132,12 +132,12 @@ public sealed class PageGetResponse {
 	public PageBundleInfo Bundle { get; init; }
 
 	/// <summary>
-	/// Gets or sets the raw editable payload. CLI-only — the MCP tool writes it to <c>body.js</c> instead.
+	/// Gets or sets the raw editable payload. The MCP tool writes it to <c>body.js</c> instead, except for an exact
+	/// layer read (<c>schema-uid</c> / <c>package-name</c>, ENG-109662), which writes no files and returns it here.
 	/// </summary>
 	[JsonProperty("raw", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("raw")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[CliOnlyEnvelopeProperty]
 	public PageRawInfo Raw { get; init; }
 
 	/// <summary>
@@ -1092,9 +1092,18 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	public const string ConflictGuaranteeAbsenceChecked = "absence-checked";
 
 	/// <summary>
+	/// Value of <see cref="ConflictGuarantee"/> for a guarded create (<c>parent-schema-uid</c> /
+	/// <c>parent-package-name</c> / <c>parent-checksum</c>, ENG-109662): the replaced layer's identity and checksum and
+	/// the absence of a layer in the target package were read again immediately before the save request. Not atomic: a
+	/// change between that read and the save is not detected.
+	/// </summary>
+	public const string ConflictGuaranteeParentChecked = "parent-checked";
+
+	/// <summary>
 	/// Gets or sets which concurrency guarantee a <c>require-checksum</c> save got (ENG-108457):
-	/// <see cref="ConflictGuaranteeRecheckBeforeSave"/> or <see cref="ConflictGuaranteeAbsenceChecked"/>.
-	/// Omitted when <c>require-checksum</c> was not set, on a dry run and on a failed save.
+	/// <see cref="ConflictGuaranteeRecheckBeforeSave"/> or <see cref="ConflictGuaranteeAbsenceChecked"/>; a guarded
+	/// create of a replacing schema gets <see cref="ConflictGuaranteeParentChecked"/> (ENG-109662).
+	/// Omitted when neither was requested, on a dry run and on a failed save.
 	/// </summary>
 	[DataMember(Name = "conflictGuarantee")]
 	[JsonProperty("conflictGuarantee", NullValueHandling = NullValueHandling.Ignore)]
@@ -1269,6 +1278,23 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	public string SavedSchemaUId { get; set; }
 
 	/// <summary>
+	/// Gets or sets the UId of the package holding the schema a guarded create made (ENG-109662); <c>null</c> otherwise.
+	/// </summary>
+	[JsonProperty("savedPackageUId", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("savedPackageUId")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string SavedPackageUId { get; set; }
+
+	/// <summary>
+	/// Gets or sets the name of the package holding the schema a guarded create made (ENG-109662); <c>null</c> otherwise
+	/// or when the name could not be read.
+	/// </summary>
+	[JsonProperty("savedPackageName", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("savedPackageName")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public string SavedPackageName { get; set; }
+
+	/// <summary>
 	/// Gets or sets the post-write digest (ENG-103023): the components this save wrote and whether validation
 	/// passed. Set by the MCP tool on a successful real save only; absent otherwise.
 	/// </summary>
@@ -1307,6 +1333,21 @@ public static class PageConflictReasons {
 	/// unpublished schema), so the save cannot be checked (ENG-108457).
 	/// </summary>
 	public const string ChecksumUnavailable = "checksum-unavailable";
+
+	/// <summary>
+	/// A guarded create of a replacing schema (<c>parent-schema-uid</c> / <c>parent-package-name</c>): the layer the new
+	/// schema would replace is not the one the caller named (ENG-109662).
+	/// </summary>
+	public const string ParentChanged = "parent-changed";
+
+	/// <summary>A guarded create: the replaced layer's checksum differs from <c>parent-checksum</c> (ENG-109662).</summary>
+	public const string ParentChecksumMismatch = "parent-checksum-mismatch";
+
+	/// <summary>
+	/// A guarded create: the replaced layer's checksum is blank or could not be read, so <c>parent-checksum</c> cannot be
+	/// verified. The create fails closed (ENG-109662).
+	/// </summary>
+	public const string ParentChecksumUnavailable = "parent-checksum-unavailable";
 }
 
 /// <summary>
@@ -1341,6 +1382,18 @@ public sealed class PageConflictDetails {
 	[JsonPropertyName("actualSchemaUId")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string ActualSchemaUId { get; init; }
+
+	/// <summary>Gets or sets the package of the parent layer the caller named (guarded create only).</summary>
+	[JsonProperty("expectedPackageName", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("expectedPackageName")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string ExpectedPackageName { get; init; }
+
+	/// <summary>Gets or sets the package of the parent layer resolved on the server (guarded create only).</summary>
+	[JsonProperty("actualPackageName", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("actualPackageName")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string ActualPackageName { get; init; }
 
 	/// <summary>Gets or sets the raw server-side <c>ModifiedOn</c> value. Informational only.</summary>
 	[JsonProperty("modifiedOn", NullValueHandling = NullValueHandling.Ignore)]

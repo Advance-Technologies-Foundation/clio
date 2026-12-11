@@ -11,7 +11,8 @@ date: 2026-09-03
 is prose typed by hand. Nothing derives it from the tool method's actual return value, so a change to
 what a tool returns does not change what `get-tool-contract` advertises. The `get-page` contract kept
 advertising `bundle` and `raw.body` long after `PageGetTool.GetPage` had been changed to compact its
-success envelope to `page` / `files` / `editable` and materialize the body and the bundle on disk.
+success envelope to `page` / `files` / `editable` and materialize the body and the bundle on disk. (Since ENG-109662 `raw` is back in that envelope, but only for the exact layer read
+`schema-uid` / `package-name`, which writes no files; the contract field says so.)
 
 **Why it is this way** — the curated text carries guidance a reflected schema cannot express (flow
 hints, anti-patterns, alias deprecations, per-field warnings), so it is authored, not generated. The

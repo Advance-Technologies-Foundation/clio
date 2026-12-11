@@ -30,6 +30,23 @@ public class PageGetOptions : EnvironmentOptions {
 	public string OutputDirectory { get; set; }
 
 	/// <summary>
+	/// Gets or sets the UId of one layer of the page to read exactly (ENG-109662). With <see cref="PackageName"/> it
+	/// reads that layer's own body and checksum instead of resolving the top layer by name: a layer that does not
+	/// exist is an error, never a generated empty body. An exact read writes no <c>.clio-pages</c> files, so the
+	/// name-keyed conflict baseline of the page stays as the last default read left it.
+	/// </summary>
+	[Option("schema-uid", Required = false, HelpText = "Exact layer read: UId of the page layer to read. Needs --package-name. Writes no .clio-pages files")]
+	public string SchemaUId { get; set; }
+
+	/// <summary>Gets or sets the package that stores the layer named by <see cref="SchemaUId"/>.</summary>
+	[Option("package-name", Required = false, HelpText = "Exact layer read: package that stores the layer named by --schema-uid")]
+	public string PackageName { get; set; }
+
+	/// <summary>Gets a value indicating whether this is an exact layer read (<see cref="SchemaUId"/> or
+	/// <see cref="PackageName"/> passed).</summary>
+	internal bool IsExactLayerRead => SchemaUId is not null || PackageName is not null;
+
+	/// <summary>
 	/// When <c>true</c>, <see cref="PageGetCommand.TryGetPage"/> additionally computes the merged config
 	/// EXCLUDING the editable schema's own body and returns it in <see cref="PageGetResponse.BaseViewModelConfig"/>
 	/// / <see cref="PageGetResponse.BaseModelConfig"/> — the runtime base a REPLACE-mode write layers over
@@ -101,6 +118,9 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 				Error = "schemaName is required"
 			};
 			return false;
+		}
+		if (options.IsExactLayerRead) {
+			return TryGetExactLayer(options, out response);
 		}
 		try {
 			var (metadata, error) = PageSchemaMetadataHelper.QuerySysSchemaRow(
@@ -246,6 +266,93 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 	}
 
 	/// <summary>
+	/// Reads exactly the layer <see cref="PageGetOptions.SchemaUId"/> stored in <see cref="PageGetOptions.PackageName"/>
+	/// (ENG-109662): its own body, identity and checksum. No bundle is merged, so an inherited layer the strict differ
+	/// rejects cannot cost the caller the checksum it reads this for. Unlike the default read nothing is resolved by
+	/// name and no empty body is generated: a layer that does not exist, or that is not a layer of
+	/// <see cref="PageGetOptions.SchemaName"/>, is an error.
+	/// </summary>
+	private bool TryGetExactLayer(PageGetOptions options, out PageGetResponse response) {
+		string schemaUIdText = options.SchemaUId?.Trim();
+		string packageName = options.PackageName?.Trim();
+		if (string.IsNullOrEmpty(schemaUIdText) || string.IsNullOrEmpty(packageName)) {
+			response = Failure("schema-uid and package-name read one layer together: pass both with a value.");
+			return false;
+		}
+		if (!Guid.TryParse(schemaUIdText, out Guid schemaUId)) {
+			response = Failure($"schema-uid '{schemaUIdText}' is not a valid GUID.");
+			return false;
+		}
+		try {
+			(Newtonsoft.Json.Linq.JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaLayerRow(
+				_applicationClient, _serviceUrlBuilder, schemaUId, packageName,
+				("Name", "Name"), ("PackageUId", "SysPackage.UId"), ("Checksum", "Checksum"), ("ModifiedOn", "ModifiedOn"));
+			if (row is null) {
+				response = Failure($"Layer uId={schemaUId} of page '{options.SchemaName}' in package '{packageName}' "
+					+ $"could not be read: {error}. No body was generated.");
+				return false;
+			}
+			if (!string.Equals(row["Name"]?.ToString(), options.SchemaName, StringComparison.OrdinalIgnoreCase)) {
+				response = Failure($"Schema uId={schemaUId} in package '{packageName}' is '{row["Name"]}', not a layer of "
+					+ $"page '{options.SchemaName}'.");
+				return false;
+			}
+			string packageUId = row["PackageUId"]?.ToString();
+			string layerUId = schemaUId.ToString("D");
+			IReadOnlyList<PageDesignerHierarchySchema> hierarchy;
+			try {
+				IReadOnlyList<PageDesignerHierarchySchema> initial = _hierarchyClient.GetParentSchemas(layerUId, packageUId);
+				hierarchy = PageHierarchyChain.ReadFromRootVariant(
+					_hierarchyClient, options.SchemaName, layerUId, packageUId, initial ?? []);
+			} catch (Exception hierarchyEx) {
+				// The recovery hint is scoped to the hierarchy read, as in the default read.
+				response = Failure(PageHierarchyRecoveryHint.Append(
+					$"Failed to load hierarchy for '{options.SchemaName}': {hierarchyEx.Message}"));
+				return false;
+			}
+			int layerIndex = hierarchy.ToList().FindIndex(s =>
+				Guid.TryParse(s.UId, out Guid uId) && uId == schemaUId
+				&& string.Equals(s.PackageUId, packageUId, StringComparison.OrdinalIgnoreCase));
+			if (layerIndex < 0) {
+				response = Failure($"Layer uId={schemaUId} of page '{options.SchemaName}' in package '{packageName}' is "
+					+ "not in the page hierarchy read from that package. No body was generated.");
+				return false;
+			}
+			List<PageDesignerHierarchySchema> chain = hierarchy.Skip(layerIndex).ToList();
+			PageDesignerHierarchySchema layer = chain[0];
+			PageSchemaType schemaType = PageSchemaTypeExtensions.FromNumericValue(layer.SchemaType);
+			response = new PageGetResponse {
+				Success = true,
+				Page = new PageMetadataInfo {
+					SchemaName = layer.Name,
+					SchemaUId = layer.UId,
+					PackageName = layer.PackageName,
+					PackageUId = layer.PackageUId,
+					OwnBodySummary = BuildOwnBodySummary(layer, _bodyParser),
+					RootSchemaUId = PageHierarchyChain.FindRootSchemaUId(chain, options.SchemaName),
+					SchemaType = schemaType.ToLabel(),
+					SchemaTypeValue = layer.SchemaType
+				},
+				// The layer's own stored body, "" when it stores none - never the generated scaffold of a default read.
+				Raw = new PageRawInfo { Body = layer.Body ?? string.Empty },
+				Editable = new PageEditableSchemaInfo {
+					EditableSchemaExists = true,
+					EditableSchemaUId = layer.UId,
+					Checksum = row["Checksum"]?.ToString(),
+					ModifiedOn = row["ModifiedOn"]?.ToString()
+				}
+			};
+			return true;
+		} catch (Exception ex) {
+			response = Failure(
+				$"Failed to read layer uId={schemaUId} of '{options.SchemaName}' in package '{packageName}': {ex.Message}");
+			return false;
+		}
+	}
+
+	private static PageGetResponse Failure(string error) => new() { Success = false, Error = error };
+
+	/// <summary>
 	/// Resolves the design (editable) package UId for a schema: the hierarchy client's design package,
 	/// or <paramref name="fallbackPackageUId"/> when it cannot be determined (client threw, or returned blank).
 	/// </summary>
@@ -354,6 +461,13 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 	/// <inheritdoc />
 	public override int Execute(PageGetOptions options) {
 		bool success = TryGetPage(options, out PageGetResponse response);
+		// An exact layer read writes no files: .clio-pages/{schema}/meta.json is the name-keyed baseline of the
+		// default read, and a layer's checksum stamped into it would make the next unpinned update-page compare the
+		// wrong schema.
+		if (options.IsExactLayerRead) {
+			_logger.WriteInfo(JsonSerializer.Serialize(response));
+			return success ? 0 : 1;
+		}
 		// Persist body.js/bundle.json/meta.json so a later CLI update-page can discover the
 		// conflict-detection baseline — the same workspace layout the MCP get-page tool produces.
 		// The fetched page is the primary deliverable; persisting the baseline is best-effort, so a

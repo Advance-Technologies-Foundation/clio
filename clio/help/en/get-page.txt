@@ -80,6 +80,15 @@ DESCRIPTION
     operation. Add the parent's slot (e.g. "propertyName": "items") or remove
     the operation, then save with update-page.
 
+    EXACT LAYER READ: --schema-uid with --package-name reads exactly that layer
+    of the page instead of the top layer resolved by name: raw.body is that
+    layer's own stored body ("" when it stores none), editable.checksum its
+    SysSchema checksum; no bundle is merged. A layer that does not exist, or that is not a layer of --schema-name, is an error;
+    no empty body is generated. An exact read writes NO .clio-pages files, so the
+    conflict baseline of the default read stays as it was. Use it to read a layer
+    back after update-page created it (savedSchemaUId / savedPackageName), and to
+    get the parent-checksum for a guarded create.
+
 SYNOPSIS
     clio get-page [options]
 
@@ -91,6 +100,13 @@ OPTIONS
                                        meta.json). Defaults to the workspace
                                        root, or the clio home root when no
                                        workspace is found
+
+    --schema-uid                       Exact layer read: UId of the page layer
+                                       to read. Needs --package-name. Writes no
+                                       .clio-pages files
+
+    --package-name                     Exact layer read: package that stores
+                                       the layer named by --schema-uid
 
     --uri                    -u       Application uri
 
@@ -108,6 +124,9 @@ EXAMPLE
 
     clio get-page --schema-name UsrTodo_FormPage -u https://my-creatio -l Supervisor -p Supervisor
         read a Freedom UI page using direct connection arguments
+
+    clio get-page --schema-name Contacts_FormPage --schema-uid 2f6c0d8c-1c2b-4f43-9bb4-4c7a0b1f9e11 --package-name CrtBase -e dev
+        read only the CrtBase layer of Contacts_FormPage: its own body and checksum
 
 REPORTING BUGS
     https://github.com/Advance-Technologies-Foundation/clio

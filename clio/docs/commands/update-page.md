@@ -359,6 +359,30 @@ A successful `--require-checksum` save reports the guarantee it got in `conflict
 `--require-checksum` cannot be combined with `--force`. Without the option every response is
 exactly as described above.
 
+### Guarded create of a replacing schema (`--parent-*`)
+
+A page whose layer is read-only (OOTB, or a locked package) is changed through a replacing schema in
+a package you name. `--parent-schema-uid`, `--parent-package-name` and `--parent-checksum` (MCP:
+`parent-schema-uid`, `parent-package-name`, `parent-checksum`), together with `--target-package-uid`,
+make that create guarded: the replacing schema is created only while the layer it replaces — the top
+layer of the page as seen from the target package — is still that UId in that package with that
+checksum. Read those values with `get-page --schema-uid --package-name` for the layer.
+
+| Situation | Result |
+|---|---|
+| Parent identity and checksum match, the target package holds no layer | the replacing schema is created with the body; `savedSchemaUId`, `savedPackageUId`, `savedPackageName`, `newChecksum` name it |
+| Another layer is now the top layer (or the target package does not depend on the parent's package) | `conflict`, `parent-changed`, nothing written |
+| The parent's checksum differs | `conflict`, `parent-checksum-mismatch`, nothing written |
+| The parent's checksum is blank or cannot be read | `conflict`, `parent-checksum-unavailable`, nothing written (fails closed, like the guarded `delete-schema`) |
+| The target package already holds a layer of the page | `conflict`, `schema-created-externally`, nothing written |
+
+The parent and the absence of a layer in the target package are read again right before the save,
+and a successful create reports `conflictGuarantee: parent-checked`. This is **not atomic**:
+Creatio's designer save takes no precondition, so a change between that read and the save is not
+detected. The three arguments go together, need `--target-package-uid`, and cannot be combined with
+`--target-schema-uid`, `--expected-checksum` or `--force`. Later writes into the created layer use
+`--target-schema-uid` with its checksum; `get-page --schema-uid --package-name` reads it back.
+
 Successful saves may also return `warnings`. When `success` is true every entry is
 informational only — the schema save already succeeded, so never retry on a warning. A
 rejected save (`success: false`) can carry `warnings` too; nothing was written. On a
@@ -737,6 +761,18 @@ be combined with --force
 --remove-resources                 JSON array of resource keys to remove from
 the page's own localizableStrings. Requires
 --expected-checksum and refuses --force
+
+--parent-schema-uid                Guarded create: UId of the layer the new
+replacing schema replaces. Needs
+--parent-package-name, --parent-checksum and
+--target-package-uid
+
+--parent-package-name              Guarded create: package that stores the
+replaced layer
+
+--parent-checksum                  Guarded create: SysSchema checksum the
+replaced layer must still have; a blank or
+unreadable checksum refuses the create
 
 --target-package-uid               Explicit target package UId for the replacing
 schema (overrides automatic design-package

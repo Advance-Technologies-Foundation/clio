@@ -594,6 +594,11 @@ public sealed class PageUpdateTool(
 			// did not happen. Empty and whitespace-only stay equivalent to "not supplied".
 			ExpectedChecksum = args.Checksum?.Trim(),
 			RequireChecksum = args.RequireChecksum ?? false,
+			// Passed verbatim: a blank value must reach PageReplacingParentGuard.ValidateArguments and be refused, never
+			// collapse into "not supplied" and turn the guarded create into an unguarded one.
+			ParentSchemaUId = args.ParentSchemaUId,
+			ParentPackageName = args.ParentPackageName,
+			ParentChecksum = args.ParentChecksum,
 			RemoveResources = args.RemoveResources,
 			NotifyDesignerPresence = true,
 			EnforcePackageChoice = true
@@ -864,6 +869,15 @@ public sealed record PageUpdateArgs(
 	[property: JsonPropertyName("include-operations")]
 	[property: Description("Optional, default true. Applies only with verify=true: false replaces page.ownBodySummary.viewConfigDiffOps in the read-back with viewConfigDiffOpCounts (count per operation type).")]
 	bool? IncludeOperations = null,
+	[property: JsonPropertyName("parent-schema-uid")]
+	[property: Description("Guarded create (with parent-package-name, parent-checksum, target-package-uid): creates the replacing schema in target-package-uid only while the layer it replaces is this UId, in that package, with that checksum; else `conflict` (`parent-changed`, `parent-checksum-mismatch`, `parent-checksum-unavailable`, `schema-created-externally`), nothing written. Response: `savedSchemaUId`, `savedPackageUId`, `savedPackageName`, `newChecksum`.")]
+	string? ParentSchemaUId = null,
+	[property: JsonPropertyName("parent-package-name")]
+	[property: Description("Guarded create: package of the replaced layer. See parent-schema-uid.")]
+	string? ParentPackageName = null,
+	[property: JsonPropertyName("parent-checksum")]
+	[property: Description("Guarded create: checksum the replaced layer must still have (get-page schema-uid/package-name `editable.checksum`). Blank or unreadable on the server refuses. See parent-schema-uid.")]
+	string? ParentChecksum = null,
 	[property: JsonPropertyName("remove-resources")]
 	[property: Description("Optional. JSON array of resource keys to remove from the page's own localizableStrings (every culture of each entry), e.g. [\"UsrMyButton_caption\"] - to undo resource registrations you added; a body-only restore keeps them. Always requires an explicit `checksum` (the `editable.checksum` of the get-page this change is based on; the .clio-pages baseline does not replace it) and refuses force=true; refused when the checksum could not be compared, when the saved body still references a key, or when `resources` also passes it. Removed keys are listed in `removedResourceKeys`; a key not registered on the page itself (already removed, or inherited) is a warning, not an error. Send the body you want stored (for a rollback, the restored body).")]
 	string? RemoveResources = null
