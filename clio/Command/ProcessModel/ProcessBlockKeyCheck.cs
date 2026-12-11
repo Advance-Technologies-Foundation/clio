@@ -408,24 +408,6 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet Using = new("ProcessUsingDescriptor", "usings", "DescribeProcessUsing",
 		"namespace alias", "ignored");
 
-	// The levels outside elements[] name a near-miss the way the server does ("did you mean 'label'?"): before these
-	// were checked here, the server's refusal named it, and the caller should not lose that hint.
-
-	// A misspelling, not a different word: two edits at most, on a key long enough for that to mean something.
-	private static string ClosestKey(string key, KeySet set) {
-		if (key.Length < 4) {
-			return null;
-		}
-		return set.Keys
-			.Select(known => (Known: known, Distance: Clio.Command.McpServer.Tools.McpToolArgumentSupport
-				.LevenshteinDistance(key, known)))
-			.Where(scored => scored.Distance <= 2)
-			.OrderBy(scored => scored.Distance)
-			.ThenBy(scored => scored.Known, StringComparer.Ordinal)
-			.Select(scored => scored.Known)
-			.FirstOrDefault();
-	}
-
 	/// <summary>
 	/// The create descriptor itself (<c>BuildProcessRequest</c>) and its flows, parameters, mappings and usings.
 	/// <c>elements</c> is declared here and walked element by element (<see cref="Element"/>), so each refusal names
@@ -440,7 +422,9 @@ internal static class ProcessBlockKeyCheck {
 		.With(Mapping)
 		.With(Using);
 
-	// Declared after Request: static fields initialize in text order.
+	// The levels outside elements[] name a near-miss the way the server does ("did you mean 'label'?"): before these
+	// were checked here, the server's refusal named it, and the caller should not lose that hint. Declared after
+	// Request: static fields initialize in text order.
 	private static readonly KeySet[] DescriptorLevelSets = [Request, Flow, Parameter, ParameterItem, Mapping, Using];
 
 	/// <summary>
@@ -522,21 +506,7 @@ internal static class ProcessBlockKeyCheck {
 		// JsonNode.Parse accepts a repeated key and throws only when the object is first read, so every read of a
 		// caller object sits behind a catch that turns the repeat into a refusal instead of a stack trace.
 		if (payload is JsonObject descriptor) {
-			if (!walk.Guard("the descriptor",
-					() => walk.Visit(descriptor, Request, "the descriptor", "", Placement.Nested))) {
-				return walk.Result();
-			}
-			JsonArray elements = null;
-			if (!walk.Guard("the descriptor", () => elements = descriptor["elements"] as JsonArray)) {
-				return walk.Result();
-			}
-			for (int index = 0; index < (elements?.Count ?? 0); index++) {
-				if (elements[index] is JsonObject element) {
-					string where = $"elements[{index}]";
-					walk.Guard(where, () => walk.Visit(element, Element, ElementLabel(element["name"], where), "",
-						Placement.Element));
-				}
-			}
+			VisitDescriptor(walk, descriptor);
 		} else if (payload is JsonArray operations) {
 			for (int index = 0; index < operations.Count; index++) {
 				if (operations[index] is JsonObject operation) {
@@ -546,6 +516,27 @@ internal static class ProcessBlockKeyCheck {
 			}
 		}
 		return walk.Result();
+	}
+
+	private const string DescriptorWhere = "the descriptor";
+
+	// The create descriptor's own keys (top level, flows, parameters, mappings, usings), then each element.
+	private static void VisitDescriptor(Walk walk, JsonObject descriptor) {
+		if (!walk.Guard(DescriptorWhere,
+				() => walk.Visit(descriptor, Request, DescriptorWhere, "", Placement.Nested))) {
+			return;
+		}
+		JsonArray elements = null;
+		if (!walk.Guard(DescriptorWhere, () => elements = descriptor["elements"] as JsonArray)) {
+			return;
+		}
+		for (int index = 0; index < (elements?.Count ?? 0); index++) {
+			if (elements[index] is JsonObject element) {
+				string where = $"elements[{index}]";
+				walk.Guard(where, () => walk.Visit(element, Element, ElementLabel(element["name"], where), "",
+					Placement.Element));
+			}
+		}
 	}
 
 	/// <summary>
@@ -626,6 +617,21 @@ internal static class ProcessBlockKeyCheck {
 	}
 
 	private sealed class Walk {
+
+		// A misspelling, not a different word: two edits at most, on a key long enough for that to mean something.
+		private static string ClosestKey(string key, KeySet set) {
+			if (key.Length < 4) {
+				return null;
+			}
+			return set.Keys
+				.Select(known => (Known: known, Distance: Clio.Command.McpServer.Tools.McpToolArgumentSupport
+					.LevenshteinDistance(key, known)))
+				.Where(scored => scored.Distance <= 2)
+				.OrderBy(scored => scored.Distance)
+				.ThenBy(scored => scored.Known, StringComparer.Ordinal)
+				.Select(scored => scored.Known)
+				.FirstOrDefault();
+		}
 
 		private readonly List<string> _refusals = [];
 		private readonly List<string> _shapeRefusals = [];
@@ -989,9 +995,15 @@ internal static class ProcessBlockKeyCheck {
 				+ "than 2147483).");
 		}
 
-		private static string Describe(KeySet set, int depth) =>
-			depth == 0 && set == Element ? "the element" : depth == 0 && set == Request ? "the descriptor"
-				: $"the '{set.Label}' block";
+		private static string Describe(KeySet set, int depth) {
+			if (depth == 0 && set == Element) {
+				return "the element";
+			}
+			if (depth == 0 && set == Request) {
+				return DescriptorWhere;
+			}
+			return $"the '{set.Label}' block";
+		}
 
 		private static string Pointer(string key, KeySet set, int depth, Placement placement) {
 			if (set.Pointers.TryGetValue(key, out string pointer)) {
