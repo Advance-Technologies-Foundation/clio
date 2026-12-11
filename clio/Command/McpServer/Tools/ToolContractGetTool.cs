@@ -521,7 +521,11 @@ public sealed record ToolContractValidator(
 	[property: JsonPropertyName("field")] string? Field = null,
 	[property: JsonPropertyName("fields")] IReadOnlyList<string>? Fields = null,
 	[property: JsonPropertyName("context")] string? Context = null,
-	[property: JsonPropertyName("required")] bool? Required = null
+	[property: JsonPropertyName("required")] bool? Required = null,
+	[property: JsonPropertyName("min-length"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	int? MinLength = null,
+	[property: JsonPropertyName("max-length"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	int? MaxLength = null
 );
 
 public sealed record ToolContractError(
@@ -781,6 +785,9 @@ internal static class ToolContractCatalog {
 	private const string InstalledApplicationIdentifierDescription = "Installed application identifier.";
 	private const string InstalledApplicationVersionDescription = "Installed application version.";
 	private const string InvalidWorkflowShapeCode = "invalid-workflow-shape";
+
+	/// <summary>The code of a create-app name outside the length Creatio accepts.</summary>
+	internal const string InvalidNameLengthCode = "invalid-name-length";
 	private const string IsVirtualFieldName = "is-virtual";
 	private const string MissingRequiredParameterCode = "missing-required-parameter";
 	private const string PackageUIdFieldName = "package-u-id";
@@ -2146,6 +2153,13 @@ internal static class ToolContractCatalog {
 					Field(ResolveOnlyFieldName, BooleanType, ApplicationCreateArgs.ResolveOnlyDescription)
 				],
 				Validators: [
+					new ToolContractValidator(
+						"length",
+						InvalidNameLengthCode,
+						"name",
+						Context: "Measured after trimming leading and trailing white space; a name of any other length is refused before any site call.",
+						MinLength: ApplicationCreateService.MinNameLength,
+						MaxLength: ApplicationCreateService.MaxNameLength),
 					new ToolContractValidator(
 						"forbid-fields",
 						InvalidWorkflowShapeCode,
