@@ -867,7 +867,7 @@ internal sealed class PrintableBinder(
 				|| !string.Equals(stored, templateHashes[id], StringComparison.OrdinalIgnoreCase)) {
 				string printable = checkedRows.TryGetValue(id, out PrintableRow? row) ? Describe(row) : $"'{id}'";
 				throw new PostCheckException(
-					$"the template of printable {printable} in binding '{plan.Report.Name}' changed during the run; run again");
+					$"the template of printable {printable} changed during the run; run again");
 			}
 		}
 	}

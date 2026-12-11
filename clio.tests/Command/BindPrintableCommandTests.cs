@@ -1469,8 +1469,10 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 
 		// Assert
 		message.Should().Contain(
-			$"the template of printable 'Contact card' ({contact.Id}) in binding 'UsrSharedReports' changed during the run",
-			because: "the later save re-snapshots the printable the earlier entity checked, and the post-check names it");
+			$"the template of printable 'Contact card' ({contact.Id}) changed during the run",
+			because: "the later save re-snapshots the printable the earlier entity checked, and the post-check names it")
+			.And.StartWith("Binding 'UsrSharedReports' of package",
+				because: "the failure of the post-check names the binding whose save carried the changed template");
 	}
 
 	[TestCase(true)]
