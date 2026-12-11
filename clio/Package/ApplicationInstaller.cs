@@ -49,7 +49,12 @@ namespace Clio.Package
 			string completeUrl = GetCompleteUrl(UnInstallUrl, environmentSettings);
 			_logger.WriteInfo($"Uninstalling {appInfo.Code}");
 			string result = client.ExecutePostRequest(completeUrl, "\"" + appInfo.Id + "\"");
-			_logger.WriteInfo($"Application {appInfo.Code} uninstalled {result ?? ""}");
+			// HTTP 200 with success:false is Creatio's refusal; reporting it as uninstalled hid it.
+			if (AppInstallerServiceResponse.TryGetRefusal(result, out string reason)) {
+				_logger.WriteError($"The environment refused to uninstall application {appInfo.Code}: {reason}");
+				return false;
+			}
+			_logger.WriteInfo($"Application {appInfo.Code} uninstalled");
 			return true;
 		}
 

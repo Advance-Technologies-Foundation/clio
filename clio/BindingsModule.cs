@@ -1038,6 +1038,7 @@ public class BindingsModule {
 		services.AddTransient<CreatioArtifactMergeCommand>();
 		services.AddTransient<DeletePackageCommand>();
 		services.AddTransient<IPackageDeletionPreflight, PackageDeletionPreflight>();
+		services.AddTransient<IApplicationDeletionVerifier, ApplicationDeletionVerifier>();
 		services.AddTransient<GetPkgListCommand>();
 		services.AddTransient<RestoreWorkspaceCommand>();
 		services.AddTransient<CreateWorkspaceCommand>();

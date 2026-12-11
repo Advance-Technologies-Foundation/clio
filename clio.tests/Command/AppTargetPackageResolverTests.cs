@@ -493,6 +493,43 @@ public sealed class AppTargetPackageResolverTests : BaseClioModuleTests {
 			because: "the predicted package is where the platform puts the section even without an app link");
 	}
 
+	[Test]
+	[Description("ReadApplicationPackages groups links whose package names differ only in case into one package and asks SysPackageInInstalledApp by the application id.")]
+	public void ReadApplicationPackages_ShouldGroupNamesThatDifferOnlyInCase() {
+		// Arrange
+		RespondToSelects(links: Links(
+			Link("hr-uid", "UsrHrDocument", primary: true),
+			Link("hr-uid-2", "usrhrdocument"),
+			Link("other-uid", "UsrOther")));
+
+		// Act
+		IReadOnlyList<AppPackageReference> packages =
+			_sut.ReadApplicationPackages(_client, _serviceUrlBuilder, ApplicationId);
+
+		// Assert
+		packages.Should().Equal(new AppPackageReference("hr-uid", "UsrHrDocument"),
+			new AppPackageReference("other-uid", "UsrOther"));
+		_requestBodies.Should().ContainSingle(body => body.Contains("\"rootSchemaName\":\"SysPackageInInstalledApp\"", StringComparison.Ordinal)
+			&& body.Contains("\"columnPath\":\"SysInstalledApp\"", StringComparison.Ordinal)
+			&& body.Contains(ApplicationId, StringComparison.Ordinal));
+	}
+
+	[Test]
+	[Description("ReadApplicationPackages drops links without a package name, editable or not.")]
+	public void ReadApplicationPackages_ShouldDropBlankPackageNames() {
+		// Arrange
+		RespondToSelects(links: Links(
+			Link("blank-uid", " "),
+			Link("foreign-uid", "CrtBase", maintainer: "Creatio", installType: 1)));
+
+		// Act
+		IReadOnlyList<AppPackageReference> packages =
+			_sut.ReadApplicationPackages(_client, _serviceUrlBuilder, ApplicationId);
+
+		// Assert
+		packages.Should().Equal(new AppPackageReference("foreign-uid", "CrtBase"));
+	}
+
 	private AppTargetPackagePrediction Predict() =>
 		_sut.Predict(_client, _serviceUrlBuilder, _sysSettingsManager, ApplicationId);
 

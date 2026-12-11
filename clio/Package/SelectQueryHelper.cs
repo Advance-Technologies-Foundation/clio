@@ -276,13 +276,16 @@ internal static class SelectQueryHelper
 	/// <param name="rowCount">Maximum number of rows to return.</param>
 	/// <param name="isDistinct">Return each distinct combination of the selected columns once, so the row cap counts
 	/// distinct values rather than every row that carries them.</param>
+	/// <param name="rowsOffset">Rows to skip for a paged read, with <paramref name="rowCount"/> as the page size; the
+	/// default <c>-1</c> reads one unpaged window. A paged read needs an ordered column, or pages can overlap.</param>
 	/// <returns>The query, ready for JSON serialization.</returns>
 	internal static object BuildSelectQuery(
 		string rootSchemaName,
 		IReadOnlyList<SelectQueryColumnDefinition> columns,
 		IReadOnlyList<SelectQueryFilterDefinition> filters,
 		int rowCount = 10000,
-		bool isDistinct = false)
+		bool isDistinct = false,
+		int rowsOffset = -1)
 	{
 		Dictionary<string, object> filterItems = filters
 			.Select((filter, index) => new { filter, index })
@@ -311,7 +314,7 @@ internal static class SelectQueryHelper
 				},
 				StringComparer.Ordinal);
 
-		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount, isDistinct);
+		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount, isDistinct, rowsOffset);
 	}
 
 	/// <summary>
@@ -438,7 +441,8 @@ internal static class SelectQueryHelper
 		int logicalOperation,
 		Dictionary<string, object> filterItems,
 		int rowCount,
-		bool isDistinct = false)
+		bool isDistinct = false,
+		int rowsOffset = -1)
 	{
 		return new
 		{
@@ -448,8 +452,8 @@ internal static class SelectQueryHelper
 			isDistinct,
 			ignoreDisplayValues = false,
 			rowCount,
-			rowsOffset = -1,
-			isPageable = false,
+			rowsOffset,
+			isPageable = rowsOffset >= 0,
 			columns = new
 			{
 				items = BuildColumnItems(columns)
