@@ -19,7 +19,9 @@ the ZIP signature, and fit the smaller of 10 MB and the FileImportMaxFileSize sy
 setting (in MB; 0 means no limit).
 Errors name the cause: not a valid .docx template, or a concurrent upload removed its
 temporary file (run the upload again); the printable does not exist or is not an MS Word
-printable; the environment rejected the template; the file is too large (with the
+printable; the environment could not save the template (error code 405, which the platform
+returns for any failure of the save; the usual cause is that the user has no right to change
+printables); the file is too large (with the
 environment's limit in MB).
 Prints a JSON receipt with file-name (absolute path), byte-count, format (docx) and sha256.
 
