@@ -147,6 +147,18 @@ public interface IAppTargetPackageResolver {
     /// <returns>The package holding the binding, or <see langword="null"/> when no binding exists yet.</returns>
     AppPackageReference? FindSectionPackage(IApplicationClient client, IServiceUrlBuilder serviceUrlBuilder,
         string sectionCode, string applicationId, string? preferredPackageUId, int requestTimeout = Timeout.Infinite);
+
+    /// <summary>
+    /// Lists every package linked to the application through <c>SysPackageInInstalledApp</c>, editable or not.
+    /// <c>delete-app</c> records them before the uninstall, so its read-back can tell which rows survived.
+    /// </summary>
+    /// <param name="client">Environment-scoped application client.</param>
+    /// <param name="serviceUrlBuilder">URL builder of the same environment.</param>
+    /// <param name="applicationId">Installed application identifier.</param>
+    /// <returns>The linked packages, each once.</returns>
+    /// <exception cref="InvalidOperationException">The read failed.</exception>
+    IReadOnlyList<AppPackageReference> ReadApplicationPackages(IApplicationClient client,
+        IServiceUrlBuilder serviceUrlBuilder, string applicationId);
 }
 
 /// <inheritdoc />
@@ -263,6 +275,18 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
                 string.Equals(row.PackageUId, preferredPackageUId, StringComparison.OrdinalIgnoreCase))
             ?? rows[0];
         return new AppPackageReference(chosen.PackageUId, chosen.PackageName);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<AppPackageReference> ReadApplicationPackages(IApplicationClient client,
+        IServiceUrlBuilder serviceUrlBuilder, string applicationId) {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(serviceUrlBuilder);
+        return ReadAppPackageLinks(client, serviceUrlBuilder, applicationId)
+            .Where(row => !string.IsNullOrWhiteSpace(row.PackageName))
+            .GroupBy(row => row.PackageName!, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new AppPackageReference(group.First().PackageUId ?? string.Empty, group.Key))
+            .ToList();
     }
 
     private static bool IsBaseApplication(ISysSettingsManager sysSettingsManager, string applicationId) {

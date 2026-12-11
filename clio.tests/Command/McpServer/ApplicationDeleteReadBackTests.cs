@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using ATF.Repository.Providers;
+using Clio.Command;
+using Clio.Command.McpServer.Tools;
+using Clio.Command.PackageCommand;
+using Clio.Common;
+using Clio.Package;
+using Clio.UserEnvironment;
+using Clio.WebApplication;
+using FluentAssertions;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.McpServer;
+
+/// <summary>
+/// Covers the read-back phases of <c>delete-app</c> and of <c>uninstall-app-remote</c>: a row still present after
+/// a confirmed uninstall fails the call; tables, folders and unreadable reads are warnings.
+/// </summary>
+[TestFixture]
+[Category("Unit")]
+public sealed class ApplicationDeleteReadBackTests {
+
+	[TearDown]
+	public void TearDown() => ConsoleLogger.Instance.ClearMessages();
+
+	private const string AppId = "4c3f3a3c-1d2e-4f50-8a6b-7c8d9e0f1a2b";
+
+	private static readonly ApplicationDeletionSnapshot Snapshot = new(AppId, "HR documents", "UsrHrDocument",
+		["UsrHrDocument"], [new ApplicationDeletionSchema("11111111-2222-3333-4444-555555555555", "UsrHrDocumentType",
+			true)], []);
+
+	private static UninstallAppCommand BuildCommand(string answer, IApplicationDeletionVerifier? verifier = null,
+		ILogger? logger = null) {
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+		return new UninstallAppCommand(client, new EnvironmentSettings { Uri = "http://sandbox" },
+			Substitute.For<IDataProvider>(),
+			new ApplicationManager(Substitute.For<IWorkingDirectoriesProvider>(), Substitute.For<IDataProvider>(),
+				Substitute.For<ISettingsRepository>(), Substitute.For<IApplicationClientFactory>(),
+				Substitute.For<IApplicationInstaller>()), verifier) {
+			Logger = logger ?? Substitute.For<ILogger>()
+		};
+	}
+
+	private static (ApplicationDeleteTool Tool, UninstallAppCommand Command) BuildTool(
+		IApplicationDeletionVerifier verifier, string uninstallAnswer = """{"success":true}""") {
+		UninstallAppCommand command = BuildCommand(uninstallAnswer, verifier);
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		resolver.Resolve<UninstallAppCommand>(Arg.Any<EnvironmentOptions>()).Returns(command);
+		resolver.Resolve<IApplicationDeletionVerifier>(Arg.Any<EnvironmentOptions>()).Returns(verifier);
+		// The real logger: the tool flushes its captured messages after the command runs.
+		return (new ApplicationDeleteTool(command, ConsoleLogger.Instance, resolver), command);
+	}
+
+	private static ApplicationDeleteArgs Args() => new(AppId, EnvironmentName: "sandbox");
+
+	private static IApplicationDeletionVerifier Verifier(ApplicationDeletionReadBack readBack) {
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Returns(Snapshot);
+		verifier.ReadBack(Snapshot).Returns(readBack);
+		return verifier;
+	}
+
+	[Test]
+	[Description("delete-app fails when the read-back still finds a SysPackage row, naming it in error and leftovers.")]
+	public void DeleteApplication_Should_Fail_When_A_SysPackage_Row_Survives() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Verifier(new ApplicationDeletionReadBack(
+			[new ApplicationDeletionLeftover("SysPackage", "UsrHrDocument")], [], true));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a SysPackage row left behind breaks the next create-app of that name");
+		response.Error.Should().Contain("SysPackage 'UsrHrDocument'");
+		response.Leftovers.Should().ContainSingle().Which.Name.Should().Be("UsrHrDocument");
+		string json = JsonSerializer.Serialize(response);
+		json.Should().Contain("\"leftovers\":[{\"kind\":\"SysPackage\",\"name\":\"UsrHrDocument\"}]");
+	}
+
+	[Test]
+	[Description("delete-app succeeds on a clean read-back and omits leftovers and warnings from the JSON.")]
+	public void DeleteApplication_Should_Succeed_When_The_Read_Back_Is_Clean() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Verifier(new ApplicationDeletionReadBack([], [], true));
+		(ApplicationDeleteTool tool, UninstallAppCommand command) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue();
+		response.Error.Should().BeNull();
+		string json = JsonSerializer.Serialize(response);
+		json.Should().Be("{\"success\":true,\"cache-reset\":true}");
+		command.VerifyRemoval.Should().BeFalse(because: "the tool runs the read-back itself, not twice");
+		verifier.Received(1).ReadBack(Snapshot);
+	}
+
+	[Test]
+	[Description("delete-app keeps success true and passes table and folder warnings through.")]
+	public void DeleteApplication_Should_Pass_Warnings_Through_On_Success() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Verifier(new ApplicationDeletionReadBack([],
+			["Table UsrHrDocumentType survived the uninstall with 3 row(s)"], true));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue(because: "tables the platform keeps are warnings, not failures");
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("UsrHrDocumentType");
+	}
+
+	[Test]
+	[Description("A read-back that throws is a 'could not verify' warning, not a failure of a confirmed uninstall.")]
+	public void DeleteApplication_Should_Warn_When_The_Read_Back_Throws() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Returns(Snapshot);
+		verifier.ReadBack(Snapshot).Throws(new InvalidOperationException("site unreachable"));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue();
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("Could not verify");
+	}
+
+	[Test]
+	[Description("A refused uninstall stays a failure and skips the read-back.")]
+	public void DeleteApplication_Should_Skip_The_Read_Back_When_The_Uninstall_Is_Refused() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Verifier(new ApplicationDeletionReadBack([], [], true));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier,
+			"""{"success":false,"errorInfo":{"message":"Application is used by another application"}}""");
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeFalse();
+		verifier.DidNotReceiveWithAnyArgs().ReadBack(default!);
+	}
+
+	[Test]
+	[Description("uninstall-app-remote exits 1 and logs an error per leftover row, and logs warnings as warnings.")]
+	public void UninstallCommand_Should_Log_Leftovers_As_Errors_And_Warnings_As_Warnings() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		IApplicationDeletionVerifier verifier = Verifier(new ApplicationDeletionReadBack(
+			[new ApplicationDeletionLeftover("SysPackage", "UsrHrDocument")], ["Table UsrHrDocumentType may survive"],
+			true));
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(1);
+		logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("SysPackage row 'UsrHrDocument'")));
+		logger.Received(1).WriteWarning("Table UsrHrDocumentType may survive");
+	}
+
+	[Test]
+	[Description("uninstall-app-remote exits 0 on a clean read-back.")]
+	public void UninstallCommand_Should_Succeed_On_A_Clean_Read_Back() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		UninstallAppCommand command = BuildCommand("""{"success":true}""",
+			Verifier(new ApplicationDeletionReadBack([], [], true)), logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0);
+		logger.DidNotReceive().WriteError(Arg.Any<string>());
+	}
+}

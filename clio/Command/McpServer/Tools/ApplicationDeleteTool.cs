@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -22,10 +23,17 @@ public sealed class ApplicationDeleteTool(
 	internal const string ToolName = "delete-app";
 
 	/// <summary>
-	/// Uninstalls a Creatio application by name or code.
+	/// Uninstalls a Creatio application by name or code and reads the environment back.
 	/// </summary>
+	/// <remarks>
+	/// Three phases under the per-tenant lock: a read-only snapshot of the application, its packages and their
+	/// entity schema rows (those rows leave with the application, so they are read first); the uninstall, the one
+	/// write of the call; and the read-back. <c>UninstallApp</c> can answer success and still leave a
+	/// <c>SysPackage</c> row behind, which breaks the next <c>create-app</c> of the same name, so a row still
+	/// present fails the call. Tables and package folders the platform keeps by design are warnings.
+	/// </remarks>
 	/// <param name="args">MCP arguments describing the target application and connection.</param>
-	/// <returns>A structured response that reports whether the uninstall completed successfully.</returns>
+	/// <returns>A structured response that reports whether the uninstall completed and left no rows.</returns>
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
@@ -34,7 +42,7 @@ public sealed class ApplicationDeleteTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Uninstall (delete) a Creatio application by name or code. Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
+	[Description("Uninstall (delete) a Creatio application by name or code. success is true only when the read-back after the uninstall finds no SysInstalledApp, SysPackage or SysSchema row of the app (leftovers name any it finds). Entity tables and package folders the platform keeps are warnings, never deleted. Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ApplicationDeleteResponse DeleteApplication(
 		[Description("Parameters: app-name (required); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required]
@@ -53,19 +61,62 @@ public sealed class ApplicationDeleteTool(
 				Login = args.Login,
 				Password = args.Password
 			};
-			return ExecuteUnderTenantLock(options, () => {
-				CommandExecutionResult result = InternalExecute<UninstallAppCommand>(options);
-				return new ApplicationDeleteResponse {
-					Success = result.ExitCode == 0,
-					Error = ResolveError(result)
-				};
-			});
+			return ExecuteUnderTenantLock(options, () => DeleteVerified(options));
 		} catch (Exception ex) {
 			return new ApplicationDeleteResponse {
 				Success = false,
 				Error = SensitiveErrorTextRedactor.Redact(ex.Message)
 			};
 		}
+	}
+
+	private ApplicationDeleteResponse DeleteVerified(UninstallAppOptions options) {
+		// Phase 1: the snapshot. Reads only; a failure skips the read-back but never blocks the uninstall.
+		ApplicationDeletionSnapshot? snapshot = null;
+		string? snapshotWarning = null;
+		try {
+			snapshot = ExecuteWithCleanLog(options,
+				() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).Snapshot(options.Name));
+		} catch (Exception exception) {
+			snapshotWarning = "Could not read the application before the uninstall, so its removal is not verified: "
+				+ UntrustedText.Fenced(exception.Message);
+		}
+
+		// Phase 2: the uninstall, the one write of the call. The command's own read-back is off: phase 3 is it.
+		CommandExecutionResult result = InternalExecute<UninstallAppCommand>(options,
+			command => command.VerifyRemoval = false);
+		if (result.ExitCode != 0) {
+			return new ApplicationDeleteResponse {
+				Success = false,
+				Error = ResolveError(result)
+			};
+		}
+		if (snapshot is null) {
+			return new ApplicationDeleteResponse {
+				Success = true,
+				Warnings = snapshotWarning is null ? null : [snapshotWarning]
+			};
+		}
+
+		// Phase 3: the read-back. A row still present fails the call; a read that fails is a warning, never a
+		// failure of an uninstall the site confirmed.
+		ApplicationDeletionReadBack readBack;
+		try {
+			readBack = ExecuteWithCleanLog(options,
+				() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).ReadBack(snapshot));
+		} catch (Exception exception) {
+			return new ApplicationDeleteResponse {
+				Success = true,
+				Warnings = ["Could not verify the removal after the uninstall: " + UntrustedText.Fenced(exception.Message)]
+			};
+		}
+		return new ApplicationDeleteResponse {
+			Success = readBack.Leftovers.Count == 0,
+			Error = readBack.DescribeLeftovers(),
+			Leftovers = readBack.Leftovers.Count == 0 ? null : readBack.Leftovers,
+			Warnings = readBack.Warnings.Count == 0 ? null : readBack.Warnings,
+			CacheReset = readBack.CacheReset ? true : null
+		};
 	}
 
 	private static string? ResolveError(CommandExecutionResult result) {
@@ -116,4 +167,27 @@ public sealed class ApplicationDeleteResponse {
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? Error { get; init; }
+
+	/// <summary>
+	/// Gets the SysInstalledApp, SysPackage and SysSchema rows the read-back still found after the uninstall;
+	/// omitted when there are none.
+	/// </summary>
+	[JsonPropertyName("leftovers")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<ApplicationDeletionLeftover>? Leftovers { get; init; }
+
+	/// <summary>
+	/// Gets what survives by design (entity tables, package folders in file system mode), what could not be
+	/// verified, and a stale server cache; omitted when there is nothing to say.
+	/// </summary>
+	[JsonPropertyName("warnings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string>? Warnings { get; init; }
+
+	/// <summary>
+	/// Gets <see langword="true"/> when the configuration cache was reset after the read-back; omitted otherwise.
+	/// </summary>
+	[JsonPropertyName("cache-reset")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? CacheReset { get; init; }
 }
