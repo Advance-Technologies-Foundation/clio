@@ -284,7 +284,7 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         ArgumentNullException.ThrowIfNull(serviceUrlBuilder);
         return ReadAppPackageLinks(client, serviceUrlBuilder, applicationId)
             .Where(row => !string.IsNullOrWhiteSpace(row.PackageName))
-            .GroupBy(row => row.PackageName!, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(row => row.PackageName, StringComparer.OrdinalIgnoreCase)
             .Select(group => new AppPackageReference(group.First().PackageUId ?? string.Empty, group.Key))
             .ToList();
     }

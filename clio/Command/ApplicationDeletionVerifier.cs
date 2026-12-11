@@ -125,7 +125,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	/// <summary>
 	/// Only a plain identifier is put into the row-count SQL; Creatio entity names always are one.
 	/// </summary>
-	private static readonly Regex TableNamePattern = new("^[A-Za-z_][A-Za-z0-9_]{0,127}$", RegexOptions.CultureInvariant);
+	private static readonly Regex TableNamePattern = new("^[A-Za-z_][A-Za-z0-9_]{0,127}$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
 	/// <summary>
 	/// How MSSQL and PostgreSQL say the table does not exist.
