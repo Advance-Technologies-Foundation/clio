@@ -21,16 +21,20 @@ CreatedBy and ModifiedBy are never bound.
 
 A re-run adds ids and never drops one. A binding of the package that already holds a selected
 printable is reused and reset to install type 0, key Id and those marks; each change is a
-warning.
+warning. Saving a binding re-saves every printable it holds: the MS Word printables it already
+held pass the same template checks, and the receipt lists them as carried-printables; a held
+printable of another type is re-saved as it is, with a warning.
 
 Every check runs before the first save, and a refusal ends with "Nothing was changed.":
-- the package is editable;
+- the package is editable (when the Maintainer system setting cannot be read, the refusal
+  says so; the usual cause is a user without system administrator rights);
 - no selected printable or table part is bound in another editable package;
 - a row bound only in non-editable packages is in packages the target depends on;
 - every schema and column the printable references, and every column a save sends, is
   available in the target's dependencies;
 - each printable's module (SysModule) row is bound in the target or its dependencies;
-- every template is a non-empty .docx document.
+- every template is a non-empty .docx document, the templates of the printables the binding
+  already holds included.
 
 A binding this call created is deleted when a later step fails, unless the package registers
 another binding under its name by then. A binding that existed before
@@ -43,8 +47,12 @@ ids to keep. remove-data-binding-row-db deletes the live printable, so it is not
 route.
 
 Prints a JSON receipt with the bindings per entity, the bound printables with the SHA-256 of
-each stored template (template-sha256), the new ModifiedOnUtc of each binding (UTC), the package
-dependency change and the warnings.
+each stored template (template-sha256), the printables the binding already held
+(carried-printables), the new ModifiedOnUtc of each binding (UTC), the package dependency change
+and the warnings.
+
+The command cannot be cancelled once it runs. Through MCP it runs in the server process with no
+time limit set by clio; a client that stops waiting does not stop it.
 
 MCP: bind-printable through clio-run, with environment-name, package-name and printable-id
 (an array of strings) or entity-name.

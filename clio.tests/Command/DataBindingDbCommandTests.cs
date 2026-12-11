@@ -464,6 +464,64 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
 			.Select(call => call.GetArguments()[0]?.ToString() ?? string.Empty);
 
+	/// <summary>Arranges a new binding of the platform's printable schema, SysModuleReport, with its File column.</summary>
+	private CreateDataBindingDbOptions ArrangeNewSysModuleReportBinding(string rowsJson) {
+		ArrangeStoredPrintableBinding();
+		_schemaResponseJson = BuildSchemaResponseJson("SysModuleReport",
+			(PrintableIdColumnUId, "Id", 0), (PrintableNameColumnUId, "Name", 28), (PrintableFileColumnUId, "File", 13));
+		_bindingLookupResponseJson = NoSettingRowsJson;
+		return PrintableBindingOptions(rowsJson: rowsJson, schemaName: "SysModuleReport");
+	}
+
+	[Test]
+	[Description("A new create-data-binding-db binding of SysModuleReport that does not carry File warns that the package ships the printables without their template, and points to bind-printable.")]
+	public void CreateDataBindingDb_Should_Warn_When_A_Printable_Binding_Does_Not_Carry_File() {
+		// Arrange
+		CreateDataBindingDbOptions options = ArrangeNewSysModuleReportBinding("""[{"values":{"Name":"Contract"}}]""");
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a binding without File is still saved");
+		LoggedWarnings().Should().ContainSingle(warning => warning.Contains("does not carry binary column 'File'"),
+				because: "the caller learns before export that the package ships no template")
+			.Which.Should().Contain("bind-printable", because: "the warning points to the route that binds the template");
+	}
+
+	[Test]
+	[Description("A create-data-binding-db binding of SysModuleReport that names File with null carries it, so no warning is written.")]
+	public void CreateDataBindingDb_Should_Not_Warn_When_A_Printable_Binding_Names_File() {
+		// Arrange
+		CreateDataBindingDbOptions options = ArrangeNewSysModuleReportBinding(
+			"""[{"values":{"Name":"Contract","File":null}}]""");
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "naming File with null is supported");
+		LoggedWarnings().Should().NotContain(warning => warning.Contains("does not carry binary column"),
+			because: "the binding carries File");
+	}
+
+	[Test]
+	[Description("A binding of another schema that leaves out its binary column writes no warning: such columns (a setting's BinaryValue, a hidden legacy photo) are usually left out on purpose.")]
+	public void CreateDataBindingDb_Should_Not_Warn_About_A_Binary_Column_Of_Another_Schema() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_bindingLookupResponseJson = NoSettingRowsJson;
+		CreateDataBindingDbOptions options = PrintableBindingOptions(rowsJson: """[{"values":{"Name":"Contract"}}]""");
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a binding without the binary column is saved");
+		LoggedWarnings().Should().NotContain(warning => warning.Contains("does not carry binary column"),
+			because: "only SysModuleReport.File is named");
+	}
+
 	[Test]
 	[Description("Keeps a stored File column on a create-data-binding-db re-save with no rows, though the display read hides it, with its stored type and no designer read.")]
 	public void CreateDataBindingDb_Should_Keep_A_Stored_File_Column_The_Display_Read_Hides() {

@@ -1354,6 +1354,183 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 
 	#endregion
 
+	#region Carried printables and the Maintainer read
+
+	[Test]
+	[Description("A re-run for one printable lists, under carried-printables, the printables the reused binding already held, with the hash of the template the binding now stores.")]
+	public void Bind_Should_List_The_Printables_The_Binding_Already_Held() {
+		// Arrange
+		PrintableRow earlier = _env.AddPrintable("Earlier card");
+		PrintableRow added = _env.AddPrintable("Added card");
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [earlier.Id], FakeEnvironment.FullShape(ReportSchema));
+
+		// Act
+		PrintableBindingReceipt receipt = BindIds(added.Id);
+
+		// Assert
+		EntityPrintableBinding binding = receipt.Bindings.Should().ContainSingle(because: "one entity was bound").Subject;
+		binding.Printables.Select(printable => printable.Id).Should().Equal([added.Id],
+			because: "printables lists only the selected printables");
+		binding.CarriedPrintables.Should().BeEquivalentTo(
+			[new CarriedPrintable(earlier.Id, "Earlier card", PrintableTestData.Sha256(_env.Templates[earlier.Id]))],
+			because: "the save re-snapshots the earlier printable, so the receipt names it with its stored template's hash");
+	}
+
+	[Test]
+	[Description("A clean bind into a new binding carries no printable and reads no other printable rows.")]
+	public void Bind_Should_Carry_Nothing_Into_A_New_Binding() {
+		// Arrange
+		PrintableRow printable = _env.AddPrintable("Contact card");
+
+		// Act
+		PrintableBindingReceipt receipt = BindIds(printable.Id);
+
+		// Assert
+		receipt.Bindings.Single().CarriedPrintables.Should().BeEmpty(because: "a new binding holds only the selected printable");
+		_reader.Received(1).ReadPrintables(Arg.Any<IReadOnlyCollection<Guid>>());
+	}
+
+	[Test]
+	[Description("A printable of another type held by the reused binding is re-saved as it is with a warning, and its template is neither read nor checked.")]
+	public void Bind_Should_Warn_About_A_Held_Printable_Of_Another_Type() {
+		// Arrange
+		PrintableRow excel = _env.AddPrintable("Contact excel", typeId: OtherTypeId);
+		PrintableRow added = _env.AddPrintable("Added card");
+		_env.Templates[excel.Id] = [];
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [excel.Id], FakeEnvironment.FullShape(ReportSchema));
+
+		// Act
+		PrintableBindingReceipt receipt = BindIds(added.Id);
+
+		// Assert
+		receipt.Bindings.Single().CarriedPrintables.Should().BeEmpty(
+			because: "only MS Word printables are checked and listed as carried");
+		receipt.Warnings.Should().ContainSingle(warning => warning.Contains("are not MS Word printables"),
+				because: "the caller learns that the save ships the other printable as it is")
+			.Which.Should().Contain(excel.Id.ToString(), because: "the warning names the printable");
+		_reader.DidNotReceive().ReadTemplate(excel.Id);
+	}
+
+	[Test]
+	[Description("A failed read of a carried printable's template refuses the call before any save, naming the printable and its binding.")]
+	public void Bind_Should_Name_The_Carried_Printable_Whose_Template_Cannot_Be_Read() {
+		// Arrange
+		PrintableRow earlier = _env.AddPrintable("Earlier card");
+		PrintableRow added = _env.AddPrintable("Added card");
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [earlier.Id], FakeEnvironment.FullShape(ReportSchema));
+		_reader.ReadTemplate(earlier.Id).Returns(_ => throw new InvalidOperationException("download failed."));
+
+		// Act
+		string message = RefusalOf(() => BindIds(added.Id));
+
+		// Assert
+		message.Should().Contain($"'Earlier card' ({earlier.Id})", because: "the refusal names the carried printable")
+			.And.Contain($"binding '{ReportContact}'", because: "the refusal names the binding that holds it")
+			.And.Contain("could not be read: download failed.", because: "the refusal keeps the cause")
+			.And.EndWith(NothingChanged, because: "the refusal comes before any save");
+		AssertNoSave();
+	}
+
+	[Test]
+	[Description("A printable held by a report binding two entities share is listed as carried once, by the entity whose save comes last.")]
+	public void Bind_Should_List_A_Printable_Held_By_A_Shared_Binding_Once() {
+		// Arrange
+		PrintableRow contact = _env.AddPrintable("Contact card");
+		PrintableRow held = _env.AddPrintable("Held card");
+		PrintableRow account = _env.AddPrintable("Account card", entity: "Account");
+		_env.AddBinding(_env.Target, ReportSchema, "UsrSharedReports", [contact.Id, held.Id, account.Id],
+			FakeEnvironment.FullShape(ReportSchema));
+
+		// Act
+		PrintableBindingReceipt receipt = BindIds(contact.Id, account.Id);
+
+		// Assert
+		receipt.Bindings.Should().HaveCount(2, because: "two entities were bound");
+		receipt.Bindings.SelectMany(binding => binding.CarriedPrintables).Select(printable => printable.Id)
+			.Should().Equal([held.Id], because: "the shared binding's held printable is listed once");
+		receipt.Bindings.Last().CarriedPrintables.Should().ContainSingle(
+			because: "the last save of the shared binding is the one whose post-check covers the held printable");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A printable the reused binding already holds whose template is a PDF or empty refuses the call before any save, naming the binding and the printable.")]
+	public void Bind_Should_Refuse_When_A_Carried_Template_Is_Not_A_Docx(bool pdf) {
+		// Arrange
+		PrintableRow earlier = _env.AddPrintable("Earlier card");
+		PrintableRow added = _env.AddPrintable("Added card");
+		_env.Templates[earlier.Id] = pdf ? PrintableTestData.Pdf : [];
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [earlier.Id], FakeEnvironment.FullShape(ReportSchema));
+
+		// Act
+		string message = RefusalOf(() => BindIds(added.Id));
+
+		// Assert
+		message.Should().Contain($"Binding(s) '{ReportContact}' also hold printables this call did not select",
+				because: "the refusal names the binding whose save would carry the printable")
+			.And.Contain(pdf ? $"'Earlier card' ({earlier.Id}) starts with [untrusted-source-text begin] \"%PDF-1.7\"" : $"'Earlier card' ({earlier.Id}) has no template",
+				because: "the refusal names the carried printable and the cause, fencing bytes the caller did not select as untrusted text")
+			.And.Contain("delete-data-binding-db", because: "the refusal names the removal route")
+			.And.EndWith(NothingChanged, because: "the refusal comes before any save");
+		AssertNoSave();
+	}
+
+	[Test]
+	[Description("A carried printable whose stored template differs from the one checked fails the post-check with 'changed during the run'.")]
+	public void Bind_Should_Fail_When_A_Carried_Template_Changed_During_The_Run() {
+		// Arrange
+		PrintableRow earlier = _env.AddPrintable("Earlier card");
+		PrintableRow added = _env.AddPrintable("Added card");
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [earlier.Id], FakeEnvironment.FullShape(ReportSchema));
+		_env.SnapshotTemplates[earlier.Id] = Encoding.UTF8.GetBytes("another template");
+
+		// Act
+		string message = RefusalOf(() => BindIds(added.Id));
+
+		// Assert
+		message.Should().Contain($"the template of printable 'Earlier card' ({earlier.Id}) changed during the run",
+			because: "the post-check compares the carried printable's stored template with the checked one");
+	}
+
+	[Test]
+	[Description("A stored id whose printable no longer exists is not read as a carried printable; the gone-id warning stays.")]
+	public void Bind_Should_Not_Carry_A_Gone_Printable() {
+		// Arrange
+		PrintableRow added = _env.AddPrintable("Added card");
+		Guid gone = Guid.NewGuid();
+		_env.GoneIds.Add(gone);
+		_env.AddBinding(_env.Target, ReportSchema, ReportContact, [gone], FakeEnvironment.FullShape(ReportSchema));
+
+		// Act
+		PrintableBindingReceipt receipt = BindIds(added.Id);
+
+		// Assert
+		receipt.Bindings.Single().CarriedPrintables.Should().BeEmpty(because: "a gone printable has no row to carry");
+		receipt.Warnings.Should().Contain(warning => warning.Contains(gone.ToString()),
+			because: "the gone id is still reported");
+	}
+
+	[Test]
+	[Description("A failed read of the Maintainer system setting is refused with the read failure and the missing administrator rights as the usual cause, before any save.")]
+	public void Bind_Should_Name_Missing_Rights_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		PrintableRow printable = _env.AddPrintable("Contact card");
+		_editability.ReadSystemMaintainer().Returns(_ => throw new InvalidOperationException("SelectQuery failed: denied"));
+
+		// Act
+		string message = RefusalOf(() => BindIds(printable.Id));
+
+		// Assert
+		message.Should().StartWith($"The Maintainer system setting could not be read, so whether package '{FakeEnvironment.TargetName}' is editable cannot be checked: SelectQuery failed: denied.",
+				because: "the refusal names the failing read and its cause")
+			.And.Contain("system administrator rights", because: "the usual cause is a user without administrator rights")
+			.And.NotContain("The printables could not be read", because: "the generic read message named the wrong read")
+			.And.EndWith(NothingChanged, because: "the refusal comes before any save");
+		AssertNoSave();
+	}
+
+	#endregion
+
 	#region Fake environment
 
 	private sealed record SaveCall(PackageRef Package, string Name, string SchemaName, DataBindingDbSchema Schema,

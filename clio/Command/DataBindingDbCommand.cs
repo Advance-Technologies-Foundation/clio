@@ -727,6 +727,7 @@ internal sealed class DataBindingDbService(
 				localizationFailure, [.. createdRows.Select(row => row.Id)]);
 		}
 
+		WarnUncarriedBinaryColumns(bindingName, schema, savedSchema);
 		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema);
 		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites);
 	}
@@ -793,10 +794,36 @@ internal sealed class DataBindingDbService(
 			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
 		bindingWriter.ResaveBinding(packageRef, bindingName,
 			new DataBindingContent(options.SchemaName, bindingSchema, keptIds), existing.UId, storedShape, columnPolicy);
+		WarnUncarriedBinaryColumns(bindingName, schema, bindingSchema);
 		VerifySavedColumns(packageRef, bindingName, existing.UId, bindingSchema);
 		logger.WriteInfo($"Binding '{bindingName}' of package '{packageRef.Name}' refreshed with {keptIds.Count} row(s).");
 		return new DataBindingResult(bindingName, [], [], []);
 	}
+
+	/// <summary>
+	/// Warns when a binding of <c>SysModuleReport</c> does not carry <c>File</c>: the package then ships the printables
+	/// without their template, which the caller would otherwise learn only on the target. Only this column is named;
+	/// other binary columns (<c>SysSettingsValue.BinaryValue</c>, a hidden legacy photo) are usually left out on purpose.
+	/// </summary>
+	private void WarnUncarriedBinaryColumns(string bindingName, DataBindingDbSchema schema,
+		DataBindingDbSchema bindingSchema) {
+		if (!string.Equals(schema.SchemaName, PrintableSchemaName, StringComparison.OrdinalIgnoreCase)
+			|| !schema.SchemaColumns.Any(column => IsPrintableFile(column.Name)
+				&& column.DataValueType == BinaryRuntimeDataValueType)
+			|| bindingSchema.SchemaColumns.Any(column => IsPrintableFile(column.Name))) {
+			return;
+		}
+		logger.WriteWarning(
+			$"Binding '{bindingName}' does not carry binary column 'File' of '{PrintableSchemaName}', so the package ships "
+			+ "the printables without their template. Bind printables with bind-printable, which binds the template and "
+			+ "the table parts and checks the template; or name 'File' with a null value in a row of --rows (without "
+			+ "--refresh), so that the binding stores its live value.");
+
+		static bool IsPrintableFile(string name) => string.Equals(name, PrintableFileColumn, StringComparison.OrdinalIgnoreCase);
+	}
+
+	private const string PrintableSchemaName = "SysModuleReport";
+	private const string PrintableFileColumn = "File";
 
 	/// <summary>
 	/// Builds the column policy for the marks a call set with <c>force-update-columns</c>: the stored key columns (or

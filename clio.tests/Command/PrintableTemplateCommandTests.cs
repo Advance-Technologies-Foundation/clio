@@ -185,7 +185,7 @@ public sealed class UploadPrintableTemplateCommandTests : BaseCommandTests<Uploa
 
 	[TestCase(HttpStatusCode.InternalServerError, "{\"errorInfo\":{\"errorCode\":\"406\"}}", "*did not accept the file as a valid .docx template*run the upload again*")]
 	[TestCase(HttpStatusCode.InternalServerError, "{\"errorInfo\":{\"errorCode\":404}}", "*does not exist or is not an MS Word printable*")]
-	[TestCase(HttpStatusCode.InternalServerError, "{\"errorInfo\":{\"errorCode\":\"405\"}}", "*rejected the template*")]
+	[TestCase(HttpStatusCode.InternalServerError, "{\"errorInfo\":{\"errorCode\":\"405\"}}", "*could not save the template*error code 405*no right to change printables*")]
 	[TestCase(HttpStatusCode.LengthRequired, "{\"errorInfo\":{\"errorCode\":\"411\",\"message\":\"5\"}}", "*too large*the 5 MB limit*")]
 	[TestCase(HttpStatusCode.InternalServerError, "<html>error</html>", "*HTTP 500*")]
 	[TestCase(HttpStatusCode.OK, "{\"success\":false}", "*HTTP 200*")]
@@ -470,6 +470,25 @@ public sealed class GeneratePrintableCommandTests : BaseCommandTests<GeneratePri
 			.Returns(JsonSerializer.Serialize(new { success = true, rows }));
 	}
 
+	private void ArrangePrintableEntity(string entity, string moduleEntity = null) {
+		object rows = new object[] {
+			new {
+				Id = PrintableTestData.PrintableId, ConvertInPDF = false, TypeId = ListPrintablesCommand.MsWordPrintableTypeId,
+				EntitySchemaName = entity, ModuleEntitySchemaName = moduleEntity
+			}
+		};
+		_client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"SysModuleReport\"")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns(JsonSerializer.Serialize(new { success = true, rows }));
+	}
+
+	private void ArrangeRecord(string entity, bool found) {
+		object rows = found ? new object[] { new { Id = PrintableTestData.RecordId } } : [];
+		_client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains($"\"{entity}\"")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns(JsonSerializer.Serialize(new { success = true, rows }));
+	}
+
 	private void ArrangeCreateReport(string response) =>
 		_client.ExecutePostRequest(CreateReportUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(response);
@@ -628,6 +647,75 @@ public sealed class GeneratePrintableCommandTests : BaseCommandTests<GeneratePri
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "only an MS Word printable is generated").WithMessage(message);
+		AssertNoReport();
+	}
+
+	[Test]
+	[Description("A record that the printable's entity does not hold is refused before CreateReport: the report would come back with every field blank.")]
+	public void Generate_Should_Refuse_A_Record_The_Printable_Entity_Does_Not_Hold() {
+		// Arrange
+		ArrangePrintableEntity("Contact");
+		ArrangeRecord("Contact", found: false);
+
+		// Act
+		Action act = () => Generate();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "a blank report is not a document of the record")
+			.WithMessage($"Record '{PrintableTestData.RecordId}' was not found in 'Contact', the entity of printable "
+				+ $"'{PrintableTestData.PrintableId}'*no file was written.");
+		AssertNoReport();
+		FileSystem.File.Exists(_destination).Should().BeFalse(because: "a refused call writes no file");
+	}
+
+	[Test]
+	[Description("A printable with no SysEntitySchema is checked against its module's entity, as the report service resolves it, and a found record is generated.")]
+	public void Generate_Should_Check_The_Record_In_The_Module_Entity() {
+		// Arrange
+		ArrangePrintableEntity(null, moduleEntity: "Account");
+		ArrangeRecord("Account", found: true);
+
+		// Act
+		PrintableFileReceipt receipt = Generate();
+
+		// Assert
+		receipt.Format.Should().Be("docx", because: "a found record is generated");
+		_client.Received(1).ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"Account\"")
+			&& body.Contains(PrintableTestData.RecordId)), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A printable with both a SysEntitySchema and a module entity is checked against its SysEntitySchema, as the report service resolves it.")]
+	public void Generate_Should_Prefer_The_Printable_Entity_Over_The_Module_Entity() {
+		// Arrange
+		ArrangePrintableEntity("Contact", moduleEntity: "Account");
+		ArrangeRecord("Contact", found: true);
+
+		// Act
+		PrintableFileReceipt receipt = Generate();
+
+		// Assert
+		receipt.Format.Should().Be("docx", because: "the record is found in the printable's own entity");
+		_client.DidNotReceive().ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"Account\"")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A failed read of the record is refused before CreateReport with the entity, the cause and a possible missing read right named.")]
+	public void Generate_Should_Name_The_Entity_When_The_Record_Cannot_Be_Read() {
+		// Arrange
+		ArrangePrintableEntity("Contact");
+		_client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"Contact\"")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns(JsonSerializer.Serialize(new { success = false, errorInfo = new { message = "Access denied" } }));
+
+		// Act
+		Action act = () => Generate();
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "a record clio cannot read is not generated")
+			.WithMessage($"Record '{PrintableTestData.RecordId}' could not be read from 'Contact'*Access denied*"
+				+ "no right to read it*no file was written.");
 		AssertNoReport();
 	}
 
