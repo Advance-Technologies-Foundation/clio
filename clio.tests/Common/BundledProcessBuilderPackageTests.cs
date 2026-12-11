@@ -73,13 +73,16 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>c4805663</c>, the
-	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>eb0be214</c>
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>486aab37</c>, the
+	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>8ec76324</c>
 	/// restamps the compile marker; the branch was cut from <c>main</c> at <c>ebe69d3a</c>, which carries 1.6.6.264 as the
 	/// squash merge <c>86d28c0c</c>). Over 1.6.6.264 it carries the Call Creatio.ai (Sub-agent) element <c>ec3a9141</c>: the
 	/// <c>callCreatioAi</c> element type and its <c>creatioAi</c> block on create, addElement and setElement, its describe
-	/// read-back, and the package's own status-code table for branches from it; and <c>635feba5</c>, which stores two of
-	/// its interfaces as LF text. 1.6.6.265 (<c>a792db73</c>, tagged, descriptor <c>7923c849</c>) is burned: git had stored
+	/// read-back, and the package's own status-code table for branches from it; <c>635feba5</c>, which stores two of
+	/// its interfaces as LF text; and <c>59a42cfe</c>, the fixes of the files member a source check of the guidance found: a
+	/// files source declared after the element is refused on create, an unscoped Process file source handed to a
+	/// Sub-agent is refused as one sent by email is, a Formula element result onto a files slot is refused, and a
+	/// replacing files list that removes slots says so. 1.6.6.265 (<c>a792db73</c>, tagged, descriptor <c>7923c849</c>) is burned: git had stored
 	/// those two files as binary with a stray CR in each line ending, so its archive carried CRLF entries.
 	/// 1.6.6.264 (<c>32fdedf5</c>, the
 	/// compile-marker restamp on the branch <c>feature/ENG-106401-case-deactivation-planner</c>, cut from <c>main</c> at
@@ -119,7 +122,7 @@ public class BundledProcessBuilderPackageTests {
 	/// script would have refused the version it already carried. The marker-restamp commit was exported with
 	/// <c>git -c core.autocrlf=false -c core.eol=lf archive</c>, the descriptor of its child stamp commit overlaid in
 	/// CRLF, and the export packed with <c>clio compress --skip-pdb</c>; the same recipe reproduces the 1.6.6.253 pin
-	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, 1.6.6.264 from <c>32fdedf5</c> and <c>256d9e94</c> (re-checked at the 1.6.6.266 cut). 1.6.6.266 is a hand cut from the stamp commit, the other documented route: <c>c4805663</c> exported with the same two flags and packed as it is, with no overlay. This SHA pin was set by hand after the package suite ran.
+	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, 1.6.6.264 from <c>32fdedf5</c> and <c>256d9e94</c> (re-checked at the 1.6.6.266 cut). 1.6.6.266 is a hand cut from the stamp commit, the other documented route: <c>486aab37</c> exported with the same two flags and packed as it is, with no overlay. This SHA pin was set by hand after the package suite ran.
 	/// 1.6.6.231 to 1.6.6.242 were earlier cuts of ENG-106719 and reached no release; 1.6.6.230 is ENG-108121's cut,
 	/// which 1.6.6.243 carries.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
@@ -142,8 +145,8 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8331 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the producing commit <c>c4805663</c> itself.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8341 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the producing commit <c>486aab37</c> itself.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -225,7 +228,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"D5C0CDD3641F14A1ADA53A8E9F249FA4864B96D30139B21753D003A3A43866A9";
+		"4888AC1105ADDAF2CF2A334C7E322B57FE6715C1A4525FBA0A77C0C0B300195E";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -277,7 +280,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "c480566337790976204b40d9e8d78259b1524a0f";
+	private const string ExpectedProducingCommit = "486aab378e36c36b3279d47a42a998300aae2cf1";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -303,7 +306,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797017621000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797021857000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -318,7 +321,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797017620000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797021824000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
