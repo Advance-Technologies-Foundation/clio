@@ -34,7 +34,8 @@ public static class ModifyBusinessProcessPrompt {
 		 fractional `timeoutSeconds` is refused (leave it out to keep the stored value, or send whole seconds), and a
 		 block with no `service` needs a registered service named again. A described `chatMessage` block
 		 re-applies unchanged: its `templateName`, `outputs`, `issues` and each value source's `display` are
-		 describe-only, ignored and named in a warning. A described `timer` block re-applies the same way: its
+		 describe-only, ignored and named in a warning; so does a described `creatioAi` block, whose members other
+		 than `agent`, `agentUId` and `files` are describe-only. A described `timer` block re-applies the same way: its
 		 `storedCron`, `designerKind` and `scheduled` are describe-only. A filter, signal, timer or
 		 connections goes in its own operation (setFilter, setSignal, setTimer, setConnections), and flat approval fields are
 		 written nested in the same block (approver.type, notifyApprover.emailTemplate); (2) read `get-guidance name=process-modeling` for the operation and field contract, plus
@@ -52,7 +53,8 @@ public static class ModifyBusinessProcessPrompt {
 		 `ReportFileProcessingUserTask` or `ProcessFileProcessingUserTask`; a Call web service element is
 		 `type:"webService"` with its `webService` block, never a generic `userTask` naming `WebServiceUserTask`;
 		 a Send chat message element is `type:"sendChatMessage"` with its `chatMessage` block, never a generic
-		 `userTask` naming `SendChatMessageUserTask`;
+		 `userTask` naming `SendChatMessageUserTask`; a Call Creatio.ai element is `type:"callCreatioAi"` with its
+		 `creatioAi` block, never a generic `userTask` naming `ExecuteIntentUserTask`;
 		 `setParameter` updates a parameter in place, `removeParameter` is dependency-checked — over mappings,
 		 execution-context parameters AND conditional-flow conditions, sub-processes included; `setFlowCondition`
 		 (`source` + `target` + a non-empty `condition`) turns an existing plain flow into a CONDITIONAL branch in
@@ -198,6 +200,11 @@ public static class ModifyBusinessProcessPrompt {
 		 `message` in the same update (unless `Message` is mapped to a formula) and clears the template; a switch to
 		 `messageSource: "template"` needs `template` in the same update unless one is stored, and clears a constant message. A constant text goes in `message`, never in a raw mapping onto `Message`.
 		 Read `get-guidance name=process-send-chat-message` first - it owns the block;
+		 and a `callCreatioAi` element's `creatioAi` block: another `agent` retargets the element and re-syncs its
+		 parameters with the new Sub-agent (refused while another element reads a parameter the switch removes or
+		 retypes), `resync: true` re-syncs with the same Sub-agent, and `files` replaces the file slots (a slot
+		 whose binding already matches is kept, `[]` removes every slot, omitted leaves them unchanged).
+		 Read `get-guidance name=process-call-creatio-ai` first - it owns the block;
 		 `setConnections` binds the "Connected to" links of the
 		 Activity an element creates and is an UPSERT keyed on `column`, so columns you do not list are left alone,
 		 and `clearConnections` unbinds them). An `addMapping` with a `value` on a Lookup parameter takes a bare

@@ -318,9 +318,12 @@ namespace Clio.Command;
 // `setTimer` operation. An older server from 1.6.6.136 refuses all three as undeclared keys, in a message that does not
 // say an update cures it; the literal turns that into the install hint before anything is sent. This cut includes
 // 1.6.6.186 (master bundles it).
+// Raised to 1.6.6.265 by ENG-108506 for the Call Creatio.ai (Sub-agent) element: the `callCreatioAi` element type and its
+// `creatioAi` block. An older server refuses both as undeclared keys, in a message that does not say an update cures it;
+// the literal turns that into the install hint before anything is sent. This cut includes 1.6.6.264 (master bundles it).
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.187",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.265",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

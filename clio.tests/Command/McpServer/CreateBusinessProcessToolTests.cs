@@ -536,7 +536,7 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("isTracing:true (process tracing: a traced run logs every parameter value) by name=process-tracing",
 			because: "the always-loaded description must name the field and the guide that explains its costs");
-		toolDescription.Should().Contain("this clio requires 1.6.6.187 (for timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.265 (for creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by isTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom, then by filter-condition values, then by the chatMessage block)");
 		prompt.Should().Contain("Add `isTracing: true` only when the user wants runs traced",
 			because: "the prompt must keep tracing a diagnostic, never a default");
@@ -595,7 +595,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|scriptTask|fileProcessing|webService|sendChatMessage (aliases ",
+		toolDescription.Should().Contain("|scriptTask|fileProcessing|webService|sendChatMessage|callCreatioAi (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().NotContain("processFile",
 			because: "the server accepts processFile on build but never emits it, and it reads like the Process-parameter variant, so the contract names only fileProcessing");
@@ -632,7 +632,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|fileProcessing|webService|sendChatMessage (aliases ",
+		toolDescription.Should().Contain("|fileProcessing|webService|sendChatMessage|callCreatioAi (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("webService? (webService elements only - a registered REST/SOAP service and its method; get-guidance name=process-web-service owns the block)",
 			because: "the block clause names what the block selects, that the service must already be registered, and the guide that owns the block");
@@ -690,7 +690,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|webService|sendChatMessage (aliases ",
+		toolDescription.Should().Contain("|webService|sendChatMessage|callCreatioAi (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("chatMessage? (sendChatMessage elements only - get-guidance name=process-send-chat-message owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
@@ -706,6 +706,35 @@ public class CreateBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The create contract names the callCreatioAi type, its creatioAi block and the guide that owns it, and the prompt keeps the agent off the generic ExecuteIntentUserTask route the server refuses - the contract carries only the type, the block and the pointer, the guide everything else; the prompt says how the Sub-agent's parameters are bound, read and branched on.")]
+	public void CreateBusinessProcessTool_ShouldOfferTheCallCreatioAiElementAndRouteToItsGuide() {
+		// Arrange
+		string toolDescription = typeof(CreateBusinessProcessTool)
+			.GetMethod(nameof(CreateBusinessProcessTool.CreateBusinessProcess))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Act
+		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
+
+		// Assert
+		toolDescription.Should().Contain("|sendChatMessage|callCreatioAi (aliases ",
+			because: "the element type list is where an agent learns which type tokens a build accepts");
+		toolDescription.Should().Contain("creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block)",
+			because: "the block clause names the element type and the guide that owns the block");
+		toolDescription.Should().Contain("this clio requires 1.6.6.265 (for creatioAi,",
+			because: "the floor clause names the block an older package refuses as an undeclared key");
+		prompt.Should().Contain("and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;",
+			because: "the list-user-tasks step must not hand the agent the Sub-agent task for a generic userTask");
+		prompt.Should().Contain("`userTask` naming `ExecuteIntentUserTask`, which is refused.",
+			because: "the prompt must keep the agent off the generic route the server refuses");
+		prompt.Should().Contain("branch on its status with `flows[].results` naming the status codes",
+			because: "a branch from the element is an activity-result branch, not a formula");
+		prompt.Should().Contain("Read `get-guidance name=process-call-creatio-ai` before",
+			because: "the guide owns the block's members, notices and refusals");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The create contract's flows[] clause says, for every element kind, that a branch on an activity RESULT takes flows[].results and no condition. The clause around it says a conditional flow REQUIRES a condition, and only the Approval block said otherwise, so without this sentence an agent branching on a Perform task, Pre-configured page or Open edit page result writes a formula the build refuses. The Process file element's description trimmed the sentence once to pay for its own text; this pin keeps the next trim from doing so unseen.")]
 	public void CreateBusinessProcessTool_ShouldSayAnActivityResultBranchTakesResults_ForEveryResultSource() {
 		// Arrange
@@ -716,7 +745,7 @@ public class CreateBusinessProcessToolTests {
 
 		// Assert
 		toolDescription.Should().Contain(
-			"An activity-RESULT branch (approval, performTask, preconfiguredPage, openEditPage resultsByColumn) takes flows[].results, no condition.",
+			"An activity-RESULT branch (approval, performTask, preconfiguredPage, openEditPage resultsByColumn, callCreatioAi) takes flows[].results, no condition.",
 			because: "the element-agnostic rule must name every result-enumerating element, not only the Approval whose block repeats it");
 	}
 

@@ -533,6 +533,29 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, and inSync is null when the Sub-agent cannot be read.")]
+	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a callCreatioAi element's creatioAi block (agent, agentUId and files replay;",
+			because: "the contract names the block and which members a write takes back");
+		toolText.Should().Contain("name=process-call-creatio-ai owns it)",
+			because: "the contract routes the block to the guide that owns it");
+		prompt.Should().Contain("A `callCreatioAi` element (the designer's \"Call Creatio.ai\") carries its `creatioAi` block",
+			because: "the prompt lists every configuration block the tool reports");
+		prompt.Should().Contain("`inSync` is null when the Sub-agent cannot be read",
+			because: "an unreadable Sub-agent is unknown, not out of sync");
+		prompt.Should().Contain("`results` (the status codes a branch takes)",
+			because: "the codes are what setFlowResults and flows[].results take");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The describe contract and its prompt name the webService block a Call web service element reads back (Q14): every write member keeps its write shape, so the block is sent back unchanged, and serviceUId, serviceResolved, methodResolved, issues and parameters - the whole stored tree, unbound inputs included - are describe-only and draw a warning; methodResolved false over a service that could not be read means unchecked, not failing. A describe-then-modify round trip works only when the agent knows the block replays as is.")]
 	public void DescribeProcess_ShouldDocumentTheWebServiceBlock_WhenToolContractIsRead() {
 		// Arrange

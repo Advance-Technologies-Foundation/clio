@@ -89,6 +89,15 @@ public static class DescribeProcessPrompt {
 		   ignored with a warning.
 		   Ignore the `MessageType` and `Contact` entries `connections` may list for it and never replay them:
 		   `setConnections` refuses this task. `get-guidance name=process-send-chat-message` owns the block.
+		   A `callCreatioAi` element (the designer's "Call Creatio.ai") carries its `creatioAi` block: `agent` (the
+		   Sub-agent's code, or the raw stored UId when it no longer resolves) and `agentUId`, `files` (each slot's
+		   source in the write shape plus the describe-only `slot`, `bindingLevels` and `issues`), and the
+		   describe-only `agentCaption`, `agentType`, `agentMode`, `agentStatus`, `found`, `selectable`, `inputs`
+		   (each with whether it is bound), `outputs`, `results` (the status codes a branch takes), `inSync` with
+		   `drift` (what a re-sync would change; `inSync` is null when the Sub-agent cannot be read) and `foreign`
+		   (parameters stamped for another Sub-agent, still sent at run time). The block resubmits unchanged; the
+		   describe-only members are ignored with a warning. `get-guidance name=process-call-creatio-ai` owns the
+		   block.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
 		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not

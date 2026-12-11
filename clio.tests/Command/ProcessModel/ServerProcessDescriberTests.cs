@@ -1247,6 +1247,110 @@ public sealed class ServerProcessDescriberTests {
 			because: "a null block serializes away instead of appearing on every element of every other kind");
 	}
 
+	// A Call Creatio.ai element's block as the server describes it (ENG-108506): a found, selectable Sub-agent out of
+	// sync with one missing input, one bound input, the fixed and generated outputs, two status codes, a foreign
+	// parameter and one files slot, with an undeclared key on the block and on the files entry.
+	private const string CreatioAiBlock =
+		"{\"agent\":\"UsrContractChecker\",\"agentUId\":\"8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c\","
+		+ "\"agentCaption\":\"Contract checker\",\"agentType\":\"Skill\",\"agentMode\":\"Workflows\","
+		+ "\"agentStatus\":\"Active\",\"found\":true,\"selectable\":true,"
+		+ "\"inputs\":[{\"name\":\"ContractText\",\"type\":\"Text\",\"bound\":true}],"
+		+ "\"outputs\":[\"ExecutionStatus\",\"ErrorMessage\",\"Summary\"],"
+		+ "\"results\":[\"ExecutedSuccessfully\",\"FailedToExecute\"],\"inSync\":false,"
+		+ "\"drift\":{\"missing\":[\"Language\"],\"extra\":[],\"retyped\":[]},"
+		+ "\"foreign\":[\"UsrOldInput\"],"
+		+ "\"files\":[{\"processParameter\":\"ContractFile\",\"slot\":\"Files1\",\"bindingLevels\":\"itemOnly\","
+		+ "\"futureFileFact\":2}],"
+		+ "\"futureAiFact\":{\"nested\":\"kept\"}}";
+
+	private static IApplicationClient ClientReportingCreatioAi(string block) =>
+		ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000006\",\"name\":\"CheckContract\","
+			+ "\"type\":\"ProcessSchemaUserTask\",\"buildType\":\"callcreatioai\","
+			+ "\"userTaskName\":\"ExecuteIntentUserTask\","
+			+ $"\"creatioAi\":{block},\"parameters\":[]}}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+
+	[Test]
+	[Description("Deserializes the creatioAi member of a Call Creatio.ai element by name: the Sub-agent's code and UId, its caption, type, mode and status, found and selectable, the inputs, outputs and status codes, inSync with its drift, the foreign parameters and the files slots in the Send email attachment shape - so the block reaches the caller instead of falling into the element's overflow bag.")]
+	public void Describe_ShouldReadTheCreatioAiMember_WhenServerReportsIt() {
+		// Arrange
+		ServerProcessDescriber describer = CreateDescriber(ClientReportingCreatioAi(CreatioAiBlock));
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		DescribedElement element = result.Value.Elements[0];
+		DescribedCreatioAi block = element.CreatioAi;
+		block.Should().NotBeNull(because: "a null here is the silent-drop signature of an undeclared block");
+		element.AdditionalData.Should().BeNull(because: "creatioAi is a declared member, not element-level overflow");
+		block.Agent.Should().Be("UsrContractChecker", because: "the Sub-agent's code is the write member that replays");
+		block.AgentUId.Should().Be("8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c", because: "the stored UId reads back");
+		block.AgentCaption.Should().Be("Contract checker", because: "the describe-only caption reads back");
+		block.AgentType.Should().Be("Skill", because: "the describe-only type reads back");
+		block.AgentMode.Should().Be("Workflows", because: "the describe-only mode reads back");
+		block.AgentStatus.Should().Be("Active", because: "the describe-only status reads back");
+		block.Found.Should().BeTrue(because: "found reads back");
+		block.Selectable.Should().BeTrue(because: "selectable reads back");
+		block.Inputs.Should().ContainSingle(because: "the inputs read back")
+			.Which.GetProperty("bound").GetBoolean().Should().BeTrue(because: "an input says whether it is bound");
+		block.Outputs.Should().Equal(["ExecutionStatus", "ErrorMessage", "Summary"],
+			because: "the fixed outputs come first, then the Sub-agent's");
+		block.Results.Should().Equal(["ExecutedSuccessfully", "FailedToExecute"], because: "the status codes read back");
+		block.InSync.Should().BeFalse(because: "a drifted element reads back out of sync");
+		block.Drift!.Value.GetProperty("missing")[0].GetString().Should().Be("Language",
+			because: "the drift names what a re-sync would add");
+		block.Foreign.Should().Equal(["UsrOldInput"], because: "the foreign parameters read back");
+		block.Files.Should().ContainSingle(because: "the files slots read back")
+			.Which.Slot.Should().Be("Files1", because: "a slot reads back with its stored name");
+		block.Files[0].ProcessParameter.Should().Be("ContractFile", because: "a slot's source keeps its write shape");
+	}
+
+	[Test]
+	[Description("Keeps every member the server reports inside the creatioAi block but this model does not declare - on the block and on a files entry - in that type's own overflow bag, and forwards the block verbatim under the describe command's own options, so a newer CrtProcessBuilder field reaches the caller and no JsonPropertyName drifts from the server's DataMember unnoticed.")]
+	public void Describe_ShouldKeepUnknownCreatioAiMembers_InTheBag() {
+		// Arrange
+		ServerProcessDescriber describer = CreateDescriber(ClientReportingCreatioAi(CreatioAiBlock));
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonNode forwarded = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!["creatioAi"];
+
+		// Assert
+		DescribedCreatioAi block = result.Value.Elements[0].CreatioAi;
+		block.AdditionalData.Should().ContainKey("futureAiFact",
+			because: "an undeclared block member lands in the block's overflow bag");
+		block.Files[0].AdditionalData.Should().ContainKey("futureFileFact",
+			because: "an undeclared files-entry member lands in the entry's overflow bag");
+		JsonNode.DeepEquals(forwarded, JsonNode.Parse(CreatioAiBlock)).Should().BeTrue(
+			because: $"the block must reach the caller exactly as the server sent it, but came out as {forwarded?.ToJsonString()}");
+	}
+
+	[Test]
+	[Description("Leaves the creatioAi member unset (null) on an element of another kind or from a server that predates the Call Creatio.ai element, so it serializes away rather than surfacing as an empty block.")]
+	public void Describe_ShouldLeaveTheCreatioAiMemberNull_WhenServerOmitsIt() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000001\",\"name\":\"task1\","
+			+ "\"type\":\"ProcessSchemaUserTask\",\"buildType\":\"usertask\",\"parameters\":[]}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		string reserialized = JsonSerializer.Serialize(result.Value, DescribeProcessCommand.OutputOptions);
+
+		// Assert
+		result.Value.Elements[0].CreatioAi.Should().BeNull(because: "an absent block must stay null");
+		JsonNode.Parse(reserialized)!["elements"]![0]!.AsObject().ContainsKey("creatioAi").Should().BeFalse(
+			because: "a null block serializes away instead of appearing on every element of every other kind");
+	}
+
 	// A Timer start's block as the server describes it (ENG-91849): a third-Wednesday month schedule with a window, its
 	// stored cron and the scheduler state, with an undeclared key on the block, on the weekday and on the state.
 	private const string TimerBlock =

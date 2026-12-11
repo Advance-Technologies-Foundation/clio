@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.187 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.265 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.187 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.265 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -230,7 +230,7 @@ internal static class ProcessBlockKeyCheck {
 	// One entry per attachment row. A described entry carries its stored row (slot), the levels bound and any
 	// issues; fed back verbatim (the modify recipe: describe, edit the list, send it back) they are tolerated.
 	// Named on its own because email.attachments is the one LIST of this walk whose wrong shape is refused before
-	// sending (see Walk.RefusesAttachmentsShape).
+	// sending (see Walk.RefusesEntryListShape).
 	private static readonly KeySet EmailAttachment = new("SendEmailAttachmentDescriptor", "attachment",
 		"DescribeSendEmailAttachment", "processParameter sourceElement sourceElementParameter expression value",
 		"slot bindingLevels issues");
@@ -373,6 +373,26 @@ internal static class ProcessBlockKeyCheck {
 		.With("columnValues", new KeySet(ColumnValue.ContractType, "columnValues entry", null,
 			string.Join(" ", ColumnValue.Keys)));
 
+	// One entry per files slot of the Call Creatio.ai block (ENG-108506): the Send email attachment's source vocabulary
+	// on the write side, and the same describe type, so a described entry - its stored slot, the levels bound and any
+	// issues - is tolerated when fed back. A LIST on the server's contract, refused in the wrong shape like
+	// email.attachments (see Walk.RefusesEntryListShape).
+	private static readonly KeySet CreatioAiFile = new("CallCreatioAiFileDescriptor", "files entry",
+		"DescribeSendEmailAttachment", "processParameter sourceElement sourceElementParameter expression value",
+		"slot bindingLevels issues");
+
+	// The Call Creatio.ai block (ENG-108506). Describe reports 'agent' (the code) and 'agentUId' in their write shape and
+	// 'files' in the write vocabulary, so a described block replays unchanged; the Sub-agent's caption, type, mode and
+	// status, what it declares and the drift against it are describe-only and tolerated, never refused.
+	private static readonly KeySet CreatioAiBlock = new KeySet("CallCreatioAiDescriptor", "creatioAi",
+			"DescribeCallCreatioAiInfo", "agent agentUId files resync",
+			"agentCaption agentType agentMode agentStatus found selectable inputs outputs results inSync drift foreign",
+			PointerMap(
+				("skill", "name the Sub-agent in 'agent' (its code or caption) or 'agentUId'"),
+				("intent", "name the Sub-agent in 'agent' (its code or caption) or 'agentUId'"),
+				("attachments", "the files handed to the Sub-agent are 'files'")))
+		.With("files", CreatioAiFile);
+
 	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
 		+ "(mappings on a build, addMapping on a modify)";
 
@@ -434,7 +454,7 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet[] Blocks = [
 		ReadDataBlock, ChangeDataBlock, AddDataBlock, DeleteDataBlock, EmailBlock, TaskPerformer, AccessRightsBlock,
 		ApprovalBlock, FormulaBlock, OpenEditPageBlock, PreconfiguredPageBlock, SubProcessBlock, ScriptTaskBlock,
-		FileProcessingBlock, WebServiceBlock, ChatMessageBlock
+		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock
 	];
 
 	private static readonly string BlockKeys = string.Join(" ", Blocks.Select(block => block.Label));
@@ -704,7 +724,10 @@ internal static class ProcessBlockKeyCheck {
 		// and the walk must not descend into it.
 		private bool RefusesBlockShape(KeySet child, JsonNode value, string where, string path) {
 			if (child == EmailAttachment) {
-				return RefusesAttachmentsShape(value, where, path);
+				return RefusesEntryListShape(value, where, path, "attachments", "attachment");
+			}
+			if (child == CreatioAiFile) {
+				return RefusesEntryListShape(value, where, path, "files", "file");
 			}
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);
@@ -928,12 +951,12 @@ internal static class ProcessBlockKeyCheck {
 			}
 		}
 
-		// email.attachments is a LIST on the server's contract. A single object there, or an entry that is not an
-		// object, is not a key the contract drops: the serializer fails to read the WHOLE request, which reached the
-		// caller only as an unreadable reply. A null list or a null entry reads fine (the package refuses an entry
-		// with no source in its own words), so neither is refused here. Returns whether the value is not a list at
-		// all, so there is nothing to walk.
-		private bool RefusesAttachmentsShape(JsonNode value, string where, string path) {
+		// email.attachments and creatioAi.files are LISTS on the server's contract. A single object there, or an entry
+		// that is not an object, is not a key the contract drops: the serializer fails to read the WHOLE request, which
+		// reached the caller only as an unreadable reply. A null list or a null entry reads fine (the package refuses an
+		// entry with no source in its own words), so neither is refused here. Returns whether the value is not a list
+		// at all, so there is nothing to walk.
+		private bool RefusesEntryListShape(JsonNode value, string where, string path, string member, string entry) {
 			const string entryShape = "{\"processParameter\": ...}, {\"sourceElement\": ..., "
 				+ "\"sourceElementParameter\": ...} or {\"expression\": ...}";
 			string? sent = value switch {
@@ -942,8 +965,8 @@ internal static class ProcessBlockKeyCheck {
 				_ => null
 			};
 			if (sent is not null) {
-				RefuseShape($"{where}: '{path}' takes a LIST of attachment entries, so {sent} there makes the server "
-					+ $"fail the whole request. Send an array, one object per attachment: \"attachments\": [{entryShape}].");
+				RefuseShape($"{where}: '{path}' takes a LIST of {entry} entries, so {sent} there makes the server "
+					+ $"fail the whole request. Send an array, one object per {entry}: \"{member}\": [{entryShape}].");
 				return true;
 			}
 			if (value is not JsonArray items) {
@@ -956,7 +979,7 @@ internal static class ProcessBlockKeyCheck {
 			string entries = string.Join(", ", wrong.Take(MaxReportedKeys).Select(index => $"'{path}[{index}]'"))
 				+ (wrong.Count > MaxReportedKeys ? $" (and {wrong.Count - MaxReportedKeys} more)" : string.Empty);
 			RefuseShape($"{where}: {entries} {(wrong.Count == 1 ? "is not an object" : "are not objects")}, so the "
-				+ "server fails the whole request. Each attachment entry is an object naming one source: "
+				+ $"server fails the whole request. Each {entry} entry is an object naming one source: "
 				+ $"{entryShape}.");
 			// The object entries are still walked: a key the contract drops is reported in the same refusal.
 			return false;

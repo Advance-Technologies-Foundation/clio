@@ -891,6 +891,17 @@ public sealed class DescribedElement {
 	public DescribedChatMessage ChatMessage { get; set; }
 
 	/// <summary>
+	/// For a Call Creatio.ai element (<c>ExecuteIntentUserTask</c>, the designer's Sub-agent element, <c>buildType</c>
+	/// <c>callcreatioai</c>): its <c>creatioAi</c> block read from the element. <c>null</c> for every other element and
+	/// on a server that predates the element.
+	/// <para>The write members - <c>agent</c> (the Sub-agent's code), <c>agentUId</c> and <c>files</c> - read back in
+	/// their write shape, so the block is sent back unchanged; every other member is describe-only and draws a warning
+	/// there. See <see cref="DescribedCreatioAi"/>.</para>
+	/// </summary>
+	[JsonPropertyName("creatioAi")]
+	public DescribedCreatioAi CreatioAi { get; set; }
+
+	/// <summary>
 	/// Captures every other field the server reports on an element so the description round-trips losslessly:
 	/// a newer <c>CrtProcessBuilder</c> reporting a block this build does not declare reaches the command output
 	/// verbatim instead of being discarded without a trace.
@@ -3022,6 +3033,99 @@ public sealed class DescribedChatMessage {
 	/// <summary>Describe-only: what is left unconfigured (no channel, no contact, no template, an empty message).</summary>
 	[JsonPropertyName("issues")]
 	public List<string> Issues { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// A Call Creatio.ai element read back in the <c>creatioAi</c> block vocabulary. Mirrors the server's
+/// <c>DescribeCallCreatioAiInfo</c>. <see cref="Agent"/>, <see cref="AgentUId"/> and <see cref="Files"/> are the write
+/// members and replay unchanged; everything else describes the Sub-agent and the element's parameters against it.
+/// </summary>
+public sealed class DescribedCreatioAi {
+
+	/// <summary>The Sub-agent's code; the raw stored UId when it no longer resolves.</summary>
+	[JsonPropertyName("agent")]
+	public string Agent { get; set; }
+
+	/// <summary>The stored Sub-agent UId.</summary>
+	[JsonPropertyName("agentUId")]
+	public string AgentUId { get; set; }
+
+	/// <summary>Describe-only: the Sub-agent's caption.</summary>
+	[JsonPropertyName("agentCaption")]
+	public string AgentCaption { get; set; }
+
+	/// <summary>Describe-only: the Sub-agent's type (<c>Skill</c>, <c>Agent</c>, <c>WorkflowAgent</c>, <c>System</c>).</summary>
+	[JsonPropertyName("agentType")]
+	public string AgentType { get; set; }
+
+	/// <summary>Describe-only: where the Sub-agent is used, <c>Workflows</c> or <c>Chat</c>.</summary>
+	[JsonPropertyName("agentMode")]
+	public string AgentMode { get; set; }
+
+	/// <summary>Describe-only: <c>Active</c>, <c>InDevelopment</c> or <c>Deactivated</c>.</summary>
+	[JsonPropertyName("agentStatus")]
+	public string AgentStatus { get; set; }
+
+	/// <summary>Describe-only: whether the stored UId resolves to a Sub-agent.</summary>
+	[JsonPropertyName("found")]
+	public bool Found { get; set; }
+
+	/// <summary>
+	/// Describe-only: whether the reading user could pick the Sub-agent in the designer; <c>null</c> when it is not found
+	/// or cannot be read.
+	/// </summary>
+	[JsonPropertyName("selectable")]
+	public bool? Selectable { get; set; }
+
+	/// <summary>
+	/// Describe-only: the inputs generated from the Sub-agent, each <c>{name, type, bound}</c>; kept as raw JSON because
+	/// a value is bound to them through <c>mappings</c>, never through this block.
+	/// </summary>
+	[JsonPropertyName("inputs")]
+	public List<JsonElement> Inputs { get; set; }
+
+	/// <summary>Describe-only: the outputs a later element may read - the fixed ones, then the Sub-agent's.</summary>
+	[JsonPropertyName("outputs")]
+	public List<string> Outputs { get; set; }
+
+	/// <summary>Describe-only: the status codes a <c>flows[].results</c> branch from the element takes, in the designer's order.</summary>
+	[JsonPropertyName("results")]
+	public List<string> Results { get; set; }
+
+	/// <summary>
+	/// Describe-only: whether the element's parameters match the Sub-agent's; <c>null</c> when the Sub-agent is not
+	/// found or cannot be read (unknown, never "out of sync").
+	/// </summary>
+	[JsonPropertyName("inSync")]
+	public bool? InSync { get; set; }
+
+	/// <summary>
+	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c> and <c>retyped</c> parameter names; kept
+	/// as raw JSON. Absent when <see cref="InSync"/> is <c>null</c>.
+	/// </summary>
+	[JsonPropertyName("drift")]
+	public JsonElement? Drift { get; set; }
+
+	/// <summary>
+	/// Describe-only: parameters created in the process whose tag names another Sub-agent or none (not a files slot);
+	/// they are still sent at run time.
+	/// </summary>
+	[JsonPropertyName("foreign")]
+	public List<string> Foreign { get; set; }
+
+	/// <summary>
+	/// The files slots with their bindings, in the write shape of a <c>files</c> entry plus the describe-only slot,
+	/// binding levels and issues of a Send email attachment row.
+	/// </summary>
+	[JsonPropertyName("files")]
+	public List<DescribedEmailAttachment> Files { get; set; }
 
 	/// <summary>
 	/// Anything the server reports inside this block that this model does not declare, so a field a later

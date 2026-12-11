@@ -1219,9 +1219,11 @@ public static class ManagerMap{
 			// in the suffix and need no entry.
 			// "sendchatmessage" is the Send chat message element's build token (ENG-96034); its data-id
 			// SendChatMessageUserTask ends in the suffix and needs no entry.
+			// "callcreatioai" is the Call Creatio.ai (Sub-agent) element's build token (ENG-108506); its data-id
+			// ExecuteIntentUserTask ends in the suffix and needs no entry.
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
 					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
-					or "fileprocessing" or "processfile" or "sendchatmessage" => EventType.UserTask,
+					or "fileprocessing" or "processfile" or "sendchatmessage" or "callcreatioai" => EventType.UserTask,
 			var i when i.StartsWith("intermediatecatchevent", StringComparison.Ordinal) => EventType.IntermediateCatchSignalEvent,
 			var i when i.StartsWith("intermediatethrowevent", StringComparison.Ordinal) => EventType.IntermediateThrowSignalEvent,
 			// every system/user action element ends with the "usertask" suffix and is an activity.
