@@ -22,4 +22,15 @@ public class UninstallAppCommand : BaseAppCommand<UninstallAppOptions>
 		base.ExecuteRemoteCommand(options);
 	}
 
+	/// <summary>
+	/// Creatio answers a refused uninstall with HTTP 200 and <c>success:false</c>: without reading the body,
+	/// the command printed "Done" and exited 0 while the application stayed installed.
+	/// </summary>
+	protected override void ProceedResponse(string response, UninstallAppOptions options) {
+		if (AppInstallerServiceResponse.TryGetRefusal(response, out string reason)) {
+			Logger.WriteError($"The environment refused to uninstall application '{options.Name}': {reason}");
+			CommandSuccess = false;
+		}
+	}
+
 }
