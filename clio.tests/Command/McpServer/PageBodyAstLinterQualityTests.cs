@@ -478,20 +478,6 @@ internal class PageBodyAstLinterQualityTests {
 	}
 
 	[Test]
-	[Description("A comparison code held in a local numeric constant raises numeric-comparison-type")]
-	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInLocalConstant() {
-		// Arrange
-		string body = Page("[" + Handler("usr.Filter", "const EQUAL = 3; const f = { comparisonType: EQUAL };") + "]");
-
-		// Act
-		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
-
-		// Assert
-		findings.Should().ContainSingle(because: "a constant bound to a number is the same bare number under a name")
-			.Which.Message.Should().Contain("from a local constant", because: "the finding says where the number comes from");
-	}
-
-	[Test]
 	[Description("A table member holding no number, an unknown member and the sdk.ComparisonType value raise no numeric-comparison-type")]
 	public void Lint_ShouldNotWarnNumericComparisonType_ForNamedValuesThroughTables() {
 		// Arrange
@@ -507,10 +493,11 @@ internal class PageBodyAstLinterQualityTests {
 		findings.Should().BeEmpty(because: "none of these reads a number the source bound locally");
 	}
 
+	[TestCase("const")]
 	[TestCase("var")]
 	[TestCase("let")]
-	[Description("A comparison code held in a var or let constant declared once and never written raises numeric-comparison-type, as a const does")]
-	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInVarOrLet(string keyword) {
+	[Description("A comparison code held in a local numeric constant declared once and never written raises numeric-comparison-type, whatever the keyword")]
+	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInLocalConstant(string keyword) {
 		// Arrange
 		string body = Page("[" + Handler("usr.Filter", keyword + " IS_NULL = 1; const f = { comparisonType: IS_NULL };") + "]");
 
@@ -562,6 +549,8 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("let OTHER = 3; OTHER++; const f = { comparisonType: OTHER };")]
 	[TestCase("var OTHER = 3; --OTHER; const f = { comparisonType: OTHER };")]
 	[TestCase("var WIRE = { Equal: 3 }; WIRE.Equal++; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; WIRE[key] = sdk.ComparisonType.Equal; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("const WIRE = { Equal: 3 }; WIRE.Nested.Equal = 1; const f = { comparisonType: WIRE.Equal };")]
 	[TestCase("var WIRE = { Equal: 3 }; WIRE = { Equal: sdk.ComparisonType.Equal }; const f = { comparisonType: WIRE.Equal };")]
 	[TestCase("var OTHER; OTHER = 3; const f = { comparisonType: OTHER };")]
 	[Description("A name bound twice, assigned, or incremented raises no numeric-comparison-type: only a name declared once and never written counts")]

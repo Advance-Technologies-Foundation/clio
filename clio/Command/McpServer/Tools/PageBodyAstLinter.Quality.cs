@@ -236,24 +236,17 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
-	// catch parameter. An assignment or `++`/`--` marks its target names as reassigned, and a write to `table.key`
-	// marks the table.
+	// catch parameter. An assignment or `++`/`--` marks its target names as reassigned (see MarkWritten).
 	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
 		switch (node) {
-			case AssignmentExpression {Left: MemberExpression {Object: Identifier {Name: var table}}}:
-				scan.Reassigned.Add(table);
-				break;
-			case UpdateExpression {Argument: MemberExpression {Object: Identifier {Name: var updatedTable}}}:
-				scan.Reassigned.Add(updatedTable);
-				break;
 			case AssignmentExpression assignment:
-				VisitBindingNames(assignment.Left, name => scan.Reassigned.Add(name), depth: 0);
+				MarkWritten(assignment.Left, scan);
 				break;
-			case UpdateExpression {Argument: Identifier {Name: var updated}}:
-				scan.Reassigned.Add(updated);
+			case UpdateExpression update:
+				MarkWritten(update.Argument, scan);
 				break;
 			case CatchClause {Param: not null} catchClause:
 				CountBindings(catchClause.Param, scan);
@@ -272,6 +265,21 @@ internal static partial class PageBodyAstLinter {
 		}
 		foreach (Node child in node.ChildNodes) {
 			CollectNumericBindings(child, scan, depth + 1);
+		}
+	}
+
+	// A member write (`WIRE.Equal`, `WIRE[key]`, `WIRE.A.B`) marks the name at the root of the chain; any other target
+	// marks the names it binds.
+	private static void MarkWritten(Node target, NumericBindingScan scan) {
+		if (target is not MemberExpression) {
+			VisitBindingNames(target, name => scan.Reassigned.Add(name), depth: 0);
+			return;
+		}
+		while (target is MemberExpression member) {
+			target = member.Object;
+		}
+		if (target is Identifier {Name: var root}) {
+			scan.Reassigned.Add(root);
 		}
 	}
 
