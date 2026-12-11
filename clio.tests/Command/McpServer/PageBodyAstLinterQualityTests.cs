@@ -555,6 +555,12 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("var OTHER; OTHER = 3; const f = { comparisonType: OTHER };")]
 	[TestCase("var OTHER = 3; for (OTHER of codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
 	[TestCase("let OTHER = 3; for (OTHER in codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; for (var OTHER of codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; for (var OTHER in codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var WIRE = { Equal: 3 }; [WIRE.Equal] = [sdk.ComparisonType.Equal]; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; ({ code: WIRE.Equal } = next); const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; [first, ...WIRE.Rest] = list; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var OTHER = 3; [OTHER = 1] = list; const f = { comparisonType: OTHER };")]
 	[Description("A name bound twice, assigned, or incremented raises no numeric-comparison-type: only a name declared once and never written counts")]
 	public void Lint_ShouldNotWarnNumericComparisonType_ForRebindableNames(string code) {
 		// Arrange

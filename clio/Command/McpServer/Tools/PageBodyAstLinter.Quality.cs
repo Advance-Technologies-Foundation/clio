@@ -275,18 +275,41 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
-	// A member write (`WIRE.Equal`, `WIRE[key]`, `WIRE.A.B`) marks the name at the root of the chain; any other target
-	// marks the names it binds.
-	private static void MarkWritten(Node target, NumericBindingScan scan) {
-		if (target is not MemberExpression) {
-			VisitBindingNames(target, name => scan.Reassigned.Add(name), depth: 0);
+	// The names a write target changes: a name, and for a member write (`WIRE.Equal`, `WIRE[key]`, `WIRE.A.B`) the name
+	// at the root of the chain, also where it sits inside a destructuring target (`[WIRE.Equal] = …`).
+	private static void MarkWritten(Node target, NumericBindingScan scan, int depth = 0) {
+		if (target is null || depth > MaxAstDepth) {
 			return;
 		}
-		while (target is MemberExpression member) {
-			target = member.Object;
-		}
-		if (target is Identifier {Name: var root}) {
-			scan.Reassigned.Add(root);
+		switch (target) {
+			case Identifier {Name: var name}:
+				scan.Reassigned.Add(name);
+				break;
+			case MemberExpression member:
+				Node root = member;
+				while (root is MemberExpression chain) {
+					root = chain.Object;
+				}
+				if (root is Identifier {Name: var rootName}) {
+					scan.Reassigned.Add(rootName);
+				}
+				break;
+			case ObjectPattern objectPattern:
+				foreach (Node property in objectPattern.Properties) {
+					MarkWritten(property is Property {Value: not null} keyed ? keyed.Value : property, scan, depth + 1);
+				}
+				break;
+			case ArrayPattern arrayPattern:
+				foreach (Node element in arrayPattern.Elements) {
+					MarkWritten(element, scan, depth + 1);
+				}
+				break;
+			case AssignmentPattern assignmentPattern:
+				MarkWritten(assignmentPattern.Left, scan, depth + 1);
+				break;
+			case RestElement restElement:
+				MarkWritten(restElement.Argument, scan, depth + 1);
+				break;
 		}
 	}
 
