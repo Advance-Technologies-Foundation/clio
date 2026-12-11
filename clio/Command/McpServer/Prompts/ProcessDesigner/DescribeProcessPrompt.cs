@@ -94,9 +94,9 @@ public static class DescribeProcessPrompt {
 		   source in the write shape plus the describe-only `slot`, `bindingLevels` and `issues`), and the
 		   describe-only `agentCaption`, `agentType`, `agentMode`, `agentStatus`, `found`, `selectable`, `inputs`
 		   (each with whether it is bound), `outputs`, `results` (the status codes a branch takes), `inSync` with
-		   `drift` (what a re-sync would change; a parameter tagged for another Sub-agent that the current one does not
-		   declare is in `drift.extra`) and `foreign` (the element's parameters with no Sub-agent tag, still sent at
-		   run time). `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
+		   `drift` (what a re-sync would change; a tagged parameter the Sub-agent does not declare is in `drift.extra`)
+		   and `foreign` (untagged parameters the Sub-agent does not declare; an input among them is still sent at run
+		   time). A parameter whose name the Sub-agent declares is in neither, whatever its tag: a re-sync adopts it. `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
 		   While `inSync` is true the block resubmits unchanged, the describe-only members ignored with a warning;
 		   while it is false, resubmitting it re-syncs the element; while it is absent, resubmitting it changes only
 		   `files` and reports that the re-sync was skipped. `get-guidance name=process-call-creatio-ai` owns the

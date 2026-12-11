@@ -533,7 +533,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, and inSync is null when the Sub-agent cannot be read.")]
+	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -548,8 +548,10 @@ public sealed class DescribeProcessToolTests {
 			because: "the contract routes the block to the guide that owns it");
 		prompt.Should().Contain("A `callCreatioAi` element (the designer's \"Call Creatio.ai\") carries its `creatioAi` block",
 			because: "the prompt lists every configuration block the tool reports");
-		prompt.Should().Contain("`inSync` is null when the Sub-agent cannot be read",
-			because: "an unreadable Sub-agent is unknown, not out of sync");
+		prompt.Should().Contain("`inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read",
+			because: "a missing or unreadable Sub-agent is unknown, not out of sync, and the member is then omitted");
+		prompt.Should().Contain("while it is absent, resubmitting it changes only",
+			because: "sending back the block of a missing or unreadable Sub-agent is a files-only edit, not a refusal");
 		prompt.Should().Contain("`results` (the status codes a branch takes)",
 			because: "the codes are what setFlowResults and flows[].results take");
 	}

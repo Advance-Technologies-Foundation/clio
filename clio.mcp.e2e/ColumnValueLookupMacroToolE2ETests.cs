@@ -36,10 +36,10 @@ public sealed class ColumnValueLookupMacroToolE2ETests {
 	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
 
 	/// <summary>
-	/// The create/modify floor this clio enforces (1.6.6.266, the Call Creatio.ai element). The column-value lookup macros arrived in
+	/// The create/modify floor this clio enforces (1.6.6.267, the Call Creatio.ai element). The column-value lookup macros arrived in
 	/// 1.6.6.186, but clio refuses create on a stand below its floor, so a lower pin would fail instead of being Ignored.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.266";
+	private const string MinimumPackageVersion = "1.6.6.267";
 
 	private const string Subject = "column-value lookup macro";
 

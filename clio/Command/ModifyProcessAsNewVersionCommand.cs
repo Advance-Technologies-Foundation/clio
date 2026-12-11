@@ -100,9 +100,9 @@ namespace Clio.Command;
 // setElement; the rationale is on CreateBusinessProcessOptions.
 // Raised to 1.6.6.187 by ENG-91849 for the timerStart element type and its timer block on addElement and the setTimer
 // operation; the rationale is on CreateBusinessProcessOptions.
-// Raised to 1.6.6.266 by ENG-108506 for the callCreatioAi element type and its creatioAi block on addElement /
+// Raised to 1.6.6.267 by ENG-108506 for the callCreatioAi element type and its creatioAi block on addElement /
 // setElement; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.266",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.267",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>

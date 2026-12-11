@@ -47,7 +47,7 @@ Sub-agents (Q14, the refusal lists candidates and the guide carries a read recip
 | R9 | `validate-process-graph` knows the `callcreatioai` build token. | clio |
 | R10 | The tool contracts name only the type, the block and the guide pointer, paid by swaps with no ceiling raise. | clio |
 | R11 | The guide `process-call-creatio-ai` owns every rule of the block. | clio-knowledge |
-| R12 | clio refuses a stand whose CrtProcessBuilder predates the block, with the install hint (floor raise to 1.6.6.266). | clio |
+| R12 | clio refuses a stand whose CrtProcessBuilder predates the block, with the install hint (floor raise to 1.6.6.267). | clio |
 
 ## Acceptance (clio side)
 

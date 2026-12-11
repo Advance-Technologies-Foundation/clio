@@ -3110,16 +3110,18 @@ public sealed class DescribedCreatioAi {
 
 	/// <summary>
 	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c> and <c>retyped</c> parameter names; kept
-	/// as raw JSON. A parameter tagged for another Sub-agent that the current one does not declare is in <c>extra</c>.
+	/// as raw JSON. A tagged parameter (for this or another Sub-agent) whose name the Sub-agent does not declare is in
+	/// <c>extra</c>; one whose name it declares is not drift, whatever its tag, since a re-sync adopts it.
 	/// Absent when <see cref="InSync"/> is <c>null</c>.
 	/// </summary>
 	[JsonPropertyName("drift")]
 	public JsonElement? Drift { get; set; }
 
 	/// <summary>
-	/// Describe-only: the element's parameters created in the process that carry no Sub-agent tag (not a files slot);
-	/// they are still sent at run time. A parameter tagged for another Sub-agent is not here: the next sync adopts it
-	/// when the current Sub-agent declares its name, and <see cref="Drift"/> lists it in <c>extra</c> otherwise.
+	/// Describe-only: the element's parameters created in the process that carry no Sub-agent tag and whose name the
+	/// Sub-agent does not declare (every untagged one when the Sub-agent is not found or cannot be read; never a files
+	/// slot). An input among them is still sent at run time. A tagged parameter the Sub-agent does not declare is in
+	/// <see cref="Drift"/> <c>extra</c> instead.
 	/// </summary>
 	[JsonPropertyName("foreign")]
 	public List<string> Foreign { get; set; }
