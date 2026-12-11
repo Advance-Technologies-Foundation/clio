@@ -169,13 +169,15 @@ public sealed class EmittedSchemaRequiredContractTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Every curated tool's required set matches the required set its emitted schema advertises, resident or not, because get-tool-contract is how an agent plans the call, the emitted schema is what the missing-argument filter enforces, and a disagreement makes the contract a documented lie (issue #965; create-app demanded a template-code its record defaults to AppFreedomUI).")]
+	[Description("Every curated tool's required set matches the required set its emitted schema advertises, resident or not, because get-tool-contract is how an agent or gateway plans and checks the call, the emitted schema is the args record clio binds, and a disagreement makes the contract a documented lie (issue #965; create-app demanded a template-code its record defaults to AppFreedomUI).")]
 	public void CuratedContracts_Should_AgreeWithEmittedSchema_ForEveryCuratedTool() {
 		// Arrange
 		McpToolInvokerRegistry registry = EmittedSchemaProbe.BuildProductionRegistry();
-		// Every curated tool, not only the resident ones: a long-tail tool reached through clio-run is still
-		// refused by McpToolErrorFilter when it omits a name its OWN emitted schema requires, and an agent or
-		// gateway that plans the call from get-tool-contract must see that same set, no more and no less.
+		// Every curated tool, not only the resident ones: a long-tail tool is reached through clio-run, and an
+		// agent or gateway that plans or checks the call from get-tool-contract must see the set the tool's own
+		// args record requires, no more and no less. McpToolErrorFilter does NOT enforce that inner set: it
+		// reads the protocol schema's top-level required, which for an args-record tool is ["args"], and
+		// clio-run always supplies args - so this comparison, not the filter, is what keeps the two in step.
 		string[] curatedTools = [.. registry.ToolNames
 			.Where(ToolContractCatalog.CuratedToolNames.Contains)
 			.OrderBy(name => name, StringComparer.Ordinal)];
