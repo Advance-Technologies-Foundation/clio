@@ -134,16 +134,8 @@ public class SetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	/// unparsed string would let this guard pass on a request the manager then saves without any change.
 	/// <see cref="SetEntitySchemaPropertiesCommand.ValidateOptions"/> populates the map before checking.
 	/// </remarks>
-	/// <summary>
-	/// Gets or sets the schema's "Use operation permissions" switch (<c>administratedByOperations</c>, stored as the
-	/// schema's D15 property). Not a CLI option: set-object-rights sets it when it turns operation permissions on or
-	/// off, because RightManagementService.SaveAdministratedObject changes only the running application's copy of the
-	/// switch and stores nothing. Omission preserves the current value.
-	/// </summary>
-	internal bool? AdministratedByOperations { get; set; }
-
 	internal bool HasAnyPropertyToSet =>
-		IsDBView.HasValue || UseLiveEditing.HasValue || AdministratedByOperations.HasValue || !string.IsNullOrWhiteSpace(PrimaryDisplayColumn)
+		IsDBView.HasValue || UseLiveEditing.HasValue || !string.IsNullOrWhiteSpace(PrimaryDisplayColumn)
 		|| !string.IsNullOrWhiteSpace(PrimaryColorColumn)
 		|| !string.IsNullOrWhiteSpace(Title)
 		|| ParsedTitleLocalizations is { Count: > 0 };

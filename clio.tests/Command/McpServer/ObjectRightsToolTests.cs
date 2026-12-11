@@ -268,6 +268,70 @@ public class ObjectRightsToolTests {
 		options.Revoke.Should().BeTrue(because: "the arguments map one to one");
 	}
 
+	// The facts a host reads for one call, by the catalog's rule: the entries whose argument value matches (or whose
+	// argument is absent, for a when-absent entry), and the widest of each fact among them; no match keeps the tool's.
+	private static (Clio.Command.McpServer.McpToolEffect Effect, Clio.Command.McpServer.McpToolEnvironmentImpact Impact)
+		FactsFor(params (string Argument, string Value)[] call) {
+		Clio.Command.McpServer.McpToolFactsReader.TryGet(SetObjectRightsTool.ToolName, out var facts).Should().BeTrue();
+		var matched = facts.ByArgument.Where(entry => call.Any(arg => arg.Argument == entry.Argument)
+				? call.Any(arg => arg.Argument == entry.Argument
+					&& string.Equals(arg.Value, entry.Value, StringComparison.OrdinalIgnoreCase))
+				: entry.WhenAbsent)
+			.ToList();
+		return matched.Count == 0
+			? (facts.Effect, facts.EnvironmentImpact)
+			: (matched.Max(entry => entry.Effect), matched.Max(entry => entry.EnvironmentImpact));
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 MINOR 5: set-object-rights rebuilds the environment (a configuration publish) only when it turns the operation-permissions switch; a plain grant is a change that rebuilds nothing, and exclusive and remove-row stay destroy.")]
+	public void SetObjectRightsFacts_ShouldRebuildOnlyWhenTheSwitchTurns() {
+		// Arrange
+		var none = Clio.Command.McpServer.McpToolEnvironmentImpact.None;
+		var change = Clio.Command.McpServer.McpToolEffect.Change;
+		var destroy = Clio.Command.McpServer.McpToolEffect.Destroy;
+
+		// Act
+		var grant = FactsFor(("operations", "read"));
+		var enable = FactsFor(("enable-operation-permissions", "true"));
+		var disable = FactsFor(("disable-operation-permissions", "true"));
+		var exclusive = FactsFor(("exclusive", "true"));
+		var removeRow = FactsFor(("remove-row", "true"));
+
+		// Assert
+		grant.Should().Be((change, none), because: "a grant without a switch flag saves rows only");
+		enable.Impact.Should().NotBe(none, because: "enabling stores the switch in the schema and publishes");
+		disable.Impact.Should().NotBe(none, because: "disabling stores the switch in the schema and publishes");
+		exclusive.Should().Be((destroy, none), because: "exclusive clears the operations on every other row, and publishes nothing");
+		removeRow.Should().Be((destroy, none), because: "removing a row can widen access, and publishes nothing");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M1: a call that turns the operation-permissions switch also saves the schema and publishes, so it gets the longer switch budget (room for seven requests) while each request keeps one attempt of at most 25 s, and the tool is declared ParentKillExtended like the other calls that build the configuration.")]
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	public void SetObjectRightsTool_ShouldUseTheSwitchBudget_WhenTheCallTurnsTheSwitch(bool enable, bool disable) {
+		// Arrange
+		SetObjectRightsArgs args = new("sandbox", "UsrFoo", "6a4c2f1e-8b3d-4e5a-9c7f-0d1e2b3a4c5d", "read",
+			EnableOperationPermissions: enable ? true : null, DisableOperationPermissions: disable ? true : null);
+
+		// Act
+		Clio.Command.ObjectRights.SetObjectRightsOptions options = SetObjectRightsTool.BuildOptions(args);
+
+		// Assert
+		options.TimeOut.Should().Be(25_000, because: "each designer request keeps the call's request timeout");
+		options.MaxAttempts.Should().Be(1, because: "a retry would multiply the wait");
+		options.CallBudget.Should().Be(SetObjectRightsTool.McpSwitchCallBudget);
+		(options.CallBudget!.Value.TotalMilliseconds).Should().BeGreaterThanOrEqualTo(8.0 * options.TimeOut,
+			because: "the row save, the schema save, its structure save, the publish and the read-backs must fit");
+		System.Reflection.CustomAttributeExtensions.GetCustomAttribute<Clio.Command.McpServer.McpToolExecutionAttribute>(
+				typeof(SetObjectRightsTool).GetMethod(nameof(SetObjectRightsTool.SetObjectRights))!)!
+			.BudgetPolicy.Should().Be(Clio.Command.McpServer.McpToolBudgetPolicy.ParentKillExtended,
+				because: "a call that publishes the configuration is declared like the other configuration builds");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("An MCP get-object-rights call fits the read deadline (120 s): one attempt of at most 30 s per request and a shared 90 s limit.")]

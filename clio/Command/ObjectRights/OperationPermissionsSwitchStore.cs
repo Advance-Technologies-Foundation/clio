@@ -1,25 +1,44 @@
 using System;
+using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
+using Clio.Common;
 using Clio.Common.ObjectRights;
 
 namespace Clio.Command.ObjectRights;
 
 /// <summary>What writing the stored "Use operation permissions" switch did.</summary>
 public enum OperationPermissionsSwitchStatus {
-	/// <summary>The schema layer already held the value, so nothing was saved.</summary>
+	/// <summary>The schema layer already held the value and nothing asked for a publish, so nothing was sent.</summary>
 	AlreadyStored,
 
 	/// <summary>The schema layer was saved with the value, published and read back holding it.</summary>
 	Stored,
 
-	/// <summary>The value could not be stored; <see cref="OperationPermissionsSwitchResult.Error"/> says why.</summary>
-	Failed
+	/// <summary>
+	/// The schema layer already held the value, but the rights service read the other one before the call, so the
+	/// configuration was published to rebuild the rights lists from the stored value.
+	/// </summary>
+	Published,
+
+	/// <summary>Nothing was stored: the layer could not be read, the save was refused, or the layer dropped the value.</summary>
+	NotStored,
+
+	/// <summary>The schema layer holds the value, but the publish that makes the rights service apply it failed.</summary>
+	StoredNotPublished,
+
+	/// <summary>The schema save got no answer (a timeout or a broken connection): the value may or may not be stored.</summary>
+	OutcomeUnknown
 }
 
 /// <summary>The outcome of writing the stored switch.</summary>
 /// <param name="Status">What the write did.</param>
-/// <param name="Error">Why it failed, display-safe and redacted; <see langword="null"/> unless it failed.</param>
-public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus Status, string Error = null);
+/// <param name="Error">Why it did not finish, display-safe and redacted; <see langword="null"/> when it finished.</param>
+public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus Status, string Error = null) {
+
+	/// <summary>Whether the switch is stored and published.</summary>
+	public bool Succeeded => Status is OperationPermissionsSwitchStatus.AlreadyStored
+		or OperationPermissionsSwitchStatus.Stored or OperationPermissionsSwitchStatus.Published;
+}
 
 /// <summary>
 /// Stores an object's "Use operation permissions" switch in its schema, where the platform keeps it.
@@ -35,43 +54,105 @@ public sealed record OperationPermissionsSwitchResult(OperationPermissionsSwitch
 /// </remarks>
 public interface IOperationPermissionsSwitchStore {
 	/// <summary>
-	/// Writes <paramref name="value"/> into the object's schema layer in <paramref name="packageName"/>: reads the layer,
-	/// and when it holds another value saves it through the entity schema designer, publishes, and reads it back.
+	/// Writes <paramref name="value"/> into the object's schema layer in the package: reads the layer; when it holds the
+	/// other value saves it through the entity schema designer and publishes; when it already holds the value publishes
+	/// only if <paramref name="publishWhenStored"/>; then reads the layer back.
 	/// </summary>
 	/// <param name="schemaName">The object's code.</param>
 	/// <param name="packageName">The package whose layer of the schema receives the switch.</param>
+	/// <param name="packageUId">The UId of that package.</param>
 	/// <param name="value">The switch value to store.</param>
-	/// <param name="options">The calling command's options (environment, timeouts).</param>
+	/// <param name="publishWhenStored">Publish even when the layer already holds the value: the rights service read
+	/// the other value before the call, so its lists were not rebuilt from the stored one.</param>
+	/// <param name="requestOptions">The call's timeout, attempts and retry delay, applied to every designer request.</param>
 	/// <returns>What the write did.</returns>
-	OperationPermissionsSwitchResult Write(string schemaName, string packageName, bool value,
-		RemoteCommandOptions options);
+	OperationPermissionsSwitchResult Write(string schemaName, string packageName, Guid packageUId, bool value,
+		bool publishWhenStored, CreatioRequestOptions requestOptions);
 }
 
 /// <inheritdoc />
-internal sealed class OperationPermissionsSwitchStore(IRemoteEntitySchemaColumnManager columnManager)
-	: IOperationPermissionsSwitchStore {
+internal sealed class OperationPermissionsSwitchStore(
+	IRemoteEntitySchemaDesignerClient designerClient,
+	IEntitySchemaPublisher publisher) : IOperationPermissionsSwitchStore {
+
+	internal const string PublishContext = "had its 'Use operation permissions' switch saved";
 
 	/// <inheritdoc />
-	public OperationPermissionsSwitchResult Write(string schemaName, string packageName, bool value,
-		RemoteCommandOptions options) {
+	public OperationPermissionsSwitchResult Write(string schemaName, string packageName, Guid packageUId, bool value,
+		bool publishWhenStored, CreatioRequestOptions requestOptions) {
+		RemoteCommandOptions options = ToRemoteOptions(requestOptions);
+		EntityDesignSchemaDto layer;
 		try {
-			EntitySchemaPropertiesInfo stored = columnManager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
-				Package = packageName, SchemaName = schemaName, Environment = options?.Environment
-			});
-			if (stored.AdministratedByOperations == value) {
-				return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.AlreadyStored);
-			}
-			// The designer reloads the layer after the save and fails when it does not hold the value, so a save the
-			// server answers with success but drops is reported as a failure here.
-			columnManager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
-				Package = packageName, SchemaName = schemaName, AdministratedByOperations = value,
-				Environment = options?.Environment
-			});
-			return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Stored);
-		} catch (Exception ex) when (ex is EntitySchemaDesignerException or ArgumentException
-			|| ObjectRightsSupport.IsServiceFailure(ex)) {
-			return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Failed,
-				ObjectRightsSupport.DisplayFailure(ex));
+			layer = ReadLayer(schemaName, packageUId, options);
+		} catch (Exception ex) when (IsDesignerFailure(ex)) {
+			return Result(OperationPermissionsSwitchStatus.NotStored, ex);
 		}
+		bool stored = layer.AdministratedByOperations == value;
+		if (stored && !publishWhenStored) {
+			return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.AlreadyStored);
+		}
+		if (!stored) {
+			layer.AdministratedByOperations = value;
+			Clio.Command.EntitySchemaDesigner.SaveDesignItemDesignerResponse response;
+			try {
+				response = designerClient.SaveSchema(layer, options);
+			} catch (Exception ex) when (IsDesignerFailure(ex)) {
+				// No answer to the save: it may have been stored. An answered refusal stored nothing.
+				return Result(ObjectRightsSupport.LeavesOutcomeUnknown(ex)
+					? OperationPermissionsSwitchStatus.OutcomeUnknown
+					: OperationPermissionsSwitchStatus.NotStored, ex);
+			}
+			try {
+				designerClient.SaveSchemaDbStructure(
+					response?.SchemaUId is { } uid && uid != Guid.Empty ? uid : layer.UId, options);
+			} catch (Exception ex) when (IsDesignerFailure(ex)) {
+				return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex);
+			}
+		}
+		try {
+			publisher.PublishSavedChanges(options, schemaName, PublishContext, ODataContractImpact.Unchanged);
+		} catch (Exception ex) when (IsDesignerFailure(ex)) {
+			return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex);
+		}
+		try {
+			if (ReadLayer(schemaName, packageUId, options).AdministratedByOperations != value) {
+				return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.NotStored,
+					$"the designer answered success, but the schema layer in package '{packageName}' still holds "
+					+ (value ? "OFF" : "ON"));
+			}
+		} catch (Exception ex) when (IsDesignerFailure(ex)) {
+			return Result(OperationPermissionsSwitchStatus.OutcomeUnknown, ex);
+		}
+		return new OperationPermissionsSwitchResult(stored
+			? OperationPermissionsSwitchStatus.Published
+			: OperationPermissionsSwitchStatus.Stored);
 	}
+
+	// The package's own layer only (no full hierarchy): that is where the save writes, and what it reads back.
+	private EntityDesignSchemaDto ReadLayer(string schemaName, Guid packageUId, RemoteCommandOptions options) {
+		EntityDesignSchemaDto schema = designerClient.GetSchemaDesignItem(new GetSchemaDesignItemRequestDto {
+				Name = schemaName, PackageUId = packageUId, UseFullHierarchy = false
+			}, options)?.Schema
+			?? throw new EntitySchemaDesignerException($"GetSchemaDesignItem returned no schema for '{schemaName}'.");
+		// The same normalisation as the column manager's load, so the save sends what its saves send.
+		schema.Columns = schema.Columns?.ToList() ?? [];
+		schema.InheritedColumns = schema.InheritedColumns?.ToList() ?? [];
+		schema.Indexes = schema.Indexes?.ToList() ?? [];
+		return schema;
+	}
+
+	// The call's own limits: on MCP one attempt of at most the call's request timeout. The publish keeps its own
+	// limit (EntitySchemaPublisher): it is a configuration build, which a request timeout would cut short.
+	private static RemoteCommandOptions ToRemoteOptions(CreatioRequestOptions requestOptions) {
+		CreatioRequestOptions source = requestOptions ?? new CreatioRequestOptions();
+		return new RemoteCommandOptions {
+			TimeOut = source.TimeOut, MaxAttempts = source.MaxAttempts, RetryDelay = source.RetryDelay
+		};
+	}
+
+	private static bool IsDesignerFailure(Exception ex) =>
+		ex is EntitySchemaDesignerException or ArgumentException || ObjectRightsSupport.IsServiceFailure(ex);
+
+	private static OperationPermissionsSwitchResult Result(OperationPermissionsSwitchStatus status, Exception ex) =>
+		new(status, ObjectRightsSupport.DisplayFailure(ex));
 }

@@ -375,4 +375,20 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		_infos.Should().Contain(line => line.Contains("role 'HR advisers'") && line.Contains("WIDENS"),
 			because: "its members gain create, edit and delete");
 	}
+
+	[Test]
+	[Description("Round 3 MINOR 1: when the All employees row above an internal grantee grants none of the named operations, the grant is not taken for access: a warning says its internal members do NOT get them.")]
+	public void Execute_ShouldWarn_WhenAllEmployeesAboveGrantsNoneOfTheOperations() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "R"), Row(Grantee, 1, "")));
+
+		// Act
+		int exitCode = _command.Execute(Options("edit"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the row is saved as asked");
+		Output.Should().Contain(line => line.Contains("it grants none of [edit], so the grantee's internal members do NOT get them")
+			&& line.Contains("--above") && line.Contains("--exclusive"),
+			because: "an internal member of the grantee is decided by the All employees row, which denies edit");
+	}
 }

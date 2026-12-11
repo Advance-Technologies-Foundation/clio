@@ -29,24 +29,38 @@ public sealed class SetObjectRightsTool(
 		"Valid: environment-name, entity-schema-name, grantee, operations, revoke, enable-operation-permissions, "
 		+ "disable-operation-permissions, exclusive, position, above, remove-row, package, preview.";
 
-	// The worker is killed at its budget (120 s by default, McpWorkerCallDispatcher.DefaultBudget), and a call makes up
-	// to six requests in sequence: the grantee lookup, the SysSchema lookup, the read, the external-role lookup (a move
-	// or a removal only), the save and the read-back. So each request gets one attempt of at most 25 s, all of them
-	// share a 100 s limit, and the save is sent only while 50 s are left for it and the read-back. A save that gets no
-	// answer is then still read back and reported as "may still be applied" before the kill, instead of being lost to it.
+	// The call is bounded as if it ran in a worker killed at the default budget (120 s,
+	// McpWorkerCallDispatcher.DefaultBudget). Today it runs in the server process (it is in no McpWorkerCohort list,
+	// and as a destructive tool the read-response deadline does not cut it off), so these limits are clio's own.
+	// A call without the switch makes up to six requests in sequence: the grantee lookup, the SysSchema lookup, the
+	// read, the external-role lookup (a move or a removal only), the save and the read-back. So each request gets one
+	// attempt of at most 25 s, all of them share a 100 s limit, and the save is sent only while 50 s are left for it and
+	// the read-back. A save that gets no answer is then still read back and reported as "may still be applied".
 	// The package binding adds reads before the save (the schema's package and the rights bindings, under the call's
 	// options, so they count against the window the save needs; the package lookups and the bound-row reads of
-	// bindings made by hand are not bounded) and the binding write after it, which is not under the budget: a kill there
-	// leaves the rights saved and the binding stale, and re-running the same call changes no row and binds them.
+	// bindings made by hand are not bounded) and the binding write after it, which is not under the budget: an
+	// interruption there leaves the rights saved and the binding stale, and re-running the same call binds them.
+	// A call that turns the switch (enable- or disable-operation-permissions) also stores it in the object's schema:
+	// the layer read, its save, its database structure save, the publish and the layer read-back, then the rights
+	// read-back — seven requests from the row save on, six from the switch store on. Each designer request keeps the
+	// call's one attempt of at most 25 s; the publish is a configuration build (BuildWorkspace +
+	// BuildChangedConfiguration) under EntitySchemaPublisher's own limit, since a request timeout would cut a build
+	// short. Such a call gets McpSwitchCallBudget (300 s): the row save is sent only while 7 × 25 s are left, the schema
+	// save only while 6 × 25 s are, so neither write starts when it cannot finish. The tool is declared
+	// ParentKillExtended, like the other tools whose call builds the configuration, so moving it into a worker would
+	// not kill it at 120 s mid-publish. A call interrupted during the publish leaves the switch stored and unpublished;
+	// re-running it sees get-object-rights read the old value and publishes.
 	internal const int McpRequestTimeoutMilliseconds = 25_000;
 
 	internal static readonly TimeSpan McpCallBudget = TimeSpan.FromSeconds(100);
+
+	internal static readonly TimeSpan McpSwitchCallBudget = TimeSpan.FromSeconds(300);
 
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
 		Lifetime = McpToolExecutionLifetime.PerCall,
 		OperationFamily = McpToolOperationFamily.None,
-		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillExtended,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
@@ -58,7 +72,7 @@ public sealed class SetObjectRightsTool(
 		"The rows are a priority list: a user in several roles gets the highest matching row, and a row with an operation cleared denies it to users for whom it is that row. A new row goes at the lowest priority; the result names the rows above the grantee's row. " +
 		"To make operations ONE role's alone (e.g. only HR can read/edit), grant them with exclusive=true (plus enable-operation-permissions when off): the role's row goes first and every other row, All employees included, has them cleared; a plain enabling grant keeps All employees with every operation ABOVE the new row, so it restricts nothing. " +
 		"To change where the grantee's row sits, pass grantee with ONE of position (0 = highest) or above (a role id whose single row it goes directly above): e.g. above All employees, so a narrower role's row decides first for its members. remove-row=true deletes the grantee's row: its members are then decided by the next matching row, which can WIDEN their access. Each is a call of its own (no operations, revoke or switch flag); the other rows keep their relative order and are renumbered 0..n-1. Preview first: it lists the rows before and after and every role, external roles included, whose access widens or narrows. " +
-		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration, which can take minutes; no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A revoke never turns them off; one that would leave no granting row is refused. " +
+		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration when that layer changes or the rights service still reads the old value (a publish can take minutes); no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A failure says exactly what was stored and published; re-running the same call repairs it. A revoke never turns them off; one that would leave no granting row is refused. " +
 		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
@@ -105,7 +119,9 @@ public sealed class SetObjectRightsTool(
 			Confirm = !preview,
 			TimeOut = McpRequestTimeoutMilliseconds,
 			MaxAttempts = 1,
-			CallBudget = McpCallBudget
+			CallBudget = (args.EnableOperationPermissions ?? false) || (args.DisableOperationPermissions ?? false)
+				? McpSwitchCallBudget
+				: McpCallBudget
 		};
 	}
 }

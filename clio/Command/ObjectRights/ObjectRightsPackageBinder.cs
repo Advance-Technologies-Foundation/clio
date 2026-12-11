@@ -26,13 +26,19 @@ public sealed record ExistingObjectRightsBinding(string BindingName, string Pack
 /// <param name="Existing">A binding of these rows found in another package or under another name; the call then
 /// writes no second one.</param>
 /// <param name="Refusal">Why nothing may be written; <see langword="null"/> when the target is usable.</param>
+/// <param name="OwnBindingHere">The object's own binding already lives in <paramref name="PackageName"/>, which is why
+/// a call that names no package uses it.</param>
+/// <param name="BasePackageLocked">No package was named and the schema's own package is locked, so the rows go to the
+/// CurrentPackageId package instead.</param>
 public sealed record ObjectRightsBindingTarget(
 	string PackageName,
 	Guid PackageUId,
 	string BindingName,
 	IReadOnlyList<string> SchemaPackages,
 	ExistingObjectRightsBinding Existing = null,
-	string Refusal = null) {
+	string Refusal = null,
+	bool OwnBindingHere = false,
+	bool BasePackageLocked = false) {
 
 	/// <summary>Whether the binding may be written.</summary>
 	public bool Refused => Refusal is not null;
@@ -188,8 +194,13 @@ internal sealed class ObjectRightsPackageBinder(
 			}
 			ExistingObjectRightsBinding existing = FindOtherBinding(bindings, schemaUId, package.PackageName, bindingName,
 				requestOptions);
+			bool ownBindingHere = bindings.Any(row =>
+				string.Equals(row.Name, bindingName, StringComparison.OrdinalIgnoreCase)
+				&& string.Equals(row.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase));
+			bool basePackageLocked = !named && ownElsewhere is null
+				&& !string.Equals(package.PackageName, basePackage, StringComparison.OrdinalIgnoreCase);
 			return new ObjectRightsBindingTarget(package.PackageName, package.PackageUId, bindingName, schemaPackages,
-				existing);
+				existing, OwnBindingHere: ownBindingHere, BasePackageLocked: basePackageLocked);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
 			return ObjectRightsBindingTarget.Refuse("the package to bind the operation permissions to could not be read: "
 				+ ObjectRightsSupport.DisplayFailure(ex));

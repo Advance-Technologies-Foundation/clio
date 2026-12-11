@@ -27,7 +27,7 @@ internal static class ObjectRightsBinderStub {
 	/// <summary>A switch store whose every write finds the value already stored, for the tests that are not about it.</summary>
 	internal static IOperationPermissionsSwitchStore SwitchStore() {
 		IOperationPermissionsSwitchStore store = Substitute.For<IOperationPermissionsSwitchStore>();
-		store.Write(default, default, default, default).ReturnsForAnyArgs(
+		store.Write(default, default, default, default, default, default).ReturnsForAnyArgs(
 			new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.AlreadyStored));
 		return store;
 	}

@@ -21,7 +21,7 @@ namespace Clio.Tests.Command.ObjectRights;
 [Property("Module", "Command")]
 public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptions> {
 
-	private const string GranteeText = "720b771c-e7a7-4f31-9cfb-52cd21c3739f";
+	private const string GranteeText = "6a4c2f1e-8b3d-4e5a-9c7f-0d1e2b3a4c5d";
 	private static readonly Guid Grantee = Guid.Parse(GranteeText);
 	private static readonly Guid AllEmployees = Guid.Parse("a29a3ba5-4b0d-de11-9a51-005056c00008");
 
@@ -372,26 +372,32 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 			because: "the All employees row the read synthesized is kept, so the save stores it");
 	}
 
+	private void StoreAnswers(OperationPermissionsSwitchStatus status, string error = null) =>
+		_switchStore.Write(default, default, default, default, default, default).ReturnsForAnyArgs(
+			new OperationPermissionsSwitchResult(status, error));
+
+	private void StoreReceived(bool value, bool publishWhenStored) =>
+		_switchStore.Received(1).Write("UsrFoo", ObjectRightsBinderStub.PackageName, Arg.Any<Guid>(), value,
+			publishWhenStored, Arg.Any<CreatioRequestOptions>());
+
 	[Test]
 	[Category("Unit")]
-	[Description("QA-045: turning operation permissions on stores the switch in the object's schema layer of the package that receives the rows, after the rows are saved and before the read-back: SaveAdministratedObject alone changes only the running application's copy.")]
+	[Description("QA-045: turning operation permissions on stores the switch in the object's schema layer of the package that receives the rows, after the rows are saved and before the read-back, and asks for a publish because get-object-rights read OFF before the call.")]
 	public void Execute_ShouldStoreTheSwitchInTheSchemaAfterTheRows_WhenEnabling() {
 		// Arrange
 		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
-		_switchStore.Write(default, default, default, default).ReturnsForAnyArgs(
-			new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Stored));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
 
 		// Act
 		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
 
 		// Assert
 		exitCode.Should().Be(0, because: "the rows were saved, the switch was stored and the read-back matches");
-		_switchStore.Received(1).Write("UsrFoo", ObjectRightsBinderStub.PackageName, true,
-			Arg.Any<Clio.Command.RemoteCommandOptions>());
+		StoreReceived(value: true, publishWhenStored: true);
 		Received.InOrder(() => {
 			_writer.Save(Arg.Any<ObjectRightsSnapshot>(), Arg.Any<ObjectRightsState>(), Arg.Any<CreatioRequestOptions>());
-			_switchStore.Write("UsrFoo", ObjectRightsBinderStub.PackageName, true,
-				Arg.Any<Clio.Command.RemoteCommandOptions>());
+			_switchStore.Write("UsrFoo", ObjectRightsBinderStub.PackageName, Arg.Any<Guid>(), true, true,
+				Arg.Any<CreatioRequestOptions>());
 			_binder.Bind(Arg.Any<ObjectRightsBindingTarget>(), "UsrFoo", Arg.Any<Guid>());
 		});
 		_infos.Should().Contain(m => m.Contains("stored ON in the object's schema layer in package 'UsrApp'"),
@@ -400,27 +406,121 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 	[Test]
 	[Category("Unit")]
-	[Description("QA-045: when storing the switch in the schema fails, the call fails, says operation permissions were NOT stored and the object is not restricted, and binds nothing.")]
-	public void Execute_ShouldFailAndBindNothing_WhenStoringTheSwitchFails() {
+	[Description("Round 3 M1: the switch store gets the call's own request timeout, attempts and retry delay, not fresh defaults.")]
+	public void Execute_ShouldPassTheCallsLimitsToTheStore_WhenEnabling() {
 		// Arrange
 		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
-		_switchStore.Write(default, default, default, default).ReturnsForAnyArgs(
-			new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Failed, "SaveSchema answered success: false"));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		_command.Execute(Options("read", o => {
+			o.EnableOperationPermissions = true; o.TimeOut = 25_000; o.MaxAttempts = 1; o.RetryDelay = 2;
+		}));
+
+		// Assert
+		_switchStore.Received(1).Write("UsrFoo", ObjectRightsBinderStub.PackageName, Arg.Any<Guid>(), true, true,
+			Arg.Is<CreatioRequestOptions>(r => r.TimeOut == 25_000 && r.MaxAttempts == 1 && r.RetryDelay == 2));
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M1: a call that turns the switch is refused before any write when its time limit cannot cover the row save, the schema save, the publish and the read-backs; the same limit would let a plain grant through.")]
+	public void Execute_ShouldSendNothing_WhenTheTimeLimitCannotCoverTheSwitchWrite() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => {
+			o.EnableOperationPermissions = true; o.TimeOut = 25_000; o.CallBudget = TimeSpan.FromSeconds(100);
+		}));
+
+		// Assert
+		exitCode.Should().Be(1, because: "a write that cannot finish within the call is not started");
+		ErrorContains("the schema save of the switch, its publish and the read-backs need",
+			because: "the refusal names what needs the time");
+		ErrorContains("nothing was changed", because: "nothing was sent");
+		NothingSaved();
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M2: turning operation permissions off stores OFF in the schema too, asking for a publish because get-object-rights read ON before the call.")]
+	public void Execute_ShouldStoreTheSwitchOff_WhenDisabling() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.Stored);
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the switch was stored OFF and read back OFF");
+		StoreReceived(value: false, publishWhenStored: true);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M2: a refused schema save fails the call, says the switch was NOT stored and nothing was published, warns that the running application may already treat the object as restricted, and binds nothing.")]
+	public void Execute_ShouldSayNotStoredAndRuntimeMayHoldIt_WhenTheSchemaSaveIsRefused() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.NotStored, "SaveSchema answered success: false");
 
 		// Act
 		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
 
 		// Assert
 		exitCode.Should().Be(1, because: "an object whose switch is not stored is not restricted");
-		ErrorContains("operation permissions were NOT stored ON", because: "the failure names what did not happen");
+		ErrorContains("switch was NOT stored ON", because: "the failure names what did not happen");
 		ErrorContains("SaveSchema answered success: false", because: "the designer's refusal reaches the caller");
-		ErrorContains("not restricted", because: "the caller must not take the object as restricted");
+		ErrorContains("Nothing was published", because: "the caller learns the publish did not run");
+		ErrorContains("may already treat the object as restricted by its rows until its next reload",
+			because: "SaveAdministratedObject already changed the running application's copy");
 		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("QA-045: a confirmed enable whose rows are already in place and that the rights service already reads ON still stores the switch, so a schema left holding OFF is brought in step.")]
+	[Description("Round 3 M2: a disable whose layer was stored OFF but whose publish failed says the layer holds OFF, the publish failed, the running application may already treat the object as open to all internal users, and that re-running repairs it.")]
+	public void Execute_ShouldSayStoredButNotPublished_WhenThePublishFailsOnADisable() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "RCED"), Row(AllEmployees, 1, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.StoredNotPublished, "BuildWorkspace failed");
+
+		// Act
+		int exitCode = _command.Execute(SwitchOptions(on: false));
+
+		// Assert
+		exitCode.Should().Be(1, because: "an unpublished switch is not in effect");
+		ErrorContains("was stored OFF in the object's schema layer in package 'UsrApp', but publishing the configuration failed: BuildWorkspace failed",
+			because: "the failure says what was stored and what failed");
+		ErrorContains("may already treat the object as open to all internal users",
+			because: "the disable already reached the running application");
+		ErrorContains("Run the same call again", because: "a re-run publishes what is missing");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M2: a schema save that got no answer says the switch may or may not be stored and names the reads that tell.")]
+	public void Execute_ShouldSayOutcomeUnknown_WhenTheSchemaSaveTimesOut() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.OutcomeUnknown, "The operation has timed out.");
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the outcome is unknown");
+		ErrorContains("got no answer", because: "the failure says no answer came");
+		ErrorContains("may or may not be stored", because: "the caller must not assume either way");
+		ErrorContains("get-entity-schema-properties package-name='UsrApp'", because: "the read that tells is named");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("QA-045: a confirmed enable whose rows are already in place and that the rights service already reads ON still checks the stored switch, without asking for a publish.")]
 	public void Execute_ShouldStoreTheSwitch_WhenRowsAreUnchangedAndEnableIsRequested() {
 		// Arrange
 		ObjectIs(Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
@@ -431,8 +531,27 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Assert
 		exitCode.Should().Be(0, because: "nothing about the rows has to change");
 		NothingSaved();
-		_switchStore.Received(1).Write("UsrFoo", ObjectRightsBinderStub.PackageName, true,
-			Arg.Any<Clio.Command.RemoteCommandOptions>());
+		StoreReceived(value: true, publishWhenStored: false);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 MINOR 3: when the unchanged-rows path stores or publishes the switch, it reads get-object-rights back and fails when the rights service still reads the old value.")]
+	public void Execute_ShouldFail_WhenUnchangedRowsPathPublishesButTheRightsServiceStillReadsOff() {
+		// Arrange
+		ObjectRightsInfo before = Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, ""));
+		ObjectIs(before, readBack: Info(false, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		_reader.GetObjectRights(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>())
+			.Returns(_ => before, _ => Info(false, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		StoreAnswers(OperationPermissionsSwitchStatus.Published);
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1, because: "a switch the rights service does not read is not in effect");
+		ErrorContains("get-object-rights reads operation permissions OFF", because: "the read-back decides");
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
 	}
 
 	[Test]
@@ -452,12 +571,51 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ErrorContains("'UsrHrApp'", because: "the refusal names the schema's own package");
 		ErrorContains("Nothing was changed", because: "the refusal comes before any write");
 		NothingSaved();
-		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default);
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("QA-045: a preview of an enable stores nothing and says the switch would be stored in the schema layer and the configuration published.")]
+	[Description("Round 3 MINOR 2: for a product object whose own package is locked the refusal names the real path, a replacing schema in an editable package.")]
+	public void Execute_ShouldNameTheReplacingSchemaPath_WhenTheBasePackageIsLocked() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"Custom", Guid.NewGuid(), ObjectRightsPackageBinder.BindingNameOf("UsrFoo"), ["CrtBase"],
+			BasePackageLocked: true));
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => o.EnableOperationPermissions = true));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the switch cannot be stored in 'Custom'");
+		ErrorContains("Its own package is locked (a product object)", because: "the cause is named");
+		ErrorContains("replacing schema of the object in an editable package", because: "the path that works is named");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 MINOR 2: when the rows are already bound in a package without a layer of the schema, the refusal names that binding as the reason another package cannot be named.")]
+	public void Execute_ShouldNameTheExistingBinding_WhenTheRowsAreBoundInAPackageWithoutALayer() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"UsrRights", Guid.NewGuid(), ObjectRightsPackageBinder.BindingNameOf("UsrFoo"), ["UsrHrApp"],
+			OwnBindingHere: true));
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => o.EnableOperationPermissions = true));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the switch cannot be stored in 'UsrRights'");
+		ErrorContains("already bound in 'UsrRights' (binding 'SysEntitySchemaOperationRight_UsrFoo')",
+			because: "the binding that pins the package is named");
+		ErrorContains("naming another package is refused while that binding exists", because: "the cause is named");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("QA-045 and round 3 MINOR 4: a preview of an enable stores nothing, and its facts — the same list the interactive confirmation shows — say the switch is also stored in the schema layer, when a publish runs, and that it can take minutes.")]
 	public void Execute_ShouldStoreNothing_WhenPreviewingAnEnable() {
 		// Arrange
 		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
@@ -469,9 +627,28 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(0, because: "a preview succeeds without writing");
-		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default);
-		_infos.Should().Contain(m => m.Contains("would be stored ON in the object's schema layer in package 'UsrApp'"),
-			because: "the preview names what the confirmed call stores and where");
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
+		_infos.Should().Contain(m => m.Contains("The switch is also stored ON in the object's schema layer in package 'UsrApp'")
+				&& m.Contains("if that layer holds the other value it is saved and the configuration published, which can take minutes"),
+			because: "the plan names what the confirmed call stores, where, and when it publishes");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 MINOR 4: the interactive confirmation of an enable lists the schema save and publish among its facts.")]
+	public void Execute_ShouldMentionTheSchemaSaveInTheConfirmation_WhenEnablingInteractively() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		_console.IsInteractive.Returns(true);
+		_console.Prompt(Arg.Any<string>()).Returns(false);
+
+		// Act
+		_command.Execute(Options("read", o => { o.EnableOperationPermissions = true; o.Confirm = false; }));
+
+		// Assert
+		_infos.Concat(_warnings).Should().Contain(m => m.Contains("The switch is also stored ON in the object's schema layer"),
+			because: "the person confirming sees that the call saves the schema and publishes");
+		NothingSaved();
 	}
 
 	[Test]

@@ -3,7 +3,7 @@ description: SaveAdministratedObject turns "Use operation permissions" on only i
 applies-to:
   - clio/Command/ObjectRights/OperationPermissionsSwitchStore.cs
   - clio/Command/ObjectRights/SetObjectRightsCommand.cs
-  - clio/Command/EntitySchemaDesigner/RemoteEntitySchemaColumnManager.cs
+  - clio/Command/EntitySchemaDesigner/EntitySchemaPublisher.cs
 ticket: QA-045
 date: 2026-12-11
 ---
