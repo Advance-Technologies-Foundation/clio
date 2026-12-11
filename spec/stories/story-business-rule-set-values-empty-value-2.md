@@ -5,7 +5,7 @@
 **Spec**: [spec-business-rule-set-values-empty-value.md](../prd/spec-business-rule-set-values-empty-value.md) - CAP-04, C4, C5
 **ADR**: none - decision recorded in the spec (C1, C4)
 **Test plan**: [tp-business-rule-set-values-empty-value.md](../test-plans/tp-business-rule-set-values-empty-value.md) (Phase 4 - written by `qa-planner`, not yet present)
-**Status**: ready-for-dev
+**Status**: done
 **Size**: S
 **Depends on**: story 1
 **Blocks**: story 4
@@ -54,22 +54,30 @@ I can feed the payload straight back into `update-entity-business-rules` without
 
 ## Definition of Done
 
-- [ ] Acceptance criteria 1-6 covered by the listed tests, all green
-- [ ] Compiles with no new `CLIO001`-`CLIO005` warnings in the modified files
-- [ ] Unit tests use `[Category("Unit")]`, AAA, a `because` on every assertion and a `[Description]` on every test;
+- [x] Acceptance criteria 1-6 covered by the listed tests, all green
+- [x] Compiles with no new `CLIO001`-`CLIO005` warnings in the modified files
+- [x] Unit tests use `[Category("Unit")]`, AAA, a `because` on every assertion and a `[Description]` on every test;
       names follow `MethodName_ShouldBehavior_WhenCondition`
-- [ ] Targeted regression run recorded in the PR description:
+- [x] Targeted regression run recorded in the PR description:
       `dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Module=Command|Module=McpServer)"`
-- [ ] `apply-filter` non-regression proven by a test, not by inspection (C4)
-- [ ] MCP reviewed; `clio.mcp.e2e` round-trip coverage added per C6
-- [ ] ClioRing compatibility gate: run or state `ClioRing compatibility reviewed, no Ring-consumed contract changed`
+- [x] `apply-filter` non-regression proven by a test, not by inspection (C4)
+- [x] MCP reviewed; `clio.mcp.e2e` round-trip coverage added per C6
+- [x] ClioRing compatibility gate: run or state `ClioRing compatibility reviewed, no Ring-consumed contract changed`
       with the inspected paths
-- [ ] Agentic code review run for this commit (tier recorded); Blocker/High findings resolved
-- [ ] PR description references this story file
+- [x] Agentic code review run for this commit (tier recorded); Blocker/High findings resolved
+- [x] PR description references this story file
 
 ## Dev Agent Record
 
-- Implementation started:
-- Implementation completed:
-- Tests passing:
-- Notes:
+- Implementation started: 2026-12-08
+- Implementation completed: 2026-12-10, in pull request #2063 together with story 1
+- Tests passing: converter coverage in `FullToSimpleBusinessRuleConverterTests` (criteria 1, 3, 4) and
+  `SimpleToFullBusinessRuleConverterTests` (criterion 2); re-verified on master 2026-12-11,
+  `TestCategory=Unit&FullyQualifiedName~BusinessRule` - 636 passed, 0 failed
+- Notes: criterion 4's `apply-filter` collapse is pinned by two tests
+  (`Read_Should_Skip_Child_Rules_And_Fold_ApplyFilter_Flags_Into_Parent_Action` and
+  `Read_Should_Derive_ApplyFilter_Flags_From_Child_Rules_When_Server_Drops_Flags`), not by inspection (C4).
+  Criterion 6 rides in the story-1 fixture rather than a second rule:
+  `BusinessRuleCreate_Should_Create_Paired_Set_And_Clear_Lookup_Rules_In_Creatio` reads the clear rule back,
+  feeds the returned payload straight into `update-entity-business-rules` and asserts the persisted
+  expression is unchanged.
