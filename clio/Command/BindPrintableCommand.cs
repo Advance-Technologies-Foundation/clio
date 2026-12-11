@@ -628,25 +628,12 @@ internal sealed class PrintableBinder(
 		List<string> problems = [];
 		List<string> bindings = [];
 		foreach (EntityPlan plan in plans.Where(plan => plan.Carried.Count > 0)) {
-			bool failed = false;
-			foreach (PrintableRow printable in plan.Carried) {
-				cancellationToken.ThrowIfCancellationRequested();
-				byte[] template;
-				try {
-					template = reader.ReadTemplate(printable.Id);
-				} catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException) {
-					throw Refuse($"The template of printable {Describe(printable)}, which binding '{plan.Report.Name}' already "
-						+ $"holds and this call would save again, could not be read: {DescribeCause(exception)}.");
-				}
-				TemplateCheck check = CheckTemplate(printable, template, hashes, quoteUntrusted: true);
-				if (check.Verdict != TemplateVerdict.Passed) {
-					problems.Add(check.Verdict == TemplateVerdict.Empty
-						? $"{Describe(printable)} has no template"
-						: $"{Describe(printable)} starts with {check.Prefix}");
-					failed = true;
-				}
-			}
-			if (failed) {
+			List<string> planProblems = plan.Carried
+				.Select(printable => CheckCarriedTemplate(plan, printable, hashes, cancellationToken))
+				.OfType<string>()
+				.ToList();
+			if (planProblems.Count > 0) {
+				problems.AddRange(planProblems);
 				bindings.Add(plan.Report.Name);
 			}
 		}
@@ -658,6 +645,26 @@ internal sealed class PrintableBinder(
 				+ "them out of the package (delete the binding pair with delete-data-binding-db, then bind the printables "
 				+ "to keep again), then run the command again.");
 		}
+	}
+
+	/// <summary>Reads and checks the template of one carried printable.</summary>
+	/// <returns><see langword="null"/> when it passes; otherwise the problem, naming the printable.</returns>
+	private string? CheckCarriedTemplate(EntityPlan plan, PrintableRow printable, Dictionary<Guid, string> hashes,
+		CancellationToken cancellationToken) {
+		cancellationToken.ThrowIfCancellationRequested();
+		byte[] template;
+		try {
+			template = reader.ReadTemplate(printable.Id);
+		} catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException) {
+			throw Refuse($"The template of printable {Describe(printable)}, which binding '{plan.Report.Name}' already "
+				+ $"holds and this call would save again, could not be read: {DescribeCause(exception)}.");
+		}
+		TemplateCheck check = CheckTemplate(printable, template, hashes, quoteUntrusted: true);
+		return check.Verdict switch {
+			TemplateVerdict.Passed => null,
+			TemplateVerdict.Empty => $"{Describe(printable)} has no template",
+			_ => $"{Describe(printable)} starts with {check.Prefix}"
+		};
 	}
 
 	private EntityPrintableBinding SaveEntity(CallScope call, EntityPlan plan, Dictionary<Guid, string> templateHashes,
