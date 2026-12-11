@@ -27,7 +27,7 @@ public sealed class SetObjectRightsTool(
 
 	internal const string ValidArguments =
 		"Valid: environment-name, entity-schema-name, grantee, operations, revoke, enable-operation-permissions, "
-		+ "disable-operation-permissions, position, above, remove-row, package, preview.";
+		+ "disable-operation-permissions, exclusive, position, above, remove-row, package, preview.";
 
 	// The worker is killed at its budget (120 s by default, McpWorkerCallDispatcher.DefaultBudget), and a call makes up
 	// to six requests in sequence: the grantee lookup, the SysSchema lookup, the read, the external-role lookup (a move
@@ -56,13 +56,14 @@ public sealed class SetObjectRightsTool(
 		"grantee is a SysAdminUnit id (roles/users; names are not unique); it must exist. " +
 		"A grant or revoke needs grantee and operations (read,create,edit,delete): nothing is granted by default. revoke=true clears the named operations on the role's row while KEEPING the row, as a deny. " +
 		"The rows are a priority list: a user in several roles gets the highest matching row, and a row with an operation cleared denies it to users for whom it is that row. A new row goes at the lowest priority; the result names the rows above the grantee's row. " +
+		"To make operations ONE role's alone (e.g. only HR can read/edit), grant them with exclusive=true (plus enable-operation-permissions when off): the role's row goes first and every other row, All employees included, has them cleared; a plain enabling grant keeps All employees with every operation ABOVE the new row, so it restricts nothing. " +
 		"To change where the grantee's row sits, pass grantee with ONE of position (0 = highest) or above (a role id whose single row it goes directly above): e.g. above All employees, so a narrower role's row decides first for its members. remove-row=true deletes the grantee's row: its members are then decided by the next matching row, which can WIDEN their access. Each is a call of its own (no operations, revoke or switch flag); the other rows keep their relative order and are renumbered 0..n-1. Preview first: it lists the rows before and after and every role, external roles included, whose access widens or narrows. " +
 		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). A revoke never turns them off; one that would leave no granting row is refused. " +
 		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
 	public ObjectRightsToolResponse SetObjectRights(
-		[Description("Parameters: environment-name, entity-schema-name (required); grantee and operations (required for a grant or revoke); grantee and one of position, above, remove-row (to move or remove a row); revoke, enable-operation-permissions, disable-operation-permissions, package, preview (optional).")]
+		[Description("Parameters: environment-name, entity-schema-name (required); grantee and operations (required for a grant or revoke); grantee and one of position, above, remove-row (to move or remove a row); revoke, enable-operation-permissions, disable-operation-permissions, exclusive, package, preview (optional).")]
 		[Required]
 		SetObjectRightsArgs args) {
 		// A long-tail tool reached through clio-run: the flat-argument classifier never sees this wrapped payload,
@@ -91,6 +92,7 @@ public sealed class SetObjectRightsTool(
 			Grantee = args.Grantee,
 			Operations = args.Operations,
 			Revoke = args.Revoke ?? false,
+			Exclusive = args.Exclusive ?? false,
 			EnableOperationPermissions = args.EnableOperationPermissions ?? false,
 			DisableOperationPermissions = args.DisableOperationPermissions ?? false,
 			Position = args.Position,
@@ -116,6 +118,7 @@ public sealed class SetObjectRightsTool(
 /// <param name="Revoke">Revoke instead of grant.</param>
 /// <param name="EnableOperationPermissions">Turn operation permissions on: with a grant, or alone.</param>
 /// <param name="DisableOperationPermissions">Turn operation permissions off, alone: no row changes.</param>
+/// <param name="Exclusive">Make the granted operations the grantee's alone.</param>
 /// <param name="Position">Move the grantee's row to this position, 0 the highest.</param>
 /// <param name="Above">Move the grantee's row directly above this role's row.</param>
 /// <param name="RemoveRow">Remove the grantee's row.</param>
@@ -151,6 +154,10 @@ public sealed record SetObjectRightsArgs(
 	[property: JsonPropertyName("disable-operation-permissions")]
 	[property: Description("Turn the object's operation permissions OFF, keeping every row as it is (default false): the object becomes available to ALL internal users, and external users have no access while it is off. A call of its own: not with grantee, operations or revoke.")]
 	bool? DisableOperationPermissions = null,
+
+	[property: JsonPropertyName("exclusive")]
+	[property: Description("With a grant (default false): make the named operations the grantee's ALONE. Its row moves to position 0 and every other row, All employees included, has them cleared (kept as a deny); other operations stay. Not with revoke, a row move or disable-operation-permissions.")]
+	bool? Exclusive = null,
 
 	[property: JsonPropertyName("position")]
 	[property: Description("Move the grantee's row to this position, 0 the highest priority; the other rows keep their relative order and are renumbered 0..n-1. A call of its own with grantee: not with operations, revoke, above, remove-row or a switch flag. A position past the last row is refused.")]

@@ -36,6 +36,9 @@ public sealed record RowLayoutRequest(RowLayoutKind Kind, int Position = 0, Guid
 /// <param name="DisableOperationPermissions">Turn operation permissions OFF. Always alone: it changes no row.</param>
 /// <param name="Layout">Move or remove the grantee's row; <see langword="null"/> for any other request. Always alone: no
 /// operation, revoke or switch flag goes with it.</param>
+/// <param name="Exclusive">A grant only: make the named operations the grantee's alone — its row moves to position 0
+/// and every other row has them cleared (kept as a deny), so no row above it grants them to everyone. Without it a
+/// grant only adds or changes the grantee's row, which a broader row above it can shadow.</param>
 public sealed record ObjectRightsChangeRequest(
 	Guid Grantee,
 	string GranteeName,
@@ -43,7 +46,8 @@ public sealed record ObjectRightsChangeRequest(
 	bool Revoke,
 	bool EnableOperationPermissions,
 	bool DisableOperationPermissions,
-	RowLayoutRequest Layout = null) {
+	RowLayoutRequest Layout = null,
+	bool Exclusive = false) {
 
 	/// <summary>The request only turns the switch: it names no grantee and no operation, so it changes no row.</summary>
 	public bool SwitchOnly => Grantee == Guid.Empty && (Operations is null || Operations.Count == 0);
@@ -145,8 +149,11 @@ public sealed record RoleAccessChange(
 /// <param name="AccessChanges">On a move or a removal of an administered object's row: every role whose members'
 /// operations change, external roles included, in the order of the rows read; on a removal also the removed role,
 /// whether or not its members' operations change.</param>
-/// <param name="RewritesAllRows">The save writes <see cref="After"/> as the object's complete row list (a move or a
-/// removal), so every row read back must match it.</param>
+/// <param name="RewritesAllRows">The save writes <see cref="After"/> as the object's complete row list (a move, a
+/// removal or an exclusive grant), so every row read back must match it.</param>
+/// <param name="RowSources">For an exclusive grant: per row of <see cref="After"/>, in its order, the row read that it
+/// rewrites, or <see langword="null"/> for a row the plan adds. The save then rewrites the read rows' positions and
+/// operations; <see langword="null"/> for every other plan.</param>
 public sealed record ObjectRightsPlan(
 	ObjectRightsState Before,
 	ObjectRightsState After,
@@ -159,7 +166,8 @@ public sealed record ObjectRightsPlan(
 	IReadOnlyList<RoleOperationRights> RowsAboveGrantee,
 	IReadOnlyList<int> DuplicatePositions,
 	IReadOnlyList<RoleAccessChange> AccessChanges = null,
-	bool RewritesAllRows = false) {
+	bool RewritesAllRows = false,
+	IReadOnlyList<RoleOperationRights> RowSources = null) {
 
 	/// <summary>The plan is refused and writes nothing.</summary>
 	public bool Refused => Refusal != ObjectRightsRefusal.None;
@@ -174,8 +182,8 @@ public sealed record ObjectRightsPlan(
 /// <summary>
 /// Computes the change one <c>set-object-rights</c> call makes to one object, without any I/O. The priority rule of
 /// the platform is respected: a grant or revoke never removes or reorders a row, a new row goes at the lowest priority,
-/// a row moves or goes only when the request asks for exactly that, and every transition that changes who can reach the
-/// object must be named in the request.
+/// a row moves or goes only when the request asks for exactly that (a move, a removal, or an exclusive grant), and every
+/// transition that changes who can reach the object must be named in the request.
 /// </summary>
 public interface IObjectRightsPlanner {
 	/// <summary>Plans <paramref name="request"/> against the object's current state.</summary>
@@ -188,7 +196,8 @@ public interface IObjectRightsPlanner {
 	/// <exception cref="ArgumentException">The request is not one the tool can make: a grant or revoke that names no
 	/// operation (nothing is implied by default), a switch-only request that turns the switch both on and off or neither,
 	/// a grant or revoke that asks to turn operation permissions off (that is its own request), or a move or a removal
-	/// that names operations, a revoke or a switch flag, or a move above the grantee's own row.</exception>
+	/// that names operations, a revoke or a switch flag, or a move above the grantee's own row, or an exclusive request
+	/// that is not a grant.</exception>
 	ObjectRightsPlan Plan(ObjectRightsState before, ObjectRightsChangeRequest request,
 		IReadOnlySet<Guid> externalUnits = null);
 }
@@ -229,6 +238,11 @@ public sealed class ObjectRightsPlanner : IObjectRightsPlanner {
 		ArgumentNullException.ThrowIfNull(request);
 		List<RoleOperationRights> rows = before.Roles.OrderBy(row => row.Position).ToList();
 		ObjectRightsState ordered = before with { Roles = rows };
+		if (request.Exclusive && (request.ChangesLayout || request.SwitchOnly || request.Revoke
+				|| request.DisableOperationPermissions)) {
+			throw new ArgumentException("An exclusive request is a grant: it names a grantee and operations, and no "
+				+ "revoke, row move or switch-off.", nameof(request));
+		}
 		if (request.ChangesLayout) {
 			return PlanLayout(ordered, rows, request, externalUnits ?? new HashSet<Guid>());
 		}
@@ -253,9 +267,65 @@ public sealed class ObjectRightsPlanner : IObjectRightsPlanner {
 			return Refuse(ordered, ObjectRightsRefusal.DuplicateGranteeRows,
 				granteeRows.Select(row => row.Position).ToArray());
 		}
+		if (request.Exclusive) {
+			return PlanExclusiveGrant(ordered, rows, granteeRows.SingleOrDefault(), request,
+				externalUnits ?? new HashSet<Guid>());
+		}
 		return request.Revoke
 			? PlanRevoke(ordered, rows, granteeRows.SingleOrDefault(), request)
 			: PlanGrant(ordered, rows, granteeRows.SingleOrDefault(), request);
+	}
+
+	// An exclusive grant: the grantee's row goes to position 0 with the named operations, and every other row follows
+	// in its order with them cleared — kept as a deny, never removed, so a member of the grantee who is also in another
+	// role still gets them from the grantee's row, and nobody else does (bar the "…any data" system operations). The
+	// rows are numbered 0..n-1 like the designer does after a move. An enable keeps the All employees row as an enabling
+	// grant does — read, or added when stored rows have none — so internal users keep the operations the grant does not
+	// name; only the named ones are cleared on it.
+	private static ObjectRightsPlan PlanExclusiveGrant(ObjectRightsState before, List<RoleOperationRights> rows,
+		RoleOperationRights granteeRow, ObjectRightsChangeRequest request, IReadOnlySet<Guid> externalUnits) {
+		bool enabling = !before.AdministratedByOperations;
+		Transitions transitions = enabling ? Transitions.EnableOperationPermissions : Transitions.None;
+		RoleOperationRights allEmployees = enabling && request.Grantee != SysAdminUnitIds.AllEmployees
+			? AllEmployeesRowToAdd(before, NextPosition(rows))
+			: null;
+		bool addsAllEmployees = allEmployees is not null;
+		ObjectRightsRefusal refusal = Check(transitions, request);
+		if (refusal != ObjectRightsRefusal.None) {
+			return Refuse(before, refusal, Array.Empty<int>(), enabling ? OtherRows(rows, request.Grantee) : null,
+				addsAllEmployees);
+		}
+		List<(RoleOperationRights Source, RoleOperationRights Row)> order = new() {
+			(granteeRow, (granteeRow
+				?? new RoleOperationRights(request.Grantee, request.GranteeName, 0, false, false, false, false))
+				.With(request.Operations, true))
+		};
+		order.AddRange(rows.Where(row => row != granteeRow).Select(row => (row, row.With(request.Operations, false))));
+		if (addsAllEmployees) {
+			order.Add((null, allEmployees.With(request.Operations, false)));
+		}
+		// Already in place: the grantee's row first with the operations and no other row granting them. Renumbering
+		// alone would rewrite rows the caller did not name.
+		if (!enabling && order.Select(entry => entry.Source).SequenceEqual(rows)
+			&& order.All(entry => entry.Row.GrantsSameAs(entry.Source))) {
+			return Unchanged(before);
+		}
+		List<RoleOperationRights> after = order.Select((entry, position) => entry.Row with { Position = position })
+			.ToList();
+		return new ObjectRightsPlan(before, new ObjectRightsState(true, after), ObjectRightsRefusal.None,
+			EnablesOperationPermissions: enabling,
+			DisablesOperationPermissions: false,
+			AddsGranteeRow: granteeRow is null,
+			AddsAllEmployeesRow: addsAllEmployees,
+			RowsBecomingEffective: enabling ? OtherRows(rows, request.Grantee) : Array.Empty<RoleOperationRights>(),
+			RowsAboveGrantee: Array.Empty<RoleOperationRights>(),
+			DuplicatePositions: Array.Empty<int>(),
+			// Off, the rows decided nothing before, so there is no change per role to compare with.
+			AccessChanges: enabling
+				? Array.Empty<RoleAccessChange>()
+				: AccessChanges(rows, after, externalUnits, Guid.Empty),
+			RewritesAllRows: true,
+			RowSources: order.Select(entry => entry.Source).ToArray());
 	}
 
 	private static ObjectRightsPlan PlanGrant(ObjectRightsState before, List<RoleOperationRights> rows,

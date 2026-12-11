@@ -948,6 +948,72 @@ public class RightManagementServiceClientTests {
 	}
 
 	[Test]
+	[Description("QA-045: SaveRows sends the planned rows as the complete list in planned order — a rewritten row keeps its read node and id with its position and four flags replaced, a row with no source is added without an id — and sends the switch ON.")]
+	public void SaveRows_ShouldRewriteOrderAndOperationsAndSwitch_WhenExclusiveGrantIsSaved() {
+		// Arrange
+		GetReturns(ObjectWithRows(false, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] {
+			new RoleOperationRights(Grantee, "HR advisers", 0, true, true, true, true),
+			new RoleOperationRights(Employees, "All employees", 1, false, false, false, false)
+		});
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeTrue(because: "the service acknowledged the save");
+		SavedObject().GetProperty("administratedByOperations").GetBoolean().Should().BeTrue(
+			because: "the plan turns operation permissions on");
+		JsonElement[] rows = SavedRows();
+		rows.Should().HaveCount(2, because: "the list sent is the list stored");
+		IsRowOf(rows[0], Grantee).Should().BeTrue(because: "the grantee's row is first");
+		rows[0].TryGetProperty("id", out _).Should().BeFalse(because: "a new row has no id");
+		rows[0].GetProperty("position").GetInt32().Should().Be(0, because: "it decides first");
+		rows[1].GetProperty("id").GetString().Should().Be("r0", because: "the All employees row is the read node");
+		rows[1].GetProperty("position").GetInt32().Should().Be(1, because: "it moves below the grantee");
+		new[] { "canRead", "canAppend", "canEdit", "canDelete" }
+			.Select(field => rows[1].GetProperty(field).GetBoolean())
+			.Should().AllBeEquivalentTo(false, because: "the named operations are cleared on it");
+		SavedObject().GetProperty("entitySchemaRecordDefRights").ValueKind.Should().Be(JsonValueKind.Null,
+			because: "the record rules are untouched");
+	}
+
+	[Test]
+	[Description("SaveRows refuses a source that is not one of the rows read, and sends nothing.")]
+	public void SaveRows_ShouldSendNothing_WhenASourceIsNotARowRead() {
+		// Arrange
+		GetReturns(ObjectWithRows(true, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] { read.Roles[0] with { CanDelete = false } });
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new[] { read.Roles[0] with { CanRead = false } }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeFalse(because: "the source does not match the rows read");
+		_savedPayload.Should().BeNull(because: "nothing is sent");
+	}
+
+	[Test]
+	[Description("SaveRows returns the service's in-band success:false as the save error.")]
+	public void SaveRows_ShouldReturnTheServiceError_WhenTheSaveIsRefused() {
+		// Arrange
+		GetReturns(ObjectWithRows(false, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		Post(SaveUrl).Returns("{\"success\":false,\"errorInfo\":{\"message\":\"Access denied\"}}");
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot,
+			new ObjectRightsState(true, new[] { read.Roles[0] }), new[] { read.Roles[0] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Error.Should().Contain("Access denied", because: "an in-band refusal fails the save");
+	}
+
+	[Test]
 	[Description("SaveRowLayout does not change the snapshot it was given.")]
 	public void SaveRowLayout_ShouldNotMutateSnapshot_WhenLayoutIsSaved() {
 		// Arrange

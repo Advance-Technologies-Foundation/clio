@@ -78,6 +78,18 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 		+ "permissions is refused.")]
 	public bool EnableOperationPermissions { get; set; }
 
+	/// <summary>
+	/// Make the named operations the grantee's alone: its row moves to position 0 and every other row has them cleared.
+	/// A grant only.
+	/// </summary>
+	[Option("exclusive", Required = false, HelpText =
+		"With a grant: make the named operations the grantee's ALONE. Its row moves to position 0 and every other row "
+		+ "(All employees included) has those operations cleared, kept as a deny, so no row above it grants them to "
+		+ "everyone; other operations stay. Without it a grant only adds or changes the grantee's row, and a broader "
+		+ "row above it (an enabling grant keeps All employees with every operation at the top) still decides first. "
+		+ "Not with --revoke, a row move or --disable-operation-permissions.")]
+	public bool Exclusive { get; set; }
+
 	/// <summary>Turn the object's operation permissions off; a call of its own that changes no row.</summary>
 	[Option("disable-operation-permissions", Required = false, HelpText =
 		"Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object "
@@ -158,7 +170,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		CreatioRequestOptions requestOptions = ObjectRightsCommandInput.RequestOptions(options, options.CallBudget);
 		ObjectRightsChangeRequest request = new(grantee, null, operations, options.Revoke,
-			options.EnableOperationPermissions, options.DisableOperationPermissions, layout);
+			options.EnableOperationPermissions, options.DisableOperationPermissions, layout, options.Exclusive);
 		// A call that only turns the switch names no grantee: there is no row of a role to change, so none is looked up.
 		if (!request.SwitchOnly) {
 			if (!ObjectRightsCommandInput.TryResolveUnitName(_granteeLookup, grantee, "grantee", requestOptions, _logger,
@@ -174,7 +186,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		// The effect of a move or a removal is named per role, external ones as such. The lookup runs only for a layout
 		// that will be written: a refusal or a no-op is decided by the rows alone, and while operation permissions are off
 		// the rows decide nothing, so there is no effect to name.
-		if (request.ChangesLayout && before.AdministratedByOperations && !plan.Refused && plan.Changes) {
+		if ((request.ChangesLayout || request.Exclusive) && before.AdministratedByOperations && !plan.Refused
+			&& plan.Changes) {
 			if (!TryFindExternalUnits(before, schemaName, requestOptions, out IReadOnlySet<Guid> externalUnits)) {
 				return 1;
 			}
@@ -235,9 +248,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (!ObjectRightsCommandInput.HasTimeToSave(requestOptions, change.SchemaName, _logger)) {
 			return 1;
 		}
-		ObjectRightsSaveResult save = plan.RewritesAllRows
-			? _writer.SaveRowLayout(fresh.Snapshot, plan.After, requestOptions)
-			: _writer.Save(fresh.Snapshot, plan.After, requestOptions);
+		ObjectRightsSaveResult save = plan.RowSources is not null
+			? _writer.SaveRows(fresh.Snapshot, plan.After, plan.RowSources, requestOptions)
+			: plan.RewritesAllRows
+				? _writer.SaveRowLayout(fresh.Snapshot, plan.After, requestOptions)
+				: _writer.Save(fresh.Snapshot, plan.After, requestOptions);
 		// After a failed save the read-back is one attempt as well: the object is checked once, and on MCP the answer
 		// still arrives within the call's budget.
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName,
@@ -277,6 +292,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 						_ => $"Move the row of grantee {GranteeLabel} above the row of {AnchorLabel} on {Label}."
 					};
 				}
+				if (Request.Exclusive) {
+					return $"Grant [{Operations}] to grantee {GranteeLabel} ALONE on {Label}: its row first, every other "
+						+ "row without them.";
+				}
 				string verb = Request.Revoke ? "Revoke" : "Grant";
 				return $"{verb} [{Operations}] for grantee {GranteeLabel} on {Label}.";
 			}
@@ -314,6 +333,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		if (switchOnly) {
 			return true;
+		}
+		if (options.Revoke && options.Exclusive) {
+			_logger.WriteError("Error: --exclusive applies to a grant: it makes the named operations the grantee's alone. "
+				+ "A revoke clears operations on the grantee's row only.");
+			return false;
 		}
 		if (options.Revoke && options.EnableOperationPermissions) {
 			_logger.WriteError("Error: --enable-operation-permissions applies to a grant; a revoke never turns operation "
@@ -358,9 +382,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			return false;
 		}
 		if (options.Operations is not null || options.Revoke || options.EnableOperationPermissions
-			|| options.DisableOperationPermissions) {
+			|| options.DisableOperationPermissions || options.Exclusive) {
 			_logger.WriteError("Error: --position, --above and --remove-row are a call of their own: they move or "
-				+ "remove the grantee's row and change no operation, so --operations, --revoke, "
+				+ "remove the grantee's row and change no operation, so --operations, --revoke, --exclusive, "
 				+ "--enable-operation-permissions and --disable-operation-permissions do not go with them. Make the grant, "
 				+ "the revoke or the switch change in a separate call.");
 			return false;
@@ -430,6 +454,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			return false;
 		}
 		bool namesRow = options.Grantee is not null || options.Operations is not null;
+		if (options.Exclusive && (!namesRow || options.DisableOperationPermissions)) {
+			_logger.WriteError("Error: --exclusive applies to a grant: pass it with --grantee and --operations (and "
+				+ "--enable-operation-permissions when the object does not use operation permissions yet).");
+			return false;
+		}
 		// Turning operation permissions off changes no row, so it is a call of its own: an argument about a row beside it
 		// would read as part of the change while nothing of it happens.
 		if (options.DisableOperationPermissions) {
@@ -559,6 +588,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (change.Request.ChangesLayout) {
 			return $"{granteeRow} is already where the call puts it";
 		}
+		if (change.Request.Exclusive) {
+			return $"{granteeRow} already has [{change.Operations}] and no other row grants them";
+		}
 		return change.Request.Revoke
 			? $"{granteeRow} already has none of [{change.Operations}]"
 			: $"{granteeRow} already has [{change.Operations}]";
@@ -578,8 +610,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			}
 			if (plan.AddsAllEmployeesRow) {
 				RoleOperationRights allEmployees = plan.After.Roles.First(row => row.GranteeId == SysAdminUnitIds.AllEmployees);
-				facts.Add($"An '{ObjectRightsSupport.Display(allEmployees.GranteeName)}' row with read/create/edit/delete is "
-					+ $"added at position {allEmployees.Position}, below the existing rows.");
+				facts.Add($"An '{ObjectRightsSupport.Display(allEmployees.GranteeName)}' row with "
+					+ $"{ObjectRightsSupport.FormatOperations(allEmployees)} is added at position {allEmployees.Position}, "
+					+ "below the existing rows.");
 			}
 		}
 		if (plan.DisablesOperationPermissions) {
@@ -596,10 +629,56 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (change.Request.ChangesLayout) {
 			return DescribeLayout(change);
 		}
+		if (change.Request.Exclusive) {
+			facts.AddRange(DescribeExclusive(change));
+			return facts;
+		}
 		facts.Add(DescribeGranteeRow(change));
 		if (plan.RowsAboveGrantee.Count > 0) {
 			facts.Add("Rows above the grantee's row, which decide first for a user who is also in those roles: "
 				+ $"{ObjectRightsSupport.FormatRows(plan.RowsAboveGrantee)}.");
+		}
+		string shadowed = DescribeAllEmployeesAbove(change);
+		if (shadowed is not null) {
+			facts.Add(shadowed);
+		}
+		return facts;
+	}
+
+	// QA-045: an enabling grant keeps (or adds) the All employees row with every operation above the grantee's new row,
+	// and every internal user is in All employees, so for an internal member of the grantee that row decides first and
+	// the grant restricts nothing. A fact about the rows, stated so the call is not taken for a restriction.
+	private static string DescribeAllEmployeesAbove(Change change) {
+		if (change.Request.Revoke || change.Request.Grantee == SysAdminUnitIds.AllEmployees) {
+			return null;
+		}
+		RoleOperationRights allEmployees = change.Plan.RowsAboveGrantee.FirstOrDefault(row =>
+			row.GranteeId == SysAdminUnitIds.AllEmployees && row.With(change.Request.Operations, true) == row);
+		return allEmployees is null
+			? null
+			: $"The row {ObjectRightsSupport.FormatRow(allEmployees)} is above the grantee's row and grants "
+				+ $"[{change.Operations}]: it decides first for every internal user, so this grant restricts nothing for "
+				+ "the grantee's internal members and keeps those operations open to all employees. To make them the "
+				+ "grantee's alone, run the grant again with --exclusive (its row goes first and every other row has them "
+				+ $"cleared), or move the row with --above {SysAdminUnitIds.AllEmployees} and revoke them from All "
+				+ "employees.";
+	}
+
+	// An exclusive grant rewrites the order and other rows' operations, so the operator sees the whole list before and
+	// after and, on an administered object, every role whose operations change.
+	private static IEnumerable<string> DescribeExclusive(Change change) {
+		ObjectRightsPlan plan = change.Plan;
+		List<string> facts = new() {
+			$"[{change.Operations}] become the grantee's alone: its row goes to position 0 and every other row has them "
+				+ "cleared (kept as a deny), so only its members get them, apart from holders of the '…any data' "
+				+ "system operations. Other operations are kept as they are.",
+			$"Rows before: {ObjectRightsSupport.FormatRows(plan.Before.Roles)}.",
+			$"Rows after: {ObjectRightsSupport.FormatRows(plan.After.Roles)}."
+		};
+		if (plan.RoleAccessChanges.Count > 0) {
+			facts.Add("What changes, for a member who is in no other role with a row (a member of several listed roles, "
+				+ "or of a parent role, can be decided by another row):");
+			facts.AddRange(plan.RoleAccessChanges.Select(DescribeAccessChange));
 		}
 		return facts;
 	}
@@ -691,6 +770,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				? $"{change.Label}: removed the row of grantee {change.GranteeLabel}.{NoStoredRowsNote(change.Plan)}"
 				: $"{change.Label}: moved the row of grantee {change.GranteeLabel} to position "
 					+ $"{change.GranteeRowAfter.Position}.";
+		}
+		if (change.Request.Exclusive) {
+			return $"{change.Label}: granted [{change.Operations}] to grantee {change.GranteeLabel} alone: its row is at "
+				+ "position 0 and no other row grants them"
+				+ (change.Plan.EnablesOperationPermissions ? "; operation permissions turned ON." : ".");
 		}
 		if (change.GranteeRowChanges) {
 			return $"{change.Label}: {(change.Request.Revoke ? "revoked" : "granted")} [{change.Operations}] for "

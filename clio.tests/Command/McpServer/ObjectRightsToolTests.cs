@@ -127,6 +127,27 @@ public class ObjectRightsToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("QA-045: exclusive binds from kebab-case JSON as a known argument and maps onto --exclusive, so an agent can make the named operations the grantee's alone in one call.")]
+	public void SetObjectRightsArgs_ShouldBindAndMapExclusive_WhenDeserializedWithMcpOptions() {
+		// Arrange
+		JsonSerializerOptions options = Clio.BindingsModule.CreateMcpSerializerOptions();
+
+		// Act
+		SetObjectRightsArgs args = JsonSerializer.Deserialize<SetObjectRightsArgs>(
+			"""{"environment-name":"sandbox","entity-schema-name":"UsrHrDocument","grantee":"11111111-1111-1111-1111-111111111111","operations":"read,edit","enable-operation-permissions":true,"exclusive":true}""",
+			options)!;
+		Clio.Command.ObjectRights.SetObjectRightsOptions mapped = SetObjectRightsTool.BuildOptions(args);
+
+		// Assert
+		args.ExtensionData.Should().BeNullOrEmpty(because: "exclusive is a known argument, not one the call refuses");
+		mapped.Exclusive.Should().BeTrue(because: "exclusive maps to --exclusive");
+		mapped.EnableOperationPermissions.Should().BeTrue(because: "the enable flag still maps alongside it");
+		SetObjectRightsTool.ValidArguments.Should().Contain("exclusive",
+			because: "an unknown-argument refusal lists every valid argument");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("below is not an argument of set-object-rights (a move down is position, or above the next row), so it lands in the overflow bag that refuses the call.")]
 	public void SetObjectRightsArgs_ShouldTreatBelowAsUnknown_WhenDeserializedWithMcpOptions() {
 		// Arrange
