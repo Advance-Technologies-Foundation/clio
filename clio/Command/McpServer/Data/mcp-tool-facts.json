@@ -471,9 +471,15 @@
       {"argument": "logo", "kind": "file", "access": "read"},
       {"argument": "menu-logo", "kind": "file", "access": "read"}
   ]},
-  "set-object-rights": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
-      {"argument": "preview", "value": "true", "effect": "read"},
-      {"argument": "remove-row", "value": "false", "when-absent": true, "effect": "change"}
+  "set-object-rights": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "disable-operation-permissions", "value": "false", "when-absent": true, "effect": "change", "rebuilds-environment": false},
+      {"argument": "disable-operation-permissions", "value": "true", "effect": "change", "rebuilds-environment": true},
+      {"argument": "enable-operation-permissions", "value": "false", "when-absent": true, "effect": "change", "rebuilds-environment": false},
+      {"argument": "enable-operation-permissions", "value": "true", "effect": "change", "rebuilds-environment": true},
+      {"argument": "exclusive", "value": "true", "effect": "destroy", "rebuilds-environment": false},
+      {"argument": "preview", "value": "true", "effect": "read", "rebuilds-environment": false},
+      {"argument": "remove-row", "value": "false", "when-absent": true, "effect": "change", "rebuilds-environment": false},
+      {"argument": "remove-row", "value": "true", "effect": "destroy", "rebuilds-environment": false}
   ]},
   "set-page-modal-size": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "set-record-rights": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [

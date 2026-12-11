@@ -3826,6 +3826,9 @@ public sealed class ApplicationSectionCreateServiceTests {
 			IServiceUrlBuilder serviceUrlBuilder, string sectionCode, string applicationId, string? preferredPackageUId,
 			int requestTimeout = Timeout.Infinite) => Package;
 
+		public IReadOnlyList<AppPackageReference> ReadApplicationPackages(IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder, string applicationId) => [Package];
+
 		public ApplicationInfoResult GetApplicationInfo(string environmentName, string? id, string? code,
 			AppPackageReference package) => applicationInfo;
 
