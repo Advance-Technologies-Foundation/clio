@@ -898,7 +898,8 @@ public sealed class DescribedElement {
 	/// their write shape, so while <c>inSync</c> is true the block is sent back unchanged; every other member is
 	/// describe-only and draws a warning there. Sending back a drifted block (<c>inSync</c> false) re-syncs the element;
 	/// with <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending it back changes
-	/// only <c>files</c> and reports that the re-sync was skipped. See <see cref="DescribedCreatioAi"/>.</para>
+	/// only <c>files</c> (and binds <c>CopilotRootSessionId</c> when the process has
+	/// <c>CopilotWorkflowRootSessionId</c>) and reports that the re-sync was skipped. See <see cref="DescribedCreatioAi"/>.</para>
 	/// </summary>
 	[JsonPropertyName("creatioAi")]
 	public DescribedCreatioAi CreatioAi { get; set; }
