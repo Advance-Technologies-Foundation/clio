@@ -1057,11 +1057,13 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		bool value = SwitchValue(change);
 		string state = SwitchState(value);
 		string package = $"package '{target.PackageName}'";
-		string runtime = rowsSent
+		// What the running application may hold, by what the schema layer holds after the failure.
+		string Runtime(string afterReload) => rowsSent
 			? $" The rows were saved, and with them the request to turn operation permissions {state}: the running "
 				+ $"application may already treat the object as {(value ? "restricted by its rows" : "open to all internal users")} "
-				+ $"until its next reload, which returns it to the stored {SwitchState(!value)}."
+				+ $"until its next reload, {afterReload}."
 			: "";
+		string runtime = Runtime($"which returns it to the stored {SwitchState(!value)}");
 		if (!ObjectRightsCommandInput.HasTimeFor(requestOptions, SwitchStoreRequests, change.SchemaName,
 				"schema save of the switch", "the schema save, its publish and the read-backs need",
 				$"the switch was not stored.{runtime} The rows are not bound", _logger)) {
@@ -1080,13 +1082,15 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
 					+ $"the object's schema layer in {package}, but publishing the configuration failed: {result.Error}. "
 					+ "The rights service applies the stored value only after a publish or the next reload, so "
-					+ $"get-object-rights may still read {SwitchState(!value)}; the rows are not bound.{runtime}{retry}");
+					+ $"get-object-rights may still read {SwitchState(!value)}; the rows are not bound."
+					+ $"{Runtime($"which applies the stored {state}")}{retry}");
 				return 1;
 			case OperationPermissionsSwitchStatus.OutcomeUnknown:
 				_logger.WriteError($"Error: {change.Label}: storing the 'Use operation permissions' switch {state} in the "
 					+ $"object's schema layer in {package} got no answer: {result.Error}. It may or may not be stored, and "
 					+ "nothing was published; the rows are not bound. Read the layer with get-entity-schema-properties "
-					+ $"package-name='{target.PackageName}' and the object with get-object-rights.{runtime}{retry}");
+					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
+					+ $"{Runtime("which applies whatever the layer holds")}{retry}");
 				return 1;
 			case OperationPermissionsSwitchStatus.Stored:
 				wrote = true;

@@ -497,6 +497,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 			because: "the failure says what was stored and what failed");
 		ErrorContains("may already treat the object as open to all internal users",
 			because: "the disable already reached the running application");
+		ErrorContains("until its next reload, which applies the stored OFF",
+			because: "the layer holds OFF, so a reload keeps the new value rather than returning to the old one");
 		ErrorContains("Run the same call again", because: "a re-run publishes what is missing");
 	}
 
