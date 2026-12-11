@@ -172,8 +172,25 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 			}
 			return;
 		}
-		// A successful registration returns a JSON object describing the provider.
 		if (IsJsonObject(response)) {
+			// A successful registration returns the provider: an object with its id (id, code and
+			// name; the casing depends on the Creatio runtime). Any other object is a refusal. A
+			// .NET Framework site, for example, answers a failed validation with
+			// {"Message":"OIDC discovery endpoint is not reachable."}.
+			if (!DescribesProvider(response)) {
+				CommandSuccess = false;
+				if (options.Format == IdentityOutputFormat.Json) {
+					Logger.WriteLine(IdentityOutput.Pretty(response));
+				}
+				else if (TryGetObjectMessage(response, out string refusal)) {
+					Logger.WriteError(refusal);
+				}
+				else {
+					Logger.WriteError("The server response does not describe a provider; the provider was NOT registered.");
+					Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
+				}
+				return;
+			}
 			if (options.Format == IdentityOutputFormat.Json) {
 				Logger.WriteLine(IdentityOutput.Pretty(response));
 			}
@@ -207,6 +224,41 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		catch (JsonException) {
 			return false;
 		}
+	}
+
+	/// <summary>
+	///     Tells whether a JSON object is a registered provider: it has a non-empty <c>id</c>.
+	///     The name is matched without regard to case, because the casing depends on the Creatio runtime.
+	/// </summary>
+	private static bool DescribesProvider(string rawObject) {
+		using JsonDocument document = JsonDocument.Parse(rawObject);
+		foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+			if (!string.Equals(property.Name, "id", StringComparison.OrdinalIgnoreCase)) {
+				continue;
+			}
+			if (property.Value.ValueKind == JsonValueKind.String) {
+				return !string.IsNullOrWhiteSpace(property.Value.GetString());
+			}
+			return property.Value.ValueKind == JsonValueKind.Number;
+		}
+		return false;
+	}
+
+	/// <summary>
+	///     Reads the first non-empty string <c>message</c> of a JSON object, whatever its casing.
+	/// </summary>
+	private static bool TryGetObjectMessage(string rawObject, out string message) {
+		message = null;
+		using JsonDocument document = JsonDocument.Parse(rawObject);
+		foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+			if (string.Equals(property.Name, "message", StringComparison.OrdinalIgnoreCase)
+				&& property.Value.ValueKind == JsonValueKind.String
+				&& !string.IsNullOrWhiteSpace(property.Value.GetString())) {
+				message = property.Value.GetString();
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static bool TryGetJsonStringMessage(string raw, out string message) {
