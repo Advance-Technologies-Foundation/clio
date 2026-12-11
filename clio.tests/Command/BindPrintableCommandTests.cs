@@ -1452,6 +1452,27 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 			because: "the last save of the shared binding is the one whose post-check covers the held printable");
 	}
 
+	[Test]
+	[Description("A shared binding whose later save stores another template for a printable an earlier entity checked fails the post-check, naming that printable.")]
+	public void Bind_Should_Fail_When_A_Shared_Binding_Template_Changed_Between_Saves() {
+		// Arrange
+		PrintableRow contact = _env.AddPrintable("Contact card");
+		PrintableRow account = _env.AddPrintable("Account card", entity: "Account");
+		_env.AddBinding(_env.Target, ReportSchema, "UsrSharedReports", [contact.Id, account.Id],
+			FakeEnvironment.FullShape(ReportSchema));
+		// Contact's save comes first; Account's later save of the same binding re-snapshots Contact's row.
+		_env.SnapshotTemplates[contact.Id] = Encoding.UTF8.GetBytes("another template");
+		_env.SnapshotTemplatesFromReportRead = 2;
+
+		// Act
+		string message = RefusalOf(() => BindIds(contact.Id, account.Id));
+
+		// Assert
+		message.Should().Contain(
+			$"the template of printable 'Contact card' ({contact.Id}) in binding 'UsrSharedReports' changed during the run",
+			because: "the later save re-snapshots the printable the earlier entity checked, and the post-check names it");
+	}
+
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("A printable the reused binding already holds whose template is a PDF or empty refuses the call before any save, naming the binding and the printable.")]
@@ -1573,6 +1594,9 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 		internal List<PrintableTablePartRow> TableParts { get; } = [];
 		internal Dictionary<Guid, byte[]> Templates { get; } = [];
 		internal Dictionary<Guid, byte[]> SnapshotTemplates { get; } = [];
+
+		/// <summary>The report snapshot read (1-based) from which <see cref="SnapshotTemplates"/> apply.</summary>
+		internal int SnapshotTemplatesFromReportRead { get; set; } = 1;
 		internal HashSet<Guid> SnapshotWithoutFile { get; } = [];
 		internal HashSet<Guid> SnapshotMissingRows { get; } = [];
 		internal List<PrintableSchemaBinding> Bindings { get; } = [];
@@ -1683,10 +1707,12 @@ public sealed class BindPrintableCommandTests : BaseCommandTests<BindPrintableOp
 			ReadSnapshotCalls.Add(new SnapshotCall(bindingName, idColumnUId, fileColumnUId));
 			PrintableSchemaBinding binding = TargetBinding(bindingName);
 			List<Guid> ids = binding is null ? [] : BoundIds[binding.UId].Where(id => !SnapshotMissingRows.Contains(id)).ToList();
+			bool replaced = ReadSnapshotCalls.Count(call => call.FileColumnUId != Guid.Empty) >= SnapshotTemplatesFromReportRead;
 			Dictionary<Guid, string> hashes = fileColumnUId == Guid.Empty
 				? []
 				: ids.Where(id => Templates.ContainsKey(id) && !SnapshotWithoutFile.Contains(id))
-					.ToDictionary(id => id, id => PrintableTestData.Sha256(SnapshotTemplates.GetValueOrDefault(id) ?? Templates[id]));
+					.ToDictionary(id => id, id => PrintableTestData.Sha256(
+						(replaced ? SnapshotTemplates.GetValueOrDefault(id) : null) ?? Templates[id]));
 			string modifiedOn = binding?.SchemaName == TableSchema ? TableModifiedRaw : ReportModifiedRaw;
 			return new PrintableBindingSnapshot(modifiedOn, ids, hashes);
 		}

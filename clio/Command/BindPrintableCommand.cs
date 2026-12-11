@@ -185,9 +185,12 @@ internal sealed class PrintableBinder(
 		(PrintablePackageInfo target, CallScope call, List<EntityPlan> plans, Dictionary<Guid, string> templateHashes,
 			IReadOnlyList<string> dependenciesBefore) = plan;
 		List<EntityPrintableBinding> results = [];
+		Dictionary<Guid, PrintableRow> checkedRows = plans.SelectMany(entityPlan => entityPlan.Printables.Concat(entityPlan.Carried))
+			.DistinctBy(row => row.Id)
+			.ToDictionary(row => row.Id);
 		// From the first save on, cancellation is ignored: stopping between two saves leaves half a pair.
 		foreach (EntityPlan entityPlan in plans) {
-			results.Add(SaveEntity(call, entityPlan, templateHashes, results, dependenciesBefore));
+			results.Add(SaveEntity(call, entityPlan, templateHashes, checkedRows, results, dependenciesBefore));
 		}
 		List<string> added = [];
 		List<string> removed = [];
@@ -527,15 +530,11 @@ internal sealed class PrintableBinder(
 		List<string> notDocx = [];
 		foreach (PrintableRow printable in printables) {
 			cancellationToken.ThrowIfCancellationRequested();
-			switch (CheckTemplate(printable, reader.ReadTemplate(printable.Id), hashes, quoteUntrusted: false)) {
-				case null:
-					break;
-				case TemplateEmpty:
-					empty.Add(printable);
-					break;
-				case string problem:
-					notDocx.Add($"{Describe(printable)} starts with {problem}");
-					break;
+			TemplateCheck check = CheckTemplate(printable, reader.ReadTemplate(printable.Id), hashes, quoteUntrusted: false);
+			if (check.Verdict == TemplateVerdict.Empty) {
+				empty.Add(printable);
+			} else if (check.Verdict == TemplateVerdict.NotDocx) {
+				notDocx.Add($"{Describe(printable)} starts with {check.Prefix}");
 			}
 		}
 		if (empty.Count > 0) {
@@ -550,25 +549,35 @@ internal sealed class PrintableBinder(
 		return hashes;
 	}
 
-	/// <summary>Marks an empty template in <see cref="CheckTemplate"/>'s answer.</summary>
-	private const string TemplateEmpty = "";
+	/// <summary>What <see cref="CheckTemplate"/> found in one template.</summary>
+	private enum TemplateVerdict {
+		/// <summary>A non-empty .docx document; its hash was added.</summary>
+		Passed,
+		/// <summary>No bytes.</summary>
+		Empty,
+		/// <summary>Bytes that are not a .docx document; <see cref="TemplateCheck.Prefix"/> quotes their start.</summary>
+		NotDocx
+	}
+
+	/// <summary>The verdict on one template, and the quoted start of the bytes when it is not a .docx document.</summary>
+	private sealed record TemplateCheck(TemplateVerdict Verdict, string? Prefix = null);
 
 	/// <summary>
-	/// Applies the template rule to one printable: a non-empty .docx document. Adds its hash when it passes.
+	/// Applies the template rule to one printable: a non-empty .docx document. Adds its hash when it passes. A template
+	/// the caller did not select is quoted as untrusted text.
 	/// </summary>
-	/// <returns><see langword="null"/> when it passes; <see cref="TemplateEmpty"/> when the template is empty; otherwise
-	/// the quoted start of the bytes. A template the caller did not select is quoted as untrusted text.</returns>
-	private static string? CheckTemplate(PrintableRow printable, byte[] template, Dictionary<Guid, string> hashes,
+	private static TemplateCheck CheckTemplate(PrintableRow printable, byte[] template, Dictionary<Guid, string> hashes,
 		bool quoteUntrusted) {
 		if (template.Length == 0) {
-			return TemplateEmpty;
+			return new TemplateCheck(TemplateVerdict.Empty);
 		}
 		if (PrintableDocumentFormat.Detect(template) != PrintableDocumentFormat.Docx) {
 			string prefix = PrintableDocumentFormat.QuotePrefix(template);
-			return quoteUntrusted ? SensitiveErrorTextRedactor.RedactUntrustedOrNull(prefix) ?? prefix : prefix;
+			return new TemplateCheck(TemplateVerdict.NotDocx,
+				quoteUntrusted ? SensitiveErrorTextRedactor.RedactUntrustedOrNull(prefix) ?? prefix : prefix);
 		}
 		hashes[printable.Id] = PrintableDocumentFormat.Sha256(template);
-		return null;
+		return new TemplateCheck(TemplateVerdict.Passed);
 	}
 
 	/// <summary>
@@ -629,11 +638,11 @@ internal sealed class PrintableBinder(
 					throw Refuse($"The template of printable {Describe(printable)}, which binding '{plan.Report.Name}' already "
 						+ $"holds and this call would save again, could not be read: {DescribeCause(exception)}.");
 				}
-				string? problem = CheckTemplate(printable, template, hashes, quoteUntrusted: true);
-				if (problem is not null) {
-					problems.Add(problem == TemplateEmpty
+				TemplateCheck check = CheckTemplate(printable, template, hashes, quoteUntrusted: true);
+				if (check.Verdict != TemplateVerdict.Passed) {
+					problems.Add(check.Verdict == TemplateVerdict.Empty
 						? $"{Describe(printable)} has no template"
-						: $"{Describe(printable)} starts with {problem}");
+						: $"{Describe(printable)} starts with {check.Prefix}");
 					failed = true;
 				}
 			}
@@ -652,7 +661,8 @@ internal sealed class PrintableBinder(
 	}
 
 	private EntityPrintableBinding SaveEntity(CallScope call, EntityPlan plan, Dictionary<Guid, string> templateHashes,
-		IReadOnlyList<EntityPrintableBinding> completed, IReadOnlyList<string> dependenciesBefore) {
+		IReadOnlyDictionary<Guid, PrintableRow> checkedRows, IReadOnlyList<EntityPrintableBinding> completed,
+		IReadOnlyList<string> dependenciesBefore) {
 		PackageRef package = call.Package;
 		SaveTracker tracker = new(plan, completed, call.Warnings);
 		try {
@@ -672,7 +682,7 @@ internal sealed class PrintableBinder(
 			tracker.Step = SaveStep.PostCheck;
 			PrintableBindingSnapshot reportSnapshot = reader.ReadSnapshot(package.Name, plan.Report.Name,
 				ColumnUId(reportSchema, IdColumn), ColumnUId(reportSchema, FileColumn));
-			CheckReportSnapshot(plan, reportSnapshot, templateHashes);
+			CheckReportSnapshot(plan, reportSnapshot, templateHashes, checkedRows);
 			PrintableBindingSnapshot? tableSnapshot = null;
 			if (plan.Table is { } checkedTable) {
 				tableSnapshot = reader.ReadSnapshot(package.Name, checkedTable.Binding.Name,
@@ -835,7 +845,7 @@ internal sealed class PrintableBinder(
 	}
 
 	private static void CheckReportSnapshot(EntityPlan plan, PrintableBindingSnapshot snapshot,
-		Dictionary<Guid, string> templateHashes) {
+		Dictionary<Guid, string> templateHashes, IReadOnlyDictionary<Guid, PrintableRow> checkedRows) {
 		foreach (PrintableRow printable in plan.Printables.Concat(plan.Carried)) {
 			if (!snapshot.RowIds.Contains(printable.Id)) {
 				throw new PostCheckException(
@@ -855,8 +865,9 @@ internal sealed class PrintableBinder(
 		foreach (Guid id in plan.ReportIds.Where(id => !own.Contains(id) && templateHashes.ContainsKey(id))) {
 			if (!snapshot.FileHashes.TryGetValue(id, out string? stored)
 				|| !string.Equals(stored, templateHashes[id], StringComparison.OrdinalIgnoreCase)) {
+				string printable = checkedRows.TryGetValue(id, out PrintableRow? row) ? Describe(row) : $"'{id}'";
 				throw new PostCheckException(
-					$"the template of printable '{id}' in binding '{plan.Report.Name}' changed during the run; run again");
+					$"the template of printable {printable} in binding '{plan.Report.Name}' changed during the run; run again");
 			}
 		}
 	}

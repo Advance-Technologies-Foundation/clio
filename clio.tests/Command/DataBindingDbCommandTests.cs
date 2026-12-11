@@ -505,6 +505,41 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 			because: "the binding carries File");
 	}
 
+	/// <summary>Arranges an existing SysModuleReport binding whose stored columns include File or not, for a refresh.</summary>
+	private CreateDataBindingDbOptions ArrangeStoredSysModuleReportBinding(bool storedFile) {
+		ArrangeStoredPrintableBinding();
+		_schemaResponseJson = BuildSchemaResponseJson("SysModuleReport",
+			(PrintableIdColumnUId, "Id", 0), (PrintableNameColumnUId, "Name", 28), (PrintableFileColumnUId, "File", 13));
+		_bindingLookupResponseJson = BuildBindingLookupResponse("SysModuleReport", PrintableBindingName);
+		List<Dictionary<string, object?>> stored = [
+			StoredColumn(PrintableIdColumnUId, "Id", isKey: true, Guid.Parse("23018567-a13c-4320-8687-fd6f9e3699bd")),
+			StoredColumn(PrintableNameColumnUId, "Name", isKey: false, Guid.Parse("ddb3a1ee-07e8-4d62-b7a9-d0e618b00fbd"))
+		];
+		if (storedFile) {
+			stored.Add(StoredColumn(PrintableFileColumnUId, "File", isKey: false, FileTypeUId));
+		}
+		_storedColumnsJson = JsonSerializer.Serialize(new Dictionary<string, object> { ["rows"] = stored, ["success"] = true });
+		_entityIdProbeResponseJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}"}],"success":true}""";
+		return PrintableBindingOptions(refresh: true, schemaName: "SysModuleReport");
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("A refresh of a SysModuleReport binding warns that the package ships no template exactly when the stored binding does not carry File.")]
+	public void CreateDataBindingDb_Should_Warn_On_Refresh_Only_When_The_Printable_Binding_Does_Not_Carry_File(
+		bool storedFile) {
+		// Arrange
+		CreateDataBindingDbOptions options = ArrangeStoredSysModuleReportBinding(storedFile);
+
+		// Act
+		int result = _createCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "a refresh with a live row is saved");
+		LoggedWarnings().Count(warning => warning.Contains("does not carry binary column 'File'")).Should().Be(
+			storedFile ? 0 : 1, because: "a refresh keeps the stored columns, so only a stored binding without File ships no template");
+	}
+
 	[Test]
 	[Description("A binding of another schema that leaves out its binary column writes no warning: such columns (a setting's BinaryValue, a hidden legacy photo) are usually left out on purpose.")]
 	public void CreateDataBindingDb_Should_Not_Warn_About_A_Binary_Column_Of_Another_Schema() {
