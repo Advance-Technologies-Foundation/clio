@@ -127,6 +127,27 @@ public class ObjectRightsToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("QA-045: exclusive binds from kebab-case JSON as a known argument and maps onto --exclusive, so an agent can make the named operations the grantee's alone in one call.")]
+	public void SetObjectRightsArgs_ShouldBindAndMapExclusive_WhenDeserializedWithMcpOptions() {
+		// Arrange
+		JsonSerializerOptions options = Clio.BindingsModule.CreateMcpSerializerOptions();
+
+		// Act
+		SetObjectRightsArgs args = JsonSerializer.Deserialize<SetObjectRightsArgs>(
+			"""{"environment-name":"sandbox","entity-schema-name":"UsrHrDocument","grantee":"11111111-1111-1111-1111-111111111111","operations":"read,edit","enable-operation-permissions":true,"exclusive":true}""",
+			options)!;
+		Clio.Command.ObjectRights.SetObjectRightsOptions mapped = SetObjectRightsTool.BuildOptions(args);
+
+		// Assert
+		args.ExtensionData.Should().BeNullOrEmpty(because: "exclusive is a known argument, not one the call refuses");
+		mapped.Exclusive.Should().BeTrue(because: "exclusive maps to --exclusive");
+		mapped.EnableOperationPermissions.Should().BeTrue(because: "the enable flag still maps alongside it");
+		SetObjectRightsTool.ValidArguments.Should().Contain("exclusive",
+			because: "an unknown-argument refusal lists every valid argument");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("below is not an argument of set-object-rights (a move down is position, or above the next row), so it lands in the overflow bag that refuses the call.")]
 	public void SetObjectRightsArgs_ShouldTreatBelowAsUnknown_WhenDeserializedWithMcpOptions() {
 		// Arrange
@@ -245,6 +266,71 @@ public class ObjectRightsToolTests {
 			because: "the budget leaves room for the reads before the save and for the save plus its read-back");
 		options.Confirm.Should().BeTrue(because: "the host's approval of the call is the confirmation");
 		options.Revoke.Should().BeTrue(because: "the arguments map one to one");
+	}
+
+	// The facts a host reads for one call, by the catalog's rule: the entries whose argument value matches (or whose
+	// argument is absent, for a when-absent entry), and the widest of each fact among them; no match keeps the tool's.
+	private static (Clio.Command.McpServer.McpToolEffect Effect, Clio.Command.McpServer.McpToolEnvironmentImpact Impact)
+		FactsFor(params (string Argument, string Value)[] call) {
+		Clio.Command.McpServer.McpToolFactsReader.TryGet(SetObjectRightsTool.ToolName, out var facts).Should().BeTrue();
+		var matched = facts.ByArgument.Where(entry => call.Any(arg => arg.Argument == entry.Argument)
+				? call.Any(arg => arg.Argument == entry.Argument
+					&& string.Equals(arg.Value, entry.Value, StringComparison.OrdinalIgnoreCase))
+				: entry.WhenAbsent)
+			.ToList();
+		return matched.Count == 0
+			? (facts.Effect, facts.EnvironmentImpact)
+			: (matched.Max(entry => entry.Effect), matched.Max(entry => entry.EnvironmentImpact));
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 MINOR 5: set-object-rights rebuilds the environment (a configuration publish) only when it turns the operation-permissions switch; a plain grant is a change that rebuilds nothing, and exclusive and remove-row stay destroy.")]
+	public void SetObjectRightsFacts_ShouldRebuildOnlyWhenTheSwitchTurns() {
+		// Arrange
+		var none = Clio.Command.McpServer.McpToolEnvironmentImpact.None;
+		var change = Clio.Command.McpServer.McpToolEffect.Change;
+		var destroy = Clio.Command.McpServer.McpToolEffect.Destroy;
+
+		// Act
+		var grant = FactsFor(("operations", "read"));
+		var enable = FactsFor(("enable-operation-permissions", "true"));
+		var disable = FactsFor(("disable-operation-permissions", "true"));
+		var exclusive = FactsFor(("exclusive", "true"));
+		var removeRow = FactsFor(("remove-row", "true"));
+
+		// Assert
+		grant.Should().Be((change, none), because: "a grant without a switch flag saves rows only");
+		enable.Impact.Should().NotBe(none, because: "enabling stores the switch in the schema and publishes");
+		disable.Impact.Should().NotBe(none, because: "disabling stores the switch in the schema and publishes");
+		exclusive.Should().Be((destroy, none), because: "exclusive clears the operations on every other row, and publishes nothing");
+		removeRow.Should().Be((destroy, none), because: "removing a row can widen access, and publishes nothing");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 3 M1: a call that turns the operation-permissions switch also saves the schema and publishes, so it gets the longer switch budget (room for seven requests) while each request keeps one attempt of at most 25 s, and the tool is declared ParentKillExtended like the other calls that build the configuration.")]
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	public void SetObjectRightsTool_ShouldUseTheSwitchBudget_WhenTheCallTurnsTheSwitch(bool enable, bool disable) {
+		// Arrange
+		SetObjectRightsArgs args = new("sandbox", "UsrFoo", "6a4c2f1e-8b3d-4e5a-9c7f-0d1e2b3a4c5d", "read",
+			EnableOperationPermissions: enable ? true : null, DisableOperationPermissions: disable ? true : null);
+
+		// Act
+		Clio.Command.ObjectRights.SetObjectRightsOptions options = SetObjectRightsTool.BuildOptions(args);
+
+		// Assert
+		options.TimeOut.Should().Be(25_000, because: "each designer request keeps the call's request timeout");
+		options.MaxAttempts.Should().Be(1, because: "a retry would multiply the wait");
+		options.CallBudget.Should().Be(SetObjectRightsTool.McpSwitchCallBudget);
+		(options.CallBudget!.Value - Clio.Command.ObjectRights.OperationPermissionsSwitchStore.PublishCost)
+			.TotalMilliseconds.Should().BeGreaterThanOrEqualTo(9.0 * options.TimeOut,
+				because: "the reads before the row save, the row save, the store's designer requests, the read-back and the publish's own cost must fit");
+		System.Reflection.CustomAttributeExtensions.GetCustomAttribute<Clio.Command.McpServer.McpToolExecutionAttribute>(
+				typeof(SetObjectRightsTool).GetMethod(nameof(SetObjectRightsTool.SetObjectRights))!)!
+			.BudgetPolicy.Should().Be(Clio.Command.McpServer.McpToolBudgetPolicy.ParentKillExtended,
+				because: "a call that publishes the configuration is declared like the other configuration builds");
 	}
 
 	[Test]
