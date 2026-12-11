@@ -492,6 +492,7 @@ public class BindingsModule {
 		services.AddTransient<SysSettingsCommand>();
 		services.AddTransient<IDownloadSysSettingFileService, DownloadSysSettingFileService>();
 		services.AddTransient<DownloadSysSettingFileCommand>();
+		services.AddTransient<UpdateSysSettingDefinitionCommand>();
 		services.AddTransient<IPrintableFiles, PrintableFiles>();
 		services.AddTransient<IPrintableTemplateUploader, PrintableTemplateUploader>();
 		services.AddTransient<IPrintableTemplateDownloader, PrintableTemplateDownloader>();

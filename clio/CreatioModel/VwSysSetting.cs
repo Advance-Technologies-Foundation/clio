@@ -161,6 +161,13 @@ namespace CreatioModel
 		[SchemaProperty("GuidValue")]
 		public Guid GuidValue { get; set; }
 
+		/// <summary>
+		/// When the row was last written. Covers the Binary value too, which this model does not map, so a
+		/// definition change can prove it left every value row as it was.
+		/// </summary>
+		[SchemaProperty("ModifiedOn")]
+		public DateTime ModifiedOn { get; set; }
+
 	}
 }
 #pragma warning restore CS8618 // Non-nullable field is uninitialized.

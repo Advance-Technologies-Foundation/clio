@@ -42,7 +42,8 @@ public sealed class ApplyEnvironmentManifestCommandTests {
 		ILogger sink = logger ?? Substitute.For<ILogger>();
 		return new SysSettingsCommand(manager, sink, fileSystem ?? Substitute.For<IFileSystem>(),
 			new OperationCorrelationIdProvider(),
-			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()));
+			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()),
+			Substitute.For<IPackageEditabilityCheck>());
 	}
 
 	private const string ManifestPath = "manifest.yaml";

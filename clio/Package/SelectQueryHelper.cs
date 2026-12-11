@@ -17,6 +17,12 @@ internal static class SelectQueryHelper
 	internal const int TextDataValueType = 1;
 	internal const int IntDataValueType = 4;
 
+	/// <summary>
+	/// The start of the message of the <see cref="InvalidOperationException"/> thrown when the server answers a
+	/// SelectQuery with <c>success: false</c>.
+	/// </summary>
+	internal const string FailureMessagePrefix = "SelectQuery failed: ";
+
 	private static readonly JsonSerializerOptions JsonOptions = new()
 	{
 		PropertyNameCaseInsensitive = true
@@ -127,7 +133,7 @@ internal static class SelectQueryHelper
 		if (!response.Success)
 		{
 			throw new InvalidOperationException(
-				$"SelectQuery failed: {DescribeServerFailure(response.ErrorInfo?.Message, responseJson)}");
+				$"{FailureMessagePrefix}{DescribeServerFailure(response.ErrorInfo?.Message, responseJson)}");
 		}
 		return response;
 	}

@@ -23,7 +23,8 @@ public sealed class SysSettingGetTool(IToolCommandResolver commandResolver,
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Reads the value of a Creatio system setting by code. Returns the raw string value for the All Users default. " +
+	[Description("Reads the value of a Creatio system setting by code. Returns the raw string value for the All Users default, " +
+	             "and the setting's definition (id, name, description, value type, Lookup schema and flags) when it exists. " +
 	             "Returns empty value when the setting is not configured - an empty value always arrives with success:true; a rejected session is reported as success:false with an authentication error instead. Use list-sys-settings to discover available codes.")]
 	public SysSettingGetResult GetSysSetting(
 		[Description("Parameters: environment-name (required), code (required)")]
@@ -159,5 +160,48 @@ public sealed class SysSettingUpdateTool(IToolCommandResolver commandResolver,
 				failure.Category, failure.Cause, failure.RecoveryAction, failure.CorrelationId);
 		}
 		return command.TryUpdateSysSetting(args);
+	}
+}
+
+/// <summary>
+/// MCP tool surface for changing the properties of an existing Creatio system setting: name, description, caching
+/// flag and personal flag. Never changes the value.
+/// </summary>
+[McpServerToolType]
+public sealed class SysSettingDefinitionUpdateTool(IToolCommandResolver commandResolver,
+	ISysSettingFailureClassifier failures) {
+
+	internal const string UpdateSysSettingDefinitionToolName = "update-sys-setting-definition";
+
+	[McpServerTool(Name = UpdateSysSettingDefinitionToolName, ReadOnly = false, Destructive = true, Idempotent = true,
+		OpenWorld = false)]
+	[McpToolExecution(
+		Location = McpToolExecutionLocation.Worker,
+		Lifetime = McpToolExecutionLifetime.PerCall,
+		OperationFamily = McpToolOperationFamily.None,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		RequiresClientRequests = McpToolClientRequests.None,
+		SharedFileResource = McpToolSharedFileResource.None)]
+	[Description("Changes system setting properties. " +
+	             "Changes the name, description, caching or personal flag of an existing Creatio system setting by code. " +
+	             "Never changes the value (use update-sys-setting). " +
+	             "Refuses code, value-type, Lookup target and portal-flag changes, and turning caching on for " +
+	             "Binary/LongText/MaxSizeText/SecureText/Date/Time/DateTime. " +
+	             "When the setting ships in a package, see get-guidance name=sys-settings.")]
+	public SysSettingDefinitionUpdateResult UpdateSysSettingDefinition(
+		[Description("Parameters: environment-name, code (required); name, description, is-cacheable, is-personal (at least one); dry-run (optional)")]
+		[Required]
+		UpdateSysSettingDefinitionArgs args) {
+		SysSettingsCommand command;
+		try {
+			command = commandResolver.Resolve<SysSettingsCommand>(
+				new EnvironmentOptions { Environment = args.EnvironmentName });
+		} catch (Exception ex) {
+			SysSettingFailure failure = failures.CategorizeAndLog(ex, SysSettingsCommand.DefinitionOperationLabel);
+			return new SysSettingDefinitionUpdateResult(false, SysSettingDefinitionStatuses.Failed,
+				args.Code ?? string.Empty, Error: failure.Error, ErrorCategory: failure.Category,
+				Cause: failure.Cause, RecoveryAction: failure.RecoveryAction, CorrelationId: failure.CorrelationId);
+		}
+		return command.TryUpdateSysSettingDefinition(args);
 	}
 }
