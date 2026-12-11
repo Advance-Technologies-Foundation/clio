@@ -1,7 +1,7 @@
 {
   "library": "com.creatio.clio",
-  "libraryVersion": "1.15.326",
-  "sequence": 1015326000,
+  "libraryVersion": "1.15.329",
+  "sequence": 1015329000,
   "availableNames": [
     "administration",
     "agent-execution",
@@ -143,6 +143,7 @@
     "creatio.process-approval",
     "creatio.process-branch-conditions",
     "creatio.process-branch-conditions-details",
+    "creatio.process-call-creatio-ai",
     "creatio.process-custom-element-families",
     "creatio.process-custom-elements",
     "creatio.process-data-elements",
@@ -350,6 +351,7 @@
     "process-approval",
     "process-branch-conditions",
     "process-branch-conditions-details",
+    "process-call-creatio-ai",
     "process-custom-element-families",
     "process-custom-elements",
     "process-data-elements",
