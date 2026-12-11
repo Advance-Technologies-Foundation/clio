@@ -282,29 +282,42 @@ internal static partial class CreatioResponseError {
 			if (string.IsNullOrEmpty(message) || message.Length > MaxStructuredMessageLength) {
 				continue;
 			}
-			Match missing = MissingPropertyPattern().Match(message);
-			if (missing.Success) {
-				string property = missing.Groups["property"].Value;
-				string type = missing.Groups["type"].Success ? ShortTypeName(missing.Groups["type"].Value) : null;
-				return $"Creatio's OData model lacks property '{property}'"
-					+ (type is null ? string.Empty : $" of '{type}'")
-					+ $": {DescribeODataModelOutOfDate(type, property)}";
-			}
-			// "Could not find a property named" is the URI parser's wording (select, filters, order-by), which a write
-			// never sends; a write payload's unknown member reads "does not exist on type" instead.
-			Match unknown = forWrite
-				? PropertyDoesNotExistPattern().Match(message)
-				: UnknownPropertyPattern().Match(message);
-			if (unknown.Success) {
-				string property = unknown.Groups["property"].Value;
-				string type = ShortTypeName(unknown.Groups["type"].Value);
-				string where = forWrite ? "data" : "select, filters, expand or order-by";
-				return $"unknown property '{property}' on '{type}'. If '{property}' is a column added moments ago, "
-					+ $"{DescribeODataModelOutOfDate(type, property)} Otherwise the name is wrong: correct or remove "
-					+ $"that name in {where}.";
+			string fact = DescribeMissingProperty(message) ?? DescribeUnknownProperty(message, forWrite);
+			if (fact is not null) {
+				return fact;
 			}
 		}
 		return null;
+	}
+
+	// "is missing the property": the serializer's wording when the entity and the EDM model disagree mid-rebuild.
+	private static string DescribeMissingProperty(string message) {
+		Match missing = MissingPropertyPattern().Match(message);
+		if (!missing.Success) {
+			return null;
+		}
+		string property = missing.Groups["property"].Value;
+		string type = missing.Groups["type"].Success ? ShortTypeName(missing.Groups["type"].Value) : null;
+		return $"Creatio's OData model lacks property '{property}'"
+			+ (type is null ? string.Empty : $" of '{type}'")
+			+ $": {DescribeODataModelOutOfDate(type, property)}";
+	}
+
+	// "Could not find a property named" is the URI parser's wording (select, filters, order-by), which a write
+	// never sends; a write payload's unknown member reads "does not exist on type" instead.
+	private static string DescribeUnknownProperty(string message, bool forWrite) {
+		Match unknown = forWrite
+			? PropertyDoesNotExistPattern().Match(message)
+			: UnknownPropertyPattern().Match(message);
+		if (!unknown.Success) {
+			return null;
+		}
+		string property = unknown.Groups["property"].Value;
+		string type = ShortTypeName(unknown.Groups["type"].Value);
+		string where = forWrite ? "data" : "select, filters, expand or order-by";
+		return $"unknown property '{property}' on '{type}'. If '{property}' is a column added moments ago, "
+			+ $"{DescribeODataModelOutOfDate(type, property)} Otherwise the name is wrong: correct or remove "
+			+ $"that name in {where}.";
 	}
 
 	/// <summary>

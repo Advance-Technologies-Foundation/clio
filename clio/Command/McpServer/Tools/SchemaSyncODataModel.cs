@@ -135,21 +135,6 @@ internal static partial class SchemaSyncODataExpectations {
 	}
 
 	/// <summary>
-	/// Whether a column operation changes the OData contract; mirrors
-	/// <c>RemoteEntitySchemaColumnManager.ResolveODataContractImpact</c>, which decides whether the rebuild is requested.
-	/// </summary>
-	internal static bool ChangesContract(UpdateEntitySchemaOperationArgs operation) {
-		string action = operation.Action?.Trim() ?? string.Empty;
-		if (action.Equals("add", StringComparison.OrdinalIgnoreCase)
-			|| action.Equals("remove", StringComparison.OrdinalIgnoreCase)) {
-			return true;
-		}
-		return !string.IsNullOrWhiteSpace(operation.NewName)
-			|| !string.IsNullOrWhiteSpace(operation.ResolveType())
-			|| !string.IsNullOrWhiteSpace(operation.ReferenceSchemaName);
-	}
-
-	/// <summary>
 	/// The OData property an add, rename or retype makes selectable, or <see langword="null"/> for a remove (nothing
 	/// new to select) or a change OData does not see.
 	/// </summary>
@@ -162,6 +147,21 @@ internal static partial class SchemaSyncODataExpectations {
 		}
 		string? name = !string.IsNullOrWhiteSpace(operation.NewName) ? operation.NewName : operation.ResolveColumnName();
 		return ToODataProperty(name, operation.ResolveType() ?? existingType);
+	}
+
+	/// <summary>
+	/// Whether a column operation changes the OData contract; mirrors
+	/// <c>RemoteEntitySchemaColumnManager.ResolveODataContractImpact</c>, which decides whether the rebuild is requested.
+	/// </summary>
+	internal static bool ChangesContract(UpdateEntitySchemaOperationArgs operation) {
+		string action = operation.Action?.Trim() ?? string.Empty;
+		if (action.Equals("add", StringComparison.OrdinalIgnoreCase)
+			|| action.Equals("remove", StringComparison.OrdinalIgnoreCase)) {
+			return true;
+		}
+		return !string.IsNullOrWhiteSpace(operation.NewName)
+			|| !string.IsNullOrWhiteSpace(operation.ResolveType())
+			|| !string.IsNullOrWhiteSpace(operation.ReferenceSchemaName);
 	}
 
 	/// <summary>The top-level warning for one entity OData did not confirm (APD-20112 AC-3).</summary>

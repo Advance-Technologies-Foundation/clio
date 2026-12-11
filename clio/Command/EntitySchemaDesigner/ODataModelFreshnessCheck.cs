@@ -109,8 +109,7 @@ internal sealed class ODataModelFreshnessCheck(
 		reportStage ??= static _ => { };
 		List<ODataModelExpectation> pending = [.. expectations];
 		Stopwatch stopwatch = Stopwatch.StartNew();
-		bool statusReadable = false;
-		bool statusUnsupported = false;
+		BuildStatus status = new();
 		bool reRequested = false;
 		reportStage($"odata-model: checking {string.Join(", ", pending.Select(e => e.EntityName))}");
 		for (int attempt = 0; attempt <= PollAttemptCount && pending.Count > 0; attempt++) {
@@ -120,25 +119,49 @@ internal sealed class ODataModelFreshnessCheck(
 				}
 				retryDelay.Wait(PollInterval);
 			}
-			bool? running = statusUnsupported ? null : ReadBuildRunning();
-			if (running is null) {
-				// Unknown, not idle: the platform has no such method or the read failed. The probe still decides.
-				statusUnsupported = true;
-			} else {
-				statusReadable = true;
-			}
-			if (running == true) {
+			if (ReadBuildRunning(status) == true) {
 				continue;
 			}
-			pending.RemoveAll(IsFresh);
-			if (pending.Count > 0 && attempt == ReRequestAfterAttempt && !reRequested) {
-				reRequested = true;
-				reportStage("odata-model: still stale, requesting one more OData rebuild");
-				RequestBuild();
-			}
+			// The re-request round is reached once, so the rebuild is requested at most once.
+			reRequested |= ProbeAndReRequest(pending, attempt, reportStage);
 		}
 		stopwatch.Stop();
-		return new ODataModelFreshness(pending.Count == 0, pending, statusReadable, reRequested, stopwatch.Elapsed);
+		return new ODataModelFreshness(pending.Count == 0, pending, status.Readable, reRequested, stopwatch.Elapsed);
+	}
+
+	/// <summary>What the status method has said so far during one check.</summary>
+	private sealed class BuildStatus {
+		/// <summary>It answered with a usable value at least once.</summary>
+		public bool Readable { get; set; }
+
+		/// <summary>It gave no usable answer once; it is not asked again during this check.</summary>
+		public bool Unsupported { get; set; }
+	}
+
+	// The status read is an optimisation only: an unknown answer is remembered and the probe still decides.
+	private bool? ReadBuildRunning(BuildStatus status) {
+		if (status.Unsupported) {
+			return null;
+		}
+		bool? running = ReadBuildRunning();
+		if (running is null) {
+			status.Unsupported = true;
+		} else {
+			status.Readable = true;
+		}
+		return running;
+	}
+
+	// Drops every fresh expectation; on the re-request round, with some still stale, requests one more rebuild.
+	// Returns whether it requested one.
+	private bool ProbeAndReRequest(List<ODataModelExpectation> pending, int attempt, Action<string> reportStage) {
+		pending.RemoveAll(IsFresh);
+		if (attempt != ReRequestAfterAttempt || pending.Count == 0) {
+			return false;
+		}
+		reportStage("odata-model: still stale, requesting one more OData rebuild");
+		RequestBuild();
+		return true;
 	}
 
 	private bool IsFresh(ODataModelExpectation expectation) {
@@ -173,7 +196,8 @@ internal sealed class ODataModelFreshnessCheck(
 				RunBuildTimeoutMs, maxAttempts: 1, delaySec: 0);
 			logger.WriteInfo("OData entities rebuild requested again: the OData model still lacked the published changes.");
 		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
-			logger.WriteWarning($"Requesting the OData entities rebuild again failed: {exception.Message}");
+			logger.WriteWarning(
+				$"Requesting the OData entities rebuild again failed: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
 		}
 	}
 }

@@ -800,18 +800,9 @@ public sealed class SchemaSyncTool(
 		string parentSchemaName, bool extendParent, string operationName, string tenantKey, RetryBudget retryBudget) {
 		try {
 			string context = $"{operationName} operation for schema '{op.SchemaName}'";
-			if (extendParent && !string.IsNullOrWhiteSpace(parentSchemaName)
-				&& !string.Equals(op.SchemaName, parentSchemaName, StringComparison.OrdinalIgnoreCase)) {
-				throw new InvalidOperationException(CreateEntitySchemaOptions.ReplacementNameMismatchMessage);
-			}
-			IReadOnlyDictionary<string, string> titleLocalizations = EntitySchemaLocalizationContract.RequireTitleLocalizations(
-				op.TitleLocalizations,
-				op.LegacyTitle,
-				context);
 			bool isLookup = string.Equals(operationName, CreateLookupOperationName, StringComparison.Ordinal);
-			if (isLookup) {
-				ModelingGuardrails.EnsureLookupColumnsDoNotShadowInheritedBaseLookupColumns(op.Columns);
-			}
+			IReadOnlyDictionary<string, string> titleLocalizations =
+				ValidateCreateRequest(op, parentSchemaName, extendParent, isLookup, context);
 
 			// Run the FULL convergent operation (classify → apply) inside the transient-network-retry wrapper
 			// (ENG-93374/ENG-93807). Every attempt — including the FIRST — starts by reading the current server
@@ -852,7 +843,8 @@ public sealed class SchemaSyncTool(
 			if (execution.ExitCode == CollisionExitCode && execution.CaughtException is null) {
 				return BuildCollisionResult(operationName, op.SchemaName, currentPlan, tenantKey);
 			}
-			if (execution.ExitCode == 0 && execution.CaughtException is null && oDataExpectation is not null) {
+			bool converged = execution.ExitCode == 0 && execution.CaughtException is null;
+			if (converged && oDataExpectation is not null) {
 				_oDataLedger.Add(tenantKey, oDataExpectation);
 			}
 
@@ -860,17 +852,9 @@ public sealed class SchemaSyncTool(
 			// reconciled, already-satisfied) — the registration service is idempotent by name, so this is
 			// safe to run on an already-existing schema whose registration might still be missing. Retried on
 			// its OWN scope so a registration flap never re-runs the (already applied) create/reconcile.
-			if (execution.ExitCode == 0 && execution.CaughtException is null && isLookup) {
-				OperationExecution registration = RunAttempts(() => {
-					ILookupRegistrationService registrationService =
-						commandResolver.Resolve<ILookupRegistrationService>(new EnvironmentOptions { Environment = args.EnvironmentName });
-					registrationService.EnsureLookupRegistration(
-						args.PackageName,
-						op.SchemaName,
-						EntitySchemaLocalizationContract.GetDefaultTitle(titleLocalizations, context));
-					return 0;
-				}, retryBudget);
-				execution = execution.Append(registration);
+			if (converged && isLookup) {
+				execution = execution.Append(
+					EnsureLookupRegistration(op, args, titleLocalizations, context, retryBudget));
 			}
 
 			return FinalizeResult(operationName, op.SchemaName, execution, tenantKey,
@@ -881,6 +865,40 @@ public sealed class SchemaSyncTool(
 			return BuildDeterministicFailureResult(operationName, op.SchemaName, ex, tenantKey);
 		}
 	}
+
+	/// <summary>
+	/// The deterministic checks of a create-lookup/create-entity before any server call: a replacement must keep the
+	/// parent's name, the title localizations must be valid, and a lookup's columns must not shadow BaseLookup's.
+	/// Throws on a violation; returns the validated title localizations.
+	/// </summary>
+	private static IReadOnlyDictionary<string, string> ValidateCreateRequest(SchemaSyncOperation op,
+		string parentSchemaName, bool extendParent, bool isLookup, string context) {
+		if (extendParent && !string.IsNullOrWhiteSpace(parentSchemaName)
+			&& !string.Equals(op.SchemaName, parentSchemaName, StringComparison.OrdinalIgnoreCase)) {
+			throw new InvalidOperationException(CreateEntitySchemaOptions.ReplacementNameMismatchMessage);
+		}
+		IReadOnlyDictionary<string, string> titleLocalizations = EntitySchemaLocalizationContract.RequireTitleLocalizations(
+			op.TitleLocalizations,
+			op.LegacyTitle,
+			context);
+		if (isLookup) {
+			ModelingGuardrails.EnsureLookupColumnsDoNotShadowInheritedBaseLookupColumns(op.Columns);
+		}
+		return titleLocalizations;
+	}
+
+	/// <summary>The Lookups registration step of a create-lookup, retried on its own scope.</summary>
+	private OperationExecution EnsureLookupRegistration(SchemaSyncOperation op, SchemaSyncArgs args,
+		IReadOnlyDictionary<string, string> titleLocalizations, string context, RetryBudget retryBudget) =>
+		RunAttempts(() => {
+			ILookupRegistrationService registrationService =
+				commandResolver.Resolve<ILookupRegistrationService>(new EnvironmentOptions { Environment = args.EnvironmentName });
+			registrationService.EnsureLookupRegistration(
+				args.PackageName,
+				op.SchemaName,
+				EntitySchemaLocalizationContract.GetDefaultTitle(titleLocalizations, context));
+			return 0;
+		}, retryBudget);
 
 	/// <summary>
 	/// Builds the failure result for a deterministic (non-transient, never-retried) exception on an operation
