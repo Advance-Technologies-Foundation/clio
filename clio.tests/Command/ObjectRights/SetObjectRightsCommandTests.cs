@@ -445,6 +445,81 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 	[Test]
 	[Category("Unit")]
+	[Description("Round 5 item 1: re-running the same enable on an object whose layer and get-object-rights already read ON and whose rows are in place (a server that died before the binding) saves no row, saves and publishes no schema, and binds the rows.")]
+	public void Execute_ShouldOnlyBindTheRows_WhenReRunOnAStoredAndOnObject() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		Clio.Command.EntitySchemaDesigner.IRemoteEntitySchemaDesignerClient designer =
+			Substitute.For<Clio.Command.EntitySchemaDesigner.IRemoteEntitySchemaDesignerClient>();
+		designer.GetSchemaDesignItem(Arg.Any<Clio.Command.EntitySchemaDesigner.GetSchemaDesignItemRequestDto>(),
+				Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<Clio.Command.EntitySchemaDesigner.EntityDesignSchemaDto> {
+				Success = true,
+				Schema = new Clio.Command.EntitySchemaDesigner.EntityDesignSchemaDto { Name = "UsrFoo", AdministratedByOperations = true }
+			});
+		Clio.Command.EntitySchemaDesigner.IEntitySchemaPublisher publisher =
+			Substitute.For<Clio.Command.EntitySchemaDesigner.IEntitySchemaPublisher>();
+		SetObjectRightsCommand command = new(_reader, _writer, new ObjectRightsPlanner(), _granteeLookup,
+			new ObjectRightsReadBackVerifier(), _binder, _lease, new OperationPermissionsSwitchStore(designer, publisher),
+			_console, _logger);
+
+		// Act
+		int exitCode = command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(0, because: "everything was already in place but the binding");
+		NothingSaved();
+		designer.DidNotReceiveWithAnyArgs().SaveSchema(default, default);
+		publisher.DidNotReceiveWithAnyArgs().PublishSavedChanges(default, default, default, default, default, default);
+		_binder.Received(1).Bind(Arg.Any<ObjectRightsBindingTarget>(), "UsrFoo", Arg.Any<Guid>());
+	}
+
+	[TestCase(true, TestName = "Execute_ShouldChangeNothing_WhenCancelledBeforeTheFirstWrite_RowsChange")]
+	[TestCase(false, TestName = "Execute_ShouldChangeNothing_WhenCancelledBeforeTheFirstWrite_RowsInPlace")]
+	[Category("Unit")]
+	[Description("Round 5 item 4: a call whose caller cancelled before its first write sends no row save, no switch store and no binding, and says nothing was changed.")]
+	public void Execute_ShouldChangeNothing_WhenCancelledBeforeTheFirstWrite(bool rowsChange) {
+		// Arrange
+		ObjectIs(rowsChange
+			? Info(false, Row(AllEmployees, 0, "RCED"))
+			: Info(true, Row(Grantee, 0, "R"), Row(AllEmployees, 1, "")));
+		using System.Threading.CancellationTokenSource cancel = new();
+		cancel.Cancel();
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => {
+			o.EnableOperationPermissions = true; o.WriteGate = new ObjectRightsWriteGate(cancel.Token);
+		}));
+
+		// Assert
+		exitCode.Should().Be(1);
+		ErrorContains("cancelled before its first write. Nothing was changed.", because: "the cancel came in time");
+		NothingSaved();
+		_switchStore.DidNotReceiveWithAnyArgs().Write(default, default, default, default, default, default);
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round 5 nit: a publish that got no answer says the configuration may have been published and the build may still run, not that nothing was published, and tells the caller to wait and re-run.")]
+	public void Execute_ShouldSayMayHaveBeenPublished_WhenThePublishGotNoAnswer() {
+		// Arrange
+		ObjectIs(Info(false, Row(AllEmployees, 0, "RCED")));
+		StoreAnswers(OperationPermissionsSwitchStatus.PublishOutcomeUnknown, "The operation has timed out.");
+
+		// Act
+		int exitCode = _command.Execute(Options("read", o => { o.EnableOperationPermissions = true; }));
+
+		// Assert
+		exitCode.Should().Be(1);
+		ErrorContains("the publish was sent, but it got no answer", because: "the step is named");
+		ErrorContains("may have been published", because: "the build may have run");
+		ErrorContains("Wait a few minutes, then run the same call again", because: "the repair is named");
+		_errors.Should().NotContain(m => m.Contains("Nothing was published"));
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Round 4 MJ1: the time gate counts the publish by its real cost (the OData gate's wait plus the build), not as one request: a limit that covered seven 25 s requests no longer lets the row save go out.")]
 	public void Execute_ShouldSendNothing_WhenTheTimeLimitCoversRequestsButNotThePublish() {
 		// Arrange

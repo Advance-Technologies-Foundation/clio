@@ -48,16 +48,12 @@ internal sealed class EntitySchemaPublisher : IEntitySchemaPublisher
 		ODataContractImpact impact, RequestDeadline deadline = null, TimeSpan reserve = default) {
 		// A rebuild left running by an earlier mutation holds the configuration metadata file open, and a
 		// publish that starts inside that window fails on a sharing violation. Wait it out first.
+		// A caller whose limit is already used up does not start the gate's probes either.
+		ThrowWhenNoTimeLeft(deadline, reserve, schemaName, savedContext);
 		_oDataBuildGate.WaitUntilIdle(options, schemaName);
 		int? timeoutMilliseconds = null;
 		if (deadline is not null) {
-			TimeSpan left = deadline.Remaining - reserve;
-			if (left <= TimeSpan.Zero) {
-				throw new InvalidOperationException(
-					$"Schema '{schemaName}' {savedContext}, but the call's time limit of "
-					+ $"{deadline.Budget.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s ran out before the "
-					+ "publish could be sent (a running OData entities build was waited out first); the publish was not sent.");
-			}
+			TimeSpan left = ThrowWhenNoTimeLeft(deadline, reserve, schemaName, savedContext);
 			timeoutMilliseconds = (int)Math.Min(left.TotalMilliseconds,
 				RemoteEntitySchemaDesignerClient.PublishConfigurationTimeoutMs);
 		}
@@ -88,5 +84,21 @@ internal sealed class EntitySchemaPublisher : IEntitySchemaPublisher
 				$"Schema '{schemaName}' was published, but {ODataBuildRequestFailedWarningFragment}: " +
 				$"{odataException.Message} It is usable; it may not be reachable over OData until an OData build runs.");
 		}
+	}
+
+	// What is left of the caller's limit for the publish; throws when nothing is.
+	private static TimeSpan ThrowWhenNoTimeLeft(RequestDeadline deadline, TimeSpan reserve, string schemaName,
+		string savedContext) {
+		if (deadline is null) {
+			return TimeSpan.MaxValue;
+		}
+		TimeSpan left = deadline.Remaining - reserve;
+		if (left <= TimeSpan.Zero) {
+			throw new InvalidOperationException(
+				$"Schema '{schemaName}' {savedContext}, but the call's time limit of "
+				+ $"{deadline.Budget.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s ran out before the "
+				+ "publish could be sent; the publish was not sent.");
+		}
+		return left;
 	}
 }

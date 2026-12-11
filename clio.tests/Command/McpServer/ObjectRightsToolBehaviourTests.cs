@@ -390,14 +390,22 @@ public sealed class ObjectRightsToolBehaviourTests {
 		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
 
 		// Act
-		ObjectRightsToolResponse response = tool.SetObjectRights(args).GetAwaiter().GetResult();
+		ObjectRightsToolResponse response;
+		bool reached;
+		try {
+			response = tool.SetObjectRights(args).GetAwaiter().GetResult();
+			reached = storeReached.Wait(TimeSpan.FromSeconds(10));
+		} finally {
+			release.Set();
+		}
 
 		// Assert
-		storeReached.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the work goes on past the deadline");
-		release.Set();
+		reached.Should().BeTrue(because: "the work goes on past the deadline");
 		response.Success.Should().BeFalse(because: "nothing is confirmed yet");
-		response.Error.Should().StartWith("IN PROGRESS").And.Contain("Do NOT run the call again")
-			.And.Contain($"within {SetObjectRightsTool.McpSwitchCallBudget.TotalSeconds:0} s of its start")
+		response.Error.Should().StartWith("IN PROGRESS").And.Contain("Do NOT run the call again at once")
+			.And.Contain($"after about {SetObjectRightsTool.McpSwitchCallBudget.TotalSeconds:0} s, longer while the binding is written")
+			.And.Contain("every clio call to this environment waits")
+			.And.Contain("run the SAME set-object-rights call once more, whatever get-object-rights reads")
 			.And.Contain("get-object-rights entity-schema-name=UsrFoo");
 	}
 
@@ -433,5 +441,65 @@ public sealed class ObjectRightsToolBehaviourTests {
 
 		// Assert
 		writes.Should().Be(expected);
+	}
+
+	[Test]
+	[Description("Round 5 item 4: a client cancel before the call's first write answers that nothing was changed, and the detached work then writes nothing.")]
+	public void SetObjectRights_ShouldChangeNothing_WhenCancelledBeforeTheFirstWrite() {
+		// Arrange
+		using System.Threading.ManualResetEventSlim workEnded = new(false);
+		_logger.When(l => l.WriteError(Arg.Is<string>(m => m.Contains("cancelled before its first write"))))
+			.Do(_ => workEnded.Set());
+		using System.Threading.CancellationTokenSource cancel = new();
+		cancel.Cancel();
+		SetObjectRightsTool tool = SetTool();
+		tool.ResponseDeadlineOverride = TimeSpan.FromSeconds(30);
+		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
+
+		// Act
+		ObjectRightsToolResponse response = tool.SetObjectRights(args, cancellationToken: cancel.Token)
+			.GetAwaiter().GetResult();
+
+		// Assert
+		workEnded.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the work stops at its point of no return");
+		response.Success.Should().BeFalse();
+		response.Error.Should().Contain("cancelled before its first write").And.Contain("Nothing was changed");
+		NothingSaved();
+	}
+
+	[Test]
+	[Description("Round 5 item 4: a client cancel after the call started writing answers the IN PROGRESS note (the work cannot be stopped), not a bare cancellation error.")]
+	public void SetObjectRights_ShouldAnswerInProgress_WhenCancelledAfterWritingStarted() {
+		// Arrange
+		using System.Threading.ManualResetEventSlim release = new(false);
+		using System.Threading.ManualResetEventSlim storeReached = new(false);
+		_switchStore = Substitute.For<IOperationPermissionsSwitchStore>();
+		_switchStore.Write(default, default, default, default, default, default).ReturnsForAnyArgs(_ => {
+			storeReached.Set();
+			release.Wait(TimeSpan.FromSeconds(10));
+			return new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.Stored);
+		});
+		using System.Threading.CancellationTokenSource cancel = new();
+		SetObjectRightsTool tool = SetTool();
+		tool.ResponseDeadlineOverride = TimeSpan.FromSeconds(30);
+		SetObjectRightsArgs args = new("dev", "UsrFoo", Grantee, "read", EnableOperationPermissions: true);
+
+		// Act
+		ObjectRightsToolResponse response;
+		try {
+			System.Threading.Tasks.Task<ObjectRightsToolResponse> call = tool.SetObjectRights(args, cancellationToken: cancel.Token);
+			storeReached.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+			cancel.Cancel();
+			response = call.GetAwaiter().GetResult();
+		} finally {
+			// The detached work holds the per-environment lock until it ends: never leave it blocked for the next test.
+			release.Set();
+		}
+
+		// Assert
+		response.Success.Should().BeFalse();
+		response.Error.Should().StartWith("IN PROGRESS")
+			.And.Contain("The request was cancelled after the call had started writing, so it could not be stopped");
+		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
 	}
 }

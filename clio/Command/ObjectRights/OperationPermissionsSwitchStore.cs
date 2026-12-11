@@ -30,6 +30,13 @@ public enum OperationPermissionsSwitchStatus {
 	StoredNotPublished,
 
 	/// <summary>
+	/// The schema layer holds the value and the publish was sent, but it got no answer (its request timeout, cut to the
+	/// call's deadline, fired, or the connection broke): the configuration may have been published, or the build may
+	/// still be running.
+	/// </summary>
+	PublishOutcomeUnknown,
+
+	/// <summary>
 	/// The schema save, or the layer read that checks it, got no answer (a timeout or a broken connection): the value
 	/// may or may not be stored. Nothing was published.
 	/// </summary>
@@ -151,7 +158,10 @@ internal sealed class OperationPermissionsSwitchStore(
 			publisher.PublishSavedChanges(options, schemaName, PublishContext, ODataContractImpact.Unchanged,
 				requestOptions?.Deadline, TimeSpan.FromMilliseconds(options.TimeOut));
 		} catch (Exception ex) when (IsDesignerFailure(ex)) {
-			return Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex, PublishStep);
+			// The publisher wraps the request's own failure; an unanswered publish may still have been carried out.
+			return ObjectRightsSupport.LeavesOutcomeUnknown(ex.InnerException ?? ex)
+				? Result(OperationPermissionsSwitchStatus.PublishOutcomeUnknown, ex, PublishStep)
+				: Result(OperationPermissionsSwitchStatus.StoredNotPublished, ex, PublishStep);
 		}
 		return new OperationPermissionsSwitchResult(stored
 			? OperationPermissionsSwitchStatus.Published

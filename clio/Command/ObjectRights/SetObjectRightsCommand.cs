@@ -124,6 +124,45 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 	/// for the read-back. <see langword="null"/>: no limit beyond each request's timeout.
 	/// </summary>
 	internal TimeSpan? CallBudget { get; set; }
+
+	/// <summary>
+	/// Marks the call's point of no return for a caller that can cancel it (MCP); not a CLI option. A call cancelled
+	/// before it sends its first write changes nothing. <see langword="null"/>: the call is not cancelled.
+	/// </summary>
+	internal ObjectRightsWriteGate WriteGate { get; set; }
+}
+
+/// <summary>
+/// The point after which a set-object-rights call writes. The call passes it just before its first write, and only
+/// while its caller has not cancelled; a caller that cancelled asks it whether writing had started, so it can say
+/// truthfully whether anything changed. Checking the token and marking the start under one lock means a cancel is
+/// either seen by the call (nothing is written) or comes after the start (the work goes on).
+/// </summary>
+/// <param name="cancellation">The caller's cancellation token.</param>
+public sealed class ObjectRightsWriteGate(System.Threading.CancellationToken cancellation) {
+	private readonly object _sync = new();
+	private bool _started;
+
+	/// <summary>Marks the start of writing unless the caller cancelled.</summary>
+	/// <returns><see langword="true"/> when the call may write; <see langword="false"/> when it was cancelled.</returns>
+	public bool TryStartWriting() {
+		lock (_sync) {
+			if (cancellation.IsCancellationRequested) {
+				return false;
+			}
+			_started = true;
+			return true;
+		}
+	}
+
+	/// <summary>Whether the call passed its point of no return.</summary>
+	public bool WritingStarted {
+		get {
+			lock (_sync) {
+				return _started;
+			}
+		}
+	}
 }
 
 /// <summary>
@@ -237,6 +276,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
+			if (!StartWriting(options, change.Label)) {
+				return 1;
+			}
 			return StoreSwitchUnchanged(change, target, before, requestOptions)
 				?? BindRows(change, target, before.SchemaUId, before.State);
 		}
@@ -277,6 +319,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 					"the save, the schema save of the switch, its publish and the read-backs need", "nothing was changed",
 					_logger, OperationPermissionsSwitchStore.PublishCost)
 				: !ObjectRightsCommandInput.HasTimeToSave(requestOptions, change.SchemaName, _logger)) {
+			return 1;
+		}
+		if (!StartWriting(options, change.Label)) {
 			return 1;
 		}
 		ObjectRightsSaveResult save = plan.RowSources is not null
@@ -963,6 +1008,15 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	// The same, once the rows are saved (or unchanged): the store's designer requests and the rights read-back.
 	private const int SwitchStoreRequests = OperationPermissionsSwitchStore.DesignerRequests + 1;
 
+	// The point of no return: a caller that cancelled before it gets a call that changed nothing.
+	private bool StartWriting(SetObjectRightsOptions options, string label) {
+		if (options.WriteGate is null || options.WriteGate.TryStartWriting()) {
+			return true;
+		}
+		_logger.WriteError($"Error: {label}: the call was cancelled before its first write. Nothing was changed.");
+		return false;
+	}
+
 	// Whether the call turns the switch, and so stores it in the object's schema.
 	private static bool TurnsSwitch(Change change) =>
 		change.Request.EnableOperationPermissions || change.Request.DisableOperationPermissions;
@@ -1101,6 +1155,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
 					+ Runtime("Whether its next reload keeps that depends on what the layer holds.")
 					+ retry);
+				return 1;
+			case OperationPermissionsSwitchStatus.PublishOutcomeUnknown:
+				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
+					+ $"the object's schema layer in {package} and the publish was sent, but it got no answer: "
+					+ $"{result.Error}. The configuration may have been published, or the build may still be running; the "
+					+ "rows are not bound." + Runtime($"The layer holds {state} as well, so a reload keeps the object {treatedAs}.")
+					+ " Wait a few minutes, then run the same call again: it publishes only if get-object-rights still "
+					+ $"reads {SwitchState(!value)}, and it binds the rows.");
 				return 1;
 			case OperationPermissionsSwitchStatus.Stored:
 				wrote = true;

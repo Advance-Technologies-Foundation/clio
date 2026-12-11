@@ -229,6 +229,23 @@ public class OperationPermissionsSwitchStoreTests {
 	}
 
 	[Test]
+	[Description("Round 5 nit: a publish whose request got no answer (its cut-down timeout fired) is reported as possibly published, not as not published.")]
+	public void Write_ShouldReportPublishOutcomeUnknown_WhenThePublishTimesOut() {
+		// Arrange
+		_layerValue = false;
+		_publisher.When(p => p.PublishSavedChanges(Arg.Any<RemoteCommandOptions>(), Arg.Any<string>(),
+				Arg.Any<string>(), Arg.Any<ODataContractImpact>(), Arg.Any<RequestDeadline>(), Arg.Any<TimeSpan>()))
+			.Do(_ => throw new InvalidOperationException("publishing the configuration failed",
+				new TimeoutException("The operation has timed out.")));
+
+		// Act
+		OperationPermissionsSwitchResult result = Write(true);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.PublishOutcomeUnknown);
+	}
+
+	[Test]
 	[Description("Round 4 m1: the layer is read back BEFORE the publish, so a read-back that gets no answer leaves the outcome unknown with nothing published, and the message that says so is true.")]
 	public void Write_ShouldPublishNothing_WhenTheLayerReadBackFails() {
 		// Arrange

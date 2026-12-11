@@ -91,6 +91,22 @@ public sealed class EntitySchemaPublisherTests
 	}
 
 	[Test]
+	[Description("Round 5 item 3: a caller whose limit is already used up does not start the OData gate's probes either.")]
+	public void PublishSavedChanges_ShouldNotProbeTheGate_WhenTheDeadlineIsAlreadyUsedUp() {
+		// Arrange
+		RequestDeadline deadline = new(TimeSpan.FromSeconds(100), () => TimeSpan.FromSeconds(90));
+
+		// Act
+		Action act = () => _publisher.PublishSavedChanges(_options, "UsrVehicle", "was saved",
+			ODataContractImpact.Unchanged, deadline, TimeSpan.FromSeconds(25));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*the publish was not sent*");
+		_oDataBuildGate.DidNotReceiveWithAnyArgs().WaitUntilIdle(default(RemoteCommandOptions)!, default!);
+		_client.DidNotReceiveWithAnyArgs().PublishConfigurationChanges(default, default);
+	}
+
+	[Test]
 	[Description("Publishes the configuration and then requests the OData rebuild when the mutation changed the OData contract.")]
 	public void PublishSavedChanges_ShouldPublishThenRebuild_WhenImpactIsChanged() {
 		// Arrange — capture the order the client is called in.
