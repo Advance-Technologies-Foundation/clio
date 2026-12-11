@@ -42,7 +42,7 @@ public sealed class ApplicationDeleteTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Uninstall (delete) a Creatio application by name or code. success is true only when the read-back after the uninstall finds no SysInstalledApp, SysPackage or SysSchema row of the app (leftovers name any it finds). Entity tables and package folders the platform keeps are warnings, never deleted. Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
+	[Description("Uninstall (delete) a Creatio application by name or code. success is true only when the read-back after the uninstall finds no SysInstalledApp, SysPackage or SysSchema row of the app (leftovers name any it finds). Entity tables and package folders the platform keeps are warnings, never deleted. A snapshot or read-back that cannot read the site gives success true with a warning. Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public ApplicationDeleteResponse DeleteApplication(
 		[Description("Parameters: app-name (required); environment-name preferred; uri/login/password emergency fallback only.")]
 		[Required]
@@ -110,6 +110,13 @@ public sealed class ApplicationDeleteTool(
 				Warnings = ["Could not verify the removal after the uninstall: " + UntrustedText.Fenced(exception.Message)]
 			};
 		}
+
+		// Phase 4: the configuration cache reset, kept out of the read-back so the reads stay reads. It tells a
+		// stale server cache apart from a row left in the database.
+		ApplicationDeletionReadBack verified = readBack;
+		readBack = ExecuteWithCleanLog(options,
+			() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).ResetConfigurationCache(verified))
+			?? verified;
 		return new ApplicationDeleteResponse {
 			Success = readBack.Leftovers.Count == 0,
 			Error = readBack.DescribeLeftovers(),

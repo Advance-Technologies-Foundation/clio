@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using ATF.Repository.Providers;
 using Clio.Command;
@@ -31,7 +33,7 @@ public sealed class ApplicationDeleteReadBackTests {
 
 	private static readonly ApplicationDeletionSnapshot Snapshot = new(AppId, "HR documents", "UsrHrDocument",
 		["UsrHrDocument"], [new ApplicationDeletionSchema("11111111-2222-3333-4444-555555555555", "UsrHrDocumentType",
-			true)], []);
+			"EntitySchemaManager", true)], []);
 
 	private static UninstallAppCommand BuildCommand(string answer, IApplicationDeletionVerifier? verifier = null,
 		ILogger? logger = null) {
@@ -63,6 +65,8 @@ public sealed class ApplicationDeleteReadBackTests {
 		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
 		verifier.Snapshot(AppId).Returns(Snapshot);
 		verifier.ReadBack(Snapshot).Returns(readBack);
+		verifier.ResetConfigurationCache(Arg.Any<ApplicationDeletionReadBack>())
+			.Returns(call => call.Arg<ApplicationDeletionReadBack>());
 		return verifier;
 	}
 
@@ -186,5 +190,61 @@ public sealed class ApplicationDeleteReadBackTests {
 		// Assert
 		exitCode.Should().Be(0);
 		logger.DidNotReceive().WriteError(Arg.Any<string>());
+	}
+
+	[Test]
+	[Description("delete-app runs the configuration cache reset as its own phase after the read-back and reports its outcome.")]
+	public void DeleteApplication_Should_Reset_The_Cache_After_The_Read_Back() {
+		// Arrange
+		ApplicationDeletionReadBack read = new([], [], false, PackageRowsGone: true);
+		IApplicationDeletionVerifier verifier = Verifier(read);
+		verifier.ResetConfigurationCache(read).Returns(read with {
+			CacheReset = false,
+			Warnings = ["The server configuration cache is stale: ..."]
+		});
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		Received.InOrder(() => {
+			verifier.ReadBack(Snapshot);
+			verifier.ResetConfigurationCache(read);
+		});
+		response.Success.Should().BeTrue();
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("cache is stale");
+	}
+
+	[Test]
+	[Description("An ambiguous app name refuses the snapshot: the uninstall still runs, success stays true, and a warning says the removal is not verified.")]
+	public void DeleteApplication_Should_Warn_And_Not_Fail_When_The_Snapshot_Refuses() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Throws(new InvalidOperationException("The name is ambiguous: it matches 2 applications"));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the snapshot only reads; it never blocks a delete");
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("ambiguous");
+		verifier.DidNotReceiveWithAnyArgs().ReadBack(default!);
+	}
+
+	[Test]
+	[Description("The tool description and the curated contract state that an unreadable snapshot or read-back gives success true with a warning.")]
+	public void DeleteApplication_Contract_Should_State_Unreadable_Reads_Are_Warnings() {
+		// Arrange
+		string description = typeof(ApplicationDeleteTool).GetMethod(nameof(ApplicationDeleteTool.DeleteApplication))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		string contract = ToolContractCatalog.GetContracts([ApplicationDeleteTool.ToolName], null,
+			ToolContractShortForm.FullDetail).Tools!.Single().Description;
+
+		// Assert
+		foreach (string text in new[] { description, contract }) {
+			text.Should().Contain("cannot read the site gives success true with a warning");
+		}
 	}
 }

@@ -6857,7 +6857,8 @@ internal static class ToolContractCatalog {
 			ApplicationDeleteTool.ToolName,
 			"Deletes an installed app by name or code. " +
 			"success is true only when the read-back after the uninstall finds no SysInstalledApp, SysPackage or SysSchema row of the app. " +
-			"Entity tables and package folders the platform keeps are warnings; clio deletes neither.",
+			"Entity tables and package folders the platform keeps are warnings; clio deletes neither. " +
+			"A snapshot or read-back that cannot read the site gives success true with a warning.",
 			new ToolInputSchemaContract(
 				[AppNameFieldName],
 				EnvironmentOrExplicitConnectionFields(

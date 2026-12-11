@@ -42,6 +42,7 @@ public class UninstallAppCommand : BaseAppCommand<UninstallAppOptions>
 			return;
 		}
 		ApplicationDeletionReadBack readBack = _deletionVerifier.ReadBack(snapshot);
+		readBack = _deletionVerifier.ResetConfigurationCache(readBack) ?? readBack;
 		foreach (ApplicationDeletionLeftover leftover in readBack.Leftovers) {
 			Logger.WriteError($"The uninstall left {leftover.Kind} row '{leftover.Name}' in the environment.");
 		}

@@ -6,8 +6,11 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using ATF.Repository.Providers;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Package;
+using global::CreatioModel;
 
 /// <summary>
 /// What an application held before <c>AppInstallerService.svc/UninstallApp</c> was called. Those rows leave with
@@ -18,7 +21,7 @@ using Clio.Package;
 /// <param name="AppCode">The application code as the environment stores it.</param>
 /// <param name="Packages">The packages the uninstall should remove: those linked to the application and to no
 /// other installed application.</param>
-/// <param name="Schemas">The entity schema rows of those packages.</param>
+/// <param name="Schemas">Every <c>SysSchema</c> row of those packages, of every schema manager.</param>
 /// <param name="Warnings">What the snapshot could not read, so a clean read-back is not over-read.</param>
 public sealed record ApplicationDeletionSnapshot(
 	string AppId,
@@ -29,13 +32,16 @@ public sealed record ApplicationDeletionSnapshot(
 	IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// One entity schema row recorded before the uninstall.
+/// One <c>SysSchema</c> row recorded before the uninstall.
 /// </summary>
 /// <param name="Id">The <c>SysSchema</c> row identifier; the read-back looks for this exact row.</param>
 /// <param name="Name">The schema name.</param>
-/// <param name="OwnsTable"><see langword="true"/> for a new entity, which owns a database table;
-/// <see langword="false"/> for a replacement, whose table belongs to the parent schema.</param>
-public sealed record ApplicationDeletionSchema(string Id, string Name, bool OwnsTable);
+/// <param name="ManagerName">The schema manager, such as <c>EntitySchemaManager</c> or
+/// <c>ClientUnitSchemaManager</c>.</param>
+/// <param name="OwnsTable"><see langword="true"/> only for a new stored entity, which owns a database table;
+/// <see langword="false"/> for a replacement (its table belongs to the parent), a database view, a virtual entity
+/// and every schema that is not an entity.</param>
+public sealed record ApplicationDeletionSchema(string Id, string Name, string ManagerName, bool OwnsTable);
 
 /// <summary>
 /// A row the uninstall should have removed and the read-back still finds.
@@ -53,10 +59,13 @@ public sealed record ApplicationDeletionLeftover(
 /// <param name="Warnings">What survives by design (tables, package folders), what could not be verified, and a
 /// stale server cache.</param>
 /// <param name="CacheReset"><see langword="true"/> when the configuration cache was reset after the read-back.</param>
+/// <param name="PackageRowsGone"><see langword="true"/> when the read-back read SysPackage and found no recorded
+/// package row, so a cache that still reports one is stale.</param>
 public sealed record ApplicationDeletionReadBack(
 	IReadOnlyList<ApplicationDeletionLeftover> Leftovers,
 	IReadOnlyList<string> Warnings,
-	bool CacheReset) {
+	bool CacheReset,
+	bool PackageRowsGone = false) {
 
 	/// <summary>
 	/// Builds the failure sentence that names every leftover row; <see langword="null"/> when there is none.
@@ -69,26 +78,37 @@ public sealed record ApplicationDeletionReadBack(
 
 /// <summary>
 /// Records what an application holds before <c>delete-app</c> uninstalls it, and reads the environment back
-/// afterwards. Performs reads only: it never deletes what it finds.
+/// afterwards. The snapshot and the read-back only read; the cache reset is a separate phase. Nothing it finds is
+/// deleted.
 /// </summary>
 public interface IApplicationDeletionVerifier {
 
 	/// <summary>
-	/// Reads the application, its packages and their entity schema rows. Performs no write.
+	/// Reads the application, its packages and every <c>SysSchema</c> row of those packages. Performs no write.
 	/// </summary>
 	/// <param name="appNameOrId">The application name or code (case-insensitive) or its identifier.</param>
 	/// <returns>The snapshot.</returns>
-	/// <exception cref="InvalidOperationException">The application is not installed, or it could not be read.</exception>
+	/// <exception cref="InvalidOperationException">The application is not installed, the name matches several
+	/// applications, or the applications could not be read.</exception>
 	ApplicationDeletionSnapshot Snapshot(string appNameOrId);
 
 	/// <summary>
 	/// Reads back <c>SysInstalledApp</c>, <c>SysPackage</c> and <c>SysSchema</c> for the recorded rows, then checks
-	/// what survives by design (database tables, package folders in file system mode) and resets the
-	/// configuration cache. Never throws: a read that fails becomes a "could not verify" warning.
+	/// what survives by design (database tables, package folders in file system mode). Performs reads only and
+	/// never throws: a read that fails becomes a "could not verify" warning.
 	/// </summary>
 	/// <param name="snapshot">The snapshot taken before the uninstall.</param>
 	/// <returns>The read-back.</returns>
 	ApplicationDeletionReadBack ReadBack(ApplicationDeletionSnapshot snapshot);
+
+	/// <summary>
+	/// Resets the server configuration cache with the existing navigation cache reset, as its own phase after the
+	/// read-back. A failure while the read-back found no package row is reported as a stale cache, quoting the
+	/// server; otherwise the failure text is kept as a warning. Never throws.
+	/// </summary>
+	/// <param name="readBack">The read-back the reset follows.</param>
+	/// <returns>The read-back with <see cref="ApplicationDeletionReadBack.CacheReset"/> set and any warning added.</returns>
+	ApplicationDeletionReadBack ResetConfigurationCache(ApplicationDeletionReadBack readBack);
 }
 
 /// <summary>
@@ -116,7 +136,20 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	internal const string SqlClioGateVersion = "2.0.0.41";
 
 	private const string SqlErrorPrefix = "ExecuteSQL ERROR: ";
-	private const int SchemaRowCount = 1000;
+	/// <summary>
+	/// Rows one page of the schema read asks for.
+	/// </summary>
+	internal const int SchemaPageSize = 1000;
+
+	/// <summary>
+	/// Pages the schema read reads per package before it stops and says so; far above any application package.
+	/// </summary>
+	internal const int MaxSchemaPages = 50;
+
+	/// <summary>
+	/// Identifiers one read-back query carries.
+	/// </summary>
+	private const int ReadBackChunkSize = 500;
 
 	#endregion
 
@@ -141,6 +174,8 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	private readonly INavigationCacheResetter _navigationCacheResetter;
 	private readonly IFileDesignModeStateReader _fileDesignModeStateReader;
 	private readonly IEnvironmentPackageFolderResolver _packageFolderResolver;
+	private readonly IDataProvider _dataProvider;
+	private readonly IRuntimeEntitySchemaReader _runtimeSchemaReader;
 	private readonly ILogger _logger;
 
 	#endregion
@@ -154,7 +189,8 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		EnvironmentSettings environmentSettings, IAppTargetPackageResolver appTargetPackageResolver,
 		IClioGateway clioGateway, ISqlScriptExecutor sqlScriptExecutor,
 		INavigationCacheResetter navigationCacheResetter, IFileDesignModeStateReader fileDesignModeStateReader,
-		IEnvironmentPackageFolderResolver packageFolderResolver, ILogger logger) {
+		IEnvironmentPackageFolderResolver packageFolderResolver, IDataProvider dataProvider,
+		IRuntimeEntitySchemaReader runtimeSchemaReader, ILogger logger) {
 		_applicationClient = applicationClient;
 		_serviceUrlBuilder = serviceUrlBuilder;
 		_environmentSettings = environmentSettings;
@@ -164,6 +200,8 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		_navigationCacheResetter = navigationCacheResetter;
 		_fileDesignModeStateReader = fileDesignModeStateReader;
 		_packageFolderResolver = packageFolderResolver;
+		_dataProvider = dataProvider;
+		_runtimeSchemaReader = runtimeSchemaReader;
 		_logger = logger;
 	}
 
@@ -176,24 +214,27 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		if (string.IsNullOrWhiteSpace(appNameOrId)) {
 			throw new InvalidOperationException("The application name is empty.");
 		}
-		AppRowDto app = ResolveApplication(appNameOrId.Trim());
+		SysInstalledApp app = ResolveApplication(appNameOrId.Trim());
+		string appId = app.Id.ToString();
 		List<string> warnings = [];
 		IReadOnlyList<string> packages = [];
 		try {
-			packages = ReadOwnPackages(app.Id);
+			packages = ReadOwnPackages(appId);
 		} catch (Exception exception) {
 			warnings.Add(CouldNotVerify("the application's packages", exception));
 		}
 		List<ApplicationDeletionSchema> schemas = [];
 		foreach (string package in packages) {
 			try {
-				schemas.AddRange(ReadEntitySchemas(package));
+				schemas.AddRange(ReadSchemas(package, warnings));
 			} catch (Exception exception) {
-				warnings.Add(CouldNotVerify($"the entity schemas of package '{package}'", exception));
+				warnings.Add(CouldNotVerify($"the schemas of package '{package}'", exception));
 			}
 		}
-		return new ApplicationDeletionSnapshot(app.Id, app.Name, app.Code, packages,
-			schemas.GroupBy(schema => schema.Id, StringComparer.OrdinalIgnoreCase).Select(group => group.First())
+		return new ApplicationDeletionSnapshot(appId, app.Name, app.Code, packages,
+			schemas.GroupBy(schema => schema.Id, StringComparer.OrdinalIgnoreCase)
+				.Select(group => group.First())
+				.Select(MarkTableOwner)
 				.ToList(),
 			warnings);
 	}
@@ -253,8 +294,31 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		AddPackageFolderWarnings(snapshot.Packages.Where(package => !survivingPackages.Contains(package)).ToList(),
 			warnings);
 
-		bool cacheReset = ResetConfigurationCache(packagesVerified && leftoverPackages.Count == 0, warnings);
-		return new ApplicationDeletionReadBack(leftovers, warnings, cacheReset);
+		return new ApplicationDeletionReadBack(leftovers, warnings, CacheReset: false,
+			PackageRowsGone: packagesVerified && leftoverPackages.Count == 0);
+	}
+
+	/// <inheritdoc />
+	public ApplicationDeletionReadBack ResetConfigurationCache(ApplicationDeletionReadBack readBack) {
+		ArgumentNullException.ThrowIfNull(readBack);
+		string? failure;
+		try {
+			failure = _navigationCacheResetter.TryReset(_applicationClient, _environmentSettings);
+		} catch (Exception exception) {
+			failure = NavigationCacheResetter.WarningPrefix + SensitiveErrorTextRedactor.Redact(exception.Message);
+		}
+		if (string.IsNullOrWhiteSpace(failure)) {
+			return readBack with { CacheReset = true };
+		}
+		string warning = failure;
+		if (readBack.PackageRowsGone) {
+			string serverText = failure.StartsWith(NavigationCacheResetter.WarningPrefix, StringComparison.Ordinal)
+				? failure[NavigationCacheResetter.WarningPrefix.Length..]
+				: failure;
+			warning = "The server configuration cache is stale: the database holds no leftover package rows, but "
+				+ $"the configuration cache still reports: {serverText}. Restart the site or clear its cache.";
+		}
+		return readBack with { CacheReset = false, Warnings = [..readBack.Warnings, warning] };
 	}
 
 	#endregion
@@ -265,25 +329,25 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		$"Could not verify {what}: {UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception.Message))}";
 
 	/// <summary>
-	/// Resolves the application the way <c>uninstall-app-remote</c> does: by identifier when the argument is a GUID,
-	/// otherwise by name or code, case-insensitively.
+	/// Resolves the application exactly as <c>uninstall-app-remote</c> does (<see cref="InstalledAppLookup"/>): from
+	/// the same data provider, by identifier when the argument is a GUID, otherwise by name or code ignoring case.
+	/// The command takes the first match; when several match, the snapshot refuses instead of guessing which one the
+	/// uninstall removes.
 	/// </summary>
-	private AppRowDto ResolveApplication(string appNameOrId) {
-		AppSelectResponse response = SelectQueryHelper.ExecuteSelectQuery<AppSelectResponse>(_applicationClient,
-			_serviceUrlBuilder,
-			SelectQueryHelper.BuildSelectQuery(AppKind,
-				[
-					new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("Code", "Code")
-				],
-				[]));
-		List<AppRowDto> rows = response?.Rows ?? [];
-		AppRowDto? app = Guid.TryParse(appNameOrId, out Guid id)
-			? rows.FirstOrDefault(row => Guid.TryParse(row.Id, out Guid rowId) && rowId == id)
-			: rows.FirstOrDefault(row => string.Equals(row.Name, appNameOrId, StringComparison.OrdinalIgnoreCase)
-				|| string.Equals(row.Code, appNameOrId, StringComparison.OrdinalIgnoreCase));
-		return app ?? throw new InvalidOperationException($"Application with name '{appNameOrId}' not found.");
+	private SysInstalledApp ResolveApplication(string appNameOrId) {
+		List<SysInstalledApp> apps = InstalledAppLookup.ReadAll(_dataProvider);
+		if (Guid.TryParse(appNameOrId, out Guid id)) {
+			return apps.FirstOrDefault(app => app.Id == id)
+				?? throw new InvalidOperationException($"Application with id '{id}' not found.");
+		}
+		List<SysInstalledApp> matches = apps.Where(app => InstalledAppLookup.Matches(app, appNameOrId)).ToList();
+		return matches.Count switch {
+			0 => throw new InvalidOperationException($"Application with name '{appNameOrId}' not found."),
+			1 => matches[0],
+			_ => throw new InvalidOperationException($"The name '{appNameOrId}' is ambiguous: it matches the name or "
+				+ "code of " + string.Join(", ", matches.Select(app => $"'{app.Name}' (code {app.Code}, id {app.Id})"))
+				+ ". Pass the application id to verify the removal.")
+		};
 	}
 
 	/// <summary>
@@ -315,25 +379,58 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 			.ToList();
 	}
 
-	private IEnumerable<ApplicationDeletionSchema> ReadEntitySchemas(string package) {
-		SchemaSelectResponse response = SelectQueryHelper.ExecuteSelectQuery<SchemaSelectResponse>(_applicationClient,
-			_serviceUrlBuilder,
-			SelectQueryHelper.BuildSelectQuery(SchemaKind,
-				[
-					new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("ExtendParent", "ExtendParent")
-				],
-				[
-					new SelectQueryHelper.SelectQueryFilterDefinition("SysPackage.Name", package,
-						SelectQueryHelper.TextDataValueType),
-					new SelectQueryHelper.SelectQueryFilterDefinition("ManagerName", EntitySchemaManager,
-						SelectQueryHelper.TextDataValueType)
-				],
-				SchemaRowCount));
-		return (response?.Rows ?? [])
-			.Where(row => !string.IsNullOrWhiteSpace(row.Id) && !string.IsNullOrWhiteSpace(row.Name))
-			.Select(row => new ApplicationDeletionSchema(row.Id, row.Name, !row.ExtendParent));
+	/// <summary>
+	/// Reads every <c>SysSchema</c> row of the package, of every manager, page by page in <c>Id</c> order, so a row
+	/// past the first page is still read back.
+	/// </summary>
+	private List<ApplicationDeletionSchema> ReadSchemas(string package, List<string> warnings) {
+		List<ApplicationDeletionSchema> schemas = [];
+		for (int page = 0; page < MaxSchemaPages; page++) {
+			SchemaSelectResponse response = SelectQueryHelper.ExecuteSelectQuery<SchemaSelectResponse>(
+				_applicationClient, _serviceUrlBuilder,
+				SelectQueryHelper.BuildSelectQuery(SchemaKind,
+					[
+						new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id", OrderDirection: 1,
+							OrderPosition: 0),
+						new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name"),
+						new SelectQueryHelper.SelectQueryColumnDefinition("ManagerName", "ManagerName"),
+						new SelectQueryHelper.SelectQueryColumnDefinition("ExtendParent", "ExtendParent")
+					],
+					[
+						new SelectQueryHelper.SelectQueryFilterDefinition("SysPackage.Name", package,
+							SelectQueryHelper.TextDataValueType)
+					],
+					SchemaPageSize, rowsOffset: page * SchemaPageSize));
+			List<SchemaRowDto> rows = response?.Rows ?? [];
+			schemas.AddRange(rows
+				.Where(row => !string.IsNullOrWhiteSpace(row.Id) && !string.IsNullOrWhiteSpace(row.Name))
+				.Select(row => new ApplicationDeletionSchema(row.Id, row.Name, row.ManagerName,
+					string.Equals(row.ManagerName, EntitySchemaManager, StringComparison.Ordinal) && !row.ExtendParent)));
+			if (rows.Count < SchemaPageSize) {
+				return schemas;
+			}
+		}
+		warnings.Add($"Package '{package}' holds more than {MaxSchemaPages * SchemaPageSize} schema rows; only the "
+			+ "first ones are read back.");
+		return schemas;
+	}
+
+	/// <summary>
+	/// A database view or a virtual entity has no table of its own, so it is not reported as a surviving table.
+	/// When the runtime schema cannot be read the entity keeps its table, and the warning says "may survive".
+	/// </summary>
+	private ApplicationDeletionSchema MarkTableOwner(ApplicationDeletionSchema schema) {
+		if (!schema.OwnsTable) {
+			return schema;
+		}
+		try {
+			RuntimeEntitySchemaResult? runtime = _runtimeSchemaReader.GetByName(schema.Name);
+			return runtime is { IsDBView: true } or { IsVirtual: true } ? schema with { OwnsTable = false } : schema;
+		} catch (Exception exception) {
+			_logger.WriteDebug($"Runtime schema of {schema.Name} could not be read: "
+				+ SensitiveErrorTextRedactor.Redact(exception.Message));
+			return schema;
+		}
 	}
 
 	private bool ReadAppStillInstalled(string appId) {
@@ -367,18 +464,20 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	}
 
 	private IReadOnlyList<ApplicationDeletionSchema> ReadLeftoverSchemas(IReadOnlyList<ApplicationDeletionSchema> schemas) {
-		NameSelectResponse response = SelectQueryHelper.ExecuteSelectQuery<NameSelectResponse>(_applicationClient,
-			_serviceUrlBuilder,
-			SelectQueryHelper.BuildSelectQueryWithInFilter(SchemaKind,
-				[
-					new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
-					new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")
-				],
-				"Id", schemas.Select(schema => schema.Id).ToList(), SelectQueryHelper.GuidDataValueType));
-		HashSet<string> found = (response?.Rows ?? [])
-			.Select(row => row.Id)
-			.Where(id => !string.IsNullOrWhiteSpace(id))
-			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		HashSet<string> found = new(StringComparer.OrdinalIgnoreCase);
+		foreach (ApplicationDeletionSchema[] chunk in schemas.Chunk(ReadBackChunkSize)) {
+			NameSelectResponse response = SelectQueryHelper.ExecuteSelectQuery<NameSelectResponse>(_applicationClient,
+				_serviceUrlBuilder,
+				SelectQueryHelper.BuildSelectQueryWithInFilter(SchemaKind,
+					[
+						new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
+						new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")
+					],
+					"Id", chunk.Select(schema => schema.Id).ToList(), SelectQueryHelper.GuidDataValueType));
+			found.UnionWith((response?.Rows ?? [])
+				.Select(row => row.Id)
+				.Where(id => !string.IsNullOrWhiteSpace(id)));
+		}
 		return schemas.Where(schema => found.Contains(schema.Id)).ToList();
 	}
 
@@ -511,27 +610,6 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		}
 	}
 
-	/// <summary>
-	/// Resets the server configuration cache with the existing navigation cache reset. A failure while the database
-	/// holds no leftover package rows means the cache still serves the removed packages.
-	/// </summary>
-	private bool ResetConfigurationCache(bool databaseClean, List<string> warnings) {
-		string? failure = _navigationCacheResetter.TryReset(_applicationClient, _environmentSettings);
-		if (string.IsNullOrWhiteSpace(failure)) {
-			return true;
-		}
-		if (databaseClean) {
-			string serverText = failure.StartsWith(NavigationCacheResetter.WarningPrefix, StringComparison.Ordinal)
-				? failure[NavigationCacheResetter.WarningPrefix.Length..]
-				: failure;
-			warnings.Add("The server configuration cache is stale: the database holds no leftover package rows, but "
-				+ $"the configuration cache still reports: {serverText}. Restart the site or clear its cache.");
-		} else {
-			warnings.Add(failure);
-		}
-		return false;
-	}
-
 	#endregion
 
 	#region Classes: Private
@@ -576,6 +654,9 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 
 		[JsonPropertyName("Name")]
 		public string Name { get; init; }
+
+		[JsonPropertyName("ManagerName")]
+		public string ManagerName { get; init; }
 
 		[JsonPropertyName("ExtendParent")]
 		public bool ExtendParent { get; init; }

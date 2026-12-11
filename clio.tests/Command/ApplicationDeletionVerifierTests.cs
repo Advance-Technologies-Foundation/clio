@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using ATF.Repository.Mock;
 using Clio.Command;
 using Clio.Command.PackageCommand;
 using Clio.Common;
+using Clio.Common.EntitySchema;
 using Clio.Package;
 using FluentAssertions;
 using NSubstitute;
@@ -30,6 +32,10 @@ public sealed class ApplicationDeletionVerifierTests {
 	private const string ReplacementId = "66666666-2222-3333-4444-555555555555";
 	private const string EntityName = "UsrHrDocumentType";
 	private const string ReplacementName = "Contact";
+	private const string PageId = "77777777-2222-3333-4444-555555555555";
+	private const string PageName = "UsrHrDocument_FormPage";
+	private const string EntityManager = "EntitySchemaManager";
+	private const string PageManager = "ClientUnitSchemaManager";
 
 	private IApplicationClient _client = null!;
 	private IAppTargetPackageResolver _packageResolver = null!;
@@ -39,6 +45,11 @@ public sealed class ApplicationDeletionVerifierTests {
 	private IFileDesignModeStateReader _fileDesignMode = null!;
 	private IEnvironmentPackageFolderResolver _folderResolver = null!;
 	private EnvironmentSettings _settings = null!;
+	private DataProviderMock _dataProvider = null!;
+	private IRuntimeEntitySchemaReader _runtimeSchemaReader = null!;
+	private List<Dictionary<string, object>> _installedApps = null!;
+	private List<Dictionary<string, object>> _schemaRows = null!;
+	private readonly List<JsonElement> _schemaQueries = [];
 	private bool _uninstalled;
 	private readonly Dictionary<string, Func<string>> _before = new(StringComparer.Ordinal);
 	private readonly Dictionary<string, Func<string>> _after = new(StringComparer.Ordinal);
@@ -50,9 +61,13 @@ public sealed class ApplicationDeletionVerifierTests {
 		_after.Clear();
 		_before["SysInstalledApp"] = () => Answer(new { Id = AppId, Name = "HR documents", Code = AppCode });
 		_before["SysPackageInInstalledApp"] = () => Answer(new { AppId, PackageName });
-		_before["SysSchema"] = () => Answer(
-			new { Id = EntityId, Name = EntityName, ExtendParent = false },
-			new { Id = ReplacementId, Name = ReplacementName, ExtendParent = true });
+		_schemaQueries.Clear();
+		_schemaRows = [
+			SchemaRow(EntityId, EntityName, EntityManager, extendParent: false),
+			SchemaRow(ReplacementId, ReplacementName, EntityManager, extendParent: true),
+			SchemaRow(PageId, PageName, PageManager, extendParent: false)
+		];
+		_installedApps = [AppRow(AppId, "HR documents", AppCode)];
 		_after["SysInstalledApp"] = () => Answer();
 		_after["SysPackage"] = () => Answer();
 		_after["SysSchema"] = () => Answer();
@@ -73,8 +88,48 @@ public sealed class ApplicationDeletionVerifierTests {
 		_fileDesignMode.GetIsFileDesignModeEnabled().Returns(false);
 		_folderResolver = Substitute.For<IEnvironmentPackageFolderResolver>();
 		_settings = new EnvironmentSettings { Uri = "http://sandbox" };
+		_dataProvider = new DataProviderMock();
+		_dataProvider.MockItems("SysInstalledApp").Returns(_installedApps);
+		_runtimeSchemaReader = Substitute.For<IRuntimeEntitySchemaReader>();
+		_runtimeSchemaReader.GetByName(Arg.Any<string>()).Returns(call => RuntimeSchema(call.ArgAt<string>(0)));
 		Verifier = new ApplicationDeletionVerifier(_client, urls, _settings, _packageResolver, _clioGateway,
-			_sqlScriptExecutor, _cacheResetter, _fileDesignMode, _folderResolver, Substitute.For<ILogger>());
+			_sqlScriptExecutor, _cacheResetter, _fileDesignMode, _folderResolver, _dataProvider, _runtimeSchemaReader,
+			Substitute.For<ILogger>());
+	}
+
+	private static Dictionary<string, object> AppRow(string id, string name, string code) => new() {
+		["Id"] = Guid.Parse(id), ["Name"] = name, ["Code"] = code
+	};
+
+	private static Dictionary<string, object> SchemaRow(string id, string name, string manager, bool extendParent) => new() {
+		["Id"] = id, ["Name"] = name, ["ManagerName"] = manager, ["ExtendParent"] = extendParent
+	};
+
+	private static RuntimeEntitySchemaResult RuntimeSchema(string name, bool isDbView = false, bool isVirtual = false) =>
+		new(Guid.NewGuid(), name, Guid.NewGuid(), null, null, [], IsDBView: isDbView, IsVirtual: isVirtual);
+
+	/// <summary>
+	/// Answers a SysSchema Select as the server would: it applies a ManagerName filter and the page window, so a
+	/// manager filter or a missing page shows in what the verifier records.
+	/// </summary>
+	private string AnswerSchemaQuery(JsonElement query) {
+		_schemaQueries.Add(query.Clone());
+		IEnumerable<Dictionary<string, object>> rows = _schemaRows;
+		if (query.TryGetProperty("filters", out JsonElement filters)
+			&& filters.TryGetProperty("items", out JsonElement items)) {
+			foreach (JsonProperty item in items.EnumerateObject()) {
+				if (item.Value.TryGetProperty("leftExpression", out JsonElement left)
+					&& left.GetProperty("columnPath").GetString() == "ManagerName") {
+					string manager = item.Value.GetProperty("rightExpression").GetProperty("parameter")
+						.GetProperty("value").GetString()!;
+					rows = rows.Where(row => (string)row["ManagerName"] == manager);
+				}
+			}
+		}
+		int offset = query.TryGetProperty("rowsOffset", out JsonElement o) ? o.GetInt32() : -1;
+		int count = query.GetProperty("rowCount").GetInt32();
+		rows = rows.Skip(Math.Max(offset, 0)).Take(count);
+		return "{\"success\":true,\"rows\":" + JsonSerializer.Serialize(rows) + "}";
 	}
 
 	private ApplicationDeletionVerifier Verifier { get; set; } = null!;
@@ -82,6 +137,9 @@ public sealed class ApplicationDeletionVerifierTests {
 	private string Route(string body) {
 		using JsonDocument document = JsonDocument.Parse(body);
 		string root = document.RootElement.GetProperty("rootSchemaName").GetString() ?? string.Empty;
+		if (!_uninstalled && root == "SysSchema") {
+			return AnswerSchemaQuery(document.RootElement);
+		}
 		Dictionary<string, Func<string>> answers = _uninstalled ? _after : _before;
 		return answers.TryGetValue(root, out Func<string>? answer) ? answer() : Answer();
 	}
@@ -95,6 +153,9 @@ public sealed class ApplicationDeletionVerifierTests {
 		return Verifier.ReadBack(snapshot);
 	}
 
+	private ApplicationDeletionReadBack SnapshotUninstallReadBackReset() =>
+		Verifier.ResetConfigurationCache(SnapshotUninstallReadBack());
+
 	[Test]
 	[Description("The snapshot resolves the app by code case-insensitively and records its own packages and entity schema rows.")]
 	public void Snapshot_Should_Record_Packages_And_Entity_Schemas() {
@@ -105,7 +166,8 @@ public sealed class ApplicationDeletionVerifierTests {
 		snapshot.AppId.Should().Be(AppId);
 		snapshot.Packages.Should().Equal(PackageName);
 		snapshot.Schemas.Select(schema => (schema.Name, schema.OwnsTable)).Should()
-			.BeEquivalentTo([(EntityName, true), (ReplacementName, false)]);
+			.BeEquivalentTo([(EntityName, true), (ReplacementName, false), (PageName, false)],
+				because: "every SysSchema row of the package is read back; only a new stored entity owns a table");
 	}
 
 	[Test]
@@ -165,7 +227,7 @@ public sealed class ApplicationDeletionVerifierTests {
 	}
 
 	[Test]
-	[Description("A clean read-back reports no leftover and notes the configuration cache was reset.")]
+	[Description("A clean read-back reports no leftover, and only the separate reset phase resets the configuration cache.")]
 	public void ReadBack_Should_Report_No_Leftover_When_Every_Row_Is_Gone() {
 		// Act
 		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
@@ -173,6 +235,17 @@ public sealed class ApplicationDeletionVerifierTests {
 		// Assert
 		readBack.Leftovers.Should().BeEmpty();
 		readBack.DescribeLeftovers().Should().BeNull();
+		readBack.PackageRowsGone.Should().BeTrue();
+		_cacheResetter.DidNotReceiveWithAnyArgs().TryReset(default!, default!);
+	}
+
+	[Test]
+	[Description("The reset phase resets the configuration cache once and notes it in the result.")]
+	public void ResetConfigurationCache_Should_Reset_Once_And_Note_It() {
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBackReset();
+
+		// Assert
 		readBack.CacheReset.Should().BeTrue();
 		_cacheResetter.Received(1).TryReset(_client, _settings);
 	}
@@ -297,7 +370,7 @@ public sealed class ApplicationDeletionVerifierTests {
 			+ "SysPackage contains packages with duplicate names: 'UsrHrDocument'");
 
 		// Act
-		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBackReset();
 
 		// Assert
 		readBack.Leftovers.Should().BeEmpty();
@@ -318,7 +391,7 @@ public sealed class ApplicationDeletionVerifierTests {
 		_cacheResetter.TryReset(_client, _settings).Returns(resetFailure);
 
 		// Act
-		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBackReset();
 
 		// Assert
 		readBack.Leftovers.Should().ContainSingle().Which.Name.Should().Be(PackageName);
@@ -350,5 +423,82 @@ public sealed class ApplicationDeletionVerifierTests {
 
 		// Assert
 		readBack.Warnings.Should().ContainSingle(warning => warning.Contains("may survive") && warning.Contains(EntityName));
+	}
+
+	[Test]
+	[Description("A client-unit page row (ClientUnitSchemaManager) left after the uninstall is a SysSchema leftover naming the page.")]
+	public void ReadBack_Should_Report_A_Leftover_Page_Schema_Row() {
+		// Arrange
+		_after["SysSchema"] = () => Answer(new { Id = PageId, Name = PageName });
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Leftovers.Should().ContainSingle()
+			.Which.Should().Be(new ApplicationDeletionLeftover("SysSchema", PageName));
+		readBack.DescribeLeftovers().Should().Contain($"SysSchema '{PageName}'");
+	}
+
+	[Test]
+	[Description("The schema read pages through every SysSchema row of a package instead of stopping at one page.")]
+	public void Snapshot_Should_Page_Through_Every_Schema_Row() {
+		// Arrange
+		int total = ApplicationDeletionVerifier.SchemaPageSize + 1;
+		_schemaRows = Enumerable.Range(0, total)
+			.Select(index => SchemaRow(Guid.NewGuid().ToString(), $"UsrSchema{index}", PageManager, extendParent: false))
+			.ToList();
+
+		// Act
+		ApplicationDeletionSnapshot snapshot = Verifier.Snapshot(AppCode);
+
+		// Assert
+		snapshot.Schemas.Should().HaveCount(total, because: "a row past the first page would otherwise go unchecked");
+		snapshot.Warnings.Should().BeEmpty();
+		_schemaQueries.Select(query => query.GetProperty("rowsOffset").GetInt32()).Should()
+			.Equal(0, ApplicationDeletionVerifier.SchemaPageSize);
+	}
+
+	[TestCase(true, false)]
+	[TestCase(false, true)]
+	[Description("A database-view or virtual entity owns no table, so it is not reported as a surviving table.")]
+	public void ReadBack_Should_Not_Report_A_View_Or_Virtual_Entity_As_A_Table(bool isDbView, bool isVirtual) {
+		// Arrange
+		_runtimeSchemaReader.GetByName(EntityName).Returns(RuntimeSchema(EntityName, isDbView, isVirtual));
+		_clioGateway.IsCompatibleWith(Arg.Any<string>()).Returns(false);
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().NotContain(warning => warning.Contains(EntityName));
+	}
+
+	[Test]
+	[Description("The snapshot finds the app in the same source uninstall-app-remote reads (the data provider), not a separate Select.")]
+	public void Snapshot_Should_Resolve_The_App_From_The_Commands_Source() {
+		// Arrange
+		_before["SysInstalledApp"] = () => Answer();
+
+		// Act
+		ApplicationDeletionSnapshot snapshot = Verifier.Snapshot(AppCode);
+
+		// Assert
+		snapshot.AppId.Should().Be(AppId);
+	}
+
+	[Test]
+	[Description("When one app's Name equals another app's Code, the snapshot refuses as ambiguous instead of recording either.")]
+	public void Snapshot_Should_Refuse_When_The_Name_Matches_Several_Apps() {
+		// Arrange
+		_installedApps.Add(AppRow(OtherAppId, AppCode, "UsrOther"));
+		_before["SysInstalledApp"] = () => Answer(new { Id = AppId, Name = "HR documents", Code = AppCode },
+			new { Id = OtherAppId, Name = AppCode, Code = "UsrOther" });
+
+		// Act
+		Action act = () => Verifier.Snapshot(AppCode);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*ambiguous*UsrOther*");
 	}
 }
