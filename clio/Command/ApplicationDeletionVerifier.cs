@@ -68,10 +68,17 @@ public sealed record ApplicationDeletionReadBack(
 	bool PackageRowsGone = false) {
 
 	/// <summary>
+	/// Renders an exception's message for a delete-app warning: secrets redacted, and fenced as text the site may
+	/// have authored. Every warning of the snapshot, the read-back and the cache reset goes through it.
+	/// </summary>
+	public static string RedactReason(Exception exception) =>
+		UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception?.Message)) ?? string.Empty;
+
+	/// <summary>
 	/// Builds the warning for a cache reset that threw, with the reason redacted.
 	/// </summary>
 	public static string DescribeCacheNotReset(Exception exception) =>
-		"configuration cache not reset: " + UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception.Message));
+		"configuration cache not reset: " + RedactReason(exception);
 
 	/// <summary>
 	/// Builds the failure sentence that names every leftover row; <see langword="null"/> when there is none.
@@ -332,7 +339,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	#region Methods: Private
 
 	private static string CouldNotVerify(string what, Exception exception) =>
-		$"Could not verify {what}: {UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception.Message))}";
+		$"Could not verify {what}: {ApplicationDeletionReadBack.RedactReason(exception)}";
 
 	/// <summary>
 	/// Resolves the application exactly as <c>uninstall-app-remote</c> does (<see cref="InstalledAppLookup"/>): from
@@ -522,7 +529,8 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		try {
 			return _clioGateway.IsCompatibleWith(SqlClioGateVersion);
 		} catch (Exception exception) {
-			_logger.WriteDebug($"cliogate detection failed, table row counts skipped: {exception.Message}");
+			_logger.WriteDebug("cliogate detection failed, table row counts skipped: "
+				+ SensitiveErrorTextRedactor.Redact(exception.Message));
 			return false;
 		}
 	}
@@ -595,7 +603,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		try {
 			isFileDesignMode = _fileDesignModeStateReader.GetIsFileDesignModeEnabled();
 		} catch (Exception exception) {
-			_logger.WriteDebug($"File system mode probe failed: {exception.Message}");
+			_logger.WriteDebug($"File system mode probe failed: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
 			isFileDesignMode = null;
 		}
 		if (isFileDesignMode == false) {
@@ -619,7 +627,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 			try {
 				folder = _packageFolderResolver.Resolve(null, package, environmentPath);
 			} catch (Exception exception) {
-				warnings.Add($"Could not check the local folder of package '{package}': {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+				warnings.Add($"Could not check the local folder of package '{package}': {ApplicationDeletionReadBack.RedactReason(exception)}");
 				continue;
 			}
 			if (folder.IsResolved) {

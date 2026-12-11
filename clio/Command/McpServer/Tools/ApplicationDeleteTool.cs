@@ -79,7 +79,7 @@ public sealed class ApplicationDeleteTool(
 				() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).Snapshot(options.Name));
 		} catch (Exception exception) {
 			snapshotWarning = "Could not read the application before the uninstall, so its removal is not verified: "
-				+ UntrustedText.Fenced(exception.Message);
+				+ ApplicationDeletionReadBack.RedactReason(exception);
 		}
 
 		// Phase 2: the uninstall, the one write of the call. The command's own read-back is off: phase 3 is it.
@@ -107,7 +107,7 @@ public sealed class ApplicationDeleteTool(
 		} catch (Exception exception) {
 			return new ApplicationDeleteResponse {
 				Success = true,
-				Warnings = ["Could not verify the removal after the uninstall: " + UntrustedText.Fenced(exception.Message)]
+				Warnings = ["Could not verify the removal after the uninstall: " + ApplicationDeletionReadBack.RedactReason(exception)]
 			};
 		}
 

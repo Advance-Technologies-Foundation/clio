@@ -40,13 +40,15 @@ public sealed class ApplicationDeleteReadBackTests {
 		IApplicationClient client = Substitute.For<IApplicationClient>();
 		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(answer);
-		return new UninstallAppCommand(client, new EnvironmentSettings { Uri = "http://sandbox" },
+		UninstallAppCommand built = new(client, new EnvironmentSettings { Uri = "http://sandbox" },
 			Substitute.For<IDataProvider>(),
 			new ApplicationManager(Substitute.For<IWorkingDirectoriesProvider>(), Substitute.For<IDataProvider>(),
 				Substitute.For<ISettingsRepository>(), Substitute.For<IApplicationClientFactory>(),
 				Substitute.For<IApplicationInstaller>()), verifier) {
 			Logger = logger ?? Substitute.For<ILogger>()
 		};
+		Clients.AddOrUpdate(built, client);
+		return built;
 	}
 
 	private static (ApplicationDeleteTool Tool, UninstallAppCommand Command) BuildTool(
@@ -305,4 +307,107 @@ public sealed class ApplicationDeleteReadBackTests {
 		exitCode.Should().Be(0);
 		logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("configuration cache not reset")));
 	}
+
+	private const string SecretMessage = "Request to http://user:secret@host/x failed";
+
+	[Test]
+	[Description("A snapshot that throws: the uninstall still runs, the read-back is skipped, success stays true, and the warning carries the redacted reason.")]
+	public void DeleteApplication_Should_Uninstall_And_Warn_Redacted_When_The_Snapshot_Throws() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Throws(new InvalidOperationException(SecretMessage));
+		(ApplicationDeleteTool tool, UninstallAppCommand command) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue();
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("not verified").And.NotContain("secret");
+		verifier.DidNotReceiveWithAnyArgs().ReadBack(default!);
+		UninstallPosts(command).Should().Be(1, because: "a snapshot only reads; it never blocks the uninstall");
+	}
+
+	[Test]
+	[Description("A read-back that throws in the tool carries the redacted reason in its warning.")]
+	public void DeleteApplication_Should_Redact_The_Read_Back_Failure() {
+		// Arrange
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Returns(Snapshot);
+		verifier.ReadBack(Snapshot).Throws(new InvalidOperationException(SecretMessage));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue();
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("Could not verify").And.NotContain("secret");
+	}
+
+	[Test]
+	[Description("uninstall-app-remote: a snapshot that throws still uninstalls, exits 0, skips the read-back, and logs the redacted reason.")]
+	public void UninstallCommand_Should_Uninstall_And_Warn_Redacted_When_The_Snapshot_Throws() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Throws(new InvalidOperationException(SecretMessage));
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0);
+		UninstallPosts(command).Should().Be(1);
+		verifier.DidNotReceiveWithAnyArgs().ReadBack(default!);
+		logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("not verified")
+			&& !text.Contains("secret")));
+	}
+
+	[Test]
+	[Description("uninstall-app-remote without a verifier uninstalls and exits 0 with no warning.")]
+	public void UninstallCommand_Should_Uninstall_Without_A_Verifier() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier: null, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0);
+		UninstallPosts(command).Should().Be(1);
+		logger.DidNotReceiveWithAnyArgs().WriteWarning(default!);
+	}
+
+	[Test]
+	[Description("uninstall-app-remote: a read-back that throws keeps exit 0 and logs a redacted 'could not verify' warning.")]
+	public void UninstallCommand_Should_Warn_When_The_Read_Back_Throws() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		IApplicationDeletionVerifier verifier = Substitute.For<IApplicationDeletionVerifier>();
+		verifier.Snapshot(AppId).Returns(Snapshot);
+		verifier.ReadBack(Snapshot).Throws(new InvalidOperationException(SecretMessage));
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0, because: "the uninstall was confirmed; only its verification failed");
+		logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("Could not verify")
+			&& !text.Contains("secret")));
+		logger.DidNotReceiveWithAnyArgs().WriteError(default!);
+	}
+
+	private static int UninstallPosts(UninstallAppCommand command) => ClientOf(command).ReceivedCalls()
+		.Count(call => call.GetMethodInfo().Name == nameof(IApplicationClient.ExecutePostRequest)
+			&& ((string)call.GetArguments()[0]!).Contains("UninstallApp", StringComparison.Ordinal));
+
+	private static IApplicationClient ClientOf(UninstallAppCommand command) =>
+		Clients.TryGetValue(command, out IApplicationClient? client) ? client : throw new InvalidOperationException("unknown command");
+
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UninstallAppCommand, IApplicationClient>
+		Clients = new();
 }

@@ -51,6 +51,7 @@ public sealed class ApplicationDeletionVerifierTests {
 	private List<Dictionary<string, object>> _schemaRows = null!;
 	private readonly List<JsonElement> _schemaQueries = [];
 	private readonly List<JsonElement> _readBackSchemaQueries = [];
+	private readonly List<JsonElement> _requests = [];
 	private HashSet<string>? _leftoverSchemaIds;
 	private bool _uninstalled;
 	private readonly Dictionary<string, Func<string>> _before = new(StringComparer.Ordinal);
@@ -65,6 +66,7 @@ public sealed class ApplicationDeletionVerifierTests {
 		_before["SysPackageInInstalledApp"] = () => Answer(new { AppId, PackageName });
 		_schemaQueries.Clear();
 		_readBackSchemaQueries.Clear();
+		_requests.Clear();
 		_leftoverSchemaIds = null;
 		_schemaRows = [
 			SchemaRow(EntityId, EntityName, EntityManager, extendParent: false),
@@ -118,7 +120,9 @@ public sealed class ApplicationDeletionVerifierTests {
 	/// </summary>
 	private string AnswerSchemaQuery(JsonElement query) {
 		_schemaQueries.Add(query.Clone());
-		IEnumerable<Dictionary<string, object>> rows = _schemaRows;
+		IEnumerable<Dictionary<string, object>> rows = FilterValues(query, "SysPackage.Name").SequenceEqual([PackageName])
+			? _schemaRows
+			: [];
 		if (query.TryGetProperty("filters", out JsonElement filters)
 			&& filters.TryGetProperty("items", out JsonElement items)) {
 			foreach (JsonProperty item in items.EnumerateObject()) {
@@ -141,6 +145,10 @@ public sealed class ApplicationDeletionVerifierTests {
 	private string Route(string body) {
 		using JsonDocument document = JsonDocument.Parse(body);
 		string root = document.RootElement.GetProperty("rootSchemaName").GetString() ?? string.Empty;
+		_requests.Add(document.RootElement.Clone());
+		if (!FilterMatches(root, document.RootElement)) {
+			return Answer();
+		}
 		if (!_uninstalled && root == "SysSchema") {
 			return AnswerSchemaQuery(document.RootElement);
 		}
@@ -156,6 +164,45 @@ public sealed class ApplicationDeletionVerifierTests {
 		Dictionary<string, Func<string>> answers = _uninstalled ? _after : _before;
 		return answers.TryGetValue(root, out Func<string>? answer) ? answer() : Answer();
 	}
+
+	/// <summary>
+	/// Whether a query asks for the recorded rows the way the verifier must: the package links and the package
+	/// read-back by package name, the app read-back by the app's Id. A query on the wrong column or value gets
+	/// no rows, so it cannot pass by accident.
+	/// </summary>
+	private bool FilterMatches(string root, JsonElement query) => (root, _uninstalled) switch {
+		("SysPackageInInstalledApp", false) => FilterValues(query, "SysPackage.Name").Contains(PackageName),
+		("SysInstalledApp", true) => FilterValues(query, "Id").SequenceEqual([AppId]),
+		("SysPackage", true) => FilterValues(query, "Name").Contains(PackageName),
+		_ => true
+	};
+
+	/// <summary>The values a query compares <paramref name="column"/> with, from a comparison or an IN filter.</summary>
+	private static IReadOnlyList<string> FilterValues(JsonElement query, string column) {
+		List<string> values = [];
+		if (!query.TryGetProperty("filters", out JsonElement filters)
+			|| !filters.TryGetProperty("items", out JsonElement items)) {
+			return values;
+		}
+		foreach (JsonProperty item in items.EnumerateObject()) {
+			if (item.Value.GetProperty("leftExpression").GetProperty("columnPath").GetString() != column) {
+				continue;
+			}
+			if (item.Value.TryGetProperty("rightExpression", out JsonElement right)) {
+				values.Add(right.GetProperty("parameter").GetProperty("value").GetString()!);
+			}
+			if (item.Value.TryGetProperty("rightExpressions", out JsonElement rights)) {
+				values.AddRange(rights.EnumerateArray()
+					.Select(expression => expression.GetProperty("parameter").GetProperty("value").GetString()!));
+			}
+		}
+		return values;
+	}
+
+	private static IReadOnlyList<string> Columns(JsonElement query) => query.GetProperty("columns")
+		.GetProperty("items").EnumerateObject()
+		.Select(column => column.Value.GetProperty("expression").GetProperty("columnPath").GetString()!)
+		.ToList();
 
 	/// <summary>The Ids a read-back query's IN filter carries.</summary>
 	private static IReadOnlyList<string> FilterIds(JsonElement query) => query.GetProperty("filters")
@@ -643,5 +690,113 @@ public sealed class ApplicationDeletionVerifierTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>().WithMessage("*not found*",
 			because: "the command matches the name as given, so a padded name finds no app there either");
+	}
+
+	[Test]
+	[Description("The snapshot asks SysPackageInInstalledApp by the recorded package names and SysSchema by package, reading the manager and the replacement flag.")]
+	public void Snapshot_Should_Send_The_Expected_Filters_And_Columns() {
+		// Act
+		Verifier.Snapshot(AppCode);
+
+		// Assert
+		JsonElement links = _requests.Single(query => query.GetProperty("rootSchemaName").GetString()
+			== "SysPackageInInstalledApp");
+		FilterValues(links, "SysPackage.Name").Should().Equal(PackageName);
+		Columns(links).Should().Contain(["SysInstalledApp.Id", "SysPackage.Name"]);
+		JsonElement schemas = _schemaQueries.Should().ContainSingle().Subject;
+		FilterValues(schemas, "SysPackage.Name").Should().Equal(PackageName);
+		FilterValues(schemas, "ManagerName").Should().BeEmpty(because: "every manager's rows are recorded");
+		Columns(schemas).Should().Contain(["Id", "Name", "ManagerName", "ExtendParent"]);
+		_packageResolver.Received(1).ReadApplicationPackages(_client, Arg.Any<IServiceUrlBuilder>(), AppId);
+	}
+
+	[Test]
+	[Description("The read-back asks SysInstalledApp by the app Id and SysPackage by the recorded names.")]
+	public void ReadBack_Should_Send_The_Expected_Filters() {
+		// Act
+		SnapshotUninstallReadBack();
+
+		// Assert
+		JsonElement app = _requests.Last(query => query.GetProperty("rootSchemaName").GetString() == "SysInstalledApp");
+		FilterValues(app, "Id").Should().Equal(AppId);
+		JsonElement package = _requests.Single(query => query.GetProperty("rootSchemaName").GetString() == "SysPackage");
+		FilterValues(package, "Name").Should().Equal(PackageName);
+	}
+
+	[Test]
+	[Description("With cliogate, a PostgreSQL 'does not exist' answer means no table, so no table warning.")]
+	public void ReadBack_Should_Not_Warn_When_PostgreSql_Says_The_Table_Does_Not_Exist() {
+		// Arrange
+		_clioGateway.IsCompatibleWith(Arg.Any<string>()).Returns(true);
+		_sqlScriptExecutor.Execute(Arg.Any<string>(), _client, _settings)
+			.Returns("ExecuteSQL ERROR: 42P01: relation \"UsrHrDocumentType\" does not exist");
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().BeEmpty();
+	}
+
+	[Test]
+	[Description("With cliogate, an unrelated SQL error leaves the table unknown, so it is named as one that may survive.")]
+	public void ReadBack_Should_Name_The_Table_When_Sql_Fails_For_Another_Reason() {
+		// Arrange
+		_clioGateway.IsCompatibleWith(Arg.Any<string>()).Returns(true);
+		_sqlScriptExecutor.Execute(Arg.Any<string>(), _client, _settings)
+			.Returns("ExecuteSQL ERROR: permission denied for table UsrHrDocumentType");
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().ContainSingle(warning => warning.Contains("may survive") && warning.Contains(EntityName));
+	}
+
+	[Test]
+	[Description("An entity name that is not a plain identifier is never put into SQL and is named as a table that may survive.")]
+	public void ReadBack_Should_Not_Send_Sql_For_A_Name_That_Is_Not_A_Plain_Identifier() {
+		// Arrange
+		const string oddName = "Usr Odd;Name";
+		_schemaRows = [SchemaRow(EntityId, oddName, EntityManager, extendParent: false)];
+		_clioGateway.IsCompatibleWith(Arg.Any<string>()).Returns(true);
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		_sqlScriptExecutor.DidNotReceiveWithAnyArgs().Execute(default!, default!, default!);
+		readBack.Warnings.Should().ContainSingle(warning => warning.Contains("may survive") && warning.Contains(oddName));
+	}
+
+	[Test]
+	[Description("A package read that throws is a redacted 'could not verify' warning carried into the read-back.")]
+	public void ReadBack_Should_Carry_A_Redacted_Warning_When_The_Package_Read_Throws() {
+		// Arrange
+		_packageResolver.ReadApplicationPackages(Arg.Any<IApplicationClient>(), Arg.Any<IServiceUrlBuilder>(), AppId)
+			.Throws(new InvalidOperationException("Request to http://user:secret@host/x failed"));
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().Contain(warning => warning.Contains("Could not verify the application's packages"));
+		readBack.Warnings.Should().NotContain(warning => warning.Contains("secret"));
+	}
+
+	[Test]
+	[Description("A SysSchema read that fails is a redacted 'could not verify' warning carried into the read-back.")]
+	public void ReadBack_Should_Carry_A_Redacted_Warning_When_The_Schema_Read_Fails() {
+		// Arrange
+		_client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"SysSchema\"")),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Throws(new InvalidOperationException("Request to http://user:secret@host/x failed"));
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().Contain(warning => warning.Contains($"Could not verify the schemas of package '{PackageName}'"));
+		readBack.Warnings.Should().NotContain(warning => warning.Contains("secret"));
 	}
 }

@@ -41,7 +41,15 @@ public class UninstallAppCommand : BaseAppCommand<UninstallAppOptions>
 		if (snapshot is null || !CommandSuccess) {
 			return;
 		}
-		ApplicationDeletionReadBack readBack = _deletionVerifier.ReadBack(snapshot);
+		ApplicationDeletionReadBack readBack;
+		try {
+			readBack = _deletionVerifier.ReadBack(snapshot);
+		} catch (Exception exception) {
+			// The uninstall stands; only its verification failed, as on the MCP surface.
+			Logger.WriteWarning("Could not verify the removal after the uninstall: "
+				+ ApplicationDeletionReadBack.RedactReason(exception));
+			return;
+		}
 		try {
 			readBack = _deletionVerifier.ResetConfigurationCache(readBack) ?? readBack;
 		} catch (Exception exception) {
@@ -68,7 +76,7 @@ public class UninstallAppCommand : BaseAppCommand<UninstallAppOptions>
 			return _deletionVerifier.Snapshot(options.Name);
 		} catch (Exception exception) {
 			Logger.WriteWarning("Could not read the application before the uninstall, so its removal is not "
-				+ $"verified: {exception.Message}");
+				+ $"verified: {ApplicationDeletionReadBack.RedactReason(exception)}");
 			return null;
 		}
 	}
