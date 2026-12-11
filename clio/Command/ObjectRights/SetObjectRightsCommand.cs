@@ -74,8 +74,9 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 		"Turn the object's operation permissions ON; from then on its rows decide who can reach it. With a grant "
 		+ "(--grantee, --operations) it lets the grant turn them on; alone it turns them on with the stored rows as they "
 		+ "are. Either way the All employees row is kept, or added with read/create/edit/delete when the object has "
-		+ "stored rows but none for All employees. Without this, a grant on an object that does not use operation "
-		+ "permissions is refused.")]
+		+ "stored rows but none for All employees. The switch is also stored in the object's schema layer in the package "
+		+ "the rows are bound to, which must hold that schema, and the configuration is published (can take minutes). "
+		+ "Without this, a grant on an object that does not use operation permissions is refused.")]
 	public bool EnableOperationPermissions { get; set; }
 
 	/// <summary>
@@ -85,7 +86,7 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 	[Option("exclusive", Required = false, HelpText =
 		"With a grant: make the named operations the grantee's ALONE. Its row moves to position 0 and every other row "
 		+ "(All employees included) has those operations cleared, kept as a deny, so no row above it grants them to "
-		+ "everyone; other operations stay. Without it a grant only adds or changes the grantee's row, and a broader "
+		+ "everyone. Its row then decides every operation for its members: they get exactly that row's operations. Without it a grant only adds or changes the grantee's row, and a broader "
 		+ "row above it (an enabling grant keeps All employees with every operation at the top) still decides first. "
 		+ "Not with --revoke, a row move or --disable-operation-permissions.")]
 	public bool Exclusive { get; set; }
@@ -94,7 +95,8 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 	[Option("disable-operation-permissions", Required = false, HelpText =
 		"Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object "
 		+ "becomes available to ALL internal users, and the rows apply again if operation permissions are turned back "
-		+ "on. A call of its own: not with --grantee, --operations or --revoke.")]
+		+ "on. Stored in the object's schema like --enable-operation-permissions. A call of its own: not with "
+		+ "--grantee, --operations or --revoke.")]
 	public bool DisableOperationPermissions { get; set; }
 
 	/// <summary>The package the object's operation permission rows are bound to; blank for the object's own package.</summary>
@@ -140,17 +142,19 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	private readonly IObjectRightsReadBackVerifier _readBackVerifier;
 	private readonly IObjectRightsPackageBinder _binder;
 	private readonly IAdministratedObjectWriteLease _lease;
+	private readonly IOperationPermissionsSwitchStore _switchStore;
 	private readonly IInteractiveConsole _console;
 	private readonly ILogger _logger;
 
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 		Justification = "The command composes independent DI collaborators (reader, writer, planner, grantee lookup, "
-			+ "read-back verifier, package binder, write lease, console, logger); grouping them into a parameter object "
+			+ "read-back verifier, package binder, write lease, switch store, console, logger); grouping them into a parameter object "
 			+ "would hide the injected contract without changing behaviour.")]
 	public SetObjectRightsCommand(IObjectRightsReader reader, IObjectRightsWriter writer, IObjectRightsPlanner planner,
 		IGranteeLookup granteeLookup, IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
-		IAdministratedObjectWriteLease lease, IInteractiveConsole console, ILogger logger) {
+		IAdministratedObjectWriteLease lease, IOperationPermissionsSwitchStore switchStore, IInteractiveConsole console,
+		ILogger logger) {
 		_reader = reader;
 		_writer = writer;
 		_planner = planner;
@@ -158,6 +162,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		_readBackVerifier = readBackVerifier;
 		_binder = binder;
 		_lease = lease;
+		_switchStore = switchStore;
 		_console = console;
 		_logger = logger;
 	}
@@ -188,7 +193,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		// the rows decide nothing, so there is no effect to name.
 		if ((request.ChangesLayout || request.Exclusive) && before.AdministratedByOperations && !plan.Refused
 			&& plan.Changes) {
-			if (!TryFindExternalUnits(before, schemaName, requestOptions, out IReadOnlySet<Guid> externalUnits)) {
+			if (!TryFindExternalUnits(before, request.Grantee, schemaName, requestOptions,
+					out IReadOnlySet<Guid> externalUnits)) {
 				return 1;
 			}
 			plan = _planner.Plan(before.State, request, externalUnits);
@@ -200,6 +206,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteError($"Error: {RefusalMessage(change)} Nothing was changed.");
 			return 1;
 		}
+		change = WithGranteeKind(change, requestOptions);
 		// The package is checked before any write: a call whose rows could not be bound changes nothing. A preview
 		// writes nothing, so it shows the refusal instead of failing on it.
 		ObjectRightsBindingTarget target = _binder.ResolveTarget(schemaName, before.SchemaUId, options.Package,
@@ -208,22 +215,36 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteError($"Error: {change.Label}: {target.Refusal}");
 			return 1;
 		}
+		// The switch is stored in the object's schema, so it is written into the schema layer of the package that
+		// receives the rows; a package without a layer of the schema is refused before any write.
+		string switchRefusal = SwitchStoreRefusal(change, target);
+		if (switchRefusal is not null && !options.Preview) {
+			_logger.WriteError($"Error: {change.Label}: {switchRefusal}");
+			return 1;
+		}
 		if (!plan.Changes) {
 			_logger.WriteInfo($"{change.Label}: {NoChangeReason(change)} (no change).");
+			string shadowedNoChange = DescribeAllEmployeesAbove(change);
+			if (shadowedNoChange is not null) {
+				_logger.WriteWarning($"Warning: {change.Label}: {shadowedNoChange}");
+			}
 			// A call that changes no row still brings the binding in step, so a binding that a failed earlier call left
-			// behind is repaired by running the same call again — a write, so only a confirmed call makes it.
+			// behind is repaired by running the same call again — a write, so only a confirmed call makes it. The stored
+			// switch is brought in step the same way: the rights service can read it ON while the schema still holds OFF.
 			if (options.Preview || !options.Confirm) {
 				_logger.WriteInfo($"  {DescribeBindingPreview(target)}"
 					+ (options.Preview ? "" : " Run the call with --confirm to bring the binding in step."));
+				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
-			return BindRows(change, target, before.SchemaUId, before.State);
+			return StoreSwitch(change, target, options) ?? BindRows(change, target, before.SchemaUId, before.State);
 		}
 		IReadOnlyList<string> facts = DescribePlan(change);
 		if (options.Preview) {
 			_logger.WriteInfo($"PREVIEW — nothing was changed. {change.Summary}");
 			WriteFacts(facts);
 			_logger.WriteInfo($"  {DescribeBindingPreview(target)}");
+			WriteSwitchPreview(change, target, switchRefusal);
 			return 0;
 		}
 		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
@@ -253,6 +274,12 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			: plan.RewritesAllRows
 				? _writer.SaveRowLayout(fresh.Snapshot, plan.After, requestOptions)
 				: _writer.Save(fresh.Snapshot, plan.After, requestOptions);
+		// The rows are saved first; only then is the switch stored, so a refused row save leaves the schema untouched.
+		// SaveAdministratedObject changes the switch only in the running application, so the read-back below would
+		// otherwise read the stored value the save never wrote.
+		if (save.Succeeded && StoreSwitch(change, target, options) is int switchFailed) {
+			return switchFailed;
+		}
 		// After a failed save the read-back is one attempt as well: the object is checked once, and on MCP the answer
 		// still arrives within the call's budget.
 		ObjectRightsInfo actual = _reader.GetObjectRights(schemaName,
@@ -308,6 +335,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 		public RoleOperationRights GranteeRowAfter =>
 			Plan.After.Roles.FirstOrDefault(row => row.GranteeId == Request.Grantee);
+
+		// Whether the grantee is an external role (portal users), so the All employees row does not decide for it.
+		public bool GranteeExternal { get; init; }
 
 		// The planner refuses a grantee with several rows, so each side has at most one row for it.
 		public bool GranteeRowChanges => GranteeRowAfter is not null && !GranteeRowAfter.SameRowAs(GranteeRowBefore);
@@ -419,11 +449,13 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	// A failed lookup fails the call: an external role reported as internal would hide exactly the change to portal
 	// users that the operator must see.
-	private bool TryFindExternalUnits(ObjectRightsInfo before, string schemaName, CreatioRequestOptions requestOptions,
-		out IReadOnlySet<Guid> externalUnits) {
+	// The grantee is looked up with the roles that have a row: an exclusive grant compares it even when it had none.
+	private bool TryFindExternalUnits(ObjectRightsInfo before, Guid grantee, string schemaName,
+		CreatioRequestOptions requestOptions, out IReadOnlySet<Guid> externalUnits) {
 		try {
 			externalUnits = _granteeLookup.FindExternalUnits(
-				before.Roles.Select(row => row.GranteeId).Distinct().ToArray(), requestOptions);
+				before.Roles.Select(row => row.GranteeId).Append(grantee).Where(id => id != Guid.Empty).Distinct()
+					.ToArray(), requestOptions);
 			return true;
 		}
 		catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
@@ -647,21 +679,62 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	// QA-045: an enabling grant keeps (or adds) the All employees row with every operation above the grantee's new row,
 	// and every internal user is in All employees, so for an internal member of the grantee that row decides first and
-	// the grant restricts nothing. A fact about the rows, stated so the call is not taken for a restriction.
+	// the grant restricts nothing. A fact about the rows, stated so the call is not taken for a restriction. External
+	// users are not in All employees, so for an external grantee that row decides nothing and nothing is said.
 	private static string DescribeAllEmployeesAbove(Change change) {
-		if (change.Request.Revoke || change.Request.Grantee == SysAdminUnitIds.AllEmployees) {
+		RoleOperationRights allEmployees = AllEmployeesAboveGrantee(change);
+		if (allEmployees is null || change.GranteeExternal) {
 			return null;
 		}
-		RoleOperationRights allEmployees = change.Plan.RowsAboveGrantee.FirstOrDefault(row =>
-			row.GranteeId == SysAdminUnitIds.AllEmployees && row.With(change.Request.Operations, true) == row);
-		return allEmployees is null
-			? null
-			: $"The row {ObjectRightsSupport.FormatRow(allEmployees)} is above the grantee's row and grants "
+		ObjectOperation[] shared = change.Request.Operations.Where(op => allEmployees.With([op], true) == allEmployees)
+			.ToArray();
+		if (shared.Length == change.Request.Operations.Count) {
+			return $"The row {ObjectRightsSupport.FormatRow(allEmployees)} is above the grantee's row and grants "
 				+ $"[{change.Operations}]: it decides first for every internal user, so this grant restricts nothing for "
 				+ "the grantee's internal members and keeps those operations open to all employees. To make them the "
-				+ "grantee's alone, run the grant again with --exclusive (its row goes first and every other row has them "
-				+ $"cleared), or move the row with --above {SysAdminUnitIds.AllEmployees} and revoke them from All "
+				+ "grantee's alone, run the grant again with --exclusive (its row goes first and every other row has "
+				+ $"them cleared), or move the row with --above {SysAdminUnitIds.AllEmployees} and revoke them from All "
 				+ "employees.";
+		}
+		return $"The row {ObjectRightsSupport.FormatRow(allEmployees)} is above the grantee's row and decides first for "
+			+ $"every internal user: it grants [{ObjectRightsSupport.FormatOperations(shared)}] to all employees and "
+			+ "denies the rest to the grantee's internal members. Use --exclusive to make "
+			+ $"[{change.Operations}] the grantee's alone.";
+	}
+
+	// The All employees row above the grantee's row that grants at least one of the named operations; null when there is
+	// none, for a revoke, an exclusive grant (its row goes first), and when the grantee is All employees or All external
+	// users.
+	private static RoleOperationRights AllEmployeesAboveGrantee(Change change) {
+		ObjectRightsChangeRequest request = change.Request;
+		if (request.Revoke || request.Exclusive || request.SwitchOnly || request.ChangesLayout
+			|| request.Grantee == SysAdminUnitIds.AllEmployees || request.Grantee == SysAdminUnitIds.AllPortalUsers) {
+			return null;
+		}
+		ObjectRightsState state = change.Plan.Changes ? change.Plan.After : change.Plan.Before;
+		RoleOperationRights granteeRow = state.Roles.FirstOrDefault(row => row.GranteeId == request.Grantee);
+		if (granteeRow is null) {
+			return null;
+		}
+		return state.Roles.FirstOrDefault(row => row.GranteeId == SysAdminUnitIds.AllEmployees
+			&& row.Position < granteeRow.Position
+			&& request.Operations.Any(op => row.With([op], true) == row));
+	}
+
+	// Looks the grantee up only when the All employees warning would otherwise be given, with the same external-role
+	// check the access changes use; when the lookup fails the warning is still given, since it may hold.
+	private Change WithGranteeKind(Change change, CreatioRequestOptions requestOptions) {
+		if (AllEmployeesAboveGrantee(change) is null) {
+			return change;
+		}
+		try {
+			return change with {
+				GranteeExternal = _granteeLookup.FindExternalUnits([change.Request.Grantee], requestOptions)
+					.Contains(change.Request.Grantee)
+			};
+		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			return change;
+		}
 	}
 
 	// An exclusive grant rewrites the order and other rows' operations, so the operator sees the whole list before and
@@ -670,8 +743,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		ObjectRightsPlan plan = change.Plan;
 		List<string> facts = new() {
 			$"[{change.Operations}] become the grantee's alone: its row goes to position 0 and every other row has them "
-				+ "cleared (kept as a deny), so only its members get them, apart from holders of the '…any data' "
-				+ "system operations. Other operations are kept as they are.",
+				+ "cleared (kept as a deny), so no other row grants them, apart from holders of the '…any data' system "
+				+ "operations.",
+			$"{change.GranteeLabel} at [0] will hold: {ObjectRightsSupport.FormatOperations(change.GranteeRowAfter)}; "
+				+ "its members get exactly these, other rows no longer decide for them.",
 			$"Rows before: {ObjectRightsSupport.FormatRows(plan.Before.Roles)}.",
 			$"Rows after: {ObjectRightsSupport.FormatRows(plan.After.Roles)}."
 		};
@@ -861,6 +936,63 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			? $"The rows would be bound to package '{target.PackageName}' (binding '{target.BindingName}')."
 			: $"The rows are already bound in binding '{target.Existing.BindingName}' of package "
 				+ $"'{target.Existing.PackageName}', so no second binding would be written.";
+	}
+
+	// Whether the call turns the switch, and so stores it in the object's schema.
+	private static bool TurnsSwitch(Change change) =>
+		change.Request.EnableOperationPermissions || change.Request.DisableOperationPermissions;
+
+	private static bool SwitchValue(Change change) => change.Request.EnableOperationPermissions;
+
+	// Why the switch cannot be stored where the rows go; null when it can, or when the call does not turn it.
+	private static string SwitchStoreRefusal(Change change, ObjectRightsBindingTarget target) {
+		if (!TurnsSwitch(change) || target.Refused || target.SwitchInSamePackage) {
+			return null;
+		}
+		string schemaPackages = target.SchemaPackages.Count == 0
+			? "a package that could not be read"
+			: $"package(s) '{string.Join("', '", target.SchemaPackages)}'";
+		return $"the 'Use operation permissions' switch is stored in the object's schema, in {schemaPackages}, and is "
+			+ $"written into the schema layer of the package that receives the rows, '{target.PackageName}', which holds "
+			+ "no layer of that schema. Pass package naming the schema's own package (it must be unlocked, "
+			+ "InstallType 0). Nothing was changed.";
+	}
+
+	private void WriteSwitchPreview(Change change, ObjectRightsBindingTarget target, string switchRefusal) {
+		if (!TurnsSwitch(change)) {
+			return;
+		}
+		_logger.WriteInfo(switchRefusal is not null
+			? $"  The call would be refused: {switchRefusal}"
+			: $"  The switch would be stored {(SwitchValue(change) ? "ON" : "OFF")} in the object's schema layer in "
+				+ $"package '{target.PackageName}', and the configuration published (this can take minutes); the call "
+				+ "reports success only once get-object-rights reads it back.");
+	}
+
+	// Stores the switch the call turns in the object's schema layer. Returns the exit code when that failed, null when
+	// it was stored, was already stored, or the call does not turn it.
+	private int? StoreSwitch(Change change, ObjectRightsBindingTarget target, SetObjectRightsOptions options) {
+		if (!TurnsSwitch(change)) {
+			return null;
+		}
+		bool value = SwitchValue(change);
+		string state = value ? "ON" : "OFF";
+		OperationPermissionsSwitchResult result = _switchStore.Write(change.SchemaName, target.PackageName, value,
+			options);
+		switch (result.Status) {
+			case OperationPermissionsSwitchStatus.Failed:
+				_logger.WriteError($"Error: {change.Label}: operation permissions were NOT stored {state}: saving the "
+					+ $"'Use operation permissions' switch in the object's schema layer in package '{target.PackageName}' "
+					+ $"failed: {result.Error}. The object is not restricted by this call; the rows are not bound. Check "
+					+ "it with get-object-rights and run the same call again.");
+				return 1;
+			case OperationPermissionsSwitchStatus.Stored:
+				_logger.WriteInfo($"  The 'Use operation permissions' switch was stored {state} in the object's schema "
+					+ $"layer in package '{target.PackageName}' and the configuration was published.");
+				return null;
+			default:
+				return null;
+		}
 	}
 
 	// Binds the rows stored now; the rows themselves are already saved and verified, so a failed binding says so and

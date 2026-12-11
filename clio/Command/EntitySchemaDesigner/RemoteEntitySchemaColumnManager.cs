@@ -204,6 +204,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (options.UseLiveEditing.HasValue) {
 			schema.UseLiveEditing = options.UseLiveEditing.Value;
 		}
+		if (options.AdministratedByOperations.HasValue) {
+			schema.AdministratedByOperations = options.AdministratedByOperations.Value;
+		}
 		string requestedColumnName = string.IsNullOrWhiteSpace(options.PrimaryDisplayColumn)
 			? null
 			: options.PrimaryDisplayColumn.Trim();
@@ -244,6 +247,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		VerifySchemaFlagPersisted(options.IsDBView, reloadedSchema.IsDBView, "Database-view flag", schema.Name);
 		VerifySchemaFlagPersisted(options.UseLiveEditing, reloadedSchema.UseLiveEditing,
 			"Enable live data update", schema.Name);
+		VerifySchemaFlagPersisted(options.AdministratedByOperations, reloadedSchema.AdministratedByOperations,
+			"Use operation permissions", schema.Name);
 		WarnWhenLiveEditingSwitchOffHasNoEffect(options.UseLiveEditing, reloadedSchema.UId, schema.Name, options);
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(

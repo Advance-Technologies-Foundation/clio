@@ -17,7 +17,7 @@ namespace Clio.Tests.Common.ObjectRights;
 [Property("Module", "Common")]
 public class ObjectRightsPlannerExclusiveTests {
 
-	private static readonly Guid Grantee = Guid.Parse("720b771c-e7a7-4f31-9cfb-52cd21c3739f");
+	private static readonly Guid Grantee = Guid.Parse("6a4c2f1e-8b3d-4e5a-9c7f-0d1e2b3a4c5d");
 	private static readonly Guid AllEmployees = Guid.Parse("a29a3ba5-4b0d-de11-9a51-005056c00008");
 	private static readonly Guid Other = Guid.Parse("197c2267-236b-4dac-97ec-13e4f34aa38d");
 
@@ -158,5 +158,41 @@ public class ObjectRightsPlannerExclusiveTests {
 		// Assert
 		planRevoke.Should().ThrowExactly<ArgumentException>(because: "exclusive applies to a grant");
 		planSwitch.Should().ThrowExactly<ArgumentException>(because: "exclusive names the grantee's operations");
+	}
+
+	[Test]
+	[Description("Review of #2094: an exclusive grant to a grantee whose row already carries an operation the call does not name keeps that operation on its row, which now decides every operation for its members, and the access changes list the grantee with its full resulting operations.")]
+	public void Plan_ShouldKeepTheGranteesUnnamedOperationsAndListIt_WhenItsRowCarriesThem() {
+		// Arrange
+		ObjectRightsState before = State(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "C"));
+
+		// Act
+		ObjectRightsPlan plan = _planner.Plan(before, Exclusive(false, ObjectOperation.Read));
+
+		// Assert
+		plan.After.Roles.Should().Equal(new[] { Row(Grantee, 0, "RC"), Row(AllEmployees, 1, "CED") },
+			because: "the grantee keeps create, gains read, and only read is cleared elsewhere");
+		RoleAccessChange grantee = plan.RoleAccessChanges.Single(change => change.GranteeId == Grantee);
+		grantee.OperationsBefore.Should().Equal(Row(AllEmployees, 0, "RCED").OperationNames(),
+			because: "All employees decided every operation for its members before");
+		grantee.OperationsAfter.Should().Equal(Row(Grantee, 0, "RC").OperationNames(),
+			because: "its own row decides now: edit and delete are narrowed away though the call named only read");
+	}
+
+	[Test]
+	[Description("Review of #2094: a grantee that had no row is still listed in the access changes of an exclusive grant on an administered object, since its new row at position 0 narrows what All employees gave its members.")]
+	public void Plan_ShouldListTheGranteeInAccessChanges_WhenItHadNoRow() {
+		// Arrange
+		ObjectRightsState before = State(true, Row(AllEmployees, 0, "RCED"));
+
+		// Act
+		ObjectRightsPlan plan = _planner.Plan(before, Exclusive(false, ReadEdit));
+
+		// Assert
+		RoleAccessChange grantee = plan.RoleAccessChanges.SingleOrDefault(change => change.GranteeId == Grantee);
+		grantee.Should().NotBeNull(because: "the grantee's members are decided by a new row");
+		grantee!.OperationsAfter.Should().Equal(Row(Grantee, 0, "RE").OperationNames(),
+			because: "its members get exactly read and edit");
+		grantee.OperationsBefore.Should().HaveCount(4, because: "All employees gave them every operation before");
 	}
 }

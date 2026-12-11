@@ -320,10 +320,11 @@ public sealed class ObjectRightsPlanner : IObjectRightsPlanner {
 			RowsBecomingEffective: enabling ? OtherRows(rows, request.Grantee) : Array.Empty<RoleOperationRights>(),
 			RowsAboveGrantee: Array.Empty<RoleOperationRights>(),
 			DuplicatePositions: Array.Empty<int>(),
-			// Off, the rows decided nothing before, so there is no change per role to compare with.
+			// Off, the rows decided nothing before, so there is no change per role to compare with. On, the grantee is
+			// compared too even without a row before: its row at position 0 now decides every operation for its members.
 			AccessChanges: enabling
 				? Array.Empty<RoleAccessChange>()
-				: AccessChanges(rows, after, externalUnits, Guid.Empty),
+				: AccessChanges(rows, after, externalUnits, Guid.Empty, (request.Grantee, request.GranteeName)),
 			RewritesAllRows: true,
 			RowSources: order.Select(entry => entry.Source).ToArray());
 	}
@@ -488,13 +489,16 @@ public sealed class ObjectRightsPlanner : IObjectRightsPlanner {
 		return others.IndexOf(anchors[0]);
 	}
 
-	// Every role with a row before, plus the two roles every user is in — a removal of their row cuts off every user of
+	// Every role with a row before (and the grantee of an exclusive grant, which may have had none), plus the two roles
+	// every user is in — a removal of their row cuts off every user of
 	// that kind who has no other row — compared for a member who is in no other role with a row (see RoleAccessChange).
 	// The removed role is always returned: the caller must see which row decides for its members now, even when that
 	// row grants the same operations.
 	private static IReadOnlyList<RoleAccessChange> AccessChanges(IReadOnlyList<RoleOperationRights> before,
-		IReadOnlyList<RoleOperationRights> after, IReadOnlySet<Guid> externalUnits, Guid removed) {
+		IReadOnlyList<RoleOperationRights> after, IReadOnlySet<Guid> externalUnits, Guid removed,
+		(Guid Id, string Name)? grantee = null) {
 		IEnumerable<(Guid Id, string Name)> roles = before.Select(row => (row.GranteeId, row.GranteeName))
+			.Concat(grantee is { } named ? [named] : Array.Empty<(Guid, string)>())
 			.Append((SysAdminUnitIds.AllEmployees, AllEmployeesName))
 			.Append((SysAdminUnitIds.AllPortalUsers, AllExternalUsersName))
 			.DistinctBy(role => role.Item1);

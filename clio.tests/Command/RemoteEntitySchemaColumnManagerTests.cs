@@ -4188,6 +4188,55 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "changing a different property must preserve either value of the designer flag");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Writes the 'Use operation permissions' switch into the package's own schema layer: the designer SaveSchema body carries administratedByOperations with the requested value (the stored D15 property the rights engine reads when the schema manager reloads the item), and the save is published like any schema property.")]
+	public void SetSchemaProperties_ShouldSendAdministratedByOperations_WhenSwitchRequested(bool requested) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.AdministratedByOperations = !requested;
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", AdministratedByOperations = requested
+		});
+
+		// Assert
+		Newtonsoft.Json.Linq.JObject body = Newtonsoft.Json.Linq.JObject.FromObject(_savedSchema);
+		((bool)body["administratedByOperations"]!).Should().Be(requested,
+			because: "the designer SaveSchema request must carry the switch under its wire name administratedByOperations");
+		((bool)body["isDBView"]!).Should().BeFalse(because: "the other schema flags travel unchanged");
+		PublishedChanges().Should().Equal(
+			[("UsrVehicle", "schema properties were saved", ODataContractImpact.Unchanged)],
+			because: "the switch is saved and published through the same pipeline as every schema property, and it is not in the OData contract");
+	}
+
+	[Test]
+	[Description("Fails, naming the switch, when the designer answers success but the reloaded package layer still holds the old 'Use operation permissions' value: only the stored value counts.")]
+	public void SetSchemaProperties_ShouldFail_WhenAdministratedByOperationsDoesNotPersist() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.SaveSchema(Arg.Any<EntityDesignSchemaDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(call => {
+				_savedSchema = call.ArgAt<EntityDesignSchemaDto>(0);
+				_savedSchema.AdministratedByOperations = false;
+				return new Clio.Command.EntitySchemaDesigner.SaveDesignItemDesignerResponse { Success = true, SchemaUId = _savedSchema.UId };
+			});
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", AdministratedByOperations = true
+		});
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(because: "a switch the stored layer does not hold is not set")
+			.WithMessage("*Use operation permissions*not persisted*");
+	}
+
 	private Guid DesignSchemaUId => _loadedSchema.UId;
 
 	private void ArrangeLiveEditingSwitchOffSchema() {

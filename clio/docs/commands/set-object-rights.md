@@ -135,7 +135,8 @@ cleared, as a deny: a revoke never removes the row (--remove-row does).
 
 --exclusive
 With a grant: make the named operations the grantee's ALONE. Its row moves to position 0 and every other row,
-`All employees` included, has those operations cleared (kept as a deny); other operations are kept. The rows are
+`All employees` included, has those operations cleared (kept as a deny). Its row then decides every operation for
+its members: they get exactly that row's operations. The rows are
 renumbered `0..n-1` and the preview lists them before and after and every role whose operations change. Not valid
 with --revoke, a row move or --disable-operation-permissions.
 
@@ -154,12 +155,15 @@ operations it gives. A call of its own, with --grantee.
 --enable-operation-permissions
 Turn the object's operation permissions ON. With --grantee and --operations it lets the grant turn them on; without
 it, a grant on an object that does not use operation permissions is refused (exit 1) and the refusal names the rows
-that would start to decide. Alone it turns them on with the stored rows as they are. Not valid with --revoke.
+that would start to decide. Alone it turns them on with the stored rows as they are. The switch is also stored in the
+object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call
+is refused before any write), and the configuration is published, which can take minutes; no compile or restart is
+needed beyond that. The call succeeds only once `get-object-rights` reads the switch back. Not valid with --revoke.
 
 --disable-operation-permissions
 Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object becomes
-available to ALL internal users, and the rows apply again if operation permissions are turned back on. A call of its
-own: not valid with --grantee, --operations, --revoke or --enable-operation-permissions.
+available to ALL internal users, and the rows apply again if operation permissions are turned back on. Stored in the
+schema like --enable-operation-permissions. A call of its own: not valid with --grantee, --operations, --revoke or --enable-operation-permissions.
 
 --package NAME
 Package the object's operation permission rows are bound to. Default: the package of the object's base schema, or

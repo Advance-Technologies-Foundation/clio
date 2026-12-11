@@ -75,7 +75,8 @@ public sealed class ObjectRightsToolBehaviourTests {
 	private SetObjectRightsCommand SetCommand() =>
 		new(_reader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
-			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(), Substitute.For<IInteractiveConsole>(), _logger);
+			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
+			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.SwitchStore(), Substitute.For<IInteractiveConsole>(), _logger);
 
 	private SetObjectRightsTool SetTool() => new(SetCommand(), _logger, _resolver);
 

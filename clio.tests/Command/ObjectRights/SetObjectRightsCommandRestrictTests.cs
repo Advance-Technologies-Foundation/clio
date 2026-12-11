@@ -22,7 +22,7 @@ namespace Clio.Tests.Command.ObjectRights;
 [Property("Module", "Command")]
 public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRightsOptions> {
 
-	private const string GranteeText = "720b771c-e7a7-4f31-9cfb-52cd21c3739f";
+	private const string GranteeText = "6a4c2f1e-8b3d-4e5a-9c7f-0d1e2b3a4c5d";
 	private static readonly Guid Grantee = Guid.Parse(GranteeText);
 	private static readonly Guid AllEmployees = Guid.Parse("a29a3ba5-4b0d-de11-9a51-005056c00008");
 
@@ -35,6 +35,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 	private IReadOnlyList<RoleOperationRights> _savedSources;
 	private List<string> _errors;
 	private List<string> _infos;
+	private List<string> _warnings;
 
 	public override void Setup() {
 		base.Setup();
@@ -71,6 +72,8 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		_logger = Substitute.For<ILogger>();
 		_errors = new List<string>();
 		_infos = new List<string>();
+		_warnings = new List<string>();
+		_logger.When(l => l.WriteWarning(Arg.Any<string>())).Do(call => _warnings.Add((string)call[0]));
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
 		containerBuilder.AddTransient(_ => _reader);
@@ -78,6 +81,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		containerBuilder.AddTransient(_ => _granteeLookup);
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.Binding());
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.Lease());
+		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.SwitchStore());
 		containerBuilder.AddTransient(_ => Substitute.For<IInteractiveConsole>());
 		containerBuilder.AddTransient(_ => _logger);
 	}
@@ -252,5 +256,123 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		_errors.Should().Contain(line => line.Contains("--exclusive"), because: "the refusal names the flag");
 		_reader.DidNotReceiveWithAnyArgs().GetObjectRights(default, default);
 		NothingSaved();
+	}
+
+	// ---- review of #2094 ----
+
+	private IEnumerable<string> Output => _infos.Concat(_warnings).Concat(_errors);
+
+	[Test]
+	[Description("Review of #2094: a revoke under an All employees row says nothing about All employees deciding first.")]
+	public void Execute_ShouldNotWarnAboutAllEmployees_WhenRevoking() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "RCED")));
+
+		// Act
+		_command.Execute(Options("read", o => o.Revoke = true));
+
+		// Assert
+		Output.Should().NotContain(line => line.Contains("every internal user"), because: "a revoke grants nothing to shadow");
+	}
+
+	[Test]
+	[Description("Review of #2094: a grant to a grantee whose row is already above All employees says nothing about All employees deciding first.")]
+	public void Execute_ShouldNotWarnAboutAllEmployees_WhenTheGranteeIsAlreadyAbove() {
+		// Arrange
+		ObjectIs(Info(true, Row(Grantee, 0, ""), Row(AllEmployees, 1, "RCED")));
+
+		// Act
+		_command.Execute(Options("read"));
+
+		// Assert
+		Output.Should().NotContain(line => line.Contains("every internal user"),
+			because: "the grantee's own row decides first for its members");
+	}
+
+	[Test]
+	[Description("Review of #2094: when All employees above the grantee grants only part of the named operations, the full 'restricts nothing' warning is not given; a short note says which operations all employees keep and points to --exclusive.")]
+	public void Execute_ShouldGiveTheShortNote_WhenAllEmployeesGrantsPartOfTheOperations() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "R"), Row(Grantee, 1, "")));
+
+		// Act
+		_command.Execute(Options("read,edit"));
+
+		// Assert
+		Output.Should().NotContain(line => line.Contains("restricts nothing"),
+			because: "the grant does give edit to the grantee alone");
+		Output.Should().Contain(line => line.Contains("grants [read] to all employees") && line.Contains("--exclusive"),
+			because: "the operator learns read stays open to everyone and how to change that");
+	}
+
+	[Test]
+	[Description("Review of #2094: for an external grantee the All employees row decides nothing (external users are not in it), so no warning is given; the grantee is looked up only because the warning would otherwise fire.")]
+	public void Execute_ShouldNotWarnAboutAllEmployees_WhenTheGranteeIsExternal() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "")));
+		_granteeLookup.FindExternalUnits(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CreatioRequestOptions>())
+			.Returns(new HashSet<Guid> { Grantee });
+
+		// Act
+		_command.Execute(Options("read"));
+
+		// Assert
+		Output.Should().NotContain(line => line.Contains("every internal user"),
+			because: "All employees does not decide for external users");
+		_granteeLookup.Received(1).FindExternalUnits(
+			Arg.Is<IReadOnlyCollection<Guid>>(units => units.SequenceEqual(new[] { Grantee })),
+			Arg.Any<CreatioRequestOptions>());
+	}
+
+	[Test]
+	[Description("Review of #2094: a grant the rows already hold, under an All employees row that grants the same operations, changes nothing and still warns that All employees decides first.")]
+	public void Execute_ShouldWarnAboutAllEmployees_WhenTheGrantChangesNothing() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+
+		// Act
+		int exitCode = _command.Execute(Options("read"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "nothing has to change");
+		NothingSaved();
+		_warnings.Should().Contain(line => line.Contains("restricts nothing") && line.Contains("--exclusive"),
+			because: "an unchanged grant under All employees must not be taken for a restriction");
+	}
+
+	[Test]
+	[Description("Review of #2094: an exclusive grant to a grantee with no row on an administered object lists the grantee among the roles whose access changes, looks it up with the other roles, and states the full operations its row at [0] will hold.")]
+	public void Execute_ShouldListTheGranteeAndItsFullRow_WhenExclusiveGrantNarrowsIt() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		_command.Execute(Options("read,edit", o => { o.Exclusive = true; o.Confirm = false; o.Preview = true; }));
+
+		// Assert
+		_infos.Should().Contain(line => line.Contains($"'HR advisers' ({Grantee}) at [0] will hold: read/edit")
+			&& line.Contains("its members get exactly these"), because: "the preview states the grantee's whole row");
+		_infos.Should().Contain(line => line.Contains("role 'HR advisers'") && line.Contains("NARROWS")
+			&& line.Contains("to read/edit"), because: "the grantee's members lose create and delete");
+		_infos.Should().NotContain(line => line.Contains("Other operations are kept"),
+			because: "the grantee's row decides every operation for its members");
+		_granteeLookup.Received(1).FindExternalUnits(
+			Arg.Is<IReadOnlyCollection<Guid>>(units => units.Contains(Grantee)), Arg.Any<CreatioRequestOptions>());
+	}
+
+	[Test]
+	[Description("Review of #2094: an exclusive grant of read to a grantee whose row holds every operation under an All employees read row states the row's full operations and that the grantee's access widens.")]
+	public void Execute_ShouldStateTheWideningRow_WhenExclusiveGrantMovesAFullRowFirst() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "R"), Row(Grantee, 1, "RCED")));
+
+		// Act
+		_command.Execute(Options("read", o => { o.Exclusive = true; o.Confirm = false; o.Preview = true; }));
+
+		// Assert
+		_infos.Should().Contain(line => line.Contains("at [0] will hold: read/create/edit/delete"),
+			because: "the grantee's row keeps every operation and now decides them all");
+		_infos.Should().Contain(line => line.Contains("role 'HR advisers'") && line.Contains("WIDENS"),
+			because: "its members gain create, edit and delete");
 	}
 }
