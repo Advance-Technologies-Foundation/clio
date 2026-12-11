@@ -2017,9 +2017,9 @@ internal static class ToolContractCatalog {
 			GuidanceGetTool.ToolName,
 			"Returns canonical clio MCP guidance text by stable guide name so clients can consume workflows and page-authoring rules without fetching docs:// resources directly.",
 			new ToolInputSchemaContract(
-				["name"],
+				[],
 				[
-					Field("name", StringType, "Stable guidance name. Known values include app-modeling, data-bindings, existing-app-maintenance, dataforge-orchestration, page-modification, page-schema-handlers, page-schema-creatio-devkit-common, page-schema-validators, business-rules, esq, and esq-filters. The list is illustrative, not exhaustive: pass list for the compact catalog of every active guide. A failed lookup returns the closest names and a pointer to that catalog.")
+					Field("name", StringType, "Optional stable guidance name; omitted, it returns the compact catalog of every active guide. Known values include app-modeling, data-bindings, existing-app-maintenance, dataforge-orchestration, page-modification, page-schema-handlers, page-schema-creatio-devkit-common, page-schema-validators, business-rules, esq, and esq-filters. The list is illustrative, not exhaustive: pass list for the compact catalog of every active guide. A failed lookup returns the closest names and a pointer to that catalog.")
 				]),
 			EnvelopeOutput(
 				SuccessFieldName,

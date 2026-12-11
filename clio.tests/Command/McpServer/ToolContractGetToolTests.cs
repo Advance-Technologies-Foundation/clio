@@ -1552,8 +1552,12 @@ public sealed class ToolContractGetToolTests {
 		result.Success.Should().BeTrue(
 			because: "get-guidance is part of the executable clio MCP contract surface");
 		ToolContractDefinition contract = result.Tools!.Single();
-		contract.InputSchema.Required.Should().ContainSingle(required => required == "name",
-			because: "guidance lookup should require the stable guide name");
+		contract.InputSchema.Required.Should().BeEmpty(
+			because: "a call without a name is answered with the guide catalog, so a host enforcing the contract must accept it");
+		contract.InputSchema.Properties.Should().Contain(field => field.Name == "name"
+				&& field.Description.StartsWith("Optional", StringComparison.Ordinal)
+				&& field.Description.Contains("catalog", StringComparison.Ordinal),
+			because: "the name stays the documented selector, and the contract says what omitting it returns");
 		contract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "name" &&
 				field.Description.Contains("page-modification", StringComparison.Ordinal) &&
