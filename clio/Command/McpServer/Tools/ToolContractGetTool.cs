@@ -6857,7 +6857,10 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildApplicationDelete() {
 		return new ToolContractDefinition(
 			ApplicationDeleteTool.ToolName,
-			"Deletes an installed app by name or code.",
+			"Deletes an installed app by name or code. " +
+			"success is true only when the read-back after the uninstall finds no SysInstalledApp, SysPackage or SysSchema row of the app. " +
+			"Entity tables and package folders the platform keeps are warnings; clio deletes neither. " +
+			"A snapshot or read-back that cannot read the site gives success true with a warning.",
 			new ToolInputSchemaContract(
 				[AppNameFieldName],
 				EnvironmentOrExplicitConnectionFields(
@@ -6868,8 +6871,11 @@ internal static class ToolContractCatalog {
 				[
 					SuccessFalseSignal
 				],
-				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
-				Field(ErrorFieldName, StringType, FailureMessageDescription)
+				Field(SuccessFieldName, BooleanType, "True only when the uninstall completed and the read-back found no row of the app."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription),
+				Field("leftovers", ArrayType, "Rows still present after the uninstall, as kind (SysInstalledApp, SysPackage, SysSchema) and name."),
+				Field("warnings", ArrayType, "Surviving tables (with row counts when cliogate can tell) or package folders, reads that could not verify, a stale server cache."),
+				Field("cache-reset", BooleanType, "True when the configuration cache was reset after the read-back.")
 			),
 			CommonErrorContract,
 			[],
