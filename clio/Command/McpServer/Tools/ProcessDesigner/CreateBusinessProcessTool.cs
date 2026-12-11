@@ -19,7 +19,7 @@ public class CreateBusinessProcessTool(
 	internal const string CreateBusinessProcessToolName = "create-business-process";
 
 	/// <summary>The canonical field list echoed back when an unknown argument key is refused (ENG-98566).</summary>
-	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor.";
+	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor, resolve-only.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -414,8 +414,15 @@ public class CreateBusinessProcessTool(
 		CreateBusinessProcessOptions options = new() {
 			Environment = args.EnvironmentName,
 			DescriptorJson = descriptorJson,
-			PackageName = args.PackageName ?? string.Empty
+			PackageName = args.PackageName ?? string.Empty,
+			ResolveOnly = args.ResolveOnly == true
 		};
+		if (options.ResolveOnly) {
+			// No write is sent, so the sole-write proof does not apply, and the "runs as-is" note would describe a
+			// process that does not exist.
+			return ProcessToolArgumentAliases.WithWarnings(
+				InternalExecute<CreateBusinessProcessCommand>(options), aliases.Warnings);
+		}
 		// A process with no script task is interpreted and runs as-is, and the deterministic post-op note says
 		// so - the one reply the caller cannot skip (ENG-95706). A script task is the exception: the server
 		// then warns that the process cannot run "until the configuration is compiled", and the gate drops the
@@ -448,7 +455,14 @@ public sealed record CreateBusinessProcessArgs(
 
 	[property: JsonPropertyName("package-name")]
 	[property: Description("Optional package name that overrides the descriptor's packageName.")]
-	string? PackageName = null) {
+	string? PackageName = null,
+
+	[property: JsonPropertyName("resolve-only")]
+	[property: Description(CreateBusinessProcessArgs.ResolveOnlyDescription)]
+	bool? ResolveOnly = null) {
+
+	internal const string ResolveOnlyDescription =
+		"Optional. true runs only the pre-send checks (keys, pages, version) and writes nothing.";
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

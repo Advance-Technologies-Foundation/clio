@@ -106,6 +106,23 @@ internal static class ProcessBlockKeyCheck {
 		/// <summary>The nested key sets, by the key whose value (an object or an array of objects) they describe.</summary>
 		internal IReadOnlyDictionary<string, KeySet> Children => _children;
 
+		/// <summary>
+		/// Describe-only keys whose value a write takes under another key, each with where: refused when they carry a
+		/// value, ignored like a read-back when they are <c>null</c> or <c>[]</c> - the server's own rule
+		/// (CrtProcessBuilder <c>ReadBackKeys.WrittenElsewhere</c> and the parameter bindings).
+		/// </summary>
+		internal IReadOnlyDictionary<string, string> WrittenElsewhere => _writtenElsewhere;
+
+		private readonly Dictionary<string, string> _writtenElsewhere = new(StringComparer.Ordinal);
+
+		/// <summary>Marks each of <paramref name="keys"/> as written elsewhere, at <paramref name="where"/>.</summary>
+		internal KeySet Elsewhere(string keys, string where) {
+			foreach (string key in Split(keys)) {
+				_writtenElsewhere[key] = where;
+			}
+			return this;
+		}
+
 		internal bool Declares(string key) => _keys.Contains(key);
 
 		/// <summary>Links <paramref name="child"/> under every space-separated key in <paramref name="keys"/>.</summary>
@@ -356,6 +373,60 @@ internal static class ProcessBlockKeyCheck {
 		.With("columnValues", new KeySet(ColumnValue.ContractType, "columnValues entry", null,
 			string.Join(" ", ColumnValue.Keys)));
 
+	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
+		+ "(mappings on a build, addMapping on a modify)";
+
+	private const string ItemMapping = "bind it with a mapping whose targetProcessParameter is the dotted "
+		+ "'Parameter.Item' path (mappings on a build, addMapping on a modify)";
+
+	private static readonly KeySet ParameterItem = BuildParameterItem();
+
+	private static KeySet BuildParameterItem() {
+		KeySet item = new KeySet("ProcessParameterItemDescriptor", "itemProperties", "DescribeProcessParameter",
+				"name type direction caption description referenceSchema itemProperties value source typeFromElement "
+				+ "typeFromElementParameter",
+				"uid isResult isOutput isRequired valueDisplay mergeFrom tag")
+			.Elsewhere("sourceElement sourceElementParameter sourceColumn", ItemMapping);
+		return item.With("itemProperties", item);
+	}
+
+	private static readonly KeySet Parameter = new KeySet("ProcessParameterDescriptor", "parameters",
+			"DescribeProcessParameter",
+			"name type direction caption description referenceSchema typeFromElement typeFromElementParameter value "
+			+ "itemProperties mergeFrom",
+			"uid isResult isOutput isRequired source valueDisplay tag")
+		.Elsewhere("sourceElement sourceElementParameter sourceColumn", ParameterMapping)
+		.With("itemProperties", ParameterItem);
+
+	private static readonly KeySet Flow = new("ProcessFlowDescriptor", "flows", "DescribeProcessFlow",
+		"source target kind condition label results", "name branchesOnActivityResult resultsActivity geometry");
+
+	private static readonly KeySet Mapping = new("ProcessMappingDescriptor", "mappings", null,
+		"elementName elementParameter targetProcessParameter sourceElement sourceElementParameter sourceColumn "
+		+ "processParameter expression value");
+
+	private static readonly KeySet Using = new("ProcessUsingDescriptor", "usings", "DescribeProcessUsing",
+		"namespace alias", "ignored");
+
+	/// <summary>
+	/// The create descriptor itself (<c>BuildProcessRequest</c>) and its flows, parameters, mappings and usings.
+	/// <c>elements</c> is declared here and walked element by element (<see cref="Element"/>), so each refusal names
+	/// its element.
+	/// </summary>
+	internal static readonly KeySet Request = new KeySet("BuildProcessRequest", "descriptor",
+			"DescribeProcessResponse",
+			"name caption packageName elements flows parameters mappings usings methods isTracing",
+			"success schemaUId compiledMethods legacyMethodCount tracing errorMessage")
+		.With(Flow)
+		.With(Parameter)
+		.With(Mapping)
+		.With(Using);
+
+	// The levels outside elements[] name a near-miss the way the server does ("did you mean 'label'?"): before these
+	// were checked here, the server's refusal named it, and the caller should not lose that hint. Declared after
+	// Request: static fields initialize in text order.
+	private static readonly KeySet[] DescriptorLevelSets = [Request, Flow, Parameter, ParameterItem, Mapping, Using];
+
 	/// <summary>
 	/// The element's configuration blocks, each linked under its own label into both the create element and the
 	/// <c>setElement</c> update; the drift test catches a block the server gained on either side only.
@@ -405,6 +476,7 @@ internal static class ProcessBlockKeyCheck {
 	internal static IReadOnlyList<KeySet> All {
 		get {
 			List<KeySet> found = [];
+			Collect(Request, found);
 			Collect(Element, found);
 			Collect(ElementUpdate, found);
 			return found;
@@ -434,17 +506,7 @@ internal static class ProcessBlockKeyCheck {
 		// JsonNode.Parse accepts a repeated key and throws only when the object is first read, so every read of a
 		// caller object sits behind a catch that turns the repeat into a refusal instead of a stack trace.
 		if (payload is JsonObject descriptor) {
-			JsonArray elements = null;
-			if (!walk.Guard("the descriptor", () => elements = descriptor["elements"] as JsonArray)) {
-				return walk.Result();
-			}
-			for (int index = 0; index < (elements?.Count ?? 0); index++) {
-				if (elements[index] is JsonObject element) {
-					string where = $"elements[{index}]";
-					walk.Guard(where, () => walk.Visit(element, Element, ElementLabel(element["name"], where), "",
-						Placement.Element));
-				}
-			}
+			VisitDescriptor(walk, descriptor);
 		} else if (payload is JsonArray operations) {
 			for (int index = 0; index < operations.Count; index++) {
 				if (operations[index] is JsonObject operation) {
@@ -454,6 +516,27 @@ internal static class ProcessBlockKeyCheck {
 			}
 		}
 		return walk.Result();
+	}
+
+	private const string DescriptorWhere = "the descriptor";
+
+	// The create descriptor's own keys (top level, flows, parameters, mappings, usings), then each element.
+	private static void VisitDescriptor(Walk walk, JsonObject descriptor) {
+		if (!walk.Guard(DescriptorWhere,
+				() => walk.Visit(descriptor, Request, DescriptorWhere, "", Placement.Nested))) {
+			return;
+		}
+		JsonArray elements = null;
+		if (!walk.Guard(DescriptorWhere, () => elements = descriptor["elements"] as JsonArray)) {
+			return;
+		}
+		for (int index = 0; index < (elements?.Count ?? 0); index++) {
+			if (elements[index] is JsonObject element) {
+				string where = $"elements[{index}]";
+				walk.Guard(where, () => walk.Visit(element, Element, ElementLabel(element["name"], where), "",
+					Placement.Element));
+			}
+		}
 	}
 
 	/// <summary>
@@ -535,6 +618,21 @@ internal static class ProcessBlockKeyCheck {
 
 	private sealed class Walk {
 
+		// A misspelling, not a different word: two edits at most, on a key long enough for that to mean something.
+		private static string ClosestKey(string key, KeySet set) {
+			if (key.Length < 4) {
+				return null;
+			}
+			return set.Keys
+				.Select(known => (Known: known, Distance: Clio.Command.McpServer.Tools.McpToolArgumentSupport
+					.LevenshteinDistance(key, known)))
+				.Where(scored => scored.Distance <= 2)
+				.OrderBy(scored => scored.Distance)
+				.ThenBy(scored => scored.Known, StringComparer.Ordinal)
+				.Select(scored => scored.Known)
+				.FirstOrDefault();
+		}
+
 		private readonly List<string> _refusals = [];
 		private readonly List<string> _shapeRefusals = [];
 		private readonly List<string> _readBacks = [];
@@ -563,6 +661,13 @@ internal static class ProcessBlockKeyCheck {
 				}
 				if (set.Declares(key)) {
 					VisitChild(key, value, set, where, prefix, placement, depth);
+				} else if (set.WrittenElsewhere.TryGetValue(key, out string elsewhere)) {
+					if (value is null || value is JsonArray { Count: 0 }) {
+						_readBacks.Add($"{where}: {prefix}{key}");
+					} else {
+						_refusals.Add($"{where}: '{prefix}{key}' is a field describe reports that a write does not take "
+							+ $"here - {elsewhere}.");
+					}
 				} else if (set.ReadBack.Contains(key)) {
 					_readBacks.Add($"{where}: {prefix}{key}");
 				} else {
@@ -890,8 +995,15 @@ internal static class ProcessBlockKeyCheck {
 				+ "than 2147483).");
 		}
 
-		private static string Describe(KeySet set, int depth) =>
-			depth == 0 && set == Element ? "the element" : $"the '{set.Label}' block";
+		private static string Describe(KeySet set, int depth) {
+			if (depth == 0 && set == Element) {
+				return "the element";
+			}
+			if (depth == 0 && set == Request) {
+				return DescriptorWhere;
+			}
+			return $"the '{set.Label}' block";
+		}
 
 		private static string Pointer(string key, KeySet set, int depth, Placement placement) {
 			if (set.Pointers.TryGetValue(key, out string pointer)) {
@@ -901,6 +1013,9 @@ internal static class ProcessBlockKeyCheck {
 				StringComparison.OrdinalIgnoreCase));
 			if (sameKey is not null) {
 				return $" - keys are case-sensitive: write '{sameKey}'";
+			}
+			if (DescriptorLevelSets.Contains(set) && ClosestKey(key, set) is { } meant) {
+				return $" - did you mean '{meant}'?";
 			}
 			if (depth == 0 && set == ElementUpdate && Element.Declares(key)) {
 				return $" - '{key}' is set when the element is added; setElement does not change it (elementUpdate "
