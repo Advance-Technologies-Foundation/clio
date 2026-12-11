@@ -7,7 +7,7 @@
 decision non-obvious (for example some nullable types clear and others silently do not), stop and write
 `spec/adr/adr-business-rule-set-values-empty-value.md` before widening
 **Test plan**: [tp-business-rule-set-values-empty-value.md](../test-plans/tp-business-rule-set-values-empty-value.md) (Phase 4 - written by `qa-planner`, not yet present)
-**Status**: review
+**Status**: done
 **Size**: M
 **Depends on**: stories 1 and 2
 **Blocks**: nothing - but it **gates** any widening of the clearable set beyond Lookup

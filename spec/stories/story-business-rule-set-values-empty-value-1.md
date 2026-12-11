@@ -5,7 +5,7 @@
 **Spec**: [spec-business-rule-set-values-empty-value.md](../prd/spec-business-rule-set-values-empty-value.md) - CAP-01, CAP-02, CAP-03, C1, C2, C3, C5
 **ADR**: none - `/bmad-spec` produced no ADR; the design decision (reuse `BusinessRuleEmptyValueExpression`, keep `type` at `Const`) is recorded in the spec's C1 and Non-goals
 **Test plan**: [tp-business-rule-set-values-empty-value.md](../test-plans/tp-business-rule-set-values-empty-value.md) (Phase 4 - written by `qa-planner`, not yet present)
-**Status**: ready-for-dev
+**Status**: done
 **Size**: M
 **Depends on**: nothing
 **Blocks**: stories 2, 3 and 4
@@ -95,26 +95,33 @@ consecutive validation rejections and hunting for a workaround
 
 ## Definition of Done
 
-- [ ] Acceptance criteria 1-10 covered by the listed tests, all green
-- [ ] Compiles with no new `CLIO001`-`CLIO005` warnings in the modified files; no camelCase CLI flags introduced
-- [ ] Unit tests use `[Category("Unit")]` (never `[Category("UnitTests")]`), AAA, a `because` on every assertion and a
+- [x] Acceptance criteria 1-10 covered by the listed tests, all green
+- [x] Compiles with no new `CLIO001`-`CLIO005` warnings in the modified files; no camelCase CLI flags introduced
+- [x] Unit tests use `[Category("Unit")]` (never `[Category("UnitTests")]`), AAA, a `because` on every assertion and a
       `[Description]` on every test; names follow `MethodName_ShouldBehavior_WhenCondition`
-- [ ] Targeted regression run recorded in the PR description:
+- [x] Targeted regression run recorded in the PR description:
       `dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Module=Command|Module=McpServer)"`
-- [ ] MCP reviewed: the tool arguments did not change shape, only the accepted values - state the outcome explicitly;
+- [x] MCP reviewed: the tool arguments did not change shape, only the accepted values - state the outcome explicitly;
       `clio.mcp.e2e` coverage added (criterion 9) per C6
-- [ ] ClioRing compatibility gate: inspect `clio-ring/ClioRing.Ipc`, `clio-ring/ClioRing` and
+- [x] ClioRing compatibility gate: inspect `clio-ring/ClioRing.Ipc`, `clio-ring/ClioRing` and
       `clio-ring/ClioRing.Desktop/actions.json` for a `create-entity-business-rules` / `clio-run` consumer and either run
       `dotnet test clio-ring/ClioRing.Tests/ClioRing.Tests.csproj -c Release` plus the Windows x64 NativeAOT publish, or
       state `ClioRing compatibility reviewed, no Ring-consumed contract changed` with the inspected paths
-- [ ] `PageBusinessRuleValidator` and the page business-rule surface untouched (C5)
-- [ ] Knowledge record added in this PR
-- [ ] Agentic code review (pre-PR comprehensive, 3-lens) run; Blocker/High findings resolved
-- [ ] PR description references this story file
+- [x] `PageBusinessRuleValidator` and the page business-rule surface untouched (C5)
+- [x] Knowledge record added in this PR
+- [x] Agentic code review (pre-PR comprehensive, 3-lens) run; Blocker/High findings resolved
+- [x] PR description references this story file
 
 ## Dev Agent Record
 
-- Implementation started:
-- Implementation completed:
-- Tests passing:
-- Notes:
+- Implementation started: 2026-12-08
+- Implementation completed: 2026-12-10, merged as `62b0775a` (pull request #2063); first release tag
+  containing it is `8.1.0.169`
+- Tests passing: `dotnet test clio.tests/clio.tests.csproj --filter
+  "TestCategory=Unit&(Module=Command|Module=McpServer)"` - 16627 passed, 0 failed, recorded in the pull
+  request description; re-verified on master 2026-12-11, `TestCategory=Unit&FullyQualifiedName~BusinessRule`
+  - 636 passed, 0 failed
+- Notes: the clearable-target set is pinned by `ClearableSetValueDataValueTypeNames_Should_Contain_Only_Lookup`
+  (criterion 10). `PageBusinessRuleValidator` is untouched - confirmed against the merge diff (C5).
+  No `CLIO001`-`CLIO005` warning in the modified files: the five `CLIO001` warnings master carries sit in
+  `WidgetFilterValidator`, `MobileDiffApplyValidator`, `ClioSecretFileReader` and `ApplicationPing`.

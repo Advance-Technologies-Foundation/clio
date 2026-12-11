@@ -5363,7 +5363,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio"
     size: M
-    status: review
+    status: done
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-1.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
@@ -5378,7 +5378,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio"
     size: S
-    status: review
+    status: done
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-2.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
@@ -5395,7 +5395,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio + clio-knowledge"
     size: M
-    status: review
+    status: done
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-3.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
@@ -5419,7 +5419,7 @@ stories:
     feature: "business-rule-set-values-empty-value"
     repo: "clio"
     size: M
-    status: review
+    status: done
     jira: ENG-106293
     file: spec/stories/story-business-rule-set-values-empty-value-4.md
     prd: spec/prd/spec-business-rule-set-values-empty-value.md
