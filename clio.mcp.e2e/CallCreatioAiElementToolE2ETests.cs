@@ -51,6 +51,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
 	private const string ModifyToolName = ModifyBusinessProcessTool.ModifyBusinessProcessToolName;
+	private const string NewVersionToolName = ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName;
 
 	/// <summary>
 	/// The CrtProcessBuilder the fixture runs against. The creatioAi block arrived in 1.6.6.266, which is also the
@@ -317,6 +318,47 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			JsonObject replayedBlock = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai2"));
 			JsonNode.DeepEquals(replayedBlock, second).Should().BeTrue(
 				because: $"the described block round-trips; before {second.ToJsonString()}, after {replayedBlock.ToJsonString()}");
+		} finally {
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-11: modify-business-process-as-new-version carries a Call Creatio.ai element into the new version: a process with one element calling GenerateCaseResolutionSuggestions (its text input mapped) is saved as a new version in Custom through a setElement that sends the described creatioAi block back. The version is saved, and its element describes back with the same block - the same Sub-agent, in sync, the input still bound - so the round trip through the new-version path changes nothing either.")]
+	[AllureTag(NewVersionToolName)]
+	[AllureName("modify-business-process-as-new-version round-trips a Call Creatio.ai element's described block")]
+	public async Task ModifyAsNewVersion_Should_RoundTripTheDescribedBlock() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("NewVersion");
+			await ArrangeProcessAsync(context, created, processName, Descriptor(processName, IssueParameterJson,
+				[StartJson, AiElementJson("Ai1", $$"""{ "agent": "{{WorkflowsAgent}}" }"""), EndJson("EndEvent1")],
+				"""[ { "source": "StartEvent1", "target": "Ai1" }, { "source": "Ai1", "target": "EndEvent1" } ]""",
+				$$"""[ { "elementName": "Ai1", "elementParameter": "{{TextInput}}", "processParameter": "IssueText" } ]"""),
+				"the one-element process");
+			JsonObject before = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
+			string versionName = $"{processName}Custom1";
+			created.Insert(0, versionName);
+
+			// Act
+			CallToolResult saved = await ProcessDesignerE2EArrange.CallToolAsync(context, NewVersionToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["process-name"] = processName,
+					["package-name"] = "Custom",
+					["operations"] = $$"""[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{before.ToJsonString()}} } } ]"""
+				});
+			IgnoreWhenProcessBuilderIsBehind(ToolText(saved), MinimumPackageVersion);
+
+			// Assert
+			ShouldHaveLanded(saved, "a described block sent back through the new-version path is an ordinary setElement");
+			LogText(saved).Should().Contain(versionName,
+				because: "the new version is named server-side as root + package + number");
+			JsonObject after = AiBlock(Element(await DescribeGraphAsync(context, versionName), "Ai1"));
+			JsonNode.DeepEquals(after, before).Should().BeTrue(
+				because: $"the version's element describes back with the block it was sent; before {before.ToJsonString()}, after {after.ToJsonString()}");
 		} finally {
 			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}

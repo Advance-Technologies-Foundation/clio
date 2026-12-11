@@ -51,6 +51,7 @@ strictly sequential.
 | TC-I-08 | Designer parity on the read-only fixture `UsrCallCreatioAiDesignerFixture` (skipped where absent) |
 | TC-I-09 | Run case under `McpE2E:AllowDestructiveMcpTests`: the element completes on a success or a failure branch; skipped when it stays waiting (no AI service) |
 | TC-I-10 | `files` from a Process file output and a File process parameter; describe shows `Files1` and `Files2`; re-sync keeps them; a `value` entry is refused |
+| TC-I-11 | modify-business-process-as-new-version with a `setElement` that sends the described `creatioAi` block back: the version is saved in Custom and its element describes back with the same block |
 
 ## Manual QA
 

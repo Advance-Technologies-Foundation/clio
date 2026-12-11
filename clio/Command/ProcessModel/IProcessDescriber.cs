@@ -896,8 +896,9 @@ public sealed class DescribedElement {
 	/// on a server that predates the element.
 	/// <para>The write members - <c>agent</c> (the Sub-agent's code), <c>agentUId</c> and <c>files</c> - read back in
 	/// their write shape, so while <c>inSync</c> is true the block is sent back unchanged; every other member is
-	/// describe-only and draws a warning there. Sending back a drifted block re-syncs the element, and with
-	/// <c>found: false</c> the raw UId in <c>agent</c> is refused, so drop it first. See <see cref="DescribedCreatioAi"/>.</para>
+	/// describe-only and draws a warning there. Sending back a drifted block (<c>inSync</c> false) re-syncs the element;
+	/// with <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending it back changes
+	/// only <c>files</c> and reports that the re-sync was skipped. See <see cref="DescribedCreatioAi"/>.</para>
 	/// </summary>
 	[JsonPropertyName("creatioAi")]
 	public DescribedCreatioAi CreatioAi { get; set; }
@@ -3102,21 +3103,23 @@ public sealed class DescribedCreatioAi {
 
 	/// <summary>
 	/// Describe-only: whether the element's parameters match the Sub-agent's; <c>null</c> when the Sub-agent is not
-	/// found or cannot be read (unknown, never "out of sync").
+	/// found or cannot be read (unknown, never "out of sync"); serialized as an absent member then.
 	/// </summary>
 	[JsonPropertyName("inSync")]
 	public bool? InSync { get; set; }
 
 	/// <summary>
 	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c> and <c>retyped</c> parameter names; kept
-	/// as raw JSON. Absent when <see cref="InSync"/> is <c>null</c>.
+	/// as raw JSON. A parameter tagged for another Sub-agent that the current one does not declare is in <c>extra</c>.
+	/// Absent when <see cref="InSync"/> is <c>null</c>.
 	/// </summary>
 	[JsonPropertyName("drift")]
 	public JsonElement? Drift { get; set; }
 
 	/// <summary>
-	/// Describe-only: parameters created in the process whose tag names another Sub-agent or none (not a files slot);
-	/// they are still sent at run time.
+	/// Describe-only: the element's parameters created in the process that carry no Sub-agent tag (not a files slot);
+	/// they are still sent at run time. A parameter tagged for another Sub-agent is not here: the next sync adopts it
+	/// when the current Sub-agent declares its name, and <see cref="Drift"/> lists it in <c>extra</c> otherwise.
 	/// </summary>
 	[JsonPropertyName("foreign")]
 	public List<string> Foreign { get; set; }

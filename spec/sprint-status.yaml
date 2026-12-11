@@ -5568,7 +5568,7 @@ stories:
     feature: "eng-108506-call-creatio-ai-element"
     repo: "crt-process-builder + clio-knowledge + clio"
     size: L
-    status: in-progress
+    status: review
     jira: ENG-108506
     file: spec/stories/story-eng-108506-call-creatio-ai-element-1.md
     prd: spec/prd/spec-eng-108506-call-creatio-ai-element.md
@@ -5587,7 +5587,7 @@ stories:
     feature: "eng-108506-call-creatio-ai-element"
     repo: "crt-process-builder + clio-knowledge + clio"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-108506
     file: spec/stories/story-eng-108506-call-creatio-ai-element-2.md
     prd: spec/prd/spec-eng-108506-call-creatio-ai-element.md
@@ -5601,7 +5601,7 @@ stories:
     feature: "eng-108506-call-creatio-ai-element"
     repo: "crt-process-builder + clio-knowledge + clio"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-108506
     file: spec/stories/story-eng-108506-call-creatio-ai-element-3.md
     prd: spec/prd/spec-eng-108506-call-creatio-ai-element.md
