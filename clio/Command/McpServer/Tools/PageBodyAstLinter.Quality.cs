@@ -236,7 +236,8 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
-	// catch parameter. An assignment or `++`/`--` marks its target names as reassigned (see MarkWritten).
+	// catch parameter. An assignment, `++`/`--` or a for-in/for-of head without a declaration marks its target names as
+	// reassigned (see MarkWritten).
 	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
@@ -247,6 +248,12 @@ internal static partial class PageBodyAstLinter {
 				break;
 			case UpdateExpression update:
 				MarkWritten(update.Argument, scan);
+				break;
+			case ForInStatement {Left: not VariableDeclaration} forIn:
+				MarkWritten(forIn.Left, scan);
+				break;
+			case ForOfStatement {Left: not VariableDeclaration} forOf:
+				MarkWritten(forOf.Left, scan);
 				break;
 			case CatchClause {Param: not null} catchClause:
 				CountBindings(catchClause.Param, scan);
