@@ -160,14 +160,11 @@ public sealed class EmittedSchemaRequiredContractTests {
 
 	/// <summary>
 	/// Tools whose curated <c>required</c> deliberately says MORE than the emitted schema does, with the
-	/// reason. The list is exhaustive and deliberately tiny: every other disagreement is a defect.
+	/// reason. The list is exhaustive and deliberately tiny: every other disagreement is a defect. Empty since
+	/// get-guidance stopped listing 'name' as required: a host that enforces the contract refused the catalog call
+	/// (no name) that the tool answers.
 	/// </summary>
 	private static readonly Dictionary<string, string> CuratedStricterThanEmittedByDesign = new() {
-		["get-guidance"] = "'name' is the documented routing key, but the record parameter is nullable so that a " +
-			"legacy-alias payload (topic/guide/article via [JsonExtensionData]) reaches the tool and is resolved " +
-			"as the name, and an omitted name comes back as the guide catalog instead of an SDK binding error. " +
-			"The curated contract states the requirement the caller has to satisfy; the emitted schema " +
-			"states what the binder accepts."
 	};
 
 	[Test]
