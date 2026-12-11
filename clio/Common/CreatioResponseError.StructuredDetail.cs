@@ -23,6 +23,10 @@ internal static partial class CreatioResponseError {
 	/// that wording names (the unknown property, the operand types of a mistyped comparison).
 	/// </summary>
 	/// <param name="root">The parsed root of a body <see cref="TryClassify(JsonElement, CreatioResponseContext, out ODataErrorKind, out string)"/> recognized.</param>
+	/// <param name="entityName">The entity set the read addressed, named in the out-of-date-model hint; may be null.</param>
+	/// <param name="selectNamesBinaryColumn">Asked only for the null 'property' argument: whether the read's select
+	/// names a binary (Edm.Stream) column - <see langword="true"/>, <see langword="false"/>, or <see langword="null"/>
+	/// when that is unknown (no select, or no metadata). Null when the caller cannot tell.</param>
 	/// <returns>The hint, or <see langword="null"/> when the body carries nothing structured.</returns>
 	/// <remarks>
 	/// No server prose is copied. Only an <c>error.code</c> matching <see cref="ErrorCodePattern"/> and
@@ -31,7 +35,8 @@ internal static partial class CreatioResponseError {
 	/// that does not match a pattern contributes nothing, so a forged instruction, markup or a
 	/// non-ASCII identifier yields no text at all rather than a partial one.
 	/// </remarks>
-	internal static string DescribeStructuredODataError(JsonElement root) {
+	internal static string DescribeStructuredODataError(JsonElement root, string entityName = null,
+		Func<bool?> selectNamesBinaryColumn = null) {
 		if (root.ValueKind != JsonValueKind.Object
 			|| !root.TryGetProperty("error", out JsonElement error)
 			|| error.ValueKind != JsonValueKind.Object) {
@@ -41,7 +46,7 @@ internal static partial class CreatioResponseError {
 		string fact = null;
 		try {
 			code = ReadErrorCode(error);
-			fact = DescribeFirstStructuredFact(CollectErrorMessages(error));
+			fact = DescribeFirstStructuredFact(CollectErrorMessages(error), entityName, selectNamesBinaryColumn);
 		} catch (RegexMatchTimeoutException) {
 			//A pattern that cannot finish in time has matched nothing; whatever finished before it may still be reported.
 		}
@@ -79,7 +84,8 @@ internal static partial class CreatioResponseError {
 		}
 		string fact = null;
 		try {
-			fact = DescribeFirstForeignKeyFact(CollectErrorMessages(error));
+			List<string> messages = CollectErrorMessages(error);
+			fact = DescribeFirstModelFact(messages, forWrite: true) ?? DescribeFirstForeignKeyFact(messages);
 		} catch (RegexMatchTimeoutException) {
 			//A pattern that cannot finish in time has matched nothing.
 		}
@@ -195,16 +201,15 @@ internal static partial class CreatioResponseError {
 	/// Matches each message against the measured wordings, most specific first, and describes the first
 	/// match. At most one fact is reported: the messages of one body restate the same cause.
 	/// </summary>
-	private static string DescribeFirstStructuredFact(IReadOnlyCollection<string> messages) {
+	private static string DescribeFirstStructuredFact(IReadOnlyCollection<string> messages, string entityName,
+		Func<bool?> selectNamesBinaryColumn) {
+		string modelFact = DescribeFirstModelFact(messages, forWrite: false);
+		if (modelFact is not null) {
+			return modelFact;
+		}
 		foreach (string message in messages) {
 			if (string.IsNullOrEmpty(message) || message.Length > MaxStructuredMessageLength) {
 				continue;
-			}
-			Match unknownProperty = UnknownPropertyPattern().Match(message);
-			if (unknownProperty.Success) {
-				return $"unknown property '{unknownProperty.Groups["property"].Value}' on "
-					+ $"'{ShortTypeName(unknownProperty.Groups["type"].Value)}'. Correct or remove that name in "
-					+ "select, filters, expand or order-by.";
 			}
 			Match columnPath = ColumnPathNotFoundPattern().Match(message);
 			if (columnPath.Success) {
@@ -218,9 +223,85 @@ internal static partial class CreatioResponseError {
 					typeMismatch.Groups["right"].Value, typeMismatch.Groups["operator"].Value);
 			}
 			if (NullPropertyArgumentPattern().IsMatch(message)) {
-				return "Creatio could not resolve a property while building the response (a null 'property' "
-					+ "argument). One measured cause is a binary (Edm.Stream) column in select; if select names "
-					+ "one, remove it.";
+				return DescribeNullPropertyArgument(entityName, selectNamesBinaryColumn);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// The null 'property' argument has two measured causes: a binary (Edm.Stream) column in select, and a read while
+	/// the OData model is rebuilt after a schema change (APD-20112). The binary hint is given only when select names
+	/// such a column; when that cannot be told, both causes are named.
+	/// </summary>
+	private static string DescribeNullPropertyArgument(string entityName, Func<bool?> selectNamesBinaryColumn) {
+		const string headline =
+			"Creatio could not resolve a property while building the response (a null 'property' argument).";
+		bool? binary;
+		try {
+			binary = selectNamesBinaryColumn?.Invoke();
+		} catch (Exception) {
+			// The question is diagnostic only; a failure to answer it leaves the cause open.
+			binary = null;
+		}
+		return binary switch {
+			true => $"{headline} select names a binary (Edm.Stream) column, which an OData read cannot return: "
+				+ "remove it from select.",
+			false => $"{headline} select names no binary column, so the measured cause is a model rebuild: "
+				+ $"{DescribeODataModelOutOfDate(entityName, null)}",
+			null => $"{headline} Two measured causes: a binary (Edm.Stream) column in select (remove it), or an "
+				+ $"OData model still being rebuilt after a schema change - {DescribeODataModelOutOfDate(entityName, null)}"
+		};
+	}
+
+	/// <summary>
+	/// The out-of-date-model sentence shared by the OData read and write tools (APD-20112): a column or entity a
+	/// schema change added moments ago is not served until the background OData rebuild finishes, and editing the
+	/// schema again in response makes it worse.
+	/// </summary>
+	/// <param name="entityName">The entity; "this entity" when unknown.</param>
+	/// <param name="column">The column the server named, or null.</param>
+	internal static string DescribeODataModelOutOfDate(string entityName, string column) {
+		string entity = string.IsNullOrWhiteSpace(entityName) ? "this entity" : entityName;
+		string columnPart = string.IsNullOrWhiteSpace(column) ? string.Empty : $" (column {column})";
+		return $"the OData model of {entity} is out of date{columnPart}: a column or entity added moments ago "
+			+ "(sync-schemas, update-entity-schema) is served only once the background OData rebuild finishes. "
+			+ "Do not edit the schema again; retry once in about a minute. If it still fails, submit the sync-schemas "
+			+ "batch again (it checks the OData model and requests one more OData rebuild) or, with the user's OK, "
+			+ "run compile-creatio.";
+	}
+
+	/// <summary>
+	/// The measured wordings in which the OData model names a property it does not have. "is missing the property"
+	/// comes from the serializer when the CLR entity and the EDM model disagree mid-rebuild, so it always means an
+	/// out-of-date model; "Could not find a property named" (reads only) and "does not exist on type" (write payloads
+	/// only) can also be a misspelled name, so both causes are named.
+	/// </summary>
+	private static string DescribeFirstModelFact(IReadOnlyCollection<string> messages, bool forWrite) {
+		foreach (string message in messages) {
+			if (string.IsNullOrEmpty(message) || message.Length > MaxStructuredMessageLength) {
+				continue;
+			}
+			Match missing = MissingPropertyPattern().Match(message);
+			if (missing.Success) {
+				string property = missing.Groups["property"].Value;
+				string type = missing.Groups["type"].Success ? ShortTypeName(missing.Groups["type"].Value) : null;
+				return $"Creatio's OData model lacks property '{property}'"
+					+ (type is null ? string.Empty : $" of '{type}'")
+					+ $": {DescribeODataModelOutOfDate(type, property)}";
+			}
+			// "Could not find a property named" is the URI parser's wording (select, filters, order-by), which a write
+			// never sends; a write payload's unknown member reads "does not exist on type" instead.
+			Match unknown = forWrite
+				? PropertyDoesNotExistPattern().Match(message)
+				: UnknownPropertyPattern().Match(message);
+			if (unknown.Success) {
+				string property = unknown.Groups["property"].Value;
+				string type = ShortTypeName(unknown.Groups["type"].Value);
+				string where = forWrite ? "data" : "select, filters, expand or order-by";
+				return $"unknown property '{property}' on '{type}'. If '{property}' is a column added moments ago, "
+					+ $"{DescribeODataModelOutOfDate(type, property)} Otherwise the name is wrong: correct or remove "
+					+ $"that name in {where}.";
 			}
 		}
 		return null;
@@ -273,6 +354,26 @@ internal static partial class CreatioResponseError {
 		@"Could not find a property named '(?<property>[A-Za-z_][A-Za-z0-9_]{0,127})' on type '(?<type>[A-Za-z_][A-Za-z0-9_]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_]{0,127}){0,7})'",
 		RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
 	private static partial Regex UnknownPropertyPattern();
+
+	/// <summary>
+	/// "The EDM instance of type '[Terrasoft.Configuration.OData.Contact Nullable=True]' is missing the property
+	/// 'DwFirstName'." - the OData serializer's wording when the entity and the EDM model disagree, reported on a site
+	/// whose model was not rebuilt after a column was added (APD-20112). The type part is optional.
+	/// </summary>
+	[GeneratedRegex(
+		@"(?:of type '\[?(?<type>[A-Za-z_][A-Za-z0-9_]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_]{0,127}){0,7})(?: Nullable=(?:True|False|true|false))?\]?' )?is missing the property '(?<property>[A-Za-z_][A-Za-z0-9_]{0,127})'",
+		RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+	private static partial Regex MissingPropertyPattern();
+
+	/// <summary>
+	/// "The property 'Foo' does not exist on type 'Terrasoft.Configuration.OData.Contact'. Make sure to only use
+	/// property names that are defined by the type." - the OData reader's wording for an unknown member of a write
+	/// payload. Not yet measured on a Creatio stand; the standard ODL message.
+	/// </summary>
+	[GeneratedRegex(
+		@"The property '(?<property>[A-Za-z_][A-Za-z0-9_]{0,127})' does not exist on type '(?<type>[A-Za-z_][A-Za-z0-9_]{0,127}(?:\.[A-Za-z_][A-Za-z0-9_]{0,127}){0,7})'",
+		RegexOptions.CultureInvariant, RegexTimeoutMilliseconds)]
+	private static partial Regex PropertyDoesNotExistPattern();
 
 	/// <summary>
 	/// "Column by path SysSettingsId not found in schema SysSettingsValue." - measured (GH-1407) for a

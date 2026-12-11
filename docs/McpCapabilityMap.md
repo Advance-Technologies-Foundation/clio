@@ -603,6 +603,10 @@ per-operation stage marker (`"<i>/<n>: <op> <schema>"`) pushed before each opera
 batch so the client can show which operation is running. A progress notification means the
 server is still working — the AI must await completion and must not retry or fall back to raw
 SQL or manual UI on a perceived client timeout.
+`sync-schemas` also answers **in progress** at the MCP response deadline (45 s by default) while the
+batch goes on in clio, and before it answers it checks over OData, for at most 90 s, that the OData
+model serves the schemas and columns it changed; an entity it cannot confirm is named in a top-level
+`warnings` entry (see `clio/docs/commands/sync-schemas.md`).
 
 ### 3. Entity, Lookup, And Schema Design
 
