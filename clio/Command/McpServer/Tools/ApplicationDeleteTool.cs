@@ -113,10 +113,17 @@ public sealed class ApplicationDeleteTool(
 
 		// Phase 4: the configuration cache reset, kept out of the read-back so the reads stay reads. It tells a
 		// stale server cache apart from a row left in the database.
+		// A reset that throws keeps the verified result: the uninstall and the read-back already stand.
 		ApplicationDeletionReadBack verified = readBack;
-		readBack = ExecuteWithCleanLog(options,
-			() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).ResetConfigurationCache(verified))
-			?? verified;
+		try {
+			readBack = ExecuteWithCleanLog(options,
+				() => ResolveFromCallContainer<IApplicationDeletionVerifier>(options).ResetConfigurationCache(verified))
+				?? verified;
+		} catch (Exception exception) {
+			readBack = verified with {
+				Warnings = [..verified.Warnings, ApplicationDeletionReadBack.DescribeCacheNotReset(exception)]
+			};
+		}
 		return new ApplicationDeleteResponse {
 			Success = readBack.Leftovers.Count == 0,
 			Error = readBack.DescribeLeftovers(),

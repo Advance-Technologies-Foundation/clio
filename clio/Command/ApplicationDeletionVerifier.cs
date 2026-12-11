@@ -68,6 +68,12 @@ public sealed record ApplicationDeletionReadBack(
 	bool PackageRowsGone = false) {
 
 	/// <summary>
+	/// Builds the warning for a cache reset that threw, with the reason redacted.
+	/// </summary>
+	public static string DescribeCacheNotReset(Exception exception) =>
+		"configuration cache not reset: " + UntrustedText.Fenced(SensitiveErrorTextRedactor.Redact(exception.Message));
+
+	/// <summary>
 	/// Builds the failure sentence that names every leftover row; <see langword="null"/> when there is none.
 	/// </summary>
 	public string? DescribeLeftovers() => Leftovers.Count == 0
@@ -214,7 +220,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 		if (string.IsNullOrWhiteSpace(appNameOrId)) {
 			throw new InvalidOperationException("The application name is empty.");
 		}
-		SysInstalledApp app = ResolveApplication(appNameOrId.Trim());
+		SysInstalledApp app = ResolveApplication(appNameOrId);
 		string appId = app.Id.ToString();
 		List<string> warnings = [];
 		IReadOnlyList<string> packages = [];
@@ -295,7 +301,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 			warnings);
 
 		return new ApplicationDeletionReadBack(leftovers, warnings, CacheReset: false,
-			PackageRowsGone: packagesVerified && leftoverPackages.Count == 0);
+			PackageRowsGone: snapshot.Packages.Count > 0 && packagesVerified && leftoverPackages.Count == 0);
 	}
 
 	/// <inheritdoc />
@@ -410,8 +416,10 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 				return schemas;
 			}
 		}
-		warnings.Add($"Package '{package}' holds more than {MaxSchemaPages * SchemaPageSize} schema rows; only the "
-			+ "first ones are read back.");
+		// Every page came back full, so the package may hold more rows than were read.
+		int limit = MaxSchemaPages * SchemaPageSize;
+		warnings.Add($"Package '{package}' holds at least {limit} schema rows; rows past the first {limit} are not "
+			+ "read back.");
 		return schemas;
 	}
 
@@ -526,7 +534,7 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 	/// <returns>Whether the table exists (<see langword="null"/> when that could not be told), its row count, and
 	/// the problem when the answer could not be read.</returns>
 	private (bool? Exists, int Rows, string? Problem) CountTableRows(string entity) {
-		if (!TableNamePattern.IsMatch(entity)) {
+		if (!IsPlainIdentifier(entity)) {
 			return (null, 0, "the name is not a plain identifier");
 		}
 		string answer;
@@ -542,6 +550,17 @@ public sealed class ApplicationDeletionVerifier : IApplicationDeletionVerifier {
 				: (null, 0, answer[SqlErrorPrefix.Length..]);
 		}
 		return TryReadCount(answer, out int count) ? (true, count, null) : (null, 0, "the answer is not a row count");
+	}
+
+	/// <summary>
+	/// A match that times out is treated as not a plain identifier, so the read-back keeps its promise not to throw.
+	/// </summary>
+	private static bool IsPlainIdentifier(string name) {
+		try {
+			return TableNamePattern.IsMatch(name);
+		} catch (RegexMatchTimeoutException) {
+			return false;
+		}
 	}
 
 	private static bool TryReadCount(string answer, out int count) {

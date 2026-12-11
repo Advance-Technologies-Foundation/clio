@@ -50,6 +50,8 @@ public sealed class ApplicationDeletionVerifierTests {
 	private List<Dictionary<string, object>> _installedApps = null!;
 	private List<Dictionary<string, object>> _schemaRows = null!;
 	private readonly List<JsonElement> _schemaQueries = [];
+	private readonly List<JsonElement> _readBackSchemaQueries = [];
+	private HashSet<string>? _leftoverSchemaIds;
 	private bool _uninstalled;
 	private readonly Dictionary<string, Func<string>> _before = new(StringComparer.Ordinal);
 	private readonly Dictionary<string, Func<string>> _after = new(StringComparer.Ordinal);
@@ -62,6 +64,8 @@ public sealed class ApplicationDeletionVerifierTests {
 		_before["SysInstalledApp"] = () => Answer(new { Id = AppId, Name = "HR documents", Code = AppCode });
 		_before["SysPackageInInstalledApp"] = () => Answer(new { AppId, PackageName });
 		_schemaQueries.Clear();
+		_readBackSchemaQueries.Clear();
+		_leftoverSchemaIds = null;
 		_schemaRows = [
 			SchemaRow(EntityId, EntityName, EntityManager, extendParent: false),
 			SchemaRow(ReplacementId, ReplacementName, EntityManager, extendParent: true),
@@ -140,9 +144,28 @@ public sealed class ApplicationDeletionVerifierTests {
 		if (!_uninstalled && root == "SysSchema") {
 			return AnswerSchemaQuery(document.RootElement);
 		}
+		if (_uninstalled && root == "SysSchema") {
+			_readBackSchemaQueries.Add(document.RootElement.Clone());
+			if (_leftoverSchemaIds is not null) {
+				return Answer(FilterIds(document.RootElement)
+					.Where(_leftoverSchemaIds.Contains)
+					.Select(id => (object)new { Id = id, Name = "Usr" + id[..8] })
+					.ToArray());
+			}
+		}
 		Dictionary<string, Func<string>> answers = _uninstalled ? _after : _before;
 		return answers.TryGetValue(root, out Func<string>? answer) ? answer() : Answer();
 	}
+
+	/// <summary>The Ids a read-back query's IN filter carries.</summary>
+	private static IReadOnlyList<string> FilterIds(JsonElement query) => query.GetProperty("filters")
+		.GetProperty("items").GetProperty("filter0").GetProperty("rightExpressions").EnumerateArray()
+		.Select(expression => expression.GetProperty("parameter").GetProperty("value").GetString()!)
+		.ToList();
+
+	private static List<Dictionary<string, object>> ManySchemaRows(int count) => Enumerable.Range(0, count)
+		.Select(index => SchemaRow(Guid.NewGuid().ToString(), $"UsrSchema{index}", PageManager, extendParent: false))
+		.ToList();
 
 	private static string Answer(params object[] rows) =>
 		"""{"success":true,"rows":""" + JsonSerializer.Serialize(rows) + "}";
@@ -500,5 +523,125 @@ public sealed class ApplicationDeletionVerifierTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>().WithMessage("*ambiguous*UsrOther*");
+	}
+
+	[Test]
+	[Description("When the SysPackage read-back failed, a failed cache reset is a plain warning: nothing checked that the database holds no leftover package row.")]
+	public void ResetConfigurationCache_Should_Not_Claim_A_Clean_Database_When_The_Package_Read_Failed() {
+		// Arrange
+		_after["SysPackage"] = () => """{"success":false,"errorInfo":{"message":"Access denied"}}""";
+		string resetFailure = NavigationCacheResetter.WarningPrefix + "SysPackage contains packages with duplicate names";
+		_cacheResetter.TryReset(_client, _settings).Returns(resetFailure);
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBackReset();
+
+		// Assert
+		readBack.PackageRowsGone.Should().BeFalse();
+		readBack.Warnings.Should().Contain(resetFailure);
+		readBack.Warnings.Should().NotContain(warning => warning.Contains("database holds no leftover"));
+	}
+
+	[Test]
+	[Description("A snapshot with no package to read back never claims the database holds no leftover package row.")]
+	public void ReadBack_Should_Not_Claim_Package_Rows_Gone_When_No_Package_Was_Recorded() {
+		// Arrange
+		_before["SysPackageInInstalledApp"] = () => Answer(new { AppId, PackageName },
+			new { AppId = OtherAppId, PackageName });
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.PackageRowsGone.Should().BeFalse(because: "no SysPackage row was read back");
+	}
+
+	[Test]
+	[Description("A runtime schema that cannot be read keeps the entity as a table owner, so the 'may survive' warning names it.")]
+	public void ReadBack_Should_Keep_The_Table_Warning_When_The_Runtime_Schema_Cannot_Be_Read() {
+		// Arrange
+		_runtimeSchemaReader.GetByName(EntityName).Throws(new InvalidOperationException("schema not readable"));
+		_clioGateway.IsCompatibleWith(Arg.Any<string>()).Returns(false);
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		readBack.Warnings.Should().ContainSingle(warning => warning.Contains("may survive") && warning.Contains(EntityName));
+	}
+
+	[Test]
+	[Description("Each schema page is requested ordered by Id ascending, so pages cannot overlap or skip rows.")]
+	public void Snapshot_Should_Request_Schema_Pages_In_Id_Order() {
+		// Act
+		Verifier.Snapshot(AppCode);
+
+		// Assert
+		JsonElement id = _schemaQueries.Should().ContainSingle().Subject.GetProperty("columns").GetProperty("items")
+			.GetProperty("Id");
+		id.GetProperty("orderDirection").GetInt32().Should().Be(1, because: "1 is ascending");
+		id.GetProperty("orderPosition").GetInt32().Should().Be(0, because: "Id is the only and first sort column");
+		_schemaQueries[0].GetProperty("isPageable").GetBoolean().Should().BeTrue();
+	}
+
+	[Test]
+	[Description("After the last page the read allows, a still-full page makes the snapshot warn that rows past that point are not read back.")]
+	public void Snapshot_Should_Warn_When_The_Page_Limit_Is_Reached() {
+		// Arrange
+		int limit = ApplicationDeletionVerifier.MaxSchemaPages * ApplicationDeletionVerifier.SchemaPageSize;
+		_schemaRows = ManySchemaRows(limit);
+
+		// Act
+		ApplicationDeletionSnapshot snapshot = Verifier.Snapshot(AppCode);
+
+		// Assert
+		_schemaQueries.Should().HaveCount(ApplicationDeletionVerifier.MaxSchemaPages);
+		snapshot.Schemas.Should().HaveCount(limit);
+		snapshot.Warnings.Should().ContainSingle(warning => warning.Contains($"at least {limit} schema rows")
+			&& warning.Contains($"past the first {limit}"));
+	}
+
+	[Test]
+	[Description("One row short of the page limit reads everything and draws no limit warning.")]
+	public void Snapshot_Should_Not_Warn_Below_The_Page_Limit() {
+		// Arrange
+		int limit = ApplicationDeletionVerifier.MaxSchemaPages * ApplicationDeletionVerifier.SchemaPageSize;
+		_schemaRows = ManySchemaRows(limit - 1);
+
+		// Act
+		ApplicationDeletionSnapshot snapshot = Verifier.Snapshot(AppCode);
+
+		// Assert
+		snapshot.Schemas.Should().HaveCount(limit - 1);
+		snapshot.Warnings.Should().BeEmpty();
+	}
+
+	[Test]
+	[Description("The read-back asks for the recorded schema Ids in groups of 500 and finds a leftover in the last group.")]
+	public void ReadBack_Should_Query_Schema_Ids_In_Groups_Of_500() {
+		// Arrange
+		_schemaRows = ManySchemaRows(1001);
+		string lastId = (string)_schemaRows[^1]["Id"];
+		_leftoverSchemaIds = [lastId];
+
+		// Act
+		ApplicationDeletionReadBack readBack = SnapshotUninstallReadBack();
+
+		// Assert
+		_readBackSchemaQueries.Select(query => FilterIds(query).Count).Should().Equal(500, 500, 1);
+		string lastName = (string)_schemaRows[^1]["Name"];
+		readBack.Leftovers.Should().ContainSingle(leftover => leftover.Kind == "SysSchema"
+			&& leftover.Name == lastName);
+	}
+
+	[Test]
+	[Description("The snapshot resolves the name exactly as uninstall-app-remote does, without trimming it.")]
+	public void Snapshot_Should_Not_Trim_The_Name() {
+		// Act
+		Action act = () => Verifier.Snapshot(" " + AppCode);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*not found*",
+			because: "the command matches the name as given, so a padded name finds no app there either");
 	}
 }

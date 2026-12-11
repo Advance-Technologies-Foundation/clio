@@ -247,4 +247,62 @@ public sealed class ApplicationDeleteReadBackTests {
 			text.Should().Contain("cannot read the site gives success true with a warning");
 		}
 	}
+
+	[Test]
+	[Description("A cache reset that throws after a clean read-back keeps success true and warns that the configuration cache was not reset.")]
+	public void DeleteApplication_Should_Keep_Success_When_The_Cache_Reset_Throws() {
+		// Arrange
+		ApplicationDeletionReadBack read = new([], [], false, PackageRowsGone: true);
+		IApplicationDeletionVerifier verifier = Verifier(read);
+		verifier.ResetConfigurationCache(read).Throws(new InvalidOperationException("reset blew up"));
+		(ApplicationDeleteTool tool, _) = BuildTool(verifier);
+
+		// Act
+		ApplicationDeleteResponse response = tool.DeleteApplication(Args());
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the uninstall was confirmed and the read-back is clean");
+		response.Warnings.Should().ContainSingle().Which.Should().Contain("configuration cache not reset")
+			.And.Contain("reset blew up");
+	}
+
+	[Test]
+	[Description("uninstall-app-remote runs the cache reset after the read-back and logs what the reset reports.")]
+	public void UninstallCommand_Should_Run_The_Cache_Reset_After_The_Read_Back() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		ApplicationDeletionReadBack read = new([], [], false, PackageRowsGone: true);
+		IApplicationDeletionVerifier verifier = Verifier(read);
+		verifier.ResetConfigurationCache(read).Returns(read with { Warnings = ["cache is stale here"] });
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0);
+		Received.InOrder(() => {
+			verifier.ReadBack(Snapshot);
+			verifier.ResetConfigurationCache(read);
+		});
+		logger.Received(1).WriteWarning("cache is stale here");
+	}
+
+	[Test]
+	[Description("uninstall-app-remote keeps exit 0 when the cache reset throws, and warns the cache was not reset.")]
+	public void UninstallCommand_Should_Warn_When_The_Cache_Reset_Throws() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		ApplicationDeletionReadBack read = new([], [], false, PackageRowsGone: true);
+		IApplicationDeletionVerifier verifier = Verifier(read);
+		verifier.ResetConfigurationCache(read).Throws(new InvalidOperationException("reset blew up"));
+		UninstallAppCommand command = BuildCommand("""{"success":true}""", verifier, logger);
+
+		// Act
+		int exitCode = command.Execute(new UninstallAppOptions { Name = AppId });
+
+		// Assert
+		exitCode.Should().Be(0);
+		logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("configuration cache not reset")));
+	}
 }
