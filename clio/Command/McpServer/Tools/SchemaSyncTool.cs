@@ -306,8 +306,8 @@ public sealed class SchemaSyncTool(
 	private (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) CheckODataModel(
 		string environmentName, SchemaSyncODataBatch batch, Action<string> reportStage,
 		CancellationToken cancellationToken) {
-		IReadOnlyList<ODataModelExpectation> expectations = batch.Expectations;
-		IReadOnlyList<SchemaSyncODataEntity> unverified = batch.Unverified;
+		IReadOnlyList<ODataModelExpectation> expectations = batch.BuildExpectations();
+		IReadOnlyList<SchemaSyncODataEntity> unverified = batch.BuildUnverified();
 		ODataModelFreshness nothingProbed = new(true, [], [], null, false, TimeSpan.Zero, false,
 			ODataModelCheckMode.SingleRound);
 		if (expectations.Count == 0) {
@@ -360,7 +360,7 @@ public sealed class SchemaSyncTool(
 				.Select(m => m.ResolveColumnName()?.Trim()).OfType<string>()
 			: [];
 		return SchemaSyncODataExpectations.ForCreate(op.SchemaName, changingPlan is not null,
-			(op.Columns ?? []).Select(c => ((string?)c.ResolveName(), (string?)c.ResolveType())), retypedInPlace);
+			(op.Columns ?? []).Select(c => (c.ResolveName(), c.ResolveType())), retypedInPlace);
 	}
 
 	/// <summary>
@@ -816,21 +816,14 @@ public sealed class SchemaSyncTool(
 			// `already-satisfied`/`reconciled`) instead of failing on a spurious "already exists". Classifying is
 			// side-effect-free, so it cannot duplicate a mutation, and a Collision observed on any read fails fast
 			// (it is not a transient fault, so the loop never spins on it).
-			IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns =
-				op.Columns as IReadOnlyList<CreateEntitySchemaColumnArgs> ?? op.Columns?.ToList() ?? [];
-			SchemaConvergenceTarget target = new(
-				args.EnvironmentName, args.PackageName, op.SchemaName,
-				isLookup ? "BaseLookup" : parentSchemaName, isLookup, extendParent, requestedColumns,
-				isLookup ? null : op.IsDBView);
+			SchemaConvergenceTarget target = BuildConvergenceTarget(op, args, parentSchemaName, extendParent, isLookup);
 			SchemaConvergencePlan? currentPlan = null;
 			// Kept across attempts: a retry that re-classifies an applied create as already-satisfied still changed
 			// the OData model on the earlier attempt.
 			SchemaConvergencePlan? changingPlan = null;
 			OperationExecution execution = RunAttempts(() => {
 				currentPlan = convergenceService.Classify(target);
-				if (currentPlan.Outcome is SchemaConvergenceOutcome.Create or SchemaConvergenceOutcome.Reconcile) {
-					changingPlan ??= currentPlan;
-				}
+				changingPlan = FirstChangingPlan(changingPlan, currentPlan);
 				if (currentPlan.Outcome == SchemaConvergenceOutcome.Collision) {
 					// Durable collision (cross-package or incompatible parent/kind), whether surfaced on the first
 					// read or a retry re-classify: return the distinct message-less CollisionExitCode so RunAttempts
@@ -842,7 +835,7 @@ public sealed class SchemaSyncTool(
 				return ApplyConvergencePlan(currentPlan, op, args, parentSchemaName, extendParent, operationName, titleLocalizations);
 			}, retryBudget);
 
-			if (execution.ExitCode == CollisionExitCode && execution.CaughtException is null) {
+			if (IsCollision(execution)) {
 				return BuildCollisionResult(operationName, op.SchemaName, currentPlan, tenantKey);
 			}
 			bool converged = execution.ExitCode == 0 && execution.CaughtException is null;
@@ -856,8 +849,9 @@ public sealed class SchemaSyncTool(
 					EnsureLookupRegistration(op, args, titleLocalizations, context, retryBudget));
 			}
 
+			bool succeeded = execution.ExitCode == 0 && execution.CaughtException is null;
 			SchemaSyncOperationResult result = FinalizeResult(operationName, op.SchemaName, execution, tenantKey,
-				outcome: execution.ExitCode == 0 && execution.CaughtException is null ? MapOutcome(currentPlan.Outcome) : null);
+				outcome: succeeded ? MapOutcome(currentPlan.Outcome) : null);
 			if (converged) {
 				result.ODataChange = BuildCreateODataChange(op, operationName, changingPlan);
 			}
@@ -868,6 +862,26 @@ public sealed class SchemaSyncTool(
 			return BuildDeterministicFailureResult(operationName, op.SchemaName, ex, tenantKey);
 		}
 	}
+
+	/// <summary>The convergence target of a create-lookup/create-entity: a lookup always extends BaseLookup.</summary>
+	private static SchemaConvergenceTarget BuildConvergenceTarget(SchemaSyncOperation op, SchemaSyncArgs args,
+		string parentSchemaName, bool extendParent, bool isLookup) {
+		IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns =
+			op.Columns as IReadOnlyList<CreateEntitySchemaColumnArgs> ?? op.Columns?.ToList() ?? [];
+		return isLookup
+			? new SchemaConvergenceTarget(args.EnvironmentName, args.PackageName, op.SchemaName, "BaseLookup", true,
+				extendParent, requestedColumns, null)
+			: new SchemaConvergenceTarget(args.EnvironmentName, args.PackageName, op.SchemaName, parentSchemaName,
+				false, extendParent, requestedColumns, op.IsDBView);
+	}
+
+	/// <summary>The first plan of this call that creates or reconciles the schema; kept once found.</summary>
+	private static SchemaConvergencePlan? FirstChangingPlan(SchemaConvergencePlan? found, SchemaConvergencePlan plan) =>
+		found ?? (plan.Outcome is SchemaConvergenceOutcome.Create or SchemaConvergenceOutcome.Reconcile ? plan : null);
+
+	/// <summary>Whether an attempt loop ended on a durable collision rather than a fault.</summary>
+	private static bool IsCollision(OperationExecution execution) =>
+		execution.ExitCode == CollisionExitCode && execution.CaughtException is null;
 
 	/// <summary>
 	/// The deterministic checks of a create-lookup/create-entity before any server call: a replacement must keep the

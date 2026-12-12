@@ -135,7 +135,7 @@ internal sealed class SchemaSyncODataBatch {
 					if (index >= 0) {
 						present.RemoveAt(index);
 					}
-					present.Add((step.NewColumn!, step.Property));
+					present.Add((step.NewColumn ?? step.Column, step.Property));
 					break;
 				case SchemaSyncODataColumnKind.Removed:
 					unverified.RemoveAll(name => string.Equals(name, step.Column, StringComparison.OrdinalIgnoreCase));
@@ -152,7 +152,7 @@ internal sealed class SchemaSyncODataBatch {
 	}
 
 	/// <summary>The probes: per entity, the OData properties of its present columns, in the order named.</summary>
-	public IReadOnlyList<ODataModelExpectation> Expectations =>
+	public IReadOnlyList<ODataModelExpectation> BuildExpectations() =>
 		[.. _entities
 			.Where(entity => _present[entity].Count > 0)
 			.Select(entity => new ODataModelExpectation(entity,
@@ -161,7 +161,7 @@ internal sealed class SchemaSyncODataBatch {
 					.Distinct(StringComparer.OrdinalIgnoreCase)]))];
 
 	/// <summary>The same-name type or reference changes, per entity.</summary>
-	public IReadOnlyList<SchemaSyncODataEntity> Unverified =>
+	public IReadOnlyList<SchemaSyncODataEntity> BuildUnverified() =>
 		[.. _entities.Where(entity => _unverified[entity].Count > 0)
 			.Select(entity => new SchemaSyncODataEntity(entity, [.. _unverified[entity]]))];
 }
@@ -237,10 +237,12 @@ internal static class SchemaSyncODataExpectations {
 	internal static SchemaSyncODataChange ForCreate(string entity, bool changedModel,
 		IEnumerable<(string? Name, string? Type)> columns, IEnumerable<string> retypedInPlace) {
 		List<SchemaSyncODataColumnStep> steps = [new(SchemaSyncODataColumnKind.Present, "Id", "Id")];
-		steps.AddRange(columns
-			.Where(column => !string.IsNullOrWhiteSpace(column.Name))
-			.Select(column => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Present, column.Name!.Trim(),
-				ToODataProperty(column.Name, column.Type))));
+		foreach ((string? name, string? type) in columns) {
+			if (!string.IsNullOrWhiteSpace(name)) {
+				steps.Add(new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Present, name.Trim(),
+					ToODataProperty(name, type)));
+			}
+		}
 		steps.AddRange(retypedInPlace.Select(name => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Unverified, name)));
 		return new SchemaSyncODataChange(entity, changedModel, steps);
 	}
@@ -265,13 +267,16 @@ internal static class SchemaSyncODataExpectations {
 		string columns = string.Join(", ", expectation.Properties);
 		string waited = Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
 		string reRequested = freshness.RebuildReRequested ? " and requested one more OData rebuild" : string.Empty;
-		string what = freshness.Mode == ODataModelCheckMode.SingleRound
-			? $"This call changed nothing OData sees, so clio read OData once, without waiting{reRequested}; the read "
-				+ "selecting those columns still failed."
-			: freshness.Probed
-				? $"clio waited {waited} s{reRequested}, and an OData read selecting those columns still failed."
-				: $"clio waited {waited} s{reRequested}; the site reported an OData build running the whole time, so "
-					+ "no OData read was tried.";
+		string what;
+		if (freshness.Mode == ODataModelCheckMode.SingleRound) {
+			what = $"This call changed nothing OData sees, so clio read OData once, without waiting{reRequested}; the "
+				+ "read selecting those columns still failed.";
+		} else if (freshness.Probed) {
+			what = $"clio waited {waited} s{reRequested}, and an OData read selecting those columns still failed.";
+		} else {
+			what = $"clio waited {waited} s{reRequested}; the site reported an OData build running the whole time, so "
+				+ "no OData read was tried.";
+		}
 		return $"the OData model of {expectation.EntityName} is not confirmed; OData reads of the new columns may fail "
 			+ $"until it is rebuilt (columns: {columns}). {what} The schema change itself is saved and published. "
 			+ "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "

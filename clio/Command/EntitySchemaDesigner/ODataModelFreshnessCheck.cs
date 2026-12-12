@@ -175,27 +175,27 @@ internal sealed partial class ODataModelFreshnessCheck(
 		private TimeSpan Remaining => Budget - Elapsed;
 
 		public void Poll(Action<string> reportStage) {
-			for (bool first = true; Pending.Count > 0; first = false) {
-				cancellationToken.ThrowIfCancellationRequested();
-				if (!first) {
-					if (Remaining <= TimeSpan.Zero) {
-						return;
-					}
-					owner.Delay.Wait(PollInterval < Remaining ? PollInterval : Remaining);
-					cancellationToken.ThrowIfCancellationRequested();
-				}
-				if (Remaining <= TimeSpan.Zero) {
-					return;
-				}
+			bool firstRound = true;
+			while (Pending.Count > 0 && StartRound(firstRound)) {
+				firstRound = false;
 				// Time-based, whatever the status said: one more rebuild once half the budget has passed.
 				if (!ReRequested && Elapsed >= ReRequestAfter) {
 					ReRequest(reportStage);
 				}
-				if (ReadBuildRunning() == true) {
-					continue;
+				if (ReadBuildRunning() != true) {
+					ProbeRound();
 				}
-				ProbeRound();
 			}
+		}
+
+		// Pauses before every round but the first; false once the budget is spent.
+		private bool StartRound(bool firstRound) {
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!firstRound && Remaining > TimeSpan.Zero) {
+				owner.Delay.Wait(PollInterval < Remaining ? PollInterval : Remaining);
+				cancellationToken.ThrowIfCancellationRequested();
+			}
+			return Remaining > TimeSpan.Zero;
 		}
 
 		public void ProbeRound() {
