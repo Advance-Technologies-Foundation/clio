@@ -181,13 +181,13 @@ internal sealed partial class ODataModelFreshnessCheck(
 	}
 
 	/// <summary>The time limits of one check.</summary>
-	/// <param name="Budget">Wall-clock bound of the whole check, requests included.</param>
+	/// <param name="Total">Wall-clock bound of the whole check, requests included.</param>
 	/// <param name="ProbeReserve">Time at the end of the budget no probe or status read may use.</param>
-	/// <param name="ReRequestAfter">When one more rebuild is requested while still stale; null for none during the
+	/// <param name="ReRequestAt">When one more rebuild is requested while still stale; null for none during the
 	/// probes (a single round requests it after them).</param>
-	private sealed record CheckLimits(TimeSpan Budget, TimeSpan ProbeReserve, TimeSpan? ReRequestAfter);
+	private sealed record CheckLimits(TimeSpan Total, TimeSpan ProbeReserve, TimeSpan? ReRequestAt);
 
-	/// <summary>The state of one check, bounded by its <see cref="CheckLimits.Budget"/> from its start.</summary>
+	/// <summary>The state of one check, bounded by its <see cref="CheckLimits.Total"/> from its start.</summary>
 	private sealed class CheckRun(ODataModelFreshnessCheck owner, IReadOnlyList<ODataModelExpectation> expectations,
 		CheckLimits limits, Action<string> reportStage, CancellationToken cancellationToken) {
 
@@ -200,7 +200,7 @@ internal sealed partial class ODataModelFreshnessCheck(
 		public bool ReRequested { get; private set; }
 		public bool Probed { get; private set; }
 		public TimeSpan Elapsed => owner.Clock.GetElapsedTime(_startedAt);
-		private TimeSpan Remaining => limits.Budget - Elapsed;
+		private TimeSpan Remaining => limits.Total - Elapsed;
 
 		public void Poll() {
 			bool firstRound = true;
@@ -245,7 +245,7 @@ internal sealed partial class ODataModelFreshnessCheck(
 
 		// Time-based, whatever the status said: one more rebuild once the re-request point has passed.
 		private void ReRequestWhenDue() {
-			if (!ReRequested && limits.ReRequestAfter is { } due && Elapsed >= due) {
+			if (!ReRequested && limits.ReRequestAt is { } due && Elapsed >= due) {
 				ReRequest();
 			}
 		}
