@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-108506-call-creatio-ai-element.md](../prd/spec-eng-108506-call-creatio-ai-element.md) - R4, R5, R8
 **ADR**: [adr-eng-108506-call-creatio-ai-element.md](../adr/adr-eng-108506-call-creatio-ai-element.md) - D4, D5, D9
 **Test plan**: [tp-eng-108506-call-creatio-ai-element.md](../test-plans/tp-eng-108506-call-creatio-ai-element.md)
-**Status**: in-progress
+**Status**: review
 **Depends on**: [story 1](story-eng-108506-call-creatio-ai-element-1.md)
 
 ---
@@ -37,5 +37,5 @@ an LLM step stays correct as the Sub-agent evolves, without silently losing a ma
 ## Definition of Done
 
 - [x] TC-U-09 implemented and green.
-- [x] e2e TC-I-04 and TC-I-06 implemented.
-- [ ] e2e TC-I-04 and TC-I-06 run green on a stand.
+- [x] e2e TC-I-04, TC-I-06 and TC-I-11 implemented.
+- [ ] e2e TC-I-04, TC-I-06 and TC-I-11 run green on a stand.

@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-108506-call-creatio-ai-element.md](../prd/spec-eng-108506-call-creatio-ai-element.md) - R6, R11
 **ADR**: [adr-eng-108506-call-creatio-ai-element.md](../adr/adr-eng-108506-call-creatio-ai-element.md) - D6, D8
 **Test plan**: [tp-eng-108506-call-creatio-ai-element.md](../test-plans/tp-eng-108506-call-creatio-ai-element.md)
-**Status**: in-progress
+**Status**: review
 **Depends on**: [story 1](story-eng-108506-call-creatio-ai-element-1.md)
 
 ---

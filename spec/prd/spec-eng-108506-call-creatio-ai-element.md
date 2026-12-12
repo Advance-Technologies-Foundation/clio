@@ -58,5 +58,6 @@ Sub-agents (Q14, the refusal lists candidates and the guide carries a read recip
   (TC-U-08..13); the budgets hold (TC-U-14).
 - The bundled archive declares the block, the drift tests pass, and the floor names the cut (TC-U-07, 15..17).
 - The e2e class covers build/describe, the refusals, retarget and re-sync, validation, status branches, designer
-  parity, the run and files (TC-I-01..10), and skips with an explicit reason on a stand without CrtCopilot or a
-  Workflows-mode Sub-agent.
+  parity, the run and files (TC-I-01..10) and the new-version round trip (TC-I-11), and skips with an explicit reason
+  on a stand without CrtCopilot. The cases create their own fixture Sub-agents, so no Sub-agent is a stand
+  prerequisite.

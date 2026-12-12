@@ -5,7 +5,7 @@
 **Spec**: [spec-eng-108506-call-creatio-ai-element.md](../prd/spec-eng-108506-call-creatio-ai-element.md) - R1-R4, R7-R10, R12
 **ADR**: [adr-eng-108506-call-creatio-ai-element.md](../adr/adr-eng-108506-call-creatio-ai-element.md) - D1-D4, D7-D10
 **Test plan**: [tp-eng-108506-call-creatio-ai-element.md](../test-plans/tp-eng-108506-call-creatio-ai-element.md)
-**Status**: in-progress
+**Status**: review
 **Repo**: crt-process-builder, then clio-knowledge, then clio (one PR each). Stories 2 and 3 ship in the same three PRs.
 **Blocks**: [story 2](story-eng-108506-call-creatio-ai-element-2.md), [story 3](story-eng-108506-call-creatio-ai-element-3.md)
 
@@ -49,5 +49,6 @@ saved
 - [ ] clio-knowledge PR merged; `curated-knowledge-names.json` re-pinned to its generation.
 - [x] Unit tests TC-U-01 to TC-U-06 and TC-U-08 to TC-U-14 implemented and green.
 - [x] TC-U-07, TC-U-15, TC-U-16 and TC-U-17 green on the rebundled archive.
-- [x] e2e TC-I-01 to TC-I-07 implemented (skip with a reason without CrtCopilot or a Workflows-mode Sub-agent).
+- [x] e2e TC-I-01 to TC-I-07 implemented (skip with a reason without CrtCopilot; the cases create their own fixture
+  Sub-agents).
 - [ ] e2e run green on a stand with CrtCopilot and the cut installed.
