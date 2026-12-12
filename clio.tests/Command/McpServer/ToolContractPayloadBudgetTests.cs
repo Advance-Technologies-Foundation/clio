@@ -511,6 +511,19 @@ public sealed class ToolContractPayloadBudgetTests {
 	// only - get-guidance name=process-timer-start owns the block)', +82 bytes, leaving 74; modify's the same, leaving
 	// 286. Describe's pointer (about 35 bytes, 'name=process-timer-start owns it' in its read-back clause) does NOT fit
 	// its 22 bytes: it needs a swap of its own when it lands.
+	//
+	// ENG-108506 (2026-12-11, the Call Creatio.ai element) named, as ENG-96034 did, only the type, the block and the
+	// guide pointer: create's type list ('|callCreatioAi'), its creatioAi? clause with the process-call-creatio-ai
+	// pointer, 'creatioAi, ' in its floor clause and 'callCreatioAi' in its activity-result sentence; modify's
+	// addElement and setElement lists, ExecuteIntentUserTask among the generic-route refusals, the floor clause, the
+	// setElement pointer and 'callCreatioAi' in setFlowResults; describe's read-back clause with its pointer. Measured
+	// before paying: describe 35311, create 35251 - 239 and 179 bytes over. Paid by SWAP, no ceiling raise: describe's
+	// description lost all its backticks (44 pairs, twelve bytes a pair on this encoder - it now names members bare,
+	// as the rest of it already did); create's creatioAi? clause lost its 'the Sub-agent called and the files handed to
+	// it' gloss, its seven arrows became '->', and it lost the backticks of its eight label examples, the quotes of
+	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
+	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
+	// 230 and 289 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -568,6 +581,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// wire) - except the one in set-active's FIRST sentence, the compact-index purpose ClioRing reads. Re-measured by
 	// lowering this guard: 18996 bytes - 4 under it. The later process-timer-start pointer sits in
 	// field text no short form keeps, so it does not move this figure.
+	//
+	// ENG-108506 (2026-12-11) re-measured by lowering this guard: "creatioAi (callCreatioAi)" in the create call
+	// shape's block list, which is never cut, is in; its description text carries no safety marker, so no short form
+	// keeps it. 18765 bytes on the wire - 235 under this guard.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

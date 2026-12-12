@@ -89,6 +89,28 @@ public static class DescribeProcessPrompt {
 		   ignored with a warning.
 		   Ignore the `MessageType` and `Contact` entries `connections` may list for it and never replay them:
 		   `setConnections` refuses this task. `get-guidance name=process-send-chat-message` owns the block.
+		   A `callCreatioAi` element (the designer's "Call Creatio.ai") carries its `creatioAi` block: `agent` (the
+		   Sub-agent's code, or the raw stored UId when it no longer resolves) and `agentUId`, `files` (each slot's
+		   source in the write shape plus the describe-only `slot`, `bindingLevels` and `issues`), and the
+		   describe-only `agentCaption`, `agentType`, `agentMode`, `agentStatus`, `found`, `selectable`, `inputs`
+		   (each with whether it is bound), `outputs`, `results` (the status codes a branch takes), `inSync` with
+		   `drift` (what a re-sync would change; a tagged parameter the Sub-agent does not declare is in `drift.extra`)
+		   and `foreign` (untagged parameters the Sub-agent does not declare - every untagged one when the Sub-agent is
+		   not found or cannot be read; an input among them is still sent at run time). A parameter whose name the
+		   Sub-agent declares is in neither, whatever its tag: a re-sync adopts it.
+		   `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
+		   To resubmit the block, drop the describe-only members (sent back, they are ignored and named in a warning).
+		   While `inSync` is false, the same `agent` sent back on a drifted element re-syncs it under the
+		   `resync: true` reader guard (refused while something reads a parameter the re-sync removes or retypes);
+		   to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
+		   removes or retypes, and is otherwise skipped with a notice.
+		   A `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
+		   to keep such slots omit `files` - a list without that entry removes the slot (refused while something
+		   reads that slot - then omit `files`), so tell the user first.
+		   While `inSync` is absent, resubmitting the block changes only `files` (and binds `CopilotRootSessionId`)
+		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
+		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
+		   `get-guidance name=process-call-creatio-ai` owns the block.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
 		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not

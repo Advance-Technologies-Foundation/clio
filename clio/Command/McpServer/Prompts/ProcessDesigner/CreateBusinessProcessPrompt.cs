@@ -30,6 +30,7 @@ public static class CreateBusinessProcessPrompt {
 		 `ReportFileProcessingUserTask`, `ProcessFileProcessingUserTask`), which are built as a `fileProcessing` element;
 		 and except `WebServiceUserTask` (Call web service), which is built as a `webService` element;
 		 and except `SendChatMessageUserTask` (Send chat message), which is built as a `sendChatMessage` element;
+		 and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;
 		 (2) read `get-guidance name=process-modeling` for the full descriptor contract — element types, flows,
 		 parameters (incl. `typeFromElement` to copy an element parameter's exact type, and a constant `value`
 		 default), the `mappings` target/source contract (including `sourceColumn`, which takes ONE column of a
@@ -143,6 +144,16 @@ public static class CreateBusinessProcessPrompt {
 		 personalised text is a formula mapped onto the element's `Message` (a constant text goes in `message`, never in
 		 a raw mapping); read `SendStatus` and
 		 `SendStatusDetails` like any element output. Read `get-guidance name=process-send-chat-message` before
+		 writing it - that guide owns the block.
+		 To call a Creatio.ai Sub-agent (the designer's "Call Creatio.ai" element, CrtCopilot), add a `callCreatioAi`
+		 element with a `creatioAi` block (`agent` - the Sub-agent's code or caption - or `agentUId`, and `files`, the
+		 files handed to it) - not a generic `userTask` naming `ExecuteIntentUserTask`, which is refused. Only a
+		 Sub-agent of type Skill whose "Where to use" is Workflows and that is Active (or In development, for a user who may
+		 develop AI skills) can be called; an unknown one is refused with the
+		 candidates. The element's parameters come from the Sub-agent: bind its inputs with `mappings` onto the
+		 element, read its outputs and the fixed ones (`ResponseText`, `ExecutionStatus`, `ErrorMessage`, ...) like
+		 any element output, and branch on its status with `flows[].results` naming the status codes
+		 (`ExecutedSuccessfully`, `FailedToExecute`, ...). Read `get-guidance name=process-call-creatio-ai` before
 		 writing it - that guide owns the block.
 		 A SUCCESSFUL build can still report caveats, and they arrive as `message-type: "Warning"` entries in
 		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one

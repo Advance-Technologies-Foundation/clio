@@ -110,6 +110,11 @@ public sealed class ManagerMapResolveDataIdTests {
 	[TestCase("sendChatMessage", ManagerMap.EventType.UserTask)]
 	[TestCase("sendchatmessage", ManagerMap.EventType.UserTask)]
 	[TestCase("sendChatMessageUserTask", ManagerMap.EventType.UserTask)]
+	// The Call Creatio.ai element's build token (ENG-108506): it does not end in "usertask" either; its data-id
+	// ExecuteIntentUserTask classifies through the fallback arm.
+	[TestCase("callCreatioAi", ManagerMap.EventType.UserTask)]
+	[TestCase("callcreatioai", ManagerMap.EventType.UserTask)]
+	[TestCase("executeIntentUserTask", ManagerMap.EventType.UserTask)]
 	[TestCase("eventSubProcessExpanded", ManagerMap.EventType.EventSubProcess)]
 	public void ResolveDataId_ShouldReturnActivityEventType_WhenActivityDataId(string dataId, ManagerMap.EventType expected) {
 		// Act

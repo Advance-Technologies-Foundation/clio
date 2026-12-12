@@ -971,6 +971,102 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("A Call Creatio.ai element carrying a valid creatioAi block - agent or agentUId, files entries in each source shape, resync on setElement - passes clean on a create element, an addElement element and a setElement update, so clio does not refuse the block before the server reads it.")]
+	public void Check_Should_AcceptTheCreatioAiBlock_OnEveryRoute() {
+		// Arrange
+		const string block = """
+			{ "agent": "UsrContractChecker",
+			  "files": [ { "sourceElement": "ReadFiles", "sourceElementParameter": "ObjectFiles" },
+			             { "processParameter": "ContractFile" }, { "expression": "[#ContractFiles#]" } ] }
+			""";
+		string element = $$"""{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": {{block}} }""";
+		string operations = $$"""
+			[ { "op": "addElement", "element": { "name": "Ai2", "type": "callCreatioAi", "creatioAi": { "agentUId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } } },
+			  { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{block}} } },
+			  { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": { "resync": true, "files": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the block and of its files entries is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same block, and a setElement may send only the members it changes");
+	}
+
+	[TestCase("skill", "name the Sub-agent in 'agent'")]
+	[TestCase("intent", "name the Sub-agent in 'agent'")]
+	[TestCase("attachments", "the files handed to the Sub-agent are 'files'")]
+	[TestCase("Agent", "keys are case-sensitive: write 'agent'")]
+	[Description("An unknown key in the creatioAi block is refused before sending, naming the element, the key path and the block's accepted keys, and pointing a platform word (skill, intent) or a Send email habit (attachments) at the member that sets it.")]
+	public void Check_Should_RefuseAnUnknownCreatioAiKey_NamingItsPathAndPointer(string key, string pointer) {
+		// Arrange
+		string element = $$"""{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": { "agent": "UsrContractChecker", "{{key}}": "x" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Ai1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'creatioAi.{key}'", because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(pointer, because: "the refusal points at the member the caller meant");
+		result.Error.Should().Contain("Accepted creatioAi keys: agent, agentUId, files, resync",
+			because: "the refusal says what the block accepts");
+	}
+
+	[Test]
+	[Description("creatioAi.files sent as one object, or with an entry that is not an object, is refused before sending on create and setElement: the server's contract reads a list of objects there and fails the whole request otherwise, so the refusal says nothing was sent, names the member and shows the array shape.")]
+	public void Check_Should_RefuseAWrongCreatioAiFilesShape_BeforeSending() {
+		// Arrange
+		string element = """{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": { "agent": "UsrA", "files": { "processParameter": "ContractFile" } } }""";
+		string operations = """[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": { "files": [ { "processParameter": "ContractFile" }, "ContractFile" ] } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		create.Error.Should().Contain("'creatioAi.files' takes a LIST of files slot entries, so a single object",
+			because: "the refusal names the member and the shape it takes");
+		create.Error.Should().Contain("\"files\": [", because: "the refusal shows the array shape");
+		modify.Error.Should().Contain("'elementUpdate.creatioAi.files[1]' is not an object",
+			because: "each wrong entry is named by its index");
+		modify.Error.Should().Contain("Each files slot entry is an object naming one source",
+			because: "the refusal names the entry kind of this block, not the email attachment");
+	}
+
+	[Test]
+	[Description("A described creatioAi block fed back unchanged - the replay rule describe states - keeps building: the Sub-agent's identity, its parameters, the status codes, the drift and a files entry's slot, binding levels and issues are describe-only, so they are listed as ignored read-backs, never refused.")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedCreatioAiBlock() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {
+			    "agent": "UsrContractChecker", "agentUId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c",
+			    "agentCaption": "Contract checker", "agentType": "Skill", "agentMode": "Workflows", "agentStatus": "Active",
+			    "found": true, "selectable": true, "inputs": [ { "name": "ContractText", "type": "Text", "bound": true } ],
+			    "outputs": [ "ExecutionStatus", "Summary" ], "results": [ "ExecutedSuccessfully" ], "inSync": false,
+			    "drift": { "missing": [ "Language" ], "extra": [], "retyped": [] }, "foreign": [],
+			    "files": [ { "processParameter": "ContractFile", "slot": "Files1", "bindingLevels": "itemOnly", "issues": null } ] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("creatioAi.agentCaption", because: "the Sub-agent's caption is describe-only")
+			.And.Contain("creatioAi.inputs", because: "the generated inputs are describe-only")
+			.And.Contain("(and 7 more)",
+				because: "the results, inSync, drift, foreign and each files entry's slot, bindingLevels and issues are counted too");
+	}
+
+	[Test]
 	[Description("A timerStart element carrying a timer block - a structured kind with its nested weekday, and a cron kind with its window, zone and misfire flag - passes clean on a create element, an addElement element and a setTimer operation, so clio does not refuse the block before the server reads it (TC-U-02).")]
 	public void Check_Should_AcceptTheTimerBlock_OnEveryRoute() {
 		// Arrange
