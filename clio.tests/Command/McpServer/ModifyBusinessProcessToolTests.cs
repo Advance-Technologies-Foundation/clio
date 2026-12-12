@@ -934,7 +934,7 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The modify contract offers the creatioAi block on addElement and setElement, names ExecuteIntentUserTask among the generic-route refusals, takes a Call Creatio.ai status code in setFlowResults and routes the block to its guide; the prompt carries the setElement rules - retarget re-syncs and is guarded, resync and a same-agent resend on a drifted element re-sync under that guard, files alone avoids that refusal, files replaces the slots and a source-less entry is refused - and the replay rule for a described block.")]
+	[Description("The modify contract offers the creatioAi block on addElement and setElement, names ExecuteIntentUserTask among the generic-route refusals, takes a Call Creatio.ai status code in setFlowResults and routes the block to its guide; the prompt carries the setElement rules - retarget re-syncs and is guarded, resync and a same-agent resend on a drifted element re-sync under that guard, files alone avoids that refusal, files replaces the slots, a source-less entry is refused and dropping it is refused while something reads the slot - and the replay rules for a described block: drop the describe-only members, a missing or unreadable Sub-agent makes the replay a files-only edit, and a block with no agent needs files or a Sub-agent.")]
 	public void ModifyBusinessProcess_Description_ShouldOfferTheCreatioAiBlockAndItsSetElementRules() {
 		// Arrange
 		string description = ReadToolDescription(typeof(ModifyBusinessProcessTool),
@@ -960,14 +960,22 @@ public class ModifyBusinessProcessToolTests {
 			because: "a retarget regenerates the element's parameters, which the agent must expect");
 		prompt.Should().Contain("`[]` removes every slot, omitted leaves them unchanged",
 			because: "an empty files list is the only way to remove every slot");
-		prompt.Should().Contain("`agentUId` and `files` are describe-only: drop the describe-only members (sent back, they are ignored and",
+		prompt.Should().Contain("members other than `agent`, `agentUId` and `files` are describe-only: drop the describe-only members (sent",
 			because: "describe reports the block with describe-only members, which the guide says to drop before a replay");
-		prompt.Should().Contain("the same `agent` sent back on a drifted element re-syncs it under the",
+		prompt.Should().Contain("While its `inSync` is absent (the Sub-agent not found or",
+			because: "sending back the block of a missing or unreadable Sub-agent is a files-only edit, not a refusal");
+		prompt.Should().Contain("without `files` its replay is refused (\"specifies nothing to change\") - select a Sub-agent with `agent`.",
+			because: "an element that calls no Sub-agent describes no agent, and the server refuses a replay that names nothing to change");
+		prompt.Should().Contain("A described `timer` block re-applies unchanged: its `storedCron`, `designerKind` and `scheduled` are",
+			because: "the timer replay rule must name what it re-applies like, not lean on the creatioAi sentence before it");
+		prompt.Should().Contain("retypes); `resync: true`, or the same `agent` sent back on a drifted element, re-syncs with the",
 			because: "a resend of the same Sub-agent on a drifted element is guarded like resync: true");
 		prompt.Should().Contain("to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it",
 			because: "a files-only block avoids the refusal but still re-syncs when nothing reads what the re-sync changes");
-		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.",
+		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot (refused while something",
 			because: "dropping a source-less entry from the list removes a working designer slot");
+		prompt.Should().Contain("reads that slot - then omit `files`), so tell the user first.",
+			because: "the server refuses to remove a slot something reads, so omitting files is then the only way to keep it");
 	}
 
 	[Test]

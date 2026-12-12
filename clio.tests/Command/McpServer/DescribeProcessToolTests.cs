@@ -350,6 +350,58 @@ public sealed class DescribeProcessToolTests {
 	}
 
 	/// <summary>
+	/// The creatioAi replay rules every agent-facing surface states, as NORMALIZED prose (see
+	/// <see cref="NormalizeProse"/>), each with why it has to be there. The capability map spreads them over its
+	/// describe and modify entries, so each phrase is looked up in the whole surface.
+	/// </summary>
+	private static readonly (string Phrase, string Why)[] CreatioAiReplayRules = [
+		("drop the describe-only members (sent back, they are ignored and named in a warning)",
+			"a replayed describe-only member is ignored with a warning, and the agent has to know to drop it"),
+		("the same agent sent back on a drifted element",
+			"a same-agent resend on a drifted element re-syncs it under the reader guard"),
+		("to avoid that refusal send files alone - the incidental re-sync then runs only if nothing reads what it "
+			+ "removes or retypes, and is otherwise skipped with a notice",
+			"a files-only block is the way around the reader guard, and its re-sync can still be skipped"),
+		("a files entry with no source member (an empty slot, or a designer formula on the collection) is refused",
+			"the server refuses a source-less entry, so the agent must not send one back"),
+		("a list without that entry removes the slot (refused while something reads that slot - then omit files",
+			"the server refuses to remove a slot something reads, so omitting files is then the only way to keep it"),
+		("changes only files (and binds copilotrootsessionid",
+			"with the Sub-agent not found or unreadable the replay is a files-only edit, not a refusal"),
+		("a block with no agent means the element calls no sub-agent",
+			"an element that calls no Sub-agent describes no agent"),
+		("without files its replay is refused (\"specifies nothing to change\") - select a sub-agent with agent",
+			"the server refuses a no-agent replay that names nothing to change")
+	];
+
+	private const string DescribePromptSurface = "describe-business-process prompt";
+	private const string ModifyPromptSurface = "modify-business-process prompt";
+
+	[TestCase("docs/McpCapabilityMap.md")]
+	[TestCase("clio/Command/ProcessModel/IProcessDescriber.cs")]
+	[TestCase(DescribePromptSurface)]
+	[TestCase(ModifyPromptSurface)]
+	[Category("Unit")]
+	[Description("Every agent-facing surface that documents the creatioAi block - the capability map, the XML docs on the describe DTO and the describe and modify prompts - states the same replay rules: drop the describe-only members, a same-agent resend on a drifted element is guarded and files alone avoids that, a source-less files entry is refused and dropping it is refused while something reads the slot, a missing or unreadable Sub-agent makes the replay a files-only edit, and a block with no agent needs files or a Sub-agent. The phrases are matched against prose NORMALIZED for XML tags, markdown and line breaks, so a re-wrap cannot break the check and a surface that drifts from the others fails it.")]
+	public void CreatioAiReplayRules_ShouldBeStatedOnEveryAgentFacingSurface_WhenRead(string surface) {
+		// Arrange
+		string text = surface switch {
+			DescribePromptSurface => DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev"),
+			ModifyPromptSurface => ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess"),
+			_ => ReadRepositoryText(surface)
+		};
+
+		// Act
+		string prose = NormalizeProse(text);
+
+		// Assert
+		foreach ((string phrase, string why) in CreatioAiReplayRules) {
+			prose.Should().Contain(phrase,
+				because: $"{surface} is agent-facing and must carry the same creatioAi replay rule as the other surfaces: {why}");
+		}
+	}
+
+	/// <summary>
 	/// Flattens agent-facing prose so a phrase is found however the file happens to wrap or mark it up: XML doc
 	/// comment markers and tags, markdown code spans and emphasis are dropped, every whitespace run - line
 	/// breaks included - becomes one space, and the text is lower-cased.
@@ -533,7 +585,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot, and that a block with no agent needs files or a Sub-agent.")]
+	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot unless something reads that slot, and that a block with no agent needs files or a Sub-agent.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -560,8 +612,10 @@ public sealed class DescribeProcessToolTests {
 			because: "a resend of the same Sub-agent on a drifted element is guarded like resync: true");
 		prompt.Should().Contain("to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it",
 			because: "a files-only block avoids the refusal but still re-syncs when nothing reads what the re-sync changes");
-		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.",
+		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot (refused while something",
 			because: "dropping a source-less entry from the list removes a working designer slot");
+		prompt.Should().Contain("reads that slot - then omit `files`), so tell the user first.",
+			because: "the server refuses to remove a slot something reads, so omitting files is then the only way to keep it");
 		prompt.Should().Contain("`results` (the status codes a branch takes)",
 			because: "the codes are what setFlowResults and flows[].results take");
 	}

@@ -105,7 +105,8 @@ public static class DescribeProcessPrompt {
 		   to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
 		   removes or retypes, and is otherwise skipped with a notice.
 		   A `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
-		   to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.
+		   to keep such slots omit `files` - a list without that entry removes the slot (refused while something
+		   reads that slot - then omit `files`), so tell the user first.
 		   While `inSync` is absent, resubmitting the block changes only `files` (and binds `CopilotRootSessionId`)
 		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
 		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.

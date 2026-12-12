@@ -902,8 +902,8 @@ public sealed class DescribedElement {
 	/// avoid that refusal send <c>files</c> alone - the incidental re-sync then runs only if nothing reads what it
 	/// removes or retypes, and is otherwise skipped with a notice.</para>
 	/// <para>A <c>files</c> entry with no source member (an empty slot, or a designer formula on the collection) is
-	/// refused; to keep such slots omit <c>files</c> - a list without that entry removes the slot, so tell the user
-	/// first.</para>
+	/// refused; to keep such slots omit <c>files</c> - a list without that entry removes the slot (refused while
+	/// something reads that slot - then omit <c>files</c>), so tell the user first.</para>
 	/// <para>With <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending the block
 	/// back changes only <c>files</c> (and binds <c>CopilotRootSessionId</c> when the process has
 	/// <c>CopilotWorkflowRootSessionId</c>) and reports that the re-sync was skipped; a block with no <c>agent</c> means
