@@ -203,14 +203,52 @@ public abstract class BaseTool<T>(
 	private protected TResponse ExecuteResolved<TCommand, TResponse>(
 		T options,
 		Func<TCommand, CreatioVersionResolution, TResponse> executor,
-		Func<string, TResponse> onFailure) where TCommand : Command<T> {
+		Func<string, TResponse> onFailure) where TCommand : Command<T> =>
+		ExecuteResolvedCore(options, executor, onFailure, onEnvironmentUnresolved: null);
+
+	/// <summary>
+	/// Overload of <see cref="ExecuteResolved{TCommand,TResponse}(T,Func{TCommand,TResponse},Func{string,TResponse})"/>
+	/// for a tool whose contract tells "the environment could not be asked" apart from "the call's environment
+	/// does not resolve": an <see cref="EnvironmentResolutionException"/> (an unregistered environment name,
+	/// unusable clio settings, refused passthrough credentials) goes to
+	/// <paramref name="onEnvironmentUnresolved"/>, every other failure to <paramref name="onFailure"/>. Retrying
+	/// the same call cannot fix the former, so a tool that tells its caller to retry on a failure needs the split.
+	/// Both callbacks receive redacted text.
+	/// <para>
+	/// The split covers the call's OWN environment resolution only. An
+	/// <see cref="EnvironmentResolutionException"/> thrown from inside <paramref name="executor"/> - for example
+	/// while it resolves a second environment - goes to <paramref name="onFailure"/>, like any other executor
+	/// failure: the caller's environment-name did resolve, so reporting it as an argument refusal would be wrong.
+	/// </para>
+	/// </summary>
+	private protected TResponse ExecuteResolved<TCommand, TResponse>(
+		T options,
+		Func<TCommand, TResponse> executor,
+		Func<string, TResponse> onFailure,
+		Func<string, TResponse> onEnvironmentUnresolved) where TCommand : Command<T> =>
+		ExecuteResolvedCore<TCommand, TResponse>(options, (resolvedCommand, _) => executor(resolvedCommand), onFailure,
+			onEnvironmentUnresolved);
+
+	private TResponse ExecuteResolvedCore<TCommand, TResponse>(
+		T options,
+		Func<TCommand, CreatioVersionResolution, TResponse> executor,
+		Func<string, TResponse> onFailure,
+		Func<string, TResponse> onEnvironmentUnresolved) where TCommand : Command<T> {
 		// Review (Codex #6): pass options to ExecuteWithCleanLog so this typed-response path runs under the
 		// PER-TENANT lock (not the shared fallback, which would serialize independent tenants) AND marks the
 		// session-container in-use for the call — the reserve-before-Acquire guard (review #5). The
 		// parameterless overload would key on the fallback and leave the resolved container evictable mid-call.
 		return ExecuteWithCleanLog(options as EnvironmentOptions, () => {
 			try {
-				ResolvedCall<TCommand> resolved = ResolveCall<TCommand>(options);
+				ResolvedCall<TCommand> resolved;
+				try {
+					resolved = ResolveCall<TCommand>(options);
+				}
+				catch (EnvironmentResolutionException ex) when (onEnvironmentUnresolved is not null) {
+					// Only the call's own resolution step is split off; an executor failure of the same type
+					// falls through to onFailure below.
+					return onEnvironmentUnresolved(SensitiveErrorTextRedactor.Redact(ex.Message));
+				}
 				return executor(resolved.Command, resolved.GateResolution);
 			}
 			catch (CreatioVersionRequirementException ex) {

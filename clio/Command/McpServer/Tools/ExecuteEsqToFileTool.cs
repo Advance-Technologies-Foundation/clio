@@ -51,7 +51,10 @@ public sealed class ExecuteEsqToFileTool(IToolCommandResolver commandResolver, I
 		"array execute-esq returns inline (the whole response body when it has no rows array; count is then absent). output-file is required, is confined to the workspace or the OS temp " +
 		"directory, and must not exist yet, so a retry must use a different path. It refuses the same queries execute-esq " +
 		"refuses: SQL text (write SQL as read-only), and a SelectQuery with a wrong-shaped part or a misplaced SQL-style " +
-		"part (where, orderBy, ...), which is never run without that part. Call get-guidance for 'esq' and " +
+		"part (where, orderBy, ...), which is never run without that part. It applies execute-esq's filter check: a " +
+		"filter tree Creatio cannot build is refused naming the offending path, and a comparison sent next to a " +
+		"group's 'items' (which Creatio ignores) runs with a warning. Warnings are returned on a failure too, " +
+		"including a failed file write. Call get-guidance for 'esq' and " +
 		"'esq-filters' before composing a query.")]
 	public ExecuteEsqResponse ExecuteToFile(
 		[Description("Parameters: query, environment-name, output-file (required); timeout (optional).")]
@@ -71,7 +74,9 @@ public sealed class ExecuteEsqToFileTool(IToolCommandResolver commandResolver, I
 		}
 		byte[] content = Encoding.UTF8.GetBytes(response.Rows.Value.GetRawText());
 		if (!outputFileWriter.TryWriteNew(outputPath, content, out string writeError)) {
-			return ExecuteEsqResponse.FailureWithoutGuidance(writeError);
+			// The query already ran; its warnings (for example an ignored comparison) travel with the write
+			// failure, so the retry with another path fixes the query too.
+			return ExecuteEsqResponse.FailureWithoutGuidance(writeError) with { Warnings = response.Warnings };
 		}
 		return response with { Rows = null, OutputFile = outputPath };
 	}

@@ -60,4 +60,48 @@ public sealed class GetTargetPackageSandboxE2ETests : McpContractFixtureBase {
 		result.PackageName.Should().NotBeNullOrWhiteSpace(
 			because: "the caller passes the resolved name on to the write, and states it to the user");
 	}
+
+	[Test]
+	[AllureTag(GetTargetPackageTool.ToolName)]
+	[AllureName("get-target-package resolves a package named through package-name")]
+	[Description("Resolves the stand's current package, then names it back through package-name - the key the tool returned - and verifies the same package resolves with a warning that names package as the canonical argument.")]
+	public async Task GetTargetPackage_Should_Resolve_A_Package_Named_Through_PackageName() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(5));
+		McpE2ESettings settings = TestConfiguration.Load();
+		string environmentName = await ReachableSandboxEnvironment.ResolveOrIgnoreAsync(
+			settings,
+			$"get-target-package MCP E2E requires a reachable environment. Configured sandbox environment '{settings.Sandbox.EnvironmentName}' was not reachable, and fallback environment '{ReachableSandboxEnvironment.FallbackEnvironmentName}' was also unavailable.");
+		GetTargetPackageResponse current = await CallAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = environmentName
+		});
+		if (!current.Success) {
+			Assert.Ignore($"The stand has no usable current package to name back: {current.Error}");
+		}
+
+		// Act
+		GetTargetPackageResponse result = await CallAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = environmentName,
+			["package-name"] = current.PackageName
+		});
+
+		// Assert
+		result.Success.Should().BeTrue(
+			because: $"the package the tool itself returned as package-name must resolve when it is passed back under that key. Error: {result.Error}");
+		result.PackageName.Should().Be(current.PackageName,
+			because: "the package named back resolves to itself");
+		result.Warnings.Should().ContainSingle(
+			because: "the warning is what proves package-name was bound, since a dropped argument would also resolve the current package").Which
+			.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
+	}
+
+	private static async Task<GetTargetPackageResponse> CallAsync(ArrangeContext context, Dictionary<string, object?> args) {
+		CallToolResult callResult = await context.Session.CallToolAsync(
+			GetTargetPackageTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = args },
+			context.CancellationTokenSource.Token);
+		callResult.IsError.Should().NotBeTrue(
+			because: "a resolution is a structured tool result, never an MCP protocol error");
+		return EntitySchemaStructuredResultParser.Extract<GetTargetPackageResponse>(callResult);
+	}
 }

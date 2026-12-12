@@ -2066,7 +2066,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildExecuteEsq() {
 		return new ToolContractDefinition(
 			ExecuteEsqTool.ToolName,
-			$"Runs a raw EntitySchemaQuery (ESQ) SelectQuery against a Creatio environment via the DataService SelectQuery endpoint and returns the rows. The primary way to read Creatio data with a raw ESQ query; also used to confirm an ESQ filter is valid before saving it into a page. ESQ is a proprietary format: call get-guidance for 'esq' and 'esq-filters' before composing a query rather than guessing the shape. A requested columns.items alias whose columnPath does not resolve fails the call with success:false instead of silently omitting that column from the rows. DataService responses larger than {ExecuteEsqTool.MaxResponseSizeBytes} UTF-8 bytes fail with error-class=result-too-large; select explicit columns, lower rowCount, or page the query.",
+			$"Runs a raw EntitySchemaQuery (ESQ) SelectQuery against a Creatio environment via the DataService SelectQuery endpoint and returns the rows. The primary way to read Creatio data with a raw ESQ query; also used to confirm an ESQ filter is valid before saving it into a page. ESQ is a proprietary format: call get-guidance for 'esq' and 'esq-filters' before composing a query rather than guessing the shape. A requested columns.items alias whose columnPath does not resolve fails the call with success:false instead of silently omitting that column from the rows. A filter tree Creatio cannot build (a filter without filterType, an unknown filterType, a filter group (filterType 6) without 'items' - typically a comparison placed straight at the filters root - or a filter missing a member its kind needs) is refused before anything is sent, naming the offending path; a comparison goes inside a group's 'items'. A comparison sent next to a group's 'items' is ignored by Creatio, so that query runs with a warning naming the path. DataService responses larger than {ExecuteEsqTool.MaxResponseSizeBytes} UTF-8 bytes fail with error-class=result-too-large; select explicit columns, lower rowCount, or page the query.",
 			new ToolInputSchemaContract(
 				[QueryFieldName, EnvironmentNameFieldName],
 				[
@@ -6461,7 +6461,7 @@ internal static class ToolContractCatalog {
 			inline,
 			ExecuteEsqToFileTool.ToolName,
 			"Writes raw ESQ query rows to a local file. It writes the rows of an EntitySchemaQuery (ESQ) SelectQuery to a local JSON file and returns the path and the row count instead of the rows. " +
-			"Takes the same query, environment-name and timeout as execute-esq and validates, runs and parses the query the same way, so a query that fails on execute-esq fails here with the same error and no file. " +
+			"Takes the same query, environment-name and timeout as execute-esq and validates, runs and parses the query the same way, so a query that fails on execute-esq fails here with the same error and no file, and the same warnings come back (a comparison ignored next to a group's items, ...), also when the file write fails. " +
 			"The file holds exactly the rows array execute-esq returns inline, or the whole response body when it has no rows array (count is then absent). " +
 			$"The inline {ExecuteEsqTool.MaxResponseSizeBytes}-byte budget does not apply; the response is capped at {ExecuteEsqToFileTool.MaxResponseSizeBytes} bytes instead.",
 			"Required path for the JSON rows file, confined to the workspace or the OS temp directory. The file must not already exist, so a retry must use a different path.",

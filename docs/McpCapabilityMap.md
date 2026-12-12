@@ -521,6 +521,19 @@ This is one of the strongest and most AI-friendly parts of the MCP surface.
   The same reads as `execute-esq` / `list-entity-client-schemas`, with the rows or the page list written
   to a local file; the response carries the path and the counts. Like `odata-read-to-file`, each is a
   separate long-tail tool, so the inline read tools stay read-only.
+- `execute-esq` (read-only, long-tail via `clio-run`)
+  Run a raw ESQ SelectQuery and return the rows. Before anything is sent it refuses a `filters` tree the
+  DataService cannot build - a filter without `filterType`, an unknown `filterType`, a filter group
+  (`filterType` 6) without `items` (typically a comparison placed straight at the root), a filter missing a
+  member its kind needs - naming the offending path (`query.filters.items.<key>`) and the working
+  group-around-comparison shape, instead of passing on the DataService's `NullReferenceException` /
+  `NotSupportedException: None`. Disabled filters (`isEnabled: false`) are skipped, as the DataService skips them.
+  A group that carries a comparison (`leftExpression` / `rightExpression`) next to its `items` is buildable, so
+  it runs, but the DataService ignores that comparison: the response carries a `warnings` entry naming the path
+  and the filter kind to move it into (`filterType` 4 for `rightExpressions`, 3 for
+  `rightLessExpression`/`rightGreaterExpression`, otherwise 1). At most five such warnings are listed, then one
+  line counting the rest. Warnings found before a refusal or a failure are returned with it, in
+  `execute-esq-to-file` too (also when its file write fails).
 
 What an external AI can practically do here:
 
@@ -1129,7 +1142,16 @@ take a single `args` object with kebab-case fields.
   lands in one package.
   On failure it separates a definitive answer (`resolutionFailed: true` — absent, locked, or no current
   package; ask the user for another one) from an unreachable environment (`resolutionFailed: false` —
-  retry; never report that no target package exists).
+  retry; never report that no target package exists). A call refused before the environment was asked
+  omits `resolutionFailed`: an argument is missing, blank, unknown or contradictory, or the environment
+  cannot be resolved locally (an `environment-name` that is not registered, or an unusable clio settings
+  file). Do what the error names before calling again: fix the argument, register the environment, or
+  repair the settings file. When the error says a newer clio wrote the settings file, the file is intact:
+  restart the resident clio process (the MCP session), then retry the same call. Only an omitted `package`
+  resolves the current package; a blank `package` is refused.
+  `package-name` - the key the tool returns, and the one `create-business-process` takes - is accepted as
+  `package` with a warning in `warnings` (also `packageName` / `package_name`); a blank value, two spellings,
+  or one next to `package` is refused.
 
 What an external AI can practically do here:
 

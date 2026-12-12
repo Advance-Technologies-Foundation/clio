@@ -49,8 +49,12 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 		"A requested column whose columnPath does not resolve fails the call (success:false) instead of being " +
 		"silently dropped from the rows. A query whose columns, filters or rowCount have the wrong shape (for example " +
 		"columns as an array) or that carries non-SelectQuery parts (where, orderBy, ...) is refused, never run without " +
-		"them; where the mapping is safe the equivalent query is returned in suggested-query. A member clio does not know " +
-		"runs, with a warning. Read-only: write SQL " +
+		"them; where the mapping is safe the equivalent query is returned in suggested-query. A filter tree Creatio cannot " +
+		"build (a filter without filterType, an unknown filterType, a filter group (filterType 6) without 'items', for " +
+		"example a comparison placed straight at the filters root, or a filter missing a member its kind needs) is " +
+		"refused naming the offending path; a comparison goes inside a group's 'items'. A comparison sent next to a " +
+		"group's 'items' is ignored by Creatio, so that query runs with a warning naming the path. A member clio does " +
+		"not know runs, with a warning. Read-only: write SQL " +
 		"(UPDATE, DELETE, ...) is refused. DataService responses larger than the fixed MCP-safe budget fail with " +
 		"error-class=result-too-large; select explicit columns, lower rowCount, or page the query.")]
 	public ExecuteEsqResponse Execute(
@@ -70,6 +74,8 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 	/// <returns>The rows on success, or the failure.</returns>
 	internal static ExecuteEsqResponse Run(
 		IToolCommandResolver commandResolver, ExecuteEsqArgs args, long maxResponseBytes, bool suggestFileTwin) {
+		// Warnings found before a later step fails travel with that failure, so the agent fixes everything in one retry.
+		List<string> warnings = [];
 		try {
 			// ENG-103025: SQL text, or the schema/columns/filters spread over the top level, is answered with the
 			// exact shape and - where the mapping is trivially safe - the equivalent query, never executed.
@@ -87,12 +93,23 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 			}
 			// QA ENG-103025: a SelectQuery whose columns are an array (or any part Creatio would silently ignore) ran and
 			// returned Id-only rows. Refuse it, with the equivalent query where that is safe, instead of losing parts.
-			if (ExecuteEsqQueryHints.CheckSelectQueryShape(query, args.ExtensionData,
-					out IReadOnlyList<string> shapeWarnings) is { } shapeHint) {
-				return FromHint(shapeHint);
+			ExecuteEsqQueryHints.Hint? shapeHint = ExecuteEsqQueryHints.CheckSelectQueryShape(query, args.ExtensionData,
+				out IReadOnlyList<string> shapeWarnings);
+			warnings.AddRange(shapeWarnings);
+			if (shapeHint is not null) {
+				return WithWarnings(FromHint(shapeHint), warnings);
+			}
+			// A filter tree the DataService cannot build (a comparison at the root of a group, a filter without
+			// filterType, ...) is answered there with an opaque NullReferenceException or NotSupportedException.
+			// Name the offending path and the working shape instead, before anything is sent. A buildable tree that
+			// still loses a condition (a comparison next to a group's items) runs, with a warning.
+			string? filterProblem = ExecuteEsqFilterValidator.Validate(query, out IReadOnlyList<string> filterWarnings);
+			warnings.AddRange(filterWarnings);
+			if (filterProblem is not null) {
+				return WithWarnings(ExecuteEsqResponse.Failure(filterProblem), warnings);
 			}
 			if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-				return ExecuteEsqResponse.Failure("environment-name is required.");
+				return WithWarnings(ExecuteEsqResponse.Failure("environment-name is required."), warnings);
 			}
 
 			int timeout = args.Timeout is { } requested
@@ -108,25 +125,26 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 			bool responseIsTooLarge = responseJson.Length > maxResponseBytes
 				|| Encoding.UTF8.GetByteCount(responseJson) > maxResponseBytes;
 			if (responseIsTooLarge) {
-				return WithWarnings(ExecuteEsqResponse.ResultTooLarge(maxResponseBytes, suggestFileTwin), shapeWarnings);
+				return WithWarnings(ExecuteEsqResponse.ResultTooLarge(maxResponseBytes, suggestFileTwin), warnings);
 			}
 
 			IReadOnlyList<string> requestedColumns = ExtractRequestedColumnAliases(query);
 			string rootSchemaName = rootSchema.GetString() ?? string.Empty;
-			return WithWarnings(ParseSelectQueryResponse(responseJson, requestedColumns, rootSchemaName), shapeWarnings);
+			return WithWarnings(ParseSelectQueryResponse(responseJson, requestedColumns, rootSchemaName), warnings);
 		} catch (Exception ex) when (ex is OperationCanceledException or TimeoutException) {
 			// A timeout/cancellation is not a malformed-query problem, so it must not carry the
 			// "you probably guessed the ESQ format wrong" recovery hint.
-			return ExecuteEsqResponse.FailureWithoutGuidance(
-				$"SelectQuery request timed out or was canceled (timeout window {MinTimeoutMs}-{MaxTimeoutMs} ms). Increase 'timeout' or narrow the query, then retry.");
+			return WithWarnings(ExecuteEsqResponse.FailureWithoutGuidance(
+				$"SelectQuery request timed out or was canceled (timeout window {MinTimeoutMs}-{MaxTimeoutMs} ms). Increase 'timeout' or narrow the query, then retry."),
+				warnings);
 		} catch (Exception ex) {
-			return ExecuteEsqResponse.Failure(SensitiveErrorTextRedactor.Redact(ex.Message));
+			return WithWarnings(ExecuteEsqResponse.Failure(SensitiveErrorTextRedactor.Redact(ex.Message)), warnings);
 		}
 	}
 
 	// A canonical query answers byte-for-byte as before: the field is set only when there is something to say.
-	private static ExecuteEsqResponse WithWarnings(ExecuteEsqResponse response, IReadOnlyList<string> warnings) =>
-		warnings.Count == 0 ? response : response with { Warnings = warnings };
+	private static ExecuteEsqResponse WithWarnings(ExecuteEsqResponse response, List<string> warnings) =>
+		warnings.Count == 0 ? response : response with { Warnings = warnings.ToList() };
 
 	private static ExecuteEsqResponse FromHint(ExecuteEsqQueryHints.Hint hint) =>
 		ExecuteEsqResponse.Failure(hint.Message + QueryShapeExample) with { SuggestedQuery = hint.SuggestedQuery };
@@ -412,7 +430,7 @@ public sealed record ExecuteEsqResponse(
 
 	[property: JsonPropertyName("warnings")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[property: Description("Notes about the query as sent, e.g. a member clio does not know as a SelectQuery member (sent as is; Creatio may have ignored it). Omitted when there is nothing to say.")]
+	[property: Description("Notes about the query as sent, e.g. a member clio does not know as a SelectQuery member (sent as is; Creatio may have ignored it), or a comparison sent next to a filter group's 'items', which Creatio ignores (capped, with a count of the rest). Also returned with a refusal or a failure. Omitted when there is nothing to say.")]
 	IReadOnlyList<string>? Warnings = null) {
 
 	/// <summary>
