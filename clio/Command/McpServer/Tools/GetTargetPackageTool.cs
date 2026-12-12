@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
@@ -40,17 +40,17 @@ public sealed class GetTargetPackageTool(
 	[Description("Resolve the package a run's design-time writes land in on a registered environment, and " +
 		"verify it can receive them. Pass package to resolve a package the user named (checks it exists and " +
 		"is not locked); omit package to resolve the package the environment's CurrentPackageId system " +
-		"setting names. Call this BEFORE telling the user which package new data will be added to, and pass " +
+		"setting names (a blank package is refused, not read as omitted). Call this BEFORE telling the user which package new data will be added to, and pass " +
 		"the returned package-name to every command of the same run (create-business-process, create-theme, set-logo, " +
 		"set-background-image) so everything lands in one package. State the package-name, never a raw id, " +
 		"and never invent one. On success=false with resolutionFailed=true the environment answered and there " +
 		"is no usable target — relay the error and ask the user for another package; with " +
 		"resolutionFailed=false the environment could not be asked, so retry instead of reporting that there " +
 		"is no target package. With resolutionFailed omitted the call itself was refused (an argument is missing, " +
-		"unknown or contradictory): fix the arguments as the error says, never retry the same call. package-name is " +
-		"accepted as package, with a warning.")]
+		"blank, unknown or contradictory, or environment-name is not a registered environment): fix the arguments " +
+		"as the error says, never retry the same call. package-name is accepted as package, with a warning.")]
 	public GetTargetPackageResponse GetTargetPackage(
-		[Description("Parameters: environment-name (required); package (optional — the package the user named; omit to resolve the environment's CurrentPackageId package).")]
+		[Description("Parameters: environment-name (required); package (optional — the package the user named; omit to resolve the environment's CurrentPackageId package; a blank value is refused).")]
 		[Required] GetTargetPackageArgs args) {
 		if (args is null) {
 			return ArgumentRefusal("args is required.", null);
@@ -88,7 +88,10 @@ public sealed class GetTargetPackageTool(
 					Warnings = warnings
 				};
 			},
-			error => EnvironmentNotAsked(error, warnings));
+			error => EnvironmentNotAsked(error, warnings),
+			// An environment-name that resolves to no registered environment fails the same way on every retry, so
+			// it is the caller's argument to fix, not a failed read: resolutionFailed is omitted.
+			error => ArgumentRefusal(error, warnings));
 	}
 
 	/// <summary>The package the call names, the overflow bag without the synonym it consumed, and a note or refusal.</summary>
@@ -100,9 +103,15 @@ public sealed class GetTargetPackageTool(
 	/// takes - as <c>package</c>, with a warning, the way <c>describe-business-process</c> accepts its identity
 	/// synonyms. Only an unambiguous call is accepted: two spellings at once, a spelling next to <c>package</c>, a
 	/// value that is not text, or a blank one (which would silently resolve the current package instead of the one
-	/// the caller meant to name) are refused, never resolved by guessing.
+	/// the caller meant to name) are refused, never resolved by guessing. A blank <c>package</c> is refused for the
+	/// same reason: only an omitted <c>package</c> means "the environment's current package".
 	/// </summary>
 	private static PackageResolution ResolvePackageArgument(GetTargetPackageArgs args) {
+		if (args.Package is not null && string.IsNullOrWhiteSpace(args.Package)) {
+			return new PackageResolution(null, null, null,
+				$"Argument '{PackageArgument}' is blank. Name the package, or omit '{PackageArgument}' to resolve the "
+				+ "environment's current package.");
+		}
 		if (args.ExtensionData is not { Count: > 0 } bag) {
 			return new PackageResolution(args.Package, args.ExtensionData, null, null);
 		}
@@ -168,7 +177,7 @@ public sealed record GetTargetPackageArgs(
 	string? EnvironmentName = null,
 
 	[property: JsonPropertyName("package")]
-	[property: Description("Package the user named. Omit to resolve the package the environment's CurrentPackageId system setting names.")]
+	[property: Description("Package the user named. Omit to resolve the package the environment's CurrentPackageId system setting names; a blank value is refused.")]
 	string? Package = null
 ) {
 	/// <summary>

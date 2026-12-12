@@ -109,6 +109,38 @@ public sealed class GetTargetPackageToolE2ETests : McpContractFixtureBase {
 			because: "package-name must no longer be refused with a rename hint");
 		result.Error.Should().Contain(environmentName,
 			because: "the accepted call proceeds to the environment, which is the only thing that fails here");
+		result.ResolutionFailed.Should().BeNull(
+			because: "an unregistered environment-name fails the same way on every retry, so it is an argument to fix, not a failed read");
+	}
+
+	[Test]
+	[AllureTag(GetTargetPackageTool.ToolName)]
+	[AllureName("get-target-package refuses a blank package as an argument error")]
+	[Description("Calls get-target-package through the real clio MCP server with a blank package and verifies the structured refusal omits resolutionFailed and says to omit package for the current package, instead of resolving the current package for a name the caller left blank.")]
+	public async Task GetTargetPackage_Should_Refuse_A_Blank_Package_As_An_Argument_Error() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult callResult = await context.Session.CallToolAsync(
+			GetTargetPackageTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = $"missing-target-package-env-{Guid.NewGuid():N}",
+					["package"] = "  "
+				}
+			},
+			context.CancellationTokenSource.Token);
+		GetTargetPackageResponse result =
+			EntitySchemaStructuredResultParser.Extract<GetTargetPackageResponse>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "an argument mistake must surface as a structured in-tool failure, not an MCP protocol error");
+		result.Success.Should().BeFalse(because: "a blank package names no package");
+		result.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		result.Error.Should().Contain("'package' is blank",
+			because: "the refusal is raised before the environment is resolved, so it is the blank value that fails");
 	}
 
 	[Test]

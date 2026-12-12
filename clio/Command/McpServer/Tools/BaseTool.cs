@@ -203,7 +203,31 @@ public abstract class BaseTool<T>(
 	private protected TResponse ExecuteResolved<TCommand, TResponse>(
 		T options,
 		Func<TCommand, CreatioVersionResolution, TResponse> executor,
-		Func<string, TResponse> onFailure) where TCommand : Command<T> {
+		Func<string, TResponse> onFailure) where TCommand : Command<T> =>
+		ExecuteResolvedCore(options, executor, onFailure, onEnvironmentUnresolved: null);
+
+	/// <summary>
+	/// Overload of <see cref="ExecuteResolved{TCommand,TResponse}(T,Func{TCommand,TResponse},Func{string,TResponse})"/>
+	/// for a tool whose contract tells "the environment could not be asked" apart from "the call's environment
+	/// does not resolve": an <see cref="EnvironmentResolutionException"/> (an unregistered environment name,
+	/// unusable clio settings, refused passthrough credentials) goes to
+	/// <paramref name="onEnvironmentUnresolved"/>, every other failure to <paramref name="onFailure"/>. Retrying
+	/// the same call cannot fix the former, so a tool that tells its caller to retry on a failure needs the split.
+	/// Both callbacks receive redacted text.
+	/// </summary>
+	private protected TResponse ExecuteResolved<TCommand, TResponse>(
+		T options,
+		Func<TCommand, TResponse> executor,
+		Func<string, TResponse> onFailure,
+		Func<string, TResponse> onEnvironmentUnresolved) where TCommand : Command<T> =>
+		ExecuteResolvedCore<TCommand, TResponse>(options, (resolvedCommand, _) => executor(resolvedCommand), onFailure,
+			onEnvironmentUnresolved);
+
+	private TResponse ExecuteResolvedCore<TCommand, TResponse>(
+		T options,
+		Func<TCommand, CreatioVersionResolution, TResponse> executor,
+		Func<string, TResponse> onFailure,
+		Func<string, TResponse> onEnvironmentUnresolved) where TCommand : Command<T> {
 		// Review (Codex #6): pass options to ExecuteWithCleanLog so this typed-response path runs under the
 		// PER-TENANT lock (not the shared fallback, which would serialize independent tenants) AND marks the
 		// session-container in-use for the call — the reserve-before-Acquire guard (review #5). The
@@ -218,6 +242,9 @@ public abstract class BaseTool<T>(
 				// every other MCP result, so it needs the same uniform redaction McpToolErrorFilter applies —
 				// an inner-most data/HTTP/DB message routinely carries a target URI/host or credential value.
 				return onFailure(SensitiveErrorTextRedactor.Redact($"{ex.Message} [{ex.ErrorCode}]"));
+			}
+			catch (EnvironmentResolutionException ex) when (onEnvironmentUnresolved is not null) {
+				return onEnvironmentUnresolved(SensitiveErrorTextRedactor.Redact(ex.Message));
 			}
 			catch (Exception ex) {
 				return onFailure(SensitiveErrorTextRedactor.Redact(ex.Message));

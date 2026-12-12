@@ -19,7 +19,10 @@ namespace Clio.Command.McpServer.Tools;
 /// with candidates listed in <see cref="Error"/>) — a consumer gate may block a write on it.
 /// <c>false</c> with <c>Success=false</c> means a transient/transport failure — a gate must
 /// degrade to a warning, never block a write on a backend hiccup. Omitted (<c>null</c>) when
-/// the probe has no resolution phase (e.g. a pure list probe).</item>
+/// the probe has no resolution phase (e.g. a pure list probe), or when the call was refused
+/// before any resolution because of its own arguments (missing, blank, unknown or contradictory
+/// arguments, or an environment name that is not registered) — the caller fixes the arguments;
+/// retrying the same call fails the same way.</item>
 /// <item><see cref="Error"/> — human-readable failure detail; on an ambiguous resolution it
 /// carries the candidate list so the agent can ask the user instead of guessing.</item>
 /// </list>
@@ -43,9 +46,11 @@ public abstract class EnvironmentProbeResponse {
 	public bool Success { get; init; }
 
 	/// <summary>
-	/// Gets the hard-failure marker: <c>true</c> when the probe definitively could not
-	/// resolve the requested resource (as opposed to a transient transport failure).
-	/// Omitted when the probe has no resolution phase.
+	/// Gets the hard-failure marker, read together with <see cref="Success"/> = <c>false</c>:
+	/// <c>true</c> when the probe definitively could not resolve the requested resource;
+	/// <c>false</c> when the environment could not be asked (a transient transport failure — retry);
+	/// omitted when the probe has no resolution phase, or when the call was refused before resolution
+	/// because of its own arguments (fix the arguments, do not retry the same call).
 	/// </summary>
 	[JsonPropertyName("resolutionFailed")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -528,6 +528,9 @@ This is one of the strongest and most AI-friendly parts of the MCP surface.
   member its kind needs - naming the offending path (`query.filters.items.<key>`) and the working
   group-around-comparison shape, instead of passing on the DataService's `NullReferenceException` /
   `NotSupportedException: None`. Disabled filters (`isEnabled: false`) are skipped, as the DataService skips them.
+  A group that carries a comparison (`leftExpression` / `rightExpression`) next to its `items` is buildable, so
+  it runs, but the DataService ignores that comparison: the response carries a `warnings` entry naming the path.
+  Warnings found before a refusal or a failure are returned with it.
 
 What an external AI can practically do here:
 
@@ -1137,7 +1140,9 @@ take a single `args` object with kebab-case fields.
   On failure it separates a definitive answer (`resolutionFailed: true` — absent, locked, or no current
   package; ask the user for another one) from an unreachable environment (`resolutionFailed: false` —
   retry; never report that no target package exists). A refusal of the call's own arguments (missing,
-  unknown or contradictory) omits `resolutionFailed`: fix the arguments, do not retry the same call.
+  blank, unknown or contradictory, or an `environment-name` that is not a registered environment) omits
+  `resolutionFailed`: fix the arguments, do not retry the same call. Only an omitted `package` resolves the
+  current package; a blank `package` is refused.
   `package-name` - the key the tool returns, and the one `create-business-process` takes - is accepted as
   `package` with a warning in `warnings` (also `packageName` / `package_name`); a blank value, two spellings,
   or one next to `package` is refused.

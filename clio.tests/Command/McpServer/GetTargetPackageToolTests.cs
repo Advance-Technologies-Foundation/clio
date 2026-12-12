@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Text.Json;
@@ -168,6 +169,7 @@ public class GetTargetPackageToolTests {
 	[TestCase("package-name")]
 	[TestCase("packageName")]
 	[TestCase("package_name")]
+	[TestCase("PackageName")]
 	[Category("Unit")]
 	[Description("Accepts a spelling of package-name, the key the tool returns itself, as package and reports the canonical name in a warning instead of refusing the call.")]
 	public void GetTargetPackage_ShouldAcceptPackageNameAsPackage_WithAWarning(string synonym) {
@@ -388,10 +390,100 @@ public class GetTargetPackageToolTests {
 		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
 	}
 
+	[TestCase("")]
+	[TestCase("   ")]
+	[Category("Unit")]
+	[Description("Refuses a blank package instead of resolving the environment's current package, because only an omitted package means the current package and a blank one is the same mistake as a blank package-name.")]
+	public void GetTargetPackage_ShouldRefuseABlankPackage_AsAnArgumentError(string blank) {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(
+			new GetTargetPackageArgs(EnvironmentName: EnvironmentName, Package: blank));
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "resolving the current package for a blank name would report a package the caller did not name");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("'package' is blank", because: "the refusal must say what is wrong with the value");
+		response.Error.Should().Contain("omit 'package'", because: "the refusal must say how to ask for the current package");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a refused call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses a call without the args wrapper as an argument error instead of throwing.")]
+	public void GetTargetPackage_ShouldRefuseAMissingArgsWrapper_AsAnArgumentError() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(null!);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "there is nothing to resolve without arguments");
+		response.Error.Should().Contain("args is required", because: "the refusal must name what is missing");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a refused call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Omits resolutionFailed when environment-name names no registered environment, because the same call fails the same way on every retry, and keeps the accepted-synonym warning.")]
+	public void GetTargetPackage_ShouldRefuseAnUnregisteredEnvironment_AsAnArgumentError() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
+			.Returns(_ => throw new EnvironmentResolutionException("Environment with key 'nowhere' not found."));
+		GetTargetPackageTool tool = CreateTool(commandResolver);
+		GetTargetPackageArgs args = new(EnvironmentName: "nowhere") {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "an unregistered environment cannot be read");
+		response.ResolutionFailed.Should().BeNull(
+			because: "resolutionFailed=false would tell the agent to retry a call that fails the same way every time");
+		response.Error.Should().Contain("'nowhere' not found", because: "the resolver's message says how to fix the call");
+		response.Warnings.Should().ContainSingle(because: "the accepted synonym is still worth reporting")
+			.Which.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps a failure other than an unresolvable environment non-definitive, so the agent retries instead of fixing arguments that are correct.")]
+	public void GetTargetPackage_ShouldKeepAnUnexpectedFailureNonDefinitive() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
+			.Returns(_ => throw new InvalidOperationException("The session container is being rebuilt."));
+		GetTargetPackageTool tool = CreateTool(commandResolver);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(new GetTargetPackageArgs(EnvironmentName: EnvironmentName));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the command could not run");
+		response.ResolutionFailed.Should().BeFalse(
+			because: "the environment was never asked, so the agent must not report that no target package exists");
+	}
+
 	private static GetTargetPackageTool CreateTool(FakeGetTargetPackageCommand resolvedCommand) {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
 			.Returns(resolvedCommand);
+		return CreateTool(commandResolver);
+	}
+
+	private static GetTargetPackageTool CreateTool(IToolCommandResolver commandResolver) {
 		return new GetTargetPackageTool(
 			new FakeGetTargetPackageCommand(new GetTargetPackageResponse { Success = true, PackageName = PackageName }),
 			ConsoleLogger.Instance,
