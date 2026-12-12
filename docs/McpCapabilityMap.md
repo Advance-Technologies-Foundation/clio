@@ -1139,8 +1139,8 @@ take a single `args` object with kebab-case fields.
   retry; never report that no target package exists). A refusal of the call's own arguments (missing,
   unknown or contradictory) omits `resolutionFailed`: fix the arguments, do not retry the same call.
   `package-name` - the key the tool returns, and the one `create-business-process` takes - is accepted as
-  `package` with a warning in `warnings` (also `packageName` / `package_name`); sending it next to `package`
-  is refused.
+  `package` with a warning in `warnings` (also `packageName` / `package_name`); a blank value, two spellings,
+  or one next to `package` is refused.
 
 What an external AI can practically do here:
 

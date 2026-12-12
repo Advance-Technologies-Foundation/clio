@@ -22,15 +22,18 @@ namespace Clio.Command.McpServer.Tools;
 /// <para>
 /// The checks mirror only what the server itself requires, so a query the server runs is never refused here: the
 /// root may be any filter kind, not only a group (the server adds a root comparison as is); a filter whose
-/// <c>isEnabled</c> is <c>false</c> is skipped by the server, so it is not inspected; member names are matched
-/// case-insensitively. Expression contents and subqueries inside expressions are not inspected.
+/// <c>isEnabled</c> reads as false is skipped by the server, so it is not inspected. Where the server's binder may be
+/// looser than JSON - a member name in another case, a <c>filterType</c> or <c>isEnabled</c> written as text, a member
+/// sent twice - the reading that refuses less is taken (the last of duplicate members, as a last-wins reader keeps).
+/// That leniency is deliberate and NOT a claim about the server: a shape accepted here that the server cannot bind
+/// still comes back with the server's own error, as before. Expression contents and subqueries inside expressions are
+/// not inspected.
 /// </para>
 /// </remarks>
 internal static class ExecuteEsqFilterValidator {
 
 	private const int FilterGroup = EsqFilterCodes.FilterGroup;
-	// Not in EsqFilterCodes: page filters never carry it, but the DataService builds it (FilterType.Segment).
-	private const int SegmentFilter = 7;
+	private const int SegmentFilter = EsqFilterCodes.SegmentFilter;
 
 	private const string FilterTypeMember = "filterType";
 	private const string ItemsMember = "items";
@@ -97,7 +100,7 @@ internal static class ExecuteEsqFilterValidator {
 		if (filter.ValueKind != JsonValueKind.Object) {
 			return $"'{path}' must be a filter object, not {Describe(filter)}.";
 		}
-		if (TryGetMember(filter, IsEnabledMember, out JsonElement enabled) && enabled.ValueKind == JsonValueKind.False) {
+		if (TryGetMember(filter, IsEnabledMember, out JsonElement enabled) && IsFalse(enabled)) {
 			// The server skips a disabled filter entirely, so its shape cannot break the query.
 			return null;
 		}
@@ -157,7 +160,7 @@ internal static class ExecuteEsqFilterValidator {
 			&& right.ValueKind != JsonValueKind.Array) {
 			return $"'{path}.rightExpressions' must be an array of expressions, not {Describe(right)}.";
 		}
-		if (kind is EsqFilterCodes.ExistsFilter or SegmentFilter && TryGetMember(filter, SubFiltersMember, out JsonElement subFilters)
+		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter) && TryGetMember(filter, SubFiltersMember, out JsonElement subFilters)
 			&& subFilters.ValueKind != JsonValueKind.Null) {
 			return CheckFilter(subFilters, $"{path}.{SubFiltersMember}", depth + 1);
 		}
@@ -182,22 +185,32 @@ internal static class ExecuteEsqFilterValidator {
 
 	private static bool IsKnownKind(int kind) => kind == FilterGroup || RequiredMembers.ContainsKey(kind);
 
+	// A disabled filter is skipped by the server; text and 0 are read as false too, so the check never refuses a
+	// filter a lenient binder would skip.
+	private static bool IsFalse(JsonElement value) => value.ValueKind switch {
+		JsonValueKind.False => true,
+		JsonValueKind.String => bool.TryParse(value.GetString(), out bool flag) && !flag,
+		JsonValueKind.Number => value.TryGetInt32(out int number) && number == 0,
+		_ => false
+	};
+
+	// Case-insensitive, and the LAST match wins, as a last-wins reader keeps a member sent twice.
 	private static bool TryGetMember(JsonElement element, string name, out JsonElement value) {
-		if (element.TryGetProperty(name, out value)) {
-			return true;
-		}
+		bool found = false;
+		value = default;
 		foreach (JsonProperty property in element.EnumerateObject()) {
 			if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) {
 				value = property.Value;
-				return true;
+				found = true;
 			}
 		}
-		value = default;
-		return false;
+		return found;
 	}
 
 	private static string Render(JsonElement value) => value.ValueKind switch {
-		JsonValueKind.Number => value.GetRawText(),
+		// Capped like a key: a JSON number cannot forge a line, but its length is the caller's.
+		JsonValueKind.Number => Clio.Common.TextUtilities.SanitizeForDisplay(value.GetRawText(),
+			McpToolArgumentSupport.MaxEchoedKeyLength),
 		JsonValueKind.String => $"\"{McpToolArgumentSupport.DescribeCallerKey(value.GetString() ?? string.Empty)}\"",
 		_ => Describe(value)
 	};

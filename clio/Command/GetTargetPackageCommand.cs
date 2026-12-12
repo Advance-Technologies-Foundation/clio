@@ -41,6 +41,24 @@ public sealed class GetTargetPackageResponse : EnvironmentProbeResponse {
 	[JsonPropertyName("warnings")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<string> Warnings { get; init; }
+
+	/// <summary>
+	/// Returns this response with <paramref name="warnings"/> attached, or this instance itself when there are none,
+	/// so a canonical call answers byte-for-byte as before.
+	/// </summary>
+	/// <param name="warnings">Notes about how the call was read; <see langword="null"/> for none.</param>
+	public GetTargetPackageResponse WithWarnings(IReadOnlyList<string> warnings) {
+		if (warnings is null || warnings.Count == 0) {
+			return this;
+		}
+		return new GetTargetPackageResponse {
+			Success = Success,
+			ResolutionFailed = ResolutionFailed,
+			Error = Error,
+			PackageName = PackageName,
+			Warnings = warnings
+		};
+	}
 }
 
 /// <summary>

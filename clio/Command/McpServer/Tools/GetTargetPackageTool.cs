@@ -53,37 +53,30 @@ public sealed class GetTargetPackageTool(
 		[Description("Parameters: environment-name (required); package (optional — the package the user named; omit to resolve the environment's CurrentPackageId package).")]
 		[Required] GetTargetPackageArgs args) {
 		if (args is null) {
-			return ArgumentRefusal("args is required.");
+			return ArgumentRefusal("args is required.", null);
 		}
 		PackageResolution package = ResolvePackageArgument(args);
 		if (package.Error is not null) {
-			return ArgumentRefusal(package.Error);
+			return ArgumentRefusal(package.Error, null);
 		}
+		IReadOnlyList<string>? warnings = package.Warning is null ? null : [package.Warning];
 		string? aliasError = McpToolArgumentSupport.BuildUnknownArgumentError(
 			package.Remaining, "Valid: environment-name, package.");
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return ArgumentRefusal(aliasError);
+			return ArgumentRefusal(aliasError, warnings);
 		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return ArgumentRefusal("environment-name is required and cannot be empty.");
+			return ArgumentRefusal("environment-name is required and cannot be empty.", warnings);
 		}
 		GetTargetPackageOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = package.Package
 		};
-		IReadOnlyList<string>? warnings = package.Warning is null ? null : [package.Warning];
 		return ExecuteResolved<GetTargetPackageCommand, GetTargetPackageResponse>(options,
 			resolvedCommand => {
 				resolvedCommand.TryGetTargetPackage(options, out GetTargetPackageResponse response);
 				if (response.Success) {
-					return warnings is null
-						? response
-						: new GetTargetPackageResponse {
-							Success = true,
-							ResolutionFailed = response.ResolutionFailed,
-							PackageName = response.PackageName,
-							Warnings = warnings
-						};
+					return response.WithWarnings(warnings);
 				}
 				return new GetTargetPackageResponse {
 					Success = false,
@@ -105,14 +98,16 @@ public sealed class GetTargetPackageTool(
 	/// <summary>
 	/// Accepts a spelling of <c>package-name</c> - the key this tool returns and <c>create-business-process</c>
 	/// takes - as <c>package</c>, with a warning, the way <c>describe-business-process</c> accepts its identity
-	/// synonyms. Only an unambiguous call is accepted: two spellings at once, a spelling next to <c>package</c>, or a
-	/// value that is not text are refused, never resolved by guessing.
+	/// synonyms. Only an unambiguous call is accepted: two spellings at once, a spelling next to <c>package</c>, a
+	/// value that is not text, or a blank one (which would silently resolve the current package instead of the one
+	/// the caller meant to name) are refused, never resolved by guessing.
 	/// </summary>
 	private static PackageResolution ResolvePackageArgument(GetTargetPackageArgs args) {
 		if (args.ExtensionData is not { Count: > 0 } bag) {
 			return new PackageResolution(args.Package, args.ExtensionData, null, null);
 		}
-		List<string> synonyms = bag.Keys.Where(key => Normalize(key) == PackageNameSynonym).ToList();
+		List<string> synonyms = bag.Keys
+			.Where(key => McpToolArgumentSupport.NormalizeArgumentKey(key) == PackageNameSynonym).ToList();
 		if (synonyms.Count == 0) {
 			return new PackageResolution(args.Package, bag, null, null);
 		}
@@ -132,22 +127,24 @@ public sealed class GetTargetPackageTool(
 			return new PackageResolution(null, null, null,
 				$"Argument {shown} must be the package name as text; send it as '{PackageArgument}'.");
 		}
+		if (string.IsNullOrWhiteSpace(value.GetString())) {
+			return new PackageResolution(null, null, null,
+				$"Argument {shown} is blank. Name the package in '{PackageArgument}', or omit both to resolve the "
+				+ "environment's current package.");
+		}
 		Dictionary<string, JsonElement> remaining = bag.Where(pair => pair.Key != synonym)
 			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 		return new PackageResolution(value.GetString(), remaining,
-			$"Argument {shown} was accepted as '{PackageArgument}'; use '{PackageArgument}' in future calls.", null);
+			McpToolArgumentSupport.AcceptedSynonymNote(synonym, PackageArgument), null);
 	}
-
-	private static string Normalize(string key) =>
-		key.Replace("-", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal)
-			.ToLowerInvariant();
 
 	// The call never reached the environment because of its own arguments, so there is no resolution to classify:
 	// resolutionFailed is omitted. false would tell the agent to retry the same call, which fails the same way.
-	private static GetTargetPackageResponse ArgumentRefusal(string error) {
+	private static GetTargetPackageResponse ArgumentRefusal(string error, IReadOnlyList<string>? warnings) {
 		return new GetTargetPackageResponse {
 			Success = false,
-			Error = string.IsNullOrWhiteSpace(error) ? "unknown" : error
+			Error = string.IsNullOrWhiteSpace(error) ? "unknown" : error,
+			Warnings = warnings
 		};
 	}
 
@@ -174,7 +171,10 @@ public sealed record GetTargetPackageArgs(
 	[property: Description("Package the user named. Omit to resolve the package the environment's CurrentPackageId system setting names.")]
 	string? Package = null
 ) {
-	/// <summary>Overflow bag for unknown JSON fields; drives the legacy-alias rename hints.</summary>
+	/// <summary>
+	/// Overflow bag for unknown JSON fields: a <c>package-name</c> spelling is taken from it as <c>package</c>, and
+	/// whatever else it holds drives the rename hints and the unknown-argument refusal.
+	/// </summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 }

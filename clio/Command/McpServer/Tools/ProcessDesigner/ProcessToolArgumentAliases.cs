@@ -62,9 +62,7 @@ internal static class ProcessToolArgumentAliases {
 	/// Lower-cases a key and drops <c>-</c> and <c>_</c>, so <c>process-name</c>, <c>process_name</c> and
 	/// <c>processName</c> are one spelling. Used for matching only; messages echo the caller's own spelling.
 	/// </summary>
-	internal static string Normalize(string key) =>
-		(key ?? string.Empty).Replace("-", string.Empty, StringComparison.Ordinal)
-			.Replace("_", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+	internal static string Normalize(string key) => McpToolArgumentSupport.NormalizeArgumentKey(key);
 
 	/// <summary>Appends <paramref name="warnings"/> to the result as warning messages, ahead of the command's own output.</summary>
 	internal static CommandExecutionResult WithWarnings(CommandExecutionResult result, IReadOnlyList<string> warnings) {
@@ -76,8 +74,7 @@ internal static class ProcessToolArgumentAliases {
 	}
 
 	private static string AcceptedNote(string callerKey, string canonical) =>
-		$"Argument '{McpToolArgumentSupport.DescribeCallerKey(callerKey)}' was accepted as '{canonical}'; "
-		+ $"use '{canonical}' in future calls.";
+		McpToolArgumentSupport.AcceptedSynonymNote(callerKey, canonical);
 
 	// ---------------------------------------------------------------------------------------------------
 	// describe-business-process

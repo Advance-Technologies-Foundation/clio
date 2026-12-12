@@ -193,8 +193,16 @@ public sealed class ExecuteEsqFilterValidationTests {
 	[TestCase("{\"filterType\":6,\"items\":{\"byIds\":{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":" + Left
 		+ ",\"rightExpressions\":[" + Right + "]}}}")]
 	[TestCase("{\"filterType\":6,\"items\":{\"off\":{\"isEnabled\":false,\"leftExpression\":" + Left + "}}}")]
+	[TestCase("{\"filterType\":6,\"isEnabled\":\"false\"}")]
+	[TestCase("{\"filterType\":6,\"items\":{\"range\":{\"filterType\":3,\"comparisonType\":0,\"leftExpression\":" + Left
+		+ ",\"rightLessExpression\":" + Right + ",\"rightGreaterExpression\":" + Right + "}}}")]
+	[TestCase("{\"filterType\":6,\"items\":{\"hasActivity\":{\"filterType\":5,\"comparisonType\":15,"
+		+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"[Activity:Contact].Id\"},"
+		+ "\"subFilters\":{\"filterType\":6,\"items\":{\"byName\":" + Compare + "}}}}}")]
+	[TestCase("{\"filterType\":6,\"FilterType\":1,\"comparisonType\":3,\"leftExpression\":" + Left
+		+ ",\"rightExpression\":" + Right + "}")]
 	[Category("Unit")]
-	[Description("Sends every filter shape the DataService builds unchanged: groups, an empty group, a root comparison, a named filterType, nested groups, an in filter, and a disabled malformed item.")]
+	[Description("Sends unchanged every filter shape the DataService builds, and the shapes a lenient binder may accept: groups, an empty group, a root comparison, a filterType written as its name, nested groups, an in filter, a between filter, an exists filter with subFilters, a disabled malformed item or root (isEnabled as false or as text), and a member sent twice in two cases where the last one makes it buildable.")]
 	public void Execute_ShouldSendABuildableFilterUnchanged(string filters) {
 		// Arrange
 		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
@@ -207,6 +215,44 @@ public sealed class ExecuteEsqFilterValidationTests {
 		response.Success.Should().BeTrue(because: $"the DataService builds this filter, so it must still run: {response.Error}");
 		client.Received(1).ExecutePostRequest(Arg.Any<string>(), args.Query.GetRawText(), Arg.Any<int>(),
 			Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[TestCase("{\"filterType\":3,\"comparisonType\":0,\"leftExpression\":" + Left + ",\"rightLessExpression\":" + Right + "}",
+		"'query.filters' is a filter of kind 3 but has no 'rightGreaterExpression'")]
+	[TestCase("{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":" + Left + ",\"rightExpressions\":" + Right + "}",
+		"'query.filters.rightExpressions' must be an array of expressions, not an object")]
+	[TestCase("{\"filterType\":2,\"isNull\":true}", "'query.filters' is a filter of kind 2 but has no 'leftExpression'")]
+	[Category("Unit")]
+	[Description("Refuses a between, in or is-null filter that lacks a member its kind needs, naming the path and the member.")]
+	public void Execute_ShouldRefuseAFilterMissingAMemberItsKindNeeds(string filters, string expected) {
+		// Arrange
+		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args(filters));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the DataService checks these members and fails without them");
+		client.ReceivedCalls().Should().BeEmpty(because: "the malformed filter must be refused before anything is sent");
+		response.Error.Should().Contain(expected, because: "the refusal must name the path and what is missing or wrong");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Caps a long numeric filterType echoed into the refusal, so a caller's oversized number does not come back whole.")]
+	public void Execute_ShouldCapALongNumericFilterTypeInTheRefusal() {
+		// Arrange
+		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
+		string digits = new('9', 5000);
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args("{\"filterType\":" + digits + ",\"items\":{}}"));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the number is no filter kind");
+		client.ReceivedCalls().Should().BeEmpty(because: "the malformed filter must be refused before anything is sent");
+		response.Error.Should().NotContain(digits, because: "the echoed value is capped like a caller key");
+		response.Error!.Length.Should().BeLessThan(2000, because: "the refusal must not grow with the caller's number");
 	}
 
 	private static ExecuteEsqArgs Args(string filters) => new() {

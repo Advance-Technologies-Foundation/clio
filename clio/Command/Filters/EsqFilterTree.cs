@@ -40,6 +40,7 @@ internal static class EsqFilterCodes {
 	internal const int InFilter = 4;
 	internal const int ExistsFilter = 5;
 	internal const int FilterGroup = 6;
+	internal const int SegmentFilter = 7;
 
 	internal const int SchemaColumnExpression = 0;
 	internal const int FunctionExpression = 1;

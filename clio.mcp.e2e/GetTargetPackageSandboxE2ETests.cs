@@ -89,8 +89,9 @@ public sealed class GetTargetPackageSandboxE2ETests : McpContractFixtureBase {
 		result.Success.Should().BeTrue(
 			because: $"the package the tool itself returned as package-name must resolve when it is passed back under that key. Error: {result.Error}");
 		result.PackageName.Should().Be(current.PackageName,
-			because: "package-name names the package that is checked, not the environment's current package by accident");
-		result.Warnings.Should().ContainSingle(because: "the caller learns the canonical argument name").Which
+			because: "the package named back resolves to itself");
+		result.Warnings.Should().ContainSingle(
+			because: "the warning is what proves package-name was bound, since a dropped argument would also resolve the current package").Which
 			.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
 	}
 

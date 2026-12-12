@@ -51,8 +51,8 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 		"columns as an array) or that carries non-SelectQuery parts (where, orderBy, ...) is refused, never run without " +
 		"them; where the mapping is safe the equivalent query is returned in suggested-query. A filter tree Creatio cannot " +
 		"build (a filter without filterType, an unknown filterType, a filter group (filterType 6) without 'items', for " +
-		"example a comparison placed straight at the filters root) is refused naming the offending path; a comparison " +
-		"goes inside a group's 'items'. A member clio does not know " +
+		"example a comparison placed straight at the filters root, or a filter missing a member its kind needs) is " +
+		"refused naming the offending path; a comparison goes inside a group's 'items'. A member clio does not know " +
 		"runs, with a warning. Read-only: write SQL " +
 		"(UPDATE, DELETE, ...) is refused. DataService responses larger than the fixed MCP-safe budget fail with " +
 		"error-class=result-too-large; select explicit columns, lower rowCount, or page the query.")]

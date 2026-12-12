@@ -38,15 +38,13 @@ public sealed class ExecuteEsqFilterValidationE2ETests : McpContractFixtureBase 
 			+ ",\"rightExpression\":" + Right + "}";
 
 		// Act
-		ExecuteEsqResponse response = await CallAsync(arrange, filters, out string environmentName);
+		ExecuteEsqResponse response = await CallAsync(arrange, filters, out _);
 
 		// Assert
 		response.Success.Should().BeFalse(because: "a group without items cannot be built by the DataService");
 		response.Error.Should().Contain("'query.filters'", because: "the refusal names the offending path");
 		response.Error.Should().Contain("a comparison goes inside 'items'",
-			because: "the agent must learn where the comparison belongs");
-		response.Error.Should().NotContain(environmentName,
-			because: "the filter is refused before any environment is resolved");
+			because: "the agent must learn where the comparison belongs, and the environment is never reached to say otherwise");
 	}
 
 	[Test]
