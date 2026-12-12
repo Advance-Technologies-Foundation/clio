@@ -6461,7 +6461,7 @@ internal static class ToolContractCatalog {
 			inline,
 			ExecuteEsqToFileTool.ToolName,
 			"Writes raw ESQ query rows to a local file. It writes the rows of an EntitySchemaQuery (ESQ) SelectQuery to a local JSON file and returns the path and the row count instead of the rows. " +
-			"Takes the same query, environment-name and timeout as execute-esq and validates, runs and parses the query the same way, so a query that fails on execute-esq fails here with the same error and no file. " +
+			"Takes the same query, environment-name and timeout as execute-esq and validates, runs and parses the query the same way, so a query that fails on execute-esq fails here with the same error and no file, and the same warnings come back (a comparison ignored next to a group's items, ...), also when the file write fails. " +
 			"The file holds exactly the rows array execute-esq returns inline, or the whole response body when it has no rows array (count is then absent). " +
 			$"The inline {ExecuteEsqTool.MaxResponseSizeBytes}-byte budget does not apply; the response is capped at {ExecuteEsqToFileTool.MaxResponseSizeBytes} bytes instead.",
 			"Required path for the JSON rows file, confined to the workspace or the OS temp directory. The file must not already exist, so a retry must use a different path.",

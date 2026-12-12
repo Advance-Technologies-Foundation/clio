@@ -529,8 +529,11 @@ This is one of the strongest and most AI-friendly parts of the MCP surface.
   group-around-comparison shape, instead of passing on the DataService's `NullReferenceException` /
   `NotSupportedException: None`. Disabled filters (`isEnabled: false`) are skipped, as the DataService skips them.
   A group that carries a comparison (`leftExpression` / `rightExpression`) next to its `items` is buildable, so
-  it runs, but the DataService ignores that comparison: the response carries a `warnings` entry naming the path.
-  Warnings found before a refusal or a failure are returned with it.
+  it runs, but the DataService ignores that comparison: the response carries a `warnings` entry naming the path
+  and the filter kind to move it into (`filterType` 4 for `rightExpressions`, 3 for
+  `rightLessExpression`/`rightGreaterExpression`, otherwise 1). At most five such warnings are listed, then one
+  line counting the rest. Warnings found before a refusal or a failure are returned with it, in
+  `execute-esq-to-file` too (also when its file write fails).
 
 What an external AI can practically do here:
 

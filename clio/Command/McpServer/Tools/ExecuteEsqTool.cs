@@ -430,7 +430,7 @@ public sealed record ExecuteEsqResponse(
 
 	[property: JsonPropertyName("warnings")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[property: Description("Notes about the query as sent, e.g. a member clio does not know as a SelectQuery member (sent as is; Creatio may have ignored it). Omitted when there is nothing to say.")]
+	[property: Description("Notes about the query as sent, e.g. a member clio does not know as a SelectQuery member (sent as is; Creatio may have ignored it), or a comparison sent next to a filter group's 'items', which Creatio ignores (capped, with a count of the rest). Also returned with a refusal or a failure. Omitted when there is nothing to say.")]
 	IReadOnlyList<string>? Warnings = null) {
 
 	/// <summary>

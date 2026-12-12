@@ -32,12 +32,16 @@ namespace Clio.Command.McpServer.Tools;
 /// <para>
 /// One valid shape still loses part of the query: a group that carries comparison members next to its
 /// <c>items</c>. The server builds the group from <c>items</c> only and ignores the comparison, so the query runs
-/// without that condition. It is not refused - the server does build it - but it is reported as a warning.
+/// without that condition. It is not refused - the server does build it - but it is reported as a warning, at most
+/// <see cref="MaxFilterWarnings"/> of them plus one line counting the rest, so the response does not grow with the
+/// number of offending groups.
 /// </para>
 /// <para>
 /// The walk recurses once per filter level and has no depth guard of its own: every caller hands it a
-/// <see cref="JsonElement"/> read by System.Text.Json with its default maximum depth of 64, and each filter level
-/// costs at least one JSON level, so the recursion is never deeper than the parser already allowed.
+/// <see cref="JsonElement"/> read by System.Text.Json with its default maximum depth
+/// (<see cref="Clio.Common.JsonReaderLimits.MaxParseDepth"/>), and each filter level costs at least one JSON level,
+/// so the recursion is never deeper than the parser already allowed. A reader configured with a larger
+/// <c>MaxDepth</c> that feeds this walk would need a guard here.
 /// </para>
 /// </remarks>
 internal static class ExecuteEsqFilterValidator {
@@ -52,11 +56,19 @@ internal static class ExecuteEsqFilterValidator {
 	private const string RightExpressionMember = "rightExpression";
 	private const string RightExpressionsMember = "rightExpressions";
 	private const string SubFiltersMember = "subFilters";
+	private const string RightLessExpressionMember = "rightLessExpression";
+	private const string RightGreaterExpressionMember = "rightGreaterExpression";
+
+	/// <summary>
+	/// The most ignored-comparison warnings one query returns; the rest are counted in one closing line. Each
+	/// warning names its path twice, so without a cap the response grows with the number of offending groups.
+	/// </summary>
+	internal const int MaxFilterWarnings = 5;
 
 	// Comparison members a filter group does not read: sent next to 'items', they are ignored by the server.
 	private static readonly string[] ComparisonMembers = [
-		LeftExpressionMember, RightExpressionMember, RightExpressionsMember, "rightLessExpression",
-		"rightGreaterExpression"
+		LeftExpressionMember, RightExpressionMember, RightExpressionsMember, RightLessExpressionMember,
+		RightGreaterExpressionMember
 	];
 
 	/// <summary>A filter group holding one comparison, the shape every refusal points at.</summary>
@@ -72,7 +84,7 @@ internal static class ExecuteEsqFilterValidator {
 	private static readonly Dictionary<int, string[]> RequiredMembers = new() {
 		[EsqFilterCodes.CompareFilter] = [LeftExpressionMember, RightExpressionMember],
 		[EsqFilterCodes.IsNullFilter] = [LeftExpressionMember],
-		[EsqFilterCodes.BetweenFilter] = [LeftExpressionMember, "rightLessExpression", "rightGreaterExpression"],
+		[EsqFilterCodes.BetweenFilter] = [LeftExpressionMember, RightLessExpressionMember, RightGreaterExpressionMember],
 		[EsqFilterCodes.InFilter] = [LeftExpressionMember, RightExpressionsMember],
 		[EsqFilterCodes.ExistsFilter] = [LeftExpressionMember],
 		[SegmentFilter] = ["segmentFilterOptions"]
@@ -95,18 +107,20 @@ internal static class ExecuteEsqFilterValidator {
 	/// <param name="query">The SelectQuery object.</param>
 	/// <param name="warnings">
 	/// Buildable shapes that still lose part of the query (a group carrying a comparison next to its
-	/// <c>items</c>), found before the walk stopped; empty when there are none. Set on a refusal too, so the
-	/// caller can report them together.
+	/// <c>items</c>), found before the walk stopped; empty when there are none. At most
+	/// <see cref="MaxFilterWarnings"/> are listed, followed by one line counting the rest. Set on a refusal too, so
+	/// the caller can report them together.
 	/// </param>
 	internal static string? Validate(JsonElement query, out IReadOnlyList<string> warnings) {
-		List<string> found = [];
-		warnings = found;
+		warnings = [];
 		if (query.ValueKind != JsonValueKind.Object
 			|| !TryGetMember(query, "filters", out JsonElement filters)
 			|| filters.ValueKind == JsonValueKind.Null) {
 			return null;
 		}
+		List<string> found = [];
 		string? problem = CheckFilter(filters, "query.filters", found);
+		warnings = CapWarnings(found);
 		return problem is null
 			? null
 			: $"{problem} Nothing was executed. A filter group looks like {GroupExample}; groups nest the same way "
@@ -169,18 +183,52 @@ internal static class ExecuteEsqFilterValidator {
 		return null;
 	}
 
+	// The warnings are capped like the refusal text: the first MaxFilterWarnings verbatim, then one line counting
+	// the rest, so a query with many offending groups does not buy a proportionally larger response.
+	private static IReadOnlyList<string> CapWarnings(List<string> found) {
+		if (found.Count <= MaxFilterWarnings) {
+			return found;
+		}
+		int hidden = found.Count - MaxFilterWarnings;
+		List<string> shown = found.Take(MaxFilterWarnings).ToList();
+		shown.Add($"... and {hidden} more filter group(s) carry a comparison next to 'items' that the DataService "
+			+ "ignores; move each into its group's 'items'.");
+		return shown;
+	}
+
 	// A group is built from its items only (CreateFilterGroupFilter), so comparison members next to them are dropped.
 	private static string? IgnoredComparisonWarning(JsonElement group, string path) {
 		List<string> carried = ComparisonMembers
-			.Where(member => TryGetMember(group, member, out JsonElement value) && value.ValueKind != JsonValueKind.Null)
-			.Select(member => $"'{member}'")
+			.Where(member => TryGetMember(group, member, out JsonElement value) && CarriesComparison(value))
 			.ToList();
-		return carried.Count == 0
-			? null
-			: $"'{path}' is a filter group (filterType 6): the DataService builds it from 'items' only and ignores its "
-				+ $"{string.Join(", ", carried)}, so the query runs without that comparison. Move the comparison into "
-				+ $"'{path}.items' as its own filter with \"filterType\":1.";
+		if (carried.Count == 0) {
+			return null;
+		}
+		return $"'{path}' is a filter group (filterType 6): the DataService builds it from 'items' only and ignores its "
+			+ $"{string.Join(", ", carried.Select(member => $"'{member}'"))}, so the query runs without that comparison. "
+			+ $"Move the comparison into '{path}.items' as its own filter with {AdvisedKind(carried)}.";
 	}
+
+	// The filter kind whose Create*Filter reads the stray members (QueryExtension.CreateInEsqFilter reads
+	// RightExpressions, CreateBetweenEsqFilter RightLess/RightGreaterExpression, CreateCompareFilter
+	// RightExpression), so following the advice yields a filter the server builds instead of a new refusal.
+	private static string AdvisedKind(List<string> carried) {
+		if (carried.Contains(RightExpressionsMember)) {
+			return "\"filterType\":4 (in)";
+		}
+		if (carried.Contains(RightLessExpressionMember) || carried.Contains(RightGreaterExpressionMember)) {
+			return "\"filterType\":3 (between)";
+		}
+		return "\"filterType\":1 (compare)";
+	}
+
+	// null, an empty array and an empty object carry no comparison, so the server loses nothing by ignoring them.
+	private static bool CarriesComparison(JsonElement value) => value.ValueKind switch {
+		JsonValueKind.Null or JsonValueKind.Undefined => false,
+		JsonValueKind.Array => value.GetArrayLength() > 0,
+		JsonValueKind.Object => value.EnumerateObject().Any(),
+		_ => true
+	};
 
 	private static string? CheckLeaf(JsonElement filter, int kind, string path, List<string> warnings) {
 		List<string> missing = RequiredMembers[kind]

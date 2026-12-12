@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text.Json;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -346,6 +347,75 @@ public sealed class ExecuteEsqFilterValidationTests {
 		response.Error.Should().Contain("'query.filters.items.broken'", because: "the refusal names the nested path");
 		response.Warnings.Should().ContainSingle(because: "the outer group's ignored comparison was found before the refusal")
 			.Which.Should().Contain("'query.filters' is a filter group", because: "the warning names the outer group");
+	}
+
+	[TestCase(",\"leftExpression\":" + Left + ",\"rightExpression\":" + Right, "\"filterType\":1 (compare)")]
+	[TestCase(",\"leftExpression\":" + Left, "\"filterType\":1 (compare)")]
+	[TestCase(",\"leftExpression\":" + Left + ",\"rightExpressions\":[" + Right + "]", "\"filterType\":4 (in)")]
+	[TestCase(",\"rightExpressions\":[" + Right + "]", "\"filterType\":4 (in)")]
+	[TestCase(",\"leftExpression\":" + Left + ",\"rightLessExpression\":" + Right + ",\"rightGreaterExpression\":" + Right,
+		"\"filterType\":3 (between)")]
+	[TestCase(",\"rightGreaterExpression\":" + Right, "\"filterType\":3 (between)")]
+	[Category("Unit")]
+	[Description("Advises the filter kind whose server-side builder reads the stray members - in (4) for rightExpressions, between (3) for rightLessExpression or rightGreaterExpression, compare (1) otherwise - so following the warning yields a filter the DataService builds instead of a new refusal.")]
+	public void Execute_ShouldAdviseTheMatchingFilterKind_WhenAGroupCarriesAComparisonNextToItsItems(
+		string strayMembers, string advisedKind) {
+		// Arrange
+		(ExecuteEsqTool tool, _) = BuildTool();
+		string filters = "{\"filterType\":6" + strayMembers + ",\"items\":{\"byName\":" + Compare + "}}";
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args(filters));
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the DataService builds the group from its items, so it runs: {response.Error}");
+		response.Warnings.Should().ContainSingle(because: "one group carries an ignored comparison")
+			.Which.Should().Contain($"as its own filter with {advisedKind}",
+				because: "the advised kind must be the one that reads the members the caller sent");
+	}
+
+	[TestCase(",\"rightExpressions\":[]")]
+	[TestCase(",\"leftExpression\":{}")]
+	[TestCase(",\"leftExpression\":{},\"rightExpressions\":[],\"rightExpression\":null")]
+	[Category("Unit")]
+	[Description("Does not warn about members next to a group's items that carry no comparison - an empty array, an empty object or null - because the DataService loses nothing by ignoring them.")]
+	public void Execute_ShouldNotWarn_WhenTheMembersNextToItemsCarryNoComparison(string emptyMembers) {
+		// Arrange
+		(ExecuteEsqTool tool, _) = BuildTool();
+		string filters = "{\"filterType\":6" + emptyMembers + ",\"items\":{\"byName\":" + Compare + "}}";
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args(filters));
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the filter is buildable: {response.Error}");
+		response.Warnings.Should().BeNull(because: "an empty member next to items holds no condition that could be lost");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Lists at most MaxFilterWarnings ignored-comparison warnings and counts the rest in one closing line, so the response does not grow with the number of offending groups.")]
+	public void Execute_ShouldCapTheIgnoredComparisonWarnings() {
+		// Arrange
+		(ExecuteEsqTool tool, _) = BuildTool();
+		const int groups = ExecuteEsqFilterValidator.MaxFilterWarnings + 3;
+		string strayGroup = "{\"filterType\":6,\"leftExpression\":" + Left + ",\"rightExpression\":" + Right
+			+ ",\"items\":{}}";
+		string items = string.Join(",", Enumerable.Range(1, groups).Select(index => $"\"g{index}\":{strayGroup}"));
+		string filters = "{\"filterType\":6,\"items\":{" + items + "}}";
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args(filters));
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"every group is buildable: {response.Error}");
+		response.Warnings.Should().HaveCount(ExecuteEsqFilterValidator.MaxFilterWarnings + 1,
+			because: "the first warnings are listed verbatim and the rest are counted in one line");
+		response.Warnings!.Take(ExecuteEsqFilterValidator.MaxFilterWarnings).Should().OnlyContain(
+			warning => warning.Contains("is a filter group (filterType 6)"),
+			because: "the listed warnings are the ordinary per-group warnings");
+		response.Warnings![^1].Should().StartWith("... and 3 more filter group(s)",
+			because: "the closing line must count the groups that were not listed");
 	}
 
 	private static ExecuteEsqArgs Args(string filters) => new() {

@@ -203,6 +203,38 @@ public sealed class ExecuteEsqToFileToolTests {
 	}
 
 	[Test]
+	[Description("Returns the query's warnings with the failure when the file write fails after the query ran, so the retry with another path fixes the query too.")]
+	public void ExecuteToFile_ShouldKeepTheWarnings_WhenTheFileWriteFails() {
+		// Arrange
+		(ExecuteEsqToFileTool tool, IApplicationClient client, MockFileSystem fileSystem) = BuildTool(TwoRowsResponse);
+		string outputFile = TempPath(fileSystem, "esq-raced");
+		// The file appears while the query runs - a concurrent call naming the same path - so the write is refused.
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				fileSystem.AddFile(outputFile, new MockFileData("{}", Encoding.UTF8));
+				return TwoRowsResponse;
+			});
+		const string queryWithIgnoredComparison =
+			"{\"rootSchemaName\":\"Contact\",\"columns\":{\"items\":{\"Id\":{},\"Name\":{}}},"
+			+ "\"filters\":{\"filterType\":6,\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Name\"},"
+			+ "\"rightExpression\":{\"expressionType\":2,\"parameter\":{\"dataValueType\":1,\"value\":\"Acme\"}},"
+			+ "\"items\":{}}}";
+
+		// Act
+		ExecuteEsqResponse response = tool.ExecuteToFile(new ExecuteEsqToFileArgs {
+			EnvironmentName = "dev", Query = Json(queryWithIgnoredComparison), OutputFile = outputFile
+		});
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the file could not be created");
+		response.Error.Should().Contain("already exists", because: "the write failure is what the caller must fix");
+		response.Warnings.Should().ContainSingle(because: "the query's warning must survive the write failure")
+			.Which.Should().Contain("'query.filters' is a filter group (filterType 6)",
+				because: "the warning names the group whose comparison the DataService ignored");
+		fileSystem.File.ReadAllText(outputFile).Should().Be("{}", because: "the concurrent call's file is left untouched");
+	}
+
+	[Test]
 	[Description("Refuses an output-file that already exists, before any Creatio request.")]
 	public void ExecuteToFile_ShouldRejectExistingOutputFile_BeforeQuerying() {
 		// Arrange

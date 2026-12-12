@@ -110,6 +110,26 @@ public sealed class ExecuteEsqFilterValidationE2ETests : McpContractFixtureBase 
 				because: "the warning names the group whose comparison the DataService would drop");
 	}
 
+	[Test]
+	[AllureTag(ExecuteEsqTool.ToolName)]
+	[AllureName("execute-esq advises the in kind for rightExpressions next to a group's items")]
+	[AllureDescription("Sends a group carrying leftExpression/rightExpressions next to its items through the real MCP server and verifies the warning advises an in filter (filterType 4), the kind that reads rightExpressions, not a compare filter.")]
+	[Description("execute-esq's ignored-comparison warning advises \"filterType\":4 when the stray members are an in comparison.")]
+	public async Task ExecuteEsq_Should_Advise_The_In_Kind_For_Stray_RightExpressions() {
+		// Arrange
+		await using var arrange = Arrange(TimeSpan.FromMinutes(3));
+		string filters = "{\"filterType\":6,\"comparisonType\":3,\"leftExpression\":" + Left
+			+ ",\"rightExpressions\":[" + Right + "],\"items\":{}}";
+
+		// Act
+		ExecuteEsqResponse response = await CallAsync(arrange, filters, out _);
+
+		// Assert
+		response.Warnings.Should().ContainSingle(because: "one group carries an ignored comparison")
+			.Which.Should().Contain("as its own filter with \"filterType\":4 (in)",
+				because: "a compare filter cannot read rightExpressions, so advising kind 1 would lead to a refusal");
+	}
+
 	private static Task<ExecuteEsqResponse> CallAsync(ArrangeContext arrange, string filters, out string environmentName) {
 		environmentName = $"missing-esq-filter-env-{Guid.NewGuid():N}";
 		JsonElement query = JsonDocument.Parse("{\"rootSchemaName\":\"Contact\",\"operationType\":0,\"allColumns\":false,"
