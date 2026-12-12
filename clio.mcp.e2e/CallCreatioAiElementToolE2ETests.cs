@@ -30,17 +30,17 @@ namespace Clio.Mcp.E2E;
 /// Sub-agent's parameters on a real saved schema, and describe reads the block, the fixed outputs and the status
 /// codes back from it.</para>
 /// <para>Stand prerequisites. CrtCopilot (the <c>ExecuteIntentUserTask</c> schema); without it every case is Ignored
-/// with "install CrtCopilot". The product Sub-agents, used read-only: <c>GenerateCaseResolutionSuggestions</c>
-/// (CrtCaseKnowledgeCopilot; Workflows mode, Active, with the CompositeObjectList input <c>KnowledgeArticles</c>) for
-/// every case, <c>TranslateText</c> (a Prompt-agents skill) for the wrong-mode refusal and <c>SkillAddressSplitter</c>
-/// (CrtCustomer360AI; Workflows mode, with outputs) for the retarget case; each absent one Ignores the cases that
-/// need it. Their presence is read from <c>SysSchema</c>; their mode and status are not - the virtual
-/// <c>CopilotIntent</c> entity ignores a filter on them - so a stand where one was switched to another mode fails the
-/// build with the package's refusal, which names the cause. The read-only parity case needs the designer-built process
+/// with "install CrtCopilot". The Sub-agents the cases call are their own fixtures, created on first use and reused
+/// afterwards (<see cref="CallCreatioAiSubAgentFixtures"/>): <c>UsrClioE2eSubAgentRecords</c> (Workflows mode, Active,
+/// a CompositeObjectList input <c>Records</c> and a text input <c>Question</c>, no outputs of its own) for every case,
+/// <c>UsrClioE2eSubAgentAddress</c> (Workflows mode, a text input and the outputs <c>Zip</c> and <c>City</c>) for the
+/// retarget case and <c>UsrClioE2eSubAgentChat</c> (Prompt agents) for the wrong-mode refusal - so no product
+/// Sub-agent package is needed, and every stand exercises the same shapes. A fixture that cannot be created fails the
+/// case with the designer's answer. The read-only parity case needs the designer-built process
 /// <c>UsrCallCreatioAiDesignerFixture</c>; the run case needs <c>McpE2E:AllowDestructiveMcpTests</c> and an AI
-/// service URL. Every other case builds its own processes and removes them, newest first, in <c>finally</c>. Strictly
-/// sequential: schema writes in a parallel burst take a .NET Framework stand's app pool down. No case creates or
-/// changes a Sub-agent.</para>
+/// service URL. Every case builds its own processes and removes them, newest first, in <c>finally</c>; the fixture
+/// Sub-agents are kept for the next run. Strictly sequential: schema writes in a parallel burst take a .NET Framework
+/// stand's app pool down.</para>
 /// </summary>
 [TestFixture]
 [AllureNUnit]
@@ -67,26 +67,23 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	/// <summary>The user task the element is built on, shipped by CrtCopilot.</summary>
 	private const string TaskName = "ExecuteIntentUserTask";
 
-	/// <summary>The schema manager of the Sub-agent (Creatio.ai intent) schemas.</summary>
-	private const string IntentSchemaManagerName = "CopilotIntentSchemaManager";
-
 	/// <summary>The build token describe reports for a Call Creatio.ai element.</summary>
 	private const string AiBuildType = "callcreatioai";
 
-	/// <summary>The Workflows-mode Active product Sub-agent every case calls; it has a CompositeObjectList input.</summary>
-	private const string WorkflowsAgent = "GenerateCaseResolutionSuggestions";
+	/// <summary>The Workflows-mode Active fixture Sub-agent every case calls; it has a CompositeObjectList input.</summary>
+	private const string WorkflowsAgent = CallCreatioAiSubAgentFixtures.RecordsAgent;
 
 	/// <summary>The CompositeObjectList input of <see cref="WorkflowsAgent"/>.</summary>
-	private const string CollectionInput = "KnowledgeArticles";
+	private const string CollectionInput = CallCreatioAiSubAgentFixtures.CollectionInput;
 
 	/// <summary>A text input of <see cref="WorkflowsAgent"/>.</summary>
-	private const string TextInput = "CustomerIssueDescription";
+	private const string TextInput = CallCreatioAiSubAgentFixtures.TextInput;
 
-	/// <summary>A Prompt-agents (Chat) product skill, which a process may not call.</summary>
-	private const string PromptAgentsSkill = "TranslateText";
+	/// <summary>A Prompt-agents (Chat) fixture skill, which a process may not call.</summary>
+	private const string PromptAgentsSkill = CallCreatioAiSubAgentFixtures.ChatSkill;
 
-	/// <summary>A second Workflows-mode product Sub-agent, with a text input and text outputs.</summary>
-	private const string AddressAgent = "SkillAddressSplitter";
+	/// <summary>A second Workflows-mode fixture Sub-agent, with a text input and text outputs.</summary>
+	private const string AddressAgent = CallCreatioAiSubAgentFixtures.AddressAgent;
 
 	/// <summary>The designer-built fixture of the parity case.</summary>
 	private const string DesignerFixtureName = "UsrCallCreatioAiDesignerFixture";
@@ -104,7 +101,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	#region Methods: Tests - create and describe
 
 	[Test]
-	[Description("TC-I-01: a create builds Start -> Read data (Contact, collection) -> Call Creatio.ai calling the Workflows-mode Sub-agent GenerateCaseResolutionSuggestions, with its CompositeObjectList input KnowledgeArticles mapped from the Read data ResultCompositeObjectList and its text input CustomerIssueDescription from a process parameter, then a conditional flow on ExecutedSuccessfully and a default flow. Describe reads the block back - the agent by code, found, Workflows mode, the five fixed outputs, the eight status codes, both inputs bound - and the conditional flow's results as codes. Re-applying the described block through setElement changes nothing.")]
+	[Description("TC-I-01: a create builds Start -> Read data (Contact, collection) -> Call Creatio.ai calling the Workflows-mode fixture Sub-agent UsrClioE2eSubAgentRecords, with its CompositeObjectList input Records mapped from the Read data ResultCompositeObjectList and its text input Question from a process parameter, then a conditional flow on ExecutedSuccessfully and a default flow. Describe reads the block back - the agent by code, found, Workflows mode, the five fixed outputs, the eight status codes, both inputs bound - and the conditional flow's results as codes. Re-applying the described block through setElement changes nothing.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process builds the Read data -> Call Creatio.ai chain and describe reads it back re-appliably")]
 	public async Task CreateBusinessProcess_Should_BuildTheReadDataChain_AndDescribeItBackReappliably() {
@@ -167,19 +164,16 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	// The refusals are the package's own wording (CallCreatioAiAgentResolver); each case asserts only what the caller
 	// needs: the name sent and where to go instead.
 	[TestCase("UsrClioE2eNoSuchSubAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchSubAgent'", "Sub-agents a process may call:" },
-		false, TestName = "Unknown Sub-agent")]
-	[TestCase(PromptAgentsSkill, new[] { "'TranslateText' cannot be called from a process", "Where to use = Workflows" },
-		true, TestName = "Prompt-agents skill")]
-	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, and the Prompt-agents skill TranslateText is refused because its Where to use is not Workflows. Nothing is created in either case: describe of the process name answers that it was not found.")]
+		TestName = "Unknown Sub-agent")]
+	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process", "Where to use = Workflows" },
+		TestName = "Prompt-agents skill")]
+	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, and the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused because its Where to use is not Workflows. Nothing is created in either case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a Sub-agent a process cannot call and creates nothing")]
 	public async Task CreateBusinessProcess_Should_RefuseAnUncallableSubAgent_AndCreateNothing(string agent,
-			string[] expectedFragments, bool needsPromptAgentsSkill) {
+			string[] expectedFragments) {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync();
-		if (needsPromptAgentsSkill) {
-			await IgnoreUnlessSubAgentExistsAsync(context, PromptAgentsSkill, "the Prompt-agents skill of the wrong-mode refusal");
-		}
 		List<string> created = [];
 		try {
 			string processName = NewProcessName("Refuse");
@@ -203,9 +197,9 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	// RF12, the package's ProcessMappingService wording: a typed non-collection source falls to the generic type check,
 	// an entity collection to the Sub-agent check that names ResultCompositeObjectList.
-	[TestCase("""{ "elementName": "Ai1", "elementParameter": "KnowledgeArticles", "processParameter": "IssueText" }""",
-		new[] { "'KnowledgeArticles'", "incompatible data value types" }, TestName = "A text process parameter onto the collection input")]
-	[TestCase("""{ "elementName": "Ai1", "elementParameter": "KnowledgeArticles", "sourceElement": "ReadData1", "sourceElementParameter": "ResultEntityCollection" }""",
+	[TestCase("""{ "elementName": "Ai1", "elementParameter": "Records", "processParameter": "IssueText" }""",
+		new[] { "'Records'", "incompatible data value types" }, TestName = "A text process parameter onto the collection input")]
+	[TestCase("""{ "elementName": "Ai1", "elementParameter": "Records", "sourceElement": "ReadData1", "sourceElementParameter": "ResultEntityCollection" }""",
 		new[] { "an entity collection is not passed to a Sub-agent", "ResultCompositeObjectList" }, TestName = "Read data ResultEntityCollection")]
 	[Description("TC-I-03: a Text process parameter and a Read data ResultEntityCollection mapped onto the Sub-agent's CompositeObjectList input are refused - the first by the generic type check (a Text value is not a CompositeObjectList), the second naming ResultCompositeObjectList as the collection to map instead. Nothing is created: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
@@ -245,13 +239,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	#region Methods: Tests - modify
 
 	[Test]
-	[Description("TC-I-04: two elements call SkillAddressSplitter and the second reads the first's output Zip. Retargeting the first to GenerateCaseResolutionSuggestions is refused naming the read (Ai1.Zip) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync; retargeting the second (whose outputs nobody reads) lands - its inputs and outputs become GenerateCaseResolutionSuggestions' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged. Ignored when the stand lacks SkillAddressSplitter (CrtCustomer360AI), the only product Workflows-mode Sub-agent with outputs this case relies on.")]
+	[Description("TC-I-04: two elements call the fixture Sub-agent UsrClioE2eSubAgentAddress and the second reads the first's output Zip. Retargeting the first to UsrClioE2eSubAgentRecords is refused naming the read (Ai1.Zip) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync; retargeting the second (whose outputs nobody reads) lands - its inputs and outputs become UsrClioE2eSubAgentRecords' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process retargets a Call Creatio.ai element behind the removal guard")]
 	public async Task ModifyBusinessProcess_Should_Retarget_BehindTheRemovalGuard() {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync();
-		await IgnoreUnlessSubAgentExistsAsync(context, AddressAgent, "the second Workflows-mode Sub-agent of the retarget case");
 		List<string> created = [];
 		try {
 			string processName = NewProcessName("Retarget");
@@ -324,7 +317,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-11: modify-business-process-as-new-version carries a Call Creatio.ai element into the new version: a process with one element calling GenerateCaseResolutionSuggestions (its text input mapped) is saved as a new version in Custom through a setElement that sends the described creatioAi block back. The version is saved, and its element describes back with the same block - the same Sub-agent, in sync, the input still bound - so the round trip through the new-version path changes nothing either.")]
+	[Description("TC-I-11: modify-business-process-as-new-version carries a Call Creatio.ai element into the new version: a process with one element calling the fixture Sub-agent UsrClioE2eSubAgentRecords (its text input mapped) is saved as a new version in Custom through a setElement that sends the described creatioAi block back. The version is saved, and its element describes back with the same block - the same Sub-agent, in sync, the input still bound - so the round trip through the new-version path changes nothing either.")]
 	[AllureTag(NewVersionToolName)]
 	[AllureName("modify-business-process-as-new-version round-trips a Call Creatio.ai element's described block")]
 	public async Task ModifyAsNewVersion_Should_RoundTripTheDescribedBlock() {
@@ -552,7 +545,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-09: a run of Start -> Call Creatio.ai (GenerateCaseResolutionSuggestions, the issue text mapped) with a conditional flow on ExecutedSuccessfully and a default flow completes the instance on one of the two branches: ExecutionStatus holds one of the eight status codes, and a FailedToExecute run carries its ErrorMessage. Whether the stand's AI service answers is not knowable beforehand, so both branches pass; an instance still waiting past the timeout (the call completes asynchronously and an async failure can leave the element waiting) is Ignored. Ignored without McpE2E:AllowDestructiveMcpTests or without an AI service URL (GenAIServiceUrl or its fallback AccountEnrichmentServiceUrl).")]
+	[Description("TC-I-09: a run of Start -> Call Creatio.ai (the fixture Sub-agent UsrClioE2eSubAgentRecords, the issue text mapped) with a conditional flow on ExecutedSuccessfully and a default flow completes the instance on one of the two branches: ExecutionStatus holds one of the eight status codes, and a FailedToExecute run carries its ErrorMessage. Whether the stand's AI service answers is not knowable beforehand, so both branches pass; an instance still waiting past the timeout (the call completes asynchronously and an async failure can leave the element waiting) is Ignored. Ignored without McpE2E:AllowDestructiveMcpTests or without an AI service URL (GenAIServiceUrl or its fallback AccountEnrichmentServiceUrl).")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process completes a Call Creatio.ai element on its success or failure branch")]
 	public async Task RunProcess_Should_CompleteOnTheSuccessOrTheFailureBranch() {
@@ -698,23 +691,21 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	#region Methods: Arrange and cleanup
 
 	/// <summary>
-	/// Opens a session, or ignores the test when the stand is missing, unreachable, behind the cut, lacks the CrtCopilot
-	/// package that ships the user task, or lacks the product Sub-agent every case calls.
+	/// Opens a session and ensures the fixture Sub-agents, or ignores the test when the stand is missing, unreachable,
+	/// behind the cut, or lacks the CrtCopilot package that ships the user task.
 	/// </summary>
 	private static async Task<ProcessDesignerArrangeContext> StartAsync() {
 		ProcessDesignerArrangeContext context =
 			await ProcessDesignerE2EArrange.StartAsync(Subject, MinimumPackageVersion, TimeSpan.FromMinutes(8));
-		string? missing = null;
-		if (!await SchemaExistsAsync(context, TaskName, managerName: null)) {
-			missing = $"{TaskName} not found on '{context.EnvironmentName}': install CrtCopilot to run the {Subject} cases.";
-		} else if (!await SchemaExistsAsync(context, WorkflowsAgent, IntentSchemaManagerName)) {
-			missing = $"The Workflows-mode Sub-agent {WorkflowsAgent} not found on '{context.EnvironmentName}': install "
-				+ $"CrtCaseKnowledgeCopilot (it ships the Sub-agent every {Subject} case calls).";
-		}
-		if (missing is not null) {
+		try {
+			if (!await SchemaExistsAsync(context, TaskName, managerName: null)) {
+				Assert.Ignore($"{TaskName} not found on '{context.EnvironmentName}': install CrtCopilot to run the {Subject} cases.");
+			}
+			await CallCreatioAiSubAgentFixtures.EnsureAsync(context);
+		} catch {
 			// The caller's 'await using' never receives this context, so the session it started is disposed here.
 			await context.DisposeAsync();
-			Assert.Ignore(missing);
+			throw;
 		}
 		return context;
 	}
@@ -733,15 +724,6 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")], filters, rowCount: 1),
 			$"the {name} schema row");
 		return rows.GetArrayLength() > 0;
-	}
-
-	/// <summary>Ignores the test when the stand does not carry the named Sub-agent.</summary>
-	private static async Task IgnoreUnlessSubAgentExistsAsync(ProcessDesignerArrangeContext context, string agent,
-			string what) {
-		if (!await SchemaExistsAsync(context, agent, IntentSchemaManagerName)) {
-			Assert.Ignore($"The Sub-agent {agent} ({what}) not found on '{context.EnvironmentName}'; this case uses the "
-				+ "product one read-only and has no substitute.");
-		}
 	}
 
 	/// <summary>

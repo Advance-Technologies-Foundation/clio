@@ -34,10 +34,12 @@ Run: `dotnet test clio.tests/clio.tests.csproj -f net10.0 --filter "TestCategory
 ## Integration (clio.mcp.e2e, category `McpE2E.ProcessDesigner`)
 
 Class `CallCreatioAiElementToolE2ETests`; TC-I-07 in `ListUserTasksToolE2ETests` (hermetic). Every stand case skips
-with an explicit reason on a stand without CrtCopilot (`ExecuteIntentUserTask`) or without the Workflows-mode
-Sub-agent `GenerateCaseResolutionSuggestions` (product, Active); TC-I-02 also needs the Prompt-agents skill
-`TranslateText`. Sub-agents are used read-only. Every case builds its own processes and removes them in `finally`;
-strictly sequential.
+with an explicit reason on a stand without CrtCopilot (`ExecuteIntentUserTask`). The Sub-agents the cases call are
+their own fixtures, created through the Creatio.ai designer service on first use and reused afterwards
+(`CallCreatioAiSubAgentFixtures`): `UsrClioE2eSubAgentRecords` (Workflows, Active, a collection and a text input),
+`UsrClioE2eSubAgentAddress` (Workflows, with outputs, for TC-I-04) and `UsrClioE2eSubAgentChat` (Prompt agents, for
+TC-I-02); no product Sub-agent package is needed. Every case builds its own processes and removes them in `finally`;
+the fixture Sub-agents are kept. Strictly sequential.
 
 | ID | What |
 |---|---|
