@@ -34,8 +34,9 @@ public static class ModifyBusinessProcessPrompt {
 		 fractional `timeoutSeconds` is refused (leave it out to keep the stored value, or send whole seconds), and a
 		 block with no `service` needs a registered service named again. A described `chatMessage` block
 		 re-applies unchanged: its `templateName`, `outputs`, `issues` and each value source's `display` are
-		 describe-only, ignored and named in a warning; so does a described `creatioAi` block, whose members other
-		 than `agent`, `agentUId` and `files` are describe-only. A described `timer` block re-applies the same way: its
+		 describe-only, ignored and named in a warning. A described `creatioAi` block's members other than `agent`,
+		 `agentUId` and `files` are describe-only: drop the describe-only members (sent back, they are ignored and
+		 named in a warning). A described `timer` block re-applies the same way: its
 		 `storedCron`, `designerKind` and `scheduled` are describe-only. A filter, signal, timer or
 		 connections goes in its own operation (setFilter, setSignal, setTimer, setConnections), and flat approval fields are
 		 written nested in the same block (approver.type, notifyApprover.emailTemplate); (2) read `get-guidance name=process-modeling` for the operation and field contract, plus
@@ -202,9 +203,14 @@ public static class ModifyBusinessProcessPrompt {
 		 Read `get-guidance name=process-send-chat-message` first - it owns the block;
 		 and a `callCreatioAi` element's `creatioAi` block: another `agent` retargets the element and re-syncs its
 		 parameters with the new Sub-agent (refused while another element reads a parameter the switch removes or
-		 retypes), `resync: true` - or the same `agent` sent back on a drifted element - re-syncs with the same
-		 Sub-agent under that guard (send `files` alone to change only the files), and `files` replaces the file slots (a slot
-		 whose binding already matches is kept, `[]` removes every slot, omitted leaves them unchanged).
+		 retypes), `resync: true` re-syncs with the same Sub-agent under that guard, and
+		 the same `agent` sent back on a drifted element re-syncs it under the
+		 `resync: true` reader guard (refused while something reads a parameter the re-sync removes or retypes);
+		 to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
+		 removes or retypes, and is otherwise skipped with a notice. `files` replaces the file slots (a slot
+		 whose binding already matches is kept, `[]` removes every slot, omitted leaves them unchanged);
+		 a `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
+		 to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.
 		 Read `get-guidance name=process-call-creatio-ai` first - it owns the block;
 		 `setConnections` binds the "Connected to" links of the
 		 Activity an element creates and is an UPSERT keyed on `column`, so columns you do not list are left alone,

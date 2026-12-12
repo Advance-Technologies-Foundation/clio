@@ -1249,7 +1249,7 @@ public sealed class ServerProcessDescriberTests {
 
 	// A Call Creatio.ai element's block as the server describes it (ENG-108506): a found, selectable Sub-agent out of
 	// sync with one missing input, one bound input, the fixed and generated outputs, two status codes, a foreign
-	// parameter and one files slot, with an undeclared key on the block and on the files entry.
+	// parameter and one files slot, with an undeclared key on the block, on the files entry and inside drift.
 	private const string CreatioAiBlock =
 		"{\"agent\":\"UsrContractChecker\",\"agentUId\":\"8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c\","
 		+ "\"agentCaption\":\"Contract checker\",\"agentType\":\"Skill\",\"agentMode\":\"Workflows\","
@@ -1257,7 +1257,7 @@ public sealed class ServerProcessDescriberTests {
 		+ "\"inputs\":[{\"name\":\"ContractText\",\"type\":\"Text\",\"bound\":true}],"
 		+ "\"outputs\":[\"ExecutionStatus\",\"ErrorMessage\",\"Summary\"],"
 		+ "\"results\":[\"ExecutedSuccessfully\",\"FailedToExecute\"],\"inSync\":false,"
-		+ "\"drift\":{\"missing\":[\"Language\"],\"extra\":[],\"retyped\":[]},"
+		+ "\"drift\":{\"missing\":[\"Language\"],\"extra\":[],\"retyped\":[],\"restamped\":[\"X\"]},"
 		+ "\"foreign\":[\"UsrOldInput\"],"
 		+ "\"files\":[{\"processParameter\":\"ContractFile\",\"slot\":\"Files1\",\"bindingLevels\":\"itemOnly\","
 		+ "\"futureFileFact\":2}],"
@@ -1310,7 +1310,7 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
-	[Description("Keeps every member the server reports inside the creatioAi block but this model does not declare - on the block and on a files entry - in that type's own overflow bag, and forwards the block verbatim under the describe command's own options, so a newer CrtProcessBuilder field reaches the caller and no JsonPropertyName drifts from the server's DataMember unnoticed.")]
+	[Description("Keeps every member the server reports inside the creatioAi block but this model does not declare - on the block and on a files entry in that type's own overflow bag, and inside drift (a member such as restamped) in the raw drift value - and forwards the block verbatim under the describe command's own options, so a newer CrtProcessBuilder field reaches the caller and no JsonPropertyName drifts from the server's DataMember unnoticed.")]
 	public void Describe_ShouldKeepUnknownCreatioAiMembers_InTheBag() {
 		// Arrange
 		ServerProcessDescriber describer = CreateDescriber(ClientReportingCreatioAi(CreatioAiBlock));
@@ -1326,6 +1326,8 @@ public sealed class ServerProcessDescriberTests {
 			because: "an undeclared block member lands in the block's overflow bag");
 		block.Files[0].AdditionalData.Should().ContainKey("futureFileFact",
 			because: "an undeclared files-entry member lands in the entry's overflow bag");
+		forwarded!["drift"]!["restamped"]!.ToJsonString().Should().Be("[\"X\"]",
+			because: "a member nested inside drift that this model does not name must survive describe verbatim");
 		JsonNode.DeepEquals(forwarded, JsonNode.Parse(CreatioAiBlock)).Should().BeTrue(
 			because: $"the block must reach the caller exactly as the server sent it, but came out as {forwarded?.ToJsonString()}");
 	}

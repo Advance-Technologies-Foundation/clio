@@ -934,7 +934,7 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The modify contract offers the creatioAi block on addElement and setElement, names ExecuteIntentUserTask among the generic-route refusals, takes a Call Creatio.ai status code in setFlowResults and routes the block to its guide; the prompt carries the setElement rules - retarget re-syncs and is guarded, resync re-syncs, files replaces the slots - and the replay rule for a described block.")]
+	[Description("The modify contract offers the creatioAi block on addElement and setElement, names ExecuteIntentUserTask among the generic-route refusals, takes a Call Creatio.ai status code in setFlowResults and routes the block to its guide; the prompt carries the setElement rules - retarget re-syncs and is guarded, resync and a same-agent resend on a drifted element re-sync under that guard, files alone avoids that refusal, files replaces the slots and a source-less entry is refused - and the replay rule for a described block.")]
 	public void ModifyBusinessProcess_Description_ShouldOfferTheCreatioAiBlockAndItsSetElementRules() {
 		// Arrange
 		string description = ReadToolDescription(typeof(ModifyBusinessProcessTool),
@@ -960,8 +960,14 @@ public class ModifyBusinessProcessToolTests {
 			because: "a retarget regenerates the element's parameters, which the agent must expect");
 		prompt.Should().Contain("`[]` removes every slot, omitted leaves them unchanged",
 			because: "an empty files list is the only way to remove every slot");
-		prompt.Should().Contain("so does a described `creatioAi` block",
-			because: "describe reports the block with describe-only members that replay with a warning");
+		prompt.Should().Contain("`agentUId` and `files` are describe-only: drop the describe-only members (sent back, they are ignored and",
+			because: "describe reports the block with describe-only members, which the guide says to drop before a replay");
+		prompt.Should().Contain("the same `agent` sent back on a drifted element re-syncs it under the",
+			because: "a resend of the same Sub-agent on a drifted element is guarded like resync: true");
+		prompt.Should().Contain("to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it",
+			because: "a files-only block avoids the refusal but still re-syncs when nothing reads what the re-sync changes");
+		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.",
+			because: "dropping a source-less entry from the list removes a working designer slot");
 	}
 
 	[Test]

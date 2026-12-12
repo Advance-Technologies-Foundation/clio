@@ -99,12 +99,17 @@ public static class DescribeProcessPrompt {
 		   not found or cannot be read; an input among them is still sent at run time). A parameter whose name the
 		   Sub-agent declares is in neither, whatever its tag: a re-sync adopts it.
 		   `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
-		   While `inSync` is true the block resubmits unchanged, the describe-only members ignored with a warning;
-		   while it is false, resubmitting it re-syncs the element under the `resync: true` reader guard (refused
-		   while something reads a parameter the re-sync removes or retypes; send `files` alone to change only the
-		   files); a `files` entry with no source is refused (drop it); while it is absent, resubmitting it changes only
-		   `files` (and binds `CopilotRootSessionId`) and reports that the re-sync was skipped. `get-guidance name=process-call-creatio-ai` owns the
-		   block.
+		   To resubmit the block, drop the describe-only members (sent back, they are ignored and named in a warning).
+		   While `inSync` is false, the same `agent` sent back on a drifted element re-syncs it under the
+		   `resync: true` reader guard (refused while something reads a parameter the re-sync removes or retypes);
+		   to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
+		   removes or retypes, and is otherwise skipped with a notice.
+		   A `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
+		   to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.
+		   While `inSync` is absent, resubmitting the block changes only `files` (and binds `CopilotRootSessionId`)
+		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
+		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
+		   `get-guidance name=process-call-creatio-ai` owns the block.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
 		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not

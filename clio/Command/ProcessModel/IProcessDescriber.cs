@@ -895,14 +895,20 @@ public sealed class DescribedElement {
 	/// <c>callcreatioai</c>): its <c>creatioAi</c> block read from the element. <c>null</c> for every other element and
 	/// on a server that predates the element.
 	/// <para>The write members - <c>agent</c> (the Sub-agent's code), <c>agentUId</c> and <c>files</c> - read back in
-	/// their write shape, so while <c>inSync</c> is true the block is sent back unchanged; every other member is
-	/// describe-only and draws a warning there; a <c>files</c> entry with no source member is refused. Sending back a
-	/// drifted block (<c>inSync</c> false) re-syncs the element under the reader guard of <c>resync: true</c> - refused
-	/// while something reads a parameter the re-sync removes or retypes, so send <c>files</c> alone to change only the
-	/// files;
-	/// with <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending it back changes
-	/// only <c>files</c> (and binds <c>CopilotRootSessionId</c> when the process has
-	/// <c>CopilotWorkflowRootSessionId</c>) and reports that the re-sync was skipped. See <see cref="DescribedCreatioAi"/>.</para>
+	/// their write shape; every other member is describe-only. To resubmit the block, drop the describe-only members
+	/// (sent back, they are ignored and named in a warning).</para>
+	/// <para>With <c>inSync</c> false, the same <c>agent</c> sent back on a drifted element re-syncs it under the
+	/// <c>resync: true</c> reader guard (refused while something reads a parameter the re-sync removes or retypes); to
+	/// avoid that refusal send <c>files</c> alone - the incidental re-sync then runs only if nothing reads what it
+	/// removes or retypes, and is otherwise skipped with a notice.</para>
+	/// <para>A <c>files</c> entry with no source member (an empty slot, or a designer formula on the collection) is
+	/// refused; to keep such slots omit <c>files</c> - a list without that entry removes the slot, so tell the user
+	/// first.</para>
+	/// <para>With <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending the block
+	/// back changes only <c>files</c> (and binds <c>CopilotRootSessionId</c> when the process has
+	/// <c>CopilotWorkflowRootSessionId</c>) and reports that the re-sync was skipped; a block with no <c>agent</c> means
+	/// the element calls no Sub-agent: without <c>files</c> its replay is refused ("specifies nothing to change") -
+	/// select a Sub-agent with <c>agent</c>. See <see cref="DescribedCreatioAi"/>.</para>
 	/// </summary>
 	[JsonPropertyName("creatioAi")]
 	public DescribedCreatioAi CreatioAi { get; set; }

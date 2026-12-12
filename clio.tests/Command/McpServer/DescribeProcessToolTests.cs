@@ -533,7 +533,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files.")]
+	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot, and that a block with no agent needs files or a Sub-agent.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -550,8 +550,18 @@ public sealed class DescribeProcessToolTests {
 			because: "the prompt lists every configuration block the tool reports");
 		prompt.Should().Contain("`inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read",
 			because: "a missing or unreadable Sub-agent is unknown, not out of sync, and the member is then omitted");
-		prompt.Should().Contain("while it is absent, resubmitting it changes only",
+		prompt.Should().Contain("While `inSync` is absent, resubmitting the block changes only `files`",
 			because: "sending back the block of a missing or unreadable Sub-agent is a files-only edit, not a refusal");
+		prompt.Should().Contain("without `files` its replay is refused (\"specifies nothing to change\") - select a Sub-agent with `agent`.",
+			because: "an element that calls no Sub-agent describes no agent, and the server refuses a replay that names nothing to change");
+		prompt.Should().Contain("To resubmit the block, drop the describe-only members (sent back, they are ignored and named in a warning).",
+			because: "the resubmit advice must agree with the guide, which drops every describe-only member");
+		prompt.Should().Contain("While `inSync` is false, the same `agent` sent back on a drifted element re-syncs it under the",
+			because: "a resend of the same Sub-agent on a drifted element is guarded like resync: true");
+		prompt.Should().Contain("to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it",
+			because: "a files-only block avoids the refusal but still re-syncs when nothing reads what the re-sync changes");
+		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot, so tell the user first.",
+			because: "dropping a source-less entry from the list removes a working designer slot");
 		prompt.Should().Contain("`results` (the status codes a branch takes)",
 			because: "the codes are what setFlowResults and flows[].results take");
 	}
