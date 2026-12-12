@@ -69,7 +69,7 @@ internal static class ProcessToolArgumentAliases {
 	}
 
 	private static string AcceptedNote(string callerKey, string canonical) =>
-		McpToolArgumentSupport.AcceptedSynonymNote(callerKey, canonical);
+		AcceptedSynonymNote(callerKey, canonical);
 
 	// ---------------------------------------------------------------------------------------------------
 	// describe-business-process
@@ -183,7 +183,7 @@ internal static class ProcessToolArgumentAliases {
 				_ => processCaption
 			};
 			if (!string.IsNullOrWhiteSpace(canonical) || list.Count > 1) {
-				string shown = string.Join(" and ", list.Select(item => $"'{McpToolArgumentSupport.DescribeCallerKey(item.Key)}'"));
+				string shown = string.Join(" and ", list.Select(item => $"'{DescribeCallerKey(item.Key)}'"));
 				return new IdentityResolution(processName, processUid, processCaption, bag, warnings,
 					$"Ambiguous process identity: {shown} and '{target}' all name the process. "
 					+ $"Send the identity once, as '{target}'. {nothingRan}");
@@ -199,7 +199,7 @@ internal static class ProcessToolArgumentAliases {
 				default: processCaption = value; break;
 			}
 			warnings.Add(byShape
-				? $"Argument '{McpToolArgumentSupport.DescribeCallerKey(key)}' was read as '{target}' because of its value; "
+				? $"Argument '{DescribeCallerKey(key)}' was read as '{target}' because of its value; "
 					+ "send 'process-name', 'process-uid' or 'process-caption' explicitly in future calls."
 				: AcceptedNote(key, target));
 		}
@@ -307,7 +307,7 @@ internal static class ProcessToolArgumentAliases {
 		if (nested.Count == 0) {
 			return null;
 		}
-		string wrapper = $"'{McpToolArgumentSupport.DescribeCallerKey(nested[0].Name)}'";
+		string wrapper = $"'{DescribeCallerKey(nested[0].Name)}'";
 		if (depth >= MaxDescriptorNesting) {
 			return $"'descriptor' is nested more than {MaxDescriptorNesting} levels deep, so it is "
 				+ "not clear which object is the process. Send the process fields directly inside 'descriptor'. "
@@ -403,7 +403,7 @@ internal static class ProcessToolArgumentAliases {
 		List<string> wrappers, List<string> flat) {
 		if (wrappers.Count == 1) {
 			return IsIdentityText(bag[wrappers[0]])
-				? $"'{McpToolArgumentSupport.DescribeCallerKey(wrappers[0])}' holds text, not a process object. On "
+				? $"'{DescribeCallerKey(wrappers[0])}' holds text, not a process object. On "
 					+ "create-business-process the process is the 'descriptor' object; a process NAME is what "
 					+ "describe-business-process and modify-business-process take (process-name). Nothing was built."
 				: null;
@@ -416,7 +416,7 @@ internal static class ProcessToolArgumentAliases {
 			: flat.FirstOrDefault(key => NormalizeArgumentKey(key) == "packagename");
 		return flatPackage is null
 			? null
-			: $"Ambiguous package: '{McpToolArgumentSupport.DescribeCallerKey(flatPackage)}' and 'package-name' both "
+			: $"Ambiguous package: '{DescribeCallerKey(flatPackage)}' and 'package-name' both "
 				+ "name the package of a descriptor sent as flat fields. Send the process as the 'descriptor' object "
 				+ "with its packageName, and 'package-name' only to override it. Nothing was built.";
 	}
@@ -452,7 +452,7 @@ internal static class ProcessToolArgumentAliases {
 			consumed.Add(key);
 		}
 		warnings.Add("Descriptor fields (" + string.Join(", ", flat.Select(key =>
-				$"'{McpToolArgumentSupport.DescribeCallerKey(key)}'")) + ") were wrapped into 'descriptor'; "
+				$"'{DescribeCallerKey(key)}'")) + ") were wrapped into 'descriptor'; "
 			+ "send them inside 'descriptor' in future calls.");
 		return (JsonDocument.Parse(wrapped.ToJsonString()).RootElement.Clone(), consumed);
 	}
@@ -465,7 +465,7 @@ internal static class ProcessToolArgumentAliases {
 	}
 
 	private static string AmbiguousDescriptor(IReadOnlyList<string> keys) =>
-		"Ambiguous descriptor: " + string.Join(", ", keys.Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'"))
+		"Ambiguous descriptor: " + string.Join(", ", keys.Select(key => $"'{DescribeCallerKey(key)}'"))
 		+ " were supplied together with, or in place of, 'descriptor', and they cannot all be the process. "
 		+ "Send the process once, as the 'descriptor' object. Nothing was built.";
 
@@ -547,7 +547,7 @@ internal static class ProcessToolArgumentAliases {
 		if (!canonicalSupplied && wrappers.Count <= 1 && !(wrappers.Count == 1 && flat.Count > 0)) {
 			return null;
 		}
-		string clash = string.Join(", ", wrappers.Concat(flat).Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'"));
+		string clash = string.Join(", ", wrappers.Concat(flat).Select(key => $"'{DescribeCallerKey(key)}'"));
 		string canonical = canonicalSupplied ? " and 'nodes'/'edges'" : string.Empty;
 		return $"Ambiguous graph: {clash}{canonical} all carry the graph, and they cannot all be it. "
 			+ "Send the graph once, as 'nodes' and 'edges'.";
@@ -573,7 +573,7 @@ internal static class ProcessToolArgumentAliases {
 	/// <summary>Reads the graph members of a wrapper (<c>graph</c>, <c>descriptor</c>, ...) into <paramref name="source"/>; returns a refusal or null.</summary>
 	private static string? ReadWrapperGraph(
 		Dictionary<string, JsonElement> bag, string key, Dictionary<string, JsonElement> source, out string origin) {
-		origin = McpToolArgumentSupport.DescribeCallerKey(key);
+		origin = DescribeCallerKey(key);
 		JsonElement value = bag[key];
 		if (value.ValueKind == JsonValueKind.String) {
 			if (!TryParseObject(value, out JsonElement parsed)) {
@@ -598,11 +598,11 @@ internal static class ProcessToolArgumentAliases {
 		members.ForEach(item => source[NormalizeArgumentKey(item.Name)] = item.Value);
 		List<string> foreign = properties
 			.Where(item => !IsGraphMember(NormalizeArgumentKey(item.Name)) && !NonGraphDescriptorFields.Contains(NormalizeArgumentKey(item.Name)))
-			.Select(item => $"'{McpToolArgumentSupport.DescribeCallerKey(item.Name)}'")
+			.Select(item => $"'{DescribeCallerKey(item.Name)}'")
 			.ToList();
 		return foreign.Count == 0
 			? null
-			: $"Unknown keys inside '{origin}': {McpToolArgumentSupport.JoinCallerKeys(foreign)}. "
+			: $"Unknown keys inside '{origin}': {JoinCallerKeys(foreign)}. "
 				+ "Valid: nodes, edges (or the elements and flows of a descriptor).";
 	}
 
@@ -611,7 +611,7 @@ internal static class ProcessToolArgumentAliases {
 	/// <summary>Reads flat top-level <c>elements</c>/<c>flows</c> into <paramref name="source"/>; returns a refusal or null.</summary>
 	private static string? ReadFlatGraph(
 		Dictionary<string, JsonElement> bag, List<string> flat, Dictionary<string, JsonElement> source, out string origin) {
-		origin = string.Join(" and ", flat.Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'"));
+		origin = string.Join(" and ", flat.Select(key => $"'{DescribeCallerKey(key)}'"));
 		IGrouping<string, string>? repeated = flat.GroupBy(NormalizeArgumentKey).FirstOrDefault(group => group.Count() > 1);
 		if (repeated is not null) {
 			return $"{origin} repeats '{repeated.ElementAt(1)}'.";
