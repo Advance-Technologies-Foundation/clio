@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Clio.Common;
+using static Clio.Command.McpServer.Tools.McpToolArgumentSupport;
 
 namespace Clio.Command.McpServer.Tools.ProcessDesigner;
 
@@ -58,12 +59,6 @@ internal static class ProcessToolArgumentAliases {
 	private static readonly Regex IdentifierPattern = new(
 		@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
-	/// <summary>
-	/// Lower-cases a key and drops <c>-</c> and <c>_</c>, so <c>process-name</c>, <c>process_name</c> and
-	/// <c>processName</c> are one spelling. Used for matching only; messages echo the caller's own spelling.
-	/// </summary>
-	internal static string Normalize(string key) => McpToolArgumentSupport.NormalizeArgumentKey(key);
-
 	/// <summary>Appends <paramref name="warnings"/> to the result as warning messages, ahead of the command's own output.</summary>
 	internal static CommandExecutionResult WithWarnings(CommandExecutionResult result, IReadOnlyList<string> warnings) {
 		if (warnings is null || warnings.Count == 0) {
@@ -92,7 +87,7 @@ internal static class ProcessToolArgumentAliases {
 		string? ProcessName, string? ProcessUid, string? ProcessCaption,
 		Dictionary<string, JsonElement>? Remaining, List<string> Warnings, string? Error);
 
-	// Synonyms whose meaning does not depend on the value. Keys are Normalize()d.
+	// Synonyms whose meaning does not depend on the value. Keys are NormalizeArgumentKey()d.
 	private static readonly Dictionary<string, string> DescribeSpecificAliases = new(StringComparer.Ordinal) {
 		["processname"] = ProcessNameKey,
 		["processcode"] = ProcessNameKey,
@@ -167,7 +162,7 @@ internal static class ProcessToolArgumentAliases {
 		// target canonical name -> (caller key, value, was it decided by the value's shape)
 		Dictionary<string, List<(string Key, string Value, bool ByShape)>> found = new(StringComparer.Ordinal);
 		foreach ((string key, JsonElement value) in bag) {
-			string? target = IdentityTarget(Normalize(key), value, readOnly, out bool byShape, out string? text);
+			string? target = IdentityTarget(NormalizeArgumentKey(key), value, readOnly, out bool byShape, out string? text);
 			if (target is null) {
 				continue;
 			}
@@ -237,12 +232,12 @@ internal static class ProcessToolArgumentAliases {
 	/// <summary>Outcome of resolving the descriptor shapes of <c>create-business-process</c>.</summary>
 	internal sealed record CreateResolution(CreateBusinessProcessArgs Args, List<string> Warnings, string? Error);
 
-	// Wrapper synonyms of 'descriptor' (Normalize()d).
+	// Wrapper synonyms of 'descriptor' (NormalizeArgumentKey()d).
 	private static readonly HashSet<string> DescriptorWrapperAliases = new(StringComparer.Ordinal) {
 		"process", "definition", "processdescriptor", "processdefinition", "descriptorjson"
 	};
 
-	// The top-level fields of a process descriptor, canonical spelling, keyed by Normalize()d form.
+	// The top-level fields of a process descriptor, canonical spelling, keyed by NormalizeArgumentKey()d form.
 	private static readonly Dictionary<string, string> DescriptorFields = new(StringComparer.Ordinal) {
 		["name"] = "name",
 		[CaptionKey] = CaptionKey,
@@ -342,7 +337,7 @@ internal static class ProcessToolArgumentAliases {
 	}
 
 	private static bool IsDescriptorWrapper(string name) {
-		string key = Normalize(name);
+		string key = NormalizeArgumentKey(name);
 		return key == DescriptorKey || DescriptorWrapperAliases.Contains(key);
 	}
 
@@ -370,9 +365,9 @@ internal static class ProcessToolArgumentAliases {
 			return new CreateResolution(args, warnings, null);
 		}
 		bool descriptorSupplied = args.Descriptor.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);
-		List<string> wrappers = bag.Keys.Where(key => DescriptorWrapperAliases.Contains(Normalize(key))).ToList();
-		List<string> flat = bag.Keys.Where(key => DescriptorFields.ContainsKey(Normalize(key))).ToList();
-		bool flatIsDescriptor = flat.Any(key => Normalize(key) == ElementsKey);
+		List<string> wrappers = bag.Keys.Where(key => DescriptorWrapperAliases.Contains(NormalizeArgumentKey(key))).ToList();
+		List<string> flat = bag.Keys.Where(key => DescriptorFields.ContainsKey(NormalizeArgumentKey(key))).ToList();
+		bool flatIsDescriptor = flat.Any(key => NormalizeArgumentKey(key) == ElementsKey);
 		if (wrappers.Count == 0 && !(flatIsDescriptor && !descriptorSupplied)) {
 			if (flatIsDescriptor) {
 				return new CreateResolution(args, warnings, AmbiguousDescriptor(flat));
@@ -385,7 +380,7 @@ internal static class ProcessToolArgumentAliases {
 		}
 		// Two spellings of one descriptor field (packageName and package_name, elements and Elements) have no single
 		// reading: wrapping both would let one silently overwrite the other.
-		List<string> repeated = flat.GroupBy(Normalize).Where(group => group.Count() > 1).SelectMany(group => group).ToList();
+		List<string> repeated = flat.GroupBy(NormalizeArgumentKey).Where(group => group.Count() > 1).SelectMany(group => group).ToList();
 		if (repeated.Count > 0) {
 			return new CreateResolution(args, warnings, AmbiguousDescriptor(repeated));
 		}
@@ -418,7 +413,7 @@ internal static class ProcessToolArgumentAliases {
 		// process in the other one. This is a write, so it is refused rather than resolved.
 		string? flatPackage = string.IsNullOrWhiteSpace(args.PackageName)
 			? null
-			: flat.FirstOrDefault(key => Normalize(key) == "packagename");
+			: flat.FirstOrDefault(key => NormalizeArgumentKey(key) == "packagename");
 		return flatPackage is null
 			? null
 			: $"Ambiguous package: '{McpToolArgumentSupport.DescribeCallerKey(flatPackage)}' and 'package-name' both "
@@ -453,7 +448,7 @@ internal static class ProcessToolArgumentAliases {
 		JsonObject wrapped = [];
 		HashSet<string> consumed = [];
 		foreach (string key in flat) {
-			wrapped[DescriptorFields[Normalize(key)]] = JsonNode.Parse(bag[key].GetRawText());
+			wrapped[DescriptorFields[NormalizeArgumentKey(key)]] = JsonNode.Parse(bag[key].GetRawText());
 			consumed.Add(key);
 		}
 		warnings.Add("Descriptor fields (" + string.Join(", ", flat.Select(key =>
@@ -503,8 +498,8 @@ internal static class ProcessToolArgumentAliases {
 		if (bag is null || bag.Count == 0) {
 			return new GraphResolution(args, warnings, null);
 		}
-		List<string> wrappers = bag.Keys.Where(key => GraphWrapperAliases.Contains(Normalize(key))).ToList();
-		List<string> flat = bag.Keys.Where(key => Normalize(key) is ElementsKey or FlowsKey).ToList();
+		List<string> wrappers = bag.Keys.Where(key => GraphWrapperAliases.Contains(NormalizeArgumentKey(key))).ToList();
+		List<string> flat = bag.Keys.Where(key => NormalizeArgumentKey(key) is ElementsKey or FlowsKey).ToList();
 		if (wrappers.Count == 0 && flat.Count == 0) {
 			return new GraphResolution(args, warnings, null);
 		}
@@ -595,14 +590,14 @@ internal static class ProcessToolArgumentAliases {
 			return $"'{origin}' must be a JSON object holding 'nodes' and 'edges'.";
 		}
 		List<JsonProperty> properties = value.EnumerateObject().ToList();
-		List<JsonProperty> members = properties.Where(item => IsGraphMember(Normalize(item.Name))).ToList();
-		IGrouping<string, JsonProperty>? repeated = members.GroupBy(item => Normalize(item.Name)).FirstOrDefault(group => group.Count() > 1);
+		List<JsonProperty> members = properties.Where(item => IsGraphMember(NormalizeArgumentKey(item.Name))).ToList();
+		IGrouping<string, JsonProperty>? repeated = members.GroupBy(item => NormalizeArgumentKey(item.Name)).FirstOrDefault(group => group.Count() > 1);
 		if (repeated is not null) {
 			return $"'{origin}' repeats '{repeated.ElementAt(1).Name}'.";
 		}
-		members.ForEach(item => source[Normalize(item.Name)] = item.Value);
+		members.ForEach(item => source[NormalizeArgumentKey(item.Name)] = item.Value);
 		List<string> foreign = properties
-			.Where(item => !IsGraphMember(Normalize(item.Name)) && !NonGraphDescriptorFields.Contains(Normalize(item.Name)))
+			.Where(item => !IsGraphMember(NormalizeArgumentKey(item.Name)) && !NonGraphDescriptorFields.Contains(NormalizeArgumentKey(item.Name)))
 			.Select(item => $"'{McpToolArgumentSupport.DescribeCallerKey(item.Name)}'")
 			.ToList();
 		return foreign.Count == 0
@@ -617,11 +612,11 @@ internal static class ProcessToolArgumentAliases {
 	private static string? ReadFlatGraph(
 		Dictionary<string, JsonElement> bag, List<string> flat, Dictionary<string, JsonElement> source, out string origin) {
 		origin = string.Join(" and ", flat.Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'"));
-		IGrouping<string, string>? repeated = flat.GroupBy(Normalize).FirstOrDefault(group => group.Count() > 1);
+		IGrouping<string, string>? repeated = flat.GroupBy(NormalizeArgumentKey).FirstOrDefault(group => group.Count() > 1);
 		if (repeated is not null) {
 			return $"{origin} repeats '{repeated.ElementAt(1)}'.";
 		}
-		flat.ForEach(key => source[Normalize(key)] = bag[key]);
+		flat.ForEach(key => source[NormalizeArgumentKey(key)] = bag[key]);
 		return null;
 	}
 
