@@ -27,7 +27,7 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 /// designer method and its whole answer (HTTP status and body).</para>
 /// <para>Idempotent and self-healing: a fixture is looked up by its code; a missing one is created, and a present one
 /// is read back through the designer (<c>GetSchema</c>) and compared with its intended type, Where to use, status and
-/// parameter names. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
+/// parameters, each by name and data value type. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
 /// intended values. A create or a re-save that fails is checked again before the case fails, because another run (the
 /// other framework lane, another developer) may have created or re-saved the same fixture at the same moment. Fixtures
 /// are never deleted. Only fixture codes are ever written: a product Sub-agent is never touched.</para>
@@ -121,7 +121,7 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Creates every fixture Sub-agent the stand does not carry yet, in the <c>Custom</c> package, and re-saves every
-	/// one whose type, Where to use, status or parameters differ from the fixture's. Fails the test with the designer
+	/// one whose type, Where to use, status or parameters (name or data value type) differ from the fixture's. Fails the test with the designer
 	/// method and its answer when a fixture can be neither created nor re-saved.
 	/// </summary>
 	internal static async Task EnsureAsync(ProcessDesignerArrangeContext context) {
@@ -194,7 +194,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Reads the stored fixture through the designer and re-saves it with the fixture's values when its type, Where to
-	/// use, status or parameter names differ; fails naming what is stored when it still differs afterwards.
+	/// use, status or parameters (name or data value type) differ; fails naming what is stored when it still differs
+	/// afterwards.
 	/// </summary>
 	private static async Task AlignAsync(DesignerCaller designer, string schemaUId, SubAgentFixture fixture) {
 		JsonObject stored = await ReadSchemaAsync(designer, schemaUId, fixture);
@@ -229,8 +230,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 		Compare("type", SkillType);
 		Compare("mode", fixture.Mode);
 		Compare("status", fixture.Status);
-		CompareNames("inputParameters", fixture.Inputs);
-		CompareNames("outputParameters", fixture.Outputs);
+		CompareParameters("inputParameters", fixture.Inputs);
+		CompareParameters("outputParameters", fixture.Outputs);
 		return differences.Count == 0 ? null : string.Join("; ", differences);
 
 		void Compare(string member, string expected) {
@@ -240,16 +241,27 @@ internal static class CallCreatioAiSubAgentFixtures {
 			}
 		}
 
-		void CompareNames(string member, SubAgentParameter[] expected) {
+		// Each parameter as "name:type": a stand copy whose parameter was retyped by hand keeps its name, and a case
+		// that needs the collection input would otherwise fail on an assertion about the collection, not the fixture.
+		void CompareParameters(string member, SubAgentParameter[] expected) {
 			string[] actual = [.. (stored[member] as JsonArray ?? []).OfType<JsonObject>()
-				.Select(parameter => parameter["name"]?.GetValue<string>() ?? string.Empty)
+				.Select(parameter => Signature(parameter["name"]?.GetValue<string>(),
+					parameter["dataValueTypeUId"]?.GetValue<string>()))
 				.Order(StringComparer.Ordinal)];
-			string[] wanted = [.. expected.Select(parameter => parameter.Name).Order(StringComparer.Ordinal)];
+			string[] wanted = [.. expected.Select(parameter => Signature(parameter.Name, parameter.DataValueTypeUId))
+				.Order(StringComparer.Ordinal)];
 			if (!actual.SequenceEqual(wanted, StringComparer.Ordinal)) {
 				differences.Add($"{member} are [{string.Join(", ", actual)}], expected [{string.Join(", ", wanted)}]");
 			}
 		}
 	}
+
+	/// <summary>
+	/// A parameter as <c>name:type</c>, the type its data value type UId in the <c>D</c> format whatever case or
+	/// format the designer answers in, so only a different name or type compares unequal.
+	/// </summary>
+	private static string Signature(string? name, string? dataValueTypeUId) =>
+		$"{name ?? string.Empty}:{(Guid.TryParse(dataValueTypeUId, out Guid uId) ? uId.ToString("D") : dataValueTypeUId ?? string.Empty)}";
 
 	/// <summary>Writes the fixture's values onto a design schema, new or read back.</summary>
 	private static void Apply(JsonObject schema, SubAgentFixture fixture) {

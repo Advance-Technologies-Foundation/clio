@@ -358,7 +358,9 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				"the one-element process");
 			JsonObject before = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
 			string versionName = $"{processName}Custom1";
-			created.Insert(0, versionName);
+			// Recorded before the call, and last: the cleanup deletes newest first, so the version goes before its root,
+			// which the platform refuses to delete while the version depends on it.
+			created.Add(versionName);
 
 			// Act
 			CallToolResult saved = await ProcessDesignerE2EArrange.CallToolAsync(context, NewVersionToolName,
