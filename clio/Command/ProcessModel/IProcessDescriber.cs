@@ -896,7 +896,10 @@ public sealed class DescribedElement {
 	/// on a server that predates the element.
 	/// <para>The write members - <c>agent</c> (the Sub-agent's code), <c>agentUId</c> and <c>files</c> - read back in
 	/// their write shape, so while <c>inSync</c> is true the block is sent back unchanged; every other member is
-	/// describe-only and draws a warning there. Sending back a drifted block (<c>inSync</c> false) re-syncs the element;
+	/// describe-only and draws a warning there; a <c>files</c> entry with no source member is refused. Sending back a
+	/// drifted block (<c>inSync</c> false) re-syncs the element under the reader guard of <c>resync: true</c> - refused
+	/// while something reads a parameter the re-sync removes or retypes, so send <c>files</c> alone to change only the
+	/// files;
 	/// with <c>inSync</c> null - absent from the output, the Sub-agent not found or unreadable - sending it back changes
 	/// only <c>files</c> (and binds <c>CopilotRootSessionId</c> when the process has
 	/// <c>CopilotWorkflowRootSessionId</c>) and reports that the re-sync was skipped. See <see cref="DescribedCreatioAi"/>.</para>

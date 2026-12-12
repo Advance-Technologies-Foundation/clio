@@ -202,7 +202,8 @@ public static class ModifyBusinessProcessPrompt {
 		 Read `get-guidance name=process-send-chat-message` first - it owns the block;
 		 and a `callCreatioAi` element's `creatioAi` block: another `agent` retargets the element and re-syncs its
 		 parameters with the new Sub-agent (refused while another element reads a parameter the switch removes or
-		 retypes), `resync: true` re-syncs with the same Sub-agent, and `files` replaces the file slots (a slot
+		 retypes), `resync: true` - or the same `agent` sent back on a drifted element - re-syncs with the same
+		 Sub-agent under that guard (send `files` alone to change only the files), and `files` replaces the file slots (a slot
 		 whose binding already matches is kept, `[]` removes every slot, omitted leaves them unchanged).
 		 Read `get-guidance name=process-call-creatio-ai` first - it owns the block;
 		 `setConnections` binds the "Connected to" links of the

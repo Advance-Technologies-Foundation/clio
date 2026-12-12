@@ -100,7 +100,9 @@ public static class DescribeProcessPrompt {
 		   Sub-agent declares is in neither, whatever its tag: a re-sync adopts it.
 		   `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
 		   While `inSync` is true the block resubmits unchanged, the describe-only members ignored with a warning;
-		   while it is false, resubmitting it re-syncs the element; while it is absent, resubmitting it changes only
+		   while it is false, resubmitting it re-syncs the element under the `resync: true` reader guard (refused
+		   while something reads a parameter the re-sync removes or retypes; send `files` alone to change only the
+		   files); a `files` entry with no source is refused (drop it); while it is absent, resubmitting it changes only
 		   `files` (and binds `CopilotRootSessionId`) and reports that the re-sync was skipped. `get-guidance name=process-call-creatio-ai` owns the
 		   block.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
