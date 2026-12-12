@@ -51,7 +51,8 @@ removes every slot; retarget and re-sync never touch slots. clio mirrors the ent
 
 **D7 - Collections are strict by type (Q11).** A `CompositeObjectList` input takes only a `CompositeObjectList`
 source; collisions with fixed names are refused (Q10); `CopilotRootSessionId` is auto-bound as the designer does (Q9);
-a package outside the dependency closure is a notice (Q12).
+a package outside the dependency closure is a notice (Q12); an unreadable dependency state raises none, so no notice
+means only that none was found missing.
 
 **D8 - The contracts name only the type, the block and the guide.** Every rule lives in the clio-knowledge guide
 `process-call-creatio-ai`. The contract text is paid by swaps with no ceiling raise.
@@ -69,6 +70,8 @@ tagged and never released; 1.6.6.268 adds the case-variant resolution by `agentU
 
 - clio: a key set and a files-entry key set in `ProcessBlockKeyCheck`, the `DescribedCreatioAi` DTO with an overflow
   bag, the `callcreatioai` ManagerMap arm, contract and prompt clauses, the floor, the rebundle and the e2e class.
-- The e2e cases need CrtCopilot and a Workflows-mode Sub-agent on the stand and skip without them; the run case needs a
-  working AI service. A green process-designer lane does not prove they ran.
+- The e2e cases need CrtCopilot on the stand and skip without it. They create their own fixture Sub-agents through the
+  Creatio.ai skill designer service (and re-save a stand copy in another shape), so no product Sub-agent is needed; the
+  run case needs a working AI service, and the designer-parity case a designer-built fixture process. A green
+  process-designer lane does not prove they ran.
 - Platform defects found on the way are reported to the CrtCopilot owners after this task (Q15), not fixed here.
