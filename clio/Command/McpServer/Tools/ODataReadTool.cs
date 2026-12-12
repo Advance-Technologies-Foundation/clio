@@ -124,7 +124,8 @@ public sealed class ODataReadTool(
 			string url = urlBuilder.Build(BuildRequestPath(args, selectColumns, expandEntries));
 
 			string responseJson = client.ExecuteGetRequest(url, 30_000);
-			ODataReadResponse response = ParseODataResponse(responseJson, args, correlationId);
+			ODataReadResponse response = ParseODataResponse(responseJson, args, correlationId,
+				() => SelectNamesBinaryColumn(client, urlBuilder, args.Entity.Trim(), selectColumns));
 			//Only a rejected query pays for the multi-megabyte $metadata document: this tool runs in a
 			//per-call worker, so a pre-flight check would fetch it on every read. The explanation is appended
 			//to the rejection, never substituted for it; unavailable metadata leaves the rejection as it was.
@@ -535,6 +536,28 @@ public sealed class ODataReadTool(
 		return parts.Count > 0 ? string.Join(" and ", parts) : null;
 	}
 
+	/// <summary>
+	/// Whether <paramref name="selectColumns"/> names a binary (<c>Edm.Stream</c>/<c>Edm.Binary</c>) column of
+	/// <paramref name="entity"/>, read from the service metadata. Asked only after Creatio answered the null
+	/// 'property' argument, whose measured causes are such a column and an OData model still being rebuilt
+	/// (APD-20112), so the one metadata fetch is paid only by a read that already failed. <see langword="null"/>
+	/// when there is no select or no metadata.
+	/// </summary>
+	internal static bool? SelectNamesBinaryColumn(IApplicationClient client, IServiceUrlBuilder urlBuilder,
+		string entity, IReadOnlyList<string>? selectColumns) {
+		if (selectColumns is not { Count: > 0 }) {
+			return null;
+		}
+		IReadOnlyDictionary<string, string>? types =
+			ODataFieldValidation.TryGetPropertyTypes(client, urlBuilder, entity, out bool _);
+		if (types is null) {
+			return null;
+		}
+		return selectColumns.Any(column => types.Any(pair =>
+			string.Equals(pair.Key, column, StringComparison.OrdinalIgnoreCase)
+			&& pair.Value is "Edm.Stream" or "Edm.Binary"));
+	}
+
 	/// <summary>Builds the OData request path both read paths issue, including the query string.</summary>
 	/// <param name="args">The bound tool arguments.</param>
 	/// <param name="selectColumns">Normalized $select list, or null.</param>
@@ -610,7 +633,8 @@ public sealed class ODataReadTool(
 		};
 	}
 
-	private ODataReadResponse ParseODataResponse(string json, ODataReadArgs args, string correlationId) {
+	private ODataReadResponse ParseODataResponse(string json, ODataReadArgs args, string correlationId,
+		Func<bool?>? selectNamesBinaryColumn = null) {
 		string entityName = args.Entity.Trim();
 		bool countRequested = args.Count;
 		//Every failure from here on refers to a specific entity set, and a caller correlating several
@@ -658,7 +682,7 @@ public sealed class ODataReadTool(
 				//entity set and a caller correlating several reads needs to know which one.
 				return Fail(
 					CreatioResponseError.DescribeServerReportedReadError(kind, DescribeCallerQuery(args, kind),
-						CreatioResponseError.DescribeStructuredODataError(root)),
+						CreatioResponseError.DescribeStructuredODataError(root, entityName, selectNamesBinaryColumn)),
 					ErrorCodeFor(kind));
 			}
 

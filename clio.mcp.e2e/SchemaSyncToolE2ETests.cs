@@ -39,6 +39,24 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	private const string ReadColumnToolName = GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName;
 	private const string CurrentDateTimeSystemValueUId = "d7c295d3-3146-4ee1-ac49-3a7bd0edc45d";
 
+	/// <summary>
+	/// The response deadline of this fixture's server. A stand batch here publishes up to three schemas (25-45 s
+	/// each) and then checks the OData model for up to 90 s (APD-20112), which can outlast the suite-wide 150 s pin;
+	/// the call would then answer IN PROGRESS and these tests assert the finished batch. Kept below the 8-minute
+	/// per-test token and within the 600 s the server accepts.
+	/// </summary>
+	private const string SchemaSyncResponseDeadlineSeconds = "420";
+
+	private protected override void ConfigureMcpServerSettings(McpE2ESettings settings) {
+		// Only the suite-wide pin is raised; an explicit value from configuration is preserved.
+		settings.ProcessEnvironmentVariables.TryGetValue(McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar,
+			out string? configured);
+		if (string.IsNullOrWhiteSpace(configured) || configured == TestConfiguration.SuiteResponseDeadlineSeconds) {
+			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] =
+				SchemaSyncResponseDeadlineSeconds;
+		}
+	}
+
 	[Test]
 	// LocalOnly classifies the whole fixture; keep this probe explicit, manual, and CI-guarded.
 	[Category("McpE2E.Manual")]
@@ -372,6 +390,10 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		JsonElement response = ExtractSchemaSyncResponse(callResult);
 		JsonElement[] results = response.GetProperty("results").EnumerateArray().ToArray();
 		string responsePayload = FormatPayload(response);
+		response.TryGetProperty("in-progress", out _).Should().BeFalse(
+			because: $"the fixture's response deadline covers the publishes and the OData check. Payload: {responsePayload}");
+		response.TryGetProperty("odata-model", out _).Should().BeTrue(
+			because: $"the batch created schemas and columns, so the reply reports the OData model check (APD-20112). Payload: {responsePayload}");
 		response.GetProperty("success").GetBoolean().Should().BeTrue(
 			because: $"the composite batch should succeed on the reachable sandbox environment. Payload: {responsePayload}");
 		results.Should().HaveCount(4,
