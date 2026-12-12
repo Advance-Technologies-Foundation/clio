@@ -49,7 +49,10 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 		"A requested column whose columnPath does not resolve fails the call (success:false) instead of being " +
 		"silently dropped from the rows. A query whose columns, filters or rowCount have the wrong shape (for example " +
 		"columns as an array) or that carries non-SelectQuery parts (where, orderBy, ...) is refused, never run without " +
-		"them; where the mapping is safe the equivalent query is returned in suggested-query. A member clio does not know " +
+		"them; where the mapping is safe the equivalent query is returned in suggested-query. A filter tree Creatio cannot " +
+		"build (a filter without filterType, an unknown filterType, a filter group (filterType 6) without 'items', for " +
+		"example a comparison placed straight at the filters root) is refused naming the offending path; a comparison " +
+		"goes inside a group's 'items'. A member clio does not know " +
 		"runs, with a warning. Read-only: write SQL " +
 		"(UPDATE, DELETE, ...) is refused. DataService responses larger than the fixed MCP-safe budget fail with " +
 		"error-class=result-too-large; select explicit columns, lower rowCount, or page the query.")]
@@ -90,6 +93,12 @@ public sealed class ExecuteEsqTool(IToolCommandResolver commandResolver) {
 			if (ExecuteEsqQueryHints.CheckSelectQueryShape(query, args.ExtensionData,
 					out IReadOnlyList<string> shapeWarnings) is { } shapeHint) {
 				return FromHint(shapeHint);
+			}
+			// A filter tree the DataService cannot build (a comparison at the root of a group, a filter without
+			// filterType, ...) is answered there with an opaque NullReferenceException or NotSupportedException.
+			// Name the offending path and the working shape instead, before anything is sent.
+			if (ExecuteEsqFilterValidator.Validate(query) is { } filterProblem) {
+				return ExecuteEsqResponse.Failure(filterProblem);
 			}
 			if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 				return ExecuteEsqResponse.Failure("environment-name is required.");

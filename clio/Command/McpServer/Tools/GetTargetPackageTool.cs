@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -21,12 +22,11 @@ public sealed class GetTargetPackageTool(
 
 	internal const string ToolName = "get-target-package";
 
-	private static readonly Dictionary<string, string> LegacyAliases =
-		new(McpToolArgumentSupport.EnvironmentNameAliases, StringComparer.Ordinal) {
-			["packageName"] = "package",
-			["package_name"] = "package",
-			["package-name"] = "package"
-		};
+	private const string PackageArgument = "package";
+
+	// Every spelling of package-name, the key this tool's own result carries, once '-' and '_' are dropped and the
+	// case is folded: package-name, packageName, package_name, PackageName.
+	private const string PackageNameSynonym = "packagename";
 
 	/// <summary>Resolves the target package and returns its name, or a classified failure.</summary>
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
@@ -46,27 +46,44 @@ public sealed class GetTargetPackageTool(
 		"and never invent one. On success=false with resolutionFailed=true the environment answered and there " +
 		"is no usable target — relay the error and ask the user for another package; with " +
 		"resolutionFailed=false the environment could not be asked, so retry instead of reporting that there " +
-		"is no target package.")]
+		"is no target package. With resolutionFailed omitted the call itself was refused (an argument is missing, " +
+		"unknown or contradictory): fix the arguments as the error says, never retry the same call. package-name is " +
+		"accepted as package, with a warning.")]
 	public GetTargetPackageResponse GetTargetPackage(
 		[Description("Parameters: environment-name (required); package (optional — the package the user named; omit to resolve the environment's CurrentPackageId package).")]
 		[Required] GetTargetPackageArgs args) {
-		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
-			args.ExtensionData, LegacyAliases, ".", "Valid: environment-name, package.");
+		if (args is null) {
+			return ArgumentRefusal("args is required.");
+		}
+		PackageResolution package = ResolvePackageArgument(args);
+		if (package.Error is not null) {
+			return ArgumentRefusal(package.Error);
+		}
+		string? aliasError = McpToolArgumentSupport.BuildUnknownArgumentError(
+			package.Remaining, "Valid: environment-name, package.");
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return Failure(aliasError);
+			return ArgumentRefusal(aliasError);
 		}
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
-			return Failure("environment-name is required and cannot be empty.");
+			return ArgumentRefusal("environment-name is required and cannot be empty.");
 		}
 		GetTargetPackageOptions options = new() {
 			Environment = args.EnvironmentName,
-			PackageName = args.Package
+			PackageName = package.Package
 		};
+		IReadOnlyList<string>? warnings = package.Warning is null ? null : [package.Warning];
 		return ExecuteResolved<GetTargetPackageCommand, GetTargetPackageResponse>(options,
 			resolvedCommand => {
 				resolvedCommand.TryGetTargetPackage(options, out GetTargetPackageResponse response);
 				if (response.Success) {
-					return response;
+					return warnings is null
+						? response
+						: new GetTargetPackageResponse {
+							Success = true,
+							ResolutionFailed = response.ResolutionFailed,
+							PackageName = response.PackageName,
+							Warnings = warnings
+						};
 				}
 				return new GetTargetPackageResponse {
 					Success = false,
@@ -74,17 +91,72 @@ public sealed class GetTargetPackageTool(
 					Error = SensitiveErrorTextRedactor.Redact(
 						string.IsNullOrWhiteSpace(response.Error)
 							? "Failed to resolve the target package."
-							: response.Error)
+							: response.Error),
+					Warnings = warnings
 				};
 			},
-			Failure);
+			error => EnvironmentNotAsked(error, warnings));
 	}
 
-	private static GetTargetPackageResponse Failure(string error) {
+	/// <summary>The package the call names, the overflow bag without the synonym it consumed, and a note or refusal.</summary>
+	private sealed record PackageResolution(
+		string? Package, IReadOnlyDictionary<string, JsonElement>? Remaining, string? Warning, string? Error);
+
+	/// <summary>
+	/// Accepts a spelling of <c>package-name</c> - the key this tool returns and <c>create-business-process</c>
+	/// takes - as <c>package</c>, with a warning, the way <c>describe-business-process</c> accepts its identity
+	/// synonyms. Only an unambiguous call is accepted: two spellings at once, a spelling next to <c>package</c>, or a
+	/// value that is not text are refused, never resolved by guessing.
+	/// </summary>
+	private static PackageResolution ResolvePackageArgument(GetTargetPackageArgs args) {
+		if (args.ExtensionData is not { Count: > 0 } bag) {
+			return new PackageResolution(args.Package, args.ExtensionData, null, null);
+		}
+		List<string> synonyms = bag.Keys.Where(key => Normalize(key) == PackageNameSynonym).ToList();
+		if (synonyms.Count == 0) {
+			return new PackageResolution(args.Package, bag, null, null);
+		}
+		string shown = McpToolArgumentSupport.JoinCallerKeys(
+			synonyms.Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'").ToList());
+		if (synonyms.Count > 1) {
+			return new PackageResolution(null, null, null,
+				$"Arguments {shown} all name the package; send it once, as '{PackageArgument}'.");
+		}
+		string synonym = synonyms[0];
+		if (args.Package is not null) {
+			return new PackageResolution(null, null, null,
+				$"Arguments '{PackageArgument}' and {shown} both name the package; send only '{PackageArgument}'.");
+		}
+		JsonElement value = bag[synonym];
+		if (value.ValueKind != JsonValueKind.String) {
+			return new PackageResolution(null, null, null,
+				$"Argument {shown} must be the package name as text; send it as '{PackageArgument}'.");
+		}
+		Dictionary<string, JsonElement> remaining = bag.Where(pair => pair.Key != synonym)
+			.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+		return new PackageResolution(value.GetString(), remaining,
+			$"Argument {shown} was accepted as '{PackageArgument}'; use '{PackageArgument}' in future calls.", null);
+	}
+
+	private static string Normalize(string key) =>
+		key.Replace("-", string.Empty, StringComparison.Ordinal).Replace("_", string.Empty, StringComparison.Ordinal)
+			.ToLowerInvariant();
+
+	// The call never reached the environment because of its own arguments, so there is no resolution to classify:
+	// resolutionFailed is omitted. false would tell the agent to retry the same call, which fails the same way.
+	private static GetTargetPackageResponse ArgumentRefusal(string error) {
+		return new GetTargetPackageResponse {
+			Success = false,
+			Error = string.IsNullOrWhiteSpace(error) ? "unknown" : error
+		};
+	}
+
+	private static GetTargetPackageResponse EnvironmentNotAsked(string error, IReadOnlyList<string>? warnings) {
 		return new GetTargetPackageResponse {
 			Success = false,
 			ResolutionFailed = false,
-			Error = string.IsNullOrWhiteSpace(error) ? "unknown" : error
+			Error = string.IsNullOrWhiteSpace(error) ? "unknown" : error,
+			Warnings = warnings
 		};
 	}
 }

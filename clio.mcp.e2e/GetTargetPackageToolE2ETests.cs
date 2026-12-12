@@ -77,6 +77,72 @@ public sealed class GetTargetPackageToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[AllureTag(GetTargetPackageTool.ToolName)]
+	[AllureName("get-target-package accepts package-name as package with a warning")]
+	[Description("Calls get-target-package through the real clio MCP server with package-name, the key the tool returns itself, and verifies the argument binds as package with a warning: the call goes on to the environment and fails only because that environment is not registered.")]
+	public async Task GetTargetPackage_Should_Accept_PackageName_As_Package_With_A_Warning() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
+		string environmentName = $"missing-target-package-env-{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult callResult = await context.Session.CallToolAsync(
+			GetTargetPackageTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = "Custom"
+				}
+			},
+			context.CancellationTokenSource.Token);
+		GetTargetPackageResponse result =
+			EntitySchemaStructuredResultParser.Extract<GetTargetPackageResponse>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "the call must surface as a structured in-tool result, not an MCP protocol error");
+		result.Warnings.Should().ContainSingle(
+			because: "package-name is accepted rather than refused, and the caller learns the canonical name").Which
+			.Should().Contain("was accepted as 'package'",
+				because: "the warning names the canonical argument");
+		result.Error.Should().NotContain("Rename",
+			because: "package-name must no longer be refused with a rename hint");
+		result.Error.Should().Contain(environmentName,
+			because: "the accepted call proceeds to the environment, which is the only thing that fails here");
+	}
+
+	[Test]
+	[AllureTag(GetTargetPackageTool.ToolName)]
+	[AllureName("get-target-package refuses package and package-name together as an argument error")]
+	[Description("Calls get-target-package through the real clio MCP server with both package and package-name and verifies the structured refusal omits resolutionFailed, so the agent fixes the call instead of retrying it as if the environment were unreachable.")]
+	public async Task GetTargetPackage_Should_Refuse_Package_And_PackageName_As_An_Argument_Error() {
+		// Arrange
+		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult callResult = await context.Session.CallToolAsync(
+			GetTargetPackageTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = $"missing-target-package-env-{Guid.NewGuid():N}",
+					["package"] = "Custom",
+					["package-name"] = "Other"
+				}
+			},
+			context.CancellationTokenSource.Token);
+		GetTargetPackageResponse result =
+			EntitySchemaStructuredResultParser.Extract<GetTargetPackageResponse>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "an argument mistake must surface as a structured in-tool failure, not an MCP protocol error");
+		result.Success.Should().BeFalse(because: "two values for one argument have no single reading");
+		result.ResolutionFailed.Should().BeNull(
+			because: "resolutionFailed=false means the environment could not be asked, so the agent would retry the same contradictory call");
+		result.Error.Should().Contain("send only 'package'", because: "the refusal says how to fix the call");
+	}
+
+	[Test]
 	[AllureTag(GetPkgListTool.GetPkgListToolName)]
 	[AllureName("list-packages sends a write-target question to get-target-package")]
 	[Description("Reads list-packages both ways an agent can - as tools/list advertises it and as get-tool-contract serves its curated contract - and verifies each says the list cannot tell whether a package accepts changes and names get-target-package for that question - agents otherwise guess a target package from package names, 2-7 calls per process build in the ENG-99970 runs.")]

@@ -521,6 +521,13 @@ This is one of the strongest and most AI-friendly parts of the MCP surface.
   The same reads as `execute-esq` / `list-entity-client-schemas`, with the rows or the page list written
   to a local file; the response carries the path and the counts. Like `odata-read-to-file`, each is a
   separate long-tail tool, so the inline read tools stay read-only.
+- `execute-esq` (read-only, long-tail via `clio-run`)
+  Run a raw ESQ SelectQuery and return the rows. Before anything is sent it refuses a `filters` tree the
+  DataService cannot build - a filter without `filterType`, an unknown `filterType`, a filter group
+  (`filterType` 6) without `items` (typically a comparison placed straight at the root), a filter missing a
+  member its kind needs - naming the offending path (`query.filters.items.<key>`) and the working
+  group-around-comparison shape, instead of passing on the DataService's `NullReferenceException` /
+  `NotSupportedException: None`. Disabled filters (`isEnabled: false`) are skipped, as the DataService skips them.
 
 What an external AI can practically do here:
 
@@ -1129,7 +1136,11 @@ take a single `args` object with kebab-case fields.
   lands in one package.
   On failure it separates a definitive answer (`resolutionFailed: true` — absent, locked, or no current
   package; ask the user for another one) from an unreachable environment (`resolutionFailed: false` —
-  retry; never report that no target package exists).
+  retry; never report that no target package exists). A refusal of the call's own arguments (missing,
+  unknown or contradictory) omits `resolutionFailed`: fix the arguments, do not retry the same call.
+  `package-name` - the key the tool returns, and the one `create-business-process` takes - is accepted as
+  `package` with a warning in `warnings` (also `packageName` / `package_name`); sending it next to `package`
+  is refused.
 
 What an external AI can practically do here:
 
