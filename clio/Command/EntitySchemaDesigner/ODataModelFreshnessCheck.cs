@@ -16,7 +16,7 @@ namespace Clio.Command.EntitySchemaDesigner;
 /// able to select.
 /// </summary>
 /// <param name="EntityName">The OData entity set name, which is the entity schema name.</param>
-/// <param name="Properties">The OData property names the change added or retyped: a lookup column is selected as
+/// <param name="Properties">The OData property names the change added or renamed: a lookup column is selected as
 /// <c>&lt;Name&gt;Id</c>; binary columns are left out because selecting one fails on a fresh model too.</param>
 public sealed record ODataModelExpectation(string EntityName, IReadOnlyList<string> Properties);
 
@@ -111,6 +111,22 @@ internal sealed partial class ODataModelFreshnessCheck(
 	/// <summary>When one more OData rebuild is requested while the model is still stale.</summary>
 	internal static readonly TimeSpan ReRequestAfter = Budget / 2;
 
+	/// <summary>
+	/// Wall-clock bound of a <see cref="ODataModelCheckMode.SingleRound"/> check, so a re-submit answers well inside
+	/// the 45 s response deadline. Its probes stop <see cref="SingleRoundRebuildReserve"/> early, keeping time for the
+	/// one rebuild request.
+	/// </summary>
+	internal static readonly TimeSpan SingleRoundBudget = TimeSpan.FromSeconds(20);
+
+	/// <summary>The part of <see cref="SingleRoundBudget"/> kept for the rebuild request.</summary>
+	internal static readonly TimeSpan SingleRoundRebuildReserve = TimeSpan.FromSeconds(5);
+
+	/// <summary>
+	/// The share of its timeout after which an empty answer counts as a timeout (a slow site during the build,
+	/// stale) rather than a connection fault (unreachable).
+	/// </summary>
+	private const double TimedOutShare = 0.9;
+
 	/// <summary>Timeout of one probe: the first fresh answer was measured at 10-14 s.</summary>
 	internal const int ProbeTimeoutMs = 20_000;
 
@@ -145,25 +161,37 @@ internal sealed partial class ODataModelFreshnessCheck(
 		ODataModelCheckMode mode, Action<string> reportStage, CancellationToken cancellationToken) {
 		ArgumentNullException.ThrowIfNull(expectations);
 		reportStage ??= static _ => { };
-		CheckRun run = new(this, expectations, timeProvider.GetTimestamp(), cancellationToken);
+		bool singleRound = mode == ODataModelCheckMode.SingleRound;
+		CheckRun run = new(this, expectations, new CheckLimits(
+			singleRound ? SingleRoundBudget : Budget,
+			singleRound ? SingleRoundRebuildReserve : TimeSpan.Zero,
+			singleRound ? null : ReRequestAfter), reportStage, cancellationToken);
 		reportStage($"odata-model: checking {string.Join(", ", expectations.Select(e => e.EntityName))}");
-		if (mode == ODataModelCheckMode.SingleRound) {
+		if (singleRound) {
 			run.ProbeRound();
 			if (run.Pending.Count > 0) {
-				run.ReRequest(reportStage);
+				run.ReRequest();
 			}
 		} else {
-			run.Poll(reportStage);
+			run.Poll();
 		}
 		return new ODataModelFreshness(run.Pending.Count == 0 && run.Unreachable.Count == 0, run.Pending,
 			run.Unreachable, mode == ODataModelCheckMode.SingleRound ? null : run.StatusReadable, run.ReRequested,
 			run.Elapsed, run.Probed, mode);
 	}
 
-	/// <summary>The state of one check, bounded by <see cref="Budget"/> from its start.</summary>
-	private sealed class CheckRun(ODataModelFreshnessCheck owner, IReadOnlyList<ODataModelExpectation> expectations,
-		long startedAt, CancellationToken cancellationToken) {
+	/// <summary>The time limits of one check.</summary>
+	/// <param name="Budget">Wall-clock bound of the whole check, requests included.</param>
+	/// <param name="ProbeReserve">Time at the end of the budget no probe or status read may use.</param>
+	/// <param name="ReRequestAfter">When one more rebuild is requested while still stale; null for none during the
+	/// probes (a single round requests it after them).</param>
+	private sealed record CheckLimits(TimeSpan Budget, TimeSpan ProbeReserve, TimeSpan? ReRequestAfter);
 
+	/// <summary>The state of one check, bounded by its <see cref="CheckLimits.Budget"/> from its start.</summary>
+	private sealed class CheckRun(ODataModelFreshnessCheck owner, IReadOnlyList<ODataModelExpectation> expectations,
+		CheckLimits limits, Action<string> reportStage, CancellationToken cancellationToken) {
+
+		private readonly long _startedAt = owner.Clock.GetTimestamp();
 		private bool _statusUnsupported;
 
 		public List<ODataModelExpectation> Pending { get; } = [.. expectations];
@@ -171,17 +199,14 @@ internal sealed partial class ODataModelFreshnessCheck(
 		public bool StatusReadable { get; private set; }
 		public bool ReRequested { get; private set; }
 		public bool Probed { get; private set; }
-		public TimeSpan Elapsed => owner.Clock.GetElapsedTime(startedAt);
-		private TimeSpan Remaining => Budget - Elapsed;
+		public TimeSpan Elapsed => owner.Clock.GetElapsedTime(_startedAt);
+		private TimeSpan Remaining => limits.Budget - Elapsed;
 
-		public void Poll(Action<string> reportStage) {
+		public void Poll() {
 			bool firstRound = true;
 			while (Pending.Count > 0 && StartRound(firstRound)) {
 				firstRound = false;
-				// Time-based, whatever the status said: one more rebuild once half the budget has passed.
-				if (!ReRequested && Elapsed >= ReRequestAfter) {
-					ReRequest(reportStage);
-				}
+				ReRequestWhenDue();
 				if (ReadBuildRunning() != true) {
 					ProbeRound();
 				}
@@ -192,8 +217,7 @@ internal sealed partial class ODataModelFreshnessCheck(
 		private bool StartRound(bool firstRound) {
 			cancellationToken.ThrowIfCancellationRequested();
 			if (!firstRound && Remaining > TimeSpan.Zero) {
-				owner.Delay.Wait(PollInterval < Remaining ? PollInterval : Remaining);
-				cancellationToken.ThrowIfCancellationRequested();
+				owner.Delay.Wait(PollInterval < Remaining ? PollInterval : Remaining, cancellationToken);
 			}
 			return Remaining > TimeSpan.Zero;
 		}
@@ -201,7 +225,9 @@ internal sealed partial class ODataModelFreshnessCheck(
 		public void ProbeRound() {
 			foreach (ODataModelExpectation expectation in Pending.ToList()) {
 				cancellationToken.ThrowIfCancellationRequested();
-				int? timeout = TimeoutWithinBudget(ProbeTimeoutMs);
+				// Checked between probes too: one long round must not skip the halfway re-request.
+				ReRequestWhenDue();
+				int? timeout = TimeoutWithinBudget(ProbeTimeoutMs, limits.ProbeReserve);
 				if (timeout is null) {
 					return;
 				}
@@ -217,8 +243,15 @@ internal sealed partial class ODataModelFreshnessCheck(
 			}
 		}
 
-		public void ReRequest(Action<string> reportStage) {
-			int? timeout = TimeoutWithinBudget(RunBuildTimeoutMs);
+		// Time-based, whatever the status said: one more rebuild once the re-request point has passed.
+		private void ReRequestWhenDue() {
+			if (!ReRequested && limits.ReRequestAfter is { } due && Elapsed >= due) {
+				ReRequest();
+			}
+		}
+
+		public void ReRequest() {
+			int? timeout = TimeoutWithinBudget(RunBuildTimeoutMs, TimeSpan.Zero);
 			if (timeout is null) {
 				return;
 			}
@@ -229,7 +262,7 @@ internal sealed partial class ODataModelFreshnessCheck(
 
 		// The status read is an optimisation only: an unknown answer is remembered and the probe still decides.
 		private bool? ReadBuildRunning() {
-			int? timeout = _statusUnsupported ? null : TimeoutWithinBudget(StatusTimeoutMs);
+			int? timeout = _statusUnsupported ? null : TimeoutWithinBudget(StatusTimeoutMs, limits.ProbeReserve);
 			if (timeout is null) {
 				return null;
 			}
@@ -242,9 +275,9 @@ internal sealed partial class ODataModelFreshnessCheck(
 			return running;
 		}
 
-		// The request's own timeout, cut to the time left; null once the budget is spent.
-		private int? TimeoutWithinBudget(int timeoutMs) {
-			double remainingMs = Math.Floor(Remaining.TotalMilliseconds);
+		// The request's own timeout, cut to the time left before the reserve; null once that is spent.
+		private int? TimeoutWithinBudget(int timeoutMs, TimeSpan reserve) {
+			double remainingMs = Math.Floor((Remaining - reserve).TotalMilliseconds);
 			return remainingMs < 1 ? null : (int)Math.Min(timeoutMs, remainingMs);
 		}
 	}
@@ -254,24 +287,27 @@ internal sealed partial class ODataModelFreshnessCheck(
 			return ProbeResult.Unreachable;
 		}
 		string body;
+		long startedAt = timeProvider.GetTimestamp();
 		try {
 			body = client.ExecuteGetRequest(urlBuilder.Build(BuildProbePath(expectation)), timeoutMs,
 				maxAttempts: 1, delaySec: 0);
 		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
 			return ProbeResult.Unreachable;
 		}
-		return ClassifyProbeAnswer(body, timedOutEarly: timeoutMs < ProbeTimeoutMs);
+		bool timedOut = timeProvider.GetElapsedTime(startedAt).TotalMilliseconds >= timeoutMs * TimedOutShare;
+		return ClassifyProbeAnswer(body, timedOut);
 	}
 
 	/// <summary>
 	/// Reads a probe's answer. Fresh: an OData collection. Stale: an OData error (400 "Could not find a property",
-	/// 404 for an entity set the model does not have yet, 500 while the build runs), or no body when the request had
-	/// less than its full timeout because the budget ran out. Unreachable: a 401/403 or other error page, no body at
-	/// all (the transport reports a connection fault, a DNS fault and a timeout that way), or anything else.
+	/// 404 for an entity set the model does not have yet, 500 while the build runs), or no body after the request
+	/// used (nearly) its whole timeout - a slow site during the build. Unreachable: a 401/403 or other error page, no
+	/// body that came back early (the transport reports a connection or DNS fault that way), or anything else. The
+	/// transport reports a timeout as no body too, so the measured duration of the request tells the two apart.
 	/// </summary>
-	private static ProbeResult ClassifyProbeAnswer(string? body, bool timedOutEarly) {
+	private static ProbeResult ClassifyProbeAnswer(string? body, bool timedOut) {
 		if (string.IsNullOrWhiteSpace(body)) {
-			return timedOutEarly ? ProbeResult.Stale : ProbeResult.Unreachable;
+			return timedOut ? ProbeResult.Stale : ProbeResult.Unreachable;
 		}
 		if (CreatioResponseError.TryClassifyMarkupError(body, out int? status)) {
 			return status is 404 or >= 500 ? ProbeResult.Stale : ProbeResult.Unreachable;

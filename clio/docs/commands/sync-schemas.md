@@ -47,13 +47,14 @@ come from the batch itself, so a re-submitted batch checks the same columns.
   rename or retype) repeats the read every 5 s for at most 90 s, every request included. Where the
   platform has `IsODataBuildRunning`, the read is skipped while a build is reported running; platforms
   without it (8.3.4 answers 404) rely on the read alone. Once 45 s have passed with the model still
-  stale, one more `RunODataBuild` is requested.
+  stale, one more `RunODataBuild` is requested, also between the reads of one long round.
 - **A call that changed nothing OData sees** — a re-submit whose operations replay as
   `already-satisfied` — reads OData once, requests one more `RunODataBuild` when the model is still
-  stale, and answers at once.
+  stale, and answers at once: the read and the request together take at most 20 s.
 
-A read the site refuses (401/403), leaves unanswered or answers with something that is not OData is
-reported in `unreachable` at once: that is an access or connection problem, not a stale model. A
+A read the site refuses (401/403), answers at once with no body or answers with something that is not
+OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
+model. A read that used its whole timeout counts as stale (a slow site during the build). A
 same-name type or reference change cannot be confirmed by a read (the old model selects the column
 too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
 required-flag change does not alter the OData model and is not checked.

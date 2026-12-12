@@ -24,7 +24,7 @@ public sealed class ODataModelFreshnessCheckTests {
 	private const string ProbeUrl = Site + "odata/UsrVehicle?$select=Id,UsrRating,UsrOwnerId&$top=0";
 
 	private IApplicationClient _client = null!;
-	private IRetryDelay _retryDelay = null!;
+	private FakeDelay _retryDelay = null!;
 	private FakeClock _clock = null!;
 	private ODataModelFreshnessCheck _check = null!;
 	private static readonly ODataModelExpectation Vehicle = new("UsrVehicle", ["UsrRating", "UsrOwnerId"]);
@@ -33,8 +33,7 @@ public sealed class ODataModelFreshnessCheckTests {
 	public void SetUp() {
 		_client = Substitute.For<IApplicationClient>();
 		_clock = new FakeClock();
-		_retryDelay = Substitute.For<IRetryDelay>();
-		_retryDelay.When(delay => delay.Wait(Arg.Any<TimeSpan>())).Do(call => _clock.Advance(call.Arg<TimeSpan>()));
+		_retryDelay = new FakeDelay(_clock);
 		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
 		urlBuilder.Build(Arg.Any<string>()).Returns(call => Site + call.Arg<string>());
 		_check = new ODataModelFreshnessCheck(_client, urlBuilder, new JsonConverter(), _retryDelay,
@@ -71,7 +70,7 @@ public sealed class ODataModelFreshnessCheckTests {
 		result.Probed.Should().BeTrue();
 		result.RebuildReRequested.Should().BeFalse(because: "the model turned fresh before half the budget passed");
 		_client.Received(3).ExecuteGetRequest(ProbeUrl, ODataModelFreshnessCheck.ProbeTimeoutMs, 1, 0);
-		_retryDelay.Received(2).Wait(ODataModelFreshnessCheck.PollInterval);
+		_retryDelay.Waits.Should().Equal(ODataModelFreshnessCheck.PollInterval, ODataModelFreshnessCheck.PollInterval);
 	}
 
 	[Test]
@@ -220,7 +219,7 @@ public sealed class ODataModelFreshnessCheckTests {
 		result.Confirmed.Should().BeFalse();
 		result.Unreachable.Should().ContainSingle().Which.Should().Be(Vehicle);
 		result.NotConfirmed.Should().BeEmpty();
-		_retryDelay.DidNotReceiveWithAnyArgs().Wait(default);
+		_retryDelay.Waits.Should().BeEmpty();
 		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
 
@@ -240,7 +239,7 @@ public sealed class ODataModelFreshnessCheckTests {
 		result.RebuildReRequested.Should().BeTrue();
 		result.BuildStatusReadable.Should().BeNull(because: "a single round does not ask the status");
 		result.Mode.Should().Be(ODataModelCheckMode.SingleRound);
-		_retryDelay.DidNotReceiveWithAnyArgs().Wait(default);
+		_retryDelay.Waits.Should().BeEmpty();
 		_client.Received(1).ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 		_client.DidNotReceive().ExecutePostRequest(StatusUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 	}
@@ -278,12 +277,134 @@ public sealed class ODataModelFreshnessCheckTests {
 		_client.DidNotReceiveWithAnyArgs().ExecuteGetRequest(default!, default, default, default);
 	}
 
+	[Test]
+	[Description("APD-20112 review L1: a re-submit's single read has its own short budget, so slow probes cannot push its reply past the response deadline.")]
+	public void WaitUntilFresh_SingleRound_ShouldStayWithinItsShortBudget_WhenProbesAreSlow() {
+		// Arrange: three stale entities whose probes take 15 s each.
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				_clock.Advance(TimeSpan.FromSeconds(15));
+				return Stale400;
+			});
+
+		// Act
+		ODataModelFreshness result = _check.WaitUntilFresh(
+			[new("UsrA", ["UsrX"]), new("UsrB", ["UsrX"]), new("UsrC", ["UsrX"])],
+			ODataModelCheckMode.SingleRound, _ => { }, CancellationToken.None);
+
+		// Assert
+		_clock.Now.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(20),
+			because: "a re-submit must answer well inside the 45 s response deadline");
+		result.RebuildReRequested.Should().BeTrue(because: "time is kept for the one rebuild request");
+		_client.Received(1).ExecutePostRequest(RunBuildUrl, "{}", Arg.Any<int>(), 1, 0);
+	}
+
+	[Test]
+	[Description("APD-20112 review L2: the halfway re-request also fires between probes of one long round, not only at the start of a round.")]
+	public void WaitUntilFresh_ShouldReRequestBetweenProbes_WhenOneRoundOutlastsHalfTheBudget() {
+		// Arrange: five stale entities at 18 s each fill the whole budget in the first round.
+		_client.ExecuteGetRequest(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => {
+				_clock.Advance(TimeSpan.FromSeconds(18));
+				return Stale400;
+			});
+
+		// Act
+		ODataModelFreshness result = Poll(
+			new("UsrA", ["UsrX"]), new("UsrB", ["UsrX"]), new("UsrC", ["UsrX"]), new("UsrD", ["UsrX"]),
+			new("UsrE", ["UsrX"]));
+
+		// Assert
+		result.RebuildReRequested.Should().BeTrue();
+		_client.Received(1).ExecutePostRequest(RunBuildUrl, "{}", Arg.Any<int>(), 1, 0);
+	}
+
+	[Test]
+	[Description("APD-20112 review L3: an empty answer that came back at once is a connection fault - unreachable - even near the end of the budget.")]
+	public void WaitUntilFresh_ShouldReportAnInstantEmptyAnswerAsUnreachable_NearTheEndOfTheBudget() {
+		// Arrange: stale until 75 s, then an instant empty answer.
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(_ => _clock.Now < TimeSpan.FromSeconds(75) ? Stale400 : string.Empty);
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().ContainSingle().Which.Should().Be(Vehicle);
+		result.NotConfirmed.Should().BeEmpty();
+	}
+
+	[Test]
+	[Description("APD-20112 review L3: an empty answer after the whole probe timeout is a slow site during the build - stale, not an access problem.")]
+	public void WaitUntilFresh_ShouldTreatAProbeThatTimedOutAsStale() {
+		// Arrange: every probe uses its whole timeout and comes back empty.
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => {
+				_clock.Advance(TimeSpan.FromMilliseconds(call.ArgAt<int>(1)));
+				return string.Empty;
+			});
+
+		// Act
+		ODataModelFreshness result = Poll(Vehicle);
+
+		// Assert
+		result.Unreachable.Should().BeEmpty(because: "a timeout says nothing about access");
+		result.NotConfirmed.Should().ContainSingle().Which.Should().Be(Vehicle);
+	}
+
+	[Test]
+	[Description("APD-20112 review: the pause between rounds waits on the call's token, so a cancel ends it.")]
+	public void WaitUntilFresh_ShouldPassTheCallsTokenToThePause() {
+		// Arrange
+		using CancellationTokenSource cancellation = new();
+		_client.ExecuteGetRequest(ProbeUrl, Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(Stale400, Fresh200);
+
+		// Act
+		_check.WaitUntilFresh([Vehicle], ODataModelCheckMode.Poll, _ => { }, cancellation.Token);
+
+		// Assert
+		_retryDelay.Tokens.Should().Equal(cancellation.Token);
+	}
+
+	[Test]
+	[Description("APD-20112 review: the default pause ends as soon as the token is cancelled instead of sleeping on.")]
+	public void ThreadSleepRetryDelay_ShouldEndThePause_WhenTheTokenIsCancelled() {
+		// Arrange
+		using CancellationTokenSource cancellation = new(TimeSpan.FromMilliseconds(100));
+		System.Diagnostics.Stopwatch stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+		// Act
+		Action act = () => ((IRetryDelay)ThreadSleepRetryDelay.Shared).Wait(TimeSpan.FromSeconds(5), cancellation.Token);
+
+		// Assert
+		act.Should().Throw<OperationCanceledException>();
+		stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2));
+	}
+
 	private ODataModelFreshness Poll(params ODataModelExpectation[] expectations) =>
 		_check.WaitUntilFresh(expectations, ODataModelCheckMode.Poll, _ => { }, CancellationToken.None);
 
 	private void StatusAnswers(string first, params string[] rest) =>
 		_client.ExecutePostRequest(StatusUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(first, rest);
+
+	/// <summary>A pause that moves the fake clock and records what it was asked.</summary>
+	private sealed class FakeDelay(FakeClock clock) : IRetryDelay {
+		public List<TimeSpan> Waits { get; } = [];
+
+		public List<CancellationToken> Tokens { get; } = [];
+
+		public void Wait(TimeSpan delay) {
+			Waits.Add(delay);
+			clock.Advance(delay);
+		}
+
+		public void Wait(TimeSpan delay, CancellationToken cancellationToken) {
+			Tokens.Add(cancellationToken);
+			cancellationToken.ThrowIfCancellationRequested();
+			Wait(delay);
+		}
+	}
 
 	/// <summary>A clock that moves only when the test moves it.</summary>
 	private sealed class FakeClock : TimeProvider {
