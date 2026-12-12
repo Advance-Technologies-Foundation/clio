@@ -357,10 +357,6 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				$$"""[ { "elementName": "Ai1", "elementParameter": "{{TextInput}}", "processParameter": "IssueText" } ]"""),
 				"the one-element process");
 			JsonObject before = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
-			string versionName = $"{processName}Custom1";
-			// Recorded before the call, and last: the cleanup deletes newest first, so the version goes before its root,
-			// which the platform refuses to delete while the version depends on it.
-			created.Add(versionName);
 
 			// Act
 			CallToolResult saved = await ProcessDesignerE2EArrange.CallToolAsync(context, NewVersionToolName,
@@ -371,11 +367,17 @@ public sealed class CallCreatioAiElementToolE2ETests {
 					["operations"] = $$"""[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{before.ToJsonString()}} } } ]"""
 				});
 			IgnoreWhenProcessBuilderIsBehind(ToolText(saved), MinimumPackageVersion);
+			// The platform composes the version's name, so it cannot be registered before the call; it is registered
+			// as soon as the response names it, before any assertion on the response can throw past the cleanup. It is
+			// registered last: the cleanup deletes newest first, so the version goes before its root, which the
+			// platform refuses to delete while the version depends on it.
+			if (ProcessDesignerE2EArrange.TryReadCreatedVersionName(saved, out string createdVersion)) {
+				created.Add(createdVersion);
+			}
 
 			// Assert
 			ShouldHaveLanded(saved, "a described block sent back through the new-version path is an ordinary setElement");
-			LogText(saved).Should().Contain(versionName,
-				because: "the new version is named server-side as root + package + number");
+			string versionName = ProcessDesignerE2EArrange.CreatedVersionName(saved);
 			JsonObject after = AiBlock(Element(await DescribeGraphAsync(context, versionName), "Ai1"));
 			JsonNode.DeepEquals(after, before).Should().BeTrue(
 				because: $"the version's element describes back with the block it was sent; before {before.ToJsonString()}, after {after.ToJsonString()}");
