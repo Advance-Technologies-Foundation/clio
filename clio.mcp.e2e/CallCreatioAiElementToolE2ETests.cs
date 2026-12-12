@@ -31,12 +31,14 @@ namespace Clio.Mcp.E2E;
 /// codes back from it.</para>
 /// <para>Stand prerequisites. CrtCopilot (the <c>ExecuteIntentUserTask</c> schema); without it every case is Ignored
 /// with "install CrtCopilot". The Sub-agents the cases call are their own fixtures, created on first use and reused
-/// afterwards (<see cref="CallCreatioAiSubAgentFixtures"/>): <c>UsrClioE2eSubAgentRecords</c> (Workflows mode, Active,
-/// a CompositeObjectList input <c>Records</c> and a text input <c>Question</c>, no outputs of its own) for every case,
-/// <c>UsrClioE2eSubAgentAddress</c> (Workflows mode, a text input and the outputs <c>Zip</c> and <c>City</c>) for the
-/// retarget case and <c>UsrClioE2eSubAgentChat</c> (Prompt agents) for the wrong-mode refusal - so no product
-/// Sub-agent package is needed, and every stand exercises the same shapes. A fixture that cannot be created fails the
-/// case with the designer's answer. The read-only parity case needs the designer-built process
+/// afterwards, and re-saved when a stand holds them in another shape (<see cref="CallCreatioAiSubAgentFixtures"/>):
+/// <c>UsrClioE2eSubAgentRecords</c> (Workflows mode, Active, a CompositeObjectList input <c>Records</c> and a text
+/// input <c>Question</c>, no outputs of its own) for every case, <c>UsrClioE2eSubAgentAddress</c> (Workflows mode,
+/// Active, a text input and the outputs <c>Zip</c> and <c>City</c>) for the retarget case,
+/// <c>UsrClioE2eSubAgentChat</c> (Prompt agents, Deactivated so the chat never offers it) for the wrong-mode refusal
+/// and <c>UsrClioE2eSubAgentOff</c> (Workflows mode, Deactivated) for the inactive refusal - so no product Sub-agent
+/// package is needed, and every stand exercises the same shapes. A fixture that can be neither created nor re-saved
+/// fails the case with the designer method and its answer. The read-only parity case needs the designer-built process
 /// <c>UsrCallCreatioAiDesignerFixture</c>; the run case needs <c>McpE2E:AllowDestructiveMcpTests</c> and an AI
 /// service URL. Every case builds its own processes and removes them, newest first, in <c>finally</c>; the fixture
 /// Sub-agents are kept for the next run. Strictly sequential: schema writes in a parallel burst take a .NET Framework
@@ -79,8 +81,11 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	/// <summary>A text input of <see cref="WorkflowsAgent"/>.</summary>
 	private const string TextInput = CallCreatioAiSubAgentFixtures.TextInput;
 
-	/// <summary>A Prompt-agents (Chat) fixture skill, which a process may not call.</summary>
+	/// <summary>A Prompt-agents (Chat) fixture skill, deactivated, which a process may not call.</summary>
 	private const string PromptAgentsSkill = CallCreatioAiSubAgentFixtures.ChatSkill;
+
+	/// <summary>A deactivated Workflows-mode fixture Sub-agent, which a process may not call.</summary>
+	private const string InactiveAgent = CallCreatioAiSubAgentFixtures.InactiveAgent;
 
 	/// <summary>A second Workflows-mode fixture Sub-agent, with a text input and text outputs.</summary>
 	private const string AddressAgent = CallCreatioAiSubAgentFixtures.AddressAgent;
@@ -101,20 +106,27 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	#region Methods: Tests - create and describe
 
 	[Test]
-	[Description("TC-I-01: a create builds Start -> Read data (Contact, collection) -> Call Creatio.ai calling the Workflows-mode fixture Sub-agent UsrClioE2eSubAgentRecords, with its CompositeObjectList input Records mapped from the Read data ResultCompositeObjectList and its text input Question from a process parameter, then a conditional flow on ExecutedSuccessfully and a default flow. Describe reads the block back - the agent by code, found, Workflows mode, the five fixed outputs, the eight status codes, both inputs bound - and the conditional flow's results as codes. Re-applying the described block through setElement changes nothing.")]
+	[Description("TC-I-01: a create builds Start -> Read data (Contact, collection) -> Call Creatio.ai calling the Workflows-mode fixture Sub-agent UsrClioE2eSubAgentRecords, with its CompositeObjectList input Records mapped from the Read data ResultCompositeObjectList and its text input Question from a process parameter, then a conditional flow on ExecutedSuccessfully to a Formula element that reads the element's ResponseText output into a process parameter, and a default flow. Describe reads the block back - the agent by code, found, Workflows mode, the five fixed outputs, the eight status codes, both inputs bound - the conditional flow's results as codes, and the Formula's body as a reference to the element's ResponseText parameter. Re-applying the described block through setElement changes nothing.")]
 	[AllureTag(CreateToolName)]
-	[AllureName("create-business-process builds the Read data -> Call Creatio.ai chain and describe reads it back re-appliably")]
+	[AllureName("create-business-process builds the Read data -> Call Creatio.ai -> status branch -> output reader chain and describe reads it back re-appliably")]
 	public async Task CreateBusinessProcess_Should_BuildTheReadDataChain_AndDescribeItBackReappliably() {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
 		try {
 			string processName = NewProcessName("Chain");
-			string descriptor = Descriptor(processName, IssueParameterJson,
-				[StartJson, ReadContactsJson, AiElementJson("Ai1", $$"""{ "agent": "{{WorkflowsAgent}}" }"""), EndJson("EndOk"), EndJson("EndFailed")],
+			string descriptor = Descriptor(processName, """
+				[ { "name": "IssueText", "type": "Text", "direction": "In" },
+				  { "name": "Answer", "type": "Text", "direction": "Out" } ]
+				""",
+				[
+					StartJson, ReadContactsJson, AiElementJson("Ai1", $$"""{ "agent": "{{WorkflowsAgent}}" }"""),
+					AnswerFormulaJson, EndJson("EndOk"), EndJson("EndFailed")
+				],
 				$$"""
 				[ { "source": "StartEvent1", "target": "ReadData1" }, { "source": "ReadData1", "target": "Ai1" },
-				  { "source": "Ai1", "target": "EndOk", "kind": "conditional", "results": ["ExecutedSuccessfully"], "label": "Success" },
+				  { "source": "Ai1", "target": "Formula1", "kind": "conditional", "results": ["ExecutedSuccessfully"], "label": "Success" },
+				  { "source": "Formula1", "target": "EndOk" },
 				  { "source": "Ai1", "target": "EndFailed", "kind": "default", "label": "Failed" } ]
 				""",
 				$$"""
@@ -125,13 +137,16 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 			// Act
 			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			JsonObject element = Element(graph, "Ai1");
+			JsonObject block = AiBlock(element);
+			CallToolResult replayed = await ModifyAsync(context, processName,
+				$$"""[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{block.ToJsonString()}} } } ]""");
+			JsonObject after = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
 
 			// Assert
 			ShouldHaveBuilt(callResult, "a Workflows-mode Sub-agent with a full collection and a text mapped is an ordinary create");
-			JsonObject graph = await DescribeGraphAsync(context, processName);
-			JsonObject element = Element(graph, "Ai1");
 			Text(element, "buildType").Should().Be(AiBuildType, because: "describe reports the element's build token");
-			JsonObject block = AiBlock(element);
 			Text(block, "agent").Should().Be(WorkflowsAgent, because: "describe names the stored Sub-agent by its code");
 			Text(block, "agentUId").Should().NotBeNullOrWhiteSpace(because: "the stored Sub-agent UId reads back");
 			block["found"]!.GetValue<bool>().Should().BeTrue(because: "the stored UId resolves to a Sub-agent on the stand");
@@ -145,15 +160,21 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			collection["bound"]!.GetValue<bool>().Should().BeTrue(because: "the Read data collection is mapped onto it");
 			Input(block, TextInput)["bound"]!.GetValue<bool>().Should().BeTrue(
 				because: "the process parameter is mapped onto the text input");
-			Strings(Flow(graph, "Ai1", "EndOk"), "results").Should().Equal(["ExecutedSuccessfully"],
+			Strings(Flow(graph, "Ai1", "Formula1"), "results").Should().Equal(["ExecutedSuccessfully"],
 				because: "a status branch reads back as its code, not a raw status GUID");
-			CallToolResult replayed = await ModifyAsync(context, processName,
-				$$"""[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{block.ToJsonString()}} } } ]""");
+			JsonObject formula = Element(graph, "Formula1")["formula"].Should().BeOfType<JsonObject>(
+				because: "the element on the success branch is described as a Formula").Which;
+			string body = Text(formula, "body") ?? string.Empty;
+			body.Should().ContainEquivalentOf($"[Element:{{{(Text(element, "uid") ?? string.Empty).Trim('{', '}')}}}]",
+				because: $"the Formula on the success branch reads the Call Creatio.ai element; the body read: {body}");
+			body.Should().ContainEquivalentOf($"[Parameter:{{{ParameterUId(element, "ResponseText")}}}]",
+				because: $"and that element's ResponseText output; the body read: {body}");
+			Text(formula["target"]!.AsObject(), "resultProcessParameter").Should().Be("Answer",
+				because: "the Formula writes the AI answer into the process parameter it was given");
 			replayed.IsError.Should().NotBeTrue(because: "a described block re-applies through setElement");
 			ShouldHaveLanded(replayed, "a described block is an ordinary setElement");
 			LogText(replayed).Should().NotContainEquivalentOf("is not a key",
 				because: "every member describe reports is either a write key or a tolerated read-back");
-			JsonObject after = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
 			JsonNode.DeepEquals(after, block).Should().BeTrue(
 				because: $"re-applying the described block changes nothing; before {block.ToJsonString()}, after {after.ToJsonString()}");
 		} finally {
@@ -165,9 +186,13 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	// needs: the name sent and where to go instead.
 	[TestCase("UsrClioE2eNoSuchSubAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchSubAgent'", "Sub-agents a process may call:" },
 		TestName = "Unknown Sub-agent")]
-	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process", "Where to use = Workflows" },
-		TestName = "Prompt-agents skill")]
-	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, and the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused because its Where to use is not Workflows. Nothing is created in either case: describe of the process name answers that it was not found.")]
+	// The Prompt-agents fixture is also deactivated (so the chat never routes to it), and the refusal names every
+	// failing condition: the case asserts the mode reason is among them, not that it is the only one.
+	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process", "its Where to use is Chat",
+		"Where to use = Workflows" }, TestName = "Prompt-agents skill")]
+	[TestCase(InactiveAgent, new[] { "'" + InactiveAgent + "' cannot be called from a process", "it is deactivated - activate it" },
+		TestName = "Deactivated Sub-agent")]
+	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call; the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused naming its Where to use (Chat, not Workflows) among the failing conditions; and the deactivated Workflows-mode fixture UsrClioE2eSubAgentOff is refused because it is deactivated. Nothing is created in any case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a Sub-agent a process cannot call and creates nothing")]
 	public async Task CreateBusinessProcess_Should_RefuseAnUncallableSubAgent_AndCreateNothing(string agent,
@@ -279,6 +304,10 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				    "sourceElement": "Ai1", "sourceElementParameter": "Zip" } } ]
 				""");
 			JsonObject graph = await DescribeGraphAsync(context, processName);
+			JsonObject second = AiBlock(Element(graph, "Ai2"));
+			CallToolResult replayed = await ModifyAsync(context, processName,
+				$$"""[ { "op": "setElement", "elementName": "Ai2", "elementUpdate": { "creatioAi": {{second.ToJsonString()}} } } ]""");
+			JsonObject replayedBlock = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai2"));
 
 			// Assert
 			ShouldBeRefused(guarded, "a retarget that removes an output another element reads is refused");
@@ -296,7 +325,6 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			first["inSync"]!.GetValue<bool>().Should().BeTrue(because: "after a resync the element matches its Sub-agent");
 			ShouldHaveLanded(retarget, "a retarget whose removed outputs nobody reads is an ordinary setElement");
 			ShouldHaveLanded(remapped, "a mapping onto an input the retarget generated is an ordinary addMapping");
-			JsonObject second = AiBlock(Element(graph, "Ai2"));
 			Text(second, "agent").Should().Be(WorkflowsAgent, because: "the retarget landed");
 			Strings(second, "outputs").Should().BeEquivalentTo(FixedOutputs,
 				because: $"{WorkflowsAgent} declares no outputs of its own, so the address outputs are gone");
@@ -305,10 +333,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 				.And.NotContain("FullAddress", because: "the old Sub-agent's input was removed");
 			Input(second, TextInput)["bound"]!.GetValue<bool>().Should().BeTrue(
 				because: "the changed mapping onto the new input was stored");
-			CallToolResult replayed = await ModifyAsync(context, processName,
-				$$"""[ { "op": "setElement", "elementName": "Ai2", "elementUpdate": { "creatioAi": {{second.ToJsonString()}} } } ]""");
 			ShouldHaveLanded(replayed, "the described block of a retargeted element re-applies through setElement");
-			JsonObject replayedBlock = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai2"));
 			JsonNode.DeepEquals(replayedBlock, second).Should().BeTrue(
 				because: $"the described block round-trips; before {second.ToJsonString()}, after {replayedBlock.ToJsonString()}");
 		} finally {
@@ -623,6 +648,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		  "fileProcessing": { "attachments": { "object": "Contact", "recordId": { "processParameter": "ContactRef" } } } }
 		""";
 
+	// A Formula element reading the Call Creatio.ai element's answer: the element AC1 puts after the status branch.
+	private const string AnswerFormulaJson = """
+		{ "name": "Formula1", "type": "formulaTask", "caption": "Keep the answer",
+		  "formula": { "body": "[#Ai1.ResponseText#]", "resultProcessParameter": "Answer" } }
+		""";
+
 	private static string EndJson(string name) => $$"""{ "name": "{{name}}", "type": "endEvent" }""";
 
 	/// <summary>A Call Creatio.ai element with the given <c>creatioAi</c> block.</summary>
@@ -857,6 +888,16 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		(block["inputs"] as JsonArray ?? []).OfType<JsonObject>()
 			.Should().ContainSingle(input => Text(input, "name") == name,
 				because: $"the Sub-agent declares the input {name}; the inputs read: {TimerStartE2ESupport.Json(block["inputs"])}").Which;
+
+	/// <summary>The stored UId of an element's parameter, as describe reports it, without braces.</summary>
+	private static string ParameterUId(JsonObject element, string name) {
+		JsonObject parameter = (element["parameters"] as JsonArray ?? []).OfType<JsonObject>()
+			.Should().ContainSingle(candidate => Text(candidate, "name") == name,
+				because: $"the element declares the parameter {name}").Which;
+		string uId = (Text(parameter, "uid") ?? string.Empty).Trim('{', '}');
+		uId.Should().NotBeNullOrWhiteSpace(because: $"describe reports the UId of the parameter {name}");
+		return uId;
+	}
 
 	private static List<JsonObject> FileSlots(JsonObject block) {
 		block["files"].Should().BeOfType<JsonArray>(

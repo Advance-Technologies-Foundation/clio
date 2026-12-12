@@ -35,16 +35,19 @@ Run: `dotnet test clio.tests/clio.tests.csproj -f net10.0 --filter "TestCategory
 
 Class `CallCreatioAiElementToolE2ETests`; TC-I-07 in `ListUserTasksToolE2ETests` (hermetic). Every stand case skips
 with an explicit reason on a stand without CrtCopilot (`ExecuteIntentUserTask`). The Sub-agents the cases call are
-their own fixtures, created through the Creatio.ai designer service on first use and reused afterwards
-(`CallCreatioAiSubAgentFixtures`): `UsrClioE2eSubAgentRecords` (Workflows, Active, a collection and a text input),
-`UsrClioE2eSubAgentAddress` (Workflows, with outputs, for TC-I-04) and `UsrClioE2eSubAgentChat` (Prompt agents, for
-TC-I-02); no product Sub-agent package is needed. Every case builds its own processes and removes them in `finally`;
-the fixture Sub-agents are kept. Strictly sequential.
+their own fixtures, created through the Creatio.ai designer service on first use, reused afterwards, and re-saved
+when the stand holds one with another type, Where to use, status or parameters (`CallCreatioAiSubAgentFixtures`):
+`UsrClioE2eSubAgentRecords` (Workflows, Active, a collection and a text input), `UsrClioE2eSubAgentAddress`
+(Workflows, Active, with outputs, for TC-I-04), `UsrClioE2eSubAgentChat` (Prompt agents, Deactivated so the chat never
+offers it, for TC-I-02) and `UsrClioE2eSubAgentOff` (Workflows, Deactivated, for TC-I-02); no product Sub-agent package
+is needed. A failed create or re-save is checked again before the case fails (a concurrent run may have done it), and
+a fixture that can be neither created nor re-saved fails the case with the designer method and its answer. Every case
+builds its own processes and removes them in `finally`; the fixture Sub-agents are kept. Strictly sequential.
 
 | ID | What |
 |---|---|
-| TC-I-01 | Read data collection -> callCreatioAi with the collection and a text input mapped -> conditional flow on `ExecutedSuccessfully` and a default flow; describe reads the block; replaying the described block changes nothing |
-| TC-I-02 | An unknown Sub-agent (candidates listed) and a Prompt-agents skill (wrong mode) are refused; nothing created |
+| TC-I-01 | Read data collection -> callCreatioAi with the collection and a text input mapped -> conditional flow on `ExecutedSuccessfully` to a Formula reading the element's `ResponseText`, and a default flow; describe reads the block and the Formula's reference to the output; replaying the described block changes nothing |
+| TC-I-02 | An unknown Sub-agent (candidates listed), a Prompt-agents skill (the wrong-mode reason among the failing conditions) and a deactivated Workflows-mode Sub-agent (inactive) are refused; nothing created |
 | TC-I-03 | Collection mapping refusals; nothing created |
 | TC-I-04 | Retarget guard (a reader of a removed parameter), same-agent no-op, `resync: true`; describe round trip |
 | TC-I-05 | validate-process-graph accepts the described graph, no UNKNOWN for `callcreatioai` |

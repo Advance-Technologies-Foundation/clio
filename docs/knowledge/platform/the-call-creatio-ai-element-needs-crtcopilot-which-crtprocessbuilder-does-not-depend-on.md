@@ -15,7 +15,10 @@ reads `SysSchema` first and `Assert.Ignore`s every case without the task. The Su
 product ones: Studio carries CrtCopilot but not CrtCaseKnowledgeCopilot or CrtCustomer360AI, so cases that called
 `GenerateCaseResolutionSuggestions` all skipped there. The cases create their own Sub-agents through
 `CopilotIntentSchemaDesignerService` (`CreateNewSchema` with a fixed UId, then `SaveSchema`) and reuse them by code
-afterwards; a present fixture is never re-saved, so one whose shape must change needs a new code. The parity case
+afterwards; a present fixture is read back through `GetSchema` and re-saved when its type, Where to use, status or
+parameter names differ from the fixture's, so a shape change needs no new code. Only the two fixtures the cases call
+successfully are Active: the Prompt-agents (Chat) fixture is Deactivated, because an Active Chat skill left on a
+shared stand is one Creatio.ai chat can route real users' prompts to. The parity case
 still needs the designer-built fixture process and skips without it. The run case also needs `McpE2E:AllowDestructiveMcpTests` and an AI service URL; an instance still waiting after the timeout
 (no working AI service) is Ignored, not failed.
 
