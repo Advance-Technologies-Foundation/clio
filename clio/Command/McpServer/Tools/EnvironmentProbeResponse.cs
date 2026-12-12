@@ -20,9 +20,13 @@ namespace Clio.Command.McpServer.Tools;
 /// <c>false</c> with <c>Success=false</c> means a transient/transport failure — a gate must
 /// degrade to a warning, never block a write on a backend hiccup. Omitted (<c>null</c>) when
 /// the probe has no resolution phase (e.g. a pure list probe), or when the call was refused
-/// before any resolution because of its own arguments (missing, blank, unknown or contradictory
-/// arguments, or an environment name that is not registered) — the caller fixes the arguments;
-/// retrying the same call fails the same way.</item>
+/// before the environment was asked: missing, blank, unknown or contradictory arguments, or an
+/// environment that cannot be resolved locally (an <see cref="EnvironmentResolutionException"/>:
+/// an unregistered environment name, a broken clio settings file, a settings file written by a
+/// newer clio, or a refused credential passthrough). The caller does what the error names first —
+/// fixes the arguments, registers the environment or repairs the settings file; after a newer clio
+/// wrote the settings file, the resident clio process is restarted and the SAME call then
+/// succeeds. Retrying the same call without that fix fails the same way.</item>
 /// <item><see cref="Error"/> — human-readable failure detail; on an ambiguous resolution it
 /// carries the candidate list so the agent can ask the user instead of guessing.</item>
 /// </list>

@@ -46,9 +46,13 @@ public sealed class GetTargetPackageTool(
 		"and never invent one. On success=false with resolutionFailed=true the environment answered and there " +
 		"is no usable target — relay the error and ask the user for another package; with " +
 		"resolutionFailed=false the environment could not be asked, so retry instead of reporting that there " +
-		"is no target package. With resolutionFailed omitted the call itself was refused (an argument is missing, " +
-		"blank, unknown or contradictory, or environment-name is not a registered environment): fix the arguments " +
-		"as the error says, never retry the same call. package-name is accepted as package, with a warning.")]
+		"is no target package. With resolutionFailed omitted the call was refused before the environment was asked: " +
+		"an argument is missing, blank, unknown or contradictory, or the environment cannot be resolved locally " +
+		"(environment-name is not registered, or clio's settings file is unusable). Do what the error says before " +
+		"calling again - fix the argument, register the environment, or repair the settings file it names; when it " +
+		"says a newer clio wrote the settings file, ask the user to restart the resident clio process (the MCP " +
+		"session), then retry the same call. Otherwise never retry the same call unchanged. package-name is accepted " +
+		"as package, with a warning.")]
 	public GetTargetPackageResponse GetTargetPackage(
 		[Description("Parameters: environment-name (required); package (optional — the package the user named; omit to resolve the environment's CurrentPackageId package; a blank value is refused).")]
 		[Required] GetTargetPackageArgs args) {
@@ -89,8 +93,9 @@ public sealed class GetTargetPackageTool(
 				};
 			},
 			error => EnvironmentNotAsked(error, warnings),
-			// An environment-name that resolves to no registered environment fails the same way on every retry, so
-			// it is the caller's argument to fix, not a failed read: resolutionFailed is omitted.
+			// An environment that cannot be resolved locally (an unregistered name, an unusable settings file, a
+			// settings file a newer clio wrote) is not a failed read of the environment: no retry of the same call
+			// helps until the caller or the user fixes what the error names, so resolutionFailed is omitted.
 			error => ArgumentRefusal(error, warnings));
 	}
 

@@ -476,6 +476,29 @@ public class GetTargetPackageToolTests {
 			because: "the environment was never asked, so the agent must not report that no target package exists");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps an EnvironmentResolutionException thrown from inside the executor non-definitive instead of reporting it as an argument refusal, because the call's own environment-name did resolve; only the resolution step is split off.")]
+	public void GetTargetPackage_ShouldNotTreatAnExecutorEnvironmentResolutionFailure_AsAnArgumentRefusal() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }) {
+			ThrowOnRun = new EnvironmentResolutionException("Environment with key 'second' not found.")
+		};
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(new GetTargetPackageArgs(EnvironmentName: EnvironmentName));
+
+		// Assert
+		resolvedCommand.CapturedOptions.Should().NotBeNull(
+			because: "the call's own environment resolved, so the executor ran and threw");
+		response.Success.Should().BeFalse(because: "the executor failed");
+		response.ResolutionFailed.Should().BeFalse(
+			because: "a failure inside the executor goes to onFailure, not to the argument-refusal callback");
+		response.Error.Should().Contain("'second' not found", because: "the executor's redacted message is relayed");
+	}
+
 	private static GetTargetPackageTool CreateTool(FakeGetTargetPackageCommand resolvedCommand) {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
@@ -501,9 +524,15 @@ public class GetTargetPackageToolTests {
 
 		public GetTargetPackageOptions CapturedOptions { get; private set; }
 
+		// Thrown from inside the executor, after the call's own environment resolved.
+		public Exception ThrowOnRun { get; init; }
+
 		public override bool TryGetTargetPackage(
 			GetTargetPackageOptions options, out GetTargetPackageResponse response) {
 			CapturedOptions = options;
+			if (ThrowOnRun is not null) {
+				throw ThrowOnRun;
+			}
 			response = _response;
 			return _response.Success;
 		}

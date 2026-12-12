@@ -1142,10 +1142,13 @@ take a single `args` object with kebab-case fields.
   lands in one package.
   On failure it separates a definitive answer (`resolutionFailed: true` — absent, locked, or no current
   package; ask the user for another one) from an unreachable environment (`resolutionFailed: false` —
-  retry; never report that no target package exists). A refusal of the call's own arguments (missing,
-  blank, unknown or contradictory, or an `environment-name` that is not a registered environment) omits
-  `resolutionFailed`: fix the arguments, do not retry the same call. Only an omitted `package` resolves the
-  current package; a blank `package` is refused.
+  retry; never report that no target package exists). A call refused before the environment was asked
+  omits `resolutionFailed`: an argument is missing, blank, unknown or contradictory, or the environment
+  cannot be resolved locally (an `environment-name` that is not registered, or an unusable clio settings
+  file). Do what the error names before calling again: fix the argument, register the environment, or
+  repair the settings file. When the error says a newer clio wrote the settings file, the file is intact:
+  restart the resident clio process (the MCP session), then retry the same call. Only an omitted `package`
+  resolves the current package; a blank `package` is refused.
   `package-name` - the key the tool returns, and the one `create-business-process` takes - is accepted as
   `package` with a warning in `warnings` (also `packageName` / `package_name`); a blank value, two spellings,
   or one next to `package` is refused.

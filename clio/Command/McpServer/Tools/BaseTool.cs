@@ -214,6 +214,12 @@ public abstract class BaseTool<T>(
 	/// <paramref name="onEnvironmentUnresolved"/>, every other failure to <paramref name="onFailure"/>. Retrying
 	/// the same call cannot fix the former, so a tool that tells its caller to retry on a failure needs the split.
 	/// Both callbacks receive redacted text.
+	/// <para>
+	/// The split covers the call's OWN environment resolution only. An
+	/// <see cref="EnvironmentResolutionException"/> thrown from inside <paramref name="executor"/> - for example
+	/// while it resolves a second environment - goes to <paramref name="onFailure"/>, like any other executor
+	/// failure: the caller's environment-name did resolve, so reporting it as an argument refusal would be wrong.
+	/// </para>
 	/// </summary>
 	private protected TResponse ExecuteResolved<TCommand, TResponse>(
 		T options,
@@ -234,7 +240,15 @@ public abstract class BaseTool<T>(
 		// parameterless overload would key on the fallback and leave the resolved container evictable mid-call.
 		return ExecuteWithCleanLog(options as EnvironmentOptions, () => {
 			try {
-				ResolvedCall<TCommand> resolved = ResolveCall<TCommand>(options);
+				ResolvedCall<TCommand> resolved;
+				try {
+					resolved = ResolveCall<TCommand>(options);
+				}
+				catch (EnvironmentResolutionException ex) when (onEnvironmentUnresolved is not null) {
+					// Only the call's own resolution step is split off; an executor failure of the same type
+					// falls through to onFailure below.
+					return onEnvironmentUnresolved(SensitiveErrorTextRedactor.Redact(ex.Message));
+				}
 				return executor(resolved.Command, resolved.GateResolution);
 			}
 			catch (CreatioVersionRequirementException ex) {
@@ -242,9 +256,6 @@ public abstract class BaseTool<T>(
 				// every other MCP result, so it needs the same uniform redaction McpToolErrorFilter applies —
 				// an inner-most data/HTTP/DB message routinely carries a target URI/host or credential value.
 				return onFailure(SensitiveErrorTextRedactor.Redact($"{ex.Message} [{ex.ErrorCode}]"));
-			}
-			catch (EnvironmentResolutionException ex) when (onEnvironmentUnresolved is not null) {
-				return onEnvironmentUnresolved(SensitiveErrorTextRedactor.Redact(ex.Message));
 			}
 			catch (Exception ex) {
 				return onFailure(SensitiveErrorTextRedactor.Redact(ex.Message));
