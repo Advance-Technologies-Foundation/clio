@@ -29,6 +29,16 @@ namespace Clio.Command.McpServer.Tools;
 /// still comes back with the server's own error, as before. Expression contents and subqueries inside expressions are
 /// not inspected.
 /// </para>
+/// <para>
+/// One valid shape still loses part of the query: a group that carries comparison members next to its
+/// <c>items</c>. The server builds the group from <c>items</c> only and ignores the comparison, so the query runs
+/// without that condition. It is not refused - the server does build it - but it is reported as a warning.
+/// </para>
+/// <para>
+/// The walk recurses once per filter level and has no depth guard of its own: every caller hands it a
+/// <see cref="JsonElement"/> read by System.Text.Json with its default maximum depth of 64, and each filter level
+/// costs at least one JSON level, so the recursion is never deeper than the parser already allowed.
+/// </para>
 /// </remarks>
 internal static class ExecuteEsqFilterValidator {
 
@@ -43,8 +53,11 @@ internal static class ExecuteEsqFilterValidator {
 	private const string RightExpressionsMember = "rightExpressions";
 	private const string SubFiltersMember = "subFilters";
 
-	// Deep enough for any real filter tree; a deeper one is refused instead of risking the stack.
-	private const int MaxDepth = 64;
+	// Comparison members a filter group does not read: sent next to 'items', they are ignored by the server.
+	private static readonly string[] ComparisonMembers = [
+		LeftExpressionMember, RightExpressionMember, RightExpressionsMember, "rightLessExpression",
+		"rightGreaterExpression"
+	];
 
 	/// <summary>A filter group holding one comparison, the shape every refusal points at.</summary>
 	internal const string GroupExample =
@@ -80,23 +93,27 @@ internal static class ExecuteEsqFilterValidator {
 	/// there are none or every enabled filter has a buildable shape.
 	/// </summary>
 	/// <param name="query">The SelectQuery object.</param>
-	internal static string? Validate(JsonElement query) {
+	/// <param name="warnings">
+	/// Buildable shapes that still lose part of the query (a group carrying a comparison next to its
+	/// <c>items</c>), found before the walk stopped; empty when there are none. Set on a refusal too, so the
+	/// caller can report them together.
+	/// </param>
+	internal static string? Validate(JsonElement query, out IReadOnlyList<string> warnings) {
+		List<string> found = [];
+		warnings = found;
 		if (query.ValueKind != JsonValueKind.Object
 			|| !TryGetMember(query, "filters", out JsonElement filters)
 			|| filters.ValueKind == JsonValueKind.Null) {
 			return null;
 		}
-		string? problem = CheckFilter(filters, "query.filters", 0);
+		string? problem = CheckFilter(filters, "query.filters", found);
 		return problem is null
 			? null
 			: $"{problem} Nothing was executed. A filter group looks like {GroupExample}; groups nest the same way "
 				+ "(get-guidance name=esq-filters).";
 	}
 
-	private static string? CheckFilter(JsonElement filter, string path, int depth) {
-		if (depth > MaxDepth) {
-			return $"'{path}' nests filters deeper than {MaxDepth} levels.";
-		}
+	private static string? CheckFilter(JsonElement filter, string path, List<string> warnings) {
 		if (filter.ValueKind != JsonValueKind.Object) {
 			return $"'{path}' must be a filter object, not {Describe(filter)}.";
 		}
@@ -113,8 +130,8 @@ internal static class ExecuteEsqFilterValidator {
 			return $"'{path}.filterType' is {Render(kindElement)}, which is not a filter kind. Use {ValidKinds}.";
 		}
 		return kind == FilterGroup
-			? CheckGroup(items, hasItems, looksLikeComparison, path, depth)
-			: CheckLeaf(filter, kind, path, depth);
+			? CheckGroup(filter, items, hasItems, looksLikeComparison, path, warnings)
+			: CheckLeaf(filter, kind, path, warnings);
 	}
 
 	private static string MissingKindAdvice(bool hasItems, bool looksLikeComparison) {
@@ -127,7 +144,8 @@ internal static class ExecuteEsqFilterValidator {
 			: $"set it to one of {ValidKinds}.";
 	}
 
-	private static string? CheckGroup(JsonElement items, bool hasItems, bool looksLikeComparison, string path, int depth) {
+	private static string? CheckGroup(JsonElement group, JsonElement items, bool hasItems, bool looksLikeComparison,
+		string path, List<string> warnings) {
 		if (!hasItems) {
 			return looksLikeComparison
 				? $"'{path}' is a filter group (filterType 6) but carries a comparison (leftExpression/rightExpression) "
@@ -139,16 +157,32 @@ internal static class ExecuteEsqFilterValidator {
 		if (items.ValueKind != JsonValueKind.Object) {
 			return $"'{path}.items' must be a map of named filters {{\"<key>\":{{...}}}}, not {Describe(items)}.";
 		}
+		if (IgnoredComparisonWarning(group, path) is { } ignored) {
+			warnings.Add(ignored);
+		}
 		foreach (JsonProperty item in items.EnumerateObject()) {
 			string itemPath = $"{path}.items.{McpToolArgumentSupport.DescribeCallerKey(item.Name)}";
-			if (CheckFilter(item.Value, itemPath, depth + 1) is { } problem) {
+			if (CheckFilter(item.Value, itemPath, warnings) is { } problem) {
 				return problem;
 			}
 		}
 		return null;
 	}
 
-	private static string? CheckLeaf(JsonElement filter, int kind, string path, int depth) {
+	// A group is built from its items only (CreateFilterGroupFilter), so comparison members next to them are dropped.
+	private static string? IgnoredComparisonWarning(JsonElement group, string path) {
+		List<string> carried = ComparisonMembers
+			.Where(member => TryGetMember(group, member, out JsonElement value) && value.ValueKind != JsonValueKind.Null)
+			.Select(member => $"'{member}'")
+			.ToList();
+		return carried.Count == 0
+			? null
+			: $"'{path}' is a filter group (filterType 6): the DataService builds it from 'items' only and ignores its "
+				+ $"{string.Join(", ", carried)}, so the query runs without that comparison. Move the comparison into "
+				+ $"'{path}.items' as its own filter with \"filterType\":1.";
+	}
+
+	private static string? CheckLeaf(JsonElement filter, int kind, string path, List<string> warnings) {
 		List<string> missing = RequiredMembers[kind]
 			.Where(member => !TryGetMember(filter, member, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
 			.Select(member => $"'{member}'")
@@ -162,7 +196,7 @@ internal static class ExecuteEsqFilterValidator {
 		}
 		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter) && TryGetMember(filter, SubFiltersMember, out JsonElement subFilters)
 			&& subFilters.ValueKind != JsonValueKind.Null) {
-			return CheckFilter(subFilters, $"{path}.{SubFiltersMember}", depth + 1);
+			return CheckFilter(subFilters, $"{path}.{SubFiltersMember}", warnings);
 		}
 		return null;
 	}

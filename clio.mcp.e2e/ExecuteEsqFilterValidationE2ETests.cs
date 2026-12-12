@@ -88,6 +88,28 @@ public sealed class ExecuteEsqFilterValidationE2ETests : McpContractFixtureBase 
 			because: "a well-formed filter must pass the check and fail only where the environment is resolved");
 	}
 
+	[Test]
+	[AllureTag(ExecuteEsqTool.ToolName)]
+	[AllureName("execute-esq warns that a comparison next to a group's items is ignored")]
+	[AllureDescription("Sends a group carrying leftExpression/rightExpression next to its items through the real MCP server and verifies it passes the filter check, reaches the (unregistered) environment, and still carries the warning naming the group.")]
+	[Description("execute-esq lets a group with a comparison next to its items through, with a warning naming query.filters that the comparison is ignored.")]
+	public async Task ExecuteEsq_Should_Warn_That_A_Comparison_Next_To_Items_Is_Ignored() {
+		// Arrange
+		await using var arrange = Arrange(TimeSpan.FromMinutes(3));
+		string filters = "{\"filterType\":6,\"comparisonType\":3,\"leftExpression\":" + Left
+			+ ",\"rightExpression\":" + Right + ",\"items\":{}}";
+
+		// Act
+		ExecuteEsqResponse response = await CallAsync(arrange, filters, out string environmentName);
+
+		// Assert
+		response.Error.Should().Contain(environmentName,
+			because: "the group is buildable, so it must pass the check and fail only where the environment is resolved");
+		response.Warnings.Should().ContainSingle(because: "the ignored comparison is reported even when the call later fails")
+			.Which.Should().Contain("'query.filters' is a filter group (filterType 6)",
+				because: "the warning names the group whose comparison the DataService would drop");
+	}
+
 	private static Task<ExecuteEsqResponse> CallAsync(ArrangeContext arrange, string filters, out string environmentName) {
 		environmentName = $"missing-esq-filter-env-{Guid.NewGuid():N}";
 		JsonElement query = JsonDocument.Parse("{\"rootSchemaName\":\"Contact\",\"operationType\":0,\"allColumns\":false,"

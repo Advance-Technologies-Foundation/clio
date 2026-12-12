@@ -201,8 +201,12 @@ public sealed class ExecuteEsqFilterValidationTests {
 		+ "\"subFilters\":{\"filterType\":6,\"items\":{\"byName\":" + Compare + "}}}}}")]
 	[TestCase("{\"filterType\":6,\"FilterType\":1,\"comparisonType\":3,\"leftExpression\":" + Left
 		+ ",\"rightExpression\":" + Right + "}")]
+	[TestCase("{\"filterType\":\"6\",\"items\":{\"byName\":" + Compare + "}}")]
+	[TestCase("{\"filterType\":6,\"items\":{\"hasActivity\":{\"filterType\":5,\"comparisonType\":15,"
+		+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"[Activity:Contact].Id\"},"
+		+ "\"subFilters\":{\"isEnabled\":false,\"items\":[]}}}}")]
 	[Category("Unit")]
-	[Description("Sends unchanged every filter shape the DataService builds, and the shapes a lenient binder may accept: groups, an empty group, a root comparison, a filterType written as its name, nested groups, an in filter, a between filter, an exists filter with subFilters, a disabled malformed item or root (isEnabled as false or as text), and a member sent twice in two cases where the last one makes it buildable.")]
+	[Description("Sends unchanged every filter shape the DataService builds, and the shapes a lenient binder may accept: groups, an empty group, a root comparison, a filterType written as its name or as a numeric string, nested groups, an in filter, a between filter, an exists filter with subFilters, a disabled malformed item, root or subFilters (isEnabled as false or as text), and a member sent twice in two cases where the last one makes it buildable.")]
 	public void Execute_ShouldSendABuildableFilterUnchanged(string filters) {
 		// Arrange
 		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
@@ -222,8 +226,14 @@ public sealed class ExecuteEsqFilterValidationTests {
 	[TestCase("{\"filterType\":4,\"comparisonType\":3,\"leftExpression\":" + Left + ",\"rightExpressions\":" + Right + "}",
 		"'query.filters.rightExpressions' must be an array of expressions, not an object")]
 	[TestCase("{\"filterType\":2,\"isNull\":true}", "'query.filters' is a filter of kind 2 but has no 'leftExpression'")]
+	[TestCase("{\"filterType\":7,\"comparisonType\":15}", "'query.filters' is a filter of kind 7 but has no 'segmentFilterOptions'")]
+	[TestCase("{\"filterType\":6,\"items\":{\"hasActivity\":{\"filterType\":5,\"comparisonType\":15,"
+		+ "\"subFilters\":{\"filterType\":6,\"items\":{}}}}}",
+		"'query.filters.items.hasActivity' is a filter of kind 5 but has no 'leftExpression'")]
+	[TestCase("{\"filterType\":6,\"items\":{\"empty\":null}}",
+		"'query.filters.items.empty' must be a filter object, not null")]
 	[Category("Unit")]
-	[Description("Refuses a between, in or is-null filter that lacks a member its kind needs, naming the path and the member.")]
+	[Description("Refuses a between, in, is-null, segment or exists filter that lacks a member its kind needs, and a null item inside a group's items, naming the path and what is missing or wrong.")]
 	public void Execute_ShouldRefuseAFilterMissingAMemberItsKindNeeds(string filters, string expected) {
 		// Arrange
 		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
@@ -253,6 +263,89 @@ public sealed class ExecuteEsqFilterValidationTests {
 		client.ReceivedCalls().Should().BeEmpty(because: "the malformed filter must be refused before anything is sent");
 		response.Error.Should().NotContain(digits, because: "the echoed value is capped like a caller key");
 		response.Error!.Length.Should().BeLessThan(2000, because: "the refusal must not grow with the caller's number");
+	}
+
+	[TestCase("{\"filterType\":6,\"comparisonType\":3,\"leftExpression\":" + Left + ",\"rightExpression\":" + Right
+		+ ",\"items\":{}}", "'query.filters'")]
+	[TestCase("{\"filterType\":6,\"items\":{\"inner\":{\"filterType\":6,\"leftExpression\":" + Left
+		+ ",\"rightExpression\":" + Right + ",\"items\":{\"byName\":" + Compare + "}}}}", "'query.filters.items.inner'")]
+	[Category("Unit")]
+	[Description("Runs a filter group that carries a comparison next to its items, since the DataService builds it, and warns with the group's path that the comparison is ignored and belongs inside items.")]
+	public void Execute_ShouldWarn_WhenAGroupCarriesAComparisonNextToItsItems(string filters, string path) {
+		// Arrange
+		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
+		ExecuteEsqArgs args = Args(filters);
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the DataService builds the group from its items, so it runs: {response.Error}");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), args.Query.GetRawText(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<int>());
+		response.Warnings.Should().ContainSingle(because: "exactly one group carries an ignored comparison")
+			.Which.Should().Contain($"{path} is a filter group (filterType 6)",
+				because: "the warning must name the group whose comparison is lost");
+		response.Warnings![0].Should().Contain("ignores its 'leftExpression', 'rightExpression'",
+			because: "the agent must learn which members the DataService did not read");
+		response.Warnings[0].Should().Contain("Move the comparison into", because: "the warning must say where it belongs");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Omits the warnings field for a plain filter group, so a canonical query answers exactly as before.")]
+	public void Execute_ShouldNotWarn_WhenAGroupCarriesOnlyItems() {
+		// Arrange
+		(ExecuteEsqTool tool, _) = BuildTool();
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args("{\"filterType\":6,\"items\":{\"byName\":" + Compare + "}}"));
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the filter is well formed: {response.Error}");
+		response.Warnings.Should().BeNull(because: "there is nothing to note about a canonical query");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps the unknown-member warning when the filter check refuses the query, so the agent fixes both in one retry.")]
+	public void Execute_ShouldKeepAShapeWarning_WhenTheFilterIsRefused() {
+		// Arrange
+		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
+		ExecuteEsqArgs args = new() {
+			EnvironmentName = "dev",
+			Query = JsonDocument.Parse("{\"rootSchemaName\":\"Account\",\"operationType\":0,\"someFutureFlag\":true,"
+				+ "\"filters\":{\"filterType\":6}}").RootElement.Clone()
+		};
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a group without items cannot be built");
+		client.ReceivedCalls().Should().BeEmpty(because: "the malformed filter must be refused before anything is sent");
+		response.Warnings.Should().ContainSingle(because: "the unknown member found before the refusal must not be lost")
+			.Which.Should().Contain("'someFutureFlag'", because: "the warning names the member");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps the ignored-comparison warning of an outer group when a filter inside its items is refused.")]
+	public void Execute_ShouldKeepAnIgnoredComparisonWarning_WhenANestedFilterIsRefused() {
+		// Arrange
+		(ExecuteEsqTool tool, IApplicationClient client) = BuildTool();
+		string filters = "{\"filterType\":6,\"leftExpression\":" + Left + ",\"rightExpression\":" + Right
+			+ ",\"items\":{\"broken\":{\"filterType\":1,\"leftExpression\":" + Left + "}}}";
+
+		// Act
+		ExecuteEsqResponse response = tool.Execute(Args(filters));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the nested comparison has no rightExpression");
+		client.ReceivedCalls().Should().BeEmpty(because: "the malformed filter must be refused before anything is sent");
+		response.Error.Should().Contain("'query.filters.items.broken'", because: "the refusal names the nested path");
+		response.Warnings.Should().ContainSingle(because: "the outer group's ignored comparison was found before the refusal")
+			.Which.Should().Contain("'query.filters' is a filter group", because: "the warning names the outer group");
 	}
 
 	private static ExecuteEsqArgs Args(string filters) => new() {
