@@ -52,11 +52,11 @@ public sealed class SendChatMessageElementToolE2ETests {
 
 	/// <summary>
 	/// The CrtProcessBuilder the fixture runs against. The <c>chatMessage</c> block arrived in 1.6.6.186, but the pin is
-	/// the create/modify floor this clio enforces (1.6.6.267, the Call Creatio.ai element): below it clio refuses create and modify,
+	/// the create/modify floor this clio enforces (1.6.6.268, the Call Creatio.ai element): below it clio refuses create and modify,
 	/// so a lower pin would fail the cases instead of Ignoring them. Raise it with that floor or when a case starts
 	/// asserting newer package behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.267";
+	private const string MinimumPackageVersion = "1.6.6.268";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Send chat message element";

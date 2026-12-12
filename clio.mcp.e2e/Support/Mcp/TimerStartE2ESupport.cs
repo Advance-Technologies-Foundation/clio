@@ -31,7 +31,7 @@ internal static class TimerStartE2ESupport {
 	/// element, its <c>timer</c> block and <c>setTimer</c> - also the create and modify floor. Below it every case is
 	/// Ignored.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.267";
+	internal const string MinimumPackageVersion = "1.6.6.268";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Timer start element";

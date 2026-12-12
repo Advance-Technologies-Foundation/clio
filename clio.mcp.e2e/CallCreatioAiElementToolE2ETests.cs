@@ -54,12 +54,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	private const string NewVersionToolName = ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName;
 
 	/// <summary>
-	/// The CrtProcessBuilder the fixture runs against. The creatioAi block was first released in 1.6.6.267, which is also the
+	/// The CrtProcessBuilder the fixture runs against. The creatioAi block was first released in 1.6.6.268, which is also the
 	/// create/modify floor this clio enforces: below it clio refuses create and modify, so a lower pin would fail the
 	/// cases instead of Ignoring them. Raise it with that floor or when a case starts asserting newer package
 	/// behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.267";
+	private const string MinimumPackageVersion = "1.6.6.268";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Call Creatio.ai element";

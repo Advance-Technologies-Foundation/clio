@@ -29,7 +29,7 @@ ENG-91849 added `"timerstart"`, the Timer start's build token (CrtProcessBuilder
 `starteventtimer` arm: every start token is an exact match (no prefix or suffix arm covers starts, `signalstart` has
 its own entry too), so a start token the table does not list resolves to `Unknown`.
 
-ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.267), to the
+ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.268), to the
 user-task arm beside `"sendchatmessage"`; its data-id `ExecuteIntentUserTask` ends in the suffix and needs no entry.
 
 **Why it is this way** — two vocabularies meet here. The canvas emits camelCase data-ids; create,

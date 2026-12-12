@@ -5580,8 +5580,8 @@ stories:
       - story-eng-108506-call-creatio-ai-element-3
     note: >-
       ENG-108506 Call Creatio.ai (Sub-agent) element. Owner decisions Q1-Q15 and Q8c on 2026-12-11. Three PRs
-      (package, knowledge, clio); the BMAD set ships in the clio PR. Floor 1.6.6.267 (1.6.6.265 burned: CRLF
-      entries). Merge order (human merges): package -> knowledge -> clio.
+      (package, knowledge, clio); the BMAD set ships in the clio PR. Floor 1.6.6.268 (1.6.6.265 burned: CRLF
+      entries; 1.6.6.266 and 1.6.6.267 tagged, never released). Merge order (human merges): package -> knowledge -> clio.
   - id: story-eng-108506-call-creatio-ai-element-2
     title: "Call Creatio.ai element: modify in place (retarget, re-sync, status branches)"
     feature: "eng-108506-call-creatio-ai-element"

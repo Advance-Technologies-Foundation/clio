@@ -61,8 +61,9 @@ a package outside the dependency closure is a notice (Q12).
 `foreign` and the `files` read-backs are describe-only, tolerated by clio's key check. When the stored Sub-agent no
 longer resolves, `found: false` and `inSync`/`selectable` are null ("unknown").
 
-**D10 - clio floor 1.6.6.267.** Create, modify and modify-as-new-version require the cut that carries the block. The
-first tagged cut, 1.6.6.265, is burned: its archive carried two files with CRLF entries.
+**D10 - clio floor 1.6.6.268.** Create, modify and modify-as-new-version require the cut that carries the block. The
+first tagged cut, 1.6.6.265, is burned: its archive carried two files with CRLF entries. 1.6.6.266 and 1.6.6.267 were
+tagged and never released; 1.6.6.268 adds the case-variant resolution by `agentUId` and the core-reuse fixes.
 
 ## Consequences
 
