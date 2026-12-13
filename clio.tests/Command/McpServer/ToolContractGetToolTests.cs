@@ -2063,8 +2063,9 @@ public sealed class ToolContractGetToolTests {
 			.ToHashSet(StringComparer.Ordinal);
 		contractFields.Should().BeEquivalentTo(mcpEnvelopeProperties,
 			because: "the published get-page contract must describe exactly the properties the response type can serialize - the drift between them is the defect reported in issue #1185");
-		contractFields.Should().NotContain("raw",
-			because: "the successful MCP envelope materializes the editable body at files.bodyFile instead of returning raw.body");
+		pageGetContract.OutputContract.Fields.Should().Contain(field =>
+				field.Name == "raw" && field.Description.Contains("schema-uid"),
+			because: "raw.body is returned inline only by the exact layer read (ENG-109662); the default read materializes it at files.bodyFile");
 		contractFields.Should().NotContain("bundle",
 			because: "the successful MCP envelope materializes the merged bundle at files.bundleFile instead of inlining it");
 		pageGetContract.OutputContract.Fields.Should().Contain(field =>

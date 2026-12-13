@@ -321,6 +321,13 @@ add the `action` verb (`modify` or `remove`). To add columns, drop the read/crea
 and when no caption is present the `en-US` value is derived from the column name — or send explicit
 `update-operations` with `action: "add"`, which follows the same auto-derivation.
 
+## Copying Behavior
+
+- A column that `create-entity`, `create-lookup` or `update-entity` adds is copied when a user copies a record, as in Creatio. `cloneable: false` switches that off.
+- A column added with auto-numbering (default source `Sequence`) is not copied unless `cloneable: true` is sent. When you make an existing column auto-numbered, send `cloneable: false` with it: a modify keeps the stored value.
+- An existing column keeps its stored value: a different `cloneable` in `columns` doesn't make `create-entity` change the column. It is applied only together with a changed `type`. To change it on its own, send a `modify` entry in `update-operations`.
+- `get-app-info` doesn't report `cloneable`. Read it with [get-entity-schema-column-properties](get-entity-schema-column-properties.md).
+
 ## Masking Behavior
 
 - `update-operations` can include `masked` for `Text` and `SecureText` columns.

@@ -315,6 +315,7 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			ColumnName: column.ResolveName() ?? string.Empty,
 			Type: column.ResolveType(),
 			ReferenceSchemaName: column.ResolveReferenceSchemaName(),
-			IsRequired: column.ResolveRequired());
+			IsRequired: column.ResolveRequired(),
+			Cloneable: column.Cloneable);
 	}
 }
