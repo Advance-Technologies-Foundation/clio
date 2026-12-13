@@ -777,6 +777,20 @@ internal sealed class EntitySchemaDesignerSupportTests {
 			because: "unresolved tokens that are equal after trim/case-normalization must compare equal via the string fallback");
 	}
 
+	[TestCase("Date", "8")]
+	[TestCase("time", "9")]
+	[TestCase("Float", "5")]
+	[Description("AreColumnTypesEquivalent accepts the platform's own name of a type clio doesn't write: a column made as Date in the designer reads back as \"8\", while clio writes Date as DateTime.")]
+	public void AreColumnTypesEquivalent_Should_Accept_Platform_Name_Of_Type_Clio_Does_Not_Write(string requestedType, string existingType) {
+		// Act
+		bool equivalent = EntitySchemaDesignerSupport.AreColumnTypesEquivalent(requestedType, existingType);
+
+		// Assert
+		equivalent.Should().BeTrue(because: "the column already has exactly the type that was asked for");
+	}
+
+	[TestCase("DateTime", "8")]
+	[TestCase("Time", "8")]
 	[TestCase("Text", "Integer")]
 	[TestCase("UsrCustomTypeA", "UsrCustomTypeB")]
 	[Description("AreColumnTypesEquivalent returns false for two genuinely different types (resolved or via the string fallback), so a real type divergence is NOT masked as satisfied (ENG-93807 review — guards the blank short-circuit does not over-reach).")]

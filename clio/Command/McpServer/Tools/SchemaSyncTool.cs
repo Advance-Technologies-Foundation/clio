@@ -123,6 +123,7 @@ public sealed class SchemaSyncTool(
 		"Reduces MCP round-trips and lock overhead compared to individual tool calls. " +
 		"Stops on first failure because subsequent operations may depend on earlier ones. " +
 		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. " +
+		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify'. So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
 		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe for rows without a 'Name' (a stable-Id, no-Name row PK-conflicts on replay). " +
 		"Transient network failures (DNS resolution, connection reset/refused, timeouts, gateway errors) are retried per operation " +
 		"(up to 3 attempts with short backoff) before the operation is failed. " +
@@ -340,7 +341,7 @@ public sealed class SchemaSyncTool(
 
 	/// <summary>
 	/// The OData change of a create-lookup/create-entity that converged: Id and every requested column must be
-	/// served, and the columns a reconcile modified in place cannot be confirmed by a read. A virtual or DB-view
+	/// served, and the inherited lookups a reconcile redirected cannot be confirmed by a read. A virtual or DB-view
 	/// entity is not probed (its read goes to a provider or a separately provisioned view, so a failed read would
 	/// not mean a stale model).
 	/// </summary>
@@ -354,13 +355,13 @@ public sealed class SchemaSyncTool(
 			&& (op.IsVirtual || op.IsDBView == true)) {
 			return null;
 		}
-		IEnumerable<string> retypedInPlace = changingPlan?.Outcome == SchemaConvergenceOutcome.Reconcile
+		IEnumerable<string> redirected = changingPlan?.Outcome == SchemaConvergenceOutcome.Reconcile
 			? changingPlan.ColumnsToModify
 				.Where(m => string.IsNullOrWhiteSpace(m.NewName) && SchemaSyncODataExpectations.ChangesContract(m))
 				.Select(m => m.ResolveColumnName()?.Trim()).OfType<string>()
 			: [];
 		return SchemaSyncODataExpectations.ForCreate(op.SchemaName, changingPlan is not null,
-			(op.Columns ?? []).Select(c => (c.ResolveName(), c.ResolveType())), retypedInPlace);
+			(op.Columns ?? []).Select(c => (c.ResolveName(), c.ResolveType())), redirected);
 	}
 
 	/// <summary>
@@ -825,8 +826,8 @@ public sealed class SchemaSyncTool(
 				currentPlan = convergenceService.Classify(target);
 				changingPlan = FirstChangingPlan(changingPlan, currentPlan);
 				if (currentPlan.Outcome == SchemaConvergenceOutcome.Collision) {
-					// Durable collision (cross-package or incompatible parent/kind), whether surfaced on the first
-					// read or a retry re-classify: return the distinct message-less CollisionExitCode so RunAttempts
+					// Durable collision (cross-package, incompatible parent/kind, or an existing column of another
+					// type), whether surfaced on the first read or a retry re-classify: return the distinct message-less CollisionExitCode so RunAttempts
 					// fails fast without retrying (a collision is not a transient fault). The structured collision
 					// result (success:false + outcome:collision + collision-info) is built after the loop from the
 					// captured currentPlan by BuildCollisionResult, keeping one contract shape for every collision.
@@ -935,7 +936,7 @@ public sealed class SchemaSyncTool(
 
 	// Builds the structured collision result shared by the pre-emptive collision gate and the retry
 	// re-classify path: success:false, outcome:collision, the user-friendly error, and collision-info naming
-	// the owning package (when the classifier resolved one). Keeps both paths on one contract shape.
+	// the owning package (none when only columns collide). Keeps both paths on one contract shape.
 	private SchemaSyncOperationResult BuildCollisionResult(
 		string operationName, string schemaName, SchemaConvergencePlan plan, string tenantKey) {
 		// Defense in depth: the classifier composes plan.Error from schema/package identifiers only, so there is
@@ -982,9 +983,8 @@ public sealed class SchemaSyncTool(
 				return createCommand.Execute(createOptions);
 			case SchemaConvergenceOutcome.Reconcile:
 				// Apply the full reconcile delta in a single UpdateEntitySchemaCommand batch: the missing
-				// columns as additive add operations plus the per-column modify operations the classifier
-				// surfaced for a present-but-different column (the modify write path converges the existing
-				// column's type here). CreateEntitySchemaCommand is never invoked here — it is create-only.
+				// columns as additive add operations plus the redirects of inherited lookups the request overrides.
+				// CreateEntitySchemaCommand is never invoked here — it is create-only.
 				List<UpdateEntitySchemaOperationArgs> reconcileOperations = [
 					.. plan.ColumnsToAdd.Select(CoerceColumnToAddOperation),
 					.. plan.ColumnsToModify
@@ -1031,8 +1031,8 @@ public sealed class SchemaSyncTool(
 			// transient-network-retry wrapper (ENG-93374). On a retry the columns are RE-READ: a
 			// transient/lost-response flap on the add/modify may have applied server-side, so the re-read
 			// recomputes an empty delta and the op converges IN-CALL to already-satisfied instead of failing on
-			// a spurious duplicate-add. The happy path still issues a single column read (attempt 1); the extra
-			// read happens only on the exception/retry path, and re-reading is side-effect-free.
+			// a spurious duplicate-add. The happy path issues a single column read (attempt 1),
+			// and a second one of the package only to tell File from Binary; re-reading is side-effect-free.
 			// FR-04/FR-05/FR-06: add-if-absent, modify-if-different, remove→ensure-absent, and drop an
 			// already-satisfied add. Columns not named in the request are never touched (no delete-unlisted full
 			// reconcile — AC-07/OQ-02). Emit only the resulting delta.
@@ -1045,8 +1045,13 @@ public sealed class SchemaSyncTool(
 					convergenceService.ReadColumns(args.EnvironmentName, op.SchemaName);
 				columnsBeforeChange ??= existingColumns;
 				collisions.Clear();
+				IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> comparableColumns =
+					FileColumnTypes.WithStoredTypes(existingColumns,
+						requestedOperations.Where(operation => IsAddAction(operation.Action))
+							.Select(operation => (operation.ResolveColumnName(), operation.ResolveType())),
+						() => convergenceService.ReadPackageColumns(args.EnvironmentName, args.PackageName, op.SchemaName));
 				IReadOnlyList<UpdateEntitySchemaOperationArgs> delta =
-					ReconcileUpdateOperations(requestedOperations, existingColumns, collisions);
+					ReconcileUpdateOperations(requestedOperations, comparableColumns, collisions);
 				if (collisions.Count > 0) {
 					// A durable per-column collision: an add names a present column of a different type
 					// (ENG-93807 review). Like the schema-level collision, this is not a transient fault, so
@@ -1118,13 +1123,6 @@ public sealed class SchemaSyncTool(
 	}
 
 	/// <summary>
-	/// A requested <c>add</c> that names an already-present column whose type differs from the request. The
-	/// add is not rewritten into a type-changing modify; it is surfaced so the caller sees that the "add a new
-	/// column" intent did not match reality (ENG-93807 review).
-	/// </summary>
-	private sealed record ColumnTypeCollision(string ColumnName, string? ExistingType, string? RequestedType);
-
-	/// <summary>
 	/// Builds the structured result for one or more per-column type collisions: <c>success:false</c>,
 	/// <c>outcome:collision</c>, and an error naming every colliding column with its existing and requested
 	/// type plus the explicit-<c>modify</c> remedy. No <c>collision-info</c> is emitted — that block names the
@@ -1132,10 +1130,8 @@ public sealed class SchemaSyncTool(
 	/// </summary>
 	private SchemaSyncOperationResult BuildColumnCollisionResult(
 		string schemaName, IReadOnlyList<ColumnTypeCollision> collisions, string tenantKey) {
-		string details = string.Join("; ", collisions.Select(collision =>
-			$"'{collision.ColumnName}' exists as '{collision.ExistingType}' but was requested as '{collision.RequestedType}'"));
 		string error = SensitiveErrorTextRedactor.Redact(
-			$"Column collision on schema '{schemaName}': {details}. "
+			$"Column collision on schema '{schemaName}': {ColumnTypeCollision.Describe(collisions)}. "
 			+ "An 'add' never changes an existing column's type — send an explicit 'modify' action to converge "
 			+ "the type, or use a different column name.");
 		return new SchemaSyncOperationResult {
@@ -1157,10 +1153,9 @@ public sealed class SchemaSyncTool(
 	/// <paramref name="collisions"/>) when the type differs — an add is never rewritten into a type-changing
 	/// <c>modify</c>, so a different pre-existing column that happens to own the name is surfaced instead of
 	/// being silently mutated (ENG-93807 review). Changing a present column's type therefore requires an
-	/// explicit <c>modify</c> action, including in the <c>columns</c> add-batch round-trip (FR-04). Note the
-	/// deliberate asymmetry with the <c>create-entity</c> reconcile path, where
-	/// <see cref="SchemaConvergencePlan.ColumnsToModify"/> still converges a type divergence: that path is
-	/// scoped to the whole-schema ensure contract and is unchanged here. The add/columns shape reconciles by
+	/// explicit <c>modify</c> action, including in the <c>columns</c> add-batch round-trip (FR-04). A
+	/// <c>create-entity</c> or <c>create-lookup</c> follows the same rule
+	/// (<see cref="SchemaConvergenceOutcome.Collision"/>). The add/columns shape reconciles by
 	/// TYPE only: a present column with a matching type is
 	/// treated as satisfied, so any non-type attribute change (required, reference-schema, flags, caption)
 	/// must be sent as an explicit <c>modify</c> op, which is forwarded unconditionally (the column read does
@@ -1211,7 +1206,7 @@ public sealed class SchemaSyncTool(
 		UpdateEntitySchemaOperationArgs operation,
 		Dictionary<string, string?> columnTypes,
 		List<ColumnTypeCollision> collisions) {
-		string? columnName = operation.ResolveColumnName();
+		string? columnName = operation.ResolveColumnName()?.Trim();
 		if (string.IsNullOrWhiteSpace(columnName)) {
 			// Forward unchanged so the downstream serializer surfaces the missing-column-name error as before.
 			return operation;
@@ -1256,6 +1251,10 @@ public sealed class SchemaSyncTool(
 			}
 			columnTypes[columnName] = operation.ResolveType();
 			return operation;
+		}
+		if (isModify && !string.IsNullOrWhiteSpace(operation.ResolveType())) {
+			// An equivalent type can still be written as another one: Date on a real Date column is saved as DateTime.
+			columnTypes[columnName] = operation.ResolveType();
 		}
 		// Present, matching type: the add/columns shape reconciles by TYPE only, so a caller changing a
 		// non-type attribute (required/reference/flags/caption) must use an explicit modify — forward that

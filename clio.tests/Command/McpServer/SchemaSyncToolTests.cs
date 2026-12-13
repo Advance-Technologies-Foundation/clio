@@ -3336,7 +3336,7 @@ public sealed class SchemaSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Applies the classifier's ColumnsToModify delta through the update-entity add-column path on the create/reconcile branch (the modify write path Story 1 surfaced but deferred).")]
+	[Description("Applies the classifier's ColumnsToModify delta (the redirect of an inherited lookup) through the update-entity write path on the create/reconcile branch.")]
 	public async Task ExecuteCreateSchema_ShouldApplyModifyDelta_WhenClassifierSurfacesColumnsToModify() {
 		// Arrange
 		var fakeCreateCommand = new FakeCreateEntitySchemaCommand();
@@ -3351,7 +3351,7 @@ public sealed class SchemaSyncToolTests {
 			.Returns(registrationService);
 		ISchemaConvergenceService convergence = Convergence(
 			SchemaConvergenceOutcome.Reconcile,
-			columnsToModify: [new UpdateEntitySchemaOperationArgs("modify", "UsrScore", Type: "Integer")]);
+			columnsToModify: [new UpdateEntitySchemaOperationArgs("modify", "UsrScore", ReferenceSchemaName: "UsrScoreKind")]);
 		SchemaSyncTool tool = new(commandResolver, ConsoleLogger.Instance, new OptionSuggestionService(), convergence);
 		SchemaSyncArgs args = new(
 			"dev", "UsrPkg",
@@ -3362,7 +3362,7 @@ public sealed class SchemaSyncToolTests {
 
 		// Assert
 		response.Results[0].Success.Should().BeTrue(
-			because: "applying only a column-shape modification to an existing schema must succeed");
+			because: "redirecting an inherited lookup of an existing schema must succeed");
 		response.Results[0].Outcome.Should().Be("reconciled",
 			because: "a modify-only reconcile still reports the reconciled outcome");
 		fakeCreateCommand.CapturedOptions.Should().BeNull(
@@ -3371,6 +3371,154 @@ public sealed class SchemaSyncToolTests {
 			operation => operation.Contains("\"column-name\":\"UsrScore\"", StringComparison.Ordinal)
 				&& operation.Contains("\"action\":\"modify\"", StringComparison.Ordinal),
 			because: "the classifier's ColumnsToModify delta must now be applied through the update-entity write path");
+	}
+
+	[TestCase("create-lookup")]
+	[TestCase("create-entity")]
+	[Category("Unit")]
+	[Description("A create that names an existing column with another type changes nothing: no save, no Lookups registration, no seed rows, and the batch stops with a collision that names the column and both types.")]
+	public async Task SchemaSync_ShouldChangeNothing_WhenCreateNamesExistingColumnWithAnotherType(string operationType) {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", operationType, ExistingColumns(("UsrCode", "Integer")));
+		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation(operationType, "UsrTodo", TitleLocalizations: Localizations("Todo"),
+				Columns: [
+					new CreateEntitySchemaColumnArgs("UsrCode", "Text", Localizations("Code")),
+					new CreateEntitySchemaColumnArgs("UsrNew", "Text", Localizations("New"))
+				],
+				SeedRows: [new SchemaSyncSeedRow(new Dictionary<string, JsonElement>())]),
+			new SchemaSyncOperation("create-entity", "UsrLater", TitleLocalizations: Localizations("Later"))
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the create can't give the column the requested type");
+		SchemaSyncOperationResult result = response.Results.Should().ContainSingle(
+			because: "neither the seed rows nor the next operation may run").Subject;
+		result.Outcome.Should().Be("collision", because: "an existing column has another type");
+		result.Error.Should().Contain("'UsrCode' exists as 'Integer' but was requested as 'Text'",
+			because: "the caller needs both types to decide");
+		result.Error.Should().Contain("update-entity", because: "a create has no modify; the caller must learn which operation does");
+		result.CollisionInfo.Should().BeNull(because: "collision-info names the package of a colliding schema, and only a column collides");
+		result.Attempts.Should().BeNull(because: "a collision is not a transient fault, so it is not retried");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "no column may be changed or added");
+		fakes.Create.Invocations.Should().Be(0, because: "the schema exists");
+		fakes.Registration.DidNotReceiveWithAnyArgs().EnsureLookupRegistration(default, default, default);
+		response.ResumePlan.FailedOperation.OperationIndex.Should().Be(0,
+			because: "the caller has to correct the refused create and send it again with the rest");
+	}
+
+	[TestCase("create-lookup")]
+	[TestCase("create-entity")]
+	[Category("Unit")]
+	[Description("A create whose answer was lost is satisfied on the retry: the types it asked for read back in other words, and a File column reads back as Binary, yet nothing collides with the create's own columns.")]
+	public async Task SchemaSync_ShouldConverge_WhenCreateAnswerWasLost(string operationType) {
+		// Arrange
+		var logger = new TestLogger();
+		ExistingSchemaFakes fakes = new("UsrTodo", operationType,
+			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "DateTime"), ("UsrDocument", "Binary")),
+			ExistingColumns(("UsrCode", "ShortText"), ("UsrDay", "DateTime"), ("UsrDocument", "File")),
+			logger, absentOnFirstRead: true, Transient("One or more errors occurred. (No such host is known.)"));
+		SchemaSyncTool tool = fakes.Tool(logger);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation(operationType, "UsrTodo", TitleLocalizations: Localizations("Todo"),
+				Columns: [
+					new CreateEntitySchemaColumnArgs("UsrCode", "text50", Localizations("Code")),
+					new CreateEntitySchemaColumnArgs("UsrDay", "Date", Localizations("Day")),
+					new CreateEntitySchemaColumnArgs("UsrDocument", "File", Localizations("Document"))
+				])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Results[0].Error.Should().BeNull(because: "the first attempt created exactly these columns");
+		response.Results[0].Outcome.Should().Be("already-satisfied", because: "nothing is left to change");
+		response.Results[0].Attempts.Should().Be(2, because: "the lost answer is retried once");
+		fakes.Create.Invocations.Should().Be(1, because: "the schema must not be created twice");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "no type may be changed on the retry");
+	}
+
+	[TestCase("UsrCode ", "Text", "already-satisfied")]
+	[TestCase("UsrCode ", "Integer", "collision")]
+	[TestCase("UsrCode", "Integer", "collision")]
+	[Category("Unit")]
+	[Description("An update-entity add finds the existing column when the requested name has a stray space, instead of adding a second column.")]
+	public async Task SchemaSync_ShouldFindTheColumn_WhenAddNameHasStraySpace(string name, string type, string expected) {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrCode", "Text")));
+		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrTodo",
+				UpdateOperations: [new UpdateEntitySchemaOperationArgs("add", name, Type: type)])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be(expected, because: "the space is not part of the column's name");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "the column exists, so nothing may be saved");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An add is compared with the type an earlier modify of the same operation writes: Date is written as DateTime, so a following DateTime add is satisfied.")]
+	public async Task SchemaSync_ShouldCompareWithTheModifiedType_WhenAddFollowsModify() {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity", ExistingColumns(("UsrDay", "8")));
+		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrTodo", UpdateOperations: [
+				new UpdateEntitySchemaOperationArgs("modify", "UsrDay", Type: "Date"),
+				new UpdateEntitySchemaOperationArgs("add", "UsrDay", Type: "DateTime")
+			])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be("reconciled", because: "the modify is sent and the add is satisfied by it");
+		fakes.Update.CapturedOptions.Operations.Should().ContainSingle(because: "only the modify is left to send");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The column name is sent to the site without stray spaces, as the create sends it.")]
+	public void BuildOperationPayload_ShouldTrimColumnName() {
+		// Act
+		Dictionary<string, object> payload = UpdateEntitySchemaTool.BuildOperationPayload(
+			new UpdateEntitySchemaOperationArgs("remove", " UsrCode "), "operation");
+
+		// Assert
+		payload["column-name"].Should().Be("UsrCode", because: "a saved name with a space would be another column");
+	}
+
+	[TestCase("File", "already-satisfied")]
+	[TestCase("Binary", "collision")]
+	[Category("Unit")]
+	[Description("An update-entity add that is sent again for a File column is satisfied, although the merged read reports the column as Binary; a Binary add on it collides.")]
+	public async Task SchemaSync_ShouldCompareTheStoredType_WhenUpdateEntityAddsFileColumnAgain(string requested, string expected) {
+		// Arrange
+		ExistingSchemaFakes fakes = new("UsrTodo", "create-entity",
+			ExistingColumns(("UsrDocument", "Binary")), ExistingColumns(("UsrDocument", "File")));
+		SchemaSyncTool tool = fakes.Tool(ConsoleLogger.Instance);
+		SchemaSyncArgs args = new("dev", "UsrPkg", [
+			new SchemaSyncOperation("update-entity", "UsrTodo",
+				UpdateOperations: [new UpdateEntitySchemaOperationArgs("add", "UsrDocument", Type: requested)])
+		]);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(args);
+
+		// Assert
+		response.Results[0].Outcome.Should().Be(expected, because: "the column is stored as File");
+		fakes.Update.CapturedOptions.Should().BeNull(because: "an add never changes an existing column");
 	}
 
 	[Test]
@@ -3828,10 +3976,12 @@ public sealed class SchemaSyncToolTests {
 	//
 	//   create-lookup/entity | created             -> ExecuteCreateSchema_ShouldReturnCreatedOutcomeAndEnsureRegistration_WhenSchemaAbsent
 	//                        | reconciled (add)     -> ExecuteCreateSchema_ShouldAddOnlyMissingColumnsWithoutRecreate_WhenSchemaExistsWithSubset
-	//                        | reconciled (modify)  -> ExecuteCreateSchema_ShouldApplyModifyDelta_WhenClassifierSurfacesColumnsToModify
+	//                        | reconciled (redirect) -> ExecuteCreateSchema_ShouldApplyModifyDelta_WhenClassifierSurfacesColumnsToModify
 	//                        | already-satisfied    -> ExecuteCreateSchema_ShouldEnsureLookupRegistrationOnAlreadyExistsPath_WhenRegistrationMissing
 	//                        | collision            -> ExecuteCreateSchema_ShouldFailWithCollisionAndNotCallCreate_WhenSchemaInDifferentPackage
 	//                        | collision (stop)     -> SchemaSync_ShouldStopOnFirstFailure_WhenCreateCollisionDetected
+	//                        | collision (column)   -> SchemaSync_ShouldChangeNothing_WhenCreateNamesExistingColumnWithAnotherType
+	//                        | lost answer          -> SchemaSync_ShouldConverge_WhenCreateAnswerWasLost
 	//   update-entity        | reconciled (add)     -> ExecuteUpdateEntity_ShouldAddColumn_WhenRequestedColumnAbsent
 	//                        | reconciled (modify)  -> ExecuteUpdateEntity_ShouldModifyColumn_WhenRequestedColumnPresentButDifferent
 	//                        | reconciled (remove)  -> ExecuteUpdateEntity_ShouldIssueRemove_WhenRequestedRemoveColumnPresent
@@ -4449,6 +4599,51 @@ public sealed class SchemaSyncToolTests {
 	}
 
 	#endregion
+
+	/// <summary>
+	/// Runs the tool on the real <see cref="SchemaConvergenceService"/>, with only the site reads and the writing
+	/// commands faked: a schema in the target package, as the merged read and as the package's own read show it.
+	/// </summary>
+	private sealed class ExistingSchemaFakes {
+		private readonly IToolCommandResolver _resolver = Substitute.For<IToolCommandResolver>();
+
+		public FakeUpdateEntitySchemaCommand Update { get; } = new();
+		public ScriptedCreateEntitySchemaCommand Create { get; }
+		public ILookupRegistrationService Registration { get; } = Substitute.For<ILookupRegistrationService>();
+
+		public ExistingSchemaFakes(string schemaName, string operationType,
+			IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> merged,
+			IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> package = null,
+			ILogger logger = null, bool absentOnFirstRead = false, params AttemptOutcome[] createOutcomes) {
+			Create = new ScriptedCreateEntitySchemaCommand(logger ?? Substitute.For<ILogger>(), createOutcomes);
+			FindEntitySchemaCommand find = Substitute.For<FindEntitySchemaCommand>(
+				Substitute.For<IApplicationClient>(), Substitute.For<IServiceUrlBuilder>(), Substitute.For<ILogger>());
+			IReadOnlyList<EntitySchemaSearchResult> found = [new(schemaName, "UsrPkg", "Customer",
+				operationType == "create-lookup" ? "BaseLookup" : "BaseEntity")];
+			find.FindSchemas(Arg.Any<FindEntitySchemaOptions>()).Returns(absentOnFirstRead ? [] : found, found);
+			GetEntitySchemaPropertiesCommand properties = Substitute.For<GetEntitySchemaPropertiesCommand>(
+				Substitute.For<IRemoteEntitySchemaColumnManager>(), Substitute.For<ILogger>());
+			properties.GetSchemaProperties(Arg.Any<GetEntitySchemaPropertiesOptions>()).Returns(call =>
+				Properties(schemaName, call.Arg<GetEntitySchemaPropertiesOptions>().Package is null ? merged : package ?? merged));
+			_resolver.Resolve<FindEntitySchemaCommand>(Arg.Any<EnvironmentOptions>()).Returns(find);
+			_resolver.Resolve<GetEntitySchemaPropertiesCommand>(Arg.Any<EnvironmentOptions>()).Returns(properties);
+			_resolver.Resolve<CreateEntitySchemaCommand>(Arg.Any<EnvironmentOptions>()).Returns(Create);
+			_resolver.Resolve<UpdateEntitySchemaCommand>(Arg.Any<EnvironmentOptions>()).Returns(Update);
+			_resolver.Resolve<ILookupRegistrationService>(Arg.Any<EnvironmentOptions>()).Returns(Registration);
+		}
+
+		public SchemaSyncTool Tool(ILogger logger) => new(_resolver, logger, new OptionSuggestionService(),
+			new SchemaConvergenceService(_resolver), retryDelay: Substitute.For<IRetryDelay>());
+
+		private static EntitySchemaPropertiesInfo Properties(string schemaName,
+			IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> columns) => new(
+			Name: schemaName, Title: schemaName, Description: null, PackageName: "UsrPkg", ParentSchemaName: null,
+			ExtendParent: false, PrimaryColumnName: "Id", PrimaryDisplayColumnName: null, OwnColumnCount: columns.Count,
+			InheritedColumnCount: 0, IndexesCount: 0, TrackChangesInDb: false, DbView: false, SspAvailable: false,
+			Virtual: false, UseRecordDeactivation: false, ShowInAdvancedMode: false, AdministratedByOperations: false,
+			AdministratedByColumns: false, AdministratedByRecords: false, UseDenyRecordRights: false,
+			UseLiveEditing: false, Columns: [.. columns.Values]);
+	}
 
 	private static ISchemaConvergenceService Convergence(
 		SchemaConvergenceOutcome outcome = SchemaConvergenceOutcome.Create,

@@ -122,6 +122,8 @@ through `IApplicationClient` server-side within the single batch call — no add
     (existence + package + collision classification) followed by `GetEntitySchemaPropertiesCommand`
     (column delta).
   - **`update-entity`:** 1 read/op (column detail).
+  - **An existing `File` or `Binary` column is compared (issue #2119):** +1 read/op of the package, because
+    the merged read reports both types alike.
 
   This means AC-09 / SM-03 as literally worded ("at most **one** extra state-read per operation") cannot
   hold on the reconcile-existing path — and per SM-03c's own gloss a "clean (no-collision) batch" *includes*
@@ -147,13 +149,16 @@ through `IApplicationClient` server-side within the single batch call — no add
   `OrdinalIgnoreCase` to match the existing `TryGetCollisionInfo` behavior (`SchemaSyncTool.cs:294`).
   Column-shape is **not** used as a schema-level collision gate; instead, an incompatible existing
   column (e.g. a requested type that differs from the persisted type on a same-named column in the
-  target package) is surfaced as a **per-column modify-conflict** inside the reconcile step, not as
-  a whole-schema collision. This keeps the gate grounded in what the global read actually exposes
-  (package + parent) and avoids over-classifying reconcilable differences as collisions.
+  target package) is surfaced as a **column collision** that names every such column and carries no
+  `collision-info`, not as a whole-schema collision. This keeps the schema gate grounded in what the
+  global read actually exposes (package + parent).
+  **Changed 2026-12-13 (issue #2119):** the create path used to turn such a column into a type-changing
+  `modify`, which contradicted FR-03. A changed type can lose what people entered, and nothing in a create
+  tells the caller about it.
   **Known limitation (manager scope):** `FindEntitySchemaCommand.FindSchemas` filters `ManagerName ==
   "EntitySchemaManager"`, so a same-named schema under a *different* manager (e.g. a source-code
   schema) is invisible to this gate.
-  **Known limitation (reference-schema on create-path reconcile):** `ComputeColumnDelta` compares
+  **Known limitation (reference-schema on create-path reconcile):** `PlanColumns` compares
   existing vs. requested columns by resolved `DataValueType` **ordinal** only (via
   `AreColumnTypesEquivalent`), not by `ReferenceSchemaName`. So on the `create-lookup`/`create-entity`
   reconcile path, an existing lookup column whose reference target differs from the request (e.g.
@@ -193,7 +198,7 @@ classes are DI-resolved via the existing `IToolCommandResolver` (no `new` for be
 
 | File | Purpose |
 |------|---------|
-| `clio/Command/McpServer/Tools/SchemaConvergenceService.cs` | New DI service (`ISchemaConvergenceService` + impl) that, given a target, performs the read+classify+delta computation (existence/package via `FindEntitySchemaCommand`, columns via `GetEntitySchemaPropertiesCommand`) and returns a `SchemaConvergencePlan` (create? add-columns? modify-columns? collision?). Behavior class → interface + DI registration (CLIO001/CLIO005). |
+| `clio/Command/McpServer/Tools/SchemaConvergenceService.cs` | New DI service (`ISchemaConvergenceService` + impl) that, given a target, performs the read+classify+delta computation (existence/package via `FindEntitySchemaCommand`, columns via `GetEntitySchemaPropertiesCommand`) and returns a `SchemaConvergencePlan` (create? add-columns? redirect inherited lookups? collision?). Behavior class → interface + DI registration (CLIO001/CLIO005). |
 | `clio.tests/Command/McpServer/SchemaConvergenceServiceTests.cs` | Unit tests (NSubstitute) for the classifier: absent / in-target-package-subset / in-target-package-identical / cross-package-collision / column-type-conflict. |
 
 ### Files to modify
