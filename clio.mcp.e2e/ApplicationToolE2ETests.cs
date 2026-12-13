@@ -1146,6 +1146,8 @@ public sealed class ApplicationToolE2ETests {
 
 	private static async Task<ApplicationArrangeContext> ArrangeAsync(McpE2ESettings settings, TimeSpan timeout) {
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		// The fixture shares one server, and one of its tests runs a sync-schemas batch.
+		TestConfiguration.RaiseResponseDeadlineForSchemaSync(settings);
 		CancellationTokenSource cancellationTokenSource = new(timeout);
 		string environmentName = await ResolveReachableEnvironmentAsync(settings);
 		McpServerSession session = await GetOrStartSharedSessionAsync(settings, cancellationTokenSource.Token);

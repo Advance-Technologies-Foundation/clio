@@ -376,7 +376,7 @@ public sealed class ODataFileContract(IFileSystem fileSystem, IConfinedFileAcces
 			// server error is worse than no file at all.
 			return new ODataFileReadFailure(
 				CreatioResponseError.DescribeServerReportedReadError(kind,
-					structuredDetail: CreatioResponseError.DescribeStructuredODataError(root)),
+					structuredDetail: CreatioResponseError.DescribeStructuredODataError(root, entityName)),
 				ODataReadTool.ErrorCodeFor(kind));
 		}
 		// Only a body that identifies ITSELF as the requested entity set may be published. An object or an

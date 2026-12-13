@@ -33,6 +33,7 @@ public sealed class ToolContractGetTool {
 
 	private readonly IMcpToolInvokerRegistry? _toolInvokerRegistry;
 	private readonly IServedContentMeter? _servedContentMeter;
+	private readonly IBundledPackageCatalog? _bundledPackageCatalog;
 
 	/// <summary>
 	/// Initializes the tool without a registry. Curated contracts and the lossy reflection fallback
@@ -55,10 +56,16 @@ public sealed class ToolContractGetTool {
 	/// Counts the contract bytes this session served, for the product telemetry stamp. Optional because the
 	/// count is fail-soft enrichment: without it the contract is served exactly the same, just not counted.
 	/// </param>
+	/// <param name="bundledPackageCatalog">
+	/// Reads the packages clio carries, for the <c>installs</c> field of the contracts of the tools that install
+	/// one. Optional for tests that exercise other contracts: without it those contracts omit the field.
+	/// </param>
 	public ToolContractGetTool(IMcpToolInvokerRegistry? toolInvokerRegistry,
-		IServedContentMeter? servedContentMeter = null) {
+		IServedContentMeter? servedContentMeter = null,
+		IBundledPackageCatalog? bundledPackageCatalog = null) {
 		_toolInvokerRegistry = toolInvokerRegistry;
 		_servedContentMeter = servedContentMeter;
+		_bundledPackageCatalog = bundledPackageCatalog;
 	}
 
 	/// <summary>
@@ -143,7 +150,8 @@ public sealed class ToolContractGetTool {
 			string? detail = TryRecoverFlatDetail(args) ?? args.Detail;
 			IReadOnlyList<string>? flatToolNames = TryRecoverFlatToolNames(args);
 			if (flatToolNames is not null) {
-				return ToolContractCatalog.GetContracts(flatToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape);
+				return ToolContractCatalog.GetContracts(flatToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape,
+					_bundledPackageCatalog);
 			}
 			string? aliasError = CollectLegacyAliasError(args);
 			if (aliasError is not null) {
@@ -153,7 +161,8 @@ public sealed class ToolContractGetTool {
 						"invalid-parameter-alias",
 						aliasError + " " + ExpectedArgsShapeHint));
 			}
-			return ToolContractCatalog.GetContracts(args.ToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape);
+			return ToolContractCatalog.GetContracts(args.ToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape,
+				_bundledPackageCatalog);
 		} catch (Exception ex) {
 			return new ToolContractGetResponse(
 				false,
@@ -442,7 +451,33 @@ public sealed record ToolContractDefinition(
 	[property: JsonPropertyName("detail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	string? Detail = null,
 	[property: JsonPropertyName("full-contract-bytes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	int? FullContractBytes = null
+	int? FullContractBytes = null,
+	// Set only on the contract of a tool that installs a package clio carries (install-process-builder,
+	// install-dashboards-migrator), and filled when the contract is served, never when it is built: see
+	// ToolContractInstalls. Every other contract omits it, so its wire shape is unchanged.
+	[property: JsonPropertyName("installs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<ToolContractInstall>? Installs = null
+);
+
+/// <summary>
+/// One package a tool installs, as the running clio distribution carries it, so a host can say what an
+/// approval covers ("CrtProcessBuilder 1.6.6.230, bundled in clio 8.1.0.173") without a table of its own.
+/// </summary>
+/// <param name="Package">The package name, as the environment records it.</param>
+/// <param name="Version">
+/// The version in the bundled archive's descriptor, read when the contract is served; <c>null</c> when the
+/// archive could not be read, and then <paramref name="VersionUnreadable"/> says why.
+/// </param>
+/// <param name="Source">Where the package comes from: <c>bundled</c>, inside the clio distribution.</param>
+/// <param name="ClioVersion">The version of the clio build that carries the archive.</param>
+/// <param name="VersionUnreadable">Why the version could not be read; present only when it could not.</param>
+public sealed record ToolContractInstall(
+	[property: JsonPropertyName("package")] string Package,
+	[property: JsonPropertyName("version")] string? Version,
+	[property: JsonPropertyName("source")] string Source,
+	[property: JsonPropertyName("clio-version")] string ClioVersion,
+	[property: JsonPropertyName("version-unreadable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? VersionUnreadable = null
 );
 
 public sealed record ToolInputSchemaContract(
@@ -900,7 +935,9 @@ internal static class ToolContractCatalog {
 		+ "if unresolved, ask an administrator to map the constraint instead of guessing replacement IDs. "
 		+ "This error alone does not prove an OData mapping defect or identify which submitted field is wrong; "
 		+ "it can originate in an entity event handler. For a delete or key update, the record is still "
-		+ "referenced by the named table. The hint does not change record-created, side-effect or "
+		+ "referenced by the named table. When the payload names a property the OData model lacks, the hint "
+		+ "says the OData model of that entity may be out of date (a column added moments ago): retry once in "
+		+ "about a minute instead of editing the schema. The hint does not change record-created, side-effect or "
 		+ "retry-guidance.";
 
 	private const string DataWriteDiagnosticFieldName = "diagnostic";
@@ -998,6 +1035,7 @@ internal static class ToolContractCatalog {
 			[PageSmokeTool.ToolName] = BuildPageSmoke(),
 			[GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName] = BuildGetEntitySchemaProperties(),
 			[GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName] = BuildGetEntitySchemaColumnProperties(),
+			[ResolveColumnTypesTool.ToolName] = BuildResolveColumnTypes(),
 			[FindEntitySchemaTool.FindEntitySchemaToolName] = BuildFindEntitySchema(),
 			[ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName] = BuildModifyEntitySchemaColumn(),
 			[ComponentInfoTool.ToolName] = BuildComponentInfo(),
@@ -1098,6 +1136,7 @@ internal static class ToolContractCatalog {
 		FindEntitySchemaTool.FindEntitySchemaToolName,
 		GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 		GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
+		ResolveColumnTypesTool.ToolName,
 		ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
 		ComponentInfoTool.ToolName,
 		ComponentInfoToFileTool.ToolName,
@@ -1184,18 +1223,23 @@ internal static class ToolContractCatalog {
 	/// index name universe instead of the compact index. Set only for the legacy CAADT 1.4.0 stdio client
 	/// (ENG-93885); every other caller passes <c>false</c>.
 	/// </param>
+	/// <param name="bundledPackageCatalog">
+	/// Reads the packages clio carries, for the <c>installs</c> field (<see cref="ToolContractInstalls"/>);
+	/// <c>null</c> leaves the field out.
+	/// </param>
 	internal static ToolContractGetResponse GetContracts(
 		IReadOnlyList<string>? toolNames,
 		IMcpToolInvokerRegistry? toolInvokerRegistry = null,
 		string? detail = null,
-		bool legacyNoNamesFullShape = false) {
+		bool legacyNoNamesFullShape = false,
+		IBundledPackageCatalog? bundledPackageCatalog = null) {
 		// Ahead of everything else, the legacy-client shape included: an explicit request names its shape.
 		if (ToolContractShortForm.IsDetail(detail, FactsDetail)) {
 			return ResolveFacts(toolNames, toolInvokerRegistry);
 		}
 		return toolNames is null || toolNames.Count == 0
-			? ResolveNoNamesContracts(toolInvokerRegistry, detail, legacyNoNamesFullShape)
-			: ResolveNamedContracts(toolNames, toolInvokerRegistry, detail);
+			? ResolveNoNamesContracts(toolInvokerRegistry, detail, legacyNoNamesFullShape, bundledPackageCatalog)
+			: ResolveNamedContracts(toolNames, toolInvokerRegistry, detail, bundledPackageCatalog);
 	}
 
 	/// <summary>
@@ -1276,13 +1320,16 @@ internal static class ToolContractCatalog {
 	private static ToolContractGetResponse ResolveNoNamesContracts(
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
 		string? detail,
-		bool legacyNoNamesFullShape) {
+		bool legacyNoNamesFullShape,
+		IBundledPackageCatalog? bundledPackageCatalog) {
 		// The same value that returns a named contract complete (ENG-100154) opts a no-names request into the
 		// legacy full-contract dump.
 		if (ToolContractShortForm.IsDetail(detail, ToolContractShortForm.FullDetail)) {
 			return new ToolContractGetResponse(
 				true,
-				CanonicalToolNames.Select(name => Contracts[name]).ToArray());
+				CanonicalToolNames
+					.Select(name => ToolContractInstalls.Apply(Contracts[name], bundledPackageCatalog))
+					.ToArray());
 		}
 		// Ahead of the legacy-client check for the same reason detail=full is: an explicit request names its shape.
 		if (ToolContractShortForm.IsDetail(detail, IndexEntriesDetail)) {
@@ -1310,7 +1357,7 @@ internal static class ToolContractCatalog {
 			List<ToolContractDefinition> legacyTools = [];
 			foreach (string name in BuildIndexToolNames(toolInvokerRegistry)) {
 				if (TryResolveFullContract(name, toolInvokerRegistry, out ToolContractDefinition contract)) {
-					legacyTools.Add(contract);
+					legacyTools.Add(ToolContractInstalls.Apply(contract, bundledPackageCatalog));
 				}
 			}
 			return new ToolContractGetResponse(true, legacyTools);
@@ -1355,10 +1402,14 @@ internal static class ToolContractCatalog {
 		"effect (read | change | destroy: removes, overwrites more than the call names, or runs code or SQL), "
 		+ "rebuilds-environment (compiles, restarts or installs: every user feels it), scope (local | environment | "
 		+ "machine: this computer beyond the files the call names) and connections (none | read | change: clio's "
-		+ "registered environments and credentials). by-argument lists argument values that narrow these: argument "
-		+ "as the caller writes it (inside args for an args-record tool), value compared case-insensitively, "
-		+ "when-absent when it also applies to a call that leaves the argument out; when several match, take the "
-		+ "widest of each fact. host-paths lists the arguments whose value is a path on the machine clio runs on "
+		+ "registered environments and credentials). by-argument lists argument values that narrow these: argument, value "
+		+ "(compared case-insensitively), and when-absent when it also applies to a call that leaves the argument out. "
+		+ "Entries count only when the call spells every argument exactly as the tool's input schema does, sends it once and "
+		+ "puts it where the schema does (for a call through clio-run, directly in clio-run's args); otherwise, and when none "
+		+ "matches, the tool's own facts apply. When several match, the call is a read if any of them is, and only the read "
+		+ "entries count; take the widest of each fact among the entries that count. A read entry holds whatever other "
+		+ "arguments of the schema the call sends, in this and later versions. "
+		+ "host-paths lists the arguments whose value is a path on the machine clio runs on "
 		+ "(full, or relative to clio's working folder): kind (file | folder | file-or-folder), access (read | write | "
 		+ "read-write: also deletes there, or stores the folder for later calls), list when the value holds several "
 		+ "paths, or (name | url) when the value may be that instead. not-host-paths lists arguments that only read "
@@ -1415,7 +1466,8 @@ internal static class ToolContractCatalog {
 	private static ToolContractGetResponse ResolveNamedContracts(
 		IReadOnlyList<string> toolNames,
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
-		string? detail) {
+		string? detail,
+		IBundledPackageCatalog? bundledPackageCatalog) {
 		List<string> normalizedNames = [];
 		for (int index = 0; index < toolNames.Count; index++) {
 			string? name = toolNames[index];
@@ -1436,7 +1488,9 @@ internal static class ToolContractCatalog {
 		List<ToolContractNotFound> notFound = [];
 		foreach (string normalizedName in normalizedNames.Distinct(StringComparer.OrdinalIgnoreCase)) {
 			if (TryResolveFullContract(normalizedName, toolInvokerRegistry, out ToolContractDefinition contract)) {
-				results.Add(contract);
+				// Before fitting, so the reply is measured with the field it will carry, and ahead of the short
+				// form, which keeps it (Shorten copies the record).
+				results.Add(ToolContractInstalls.Apply(contract, bundledPackageCatalog));
 				continue;
 			}
 			notFound.Add(new ToolContractNotFound(
@@ -4730,9 +4784,12 @@ internal static class ToolContractCatalog {
 				[
 					SuccessFalseSignal
 				],
-				Field(SuccessFieldName, BooleanType, "Whether every sync-schemas operation succeeded."),
+				Field(SuccessFieldName, BooleanType, "Whether every sync-schemas operation succeeded. An OData model that is not confirmed yet does not make it false; see `warnings`."),
 				Field(ResultsFieldName, ArrayType, "Per-operation results for the operations that ran, keyed by canonical `type`. Each item carries `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect always unknown: an operation sends several writes and may be retried), `type`, `schema-name`, `success`, `status` (completed|failed), `operation-index` (zero-based index into the request operations, or the sentinel `-1` on a WHOLE-CALL rejection, where no operation was examined), an additive `outcome` discriminator (`created` | `reconciled` | `already-satisfied` | `collision`; omitted for seed-data and when null), and — only when the operation was retried for a transient fault — `attempts`. A durable collision — a same-name schema in a DIFFERENT package (except a create-entity op with `extend-parent: true`, where a same-name schema in another package is the replacement target and is classified `created`, not a collision), or a same-package schema whose parent/kind is incompatible with the request — fails that op with `success: false`, `outcome: collision`, a user-friendly `error`, and `collision-info` (the owning package); the batch then stops on first failure. An `update-entity` per-column type collision — an `add` naming a present column of a different type — also fails with `success: false` and `outcome: collision`, but carries no `collision-info` (that block names a colliding schema's package); its `error` names every colliding column and points at the explicit-`modify` remedy. A per-column modify-conflict rejected by the backend is NOT a collision: it fails with `success: false` + `error`, no `collision-info` and no `collision` outcome. Operations that never ran are NOT in this array; see `resume-plan`. The one exception is a WHOLE-CALL rejection - arguments that fail the top-level field-shape check, an omitted or empty `operations` array - where nothing ran at all: `results` then carries a SINGLE entry whose `type` is the tool name `sync-schemas` (not one of the canonical operation types), whose `operation-index` is `-1`, and no `resume-plan` is emitted, because the whole call is resubmitted after the fix."),
-				Field("resume-plan", ObjectType, "Present when the batch aborted before completing, and ALSO on a fully successful batch that deferred an inline seed (the deferred seed-data operations are carried in `operations`) — presence is not equivalent to failure. Carries `instruction`, `failed-operation` (operation-index/type/schema-name/error), `not-run-operation-indexes`, and `operations` — normally the failed operation followed by every not-run operation, echoed in re-submittable input shape. Exception: when the operation failed a FIELD-SHAPE check (an unbindable field name, an unbindable `type`, a missing `schema-name`, or a virtual `create-entity` carrying `seed-rows`) it is deliberately OMITTED from `operations`, because replaying it verbatim would just repeat the rejected payload; `instruction` then tells the caller to correct the field names first and resubmit it alongside the listed operations, and `operations` may be EMPTY when the shape-rejected operation was the last one and nothing was deferred — the plan is still emitted, because `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. Resubmit resume-plan.operations as a new sync-schemas call for the efficient path; resubmitting the whole batch verbatim is also safe for the convergent schema operations (they replay as already-satisfied/reconciled) but re-runs any seed-data, which is not replay-safe.")
+				Field("resume-plan", ObjectType, "Present when the batch aborted before completing, and ALSO on a fully successful batch that deferred an inline seed (the deferred seed-data operations are carried in `operations`) — presence is not equivalent to failure. Carries `instruction`, `failed-operation` (operation-index/type/schema-name/error), `not-run-operation-indexes`, and `operations` — normally the failed operation followed by every not-run operation, echoed in re-submittable input shape. Exception: when the operation failed a FIELD-SHAPE check (an unbindable field name, an unbindable `type`, a missing `schema-name`, or a virtual `create-entity` carrying `seed-rows`) it is deliberately OMITTED from `operations`, because replaying it verbatim would just repeat the rejected payload; `instruction` then tells the caller to correct the field names first and resubmit it alongside the listed operations, and `operations` may be EMPTY when the shape-rejected operation was the last one and nothing was deferred — the plan is still emitted, because `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. Resubmit resume-plan.operations as a new sync-schemas call for the efficient path; resubmitting the whole batch verbatim is also safe for the convergent schema operations (they replay as already-satisfied/reconciled) but re-runs any seed-data, which is not replay-safe."),
+				Field("odata-model", ObjectType, "The OData check of what the batch names (a new schema, an added or renamed column). A call that changed the model reads OData until it serves them, at most 90 s, re-requesting the rebuild halfway; a re-submit reads once. Carries `confirmed`, `checked`, `not-confirmed`, `unreachable` (read refused or unanswered), `unverified` (same-name retype a read cannot check), each `entity`+`columns`, `build-status` (read|unavailable|not-read), `rebuild-re-requested`, `waited-seconds`."),
+				Field("warnings", ArrayType, "One per entity not confirmed (OData reads of its new columns may fail) or not checkable (access). The schema change succeeded; do not edit it again. To rebuild, submit the same batch again (it reads once, re-requesting the rebuild) or, with the user's OK, run compile-creatio."),
+				Field("in-progress", StringType, "Set when the call answered at the response deadline while the batch goes on in clio. `success` is then false and `results` empty. Wait the time it names, then submit the same batch once more; leave out seed rows with neither Name nor Id.")
 			),
 			CommonErrorContract,
 			EnvironmentPackageAliases(),
@@ -5214,7 +5271,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateLookup() {
 		return new ToolContractDefinition(
 			CreateLookupTool.CreateLookupToolName,
-			"Creates a BaseLookup schema directly in the target package.",
+			"Creates a BaseLookup schema. It is created directly in the target package.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5246,7 +5303,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateEntity() {
 		return new ToolContractDefinition(
 			CreateEntitySchemaTool.CreateEntitySchemaToolName,
-			"Creates an entity schema directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Creates an entity schema. It is created directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5353,18 +5410,21 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateDataBindingDb() {
 		return new ToolContractDefinition(
 			CreateDataBindingDbTool.CreateDataBindingDbToolName,
-			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. For workflow selection, call get-guidance with name `data-bindings`.",
+			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. An existing binding of another schema is refused. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record. For workflow selection, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName],
 				EnvironmentPackageSchemaFields(
 					"Entity schema name for the binding.",
 					Field(BindingNameFieldName, StringType, "Optional binding name; defaults to the schema name."),
 					Field("rows", StringType,
-						"Optional JSON array of row objects. Each row must contain a values object keyed by column name, and may carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
+						"Optional JSON array of rows, each {\"values\":{\"<column>\":<value>}}. A row may also carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
-						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids"),
+						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."),
+					Field(ResolveOnlyFieldName, BooleanType, CreateDataBindingDbArgs.ResolveOnlyDescription))),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids",
+				ResolveOnlyFieldName, SchemaNameFieldName, "binding-uid", ColumnsFieldName, "binding-exists", "names-incomplete",
+				"rows-already-bound", "rows-resolved"),
 			DataBindingDbErrors(
 				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
 					"Rows and binding saved, a translation failed; rerun the call."),
@@ -6127,6 +6187,42 @@ internal static class ToolContractCatalog {
 					],
 					"Fallback when the requested work expands into a larger ordered sync-schemas plan.")
 			],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildResolveColumnTypes() {
+		return new ToolContractDefinition(
+			ResolveColumnTypesTool.ToolName,
+			ResolveColumnTypesTool.ToolDescription,
+			new ToolInputSchemaContract(
+				["types"],
+				[
+					Field("types", ArrayType, $"Column type texts (at most {ResolveColumnTypesTool.MaxTypes}), as a column payload would send them. A blank item is answered as unsupported.")
+				]),
+			EnvelopeOutput(
+				SuccessFieldName,
+				[
+					SuccessFalseSignal
+				],
+				Field(SuccessFieldName, BooleanType, "True when the texts were resolved, unsupported ones included."),
+				Field("resolved-types", ArrayType, "One entry per requested text, in request order, repeats included: {requested, type} when clio accepts the text, {requested, supported: false} when it does not. requested is the text exactly as sent."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription)),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Name the types three texts ask for", new Dictionary<string, object?> {
+					["types"] = new[] { "text50", "date", "nope" }
+				})
+			],
+			Flow(
+				[
+					ResolveColumnTypesTool.ToolName,
+					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
+					GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName
+				],
+				"Resolve the type before the write, then compare it with the type the read-back reports."),
+			[],
 			[]);
 	}
 
@@ -7901,6 +7997,7 @@ internal static class ToolContractCatalog {
 		(Nullable.GetUnderlyingType(type) ?? type) switch {
 			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
 			{ } scalar when scalar == typeof(int) => NumberType,
+			{ } scalar when scalar == typeof(bool) => BooleanType,
 			{ } list when list != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(list) => ArrayType,
 			{ } other => throw new NotSupportedException(
 				$"Data-binding result field type '{other.Name}' has no contract type; map it in DataBindingFieldType.")

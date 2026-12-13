@@ -39,6 +39,9 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	private const string ReadColumnToolName = GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName;
 	private const string CurrentDateTimeSystemValueUId = "d7c295d3-3146-4ee1-ac49-3a7bd0edc45d";
 
+	private protected override void ConfigureMcpServerSettings(McpE2ESettings settings) =>
+		TestConfiguration.RaiseResponseDeadlineForSchemaSync(settings);
+
 	[Test]
 	// LocalOnly classifies the whole fixture; keep this probe explicit, manual, and CI-guarded.
 	[Category("McpE2E.Manual")]
@@ -372,6 +375,10 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		JsonElement response = ExtractSchemaSyncResponse(callResult);
 		JsonElement[] results = response.GetProperty("results").EnumerateArray().ToArray();
 		string responsePayload = FormatPayload(response);
+		response.TryGetProperty("in-progress", out _).Should().BeFalse(
+			because: $"the fixture's response deadline covers the publishes and the OData check. Payload: {responsePayload}");
+		response.TryGetProperty("odata-model", out _).Should().BeTrue(
+			because: $"the batch created schemas and columns, so the reply reports the OData model check (APD-20112). Payload: {responsePayload}");
 		response.GetProperty("success").GetBoolean().Should().BeTrue(
 			because: $"the composite batch should succeed on the reachable sandbox environment. Payload: {responsePayload}");
 		results.Should().HaveCount(4,

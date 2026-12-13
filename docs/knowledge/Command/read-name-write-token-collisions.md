@@ -4,6 +4,8 @@ applies-to:
   - clio/Command/EntitySchemaDesigner/EntitySchemaDesignerSupport.cs
   - clio/Command/McpServer/Tools/ToolContractGetTool.cs
   - clio/Command/McpServer/Tools/EntitySchemaTool.cs
+  - clio/Command/McpServer/Tools/ResolveColumnTypesTool.cs
+  - clio.tests/Command/EntitySchemaDesignerSupportTests.cs
 ticket: ENG-93202
 date: 2026-09-09
 ---
@@ -46,5 +48,10 @@ issued — while a desired state that echoes clio's own read output of an existi
 requested 32 against existing 5, decides "not equivalent", and **mutates a live column's type** on what was
 meant to be an idempotent replay. This is why the `data-type` and `type` tool descriptions must keep naming
 the three exceptions instead of promising that read output is writable.
+
+The read names are also consumed outside this repository: `resolve-column-types` publishes them, and a host compares
+its answer with a later schema read. A rename in `GetFriendlyTypeName`, or a token or alias added or removed, has to be
+named in the release notes;
+`GetFriendlyTypeName_ShouldKeepThePublishedNames_ForEveryWritableToken` pins the whole list.
 
 Related: [[data-value-type-vocabularies]].
