@@ -79,16 +79,22 @@ for one value of one argument: an `action` of a composite tool, or a flag such a
 `when-absent: true` marks the value a call gets when it leaves the argument out.
 
 A host matches an entry when the call's arguments carry `argument` with `value` (compared case-insensitively; a
-boolean as `true`/`false`), or leave `argument` out and the entry is `when-absent`. The argument is named as the
-caller writes it: inside `args` for a tool whose arguments are one args record. When none matches, the tool's facts
-apply. When several match and one or more of them is a `read`, the call is a read and only the `read` entries count;
-otherwise all of them count. Among the entries that count, the host takes the widest value of each fact.
+boolean as `true`/`false`), or leave `argument` out and the entry is `when-absent`. A host
+finds the argument the way clio binds it: in any letter case, and for a tool whose arguments are one args record
+inside `args` or, when the call sends no `args`, at the top level (`McpToolErrorFilter` wraps such a call). A host that
+looks for `confirm` only would read `Confirm: true` as left out and let a delete run as a read.
+
+When several entries match and one or more of them is a `read`, the call is a read and only the `read` entries count;
+otherwise all of them count. Among the entries that count, the host takes the widest value of each fact. When none
+matches, or the call sends one argument twice (as `confirm` and `Confirm`, for example), the tool's facts apply.
 
 A `read` entry therefore says more than the others: with this value the call writes nothing, whatever else it sends.
-Declare one only where the command returns on the value before any write. `McpToolFactsRuleTests` lists the tools
-that have a `read` entry beside a wider entry on another argument, so a new pair is reviewed. Until 8.1.0.173 the rule
-was the widest of all matching entries; that made `set-object-rights` with `preview: true` a change, because the
-arguments it leaves out match too. A host on the old rule is more careful, never less.
+Declare one only where the command returns on the value before any write, or asks the site only to validate
+(the dynamic-case tools' `dry-run`). The one exception is `test-web-service-method` without `user-confirmed`: it still
+sends a GET to the external service, which the owner accepted (`adr-eng-105475-soap-web-service.md` D14).
+`McpToolFactsRuleTests` lists each `read` entry that has a wider entry on another argument beside it, so a new pair is
+reviewed. Up to 8.1.0.173 the rule was the widest of all matching entries; that made `set-object-rights` with
+`preview: true` a change, because the arguments it leaves out match too.
 
 Because an entry can only narrow, a host that ignores `by-argument` is never less careful than one that reads it.
 
