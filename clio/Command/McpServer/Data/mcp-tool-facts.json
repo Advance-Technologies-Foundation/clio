@@ -432,6 +432,7 @@
       {"argument": "confirmed", "value": "false", "effect": "read"}
   ]},
   "remove-package-dependency": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "resolve-column-types": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
   "resolve-oauth-system-user": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "restart-by-credentials": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},
   "restart-by-environment-name": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},

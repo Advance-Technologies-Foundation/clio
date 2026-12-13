@@ -216,6 +216,7 @@
         "clio/Command/*EntitySchema*Command.cs",
         "clio/Common/EntitySchema/",
         "clio/Command/McpServer/Tools/EntitySchemaTool.cs",
+        "clio/Command/McpServer/Tools/ResolveColumnTypesTool.cs",
         "clio/Command/McpServer/Tools/ListEntityClientSchemasTool.cs",
         "clio/Command/McpServer/Tools/SchemaSyncTool.cs",
         "clio/Command/McpServer/Tools/EntityConnectionsTools.cs",

@@ -271,6 +271,7 @@ Structured domain responses:
 - `show-passing-infrastructure`
 - `get-entity-schema-properties`
 - `get-entity-schema-column-properties`
+- `resolve-column-types`
 - `set-entity-schema-properties`
 
 Generic command envelopes:
@@ -620,6 +621,8 @@ This is the second major design-oriented surface after page tools.
 - `get-entity-schema-properties`
 - `set-entity-schema-properties`
 - `get-entity-schema-column-properties`
+- `resolve-column-types`
+  Read-only, offline, needs no environment: for each text in `types` (at most 500) it returns the column type clio asks the server for, named as the two schema reads above name it, or `supported: false`. It says what a write asks for, not what the server stored. `date` and `time` both answer `DateTime`; `float`, `decimal` and `decimal2` answer `Float`. The returned names are a contract: name a rename in the release notes.
 - `sync-schemas`
 - `export-schema`
 - `import-schema`
