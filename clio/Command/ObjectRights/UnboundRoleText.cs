@@ -31,7 +31,8 @@ internal static class UnboundRoleText {
 			&& !ReachesOrganizational(role, roles)).ToArray();
 		if (functional.Length > 0) {
 			sentences.Add($"Bind the functional role(s) first: create-data-binding-db with package-name={packageName}, "
-				+ $"schema-name={UnboundRoleFinder.AdminUnitSchema} and rows={Rows(functional)}. Name every one of these "
+				+ $"schema-name={UnboundRoleFinder.AdminUnitSchema} and rows={Rows(functional)} (on the command line "
+				+ "--package, --schema and --rows). Name every one of these "
 				+ "columns: only named columns ship, and without type and parent the role arrives wrong. A row is matched by "
 				+ "Name before Id and users are in the same table, so run it with resolve-only first (an argument of the MCP "
 				+ "tool) and go on only when each row answers bind-existing with the id sent and names no other "

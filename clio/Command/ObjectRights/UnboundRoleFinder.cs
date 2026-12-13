@@ -83,8 +83,9 @@ internal sealed class UnboundRoleFinder(
 			return new UnboundRolesResult([]);
 		}
 		List<UnboundRole> unbound = [];
+		string unread = null;
 		try {
-			Queue<Guid> bindings = new(ReadBindings(requestOptions));
+			Queue<RoleBindingRow> bindings = new(ReadBindings(requestOptions));
 			HashSet<Guid> carried = [];
 			bool parents = false;
 			while (pending.Length > 0) {
@@ -93,16 +94,16 @@ internal sealed class UnboundRoleFinder(
 					break;
 				}
 				IReadOnlyList<UnboundRole> units = ReadUnits(missing, requestOptions);
-				if (units.Count < missing.Length) {
-					Guid unread = missing.First(id => units.All(unit => unit.Id != id));
-					return new UnboundRolesResult(ParentsFirst(unbound), $"{AdminUnitSchema} {unread} was not read");
+				// A unit the site does not return is reported next to the ones it does.
+				if (missing.Except(units.Select(unit => unit.Id)).ToArray() is { Length: > 0 } absent) {
+					unread ??= $"{AdminUnitSchema} {absent[0]} was not read";
 				}
 				unbound.AddRange(parents ? units.Select(unit => unit with { ParentOnly = true }) : units);
 				parents = true;
 				pending = units.Where(unit => unit.Kind == AdminUnitKind.Functional)
 					.Select(unit => unit.ParentId).Where(asked.Add).ToArray();
 			}
-			return new UnboundRolesResult(ParentsFirst(unbound));
+			return new UnboundRolesResult(ParentsFirst(unbound), unread);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
 			return new UnboundRolesResult(ParentsFirst(unbound), ObjectRightsSupport.DisplayFailure(ex));
 		}
@@ -123,21 +124,24 @@ internal sealed class UnboundRoleFinder(
 	}
 
 	// Reads the bindings one by one until every id is found: each costs a request.
-	private Guid[] FindMissing(Guid[] ids, HashSet<Guid> carried, Queue<Guid> bindings,
+	private Guid[] FindMissing(Guid[] ids, HashSet<Guid> carried, Queue<RoleBindingRow> bindings,
 		CreatioRequestOptions requestOptions) {
-		while (ids.Any(id => !carried.Contains(id)) && bindings.TryDequeue(out Guid binding)) {
-			carried.UnionWith(bindingWriter.FetchBoundRows(binding, requestOptions)
+		while (ids.Any(id => !carried.Contains(id)) && bindings.TryDequeue(out RoleBindingRow binding)) {
+			carried.UnionWith(ObjectRightsPackageBinder
+				.ReadBoundRows(bindingWriter, binding.UId, binding.Name, binding.PackageName, requestOptions)
 				.Select(row => ObjectRightsPackageBinder.ReadGuid(row, "Id")));
 		}
 		return ids.Where(id => !carried.Contains(id)).ToArray();
 	}
 
 	// Editable packages first: a role made on this site is most likely there.
-	private IEnumerable<Guid> ReadBindings(CreatioRequestOptions requestOptions) {
+	private IEnumerable<RoleBindingRow> ReadBindings(CreatioRequestOptions requestOptions) {
 		RoleBindingResponse response = SelectQueryHelper.ExecuteSelectQuery<RoleBindingResponse>(applicationClient,
 			serviceUrlBuilder, SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("UId", "UId"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", "PackageName"),
 					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.InstallType", "PackageInstallType",
 						OrderDirection: 1, OrderPosition: 0)
 				],
@@ -145,7 +149,7 @@ internal sealed class UnboundRoleFinder(
 					new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", AdminUnitSchema,
 						SelectQueryHelper.TextDataValueType)
 				]), requestOptions);
-		return (response.Rows ?? []).Select(row => row.UId).Where(uid => uid != Guid.Empty);
+		return (response.Rows ?? []).Where(row => row.UId != Guid.Empty);
 	}
 
 	private IReadOnlyList<UnboundRole> ReadUnits(Guid[] ids, CreatioRequestOptions requestOptions) {
@@ -175,6 +179,12 @@ internal sealed class UnboundRoleFinder(
 	private sealed class RoleBindingRow {
 		[JsonPropertyName("UId")]
 		public Guid UId { get; init; }
+
+		[JsonPropertyName("Name")]
+		public string Name { get; init; }
+
+		[JsonPropertyName("PackageName")]
+		public string PackageName { get; init; }
 	}
 
 	private sealed class AdminUnitResponse : SelectQueryHelper.SelectQueryResponseBaseDto {

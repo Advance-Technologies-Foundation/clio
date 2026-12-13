@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Clio.Common;
@@ -248,10 +247,9 @@ internal sealed class ObjectRightsPackageBinder(
 		}
 	}
 
-	// No answer came, or the answer was no service envelope (a gateway's error page).
+	// No answer came, or the answer does not say what the service did (a gateway's error page).
 	private static bool HasNoVerdict(Exception exception) =>
-		ObjectRightsSupport.LeavesOutcomeUnknown(exception)
-		|| exception is InvalidOperationException { InnerException: JsonException };
+		ObjectRightsSupport.LeavesOutcomeUnknown(exception) || exception is NoServiceVerdictException;
 
 	// The editable package the binding goes to, or a refusal. A locked base package of a product object falls back to
 	// the CurrentPackageId package; a named package or an existing own binding is never replaced.
@@ -367,8 +365,9 @@ internal sealed class ObjectRightsPackageBinder(
 			return null;
 		}
 		HashSet<Guid> rowIds = ReadStoredRowIds(schemaUId, requestOptions).ToHashSet();
-		BindingRow holder = byHand.FirstOrDefault(row => bindingWriter.FetchBoundRows(row.UId, requestOptions).Any(bound =>
-			ReadGuid(bound, SubjectSchemaUIdColumn) == schemaUId || rowIds.Contains(ReadGuid(bound, "Id"))));
+		BindingRow holder = byHand.FirstOrDefault(row =>
+			ReadBoundRows(bindingWriter, row.UId, row.Name, row.PackageName, requestOptions).Any(bound =>
+				ReadGuid(bound, SubjectSchemaUIdColumn) == schemaUId || rowIds.Contains(ReadGuid(bound, "Id"))));
 		return holder is null ? null : new ExistingObjectRightsBinding(holder.Name, holder.PackageName);
 	}
 
@@ -400,6 +399,17 @@ internal sealed class ObjectRightsPackageBinder(
 			}
 		}
 		return names;
+	}
+
+	// Reads a binding's rows; a failure names the binding and its package, which is what repairing or deleting it takes.
+	internal static IReadOnlyList<Dictionary<string, JsonNode>> ReadBoundRows(IPackageDataBindingWriter bindingWriter,
+		Guid bindingUId, string bindingName, string packageName, CreatioRequestOptions requestOptions) {
+		try {
+			return bindingWriter.FetchBoundRows(bindingUId, requestOptions);
+		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			throw new InvalidOperationException($"data binding '{ObjectRightsSupport.Display(bindingName)}' of package "
+				+ $"'{ObjectRightsSupport.Display(packageName)}' could not be read: {ObjectRightsSupport.DisplayFailure(ex)}", ex);
+		}
 	}
 
 	// A bound value is a plain value, or a lookup object carrying it under "value".

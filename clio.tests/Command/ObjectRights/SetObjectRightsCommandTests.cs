@@ -1936,7 +1936,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
 		error.Should().Contain($"'HR advisers' ({Grantee}, functional role, type 6)", because: "the role is named");
 		error.Should().Contain("create-data-binding-db with package-name=UsrApp, schema-name=SysAdminUnit",
-			because: "the next step is to bind the role");
+			because: "the next step is to bind the role")
+			.And.Contain("--package, --schema and --rows", because: "the command line names these arguments differently");
 		error.Should().Contain("[{\"values\":{\"Id\":\"" + Grantee + "\",\"Name\":\"HR advisers\",\"SysAdminUnitTypeValue\":6,"
 			+ "\"ParentRole\":\"" + AllEmployees + "\",\"ConnectionType\":0,\"Active\":true}}]",
 			because: "only named columns ship, so the rows carry the type and the parent");

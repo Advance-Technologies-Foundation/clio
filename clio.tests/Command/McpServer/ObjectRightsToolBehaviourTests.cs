@@ -153,6 +153,32 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	[Test]
+	[Description("The contract an agent reads names every value of the two status fields and what an empty and an absent unbound-roles mean: the contract lists no output fields.")]
+	public void SetObjectRightsDescription_ShouldNameEveryValueOfTheResultFields() {
+		// Act
+		McpToolSchemaCatalog.TryGetSchemaContract(SetObjectRightsTool.ToolName, out ToolContractDefinition contract);
+
+		// Assert
+		ResultValues<ObjectRightsSiteChange>("site-change").Should().BeSubsetOf(Listed("site-change"),
+			because: "the caller branches on the value");
+		ResultValues<ObjectRightsPackageOutcome>("package-binding").Should().BeSubsetOf(Listed("package-binding"),
+			because: "the caller branches on the value");
+		contract.Description.Should().Contain("unbound-roles: [] = none missing, absent = not known",
+			because: "an absent list read as none missing sends the caller the wrong way");
+
+		static string[] ResultValues<T>(string field) where T : struct, Enum => Enum.GetNames<T>()
+			.Select(JsonNamingPolicy.KebabCaseLower.ConvertName).ToArray();
+
+		string[] Listed(string field) {
+			string text = contract.Description;
+			int start = text.IndexOf(field + ": ", StringComparison.Ordinal);
+			start.Should().BeGreaterThan(-1, because: $"{field} is described");
+			start += field.Length + 2;
+			return text[start..text.IndexOf('.', start)].Split(" | ").Select(value => value.Split(' ')[0]).ToArray();
+		}
+	}
+
+	[Test]
 	[Description("A refused argument changes nothing and attempts no binding, and get-object-rights answers none of the write's fields.")]
 	public void Responses_ShouldCarryTheWriteFieldsOnlyForWrites() {
 		// Arrange

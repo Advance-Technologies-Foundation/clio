@@ -151,6 +151,40 @@ public class UnboundRoleFinderTests {
 	}
 
 	[Test]
+	[Description("When the site returns some of the roles asked for, those stay in the answer, with their parents, next to the error that names the missing one.")]
+	public void Find_ShouldKeepTheRolesReturned_WhenAnotherIsMissing() {
+		// Arrange
+		Guid deleted = Guid.Parse("33333333-0000-4000-8000-000000000003");
+		Unit(Role, "HR advisers", 6, Parent);
+		Unit(Parent, "HR", 6, SysAdminUnitIds.AllEmployees);
+
+		// Act
+		UnboundRolesResult result = _finder.Find([deleted, Role], null);
+
+		// Assert
+		result.Error.Should().Contain(deleted.ToString(), because: "this one was not read");
+		result.Roles.Select(role => role.Id).Should().Equal(new[] { Parent, Role },
+			because: "these are read and no package carries them");
+	}
+
+	[Test]
+	[Description("A binding that cannot be read is named with its package: that is what a user needs to repair or delete it.")]
+	public void Find_ShouldNameTheBinding_WhenItsRowsCannotBeRead() {
+		// Arrange
+		Select("SysPackageSchemaData", "", $"{{\"UId\":\"{AppBinding}\",\"Name\":\"UsrRoles\",\"PackageName\":\"UsrApp\"}}");
+		_writer.FetchBoundRows(AppBinding, Arg.Any<CreatioRequestOptions>())
+			.Returns(_ => throw new InvalidOperationException("GetBoundSchemaData failed"));
+
+		// Act
+		UnboundRolesResult result = _finder.Find([Role], null);
+
+		// Assert
+		result.Error.Should().Contain("'UsrRoles'", because: "the binding is named")
+			.And.Contain("'UsrApp'", because: "its package is named")
+			.And.Contain("GetBoundSchemaData failed", because: "the reason reaches the caller");
+	}
+
+	[Test]
 	[Description("A parent that a package carries is not reported with its unbound child.")]
 	public void Find_ShouldReportOnlyTheChild_WhenAPackageCarriesTheParent() {
 		// Arrange
