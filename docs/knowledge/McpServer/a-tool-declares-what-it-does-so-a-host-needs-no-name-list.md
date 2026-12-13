@@ -40,7 +40,8 @@ facts say more, and `scope: machine` with `host-paths` is clio's mark for a call
 
 **What breaks if you ignore it** — a new tool without a catalog entry, with a field left out, with facts its
 `ReadOnly` / `Destructive` contradict, or with an argument entry wider than the tool fails
-`McpToolFactsCoverageTests`. Declaring the facts from the tool's name instead of its code brings back exactly what
+`McpToolFactsCoverageTests`. So does a tool that changes something and takes `resolve-only`, `dry-run` or `preview`
+without a `by-argument` entry that says `true` is a read. Declaring the facts from the tool's name instead of its code brings back exactly what
 the hosts had: `create-app` and `create-lookup` are a `Change` that rebuilds the environment, `execute-sql-script`
 is a `Destroy` even for a SELECT, `get-page` is a `Read` that writes only clio's own baseline, and
 `update-client-unit-schema` is not a machine-wide `update-cli`. Moving the facts into the index would move every
