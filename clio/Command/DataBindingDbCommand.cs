@@ -798,7 +798,8 @@ internal sealed class DataBindingDbService(
 		PackageDataBindingRef? existingBinding = bindingWriter.FindBinding(packageRef.UId, bindingName);
 		if (existingBinding is not null) {
 			RefuseBindingOfAnotherSchema(existingBinding, bindingName, packageRef.Name, options.SchemaName,
-				"Nothing was written; pass another binding name, or the schema the binding delivers.");
+				"No row was written; save the rows with create-data-binding-db and another binding name, or pass the schema the "
+				+ "binding delivers.");
 		}
 		Guid? existingBindingUId = existingBinding?.UId;
 		// Read what the binding stores before any row changes, so a failed read leaves nothing half-written.
@@ -1027,7 +1028,8 @@ internal sealed class DataBindingDbService(
 	private DataBindingColumnPolicy? BuildRequestedColumnPolicy(string bindingName, string packageName,
 		DataBindingDbSchema bindingSchema, StoredBindingShape? storedShape, IReadOnlyList<string>? requestedMarks,
 		bool resolveOnly) {
-		if (requestedMarks is null) {
+		if (requestedMarks is null && !resolveOnly) {
+			// The save reads the stored policy itself then, and warns about the keys it no longer delivers.
 			return null;
 		}
 		DataBindingColumnPolicy? stored = null;
@@ -1037,6 +1039,9 @@ internal sealed class DataBindingDbService(
 				logger.WriteWarning(
 					PackageDataBindingWriter.BuildUndeliveredKeysWarning(bindingName, packageName, undeliveredKeys, resolveOnly));
 			}
+		}
+		if (requestedMarks is null) {
+			return null;
 		}
 		IReadOnlyCollection<string> keys = stored?.KeyColumns
 			?? bindingSchema.SchemaColumns

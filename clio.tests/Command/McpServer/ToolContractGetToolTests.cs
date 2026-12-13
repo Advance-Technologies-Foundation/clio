@@ -2822,7 +2822,7 @@ public sealed class ToolContractGetToolTests {
 			because: "the deprecation guidance should route callers to the canonical binding guide");
 		createContract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "rows" &&
-				field.Description.Contains("values object") &&
+				field.Description.Contains("{\"values\":{\"<column>\":<value>}}", StringComparison.Ordinal) &&
 				field.Description.Contains("projected", StringComparison.Ordinal),
 			because: "create-data-binding-db should canonically describe the required rows[].values shape");
 		createContract.Examples.Should().Contain(example =>

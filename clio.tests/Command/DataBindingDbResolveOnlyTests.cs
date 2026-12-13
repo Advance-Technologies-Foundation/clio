@@ -705,7 +705,7 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 	private const string BinaryWarning =
 		"Could not read whether binary column 'Photo' of schema 'UsrStatus' is a File or a Binary column from the designer schema; it is bound as Binary.";
 
-	private string[] WarningsOfACallThatChangesTheBinding(bool resolveOnly) {
+	private string[] WarningsOfACallThatChangesTheBinding(bool resolveOnly, bool setMarks = true) {
 		_bindingExists = true;
 		_designerKnowsBinaryType = false;
 		_savedColumns = Rows([
@@ -714,7 +714,7 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 			new { ColumnUId = IdC, ColumnName = "Gone", IsKey = true, IsForceUpdate = false }
 		]);
 		DataBindingDbExecutionResult result = Call("""[{"values":{"Name":"New","Photo":null}}]""", resolveOnly,
-			forceUpdate: [""]);
+			forceUpdate: setMarks ? [""] : null);
 		result.ExitCode.Should().Be(0, because: "the call is valid: "
 			+ string.Join(" | ", result.Output.Select(message => message.Value)));
 		return [.. result.Output.OfType<WarningMessage>().Select(message => $"{message.Value}")];
@@ -747,6 +747,22 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		// Assert
 		warnings.Should().BeEquivalentTo([DroppedWarning, KeysWarning, ClearedWarning, BinaryWarning],
 			because: "only the resolve-only answer is worded differently");
+	}
+
+	[Test]
+	[Description("Without force-update-columns the save itself reads the stored keys, so resolve-only has to announce the lost key column on its own.")]
+	public void ResolveOnly_Should_Announce_A_Lost_Key_When_No_Marks_Are_Sent() {
+		// Act
+		string[] resolved = WarningsOfACallThatChangesTheBinding(resolveOnly: true, setMarks: false);
+		AssertNothingWritten();
+		string[] real = WarningsOfACallThatChangesTheBinding(resolveOnly: false, setMarks: false);
+
+		// Assert
+		real.Should().BeEquivalentTo([DroppedWarning, KeysWarning, BinaryWarning],
+			because: "the real call warns about the key column it can no longer deliver, once");
+		resolved.Should().HaveCount(real.Length, because: "resolve-only announces every change of the real call");
+		resolved.Should().ContainSingle(warning => warning.Contains("it would key on Id", StringComparison.Ordinal),
+			because: "the person who approves the call must learn that its key changes");
 	}
 
 	[TestCase(false)]
