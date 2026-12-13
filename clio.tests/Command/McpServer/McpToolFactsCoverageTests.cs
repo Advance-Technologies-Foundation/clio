@@ -66,6 +66,8 @@ public sealed class McpToolFactsCoverageTests {
 		  "zz-facts-hint-contradiction-tool": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
 		  "zz-facts-wide-argument-tool": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none",
 		    "by-argument": [{"argument": "mode", "value": "wipe", "effect": "destroy"}, {"argument": "missing", "value": "x", "effect": "read"}]},
+		  "zz-facts-answer-only-tool": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none",
+		    "by-argument": [{"argument": "dry-run", "value": "true", "effect": "read"}]},
 		  "zz-facts-host-path-declared-tool": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none",
 		    "host-paths": [{"argument": "outputFile", "kind": "file", "access": "write"}, {"argument": "source", "kind": "folder", "access": "read", "list": true, "or": "name"}],
 		    "not-host-paths": [{"argument": "filePath", "why": "a path inside a package on the environment"}]},
@@ -213,8 +215,17 @@ public sealed class McpToolFactsCoverageTests {
 		}
 	}
 
+	/// <summary>Arguments that make a call only answer what it would do, so true is a read on every tool.</summary>
+	private static readonly IReadOnlyList<string> AnswerOnlyArguments = ["resolve-only", "dry-run", "dryRun", "preview"];
+
 	private static IEnumerable<string> FindArgumentFailures(string name, McpServerTool tool, McpToolFacts facts) {
 		HashSet<string> arguments = ReadArgumentNames(tool.ProtocolTool.InputSchema);
+		foreach (string argument in AnswerOnlyArguments.Where(arguments.Contains)) {
+			if (facts.Effect != McpToolEffect.Read && !facts.ByArgument.Any(entry => entry.Argument == argument
+				&& entry.Value == "true" && entry.Effect == McpToolEffect.Read)) {
+				yield return $"Tool '{name}' takes '{argument}' but has no by-argument entry saying {argument}=true is a read: a host would ask for approval of a call that changes nothing.";
+			}
+		}
 		HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
 		HashSet<string> absentDefaults = new(StringComparer.Ordinal);
 		foreach (McpToolArgumentFacts entry in facts.ByArgument) {
@@ -426,6 +437,39 @@ public sealed class McpToolFactsCoverageTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("Over a synthetic tool the routine reports an answer-only argument (preview) without a read entry, and stays silent about the one that has it (dry-run).")]
+	public void FactsRoutine_ShouldReportAnAnswerOnlyArgument_WithoutAReadEntry() {
+		// Arrange
+		IReadOnlyList<(string Name, McpServerTool Tool, McpToolFacts Facts)> synthetic = ReadSynthetic(typeof(AnswerOnlyFixtureTool));
+
+		// Act
+		IReadOnlyList<string> failures = FindFactsFailures(synthetic);
+
+		// Assert
+		failures.Should().ContainSingle(because: "only one of its two answer-only arguments is undeclared")
+			.Which.Should().Contain("takes 'preview' but has no by-argument entry",
+				because: "a host would ask for approval of a call that changes nothing");
+	}
+
+	[TestCase("create-app")]
+	[TestCase("create-app-section")]
+	[TestCase("create-business-process")]
+	[Category("Unit")]
+	[Description("A resolve-only=true call of the create tools is a read that neither builds nor restarts the environment, although the real call of two of them does.")]
+	public void ResolveOnly_ShouldBeAReadWithoutARebuild(string toolName) {
+		// Act
+		McpToolFacts facts = McpToolFactsReader.Declared[toolName];
+
+		// Assert
+		McpToolArgumentFacts entry = facts.ByArgument.Should().ContainSingle(
+			candidate => candidate.Argument == "resolve-only" && candidate.Value == "true",
+			because: "resolve-only writes nothing, so a host needs no change approval for it").Which;
+		entry.Effect.Should().Be(McpToolEffect.Read, because: "the call only reads");
+		entry.EnvironmentImpact.Should().Be(McpToolEnvironmentImpact.None, because: "a call that writes nothing builds nothing");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The host-path check has teeth: over synthetic tools it reports an argument whose name reads like a " +
 		"path and is declared neither way, a declaration on an argument the tool does not take, one made twice or both " +
 		"ways, an unknown alternative to a path, a not-host-path without its reason, and a host path that leaves out or misspells its kind or access; " +
@@ -475,7 +519,7 @@ public sealed class McpToolFactsCoverageTests {
 		IReadOnlyList<string> failures = FindStaleEntries(catalog.Keys, [DeclaredFixtureTool.ToolName, PartialFixtureTool.ToolName,
 			HintContradictionFixtureTool.ToolName, WideArgumentFixtureTool.ToolName, HostPathDeclaredFixtureTool.ToolName,
 			HostPathDefectFixtureTool.ToolName, HostPathPartialFixtureTool.ToolName, CarelessReadFixtureTool.ToolName,
-			ReadOnlyWriterFixtureTool.ToolName, UnsetHintsFixtureTool.ToolName, QuietRenameFixtureTool.ToolName]);
+			ReadOnlyWriterFixtureTool.ToolName, UnsetHintsFixtureTool.ToolName, QuietRenameFixtureTool.ToolName, AnswerOnlyFixtureTool.ToolName]);
 
 		// Assert
 		failures.Should().ContainSingle(because: "only the stale entry names a tool that is not served")
@@ -569,6 +613,19 @@ public sealed class McpToolFactsCoverageTests {
 		[System.ComponentModel.Description("Synthetic tool whose argument entries are unknown or wider than the tool.")]
 		public static string Run(string mode) => mode;
 	}
+
+	[McpServerToolType]
+	private static class AnswerOnlyFixtureTool {
+		internal const string ToolName = "zz-facts-answer-only-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool with two answer-only arguments, one of them undeclared.")]
+		public static string Run(AnswerOnlyFixtureArgs args) => $"{args.DryRun}{args.Preview}";
+	}
+
+	private sealed record AnswerOnlyFixtureArgs(
+		[property: System.Text.Json.Serialization.JsonPropertyName("dry-run")] bool? DryRun,
+		[property: System.Text.Json.Serialization.JsonPropertyName("preview")] bool? Preview);
 
 	[McpServerToolType]
 	private static class QuietRenameFixtureTool {

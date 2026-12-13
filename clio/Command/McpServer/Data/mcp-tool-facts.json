@@ -45,14 +45,22 @@
       {"argument": "destination", "why": "an https address of a GitHub repository"},
       {"argument": "expected-destination", "why": "the same repository address, repeated for consent"}
   ]},
-  "create-app": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},
-  "create-app-section": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},
-  "create-business-process": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "create-app": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "resolve-only", "value": "true", "effect": "read", "rebuilds-environment": false}
+  ]},
+  "create-app-section": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "resolve-only", "value": "true", "effect": "read", "rebuilds-environment": false}
+  ]},
+  "create-business-process": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "resolve-only", "value": "true", "effect": "read"}
+  ]},
   "create-client-unit-schema": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-data-binding": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
-  "create-data-binding-db": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "create-data-binding-db": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "resolve-only", "value": "true", "effect": "read"}
+  ]},
   "create-dynamic-case": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
       {"argument": "dry-run", "value": "true", "effect": "read"}
   ]},
@@ -424,6 +432,7 @@
       {"argument": "confirmed", "value": "false", "effect": "read"}
   ]},
   "remove-package-dependency": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "resolve-column-types": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
   "resolve-oauth-system-user": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "restart-by-credentials": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},
   "restart-by-environment-name": {"effect": "change", "rebuilds-environment": true, "scope": "environment", "connections": "none"},

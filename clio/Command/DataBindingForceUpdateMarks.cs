@@ -81,9 +81,13 @@ internal static class DataBindingForceUpdateMarks {
 	/// <summary>Builds the warning that names the marks a call cleared.</summary>
 	/// <param name="bindingName">The binding whose marks were cleared.</param>
 	/// <param name="cleared">The cleared marks; not empty.</param>
-	internal static string BuildClearedWarning(string bindingName, IReadOnlyList<string> cleared) =>
-		$"Binding '{bindingName}' no longer updates column(s) {Quote(cleared)} on install: {OptionName} cleared their "
-		+ "'update on install' mark, so an install keeps the target's value of them.";
+	/// <param name="resolveOnly">The call only answers what it would do, so no mark was cleared.</param>
+	internal static string BuildClearedWarning(string bindingName, IReadOnlyList<string> cleared, bool resolveOnly = false) =>
+		resolveOnly
+			? $"Binding '{bindingName}' updates column(s) {Quote(cleared)} on install: the real call would clear their "
+				+ $"'update on install' mark ({OptionName}), so an install would keep the target's value of them."
+			: $"Binding '{bindingName}' no longer updates column(s) {Quote(cleared)} on install: {OptionName} cleared their "
+				+ "'update on install' mark, so an install keeps the target's value of them.";
 
 	private static string Quote(IEnumerable<string> columns) =>
 		string.Join(", ", columns.Select(column => $"'{column}'"));

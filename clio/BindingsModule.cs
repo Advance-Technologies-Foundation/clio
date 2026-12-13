@@ -889,6 +889,7 @@ public class BindingsModule {
 		services.AddTransient<RequestInfoToFileTool>();
 		services.AddTransient<BuildThemeTool>();
 		services.AddTransient<AdviseThemePaletteTool>();
+		services.AddTransient<ResolveColumnTypesTool>();
 		services.AddTransient<ClearThemesCacheTool>();
 		services.AddTransient<ListThemesTool>();
 		services.AddTransient<GetThemeTool>();

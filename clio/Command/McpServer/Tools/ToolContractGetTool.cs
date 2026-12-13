@@ -1035,6 +1035,7 @@ internal static class ToolContractCatalog {
 			[PageSmokeTool.ToolName] = BuildPageSmoke(),
 			[GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName] = BuildGetEntitySchemaProperties(),
 			[GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName] = BuildGetEntitySchemaColumnProperties(),
+			[ResolveColumnTypesTool.ToolName] = BuildResolveColumnTypes(),
 			[FindEntitySchemaTool.FindEntitySchemaToolName] = BuildFindEntitySchema(),
 			[ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName] = BuildModifyEntitySchemaColumn(),
 			[ComponentInfoTool.ToolName] = BuildComponentInfo(),
@@ -1135,6 +1136,7 @@ internal static class ToolContractCatalog {
 		FindEntitySchemaTool.FindEntitySchemaToolName,
 		GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 		GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
+		ResolveColumnTypesTool.ToolName,
 		ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
 		ComponentInfoTool.ToolName,
 		ComponentInfoToFileTool.ToolName,
@@ -1400,10 +1402,14 @@ internal static class ToolContractCatalog {
 		"effect (read | change | destroy: removes, overwrites more than the call names, or runs code or SQL), "
 		+ "rebuilds-environment (compiles, restarts or installs: every user feels it), scope (local | environment | "
 		+ "machine: this computer beyond the files the call names) and connections (none | read | change: clio's "
-		+ "registered environments and credentials). by-argument lists argument values that narrow these: argument "
-		+ "as the caller writes it (inside args for an args-record tool), value compared case-insensitively, "
-		+ "when-absent when it also applies to a call that leaves the argument out; when several match, take the "
-		+ "widest of each fact. host-paths lists the arguments whose value is a path on the machine clio runs on "
+		+ "registered environments and credentials). by-argument lists argument values that narrow these: argument, value "
+		+ "(compared case-insensitively), and when-absent when it also applies to a call that leaves the argument out. "
+		+ "Entries count only when the call spells every argument exactly as the tool's input schema does, sends it once and "
+		+ "puts it where the schema does (for a call through clio-run, directly in clio-run's args); otherwise, and when none "
+		+ "matches, the tool's own facts apply. When several match, the call is a read if any of them is, and only the read "
+		+ "entries count; take the widest of each fact among the entries that count. A read entry holds whatever other "
+		+ "arguments of the schema the call sends, in this and later versions. "
+		+ "host-paths lists the arguments whose value is a path on the machine clio runs on "
 		+ "(full, or relative to clio's working folder): kind (file | folder | file-or-folder), access (read | write | "
 		+ "read-write: also deletes there, or stores the folder for later calls), list when the value holds several "
 		+ "paths, or (name | url) when the value may be that instead. not-host-paths lists arguments that only read "
@@ -5262,7 +5268,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateLookup() {
 		return new ToolContractDefinition(
 			CreateLookupTool.CreateLookupToolName,
-			"Creates a BaseLookup schema directly in the target package.",
+			"Creates a BaseLookup schema. It is created directly in the target package.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5294,7 +5300,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateEntity() {
 		return new ToolContractDefinition(
 			CreateEntitySchemaTool.CreateEntitySchemaToolName,
-			"Creates an entity schema directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Creates an entity schema. It is created directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5401,18 +5407,21 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateDataBindingDb() {
 		return new ToolContractDefinition(
 			CreateDataBindingDbTool.CreateDataBindingDbToolName,
-			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. For workflow selection, call get-guidance with name `data-bindings`.",
+			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. An existing binding of another schema is refused. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record. For workflow selection, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName],
 				EnvironmentPackageSchemaFields(
 					"Entity schema name for the binding.",
 					Field(BindingNameFieldName, StringType, "Optional binding name; defaults to the schema name."),
 					Field("rows", StringType,
-						"Optional JSON array of row objects. Each row must contain a values object keyed by column name, and may carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
+						"Optional JSON array of rows, each {\"values\":{\"<column>\":<value>}}. A row may also carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
-						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids"),
+						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."),
+					Field(ResolveOnlyFieldName, BooleanType, CreateDataBindingDbArgs.ResolveOnlyDescription))),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids",
+				ResolveOnlyFieldName, SchemaNameFieldName, "binding-uid", ColumnsFieldName, "binding-exists", "names-incomplete",
+				"rows-already-bound", "rows-resolved"),
 			DataBindingDbErrors(
 				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
 					"Rows and binding saved, a translation failed; rerun the call."),
@@ -6175,6 +6184,42 @@ internal static class ToolContractCatalog {
 					],
 					"Fallback when the requested work expands into a larger ordered sync-schemas plan.")
 			],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildResolveColumnTypes() {
+		return new ToolContractDefinition(
+			ResolveColumnTypesTool.ToolName,
+			ResolveColumnTypesTool.ToolDescription,
+			new ToolInputSchemaContract(
+				["types"],
+				[
+					Field("types", ArrayType, $"Column type texts (at most {ResolveColumnTypesTool.MaxTypes}), as a column payload would send them. A blank item is answered as unsupported.")
+				]),
+			EnvelopeOutput(
+				SuccessFieldName,
+				[
+					SuccessFalseSignal
+				],
+				Field(SuccessFieldName, BooleanType, "True when the texts were resolved, unsupported ones included."),
+				Field("resolved-types", ArrayType, "One entry per requested text, in request order, repeats included: {requested, type} when clio accepts the text, {requested, supported: false} when it does not. requested is the text exactly as sent."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription)),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Name the types three texts ask for", new Dictionary<string, object?> {
+					["types"] = new[] { "text50", "date", "nope" }
+				})
+			],
+			Flow(
+				[
+					ResolveColumnTypesTool.ToolName,
+					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
+					GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName
+				],
+				"Resolve the type before the write, then compare it with the type the read-back reports."),
+			[],
 			[]);
 	}
 
@@ -7946,6 +7991,7 @@ internal static class ToolContractCatalog {
 		(Nullable.GetUnderlyingType(type) ?? type) switch {
 			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
 			{ } scalar when scalar == typeof(int) => NumberType,
+			{ } scalar when scalar == typeof(bool) => BooleanType,
 			{ } list when list != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(list) => ArrayType,
 			{ } other => throw new NotSupportedException(
 				$"Data-binding result field type '{other.Name}' has no contract type; map it in DataBindingFieldType.")
