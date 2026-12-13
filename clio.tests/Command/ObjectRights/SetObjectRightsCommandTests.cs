@@ -1947,8 +1947,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		options.Report.UnboundRoles.Should().Equal(new[] { Unbound(6) }, because: "the caller gets the cause as data");
 	}
 
-	[TestCase(0, "Do not rely on a package for the organizational role(s) 'HR advisers'")]
-	[TestCase(3, "Do not rely on a package for the organizational role(s) 'HR advisers'")]
+	[TestCase(0, "Do not rely on a package for the role(s) 'HR advisers'")]
+	[TestCase(3, "Do not rely on a package for the role(s) 'HR advisers'")]
 	[TestCase(4, "Never bind the user(s) 'HR advisers'")]
 	[Description("An organizational role or a user is never offered for binding, and the same call is not offered as the way out.")]
 	public void Execute_ShouldNotOfferTheBinding_WhenTheUnitIsNoFunctionalRole(int type, string expected) {
@@ -2019,8 +2019,106 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		_command.Execute(Options(null, o => { o.RemoveRow = true; }));
 
 		// Assert
-		ErrorContains($"with only {expected}", because: "that call binds the rows as they are now");
+		ErrorContains($"package=UsrApp and only {expected}", because: "that call binds the rows as they are now, there");
 		_errors.Should().NotContain(m => m.Contains("Run the same call again"), because: "the role has no row to remove any more");
+	}
+
+	[TestCase(true, "package=Custom and grantee=a29a3ba5-4b0d-de11-9a51-005056c00008 operations=read,create,edit,delete")]
+	[TestCase(false, "No repeat binds them now")]
+	[Description("When the package holds no layer of the object's schema, a switch call would be refused, so the failed binding of a removal names a grant that a remaining row already holds, or says that no repeat binds the rows.")]
+	public void Execute_ShouldNotNameTheSwitchCall_WhenThePackageHoldsNoLayer(bool switchOn, string expected) {
+		// Arrange
+		ObjectIs(Info(switchOn, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"Custom", Guid.NewGuid(), ObjectRightsPackageBinder.BindingNameOf("UsrFoo"), ["CrtBase"]));
+		_writer.SaveRowLayout(default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[1];
+			return ObjectRightsSaveResult.Saved;
+		});
+		BindingFails();
+
+		// Act
+		_command.Execute(Options(null, o => { o.RemoveRow = true; }));
+
+		// Assert
+		ErrorContains(expected, because: "the advice must be a call that clio accepts");
+		_errors.Should().NotContain(m => m.Contains("only enable-") || m.Contains("only disable-"),
+			because: "the switch cannot be stored in this package");
+	}
+
+	[Test]
+	[Description("A functional role under an organizational one that no package carries is not offered for binding, and the parent, which no row names, is not told to lose its row.")]
+	public void Execute_ShouldNotOfferTheBinding_WhenTheParentIsOrganizational() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		BindingFails();
+		Guid division = Guid.NewGuid();
+		RolesAreUnbound(new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true, ParentOnly: true),
+			Unbound(6) with { ParentId = division });
+
+		// Act
+		_command.Execute(Options("read"));
+
+		// Assert
+		ErrorContains("Do not rely on a package for the role(s) 'HR advisers':", because: "its parent cannot be shipped");
+		_errors.Should().NotContain(m => m.Contains("create-data-binding-db"), because: "the binding would fail on the parent");
+	}
+
+	[TestCase(ObjectRightsBindingStatus.Removed, ObjectRightsPackageOutcome.Removed)]
+	[TestCase(ObjectRightsBindingStatus.NothingToBind, ObjectRightsPackageOutcome.NothingToBind)]
+	[TestCase(ObjectRightsBindingStatus.LeftToExisting, ObjectRightsPackageOutcome.LeftToExisting)]
+	[TestCase(ObjectRightsBindingStatus.Unconfirmed, ObjectRightsPackageOutcome.Unknown)]
+	[Description("The report names what became of the package part for every outcome of the binder.")]
+	public void Execute_ShouldReportThePackagePart_AsTheBinderAnswered(ObjectRightsBindingStatus status,
+		ObjectRightsPackageOutcome expected) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"UsrApp", Guid.NewGuid(), ObjectRightsPackageBinder.BindingNameOf("UsrFoo"), ["UsrApp"],
+			Existing: new ExistingObjectRightsBinding("Manual", "Custom")));
+		_binder.Bind(default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingResult(status));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		options.Report.PackageBinding.Should().Be(expected, because: "a caller decides by this value");
+		exitCode.Should().Be(status == ObjectRightsBindingStatus.Unconfirmed ? 1 : 0,
+			because: "only a binding that is not confirmed fails the call");
+	}
+
+	[Test]
+	[Description("An exception that is no service failure leaves the package part unknown, not 'not attempted'.")]
+	public void Execute_ShouldLeaveThePackagePartUnknown_WhenTheBinderThrows() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_binder.Bind(default, default, default).ReturnsForAnyArgs(_ => throw new ArgumentException("unexpected"));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		Action act = () => _command.Execute(options);
+
+		// Assert
+		act.Should().Throw<ArgumentException>(because: "a programming error is not swallowed");
+		options.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Unknown, because: "the write may have gone out");
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.Applied, because: "the rights were read back");
+	}
+
+	[Test]
+	[Description("Under a call budget the role check gets 20 seconds of its own, so it cannot use up the time the answer has.")]
+	public void Execute_ShouldBoundTheRoleCheck_WhenTheCallHasABudget() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		_command.Execute(Options("read", o => {
+			o.Confirm = false; o.Preview = true; o.CallBudget = TimeSpan.FromSeconds(100);
+		}));
+
+		// Assert
+		((CreatioRequestOptions)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single()[1])
+			.Deadline.Budget.Should().Be(TimeSpan.FromSeconds(20), because: "a site can have many role bindings");
 	}
 
 	[TestCase(OperationPermissionsSwitchStatus.Stored, ObjectRightsSiteChange.Applied)]
@@ -2066,15 +2164,36 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	}
 
 	[Test]
-	[Description("A preview whose package is refused binds nothing, so it does not read the roles.")]
-	public void Execute_ShouldNotCheckTheRoles_WhenThePreviewsPackageIsRefused() {
+	[Description("A preview of a call that is already in place names the unbound role too: that is the state a failed binding leaves.")]
+	public void Execute_ShouldNameTheUnboundRole_WhenPreviewingACallThatIsInPlace() {
 		// Arrange
-		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
-		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
-			"UsrApp", Guid.NewGuid(), "SysEntitySchemaOperationRight_UsrFoo", ["UsrApp"], Refusal: "Package 'UsrApp' is locked."));
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		RolesAreUnbound(Unbound(6));
+		SetObjectRightsOptions options = Options("read", o => { o.Confirm = false; o.Preview = true; });
 
 		// Act
-		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+		_command.Execute(options);
+
+		// Assert
+		options.Report.UnboundRoles.Should().HaveCount(1, because: "the error sends the caller to this preview");
+	}
+
+	[TestCase("refused")]
+	[TestCase("existing")]
+	[TestCase("switch")]
+	[Description("A preview of a call that would bind nothing — its package is refused, a binding made by hand holds the rows, or the switch cannot be stored — does not read the roles.")]
+	public void Execute_ShouldNotCheckTheRoles_WhenThePreviewedCallBindsNothing(string why) {
+		// Arrange
+		ObjectIs(Info(why != "switch", Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"UsrApp", Guid.NewGuid(), "SysEntitySchemaOperationRight_UsrFoo", [why == "switch" ? "CrtBase" : "UsrApp"],
+			Existing: why == "existing" ? new ExistingObjectRightsBinding("Manual", "Custom") : null,
+			Refusal: why == "refused" ? "Package 'UsrApp' is locked." : null));
+
+		// Act
+		_command.Execute(Options("read", o => {
+			o.Confirm = false; o.Preview = true; o.EnableOperationPermissions = why == "switch";
+		}));
 
 		// Assert
 		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(

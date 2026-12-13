@@ -96,8 +96,9 @@ DESCRIPTION
     ROLES NO PACKAGE CARRIES. Creatio refuses the binding while a role the rows name is in no package
     of the site. --preview and the error name each such role with its id and type. Bind a functional
     role (type 6) first: create-data-binding-db on SysAdminUnit with Id, Name, SysAdminUnitTypeValue,
-    ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. Do
-    not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
+    ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. A row
+    is matched by Name before Id, and users are in the same table: check the match first with the MCP
+    tool's resolve-only. Do not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
     the rights to a functional role instead. All employees, All external users, System administrators
     and a role another package carries need nothing.
 

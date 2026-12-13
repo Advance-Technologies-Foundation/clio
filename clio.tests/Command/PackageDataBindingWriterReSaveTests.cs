@@ -365,6 +365,22 @@ public sealed class PackageDataBindingWriterReSaveTests {
 			.Should().ContainSingle(because: "one SaveBinding call posts one SaveSchema request")
 			.Subject;
 
+	[Test]
+	[Description("A read bounded by a call's options throws when the site refuses it, so a refused read is never taken for a binding without rows.")]
+	public void FetchBoundRows_ShouldThrow_WhenTheSiteRefusesABoundedRead() {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":false,"errorInfo":{"message":"Access denied"}}""");
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(Guid.NewGuid(), new CreatioRequestOptions());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "nothing is known about the rows")
+			.WithMessage("*Access denied*", because: "the reason reaches the caller");
+	}
+
 	private string[] PostBodies(string url) =>
 		_applicationClient.ReceivedCalls()
 			.Where(call => call.GetMethodInfo().Name == nameof(IApplicationClient.ExecutePostRequest)

@@ -25,34 +25,45 @@ internal static class UnboundRoleText {
 			"Creatio binds a row only when a package carries the role it names, and no package carries: "
 				+ string.Join("; ", roles.Select(Label)) + "."
 		];
-		UnboundRole[] functional = Of(roles, AdminUnitKind.Functional);
+		UnboundRole[] blocked = roles.Where(role => role.Kind != AdminUnitKind.User && !role.ParentOnly
+			&& ReachesOrganizational(role, roles)).ToArray();
+		UnboundRole[] functional = roles.Where(role => role.Kind == AdminUnitKind.Functional
+			&& !ReachesOrganizational(role, roles)).ToArray();
 		if (functional.Length > 0) {
 			sentences.Add($"Bind the functional role(s) first: create-data-binding-db with package-name={packageName}, "
 				+ $"schema-name={UnboundRoleFinder.AdminUnitSchema} and rows={Rows(functional)}. Name every one of these "
 				+ "columns: only named columns ship, and without type and parent the role arrives wrong. A row is matched by "
-				+ "Name before Id and users are in the same table, so run it with resolve-only first and go on only when "
-				+ "each row answers bind-existing with the id sent.");
+				+ "Name before Id and users are in the same table, so run it with resolve-only first (an argument of the MCP "
+				+ "tool) and go on only when each row answers bind-existing with the id sent and names no other "
+				+ "candidate; on any other answer stop and ask the user.");
 		}
-		UnboundRole[] organizational = Of(roles, AdminUnitKind.Organizational);
-		if (organizational.Length > 0) {
-			sentences.Add($"Do not rely on a package for the organizational role(s) {Names(organizational)}: an install adds "
-				+ "a role before it sets its parent, and the target's database can refuse an organizational role without "
-				+ "one. For rights that must travel, give them to a functional role and remove this row; otherwise set this "
+		if (blocked.Length > 0) {
+			sentences.Add($"Do not rely on a package for the role(s) {Names(blocked)}: each is an organizational role or is "
+				+ "under one. An install adds a role before it sets its parent, and the target's database can refuse an "
+				+ "organizational role without one. For rights that must travel, give them to a functional role and remove this row; otherwise set this "
 				+ "object's rights on the other site by hand.");
 		}
-		UnboundRole[] users = Of(roles, AdminUnitKind.User);
+		UnboundRole[] users = roles.Where(role => role.Kind == AdminUnitKind.User).ToArray();
 		if (users.Length > 0) {
 			sentences.Add($"Never bind the user(s) {Names(users)}: give the rights to a functional role instead and remove "
 				+ "this row.");
 		}
-		sentences.Add(functional.Length == roles.Count
+		sentences.Add(blocked.Length == 0 && users.Length == 0
 			? afterwards
 			: "Until no such row is left, repeating the call does not bind the rows.");
 		return string.Join(" ", sentences);
 	}
 
-	private static UnboundRole[] Of(IReadOnlyList<UnboundRole> roles, AdminUnitKind kind) =>
-		roles.Where(role => role.Kind == kind).ToArray();
+	// Whether the role, or one above it that no package carries, is organizational. The list bounds the walk.
+	private static bool ReachesOrganizational(UnboundRole role, IReadOnlyList<UnboundRole> roles) {
+		for (int step = 0; role is not null && step < roles.Count; step++) {
+			if (role.Kind == AdminUnitKind.Organizational) {
+				return true;
+			}
+			role = roles.FirstOrDefault(other => other.Id == role.ParentId);
+		}
+		return false;
+	}
 
 	private static string Label(UnboundRole role) =>
 		$"'{ObjectRightsSupport.Display(role.Name)}' ({role.Id}, {KindName(role)}, type {role.Type})";

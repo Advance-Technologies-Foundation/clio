@@ -141,5 +141,8 @@ public sealed class SetObjectRightsToolE2ETests : ObjectRightsToolE2ETestsBase {
 		response.Error.Should().Contain(argument, because: "the refusal names the offending key");
 		response.Error.Should().NotContain(invalidEnvironmentName,
 			because: "the refusal happens before the environment is resolved");
+		response.SiteChange.Should().Be("none", because: "a refused call changes nothing");
+		response.PackageBinding.Should().Be("not-attempted", because: "a refused call binds nothing");
+		response.UnboundRoles.Should().BeNull(because: "nothing was checked, and an empty list would say that none is missing");
 	}
 }

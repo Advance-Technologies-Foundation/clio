@@ -450,6 +450,8 @@ public sealed class ObjectRightsToolBehaviourTests {
 		// Assert
 		reached.Should().BeTrue(because: "the work goes on past the deadline");
 		response.Success.Should().BeFalse(because: "nothing is confirmed yet");
+		response.SiteChange.Should().Be("unknown", because: "the work goes on");
+		response.PackageBinding.Should().Be("unknown", because: "the work goes on");
 		response.Error.Should().StartWith("IN PROGRESS").And.Contain("Do NOT run the call again at once")
 			.And.Contain($"after about {SetObjectRightsTool.McpSwitchCallBudget.TotalSeconds:0} s, longer while the binding is written")
 			.And.Contain("every clio call to this environment waits")
@@ -512,6 +514,8 @@ public sealed class ObjectRightsToolBehaviourTests {
 		workEnded.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the work stops at its point of no return");
 		response.Success.Should().BeFalse();
 		response.Error.Should().Contain("cancelled before its first write").And.Contain("Nothing was changed");
+		response.SiteChange.Should().Be("none", because: "nothing was written");
+		response.PackageBinding.Should().Be("not-attempted", because: "nothing was written");
 		NothingSaved();
 	}
 
@@ -548,6 +552,8 @@ public sealed class ObjectRightsToolBehaviourTests {
 		response.Success.Should().BeFalse();
 		response.Error.Should().StartWith("IN PROGRESS")
 			.And.Contain("The request was cancelled after the call had started writing, so it could not be stopped");
+		response.SiteChange.Should().Be("unknown", because: "the work could not be stopped");
+		response.PackageBinding.Should().Be("unknown", because: "the work could not be stopped");
 		_writer.ReceivedWithAnyArgs(1).Save(default, default, default);
 	}
 }

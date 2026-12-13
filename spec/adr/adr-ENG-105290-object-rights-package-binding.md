@@ -57,7 +57,8 @@ editable packages. Those reads share the call's request budget, and they are ski
 target package holds the object's own binding: the first bind already ran the check.
 
 **D5 — A failed binding after a saved change fails the call.** The rows stay saved; the error says they are not bound
-and that re-running the same call binds them (D1). The binding requests are not under the MCP call budget.
+and names the call that binds them: the same call again (D1), or, after a removal, a call that changes nothing on the
+rows that are left. A write that got no verdict from the site is reported as not known, not as failed. The binding requests are not under the MCP call budget.
 
 **D5a — A role that no package carries is named, not bound.** Creatio refuses a binding whose row refers to a record
 that is in no package ("Data is not bound for connected object"), so re-running does not cure a role created on the

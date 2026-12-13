@@ -102,8 +102,9 @@ the site, so a role created on this site is bound first. `--preview` and the err
 - A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,
   `SysAdminUnitTypeValue`, `ParentRole`, `ConnectionType` and `Active` (the message gives the rows; an unbound
   functional parent comes first), then make the rights call. Only named columns ship, so a role bound by its name alone
-  arrives without its type and parent.
-- An organizational role (0 to 3): do not rely on a package for it. An install adds a role before it sets its parent,
+  arrives without its type and parent. A row is matched by `Name` before `Id`, and users are in the same table: check
+  the match first with the MCP tool's `resolve-only`.
+- An organizational role (0 to 3), or a functional one under it: do not rely on a package for it. An install adds a role before it sets its parent,
   and the target's database can refuse an organizational role without one. Give the rights to a functional role instead.
 - A user (4, 5, 7): never bind it. Give the rights to a functional role instead.
 
@@ -120,13 +121,13 @@ package carries need nothing. A role that a package installed is removed when th
   hand, under another name, holds rows of this object; this call neither updated it nor wrote a second one, so the
   package may ship the previous rights until that binding is updated or removed), `failed` (the rows are not in the
   package, or it holds the previous ones), `not-attempted` (a refusal, a preview or a failure on the site), `unknown`
-  (the call still runs).
+  (the call still runs, or the site gave no verdict on the binding write: the rows may or may not be in the package).
 - `unbound-roles`: the roles that no package carries, each with `id`, `name`, `type` and `kind` (`functional`,
   `organizational` or `user`), a parent before its children. An empty list means that none is missing. The field is
   absent when that is not known: it was not checked, or the bindings could not be read.
 
 `success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
-do not travel with the app.
+do not travel with the app. A repeat that fails the same way answers `none` with `failed`.
 
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned

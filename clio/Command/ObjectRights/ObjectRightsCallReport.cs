@@ -26,7 +26,7 @@ public enum ObjectRightsPackageOutcome {
 	LeftToExisting,
 	/// <summary>The rows are not in the package, or the package holds the previous ones.</summary>
 	Failed,
-	/// <summary>The call still runs, so the package part is not known yet.</summary>
+	/// <summary>The call still runs, or the binding write got no verdict from the site.</summary>
 	Unknown
 }
 

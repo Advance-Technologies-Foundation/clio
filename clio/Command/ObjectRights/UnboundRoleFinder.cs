@@ -25,7 +25,9 @@ public enum AdminUnitKind {
 /// <param name="ParentId">Its parent role; empty when it has none.</param>
 /// <param name="ConnectionType">0 for internal users, 1 for external ones.</param>
 /// <param name="Active">Whether it is active.</param>
-public sealed record UnboundRole(Guid Id, string Name, int Type, Guid ParentId, int ConnectionType, bool Active) {
+/// <param name="ParentOnly">No rights row names it: it is the parent of a role that one names.</param>
+public sealed record UnboundRole(Guid Id, string Name, int Type, Guid ParentId, int ConnectionType, bool Active,
+	bool ParentOnly = false) {
 
 	/// <summary>What the row is, by its type.</summary>
 	public AdminUnitKind Kind => Type switch {
@@ -36,8 +38,9 @@ public sealed record UnboundRole(Guid Id, string Name, int Type, Guid ParentId, 
 }
 
 /// <summary>The outcome of looking for roles that no package carries.</summary>
-/// <param name="Roles">The roles no package carries, a parent before its children; empty when there is none.</param>
-/// <param name="Error">Why they could not be read; <see langword="null"/> when <paramref name="Roles"/> is the
+/// <param name="Roles">The roles no package carries, a parent before its children; empty when there is none. With an
+/// <paramref name="Error"/>, the ones established before it.</param>
+/// <param name="Error">Why the check did not finish; <see langword="null"/> when <paramref name="Roles"/> is the whole
 /// answer.</param>
 public sealed record UnboundRolesResult(IReadOnlyList<UnboundRole> Roles, string Error = null);
 
@@ -79,10 +82,11 @@ internal sealed class UnboundRoleFinder(
 		if (pending.Length == 0) {
 			return new UnboundRolesResult([]);
 		}
+		List<UnboundRole> unbound = [];
 		try {
 			Queue<Guid> bindings = new(ReadBindings(requestOptions));
 			HashSet<Guid> carried = [];
-			List<UnboundRole> unbound = [];
+			bool parents = false;
 			while (pending.Length > 0) {
 				Guid[] missing = FindMissing(pending, carried, bindings, requestOptions);
 				if (missing.Length == 0) {
@@ -91,17 +95,31 @@ internal sealed class UnboundRoleFinder(
 				IReadOnlyList<UnboundRole> units = ReadUnits(missing, requestOptions);
 				if (units.Count < missing.Length) {
 					Guid unread = missing.First(id => units.All(unit => unit.Id != id));
-					return new UnboundRolesResult([], $"{AdminUnitSchema} {unread} was not read");
+					return new UnboundRolesResult(ParentsFirst(unbound), $"{AdminUnitSchema} {unread} was not read");
 				}
-				// Binding a role needs its parent in a package too, so a parent goes before the roles below it.
-				unbound.InsertRange(0, units);
+				unbound.AddRange(parents ? units.Select(unit => unit with { ParentOnly = true }) : units);
+				parents = true;
 				pending = units.Where(unit => unit.Kind == AdminUnitKind.Functional)
 					.Select(unit => unit.ParentId).Where(asked.Add).ToArray();
 			}
-			return new UnboundRolesResult(unbound);
+			return new UnboundRolesResult(ParentsFirst(unbound));
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			return new UnboundRolesResult([], ObjectRightsSupport.DisplayFailure(ex));
+			return new UnboundRolesResult(ParentsFirst(unbound), ObjectRightsSupport.DisplayFailure(ex));
 		}
+	}
+
+	// Binding a role needs its parent in a package too, so a parent goes before the roles below it. Ancestors are
+	// counted among the unbound roles only; a cycle in the data ends at the count of the list.
+	private static IReadOnlyList<UnboundRole> ParentsFirst(IReadOnlyList<UnboundRole> roles) {
+		Dictionary<Guid, UnboundRole> byId = roles.ToDictionary(role => role.Id);
+		int Depth(UnboundRole role) {
+			int depth = 0;
+			while (depth < roles.Count && byId.TryGetValue(role.ParentId, out role)) {
+				depth++;
+			}
+			return depth;
+		}
+		return roles.OrderBy(Depth).ToArray();
 	}
 
 	// Reads the bindings one by one until every id is found: each costs a request.

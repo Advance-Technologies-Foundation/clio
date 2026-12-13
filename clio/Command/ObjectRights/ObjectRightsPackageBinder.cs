@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Clio.Common;
@@ -64,7 +65,9 @@ public enum ObjectRightsBindingStatus {
 	/// <summary>The rows are bound in another binding, which was left as it is.</summary>
 	LeftToExisting,
 	/// <summary>The binding could not be written.</summary>
-	Failed
+	Failed,
+	/// <summary>The write was sent and the site gave no verdict, so the binding may or may not hold the rows.</summary>
+	Unconfirmed
 }
 
 /// <summary>The outcome of binding the object's operation permission rows.</summary>
@@ -212,6 +215,7 @@ internal sealed class ObjectRightsPackageBinder(
 		if (target.Existing is not null) {
 			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.LeftToExisting);
 		}
+		bool writing = false;
 		try {
 			IReadOnlyList<Guid> rowIds = ReadStoredRowIds(schemaUId, null);
 			PackageRef package = new(target.PackageUId, target.PackageName);
@@ -228,18 +232,26 @@ internal sealed class ObjectRightsPackageBinder(
 				if (binding is null) {
 					return new ObjectRightsBindingResult(ObjectRightsBindingStatus.NothingToBind);
 				}
+				writing = true;
 				bindingWriter.DeleteBinding(package, target.BindingName);
 				return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Removed);
 			}
 			DataBindingDbSchema schema = bindingWriter.ProjectSchema(RightsSchema, BoundColumns);
+			writing = true;
 			bindingWriter.SaveBinding(package, target.BindingName, RightsSchema, schema,
 				rowIds.Select(id => id.ToString()).ToArray(), binding?.UId, ColumnPolicy);
 			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Written, rowIds.Count);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Failed,
+			return new ObjectRightsBindingResult(
+				writing && HasNoVerdict(ex) ? ObjectRightsBindingStatus.Unconfirmed : ObjectRightsBindingStatus.Failed,
 				Error: ObjectRightsSupport.DisplayFailure(ex));
 		}
 	}
+
+	// No answer came, or the answer was no service envelope (a gateway's error page).
+	private static bool HasNoVerdict(Exception exception) =>
+		ObjectRightsSupport.LeavesOutcomeUnknown(exception)
+		|| exception is InvalidOperationException { InnerException: JsonException };
 
 	// The editable package the binding goes to, or a refusal. A locked base package of a product object falls back to
 	// the CurrentPackageId package; a named package or an existing own binding is never replaced.

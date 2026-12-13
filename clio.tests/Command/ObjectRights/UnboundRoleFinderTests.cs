@@ -60,9 +60,12 @@ public class UnboundRoleFinderTests {
 	[Test]
 	[Description("The roles every site has are never asked about: no request is sent for rows that name only them.")]
 	public void Find_ShouldSendNothing_WhenOnlySeededRolesAreNamed() {
+		// Arrange
+		Guid[] seeded =
+			[SysAdminUnitIds.AllEmployees, SysAdminUnitIds.AllPortalUsers, SysAdminUnitIds.SystemAdministrators];
+
 		// Act
-		UnboundRolesResult result = _finder.Find(
-			[SysAdminUnitIds.AllEmployees, SysAdminUnitIds.AllPortalUsers, SysAdminUnitIds.SystemAdministrators], null);
+		UnboundRolesResult result = _finder.Find(seeded, null);
 
 		// Assert
 		result.Roles.Should().BeEmpty(because: "the base package carries these roles");
@@ -96,9 +99,55 @@ public class UnboundRoleFinderTests {
 		// Assert
 		result.Error.Should().BeNull(because: "everything was read");
 		result.Roles.Should().Equal(new[] {
-			new UnboundRole(Parent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true),
+			new UnboundRole(Parent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true, ParentOnly: true),
 			new UnboundRole(Role, "HR advisers", 6, Parent, 0, true)
 		}, because: "a role is bound only when its parent is in a package too");
+	}
+
+	[Test]
+	[Description("When the rows name both a role and its parent, the parent still comes first, whatever order the site answers in.")]
+	public void Find_ShouldReportTheParentFirst_WhenTheRowsNameBoth() {
+		// Arrange
+		Select("SysAdminUnit", Role.ToString(),
+			$"{{\"Id\":\"{Role}\",\"Name\":\"HR advisers\",\"Type\":6,\"ParentId\":\"{Parent}\"}},"
+			+ $"{{\"Id\":\"{Parent}\",\"Name\":\"HR\",\"Type\":6,\"ParentId\":\"{SysAdminUnitIds.AllEmployees}\"}}");
+
+		// Act
+		UnboundRolesResult result = _finder.Find([Role, Parent], null);
+
+		// Assert
+		result.Roles.Select(role => role.Id).Should().Equal(new[] { Parent, Role }, because: "the parent is bound first");
+		result.Roles.Should().OnlyContain(role => !role.ParentOnly && role.Active && role.ConnectionType == 0,
+			because: "rows name both, and a missing value is an active internal role");
+	}
+
+	[Test]
+	[Description("Roles that are each other's parent end the search and are both reported.")]
+	public void Find_ShouldEnd_WhenTheParentsFormACycle() {
+		// Arrange
+		Unit(Role, "A", 6, Parent);
+		Unit(Parent, "B", 6, Role);
+
+		// Act
+		UnboundRolesResult result = _finder.Find([Role], null);
+
+		// Assert
+		result.Roles.Should().HaveCount(2, because: "each is read once");
+	}
+
+	[Test]
+	[Description("A role established as unbound stays in the answer when the read of its parent fails.")]
+	public void Find_ShouldKeepTheRolesFound_WhenALaterReadFails() {
+		// Arrange
+		Unit(Role, "HR advisers", 6, Parent);
+		Select("SysAdminUnit", Parent.ToString(), "");
+
+		// Act
+		UnboundRolesResult result = _finder.Find([Role], null);
+
+		// Assert
+		result.Error.Should().NotBeNull(because: "the parent is not known");
+		result.Roles.Select(role => role.Id).Should().Equal(new[] { Role }, because: "this one is established");
 	}
 
 	[Test]

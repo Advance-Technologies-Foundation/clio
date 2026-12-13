@@ -41,7 +41,7 @@ public sealed class ObjectRightsToolResponse {
 	/// <summary>set-object-rights only: what became of the package part.</summary>
 	[JsonPropertyName("package-binding")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("set-object-rights only. Whether the object's rows are in the package: bound, removed (no rows left, the binding was removed), nothing-to-bind, left-to-existing (a binding made by hand holds them and was not updated), failed, not-attempted (a refusal, a preview or a failure on the site) or unknown (the call still runs). success=false with site-change=applied and package-binding=failed means the rights work on this site but do not travel with the app.")]
+	[Description("set-object-rights only. Whether the object's rows are in the package: bound, removed (no rows left, the binding was removed), nothing-to-bind, left-to-existing (a binding made by hand holds them and was not updated), failed, not-attempted (a refusal, a preview or a failure on the site) or unknown (the call still runs, or the write got no verdict from the site). success=false with site-change=applied and package-binding=failed means the rights work on this site but do not travel with the app; a repeat that fails the same way answers none with failed.")]
 	public string? PackageBinding { get; init; }
 
 	/// <summary>set-object-rights only: the roles that keep the rows out of the package.</summary>

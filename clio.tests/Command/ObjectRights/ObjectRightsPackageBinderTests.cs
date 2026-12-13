@@ -346,6 +346,39 @@ public class ObjectRightsPackageBinderTests {
 		result.Error.Should().Contain("SaveSchema failed", because: "the reason reaches the caller");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A binding write that got no verdict (a timeout, or a body that is no service envelope) is not reported as a failure: the binding may hold the rows.")]
+	public void Bind_ShouldReturnUnconfirmed_WhenTheSaveGotNoVerdict(bool timeout) {
+		// Arrange
+		Exception fault = timeout
+			? new TimeoutException("late")
+			: new InvalidOperationException("SaveSchema failed: an error page", new System.Text.Json.JsonException());
+		_writer.When(w => w.SaveBinding(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
+				Arg.Any<DataBindingColumnPolicy>()))
+			.Do(_ => throw fault);
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Unconfirmed, because: "the site may have saved it");
+	}
+
+	[Test]
+	[Description("A timeout before the write was sent is a failure: the binding was not touched.")]
+	public void Bind_ShouldReturnFailure_WhenAReadBeforeTheSaveTimesOut() {
+		// Arrange
+		_writer.FindBinding(AppPackageUId, Arg.Any<string>()).Returns(_ => throw new TimeoutException("late"));
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Failed, because: "nothing was sent");
+	}
+
 	[Test]
 	[Description("Without a package argument, the object's own binding written earlier into another package is updated there instead of a second copy being written.")]
 	public void ResolveTarget_ShouldKeepOwnBindingPackage_WhenOwnBindingIsElsewhere() {
