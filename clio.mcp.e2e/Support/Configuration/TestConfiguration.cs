@@ -10,6 +10,29 @@ internal static class TestConfiguration {
 
 	/// <summary>The MCP response deadline, in seconds, pinned for every e2e-spawned server.</summary>
 	internal const string SuiteResponseDeadlineSeconds = "150";
+
+	/// <summary>
+	/// The response deadline, in seconds, of a server whose tests run a <c>sync-schemas</c> batch on the stand. Such
+	/// a batch publishes up to three schemas (25-45 s each) and then checks the OData model for up to 90 s
+	/// (APD-20112), which can outlast the suite-wide pin; the call would then answer IN PROGRESS, and these tests
+	/// assert the finished batch. Kept below the 8-minute per-test token and within the 600 s the server accepts.
+	/// </summary>
+	internal const string SchemaSyncResponseDeadlineSeconds = "420";
+
+	/// <summary>
+	/// Raises the suite-wide response deadline to <see cref="SchemaSyncResponseDeadlineSeconds"/>; an explicit value
+	/// from configuration is preserved. Call it before the server starts.
+	/// </summary>
+	/// <param name="settings">The settings the server will be started with.</param>
+	internal static void RaiseResponseDeadlineForSchemaSync(McpE2ESettings settings) {
+		settings.ProcessEnvironmentVariables.TryGetValue(McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar,
+			out string? configured);
+		if (string.IsNullOrWhiteSpace(configured) || configured == SuiteResponseDeadlineSeconds) {
+			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] =
+				SchemaSyncResponseDeadlineSeconds;
+		}
+	}
+
 	private static string? _sharedClioHome;
 
 	public static McpE2ESettings Load() {

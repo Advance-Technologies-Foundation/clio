@@ -39,23 +39,8 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	private const string ReadColumnToolName = GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName;
 	private const string CurrentDateTimeSystemValueUId = "d7c295d3-3146-4ee1-ac49-3a7bd0edc45d";
 
-	/// <summary>
-	/// The response deadline of this fixture's server. A stand batch here publishes up to three schemas (25-45 s
-	/// each) and then checks the OData model for up to 90 s (APD-20112), which can outlast the suite-wide 150 s pin;
-	/// the call would then answer IN PROGRESS and these tests assert the finished batch. Kept below the 8-minute
-	/// per-test token and within the 600 s the server accepts.
-	/// </summary>
-	private const string SchemaSyncResponseDeadlineSeconds = "420";
-
-	private protected override void ConfigureMcpServerSettings(McpE2ESettings settings) {
-		// Only the suite-wide pin is raised; an explicit value from configuration is preserved.
-		settings.ProcessEnvironmentVariables.TryGetValue(McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar,
-			out string? configured);
-		if (string.IsNullOrWhiteSpace(configured) || configured == TestConfiguration.SuiteResponseDeadlineSeconds) {
-			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] =
-				SchemaSyncResponseDeadlineSeconds;
-		}
-	}
+	private protected override void ConfigureMcpServerSettings(McpE2ESettings settings) =>
+		TestConfiguration.RaiseResponseDeadlineForSchemaSync(settings);
 
 	[Test]
 	// LocalOnly classifies the whole fixture; keep this probe explicit, manual, and CI-guarded.
