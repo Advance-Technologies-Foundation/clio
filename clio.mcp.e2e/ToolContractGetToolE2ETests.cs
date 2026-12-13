@@ -1356,8 +1356,11 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 				field.Name == "files" &&
 				field.Description.Contains("bodyFile", StringComparison.Ordinal),
 			because: "get-page materializes the editable JavaScript source on disk, so the contract must advertise files.bodyFile");
-		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "raw",
-			because: "the successful get-page MCP envelope carries no raw property (issue #1185)");
+		// Issue #1185: the default get-page envelope carries no raw property. Only the exact layer read (ENG-109662)
+		// returns one, and its contract entry must say so.
+		pageGetContract.OutputContract.Fields.Where(field => field.Name == "raw").Should().OnlyContain(
+			field => field.Description.Contains("Exact layer read", StringComparison.Ordinal),
+			because: "the default get-page MCP envelope carries no raw property (issue #1185); only the exact layer read documents one");
 		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "bundle",
 			because: "the successful get-page MCP envelope writes the bundle to disk instead of inlining it (issue #1185)");
 	}
