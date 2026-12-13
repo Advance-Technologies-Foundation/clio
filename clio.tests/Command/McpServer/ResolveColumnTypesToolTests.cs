@@ -161,7 +161,7 @@ public sealed class ResolveColumnTypesToolTests {
 	}
 
 	[Test]
-	[Description("States the three limits of the answer in the contract a caller reads.")]
+	[Description("States the limits of the answer in the contract a caller reads.")]
 	public void Contract_ShouldStateWhatTheAnswerMeans_WhenRequested() {
 		// Act
 		ToolContractDefinition contract = new ToolContractGetTool()
@@ -174,6 +174,8 @@ public sealed class ResolveColumnTypesToolTests {
 			because: "a caller must expect the date/time collapse");
 		contract.Description.Should().Contain("\"Float\"",
 			because: "a caller must expect the name float, decimal and decimal2 share");
+		contract.Description.Should().ContainAll(["package-name", "\"File\" column as \"Binary\""],
+			because: "a read without the package reports another name, so a comparison with it would be a false mismatch");
 		contract.Description.Should().Contain("release notes",
 			because: "the returned names are a contract, and a caller needs to know how a rename is announced");
 		contract.InputSchema.Required.Should().Equal(["types"], because: "types is the only argument");
