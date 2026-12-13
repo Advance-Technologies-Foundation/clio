@@ -184,7 +184,8 @@ public sealed record McpToolArgumentFacts(
 /// <remarks>
 /// <para>
 /// The facts are the WIDEST the tool can do, over every argument it takes. <see cref="ByArgument"/> narrows them for
-/// single argument values (a composite tool's <c>action: list</c>, a <c>dry-run</c>); an entry never widens them.
+/// single argument values (a composite tool's <c>action: list</c>, a <c>dry-run</c>); an entry never widens them. When
+/// several entries match a call and any of them is a read, the call is a read and only the read entries count.
 /// </para>
 /// <para>
 /// One catalog rather than an attribute on each tool method: about 250 near-identical declarations spread over the
