@@ -60,7 +60,7 @@ internal static class ToolContractInstalls {
 				? new ToolContractInstall(packageName, TextUtilities.SanitizeVersionForDisplay(version),
 					BundledSource, clioVersion)
 				: Unreadable(packageName, clioVersion, diagnosis);
-		} catch (Exception) {
+		} catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
 			// A contract lookup never fails over this field, and an exception message is not an explanation a
 			// person on the other side of an approval card can act on.
 			return Unreadable(packageName, clioVersion,
