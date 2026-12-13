@@ -663,6 +663,8 @@ internal static class EntitySchemaDesignerSupport
 			.FirstOrDefault(group => group.Count() > 1)?.Key;
 	}
 
+	// These names are a contract: resolve-column-types publishes them, and hosts compare its answer with a later schema
+	// read. Name a rename, removal or addition (of a write token or alias too) in the release notes.
 	internal static string GetFriendlyTypeName(int? dataValueType) {
 		if (dataValueType == null) {
 			return "<none>";

@@ -228,6 +228,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["list-db-templates"] = PassthroughClassification.NotEnvironmentSensitive,
 			["prune-db-templates"] = PassthroughClassification.NotEnvironmentSensitive,
 			["advise-theme-palette"] = PassthroughClassification.NotEnvironmentSensitive,
+			[ResolveColumnTypesTool.ToolName] = PassthroughClassification.NotEnvironmentSensitive,
 			["reg-web-app"] = PassthroughClassification.NotEnvironmentSensitive,
 			["deploy-creatio"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "install-creatio" (InstallerCommandTool); actual tool name is deploy-creatio
 			["uninstall-creatio"] = PassthroughClassification.NotEnvironmentSensitive,

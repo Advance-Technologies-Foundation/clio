@@ -271,6 +271,7 @@ Structured domain responses:
 - `show-passing-infrastructure`
 - `get-entity-schema-properties`
 - `get-entity-schema-column-properties`
+- `resolve-column-types`
 - `set-entity-schema-properties`
 
 Generic command envelopes:
@@ -620,6 +621,8 @@ This is the second major design-oriented surface after page tools.
 - `get-entity-schema-properties`
 - `set-entity-schema-properties`
 - `get-entity-schema-column-properties`
+- `resolve-column-types`
+  Read-only, offline, needs no environment: for each text in `types` (at most 500) it returns the column type clio asks the server for, named as the two schema reads above name it, or `supported: false`. It says what a write asks for, not what the server stored. `date` and `time` both answer `DateTime`; `float`, `decimal` and `decimal2` answer `Float`. The returned names are a contract: name a rename in the release notes.
 - `sync-schemas`
 - `export-schema`
 - `import-schema`
@@ -720,6 +723,10 @@ DB-first binding tools:
 - `upsert-data-binding-row-db`
 - `remove-data-binding-row-db`
 - `delete-data-binding-db`
+
+`create-data-binding-db` with `resolve-only: true` writes nothing: it runs the checks and reads of the real call and answers per
+requested row whether it would be created or bound to an existing record (`rows-resolved`), without row values. The tool facts
+mark that call as a read (`by-argument`). The real call answers `index` (position in `rows`) on each created and skipped row.
 
 What an external AI can practically do here:
 

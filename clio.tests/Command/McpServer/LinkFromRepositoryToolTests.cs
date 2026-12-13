@@ -1,6 +1,11 @@
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Clio.Command;
+using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Package;
@@ -8,6 +13,8 @@ using Clio.UserEnvironment;
 using Clio.Requests;
 using FluentAssertions;
 using FluentValidation;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -241,6 +248,54 @@ public class LinkFromRepositoryToolTests {
 			because: "dry-run should default to false when not specified");
 		command.CapturedOptions.SkipPreparation.Should().BeFalse(
 			because: "skip-preparation should default to false when not specified");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[TestCase("dryRun", false, true)]
+	[TestCase("DryRun", false, false)]
+	[TestCase("dryrun", false, false)]
+	[TestCase("dryRun", true, false)]
+	[Description("The MCP library binds a separate parameter by its exact name and drops any other without an error: only dryRun beside the other arguments previews, every other form links for real. The published facts rule therefore narrows nothing for such a call (adr-mcp-tool-facts D2).")]
+	[Category("Unit")]
+	public async Task LinkTools_ShouldPreview_OnlyWhenDryRunIsSentAsTheSchemaListsIt(string name, bool insideArgs, bool previews) {
+		// Arrange
+		string[] methods = [
+			nameof(LinkFromRepositoryTool.LinkFromRepositoryByEnvironment),
+			nameof(LinkFromRepositoryTool.LinkFromRepositoryByEnvPackagePath),
+			nameof(LinkFromRepositoryTool.LinkFromRepositoryUnlocked)
+		];
+		foreach (string method in methods) {
+			ConsoleLogger.Instance.ClearMessages();
+			FakeLink4RepoCommand command = new();
+			McpServerTool tool = McpServerTool.Create(typeof(LinkFromRepositoryTool).GetMethod(method)!,
+				target: new LinkFromRepositoryTool(command, ConsoleLogger.Instance),
+				new McpServerToolCreateOptions { SerializerOptions = BindingsModule.CreateMcpSerializerOptions() });
+			Dictionary<string, JsonElement> arguments = tool.ProtocolTool.InputSchema.GetProperty("required").EnumerateArray()
+				.Select(required => required.GetString()!)
+				.Append("environmentName")
+				.Where(argument => tool.ProtocolTool.InputSchema.GetProperty("properties").TryGetProperty(argument, out _))
+				.Distinct()
+				.ToDictionary(argument => argument, _ => JsonSerializer.SerializeToElement("value"));
+			if (insideArgs) {
+				arguments["args"] = JsonSerializer.SerializeToElement(new Dictionary<string, bool> { [name] = true });
+			} else {
+				arguments[name] = JsonSerializer.SerializeToElement(true);
+			}
+			RequestContext<CallToolRequestParams> context =
+				McpRequestContextTestFactory.CreateCallToolContext(tool.ProtocolTool.Name, arguments);
+			context.MatchedPrimitive = tool;
+			bool refused = McpToolErrorFilter.TryRefuseArguments(context.Params!,
+				typeof(LinkFromRepositoryTool).GetMethod(method)!, out _, out _);
+
+			// Act
+			await tool.InvokeAsync(context, CancellationToken.None);
+
+			// Assert
+			refused.Should().BeFalse(because: $"clio does not refuse this call of {method}, which is why the rule must be strict");
+			command.CapturedOptions.Should().NotBeNull(because: $"{method} runs the command");
+			command.CapturedOptions!.DryRun.Should().Be(previews,
+				because: $"{method} previews only when the argument is exactly where and what the schema says");
+		}
 		ConsoleLogger.Instance.ClearMessages();
 	}
 

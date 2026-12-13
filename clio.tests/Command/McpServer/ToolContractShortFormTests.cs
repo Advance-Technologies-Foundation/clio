@@ -984,4 +984,22 @@ public sealed class ToolContractShortFormTests {
 			JsonSerializerOptions.Default);
 		return new ToolContractGetTool(registry);
 	}
+
+	[Test]
+	[Description("The short form of create-data-binding-db still shows the values wrapper of a row, because a bare {column:value} row is refused.")]
+	public void Shorten_ShouldKeepTheRowShape_WhenCreateDataBindingDbIsShortened() {
+		// Arrange
+		ToolContractDefinition full = new ToolContractGetTool()
+			.GetToolContracts(new ToolContractGetArgs([CreateDataBindingDbTool.CreateDataBindingDbToolName])).Tools!.Single();
+
+		// Act
+		ToolContractDefinition shortForm = ToolContractShortForm.Shorten(full, destructive: true);
+
+		// Assert
+		string fullRows = full.InputSchema.Properties.Single(field => field.Name == "rows").Description;
+		string rows = shortForm.InputSchema.Properties.Single(field => field.Name == "rows").Description;
+		rows.Length.Should().BeLessThan(fullRows.Length, because: "the case under test is a shortened field");
+		rows.Should().Contain("{\"values\":{\"<column>\":<value>}}",
+			because: "the examples are dropped too, so nothing else shows the row shape");
+	}
 }
