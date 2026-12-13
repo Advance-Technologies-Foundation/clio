@@ -686,6 +686,7 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		// Act
 		CommandExecutionEnvelope createResult = await ActCreateLookupAsync(arrangeContext);
 		EntitySchemaPropertiesInfo schemaProperties = await ActGetSchemaPropertiesAsync(arrangeContext);
+		EntitySchemaColumnPropertiesInfo customColumn = await ActGetColumnPropertiesAsync(arrangeContext, arrangeContext.LookupColumnName);
 		LookupRegistrationSnapshot registrationSnapshot = LookupRegistrationProbe.Read(
 			arrangeContext.EnvironmentName,
 			arrangeContext.PackageName,
@@ -714,6 +715,7 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& column.Source == "own"
 				&& column.Type == "Integer",
 			because: "create-lookup should still allow explicit custom columns beyond the inherited BaseLookup fields");
+		customColumn.Cloneable.Should().BeFalse(because: "create-lookup must apply cloneable=false to the custom column");
 		registrationSnapshot.LookupRowCount.Should().Be(1,
 			because: "create-lookup should register the schema exactly once in the Lookup entity");
 		registrationSnapshot.LookupRowTitle.Should().Be("Order status",
@@ -1152,6 +1154,67 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			"modify-entity-schema-column should succeed when changing only the title");
 		afterUnrelatedModify.UsageType.Should().Be("None",
 			because: "a modify that does not supply usage-type must preserve the stored value — proving the load carries usageType and it is not silently reset to General");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Creates a schema with a plain column, a column that switches copying off and an auto-numbered column, and reads the copy flag of each back.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Create entity schema applies the copy default and the cloneable option")]
+	[AllureDescription("Uses the real MCP server to call create-entity-schema with three columns and verifies through get-entity-schema-column-properties that the plain one is copied with the record, while the one with cloneable=false and the one with a Sequence default are not.")]
+	public async Task CreateEntitySchema_Should_Apply_Copy_Default_And_Cloneable_Through_Mcp() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSandboxPackageAsync();
+
+		// Act
+		CommandExecutionEnvelope createResult = McpCommandExecutionParser.Extract(await CallCreateEntitySchemaAsync(
+			arrangeContext.Session, arrangeContext.EnvironmentName, arrangeContext.PackageName, arrangeContext.SchemaName,
+			arrangeContext.CancellationTokenSource.Token, columns: [
+				new() { ["name"] = "UsrPlain", ["type"] = "Text" },
+				new() { ["name"] = "UsrNotCopied", ["type"] = "Text", ["cloneable"] = false },
+				new() {
+					["name"] = "UsrNumber", ["type"] = "Text",
+					["default-value-config"] = new Dictionary<string, object?> {
+						["source"] = "Sequence", ["sequence-prefix"] = "R-", ["sequence-number-of-chars"] = 5
+					}
+				}
+			]));
+		AssertCommandSucceeded(createResult, "create-entity-schema should accept the cloneable option");
+		EntitySchemaColumnPropertiesInfo plain = await ActGetColumnPropertiesAsync(arrangeContext, "UsrPlain");
+		EntitySchemaColumnPropertiesInfo notCopied = await ActGetColumnPropertiesAsync(arrangeContext, "UsrNotCopied");
+		EntitySchemaColumnPropertiesInfo number = await ActGetColumnPropertiesAsync(arrangeContext, "UsrNumber");
+
+		// Assert
+		plain.Cloneable.Should().BeTrue(because: "a new column is copied with its record in Creatio");
+		notCopied.Cloneable.Should().BeFalse(because: "the call switched copying off");
+		number.Cloneable.Should().BeFalse(because: "a copied record must not repeat the number of the original");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Adds a column without the cloneable option through modify-entity-schema-column, reads it back as copied with the record, then modifies only the title and verifies the flag is unchanged.")]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Modify entity schema column keeps Creatio's copy default through MCP")]
+	[AllureDescription("Uses the real MCP server to add a column without cloneable, verifies the structured readback reports cloneable=true as Creatio's own designer does, then changes only the title and verifies the value stays.")]
+	public async Task ModifyEntitySchemaColumn_Should_Copy_A_New_Column_By_Default_Through_Mcp() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+		const string copiedColumnName = "UsrCopiedByDefault";
+
+		// Act
+		CommandExecutionEnvelope addResult = await ActAddColumnWithUsageTypeAsync(arrangeContext, copiedColumnName, "General");
+		EntitySchemaColumnPropertiesInfo afterAdd = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+		CommandExecutionEnvelope modifyResult = await ActModifyColumnTitleOnlyAsync(arrangeContext, copiedColumnName, "Copied renamed");
+		EntitySchemaColumnPropertiesInfo afterModify = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+
+		// Assert
+		AssertCommandSucceeded(addResult, "modify-entity-schema-column should add a column without the cloneable option");
+		afterAdd.Cloneable.Should().BeTrue(
+			because: "a new column is copied with its record in Creatio unless the call switches that off");
+		AssertCommandSucceeded(modifyResult, "modify-entity-schema-column should succeed when changing only the title");
+		afterModify.Cloneable.Should().BeTrue(because: "a modify that does not name cloneable keeps the stored value");
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -1860,7 +1923,8 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 					new Dictionary<string, object?> {
 						["name"] = arrangeContext.LookupColumnName,
 						["type"] = "Integer",
-						["title-localizations"] = BuildLocalizations("Sort order")
+						["title-localizations"] = BuildLocalizations("Sort order"),
+						["cloneable"] = false
 					}
 				]);
 			return McpCommandExecutionParser.Extract(callResult);

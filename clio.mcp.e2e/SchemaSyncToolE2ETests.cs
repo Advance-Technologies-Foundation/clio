@@ -2211,6 +2211,11 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 									["name"] = "UsrTitle",
 									["type"] = "Text",
 									["title-localizations"] = BuildLocalizations("Title")
+								},
+								new Dictionary<string, object?> {
+									["name"] = "UsrNotCopied",
+									["type"] = "Text",
+									["cloneable"] = false
 								}
 							}
 						}
@@ -2228,6 +2233,12 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			response.GetProperty("results").EnumerateArray(), "create-entity", context.EntitySchemaName!);
 		createResult.GetProperty("outcome").GetString().Should().Be("created",
 			because: $"an absent schema created on the real environment must report the convergent created outcome. Payload: {payload}");
+		EntitySchemaColumnPropertiesInfo title = await GetColumnPropertiesAsync(context.Session, context.EnvironmentName!,
+			context.PackageName!, context.EntitySchemaName!, "UsrTitle", context.CancellationTokenSource.Token);
+		EntitySchemaColumnPropertiesInfo notCopied = await GetColumnPropertiesAsync(context.Session, context.EnvironmentName!,
+			context.PackageName!, context.EntitySchemaName!, "UsrNotCopied", context.CancellationTokenSource.Token);
+		title.Cloneable.Should().BeTrue(because: "a new column is copied with its record in Creatio");
+		notCopied.Cloneable.Should().BeFalse(because: "the batch switched copying off for this column");
 	}
 
 	[Test]

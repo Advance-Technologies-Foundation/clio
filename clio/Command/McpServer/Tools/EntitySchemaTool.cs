@@ -270,6 +270,7 @@ public sealed class CreateEntitySchemaTool(
 		spec["default-value"] = column.DefaultValue;
 		spec["default-value-config"] = column.DefaultValueConfig;
 		spec["masked"] = column.Masked;
+		spec["cloneable"] = column.Cloneable;
 		return JsonSerializer.Serialize(spec);
 	}
 }
@@ -1113,6 +1114,10 @@ public sealed record CreateEntitySchemaColumnArgs(
 	[property: Description("Optional masked flag. Allowed for Text and SecureText columns.")]
 	public bool? Masked { get; init; }
 
+	[property: JsonPropertyName("cloneable")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). A primary key is never copied.")]
+	public bool? Cloneable { get; init; }
+
 	/// <summary>
 	/// Gets whether this entry overrides a lookup column inherited from the parent schema instead of adding a
 	/// new column.
@@ -1122,7 +1127,7 @@ public sealed record CreateEntitySchemaColumnArgs(
 						  Set to true to redirect a Lookup column inherited from the parent schema to another reference
 						  schema instead of adding a new column (e.g. Folder of a BaseItemInFolder child -> ContactFolder).
 						  Send only name, override, reference-schema-name and optionally title-localizations; type,
-						  required, defaults and masked are refused. The parent must be virtual, the schema must not
+						  required, defaults, masked and cloneable are refused. The parent must be virtual, the schema must not
 						  replace its parent, and the target must be a non-virtual schema that inherits from the column's
 						  reference in the parent schema. Omitted or false: a name that matches an inherited column is refused.
 						  """)]
@@ -1285,7 +1290,7 @@ public abstract record ColumnModificationArgsBase(
 	bool? Indexed = null,
 
 	[property: JsonPropertyName("cloneable")]
-	[property: Description("Set the cloneable flag")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). Omitted on modify: unchanged, so send false when you make a column auto-numbered.")]
 	bool? Cloneable = null,
 
 	[property: JsonPropertyName("track-changes")]
