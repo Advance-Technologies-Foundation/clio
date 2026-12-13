@@ -93,6 +93,21 @@ internal static class SelectQueryHelper
 	/// </remarks>
 	private static readonly AsyncLocal<Action<TimeSpan>?> RetryWaitOverride = new();
 
+	/// <summary>Runs a select within the timeout and deadline of a call; <see langword="null"/> options set no limit.</summary>
+	internal static T ExecuteSelectQuery<T>(
+		IApplicationClient client,
+		IServiceUrlBuilder serviceUrlBuilder,
+		object query,
+		CreatioRequestOptions requestOptions)
+		where T : SelectQueryResponseBaseDto
+	{
+		if (requestOptions is null) {
+			return ExecuteSelectQuery<T>(client, serviceUrlBuilder, query);
+		}
+		CreatioRequestOptions send = requestOptions.ForNextRequest();
+		return ExecuteSelectQuery<T>(client, serviceUrlBuilder, query, send.TimeOut, send.MaxAttempts, send.RetryDelay);
+	}
+
 	internal static T ExecuteSelectQuery<T>(
 		IApplicationClient client,
 		IServiceUrlBuilder serviceUrlBuilder,

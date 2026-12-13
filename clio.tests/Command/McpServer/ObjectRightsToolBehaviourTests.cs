@@ -66,6 +66,8 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_resolver = Substitute.For<IToolCommandResolver>();
 		_capturedSet = null;
 		_switchStore = null;
+		_binder = null;
+		_unboundRoles = null;
 		_capturedGet = null;
 		_resolver.Resolve<SetObjectRightsCommand>(Arg.Do<EnvironmentOptions>(o => _capturedSet = (SetObjectRightsOptions)o))
 			.Returns(_ => SetCommand());
@@ -75,12 +77,15 @@ public sealed class ObjectRightsToolBehaviourTests {
 
 	private SetObjectRightsCommand SetCommand() =>
 		new(_reader, _writer, new ObjectRightsPlanner(), Granted(), new ObjectRightsReadBackVerifier(),
-			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
+			_binder ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding(),
+			_unboundRoles ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(),
 			Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Lease(),
 			_switchStore ?? Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.SwitchStore(),
 			Substitute.For<IInteractiveConsole>(), _logger);
 
 	private IOperationPermissionsSwitchStore _switchStore;
+	private IObjectRightsPackageBinder _binder;
+	private IUnboundRoleFinder _unboundRoles;
 
 	private SetObjectRightsTool SetTool() => new(SetCommand(), _logger, _resolver);
 
@@ -122,6 +127,48 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_resolver.DidNotReceive().Resolve<SetObjectRightsCommand>(Arg.Any<EnvironmentOptions>());
 		_reader.DidNotReceiveWithAnyArgs().GetObjectRights(default, default);
 		NothingSaved();
+	}
+
+	[Test]
+	[Description("A call whose rights are in place and whose package part failed answers success=false, and the fields say which part failed and which role is the cause.")]
+	public void SetObjectRights_ShouldTellTheTwoPartsApart_WhenOnlyTheBindingFails() {
+		// Arrange
+		_binder = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding();
+		_binder.Bind(default, default, default).ReturnsForAnyArgs(
+			new ObjectRightsBindingResult(ObjectRightsBindingStatus.Failed, Error: "SaveSchema failed"));
+		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(
+			new UnboundRole(GranteeId, "Grantee", 6, AllEmployees, 0, true));
+
+		// Act
+		ObjectRightsToolResponse response = Set(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read,create,edit"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the app does not carry the rights yet");
+		json.RootElement.GetProperty("site-change").GetString().Should().Be("applied", because: "the rights are in place");
+		json.RootElement.GetProperty("package-binding").GetString().Should().Be("failed", because: "the binding was refused");
+		JsonElement role = json.RootElement.GetProperty("unbound-roles")[0];
+		role.GetProperty("id").GetGuid().Should().Be(GranteeId, because: "the cause is named by id");
+		role.GetProperty("kind").GetString().Should().Be("functional", because: "the next step depends on the kind");
+	}
+
+	[Test]
+	[Description("A refused argument changes nothing and attempts no binding, and get-object-rights answers none of the write's fields.")]
+	public void Responses_ShouldCarryTheWriteFieldsOnlyForWrites() {
+		// Arrange
+		SetObjectRightsArgs refused = Bind<SetObjectRightsArgs>(
+			$$"""{"environment-name":"dev","entity-schema-name":"UsrFoo","grantee":"{{Grantee}}","operations":"read","revok":true}""");
+
+		// Act
+		ObjectRightsToolResponse write = Set(refused);
+		ObjectRightsToolResponse read = GetTool().GetObjectRights(Bind<GetObjectRightsArgs>(
+			"""{"environment-name":"dev","entity-schema-name":"UsrFoo"}"""));
+
+		// Assert
+		write.SiteChange.Should().Be("none", because: "the call was refused before any write");
+		write.PackageBinding.Should().Be("not-attempted", because: "the call was refused before the binding");
+		JsonSerializer.Serialize(read).Should().NotContain("site-change", because: "a read changes nothing")
+			.And.NotContain("package-binding", because: "a read binds nothing");
 	}
 
 	[Test]

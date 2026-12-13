@@ -92,8 +92,23 @@ naming that package. Rows bound by hand under another name are reported, and no 
 permissions" switch is part of the object's schema and travels with it; the result says whether the schema is in
 the binding's package. Package install adds and updates rows but never deletes them, so a site that already
 installed a removed row keeps it; and a row names its role by id, so it applies only where that role exists with
-the same id — ship a role created on this site too. In file system development mode the binding reaches the
+the same id. In file system development mode the binding reaches the
 database only; `pkg-to-file-system` writes it into the package folder.
+
+**A role that no package carries.** Creatio refuses the binding while a role that the rows name is in no package of
+the site, so a role created on this site is bound first. `--preview` and the error name each such role with its id and
+`SysAdminUnitTypeValue`:
+
+- A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,
+  `SysAdminUnitTypeValue`, `ParentRole`, `ConnectionType` and `Active` (the message gives the rows; an unbound
+  functional parent comes first), then make the rights call. Only named columns ship, so a role bound by its name alone
+  arrives without its type and parent.
+- An organizational role (0 to 3): do not rely on a package for it. An install adds a role before it sets its parent,
+  and the target's database can refuse an organizational role without one. Give the rights to a functional role instead.
+- A user (4, 5, 7): never bind it. Give the rights to a functional role instead.
+
+The roles every site has (`All employees`, `All external users`, `System administrators`) and a role that another
+package carries need nothing. A role that a package installed is removed when that package is uninstalled.
 
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned
@@ -301,7 +316,7 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   cannot be read; a title lookup that fails (when the name is a code no object has, the error says that too); a grantee that does not exist in `SysAdminUnit`; a refused plan (among them a move or a removal
   for a grantee with no row, a move above a role with no row or several, a position past the last row, a removal
   that would leave no granting row); a binding package that does not exist, is locked or cannot be read; rights that
-  were saved but could not be bound (run the same call again: it changes no row and binds them); external roles among the rows that cannot be looked up; a failed save whose
+  were saved but could not be bound (the error names the roles to bind first, or the call to repeat: it changes no row and binds them); external roles among the rows that cannot be looked up; a failed save whose
   read-back does not show the plan; a successful save whose read-back fails; a read-back that does not show a row
   this call writes, or the planned switch, or — after a move or a removal — any row that differs from the plan.
 - A re-run that changes nothing says which row already is in the requested state, or that the grantee has no row to

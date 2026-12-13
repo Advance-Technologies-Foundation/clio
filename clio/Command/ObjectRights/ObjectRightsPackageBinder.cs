@@ -281,14 +281,8 @@ internal sealed class ObjectRightsPackageBinder(
 
 	// A read bounded by the call's options when it has them; after the save the binding reads run unbounded.
 	private T Select<T>(object query, CreatioRequestOptions requestOptions)
-		where T : SelectQueryHelper.SelectQueryResponseBaseDto {
-		if (requestOptions is null) {
-			return SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query);
-		}
-		CreatioRequestOptions send = requestOptions.ForNextRequest();
-		return SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query, send.TimeOut,
-			send.MaxAttempts, send.RetryDelay);
-	}
+		where T : SelectQueryHelper.SelectQueryResponseBaseDto =>
+		SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query, requestOptions);
 
 	private IReadOnlyList<SchemaLayerRow> ReadSchemaLayers(string schemaName, CreatioRequestOptions requestOptions) {
 		SchemaLayerResponse response = Select<SchemaLayerResponse>(SelectQueryHelper.BuildSelectQuery("SysSchema",
@@ -397,7 +391,7 @@ internal sealed class ObjectRightsPackageBinder(
 	}
 
 	// A bound value is a plain value, or a lookup object carrying it under "value".
-	private static Guid ReadGuid(IReadOnlyDictionary<string, JsonNode> row, string column) {
+	internal static Guid ReadGuid(IReadOnlyDictionary<string, JsonNode> row, string column) {
 		JsonNode node = row.FirstOrDefault(pair => string.Equals(pair.Key, column, StringComparison.OrdinalIgnoreCase))
 			.Value;
 		if (node is JsonObject lookup) {

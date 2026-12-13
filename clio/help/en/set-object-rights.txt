@@ -89,9 +89,17 @@ DESCRIPTION
     permissions" switch is part of the object's schema and travels with it; the result says whether
     the schema is in the binding's package. Package install adds and updates rows but never deletes
     them, so a site that already installed a removed row keeps it; and a row names its role by id, so
-    it applies only where that role exists with the same id (ship a role created on this site too).
+    it applies only where that role exists with the same id.
     In file system development mode the binding reaches the database only: run pkg-to-file-system
     before committing the package.
+
+    ROLES NO PACKAGE CARRIES. Creatio refuses the binding while a role the rows name is in no package
+    of the site. --preview and the error name each such role with its id and type. Bind a functional
+    role (type 6) first: create-data-binding-db on SysAdminUnit with Id, Name, SysAdminUnitTypeValue,
+    ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. Do
+    not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
+    the rights to a functional role instead. All employees, All external users, System administrators
+    and a role another package carries need nothing.
 
     DESTRUCTIVE: this command changes access. In a non-interactive run it refuses to apply unless
     --confirm is passed; in an interactive run it shows the planned change and asks for a y/n
@@ -191,7 +199,7 @@ EXIT CODES
         grantee with more than one row, a move or a removal for a grantee with no row, a move above a
         role with no row or several, a position past the last row, a removal that would leave no
         granting row), the binding package does not exist, is locked or could not be read, the rights
-        were saved but could not be bound (run the same call again), the external roles among the rows could not be looked up, the save failed and the read-back does not show the plan, a successful save could not be read back (reported as saved but NOT verified),
+        were saved but could not be bound (the error names the roles to bind first, or the call to repeat), the external roles among the rows could not be looked up, the save failed and the read-back does not show the plan, a successful save could not be read back (reported as saved but NOT verified),
         or the object read back does not show a row this call writes (the grantee's row, or the All
         employees row an enable stores) where it was planned, or the planned switch state, or - after a
         move or a removal - any row that differs from the plan.

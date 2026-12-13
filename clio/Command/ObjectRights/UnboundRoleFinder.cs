@@ -1,0 +1,186 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
+using Clio.Common;
+using Clio.Common.ObjectRights;
+using Clio.Package;
+
+namespace Clio.Command.ObjectRights;
+
+/// <summary>What a <c>SysAdminUnit</c> row is, as far as shipping it in a package goes.</summary>
+public enum AdminUnitKind {
+	/// <summary>A functional role (type 6): a package can carry it.</summary>
+	Functional,
+	/// <summary>An organization, division, team or manager role (types 0 to 3).</summary>
+	Organizational,
+	/// <summary>A user (types 4, 5 and 7), which is never shipped.</summary>
+	User
+}
+
+/// <summary>A role or user that rights rows name and that no package of the site carries.</summary>
+/// <param name="Id">The <c>SysAdminUnit</c> id.</param>
+/// <param name="Name">Its name.</param>
+/// <param name="Type">Its <c>SysAdminUnitTypeValue</c>.</param>
+/// <param name="ParentId">Its parent role; empty when it has none.</param>
+/// <param name="ConnectionType">0 for internal users, 1 for external ones.</param>
+/// <param name="Active">Whether it is active.</param>
+public sealed record UnboundRole(Guid Id, string Name, int Type, Guid ParentId, int ConnectionType, bool Active) {
+
+	/// <summary>What the row is, by its type.</summary>
+	public AdminUnitKind Kind => Type switch {
+		6 => AdminUnitKind.Functional,
+		0 or 1 or 2 or 3 => AdminUnitKind.Organizational,
+		_ => AdminUnitKind.User
+	};
+}
+
+/// <summary>The outcome of looking for roles that no package carries.</summary>
+/// <param name="Roles">The roles no package carries, a parent before its children; empty when there is none.</param>
+/// <param name="Error">Why they could not be read; <see langword="null"/> when <paramref name="Roles"/> is the
+/// answer.</param>
+public sealed record UnboundRolesResult(IReadOnlyList<UnboundRole> Roles, string Error = null);
+
+/// <summary>
+/// Finds which of the roles that rights rows name are in no package of the site. Creatio refuses to save a binding
+/// whose row refers to a record that no package carries ("Data is not bound for connected object"), so such a role
+/// keeps the rights out of the package until it is bound itself.
+/// </summary>
+public interface IUnboundRoleFinder {
+
+	/// <summary>
+	/// Reads the <c>SysAdminUnit</c> bindings of every package and answers the units among <paramref name="unitIds"/>
+	/// that none of them holds, and the functional parents of those in the same position. Reads only; never throws for
+	/// a service failure.
+	/// </summary>
+	/// <param name="unitIds">The <c>SysAdminUnit</c> ids the rights rows name.</param>
+	/// <param name="requestOptions">Timeout and deadline of the reads; <see langword="null"/> for no limit.</param>
+	/// <returns>The unbound roles, or why they could not be read.</returns>
+	UnboundRolesResult Find(IEnumerable<Guid> unitIds, CreatioRequestOptions requestOptions);
+}
+
+/// <inheritdoc />
+internal sealed class UnboundRoleFinder(
+	IApplicationClient applicationClient,
+	IServiceUrlBuilder serviceUrlBuilder,
+	IPackageDataBindingWriter bindingWriter) : IUnboundRoleFinder {
+
+	internal const string AdminUnitSchema = "SysAdminUnit";
+
+	// The roles every site has and the base package carries: asking about them would cost reads for nothing.
+	private static readonly HashSet<Guid> SeededRoles = [
+		SysAdminUnitIds.AllEmployees, SysAdminUnitIds.AllPortalUsers, SysAdminUnitIds.SystemAdministrators
+	];
+
+	/// <inheritdoc />
+	public UnboundRolesResult Find(IEnumerable<Guid> unitIds, CreatioRequestOptions requestOptions) {
+		HashSet<Guid> asked = [.. SeededRoles, Guid.Empty];
+		Guid[] pending = unitIds.Where(asked.Add).ToArray();
+		if (pending.Length == 0) {
+			return new UnboundRolesResult([]);
+		}
+		try {
+			Queue<Guid> bindings = new(ReadBindings(requestOptions));
+			HashSet<Guid> carried = [];
+			List<UnboundRole> unbound = [];
+			while (pending.Length > 0) {
+				Guid[] missing = FindMissing(pending, carried, bindings, requestOptions);
+				if (missing.Length == 0) {
+					break;
+				}
+				IReadOnlyList<UnboundRole> units = ReadUnits(missing, requestOptions);
+				if (units.Count < missing.Length) {
+					Guid unread = missing.First(id => units.All(unit => unit.Id != id));
+					return new UnboundRolesResult([], $"{AdminUnitSchema} {unread} was not read");
+				}
+				// Binding a role needs its parent in a package too, so a parent goes before the roles below it.
+				unbound.InsertRange(0, units);
+				pending = units.Where(unit => unit.Kind == AdminUnitKind.Functional)
+					.Select(unit => unit.ParentId).Where(asked.Add).ToArray();
+			}
+			return new UnboundRolesResult(unbound);
+		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			return new UnboundRolesResult([], ObjectRightsSupport.DisplayFailure(ex));
+		}
+	}
+
+	// Reads the bindings one by one until every id is found: each costs a request.
+	private Guid[] FindMissing(Guid[] ids, HashSet<Guid> carried, Queue<Guid> bindings,
+		CreatioRequestOptions requestOptions) {
+		while (ids.Any(id => !carried.Contains(id)) && bindings.TryDequeue(out Guid binding)) {
+			carried.UnionWith(bindingWriter.FetchBoundRows(binding, requestOptions)
+				.Select(row => ObjectRightsPackageBinder.ReadGuid(row, "Id")));
+		}
+		return ids.Where(id => !carried.Contains(id)).ToArray();
+	}
+
+	// Editable packages first: a role made on this site is most likely there.
+	private IEnumerable<Guid> ReadBindings(CreatioRequestOptions requestOptions) {
+		BindingResponse response = SelectQueryHelper.ExecuteSelectQuery<BindingResponse>(applicationClient,
+			serviceUrlBuilder, SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
+				[
+					new SelectQueryHelper.SelectQueryColumnDefinition("UId", "UId"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.InstallType", "PackageInstallType",
+						OrderDirection: 1, OrderPosition: 0)
+				],
+				[
+					new SelectQueryHelper.SelectQueryFilterDefinition("SysSchema.Name", AdminUnitSchema,
+						SelectQueryHelper.TextDataValueType)
+				]), requestOptions);
+		return (response.Rows ?? []).Select(row => row.UId).Where(uid => uid != Guid.Empty);
+	}
+
+	private IReadOnlyList<UnboundRole> ReadUnits(Guid[] ids, CreatioRequestOptions requestOptions) {
+		UnitResponse response = SelectQueryHelper.ExecuteSelectQuery<UnitResponse>(applicationClient,
+			serviceUrlBuilder, SelectQueryHelper.BuildSelectQueryWithInFilter(AdminUnitSchema,
+				[
+					new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("SysAdminUnitTypeValue", "Type"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("ParentRole.Id", "ParentId"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("ConnectionType", "ConnectionType"),
+					new SelectQueryHelper.SelectQueryColumnDefinition("Active", "Active")
+				],
+				"Id", ids.Select(id => id.ToString()).ToArray(), SelectQueryHelper.GuidDataValueType), requestOptions);
+		return (response.Rows ?? [])
+			.Select(row => new UnboundRole(row.Id, row.Name, row.Type,
+				Guid.TryParse(row.ParentId, out Guid parent) ? parent : Guid.Empty, row.ConnectionType ?? 0,
+				row.Active ?? true))
+			.ToArray();
+	}
+
+	private sealed class BindingResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+		[JsonPropertyName("rows")]
+		public List<BindingRow> Rows { get; init; }
+	}
+
+	private sealed class BindingRow {
+		[JsonPropertyName("UId")]
+		public Guid UId { get; init; }
+	}
+
+	private sealed class UnitResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+		[JsonPropertyName("rows")]
+		public List<UnitRow> Rows { get; init; }
+	}
+
+	private sealed class UnitRow {
+		[JsonPropertyName("Id")]
+		public Guid Id { get; init; }
+
+		[JsonPropertyName("Name")]
+		public string Name { get; init; }
+
+		[JsonPropertyName("Type")]
+		public int Type { get; init; }
+
+		[JsonPropertyName("ParentId")]
+		public string ParentId { get; init; }
+
+		[JsonPropertyName("ConnectionType")]
+		public int? ConnectionType { get; init; }
+
+		[JsonPropertyName("Active")]
+		public bool? Active { get; init; }
+	}
+}

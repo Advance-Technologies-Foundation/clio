@@ -91,7 +91,7 @@ public sealed class SetObjectRightsTool(
 		"To make operations ONE role's alone (e.g. only HR can read/edit), grant them with exclusive=true (plus enable-operation-permissions when off): the role's row goes first and every other row, All employees included, has them cleared; a plain enabling grant keeps All employees with every operation ABOVE the new row, so it restricts nothing. " +
 		"To change where the grantee's row sits, pass grantee with ONE of position (0 = highest) or above (a role id whose single row it goes directly above): e.g. above All employees, so a narrower role's row decides first for its members. remove-row=true deletes the grantee's row: its members are then decided by the next matching row, which can WIDEN their access. Each is a call of its own (no operations, revoke or switch flag); the other rows keep their relative order and are renumbered 0..n-1. Preview first: it lists the rows before and after and every role, external roles included, whose access widens or narrows. " +
 		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration when that layer changes or the rights service still reads the old value (a publish can take minutes); no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A failure says exactly what was stored and published; re-running the same call repairs it. Such a call streams notifications/progress; if it has not finished within the MCP response deadline (45 s by default) it answers success=false with an IN PROGRESS note while the work goes on in clio, and every clio call to this environment waits until it finishes: do NOT re-run it at once; after the wait the note names, run the same call once more (it changes nothing that is already in place and binds the rows). A revoke never turns them off; one that would leave no granting row is refused. " +
-		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. " +
+		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. The binding fails while a role the rows name is in no package: preview=true and unbound-roles name it; bind a functional role first. site-change and package-binding say which part of the call was done. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
 	public async Task<ObjectRightsToolResponse> SetObjectRights(
@@ -107,7 +107,8 @@ public sealed class SetObjectRightsTool(
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
 			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".", ValidArguments);
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
-			return ObjectRightsToolResponse.FromValidationError(aliasError);
+			return ObjectRightsToolResponse.FromValidationError(aliasError)
+				.With(ObjectRightsSiteChange.None, ObjectRightsPackageOutcome.NotAttempted);
 		}
 		SetObjectRightsOptions options = BuildOptions(args);
 		if (!WritesSwitch(options)) {
@@ -126,26 +127,35 @@ public sealed class SetObjectRightsTool(
 				deadline: ResponseDeadlineOverride,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 		} catch (McpResponseDeadlineExceededException) {
-			return ObjectRightsToolResponse.FromValidationError(InProgressMessage(options,
+			return StillRunning(InProgressMessage(options,
 				$"This call answered at its response deadline of "
 				+ $"{(ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline).TotalSeconds:0} s so the "
 				+ "client does not drop it"));
 		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
 			return gate.WritingStarted
-				? ObjectRightsToolResponse.FromValidationError(InProgressMessage(options,
+				? StillRunning(InProgressMessage(options,
 					"The request was cancelled after the call had started writing, so it could not be stopped"))
 				: ObjectRightsToolResponse.FromValidationError(
 					$"Cancelled: set-object-rights on '{options.EntitySchemaName}' was cancelled before its first write. "
-					+ "Nothing was changed.");
+					+ "Nothing was changed.")
+					.With(ObjectRightsSiteChange.None, ObjectRightsPackageOutcome.NotAttempted);
 		}
 	}
 
+	// The work goes on after this answer, so neither part is known.
+	private static ObjectRightsToolResponse StillRunning(string message) =>
+		ObjectRightsToolResponse.FromValidationError(message)
+			.With(ObjectRightsSiteChange.Unknown, ObjectRightsPackageOutcome.Unknown);
+
 	private ObjectRightsToolResponse Run(SetObjectRightsOptions options) {
+		ObjectRightsToolResponse response;
 		try {
-			return ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(options));
+			response = ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(options));
 		} catch (Exception ex) {
-			return ObjectRightsToolResponse.FromError(ex);
+			response = ObjectRightsToolResponse.FromError(ex);
 		}
+		ObjectRightsCallReport report = options.Report;
+		return response.With(report.SiteChange, report.PackageBinding, report.UnboundRoles);
 	}
 
 	// A confirmed call that turns the switch: it may store the switch in the schema and publish.
