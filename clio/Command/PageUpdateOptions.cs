@@ -1238,7 +1238,7 @@
 			}
 			if (refusal is null) return true;
 			response = CreateConflictResponse(options, refusal);
-			response.Error = PageReplacingParentGuard.DescribeRefusal(options.SchemaName, refusal);
+			response.Error = PageReplacingParentRules.DescribeRefusal(options.SchemaName, refusal);
 			return false;
 		}
 
@@ -1262,7 +1262,7 @@
 					Reason = PageConflictReasons.SchemaCreatedExternally,
 					ActualSchemaUId = top.UId
 				});
-				response.Error = PageReplacingParentGuard.DescribeRefusal(options.SchemaName, response.ConflictDetails);
+				response.Error = PageReplacingParentRules.DescribeRefusal(options.SchemaName, response.ConflictDetails);
 				return false;
 			}
 			if (!TryCheckReplacingParent(options, context, top, out response)) return false;
@@ -2381,7 +2381,7 @@
 			if (options.RequireChecksum && options.Force) {
 				return new PageUpdateResponse { Success = false, Error = RequireChecksumWithForceError };
 			}
-			if (PageReplacingParentGuard.ValidateArguments(options) is { } parentGuardError) {
+			if (PageReplacingParentRules.ValidateArguments(options) is { } parentGuardError) {
 				return new PageUpdateResponse { Success = false, Error = parentGuardError };
 			}
 			if (string.IsNullOrWhiteSpace(options.Body)) {

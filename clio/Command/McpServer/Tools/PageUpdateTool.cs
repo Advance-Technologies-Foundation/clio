@@ -594,7 +594,7 @@ public sealed class PageUpdateTool(
 			// did not happen. Empty and whitespace-only stay equivalent to "not supplied".
 			ExpectedChecksum = args.Checksum?.Trim(),
 			RequireChecksum = args.RequireChecksum ?? false,
-			// Passed verbatim: a blank value must reach PageReplacingParentGuard.ValidateArguments and be refused, never
+			// Passed verbatim: a blank value must reach PageReplacingParentRules.ValidateArguments and be refused, never
 			// collapse into "not supplied" and turn the guarded create into an unguarded one.
 			ParentSchemaUId = args.ParentSchemaUId,
 			ParentPackageName = args.ParentPackageName,

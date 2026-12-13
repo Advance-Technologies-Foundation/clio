@@ -32,8 +32,8 @@ public sealed class PageGetTool(
 	// description stays terse while still carrying the agent-facing consequences
 	// ToolContractGetToolTests pins here; the full contract lives in ToolContractCatalog.BuildPageGet.
 	[Description(
-		"Get a Freedom UI page: writes body.js (editable body), bundle.json (merged), meta.json to .clio-pages/{schema-name}/, returns paths. " +
-		"REPLACES that directory every call (recursive delete; Destructive=false): save edits via update-page/sync-pages. " +
+		"Get a Freedom UI page: writes body.js (editable body), bundle.json, meta.json to .clio-pages/{schema-name}/, returns paths. " +
+		"REPLACES that directory every call (recursive delete; Destructive=false): in-place edits are lost; use update-page/sync-pages. " +
 		"Paths: MCP SERVER host. " +
 		"output-directory anchors it at your project root. " +
 		"page.packageChoice.required: ask which package to write to. " +

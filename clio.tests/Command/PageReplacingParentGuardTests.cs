@@ -124,7 +124,7 @@ public sealed class PageReplacingParentGuardTests {
 	[Description("Without any parent argument update-page behaves as before: the argument check passes.")]
 	public void ValidateArguments_ShouldPass_WhenNoParentArgumentIsGiven() {
 		// Act
-		string error = PageReplacingParentGuard.ValidateArguments(new PageUpdateOptions { SchemaName = "X" });
+		string error = PageReplacingParentRules.ValidateArguments(new PageUpdateOptions { SchemaName = "X" });
 
 		// Assert
 		error.Should().BeNull(because: "a write without the guard is not affected");
@@ -134,7 +134,7 @@ public sealed class PageReplacingParentGuardTests {
 	[Description("A complete guarded create with target-package-uid passes the argument check.")]
 	public void ValidateArguments_ShouldPass_WhenTheGuardIsComplete() {
 		// Act
-		string error = PageReplacingParentGuard.ValidateArguments(Options());
+		string error = PageReplacingParentRules.ValidateArguments(Options());
 
 		// Assert
 		error.Should().BeNull(because: "every precondition and the target package are given");
@@ -152,7 +152,7 @@ public sealed class PageReplacingParentGuardTests {
 		options.ParentPackageName = package;
 
 		// Act
-		string error = PageReplacingParentGuard.ValidateArguments(options);
+		string error = PageReplacingParentRules.ValidateArguments(options);
 
 		// Assert
 		error.Should().Contain(expectedName, because: "the error names the precondition that is missing")
@@ -167,7 +167,7 @@ public sealed class PageReplacingParentGuardTests {
 		options.ParentSchemaUId = "not-a-guid";
 
 		// Act
-		string error = PageReplacingParentGuard.ValidateArguments(options);
+		string error = PageReplacingParentRules.ValidateArguments(options);
 
 		// Assert
 		error.Should().Contain("not a valid GUID", because: "a malformed UId cannot identify a layer");
@@ -189,7 +189,7 @@ public sealed class PageReplacingParentGuardTests {
 		}
 
 		// Act
-		string error = PageReplacingParentGuard.ValidateArguments(options);
+		string error = PageReplacingParentRules.ValidateArguments(options);
 
 		// Assert
 		error.Should().NotBeNull(because: $"{variant} contradicts a guarded create")

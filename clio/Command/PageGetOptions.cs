@@ -60,6 +60,10 @@ public class PageGetOptions : EnvironmentOptions {
 /// Reads Freedom UI pages as merged bundle-first envelopes.
 /// </summary>
 public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
+	private const string PackageUIdColumn = "PackageUId";
+	private const string ChecksumColumn = "Checksum";
+	private const string ModifiedOnColumn = "ModifiedOn";
+
 	private readonly IApplicationClient _applicationClient;
 	private readonly IServiceUrlBuilder _serviceUrlBuilder;
 	private readonly ILogger _logger;
@@ -130,7 +134,7 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 				("Name", "Name"),
 				("UId", "UId"),
 				("PackageName", "SysPackage.Name"),
-				("PackageUId", "SysPackage.UId"),
+				(PackageUIdColumn, "SysPackage.UId"),
 				("ParentSchemaName", "[SysSchema:Id:Parent].Name"));
 			if (metadata is null) {
 				response = new PageGetResponse {
@@ -141,7 +145,7 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 			}
 
 			string schemaUId = metadata["UId"]?.ToString();
-			string packageUId = metadata["PackageUId"]?.ToString();
+			string packageUId = metadata[PackageUIdColumn]?.ToString();
 			if (string.IsNullOrWhiteSpace(schemaUId) || string.IsNullOrWhiteSpace(packageUId)) {
 				response = new PageGetResponse {
 					Success = false,
@@ -286,7 +290,7 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 		try {
 			(Newtonsoft.Json.Linq.JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaLayerRow(
 				_applicationClient, _serviceUrlBuilder, schemaUId, packageName,
-				("Name", "Name"), ("PackageUId", "SysPackage.UId"), ("Checksum", "Checksum"), ("ModifiedOn", "ModifiedOn"));
+				("Name", "Name"), (PackageUIdColumn, "SysPackage.UId"), (ChecksumColumn, ChecksumColumn), (ModifiedOnColumn, ModifiedOnColumn));
 			if (row is null) {
 				response = Failure($"Layer uId={schemaUId} of page '{options.SchemaName}' in package '{packageName}' "
 					+ $"could not be read: {error}. No body was generated.");
@@ -297,7 +301,7 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 					+ $"page '{options.SchemaName}'.");
 				return false;
 			}
-			string packageUId = row["PackageUId"]?.ToString();
+			string packageUId = row[PackageUIdColumn]?.ToString();
 			string layerUId = schemaUId.ToString("D");
 			IReadOnlyList<PageDesignerHierarchySchema> hierarchy;
 			try {
@@ -338,8 +342,8 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 				Editable = new PageEditableSchemaInfo {
 					EditableSchemaExists = true,
 					EditableSchemaUId = layer.UId,
-					Checksum = row["Checksum"]?.ToString(),
-					ModifiedOn = row["ModifiedOn"]?.ToString()
+					Checksum = row[ChecksumColumn]?.ToString(),
+					ModifiedOn = row[ModifiedOnColumn]?.ToString()
 				}
 			};
 			return true;
@@ -548,16 +552,16 @@ public class PageGetCommand : Command<PageGetOptions>, IProcessPageReader {
 				_serviceUrlBuilder,
 				editableSchema.UId,
 				editableSchema.PackageUId,
-				("Checksum", "Checksum"),
-				("ModifiedOn", "ModifiedOn"));
+				(ChecksumColumn, ChecksumColumn),
+				(ModifiedOnColumn, ModifiedOnColumn));
 			if (row is null) {
 				return null;
 			}
 			return new PageEditableSchemaInfo {
 				EditableSchemaExists = true,
 				EditableSchemaUId = editableSchema.UId,
-				Checksum = row["Checksum"]?.ToString(),
-				ModifiedOn = row["ModifiedOn"]?.ToString()
+				Checksum = row[ChecksumColumn]?.ToString(),
+				ModifiedOn = row[ModifiedOnColumn]?.ToString()
 			};
 		} catch {
 			return null;

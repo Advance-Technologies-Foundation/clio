@@ -343,7 +343,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
-					["tool-names"] = new[] { ToolName }
+					["tool-names"] = new[] { ToolName },
+					// Named contracts are short by default (ENG-100154); this test pins the full field text.
+					["detail"] = "full"
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
@@ -364,7 +366,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		ToolContractField warningsField = pageUpdate.OutputContract.Fields.Single(field => field.Name == "warnings");
 		warningsField.Description.Should().Contain("never retry on a warning",
 			because: "the save already succeeded; an agent that reads an advisory finding as a failure will re-save and can trip conflict detection");
-		warningsField.Description.Should().Contain("`merge` whose `path` does not exist",
+		warningsField.Description.Should().Contain("a config `merge` whose `path` the parent schemas and earlier merges do not produce",
 			because: "GH-1753: a config merge into a missing path is saved but skipped by the differ, and the contract must name that warning so the agent acts on it");
 		warningsField.Description.Should().Contain("breaks the page",
 			because: "GH-1753: on a dry run a merge the runtime throws on is a warning, and the contract must say the real save is rejected");
@@ -2134,7 +2136,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
-					["tool-names"] = new[] { ToolName, PageGetTool.ToolName }
+					["tool-names"] = new[] { ToolName, PageGetTool.ToolName },
+					// Named contracts are short by default (ENG-100154); this test pins the full field text.
+					["detail"] = "full"
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
@@ -2216,7 +2220,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
 
 			// Act
-			PageUpdateResponse intoOwnPackage = await GuardedCreateDryRunAsync(arrangeContext, page, body, environmentName,
+			PageUpdateResponse intoOwnPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
 				readDir, byName.Page.PackageUId, byName.Page.SchemaUId, byName.Page.PackageName, byName.Editable.Checksum);
 
 			// Assert
@@ -2258,11 +2262,11 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			string parentChecksum = parent.Editable.Checksum;
 
 			// Act
-			PageUpdateResponse wrongChecksum = await GuardedCreateDryRunAsync(arrangeContext, page, body, environmentName,
+			PageUpdateResponse wrongChecksum = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
 				readDir, designPackageUId, parentUId, parentPackage, "0000");
-			PageUpdateResponse wrongPackage = await GuardedCreateDryRunAsync(arrangeContext, page, body, environmentName,
+			PageUpdateResponse wrongPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
 				readDir, designPackageUId, parentUId, "UsrNoSuchPackage", parentChecksum);
-			PageUpdateResponse matching = await GuardedCreateDryRunAsync(arrangeContext, page, body, environmentName,
+			PageUpdateResponse matching = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
 				readDir, designPackageUId, parentUId, parentPackage, parentChecksum);
 
 			// Assert
@@ -2275,6 +2279,102 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			matching.ConflictCheck.Should().Be("applied", because: "the dry run checked the replaced layer");
 		} finally {
 			TryDeleteDirectory(readDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662 AC1/AC5: live, on the configured disposable sandbox, a guarded create writes the replacing schema of a disposable page into a fixture package that depends on Custom, and the exact read of that layer returns the checksum the save reported. Destructive; the replacing layer, the fixture package and the page are removed afterwards.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create writes the replacing schema into a fixture package")]
+	[AllureDescription("On the configured sandbox: (1) create-package makes a disposable package that depends on Custom; (2) page-create makes a disposable blank page in Custom; (3) get-page captures its body, and get-page schema-uid/package-name gives the Custom layer checksum; (4) a real guarded update-page with target-package-uid = the fixture package and the matching parent-* writes the replacing schema and reports parent-checked and newChecksum; (5) get-page schema-uid/package-name of the created layer returns that newChecksum. Cleanup deletes the replacing layer, the package and the page.")]
+	public async Task PageUpdateTool_Should_Create_The_Replacing_Schema_In_A_Fixture_Package_When_The_Parent_Still_Matches() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping the guarded create test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var context = Arrange(TimeSpan.FromMinutes(8));
+		string suffix = Guid.NewGuid().ToString("N")[..10];
+		string schemaName = "UsrGrdPage" + suffix;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-create-").FullName;
+		string? fixturePackageName = null;
+		try {
+			CallToolResult packageCall = await context.Session.CallDestructiveAsync(CreatePackageTool.CreatePackageToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = "ClioE2EGrd" + suffix,
+					["dependencies"] = new[] { "Custom" }
+				},
+				context.CancellationTokenSource.Token);
+			packageCall.IsError.Should().NotBeTrue(because: "create-package returns a structured result");
+			CreatePackageResponse fixturePackage = EntitySchemaStructuredResultParser.Extract<CreatePackageResponse>(packageCall);
+			fixturePackage.Success.Should().BeTrue(because: $"the fixture package depends on Custom. Error: {fixturePackage.Error}");
+			fixturePackageName = fixturePackage.PackageName;
+
+			CallToolResult created = await context.Session.CallToolAsync(PageCreateTool.ToolName,
+				new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName, ["template"] = "BlankPageTemplate",
+					["package-name"] = "Custom", ["environment-name"] = environmentName
+				} }, context.CancellationTokenSource.Token);
+			EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(created).Success.Should().BeTrue(
+				because: "a disposable page in Custom is the parent of the replacing schema");
+
+			// Act
+			PageGetResponse byName = await GetPageAsync(context, schemaName, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must read the disposable page. Error: {byName.Error}");
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			PageGetResponse parent = await GetExactLayerAsync(context, schemaName, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the parent layer exists. Error: {parent.Error}");
+			PageUpdateResponse guarded = await GuardedCreateAsync(context, schemaName, body, environmentName,
+				readDir, fixturePackage.PackageUId, parentUId, parentPackage, parent.Editable.Checksum, dryRun: false);
+
+			// Assert
+			guarded.Success.Should().BeTrue(because: $"AC1: the parent still matches. Error: {guarded.Error}");
+			guarded.Conflict.Should().BeFalse(because: "the create was not refused");
+			guarded.SavedPackageUId.Should().Be(fixturePackage.PackageUId,
+				because: "the replacing schema is created in the target package");
+			Guid.TryParse(guarded.SavedSchemaUId, out _).Should().BeTrue(
+				because: "the response names the UId of the created layer");
+			guarded.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeParentChecked,
+				because: "the parent was re-checked right before the save");
+			guarded.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied, because: "the create was checked");
+			guarded.NewChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the caller needs the new layer's checksum for its next guarded write");
+			PageGetResponse createdLayer = await GetExactLayerAsync(context, schemaName, guarded.SavedSchemaUId,
+				fixturePackage.PackageName, environmentName, readDir);
+			createdLayer.Success.Should().BeTrue(because: $"the created layer is readable. Error: {createdLayer.Error}");
+			createdLayer.Editable.Checksum.Should().Be(guarded.NewChecksum,
+				because: "newChecksum is read from the row the save wrote");
+		} finally {
+			if (fixturePackageName is not null) {
+				await TryRunCleanupAsync(settings, ["delete-schema", schemaName, "--remote", "--package-name",
+					fixturePackageName, "-e", environmentName], "replacing layer");
+				await TryRunCleanupAsync(settings, ["delete-pkg-remote", fixturePackageName, "-e", environmentName],
+					"fixture package");
+			}
+			await TryDeleteDisposablePageAsync(settings, schemaName, environmentName);
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	private static async Task TryRunCleanupAsync(McpE2ESettings settings, string[] arguments, string what) {
+		// Best effort: a failed cleanup must not hide the test's own outcome; the output says what was left behind.
+		try {
+			using CancellationTokenSource cleanupCts = new(TimeSpan.FromMinutes(2));
+			ClioCliCommandResult result = await ClioCliCommandRunner.RunAsync(settings, arguments,
+				cancellationToken: cleanupCts.Token);
+			if (result.ExitCode != 0) {
+				TestContext.Progress.WriteLine(
+					$"Cleanup of the {what} failed (exit {result.ExitCode}): {result.StandardOutput} {result.StandardError}");
+			}
+		} catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException
+			or System.ComponentModel.Win32Exception or IOException) {
+			TestContext.Progress.WriteLine($"Cleanup of the {what} failed: {exception.Message}");
 		}
 	}
 
@@ -2296,16 +2396,16 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		return EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
 	}
 
-	private static async Task<PageUpdateResponse> GuardedCreateDryRunAsync(ArrangeContext arrangeContext,
+	private static async Task<PageUpdateResponse> GuardedCreateAsync(ArrangeContext arrangeContext,
 		string schemaName, string body, string environmentName, string outputDirectory, string targetPackageUId,
-		string parentSchemaUId, string parentPackageName, string parentChecksum) {
+		string parentSchemaUId, string parentPackageName, string parentChecksum, bool dryRun = true) {
 		CallToolResult result = await arrangeContext.Session.CallToolAsync(
 			ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
 					["schema-name"] = schemaName,
 					["body"] = body,
-					["dry-run"] = true,
+					["dry-run"] = dryRun,
 					["environment-name"] = environmentName,
 					["output-directory"] = outputDirectory,
 					["target-package-uid"] = targetPackageUId,
