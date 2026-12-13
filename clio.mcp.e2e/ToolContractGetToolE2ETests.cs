@@ -938,7 +938,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the fallback guidance should keep standalone lookup seeding on the MCP surface");
 		createContract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "rows" &&
-				field.Description.Contains("values object"),
+				field.Description.Contains("{\"values\":{\"<column>\":<value>}}", StringComparison.Ordinal),
 			because: "the canonical contract should describe the required rows[].values wrapper shape");
 		createContract.Examples.Should().Contain(example =>
 				example.Arguments != null &&
