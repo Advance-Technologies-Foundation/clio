@@ -268,19 +268,12 @@ public class ObjectRightsToolTests {
 		options.Revoke.Should().BeTrue(because: "the arguments map one to one");
 	}
 
-	// The facts a host reads for one call, by the catalog's rule: the entries whose argument value matches (or whose
-	// argument is absent, for a when-absent entry), and the widest of each fact among them; no match keeps the tool's.
 	private static (Clio.Command.McpServer.McpToolEffect Effect, Clio.Command.McpServer.McpToolEnvironmentImpact Impact)
 		FactsFor(params (string Argument, string Value)[] call) {
-		Clio.Command.McpServer.McpToolFactsReader.TryGet(SetObjectRightsTool.ToolName, out var facts).Should().BeTrue();
-		var matched = facts.ByArgument.Where(entry => call.Any(arg => arg.Argument == entry.Argument)
-				? call.Any(arg => arg.Argument == entry.Argument
-					&& string.Equals(arg.Value, entry.Value, StringComparison.OrdinalIgnoreCase))
-				: entry.WhenAbsent)
-			.ToList();
-		return matched.Count == 0
-			? (facts.Effect, facts.EnvironmentImpact)
-			: (matched.Max(entry => entry.Effect), matched.Max(entry => entry.EnvironmentImpact));
+		Clio.Command.McpServer.McpToolFactsReader.TryGet(SetObjectRightsTool.ToolName, out var facts).Should().BeTrue(
+			because: "set-object-rights declares its facts");
+		var ofCall = McpToolFactsRuleTests.FactsOfCall(facts, call);
+		return (ofCall.Effect, ofCall.Impact);
 	}
 
 	[Test]

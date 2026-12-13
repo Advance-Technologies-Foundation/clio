@@ -14,7 +14,8 @@ date: 2026-11-14
 what the call does at most (`effect`: read, change, destroy), whether it builds or restarts the environment
 (`rebuilds-environment`), the widest place it reaches (`scope`: local, environment, machine) and whether it shows or
 changes clio's registered environments and credentials (`connections`). A `by-argument` entry narrows them for one
-argument value: `manage-role` with `action=list` is a read. A host reads them in two places: a resident tool's
+argument value: `manage-role` with `action=list` is a read. A `read` entry wins over the other entries a call matches,
+so declare one only where the command returns on that value before any write. A host reads them in two places: a resident tool's
 `_meta["clio/facts"]` in `tools/list`, and `get-tool-contract` with `detail=facts` for every tool, the long tail
 behind `clio-run` and the deprecated aliases included. They live in one catalog, not in an attribute on each tool
 method, because 250 attributes in tool files that are already alike failed the quality gate's duplication limit.

@@ -80,8 +80,15 @@ for one value of one argument: an `action` of a composite tool, or a flag such a
 
 A host matches an entry when the call's arguments carry `argument` with `value` (compared case-insensitively; a
 boolean as `true`/`false`), or leave `argument` out and the entry is `when-absent`. The argument is named as the
-caller writes it: inside `args` for a tool whose arguments are one args record. When several entries match, the
-host takes the widest value of each fact among them. When none matches, the tool's facts apply.
+caller writes it: inside `args` for a tool whose arguments are one args record. When none matches, the tool's facts
+apply. When several match and one or more of them is a `read`, the call is a read and only the `read` entries count;
+otherwise all of them count. Among the entries that count, the host takes the widest value of each fact.
+
+A `read` entry therefore says more than the others: with this value the call writes nothing, whatever else it sends.
+Declare one only where the command returns on the value before any write. `McpToolFactsRuleTests` lists the tools
+that have a `read` entry beside a wider entry on another argument, so a new pair is reviewed. Until 8.1.0.173 the rule
+was the widest of all matching entries; that made `set-object-rights` with `preview: true` a change, because the
+arguments it leaves out match too. A host on the old rule is more careful, never less.
 
 Because an entry can only narrow, a host that ignores `by-argument` is never less careful than one that reads it.
 
