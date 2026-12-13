@@ -1033,6 +1033,7 @@ internal static class ToolContractCatalog {
 			[PageSmokeTool.ToolName] = BuildPageSmoke(),
 			[GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName] = BuildGetEntitySchemaProperties(),
 			[GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName] = BuildGetEntitySchemaColumnProperties(),
+			[ResolveColumnTypesTool.ToolName] = BuildResolveColumnTypes(),
 			[FindEntitySchemaTool.FindEntitySchemaToolName] = BuildFindEntitySchema(),
 			[ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName] = BuildModifyEntitySchemaColumn(),
 			[ComponentInfoTool.ToolName] = BuildComponentInfo(),
@@ -1133,6 +1134,7 @@ internal static class ToolContractCatalog {
 		FindEntitySchemaTool.FindEntitySchemaToolName,
 		GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
 		GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName,
+		ResolveColumnTypesTool.ToolName,
 		ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
 		ComponentInfoTool.ToolName,
 		ComponentInfoToFileTool.ToolName,
@@ -5257,7 +5259,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateLookup() {
 		return new ToolContractDefinition(
 			CreateLookupTool.CreateLookupToolName,
-			"Creates a BaseLookup schema directly in the target package.",
+			"Creates a BaseLookup schema. It is created directly in the target package.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5289,7 +5291,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateEntity() {
 		return new ToolContractDefinition(
 			CreateEntitySchemaTool.CreateEntitySchemaToolName,
-			"Creates an entity schema directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Creates an entity schema. It is created directly in the target package. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName, TitleLocalizationsFieldName],
 				EnvironmentPackageSchemaFields(
@@ -6170,6 +6172,42 @@ internal static class ToolContractCatalog {
 					],
 					"Fallback when the requested work expands into a larger ordered sync-schemas plan.")
 			],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildResolveColumnTypes() {
+		return new ToolContractDefinition(
+			ResolveColumnTypesTool.ToolName,
+			ResolveColumnTypesTool.ToolDescription,
+			new ToolInputSchemaContract(
+				["types"],
+				[
+					Field("types", ArrayType, $"Column type texts (at most {ResolveColumnTypesTool.MaxTypes}), as a column payload would send them. A blank or null item is answered as unsupported.")
+				]),
+			EnvelopeOutput(
+				SuccessFieldName,
+				[
+					SuccessFalseSignal
+				],
+				Field(SuccessFieldName, BooleanType, "True when the texts were resolved, unsupported ones included."),
+				Field("resolved-types", ArrayType, "One entry per requested text, in request order, repeats included: {requested, type} when clio accepts the text, {requested, supported: false} when it does not. requested is the text exactly as sent."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription)),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Name the types three texts ask for", new Dictionary<string, object?> {
+					["types"] = new[] { "text50", "date", "nope" }
+				})
+			],
+			Flow(
+				[
+					ResolveColumnTypesTool.ToolName,
+					ModifyEntitySchemaColumnTool.ModifyEntitySchemaColumnToolName,
+					GetEntitySchemaColumnPropertiesTool.GetEntitySchemaColumnPropertiesToolName
+				],
+				"Resolve the type before the write, then compare it with the type the read-back reports."),
+			[],
 			[]);
 	}
 

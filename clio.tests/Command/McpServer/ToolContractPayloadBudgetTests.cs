@@ -226,6 +226,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
 	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
 	// "a local binding", as its siblings say). Measured 18683, 5 under.
+	// resolve-column-types, one more long-tail tool and line with the purpose "Resolves column type texts.": measured
+	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
+	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
+	// Measured 18686, 2 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
