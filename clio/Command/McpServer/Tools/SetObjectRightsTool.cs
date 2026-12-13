@@ -94,7 +94,7 @@ public sealed class SetObjectRightsTool(
 		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. The binding fails while a role the rows name is in no package: preview=true and unbound-roles name it; bind a functional role first. The result says which part of the call was done, also when success=false. " +
 		"site-change: none | applied (in place and read back) | unknown. " +
 		"package-binding: bound | removed (no rows left) | nothing-to-bind | left-to-existing (a hand-made binding holds the rows and was not updated) | failed | not-attempted | unknown (no verdict from the site, or still running: do what error says). " +
-		"unbound-roles: [] = none missing, absent = not known. " +
+		"unbound-roles: [] = none missing, absent = not known; error or output says when the check was incomplete. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
 	public async Task<ObjectRightsToolResponse> SetObjectRights(

@@ -3391,7 +3391,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Fails on a non-empty body that is not a service envelope (an authentication redirect page), because accepting it would report a write that never reached the service as done.")]
+	[Description("Fails on a non-empty body that is not a service envelope (an authentication redirect page), because accepting it would report a write that may not have happened as done.")]
 	public void ThrowIfUnsuccessful_Should_Fail_ForANonEnvelopeBody() {
 		// Arrange
 		const string response = "<html><body>Sign in to Creatio</body></html>";
@@ -3402,7 +3402,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(
 				because: "a binding reported as saved when nothing was registered is worse than a loud failure")
-			.WithMessage("*never reached the service*");
+			.WithMessage("*whether the request reached the service is unknown*");
 	}
 
 	[Test]
@@ -3419,7 +3419,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		act.Should().Throw<InvalidOperationException>(
 				because: "an answer that carries no envelope cannot confirm the write, and the framework's own " +
 					"element-type message tells the caller nothing")
-			.WithMessage("*never reached the service*");
+			.WithMessage("*whether the request reached the service is unknown*");
 	}
 
 	[Test]

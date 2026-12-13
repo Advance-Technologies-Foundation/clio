@@ -412,6 +412,8 @@ public class ObjectRightsPackageBinderTests {
 
 		// Assert
 		result.Status.Should().Be(ObjectRightsBindingStatus.Failed, because: "the site refused the write");
+		result.Error.Should().Contain(delete ? "DeletePackageSchemaDataRequest" : "SaveSchema",
+			because: "the write itself was refused, not a read before it");
 	}
 
 	[Test]

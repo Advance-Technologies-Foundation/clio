@@ -96,7 +96,7 @@ internal sealed class UnboundRoleFinder(
 				IReadOnlyList<UnboundRole> units = ReadUnits(missing, requestOptions);
 				// A unit the site does not return is reported next to the ones it does.
 				if (missing.Except(units.Select(unit => unit.Id)).ToArray() is { Length: > 0 } absent) {
-					unread ??= $"{AdminUnitSchema} {absent[0]} was not read";
+					unread = Join(unread, $"not read from {AdminUnitSchema}: {string.Join(", ", absent)}");
 				}
 				unbound.AddRange(parents ? units.Select(unit => unit with { ParentOnly = true }) : units);
 				parents = true;
@@ -105,9 +105,11 @@ internal sealed class UnboundRoleFinder(
 			}
 			return new UnboundRolesResult(ParentsFirst(unbound), unread);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			return new UnboundRolesResult(ParentsFirst(unbound), ObjectRightsSupport.DisplayFailure(ex));
+			return new UnboundRolesResult(ParentsFirst(unbound), Join(unread, ObjectRightsSupport.DisplayFailure(ex)));
 		}
 	}
+
+	private static string Join(string earlier, string later) => earlier is null ? later : $"{earlier}; {later}";
 
 	// Binding a role needs its parent in a package too, so a parent goes before the roles below it. Ancestors are
 	// counted among the unbound roles only; a cycle in the data ends at the count of the list.

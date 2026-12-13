@@ -124,7 +124,8 @@ package carries need nothing. A role that a package installed is removed when th
   (the call still runs, or the site gave no verdict on the binding write: the rows may or may not be in the package).
 - `unbound-roles`: the roles that no package carries, each with `id`, `name`, `type` and `kind` (`functional`,
   `organizational` or `user`), a parent before its children. An empty list means that none is missing. The field is
-  absent when that is not known: it was not checked, or the bindings could not be read.
+  absent when that is not known: it was not checked, or the bindings could not be read. When some role or parent could
+  not be read, the list holds the roles found and the error or output says that the check was incomplete.
 
 `success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
 do not travel with the app. A repeat that fails the same way answers `none` with `failed`.

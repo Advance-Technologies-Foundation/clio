@@ -168,6 +168,25 @@ public class UnboundRoleFinderTests {
 	}
 
 	[Test]
+	[Description("The error names every role the site did not return, also when a later read fails.")]
+	public void Find_ShouldNameEveryMissingRole_WhenALaterReadFails() {
+		// Arrange
+		Guid[] deleted = [Guid.Parse("33333333-0000-4000-8000-000000000003"), Guid.Parse("44444444-0000-4000-8000-000000000004")];
+		Unit(Role, "HR advisers", 6, Parent);
+		_client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains(Parent.ToString())),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>()).Returns(_ => throw new TimeoutException("late"));
+
+		// Act
+		UnboundRolesResult result = _finder.Find([deleted[0], Role, deleted[1]], null);
+
+		// Assert
+		result.Error.Should().Contain(deleted[0].ToString(), because: "it was not returned")
+			.And.Contain(deleted[1].ToString(), because: "it was not returned either")
+			.And.Contain("late", because: "the later fault is reported too");
+		result.Roles.Select(role => role.Id).Should().Equal(new[] { Role }, because: "this one is established");
+	}
+
+	[Test]
 	[Description("A binding that cannot be read is named with its package: that is what a user needs to repair or delete it.")]
 	public void Find_ShouldNameTheBinding_WhenItsRowsCannotBeRead() {
 		// Arrange

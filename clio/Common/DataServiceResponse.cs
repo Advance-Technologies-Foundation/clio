@@ -58,7 +58,7 @@ internal static class DataServiceResponse {
 	/// Throws when the response envelope reports failure, naming <paramref name="operationName"/> and the
 	/// server's message. An absent body is accepted, as is an envelope carrying no <c>success</c> flag at all.
 	/// Everything that leaves the outcome undetermined is a failure: a non-empty body that is not JSON (an
-	/// authentication redirect, an error page) means the request never reached the service, and a
+	/// authentication redirect, an error page) proves nothing about the request, and a
 	/// <c>success</c> flag that is present but not a true/false value means the envelope cannot be read.
 	/// Accepting either would report a write that did not happen as done.
 	/// </summary>
@@ -81,7 +81,7 @@ internal static class DataServiceResponse {
 		catch (JsonException exception) {
 			throw new NoServiceVerdictException(
 				$"{operationName} failed: the environment answered with a body that is not a service response " +
-				"(an authentication redirect or an error page), so the request never reached the service.",
+				"(an authentication redirect or an error page), so whether the request reached the service is unknown.",
 				exception);
 		}
 
@@ -89,7 +89,7 @@ internal static class DataServiceResponse {
 			if (document.RootElement.ValueKind is not JsonValueKind.Object) {
 				throw new NoServiceVerdictException(
 					$"{operationName} failed: the environment answered with a bare JSON value rather than a service " +
-					"response envelope, so the request never reached the service.");
+					"response envelope, so whether the request reached the service is unknown.");
 			}
 			if (!document.RootElement.TryGetProperty("success", out JsonElement successElement)) {
 				return;
