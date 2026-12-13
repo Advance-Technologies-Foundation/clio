@@ -134,7 +134,7 @@ internal sealed class UnboundRoleFinder(
 
 	// Editable packages first: a role made on this site is most likely there.
 	private IEnumerable<Guid> ReadBindings(CreatioRequestOptions requestOptions) {
-		BindingResponse response = SelectQueryHelper.ExecuteSelectQuery<BindingResponse>(applicationClient,
+		RoleBindingResponse response = SelectQueryHelper.ExecuteSelectQuery<RoleBindingResponse>(applicationClient,
 			serviceUrlBuilder, SelectQueryHelper.BuildSelectQuery("SysPackageSchemaData",
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("UId", "UId"),
@@ -149,7 +149,7 @@ internal sealed class UnboundRoleFinder(
 	}
 
 	private IReadOnlyList<UnboundRole> ReadUnits(Guid[] ids, CreatioRequestOptions requestOptions) {
-		UnitResponse response = SelectQueryHelper.ExecuteSelectQuery<UnitResponse>(applicationClient,
+		AdminUnitResponse response = SelectQueryHelper.ExecuteSelectQuery<AdminUnitResponse>(applicationClient,
 			serviceUrlBuilder, SelectQueryHelper.BuildSelectQueryWithInFilter(AdminUnitSchema,
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
@@ -167,22 +167,22 @@ internal sealed class UnboundRoleFinder(
 			.ToArray();
 	}
 
-	private sealed class BindingResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+	private sealed class RoleBindingResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
 		[JsonPropertyName("rows")]
-		public List<BindingRow> Rows { get; init; }
+		public List<RoleBindingRow> Rows { get; init; }
 	}
 
-	private sealed class BindingRow {
+	private sealed class RoleBindingRow {
 		[JsonPropertyName("UId")]
 		public Guid UId { get; init; }
 	}
 
-	private sealed class UnitResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+	private sealed class AdminUnitResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
 		[JsonPropertyName("rows")]
-		public List<UnitRow> Rows { get; init; }
+		public List<AdminUnitRow> Rows { get; init; }
 	}
 
-	private sealed class UnitRow {
+	private sealed class AdminUnitRow {
 		[JsonPropertyName("Id")]
 		public Guid Id { get; init; }
 
