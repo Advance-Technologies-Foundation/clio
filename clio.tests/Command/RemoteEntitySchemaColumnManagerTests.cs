@@ -196,6 +196,58 @@ internal class RemoteEntitySchemaColumnManagerTests
 		// because: publishing already refreshes the schema manager; a separate runtime-availability probe is not taken on the normal path
 	}
 
+	[Test]
+	[Description("An ordinary Guid column that becomes the key, because the old key is removed, stops being copied.")]
+	public void ModifyColumn_TurnsTheCopyFlagOff_WhenAColumnBecomesTheKey() {
+		// Arrange
+		EntitySchemaColumnDto newKey = CreateGuidColumn("UsrKey", NameColumnUId);
+		newKey.IsValueCloneable = true;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), newKey]);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "remove", ColumnName = "Id"
+		});
+
+		// Assert
+		_savedSchema.PrimaryColumn.Name.Should().Be("UsrKey", because: "the remaining Guid column becomes the key");
+		_savedSchema.Columns.Single().IsValueCloneable.Should().BeFalse(
+			because: "a copied primary key would collide with the original record");
+	}
+
+	[TestCase(false, null, false, false)]
+	[TestCase(true, null, true, true)]
+	[TestCase(true, false, false, false)]
+	[TestCase(false, true, false, true)]
+	[Description("A modify keeps the stored copy flag unless the call names it, also when the new default would make a new column uncopied.")]
+	public void ModifyColumn_KeepsTheStoredCopyFlag_UnlessRequested(bool stored, bool? requested, bool autoNumbered,
+		bool expected) {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrField", NameColumnUId);
+		column.IsValueCloneable = stored;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "modify",
+			ColumnName = "UsrField",
+			Title = "Renamed",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(saved => saved.UId == NameColumnUId).IsValueCloneable.Should().Be(expected,
+			because: "the default for a new column must not touch one that already exists");
+	}
+
 	[TestCase(null, false, true)]
 	[TestCase(false, false, false)]
 	[TestCase(null, true, false)]

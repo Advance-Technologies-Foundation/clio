@@ -1114,7 +1114,7 @@ public sealed record CreateEntitySchemaColumnArgs(
 	public bool? Masked { get; init; }
 
 	[property: JsonPropertyName("cloneable")]
-	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number).")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). A primary key is never copied.")]
 	public bool? Cloneable { get; init; }
 
 	/// <summary>
@@ -1289,7 +1289,7 @@ public abstract record ColumnModificationArgsBase(
 	bool? Indexed = null,
 
 	[property: JsonPropertyName("cloneable")]
-	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). On modify: unchanged.")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). Omitted on modify: unchanged, so send false when you make a column auto-numbered.")]
 	bool? Cloneable = null,
 
 	[property: JsonPropertyName("track-changes")]

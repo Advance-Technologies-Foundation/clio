@@ -1102,9 +1102,15 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
 		ownColumns.RemoveAll(item => item.UId == column.UId);
 		schema.Columns = ownColumns;
+		bool wasPrimaryColumn = schema.PrimaryColumn?.UId == column.UId;
 		List<EntitySchemaColumnDto> remainingColumns = GetAllColumns(schema);
 		schema.PrimaryColumn = ReplaceReferencedColumn(schema.PrimaryColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsGuidType()), requiredReferenceName: "Primary column");
+		EntitySchemaColumnDto newKey = ownColumns.Find(item => item.UId == schema.PrimaryColumn?.UId);
+		if (wasPrimaryColumn && newKey != null) {
+			// An ordinary column that becomes the key stops being copied, as in an object created with that key.
+			newKey.IsValueCloneable = false;
+		}
 		schema.PrimaryDisplayColumn = ReplaceReferencedColumn(schema.PrimaryDisplayColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsTextType()));
 		schema.PrimaryImageColumn = ReplaceReferencedColumn(schema.PrimaryImageColumn, column, null);

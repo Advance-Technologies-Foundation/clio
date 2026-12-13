@@ -324,8 +324,8 @@ and when no caption is present the `en-US` value is derived from the column name
 ## Copying Behavior
 
 - A column that `create-entity`, `create-lookup` or `update-entity` adds is copied when a user copies a record, as in Creatio. `cloneable: false` switches that off.
-- An auto-numbered column (default source `Sequence`) is not copied unless `cloneable: true` is sent.
-- An existing column keeps its stored value: `cloneable` in `columns` is not compared with it. To change it, send a `modify` entry in `update-operations`.
+- A column added with auto-numbering (default source `Sequence`) is not copied unless `cloneable: true` is sent. When you make an existing column auto-numbered, send `cloneable: false` with it: a modify keeps the stored value.
+- An existing column keeps its stored value: a different `cloneable` in `columns` doesn't make `create-entity` change the column. It is applied only together with a changed `type`. To change it on its own, send a `modify` entry in `update-operations`.
 
 ## Masking Behavior
 
