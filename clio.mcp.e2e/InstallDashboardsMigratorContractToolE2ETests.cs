@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
 using FluentAssertions;
@@ -24,7 +25,7 @@ public sealed class InstallDashboardsMigratorContractToolE2ETests : McpContractF
 	private const string ToolName = InstallDashboardsMigratorTool.InstallDashboardsMigratorToolName;
 
 	[Test]
-	[Description("get-tool-contract returns the curated install-dashboards-migrator contract: environment-name is the only required argument and the description states the outcome check without quoting a duration.")]
+	[Description("get-tool-contract returns the curated install-dashboards-migrator contract: environment-name is the only required argument and the description states the outcome check without quoting a duration, and installs names the bundled package with the version read from the archive.")]
 	[AllureTag(ToolName)]
 	[AllureName("install-dashboards-migrator advertises a curated contract")]
 	public async Task InstallDashboardsMigrator_Contract_Should_Describe_Arguments_And_Outcome_Verification() {
@@ -44,6 +45,18 @@ public sealed class InstallDashboardsMigratorContractToolE2ETests : McpContractF
 		// Assert
 		response.Success.Should().BeTrue(because: "the tool carries a curated contract, so a named lookup succeeds");
 		ToolContractDefinition contract = response.Tools!.Single(tool => tool.Name == ToolName);
+		ToolContractInstall install = contract.Installs.Should().ContainSingle(
+			because: "a host names what the approval covers from this field, so a default named lookup must carry it")
+			.Subject;
+		install.Package.Should().Be(BundledPackages.DashboardsMigratorPackageName);
+		install.Source.Should().Be("bundled", because: "the package ships inside clio");
+		// Three parts for the dashboards migrator, whose app-descriptor names its version; four for a plain package.
+		install.Version.Should().MatchRegex(@"^\d+(\.\d+){2,3}$",
+			because: "the archive is tracked in the repository and copied next to clio.dll, so the server reads its "
+				+ "descriptor version at lookup time");
+		install.VersionUnreadable.Should().BeNull(because: "the version was read");
+		install.ClioVersion.Should().MatchRegex(@"^\d+\.\d+\.\d+\.\d+$",
+			because: "the host names the clio build that carries the archive");
 		contract.InputSchema.Required.Should().Equal(["environment-name"],
 			because: "the registered environment is the only thing the caller supplies; --force is CLI-only");
 		contract.Description.Should().Contain("Ping",
