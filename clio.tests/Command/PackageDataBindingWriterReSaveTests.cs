@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Common;
 using Clio.Package;
@@ -380,6 +381,40 @@ public sealed class PackageDataBindingWriterReSaveTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "nothing is known about the rows")
 			.WithMessage("*Access denied*", because: "the reason reaches the caller");
+	}
+
+	[TestCase("""{"Message":"An error has occurred."}""")]
+	[TestCase("")]
+	[Description("An answer that neither confirms the read nor carries rows throws and names the binding: it proves nothing about the rows the binding holds.")]
+	public void FetchBoundRows_ShouldThrow_WhenTheAnswerDoesNotConfirmTheRead(string answer) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "an unread binding is not an empty one")
+			.WithMessage($"*{BindingUId}*", because: "the user has to know which binding can't be read");
+	}
+
+	[TestCase("""{"success":true}""")]
+	[TestCase("""{"success":true,"items":"[]"}""")]
+	[TestCase("""{"items":[]}""")]
+	[Description("An answer that confirms the read without rows is an empty binding.")]
+	public void FetchBoundRows_ShouldReturnNoRows_WhenTheBindingIsEmpty(string answer) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		List<Dictionary<string, JsonNode>> rows = _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		rows.Should().BeEmpty(because: "the site answered and the binding stores nothing");
 	}
 
 	private string[] PostBodies(string url) =>

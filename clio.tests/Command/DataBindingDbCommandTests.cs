@@ -735,6 +735,29 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("Deletes a binding whose rows can't be read and says that their number is not known: the rows are only counted for the message, and a binding that can't be read is one the user must be able to remove.")]
+	public void DeleteDataBindingDb_Should_Delete_And_Report_No_Count_When_The_Bound_Rows_Cannot_Be_Read() {
+		// Arrange
+		_boundSchemaDataRefusedJson = """{"success":false,"errorInfo":{"message":"Access denied"}}""";
+		DeleteDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = "SysSettings"
+		};
+
+		// Act
+		int result = _deleteCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the delete doesn't depend on the rows");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.Contains("DeletePackageSchemaDataRequest")), Arg.Any<string>(),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_deleteCommand.Outcome!.BoundRowCount.Should().BeNull(because: "0 would claim that the binding was empty");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("Access denied")));
+		_logger.Received(1).WriteInfo(Arg.Is<string>(text =>
+			text.Contains("Deleted binding 'SysSettings'") && !text.Contains("bound row")));
+	}
+
+	[Test]
 	[Description("Fails before any write when the site refuses to read the rows a binding holds: re-saving it from an empty list would drop every other row from the package.")]
 	public void UpsertDataBindingRowDb_Should_Write_Nothing_When_The_Bound_Rows_Cannot_Be_Read() {
 		// Arrange

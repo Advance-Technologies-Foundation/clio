@@ -224,7 +224,7 @@ internal interface IPackageDataBindingWriter {
 	/// </summary>
 	/// <param name="bindingUId">UId of the binding (<see cref="PackageDataBindingRef.UId"/>).</param>
 	/// <returns>The stored rows, each a column-name to value map; empty when the binding stores none.</returns>
-	/// <exception cref="InvalidOperationException">The site refused the read.</exception>
+	/// <exception cref="InvalidOperationException">The site refused the read or its answer does not confirm it.</exception>
 	List<Dictionary<string, JsonNode>> FetchBoundRows(Guid bindingUId);
 
 	/// <summary>
@@ -236,7 +236,7 @@ internal interface IPackageDataBindingWriter {
 	/// unbounded read.</param>
 	/// <returns>The stored rows, each a column-name to value map; empty when the binding stores none.</returns>
 	/// <exception cref="TimeoutException">The deadline is spent, so the read was not sent.</exception>
-	/// <exception cref="InvalidOperationException">The site refused the read.</exception>
+	/// <exception cref="InvalidOperationException">The site refused the read or its answer does not confirm it.</exception>
 	List<Dictionary<string, JsonNode>> FetchBoundRows(Guid bindingUId, CreatioRequestOptions requestOptions);
 }
 
@@ -592,11 +592,19 @@ internal sealed class PackageDataBindingWriter(
 			: applicationClient.ExecutePostRequest(url, body, send.TimeOut, send.MaxAttempts, send.RetryDelay);
 		// A refused read must not look like a binding without rows: a caller would re-save the binding without the rows
 		// it holds, or report a record as bound nowhere.
-		DataServiceResponse.ThrowIfUnsuccessful(response, "GetBoundSchemaData");
+		string operation = $"Reading the rows of data binding {bindingUId} (GetBoundSchemaData)";
+		if (string.IsNullOrWhiteSpace(response)) {
+			throw new InvalidOperationException($"{operation} failed: the environment answered with an empty body.");
+		}
+		DataServiceResponse.ThrowIfUnsuccessful(response, operation);
 
 		using JsonDocument document = JsonDocument.Parse(response);
 		if (!document.RootElement.TryGetProperty("items", out JsonElement itemsElement)) {
-			return [];
+			// An error body can come without a 'success' flag, so only a confirmed read without items is an empty binding.
+			return document.RootElement.TryGetProperty("success", out _)
+				? []
+				: throw new InvalidOperationException(
+					$"{operation} failed: the environment's answer has neither rows nor a 'success' flag.");
 		}
 
 		// items may be a JSON-encoded string (double-encoded) or an inline array/object

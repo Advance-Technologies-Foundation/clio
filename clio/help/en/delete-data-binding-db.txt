@@ -20,7 +20,8 @@ BEHAVIOR:
   only stop being shipped by the package. The next package export ships without the binding.
   Works for a binding that holds rows and for an empty one, so it removes a binding that
   was created by mistake or left without rows.
-  Prints how many rows the binding held.
+  Prints how many rows the binding held. When the site refuses to read them, the binding is
+  deleted all the same: the command exits 0, prints no number, and a warning gives the reason.
   To delete a live record together with its binding row, use remove-data-binding-row-db.
   After remote mutation, read back from Creatio instead of treating the request payload
   or install log as proof.

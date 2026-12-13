@@ -244,15 +244,16 @@ public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 	public override int Execute(DeleteDataBindingDbOptions options) {
 		Outcome = null;
 		try {
-			int boundRowCount = dataBindingDbService.DeleteBinding(options);
+			int? boundRowCount = dataBindingDbService.DeleteBinding(options);
 			Outcome = new DataBindingDbOutcome {
 				BindingName = options.BindingName,
 				PackageName = options.PackageName,
 				BoundRowCount = boundRowCount
 			};
 			logger.WriteInfo(
-				$"Deleted binding '{options.BindingName}' from package '{options.PackageName}' "
-				+ $"({boundRowCount} bound {(boundRowCount == 1 ? "row" : "rows")}). The records stay in the table.");
+				$"Deleted binding '{options.BindingName}' from package '{options.PackageName}'"
+				+ (boundRowCount is null ? "" : $" ({boundRowCount} bound {(boundRowCount == 1 ? "row" : "rows")})")
+				+ ". The records stay in the table.");
 			logger.WriteInfo("Done");
 			return 0;
 		}
@@ -357,10 +358,11 @@ public interface IDataBindingDbService {
 	/// the records it bound: they stay in the table. Works for a binding that holds rows and for an empty one.
 	/// </summary>
 	/// <param name="options">Environment, package name and binding name.</param>
-	/// <returns>The number of rows the binding held when it was deleted.</returns>
+	/// <returns>The number of rows the binding held when it was deleted; <see langword="null"/> when the site refused
+	/// to read them, which is also written as a warning. The delete does not depend on them.</returns>
 	/// <exception cref="InvalidOperationException">The package does not exist on the environment, or the
 	/// binding does not exist in that package; nothing is deleted in either case.</exception>
-	int DeleteBinding(DeleteDataBindingDbOptions options);
+	int? DeleteBinding(DeleteDataBindingDbOptions options);
 
 	/// <summary>
 	/// Reads what a remote DB-first binding actually ships: its entity schema and, per row, the exact set of
@@ -1487,7 +1489,7 @@ internal sealed class DataBindingDbService(
 	}
 
 	/// <inheritdoc />
-	public int DeleteBinding(DeleteDataBindingDbOptions options) {
+	public int? DeleteBinding(DeleteDataBindingDbOptions options) {
 		ArgumentNullException.ThrowIfNull(options);
 		ValidateEnvironment(options);
 
@@ -1495,8 +1497,21 @@ internal sealed class DataBindingDbService(
 		(_, Guid bindingUId) = LookupBindingInfo(packageRef.UId, options.BindingName,
 			$"Binding '{options.BindingName}' was not found in package '{options.PackageName}'. "
 			+ "Nothing was deleted.");
-		int boundRowCount = bindingWriter.FetchBoundRows(bindingUId).Count;
+		int? boundRowCount = null;
+		string? unreadRows = null;
+		try {
+			boundRowCount = bindingWriter.FetchBoundRows(bindingUId).Count;
+		}
+		catch (Exception exception) when (exception is InvalidOperationException or JsonException) {
+			// The rows are only counted for the message. Refusing here would leave a binding that can't be read, and
+			// that blocks other commands, with no way to remove it.
+			unreadRows = exception.Message;
+		}
 		bindingWriter.DeleteBinding(packageRef, options.BindingName);
+		if (unreadRows is not null) {
+			logger.WriteWarning(
+				$"How many rows binding '{options.BindingName}' held is not known. {unreadRows}");
+		}
 		return boundRowCount;
 	}
 
@@ -2279,7 +2294,7 @@ public sealed record DataBindingDbOutcome {
 	/// <summary>The bound rows, each as column name to value text (read).</summary>
 	public IReadOnlyList<IReadOnlyDictionary<string, string>>? Rows { get; init; }
 
-	/// <summary>The number of rows the deleted binding carried (delete).</summary>
+	/// <summary>The number of rows the deleted binding carried (delete); <see langword="null"/> when not known.</summary>
 	public int? BoundRowCount { get; init; }
 
 	/// <summary>What the call would do (create with resolve-only); <c>null</c> when the call was a real one.</summary>
