@@ -89,6 +89,9 @@ otherwise all of them count. Among the entries that count, the host takes the wi
 matches, or the call sends one argument twice (as `confirm` and `Confirm`, for example), the tool's facts apply.
 
 A `read` entry therefore says more than the others: with this value the call writes nothing, whatever else it sends.
+This is a published promise that later versions keep, so a host may clear a call on one matching `read` entry alone,
+without the rest of the rule, as long as the call sends that argument once. A value that writes nothing only together
+with another argument gets no `read` entry; when a tool changes so that a value can write, its entry goes.
 Declare one only where the command returns on the value before any write, or asks the site only to validate
 (the dynamic-case tools' `dry-run`). The one exception is `test-web-service-method` without `user-confirmed`: it still
 sends a GET to the external service, which the owner accepted (`adr-eng-105475-soap-web-service.md` D14).

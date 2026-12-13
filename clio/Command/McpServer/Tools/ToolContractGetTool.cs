@@ -1404,6 +1404,7 @@ internal static class ToolContractCatalog {
 		+ "when-absent when it also applies to a call that leaves the argument out; when several match, "
 		+ "the call is a read if any of them is, and only the read entries count; take the widest of each fact among the "
 		+ "entries that count; when none matches, or the call sends one argument twice, the tool's own facts apply. "
+		+ "A read entry holds whatever other arguments the call sends, in this and later versions. "
 		+ "host-paths lists the arguments whose value is a path on the machine clio runs on "
 		+ "(full, or relative to clio's working folder): kind (file | folder | file-or-folder), access (read | write | "
 		+ "read-write: also deletes there, or stores the folder for later calls), list when the value holds several "

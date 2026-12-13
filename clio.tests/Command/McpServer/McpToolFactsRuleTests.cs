@@ -216,7 +216,8 @@ public sealed class McpToolFactsRuleTests {
 			+ "other arguments (clio binds all of these), value compared case-insensitively, when-absent when it also applies "
 			+ "to a call that leaves the argument out; when several match, the call is a read if any of them is, and only the "
 			+ "read entries count; take the widest of each fact among the entries that count; when none matches, or the call "
-			+ "sends one argument twice, the tool's own facts apply";
+			+ "sends one argument twice, the tool's own facts apply. A read entry holds whatever other arguments the call sends, "
+			+ "in this and later versions.";
 
 		// Act
 		string published = ToolContractCatalog.FactsFieldDescription;
