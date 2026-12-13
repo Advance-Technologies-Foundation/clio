@@ -11,8 +11,75 @@ compared to calling each operation individually.
 `sync-schemas` is long-running and streams `notifications/progress` while it works: a per-operation
 stage marker (`"<i>/<n>: <op> <schema>"`) is pushed before each operation (and before its seed step),
 plus a fixed-cadence keep-alive beat (default 15 s, overridable via
-`CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS`). A progress notification is **not** a timeout — await
-completion and do not retry or fall back on a perceived client timeout.
+`CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS`). A progress notification is **not** a timeout — do not retry
+or fall back on a perceived client timeout.
+
+Each publish takes 25-45 s, and the batch ends with the OData model check (below), so a batch often
+runs past the 60 s some MCP clients wait for one call. When the MCP response deadline passes (45 s by
+default, `CLIO_MCP_RESPONSE_DEADLINE_SECONDS`), the call answers **in progress** and the batch goes on
+in clio under the environment's lock:
+
+```json
+{"success": false, "results": [], "in-progress": "IN PROGRESS — sync-schemas on 'dev' is still running: ..."}
+```
+
+Until it finishes, every clio call to that environment waits. Wait the time the note names, then
+submit the same batch once more: the schema operations already applied replay as
+`already-satisfied`, it reads OData once without waiting, and the reply carries every operation's
+result, `odata-model` and any OData warning. Leave out seed rows that have neither a `Name` nor an `Id`; they would be inserted again.
+
+## OData model check
+
+Publishing a schema change only **queues** the OData rebuild (`RunODataBuild`); OData keeps serving
+the old model until that background build finishes, so an `odata-read` or `odata-create` that names a
+new column fails meanwhile. So before it answers, `sync-schemas` reads OData for what the batch's
+successful operations name — a new schema with its columns, an added or a renamed column:
+
+```
+GET odata/<Entity>?$select=Id,<new columns>&$top=0
+```
+
+A lookup column is selected as `<Name>Id`; binary columns, virtual entities and DB-view entities are
+not probed; a later rename or remove in the same batch replaces or drops the earlier name. The probes
+come from the batch itself, so a re-submitted batch checks the same columns.
+
+- **A call whose operations changed the OData model** (created, reconciled, or an applied add, remove,
+  rename or retype) repeats the read every 5 s for at most 90 s, every request included. Where the
+  platform has `IsODataBuildRunning`, the read is skipped while a build is reported running; platforms
+  without it (8.3.4 answers 404) rely on the read alone. Once 45 s have passed with the model still
+  stale, one more `RunODataBuild` is requested, also between the reads of one long round.
+- **A call that changed nothing OData sees** — a re-submit whose operations replay as
+  `already-satisfied` — reads OData once, requests one more `RunODataBuild` when the model is still
+  stale, and answers at once: the read and the request together take at most 20 s.
+
+A read the site refuses (401/403), answers at once with no body or answers with something that is not
+OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
+model. A read that used its whole timeout counts as stale (a slow site during the build). A
+same-name type or reference change cannot be confirmed by a read (the old model selects the column
+too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
+required-flag change does not alter the OData model and is not checked.
+
+The reply reports the check in `odata-model`:
+
+```json
+"odata-model": {
+  "confirmed": false,
+  "checked": ["UsrVehicle"],
+  "not-confirmed": [{"entity": "UsrVehicle", "columns": ["UsrRating", "UsrOwnerId"]}],
+  "build-status": "unavailable",
+  "rebuild-re-requested": true,
+  "waited-seconds": 91
+}
+```
+
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
+When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
+with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
+is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be
+checked". `success` still describes the schema operations: they are saved and published, and
+replaying them cannot rebuild OData faster. Do not edit the schema again. To rebuild, submit the same
+batch again in a minute (its operations replay as `already-satisfied`; it reads OData once and
+requests one more rebuild while the model is stale), or, with the user's OK, run `compile-creatio`.
 
 ## When to Use
 
@@ -383,6 +450,10 @@ Each result carries:
 - `operation-index` — the zero-based index of the originating operation in the request `operations` array.
 - `outcome` — additive convergence discriminator (`created` | `reconciled` | `already-satisfied` | `collision`), omitted when null and for `seed-data` — see [Convergent Semantics](#convergent-ensure-semantics).
 - `attempts` — present only when the operation was retried for a transient network fault; the number of attempts made.
+
+Next to `results`, the reply carries `odata-model` and `warnings` after a change OData sees (see
+[OData model check](#odata-model-check)), and `in-progress` when the call answered at its response
+deadline (see [Progress](#progress)).
 
 Operations that never ran are **not** included in `results` — they are enumerated in the `resume-plan` (see below).
 

@@ -937,7 +937,9 @@ internal static class ODataFieldValidation {
 			$"odata-update rejected: field(s) {list}{note} {verdict}, so nothing was written. " +
 			"Every field in data must exist on the entity's OData type - the same strictness the OData service applies to odata-read $select. " +
 			"If a column exists on the entity but is not exposed through OData (for example a Color column), it cannot be written via odata-update: " +
-			"verify it with execute-esq and use a supported write path. Fix the field names and retry.";
+			"verify it with execute-esq and use a supported write path. " +
+			$"If a field is a column added moments ago, {CreatioResponseError.DescribeODataModelOutOfDate(entity, string.Join(", ", unknown))} " +
+			"Otherwise fix the field names and retry.";
 	}
 
 }
