@@ -132,6 +132,9 @@ public class CreateDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 			Outcome = new DataBindingDbOutcome {
 				BindingName = result.BindingName,
 				PackageName = options.PackageName,
+				SchemaName = result.SchemaName,
+				BindingUId = result.BindingUId,
+				Columns = result.Columns,
 				RowsCreated = result.CreatedRows,
 				RowsSkipped = result.SkippedRows
 			};
@@ -673,7 +676,7 @@ internal sealed class DataBindingDbService(
 			return RefreshBinding(options, packageRef, bindingName, requestedMarks);
 		}
 
-		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks);
+		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks, resolveOnly: false);
 		DataBindingDbSchema schema = plan.Schema;
 		DataBindingDbSchema bindingSchema = plan.BindingSchema;
 		List<string> boundRecordIds = plan.BoundRecordIds;
@@ -727,7 +730,11 @@ internal sealed class DataBindingDbService(
 
 		WarnUncarriedBinaryColumns(bindingName, schema, savedSchema);
 		VerifySavedColumns(packageRef, bindingName, savedBindingUId, savedSchema);
-		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites);
+		return new DataBindingResult(bindingName, createdRows, skippedRows, localizationWrites) {
+			SchemaName = savedSchema.SchemaName,
+			BindingUId = savedBindingUId,
+			Columns = savedSchema.ColumnNames
+		};
 	}
 
 	/// <inheritdoc />
@@ -740,7 +747,7 @@ internal sealed class DataBindingDbService(
 		}
 
 		(PackageRef packageRef, string bindingName, IReadOnlyList<string>? requestedMarks) = ResolveTarget(options);
-		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks);
+		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks, resolveOnly: true);
 		List<DataBindingResolvedRow> rows =
 			DecideRows(options.SchemaName, plan.Rows, plan.SiteNames, ReadSentRowId, earlierRowsAreInserted: false)
 				.Select(decision => DescribeDecision(decision, plan))
@@ -772,10 +779,11 @@ internal sealed class DataBindingDbService(
 
 	/// <summary>
 	/// Runs every check and read of a create that comes before its first write. It writes nothing, and resolve-only
-	/// runs it too, so a refusal here is the same for both: keep writes out of it.
+	/// runs it too, so a refusal here is the same for both: keep writes out of it. A warning that reports a change needs
+	/// its own text for <paramref name="resolveOnly"/>, where the change is not made.
 	/// </summary>
 	private BindingCreatePlan PrepareCreate(CreateDataBindingDbOptions options, PackageRef packageRef, string bindingName,
-		IReadOnlyList<string>? requestedMarks) {
+		IReadOnlyList<string>? requestedMarks, bool resolveOnly) {
 		DataBindingDbSchema schema = bindingWriter.FetchSchema(options.SchemaName);
 		List<DataBindingDbRowInput>? rowInputs = ParseRowsJson(options.RowsJson);
 		List<Dictionary<string, JsonNode?>>? rows = rowInputs?.Select(input => input.Values).ToList();
@@ -787,7 +795,12 @@ internal sealed class DataBindingDbService(
 			ValidateProfileCultureValues(rowInputs ?? [], localizationPlan.ProfileCulture);
 		}
 
-		Guid? existingBindingUId = bindingWriter.FindBinding(packageRef.UId, bindingName)?.UId;
+		PackageDataBindingRef? existingBinding = bindingWriter.FindBinding(packageRef.UId, bindingName);
+		if (existingBinding is not null) {
+			RefuseBindingOfAnotherSchema(existingBinding, bindingName, packageRef.Name, options.SchemaName,
+				"Nothing was written; pass another binding name, or the schema the binding delivers.");
+		}
+		Guid? existingBindingUId = existingBinding?.UId;
 		// Read what the binding stores before any row changes, so a failed read leaves nothing half-written.
 		StoredBindingShape? storedShape = existingBindingUId.HasValue
 			? bindingWriter.ReadStoredShape(packageRef, existingBindingUId.Value)
@@ -800,9 +813,9 @@ internal sealed class DataBindingDbService(
 		// Projected before any row is written: the rows add only their Id, which is always projected, and a refused
 		// column or mark then leaves the table as it was.
 		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
-			schema, packageRef, storedShape, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
-		DataBindingColumnPolicy? columnPolicy =
-			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
+			schema, packageRef, storedShape, resolveOnly, existingBoundRows, rows, LocalizedColumnRowSet(localizations));
+		DataBindingColumnPolicy? columnPolicy = BuildRequestedColumnPolicy(
+			bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks, resolveOnly);
 
 		SiteNames siteNames = ShouldFetchExistingNames(schema, rows)
 			? FetchExistingEntityNames(options.SchemaName)
@@ -913,13 +926,8 @@ internal sealed class DataBindingDbService(
 			?? throw new InvalidOperationException(
 				$"Binding '{bindingName}' does not exist in package '{packageRef.Name}', so there is nothing to refresh. "
 				+ "Check the binding name, or create the binding without --refresh.");
-		if (!string.Equals(existing.EntitySchemaName, options.SchemaName, StringComparison.OrdinalIgnoreCase)) {
-			throw new InvalidOperationException(string.IsNullOrWhiteSpace(existing.EntitySchemaName)
-				? $"Binding '{bindingName}' of package '{packageRef.Name}' exists, but the environment did not report "
-					+ $"which entity schema it delivers, so it cannot be confirmed as a binding of '{options.SchemaName}'."
-				: $"Binding '{bindingName}' of package '{packageRef.Name}' delivers schema '{existing.EntitySchemaName}', "
-					+ $"not '{options.SchemaName}'. --refresh re-saves the binding as stored; pass its own schema.");
-		}
+		RefuseBindingOfAnotherSchema(existing, bindingName, packageRef.Name, options.SchemaName,
+			"--refresh re-saves the binding as stored; pass its own schema.");
 
 		StoredBindingShape? storedShape = bindingWriter.ReadStoredShape(packageRef, existing.UId);
 		List<Dictionary<string, JsonNode?>> boundRows = bindingWriter.FetchBoundRows(existing.UId);
@@ -953,15 +961,36 @@ internal sealed class DataBindingDbService(
 			.ToList();
 		// A refresh re-snapshots every live value, so the SecureText guard of the other DB-path saves applies here too.
 		RefuseSecretSettingValueRows(options.SchemaName, keptRows);
-		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, keptRows);
-		DataBindingColumnPolicy? columnPolicy =
-			BuildRequestedColumnPolicy(bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks);
+		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
+			schema, packageRef, storedShape, resolveOnly: false, keptRows);
+		DataBindingColumnPolicy? columnPolicy = BuildRequestedColumnPolicy(
+			bindingName, packageRef.Name, bindingSchema, storedShape, requestedMarks, resolveOnly: false);
 		bindingWriter.ResaveBinding(packageRef, bindingName,
 			new DataBindingContent(options.SchemaName, bindingSchema, keptIds), existing.UId, storedShape, columnPolicy);
 		WarnUncarriedBinaryColumns(bindingName, schema, bindingSchema);
 		VerifySavedColumns(packageRef, bindingName, existing.UId, bindingSchema);
 		logger.WriteInfo($"Binding '{bindingName}' of package '{packageRef.Name}' refreshed with {keptIds.Count} row(s).");
-		return new DataBindingResult(bindingName, [], [], []);
+		return new DataBindingResult(bindingName, [], [], []) {
+			SchemaName = bindingSchema.SchemaName,
+			BindingUId = existing.UId,
+			Columns = bindingSchema.ColumnNames
+		};
+	}
+
+	/// <summary>
+	/// Refuses to save a binding under another schema than the one it stores: its bound ids are records of that
+	/// schema's table. A schema the environment did not report cannot be confirmed, so it is refused too.
+	/// </summary>
+	private static void RefuseBindingOfAnotherSchema(PackageDataBindingRef existing, string bindingName,
+		string packageName, string schemaName, string advice) {
+		if (string.Equals(existing.EntitySchemaName, schemaName, StringComparison.OrdinalIgnoreCase)) {
+			return;
+		}
+		throw new InvalidOperationException(string.IsNullOrWhiteSpace(existing.EntitySchemaName)
+			? $"Binding '{bindingName}' of package '{packageName}' exists, but the environment did not report "
+				+ $"which entity schema it delivers, so it cannot be confirmed as a binding of '{schemaName}'."
+			: $"Binding '{bindingName}' of package '{packageName}' delivers schema '{existing.EntitySchemaName}', "
+				+ $"not '{schemaName}'. {advice}");
 	}
 
 	/// <summary>
@@ -996,7 +1025,8 @@ internal sealed class DataBindingDbService(
 	/// <returns><see langword="null"/> when the call set no marks, so the writer keeps the stored ones.</returns>
 	/// <exception cref="InvalidOperationException">A requested column is a key column or is not bound.</exception>
 	private DataBindingColumnPolicy? BuildRequestedColumnPolicy(string bindingName, string packageName,
-		DataBindingDbSchema bindingSchema, StoredBindingShape? storedShape, IReadOnlyList<string>? requestedMarks) {
+		DataBindingDbSchema bindingSchema, StoredBindingShape? storedShape, IReadOnlyList<string>? requestedMarks,
+		bool resolveOnly) {
 		if (requestedMarks is null) {
 			return null;
 		}
@@ -1005,7 +1035,7 @@ internal sealed class DataBindingDbService(
 			stored = storedShape.ToColumnPolicy(bindingSchema, out IReadOnlyList<string> undeliveredKeys);
 			if (undeliveredKeys.Count > 0) {
 				logger.WriteWarning(
-					PackageDataBindingWriter.BuildUndeliveredKeysWarning(bindingName, packageName, undeliveredKeys));
+					PackageDataBindingWriter.BuildUndeliveredKeysWarning(bindingName, packageName, undeliveredKeys, resolveOnly));
 			}
 		}
 		IReadOnlyCollection<string> keys = stored?.KeyColumns
@@ -1017,7 +1047,7 @@ internal sealed class DataBindingDbService(
 			bindingName, requestedMarks, bindingSchema.SchemaColumns.Select(column => column.Name), keys);
 		IReadOnlyList<string> cleared = DataBindingForceUpdateMarks.Cleared(stored?.ForceUpdateColumns ?? [], marks);
 		if (cleared.Count > 0) {
-			logger.WriteWarning(DataBindingForceUpdateMarks.BuildClearedWarning(bindingName, cleared));
+			logger.WriteWarning(DataBindingForceUpdateMarks.BuildClearedWarning(bindingName, cleared, resolveOnly));
 		}
 		return new DataBindingColumnPolicy(keys, marks);
 	}
@@ -1243,7 +1273,7 @@ internal sealed class DataBindingDbService(
 		RefuseSecretSettingValueRows(entitySchemaName, existingBoundRows, SingleRowSet(values));
 		// The projection can refuse (a stored secret column); decide it before the live row changes.
 		DataBindingDbSchema bindingSchema = BuildBindingSchemaProjection(
-			schema, packageRef, storedShape, existingBoundRows, SingleRowSet(values));
+			schema, packageRef, storedShape, resolveOnly: false, existingBoundRows, SingleRowSet(values));
 
 		if (rowAlreadyBound || RowExistsInTable(entitySchemaName, rowId)) {
 			// Update whether the row is already bound to this package OR exists in the table but is not yet
@@ -1436,7 +1466,8 @@ internal sealed class DataBindingDbService(
 			// failed read or a refusal leaves nothing half-written.
 			storedShape = bindingWriter.ReadStoredShape(packageRef, bindingUId);
 			DataBindingDbSchema schema = bindingWriter.FetchSchema(entitySchemaName);
-			bindingSchema = BuildBindingSchemaProjection(schema, packageRef, storedShape, boundRows);
+			bindingSchema = BuildBindingSchemaProjection(
+				schema, packageRef, storedShape, resolveOnly: false, boundRows);
 		}
 		DeleteEntityRow(entitySchemaName, options.KeyValue);
 
@@ -1895,6 +1926,7 @@ internal sealed class DataBindingDbService(
 		DataBindingDbSchema runtimeSchema,
 		PackageRef package,
 		StoredBindingShape? storedShape,
+		bool resolveOnly,
 		params IEnumerable<Dictionary<string, JsonNode?>>?[] rowSets) {
 		HashSet<string> referencedColumns = CollectReferencedColumnNames(rowSets);
 		if (PlatformRequiredBindingColumns.TryGetValue(runtimeSchema.SchemaName, out string[]? requiredColumns)) {
@@ -1921,7 +1953,7 @@ internal sealed class DataBindingDbService(
 		List<DataBindingSchemaColumn> requested = SelectBindingSchemaColumns(runtimeSchema.SchemaColumns, referencedColumns)
 			.Where(column => !projected.ContainsKey(column.UId))
 			.Select(column => DataBindingColumnRules.WithBinaryColumnType(binaryColumnTypeResolver,
-				runtimeSchema.SchemaName, package, column, logger.WriteWarning))
+				runtimeSchema.SchemaName, package, column, logger.WriteWarning, resolveOnly))
 			.ToList();
 		ValidateBindingSchemaColumnsSupported(requested);
 		foreach (DataBindingSchemaColumn column in requested) {
@@ -1931,7 +1963,9 @@ internal sealed class DataBindingDbService(
 		if (droppedColumns.Count > 0) {
 			logger.WriteWarning(
 				$"Schema '{runtimeSchema.SchemaName}' no longer has column(s) {FormatNames(droppedColumns)} that the "
-				+ "binding stores; they were dropped from the binding.");
+				+ (resolveOnly
+					? "binding stores; the real call would drop them from the binding."
+					: "binding stores; they were dropped from the binding."));
 		}
 
 		List<DataBindingSchemaColumn> projectedColumns = runtimeSchema.SchemaColumns
@@ -2219,10 +2253,10 @@ public sealed record DataBindingDbOutcome {
 	/// <summary>The binding's package.</summary>
 	public string? PackageName { get; init; }
 
-	/// <summary>The entity schema the binding carries rows for (read).</summary>
+	/// <summary>The entity schema the binding carries rows for (read, create).</summary>
 	public string? SchemaName { get; init; }
 
-	/// <summary>The binding's package-schema-data identifier (read).</summary>
+	/// <summary>The binding's package-schema-data identifier (read, create).</summary>
 	public Guid? BindingUId { get; init; }
 
 	/// <summary>The rows the call inserted (create).</summary>
@@ -2234,7 +2268,7 @@ public sealed record DataBindingDbOutcome {
 	/// <summary>On a failed create, the ids of the rows it inserted before it failed.</summary>
 	public IReadOnlyList<string>? CreatedRowIds { get; init; }
 
-	/// <summary>The column names the binding ships (read).</summary>
+	/// <summary>The column names the binding ships (read, create).</summary>
 	public IReadOnlyList<string>? Columns { get; init; }
 
 	/// <summary>The bound rows, each as column name to value text (read).</summary>
@@ -2271,7 +2305,17 @@ public sealed record DataBindingResult(
 	string BindingName,
 	IReadOnlyList<DataBindingCreatedRow> CreatedRows,
 	IReadOnlyList<DataBindingCreatedRow> SkippedRows,
-	IReadOnlyList<DataBindingLocalizationWrite> Localizations);
+	IReadOnlyList<DataBindingLocalizationWrite> Localizations) {
+
+	/// <summary>The entity schema of the saved binding, as the site spells it.</summary>
+	public string? SchemaName { get; init; }
+
+	/// <summary>The identifier of the saved binding.</summary>
+	public Guid? BindingUId { get; init; }
+
+	/// <summary>The columns the save sent; the read after the save found each of them stored.</summary>
+	public IReadOnlyList<string>? Columns { get; init; }
+}
 
 /// <summary>
 /// One requested row of <c>create-data-binding-db</c>: its column values and its translations.

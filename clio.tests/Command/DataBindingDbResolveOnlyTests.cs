@@ -56,6 +56,9 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 	private int _boundRows;
 	private bool _settingIsSecret;
 	private string? _savedColumns;
+	private string? _savedBindingUId;
+	private string? _storedSchemaName;
+	private bool _designerKnowsBinaryType;
 
 	public override void Setup() {
 		base.Setup();
@@ -81,6 +84,9 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		_boundRows = 0;
 		_settingIsSecret = false;
 		_savedColumns = null;
+		_savedBindingUId = null;
+		_storedSchemaName = SchemaName;
+		_designerKnowsBinaryType = true;
 	}
 
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
@@ -106,7 +112,7 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		fileMode.GetIsFileDesignModeEnabled().Returns(false);
 		IBindingBinaryColumnTypeResolver binaryTypes = Substitute.For<IBindingBinaryColumnTypeResolver>();
 		binaryTypes.Resolve(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Guid>())
-			.Returns((Guid.Parse("b7342b7a-5dde-40de-aa7c-24d2a57b3202"), true));
+			.Returns(_ => (Guid.Parse("b7342b7a-5dde-40de-aa7c-24d2a57b3202"), _designerKnowsBinaryType));
 		containerBuilder.AddTransient(_ => _client);
 		containerBuilder.AddTransient(_ => urls);
 		containerBuilder.AddTransient(_ => _localizer);
@@ -129,7 +135,9 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 			return Insert(body);
 		}
 		if (url.EndsWith("SaveSchema", StringComparison.Ordinal)) {
-			_savedColumns = StoredColumns(JsonNode.Parse(body)!["columns"]!.AsArray()
+			JsonNode saved = JsonNode.Parse(body)!;
+			_savedBindingUId = saved["uId"]!.GetValue<string>();
+			_savedColumns = StoredColumns(saved["columns"]!.AsArray()
 				.Select(column => (column!["uId"]!.GetValue<string>(), column["name"]!.GetValue<string>())));
 			return """{"success":true}""";
 		}
@@ -153,7 +161,7 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		return root switch {
 			"SysPackage" => Rows([new { Name = PackageName, UId = PackageUId, InstallType = 0 }]),
 			"SysPackageSchemaData" => _bindingExists || _savedColumns is not null
-				? Rows([new { Id = BindingUId, UId = BindingUId, Name = "B", EntitySchemaName = _schemaName, InstallType = 0 }])
+				? Rows([new { Id = BindingUId, UId = BindingUId, Name = "B", EntitySchemaName = _storedSchemaName, InstallType = 0 }])
 				: emptyRows,
 			"SysPackageSchemaDataColumn" => _savedColumns ?? StoredColumns(_schemaColumns.Take(2).Select(c => (c.UId, c.Name))),
 			_ when body.Contains("ValueTypeName", StringComparison.Ordinal) => _settingIsSecret
@@ -596,7 +604,8 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 			because: "the real call writes");
 		JsonElement answer = ToWire(result);
 		Fields(answer).Should().BeEquivalentTo(
-			["exit-code", "execution-log-messages", "binding-name", "package-name", "rows-created", "rows-skipped"],
+			["exit-code", "execution-log-messages", "binding-name", "package-name", "schema-name", "binding-uid", "columns",
+				"rows-created", "rows-skipped"],
 			because: "the resolve-only fields are not part of a real answer");
 		answer.GetProperty("rows-created").GetRawText().Should().Be(
 			$$$"""[{"id":"{{{IdB}}}","values":{"Id":"{{{IdB}}}","Name":"New"},"index":0}]""",
@@ -637,6 +646,144 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 
 		// Assert
 		json.Should().NotContain("index", because: "0 would claim the first row of the request");
+	}
+
+	[TestCase("Contact", "delivers schema 'Contact', not 'UsrStatus'")]
+	[TestCase("", "did not report which entity schema it delivers")]
+	[TestCase(null, "did not report which entity schema it delivers")]
+	[Description("A binding that holds records of another schema, or whose schema the site does not report, is refused before any write in both modes; saving it would bind ids of one table as records of another.")]
+	public void Call_Should_Refuse_A_Binding_Of_Another_Schema(string? storedSchema, string reason) {
+		// Arrange
+		_bindingExists = true;
+		_boundRows = 12;
+		_storedSchemaName = storedSchema;
+
+		// Act & Assert
+		AssertSameRefusal(reason, resolveOnly => Call(RowsJson((null, "New")), resolveOnly));
+	}
+
+	[Test]
+	[Description("The schema of an existing binding is compared ignoring case, so a call that spells it differently still goes through.")]
+	public void Call_Should_Accept_The_Bindings_Own_Schema_In_Another_Case() {
+		// Arrange
+		_bindingExists = true;
+		_storedSchemaName = SchemaName.ToUpperInvariant();
+
+		// Act
+		JsonElement answer = Resolve(RowsJson((null, "New")));
+
+		// Assert
+		answer.GetProperty("binding-exists").GetBoolean().Should().BeTrue(because: "it is the same schema");
+	}
+
+	[Test]
+	[Description("When a row's Name matches record A and its Id matches record B, both modes bind A by name: the Name decides first.")]
+	public void Name_Should_Win_Over_Id_When_Both_Match_A_Record() {
+		// Arrange
+		_records.AddRange([(IdA, "Open"), (IdB, "Closed")]);
+		string rows = RowsJson((IdB, "Open"));
+
+		// Act
+		JsonElement resolved = Row(Resolve(rows), 0);
+		DataBindingDbExecutionResult real = Call(rows, resolveOnly: null);
+
+		// Assert
+		resolved.GetProperty("id").GetString().Should().Be(IdA, because: "record A has the Name");
+		resolved.GetProperty("matched-by").GetString().Should().Be("name", because: "the Name is compared before the Id");
+		resolved.GetProperty("requested-id").GetString().Should().Be(IdB, because: "the sent Id names another record");
+		DataBindingDbRow skipped = real.RowsSkipped.Should().ContainSingle(because: "the record exists").Which;
+		skipped.Id.Should().Be(IdA, because: "the real call decides as resolve-only said");
+		skipped.MatchedBy.Should().Be("name", because: "the Name is compared before the Id");
+	}
+
+	private const string DroppedWarning =
+		"Schema 'UsrStatus' no longer has column(s) 'Gone' that the binding stores; they were dropped from the binding.";
+	private const string KeysWarning =
+		"Data binding 'B' of package 'TestPkg' stores key column(s) Gone that this save no longer delivers, so it now keys on Id. Its 'update on install' marks are kept.";
+	private const string ClearedWarning =
+		"Binding 'B' no longer updates column(s) 'Name' on install: force-update-columns cleared their 'update on install' mark, so an install keeps the target's value of them.";
+	private const string BinaryWarning =
+		"Could not read whether binary column 'Photo' of schema 'UsrStatus' is a File or a Binary column from the designer schema; it is bound as Binary.";
+
+	private string[] WarningsOfACallThatChangesTheBinding(bool resolveOnly) {
+		_bindingExists = true;
+		_designerKnowsBinaryType = false;
+		_savedColumns = Rows([
+			new { ColumnUId = NamedColumns[0].UId, ColumnName = "Id", IsKey = false, IsForceUpdate = false },
+			new { ColumnUId = NamedColumns[1].UId, ColumnName = "Name", IsKey = false, IsForceUpdate = true },
+			new { ColumnUId = IdC, ColumnName = "Gone", IsKey = true, IsForceUpdate = false }
+		]);
+		DataBindingDbExecutionResult result = Call("""[{"values":{"Name":"New","Photo":null}}]""", resolveOnly,
+			forceUpdate: [""]);
+		result.ExitCode.Should().Be(0, because: "the call is valid: "
+			+ string.Join(" | ", result.Output.Select(message => message.Value)));
+		return [.. result.Output.OfType<WarningMessage>().Select(message => $"{message.Value}")];
+	}
+
+	[Test]
+	[Description("The warnings of a resolve-only answer say what the real call would do, because nothing was dropped, cleared or bound.")]
+	public void ResolveOnly_Warnings_Should_Say_What_The_Call_Would_Do() {
+		// Act
+		string[] warnings = WarningsOfACallThatChangesTheBinding(resolveOnly: true);
+
+		// Assert
+		AssertNothingWritten();
+		warnings.Should().HaveCount(4, because: "each change of the binding is still announced");
+		warnings.Should().OnlyContain(warning => warning.Contains("the real call would"),
+			because: "a warning must not claim a change that did not happen");
+		string.Join(" ", warnings).Should().NotContainAny(
+			["were dropped", "cleared their", "no longer updates", "now keys on", "it is bound"],
+			because: "those words report a change that was made");
+		string.Join(" ", warnings).Should().ContainAll(["'Gone'", "'Name'", "'Photo'"],
+			because: "the reader must still learn which columns");
+	}
+
+	[Test]
+	[Description("The warnings of the real call keep their text.")]
+	public void Create_Warnings_Should_Keep_Their_Text() {
+		// Act
+		string[] warnings = WarningsOfACallThatChangesTheBinding(resolveOnly: false);
+
+		// Assert
+		warnings.Should().BeEquivalentTo([DroppedWarning, KeysWarning, ClearedWarning, BinaryWarning],
+			because: "only the resolve-only answer is worded differently");
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("A real create answers the uid, the schema and the columns of the binding it saved, for a new and for an existing binding.")]
+	public void Create_Should_Answer_The_Saved_Binding(bool exists) {
+		// Arrange
+		_bindingExists = exists;
+
+		// Act
+		JsonElement answer = ToWire(Call("""[{"values":{"Description":"d"}}]""", resolveOnly: null));
+
+		// Assert
+		answer.GetProperty("binding-uid").GetString().Should().Be(_savedBindingUId, because: "it is the saved binding");
+		answer.GetProperty("schema-name").GetString().Should().Be(SchemaName, because: "it is the binding's schema");
+		string[] expected = exists ? ["Id", "Name", "Description"] : ["Id", "Description"];
+		Columns(answer).Should().BeEquivalentTo(expected, because: "those columns were saved and read back");
+	}
+
+	[Test]
+	[Description("A refresh answers the uid, the schema and the columns of the binding it saved again.")]
+	public void Refresh_Should_Answer_The_Saved_Binding() {
+		// Arrange
+		_bindingExists = true;
+		_boundRows = 1;
+		_records.Add(("dddddddd-0000-0000-0000-000000000000", "Bound 0"));
+
+		// Act
+		DataBindingDbExecutionResult result = Call(rows: null, resolveOnly: null, refresh: true);
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the bound row is alive: "
+			+ string.Join(" | ", result.Output.Select(message => message.Value)));
+		JsonElement answer = ToWire(result);
+		answer.GetProperty("binding-uid").GetGuid().Should().Be(BindingUId, because: "the binding keeps its uid");
+		answer.GetProperty("schema-name").GetString().Should().Be(SchemaName, because: "it is the binding's schema");
+		Columns(answer).Should().BeEquivalentTo(["Id", "Name"], because: "a refresh keeps the stored columns");
 	}
 
 	private static IEnumerable<TestCaseData> ParityInputs() {

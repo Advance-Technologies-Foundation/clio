@@ -32,7 +32,7 @@ public class CreateDataBindingDbTool(
 		+ "re-running it with existing rows adds translations without rewriting the rows. "
 		+ "A re-save keeps every column the binding already stores, plus the columns the rows name. A binary column "
 		+ "(Binary, File) is bound with a null value and never written; set a printable template with "
-		+ "upload-printable-template. Platform warnings of the save are reported. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record.")]
+		+ "upload-printable-template. Platform warnings of the save are reported. An existing binding of another schema is refused. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record.")]
 	public DataBindingDbExecutionResult CreateDataBindingDb(
 		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows, force-update-columns, refresh, resolve-only (optional)")]
 		[Required]

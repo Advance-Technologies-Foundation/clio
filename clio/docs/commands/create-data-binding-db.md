@@ -48,6 +48,9 @@ requires (SysSettings and TextValue of a SysSettingsValue binding). Unrelated
 runtime-only columns do not block Account-like schemas. A stored column the schema no
 longer has is dropped with a warning naming it. A requested column of an unsupported
 runtime type still fails.
+When the binding exists and stores records of another schema than `--schema`, or the environment does
+not report its schema, the call is refused before anything is written: its stored rows are records of
+the other table.
 A re-save of an existing binding keeps what it already stores: its install type and, for
 the columns it still delivers, its key columns and "update on install" marks (for example
 the mark on Name that the case designer or the case tools set on a stage value binding).
@@ -157,7 +160,7 @@ disk.
 
 ## MCP answer
 
-The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, `rows-created` (`id`, `values`, `index`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`, `index`). `index` is the row's position in the request's `rows`, from 0. A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
+The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, the `schema-name`, `binding-uid` and `columns` of the saved binding (a refresh answers them too), `rows-created` (`id`, `values`, `index`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`, `index`). `index` is the row's position in the request's `rows`, from 0. A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
 
 ### resolve-only
 
@@ -176,7 +179,7 @@ The answer carries `resolve-only`, `binding-name`, `package-name`, `schema-name`
 | `name-candidates`, `name-candidate-count` | Two or more records carry the Name: their ids (at most 10, the chosen one first) and how many there are |
 | `localized-columns` | The cultures and columns the call would translate, on matched records too |
 
-Rows are matched by Name first (ignoring case), then by Id, as in the real call. No row value or translation is answered or logged, except where a refusal of the real call quotes one. The answer is a snapshot: the site can change before the real call, and when several records carry a Name the real call may pick another of them. A write the site refuses (for example for missing rights) shows up only in the real call. When a translation is written for a user whose own culture has none stored, the platform also stores that culture's current value; `localized-columns` lists only the requested cultures.
+Rows are matched by Name first (ignoring case), then by Id, as in the real call. No row value or translation is answered or logged, except where a refusal of the real call quotes one. The answer is a snapshot: the site can change before the real call, and when several records carry a Name the real call may pick another of them. A warning about a change of the binding (a dropped column, a cleared mark) says what the real call would do. A write the site refuses (for example for missing rights) shows up only in the real call. When a translation is written for a user whose own culture has none stored, the platform also stores that culture's current value; `localized-columns` lists only the requested cultures.
 
 ## Examples
 
