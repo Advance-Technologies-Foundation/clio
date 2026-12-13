@@ -716,6 +716,10 @@ DB-first binding tools:
 - `remove-data-binding-row-db`
 - `delete-data-binding-db`
 
+`create-data-binding-db` with `resolve-only: true` writes nothing: it runs the checks and reads of the real call and answers per
+requested row whether it would be created or bound to an existing record (`rows-resolved`), without row values. The tool facts
+mark that call as a read (`by-argument`). The real call answers `index` (position in `rows`) on each created and skipped row.
+
 What an external AI can practically do here:
 
 - create seed data artifacts in package form

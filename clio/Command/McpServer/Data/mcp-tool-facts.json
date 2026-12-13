@@ -52,7 +52,9 @@
   "create-data-binding": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
-  "create-data-binding-db": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "create-data-binding-db": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "resolve-only", "value": "true", "effect": "read"}
+  ]},
   "create-dynamic-case": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
       {"argument": "dry-run", "value": "true", "effect": "read"}
   ]},

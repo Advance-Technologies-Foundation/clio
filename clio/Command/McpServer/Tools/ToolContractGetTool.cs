@@ -5350,7 +5350,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateDataBindingDb() {
 		return new ToolContractDefinition(
 			CreateDataBindingDbTool.CreateDataBindingDbToolName,
-			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. For workflow selection, call get-guidance with name `data-bindings`.",
+			"Creates or updates a DB-first data binding. It optionally applies rows immediately as an explicit fallback or standalone path outside a batched sync-schemas flow. The saved column set is every column the binding already stores (kept with its stored type, even one clio could not add) plus the primary key and the columns the rows reference; a stored column the schema lost is dropped with a warning, and a requested column of an unsupported runtime type fails. A binary column (Binary, File) takes only null: it is bound, never written. After the save the stored columns are read back, and a missing one fails the call; platform warnings are reported. A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves that binding; a row of a SecureText setting is refused, so its secret never ships. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record. For workflow selection, call get-guidance with name `data-bindings`.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, SchemaNameFieldName],
 				EnvironmentPackageSchemaFields(
@@ -5360,8 +5360,11 @@ internal static class ToolContractCatalog {
 						"Optional JSON array of row objects. Each row must contain a values object keyed by column name, and may carry a localizations object keyed by culture, then column, with JSON string values only (localizable columns only, active cultures only; a value in the connected user's culture must be present in values with the same value). Binding metadata is projected from the primary key plus referenced row and localized columns. Re-running with rows that already exist (matched by Name or Id) adds their translations without rewriting them."),
 					Field(DataBindingForceUpdateColumnsFieldName, ArrayType, DataBindingForceUpdateColumnsDescription),
 					Field("refresh", BooleanType,
-						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."))),
-			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids"),
+						"Optional. When true, re-saves the existing binding as stored (columns, keys, marks, install type) with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. Refused for an unknown binding, with rows, with another schema-name, for a binding with no rows, and when none of its rows exists. Accepts force-update-columns."),
+					Field(ResolveOnlyFieldName, BooleanType, CreateDataBindingDbArgs.ResolveOnlyDescription))),
+			DataBindingDbOutput(BindingNameFieldName, PackageNameFieldName, "rows-created", "rows-skipped", "created-row-ids",
+				ResolveOnlyFieldName, SchemaNameFieldName, "binding-uid", ColumnsFieldName, "binding-exists", "names-incomplete",
+				"rows-already-bound", "rows-resolved"),
 			DataBindingDbErrors(
 				new ToolErrorCodeContract(DataBindingDbException.TranslationsFailedBindingSaved,
 					"Rows and binding saved, a translation failed; rerun the call."),
@@ -7895,6 +7898,7 @@ internal static class ToolContractCatalog {
 		(Nullable.GetUnderlyingType(type) ?? type) switch {
 			{ } scalar when scalar == typeof(string) || scalar == typeof(Guid) => StringType,
 			{ } scalar when scalar == typeof(int) => NumberType,
+			{ } scalar when scalar == typeof(bool) => BooleanType,
 			{ } list when list != typeof(string) && typeof(System.Collections.IEnumerable).IsAssignableFrom(list) => ArrayType,
 			{ } other => throw new NotSupportedException(
 				$"Data-binding result field type '{other.Name}' has no contract type; map it in DataBindingFieldType.")

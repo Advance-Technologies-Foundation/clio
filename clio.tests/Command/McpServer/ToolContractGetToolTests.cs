@@ -2785,7 +2785,9 @@ public sealed class ToolContractGetToolTests {
 		];
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs(requestedTools));
+		// In full: the three contracts together are over the inline budget, so a default lookup shortens the largest.
+		ToolContractGetResponse result = tool.GetToolContracts(
+			new ToolContractGetArgs(requestedTools, ToolContractShortForm.FullDetail));
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -5074,7 +5076,8 @@ public sealed class ToolContractGetToolTests {
 	private static long McpResultBytes(ToolContractGetResponse response) =>
 		Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, Clio.BindingsModule.CreateMcpSerializerOptions()));
 
-	[TestCase("create-data-binding-db", new[] { "error-code", "binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids" })]
+	[TestCase("create-data-binding-db", new[] { "error-code", "binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids",
+		"schema-name", "binding-uid", "columns", "resolve-only", "binding-exists", "names-incomplete", "rows-already-bound", "rows-resolved" })]
 	[TestCase("upsert-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
 	[TestCase("remove-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
 	[TestCase("delete-data-binding-db", new[] { "error-code", "binding-name", "package-name", "bound-row-count" })]
@@ -5089,7 +5092,12 @@ public sealed class ToolContractGetToolTests {
 			.Where(entry => entry.Name is not null)
 			.ToDictionary(entry => entry.Name!, entry => {
 				Type type = Nullable.GetUnderlyingType(entry.Property.PropertyType) ?? entry.Property.PropertyType;
-				return type == typeof(string) || type == typeof(Guid) ? "string" : type == typeof(int) ? "number" : "array";
+				return type switch {
+					_ when type == typeof(string) || type == typeof(Guid) => "string",
+					_ when type == typeof(int) => "number",
+					_ when type == typeof(bool) => "boolean",
+					_ => "array"
+				};
 			});
 
 		// Act

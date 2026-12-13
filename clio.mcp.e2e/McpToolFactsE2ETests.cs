@@ -80,6 +80,10 @@ public sealed class McpToolFactsE2ETests : McpContractFixtureBase {
 		byArgument.Should().Contain(entry => (string?)entry!["argument"] == "action"
 				&& (string?)entry["value"] == "list" && (string?)entry["effect"] == "read",
 			because: "listing roles only reads, so a host must not ask for a change approval to do it");
+		response.Facts[CreateDataBindingDbTool.CreateDataBindingDbToolName]["by-argument"]!.AsArray().Should().Contain(
+			entry => (string?)entry!["argument"] == "resolve-only" && (string?)entry["value"] == "true"
+				&& (string?)entry["effect"] == "read",
+			because: "a resolve-only call writes nothing, and a host sends it to build the approval of the real one");
 	}
 
 	[Test]

@@ -83,6 +83,44 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 	}
 
 	[Test]
+	[Description("resolve-only answers through MCP what the call would do with each row and writes nothing: the same binding does not exist afterwards.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureName("create-data-binding-db resolve-only answers the row decisions and creates no binding")]
+	[AllureDescription("Calls create-data-binding-db with resolve-only for a new Lookup row through the real clio MCP server, verifies the create decision with a null id, and verifies with read-data-binding-db that no binding was saved.")]
+	public async Task CreateDataBindingDb_Should_Write_Nothing_When_Resolve_Only() {
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string bindingName = $"UsrResolveE2E{arrangeContext.PackageName}";
+
+		// Act
+		CommandExecutionActResult result = await ActCommandAsync(
+			arrangeContext,
+			CreateDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = "Lookup",
+				["binding-name"] = bindingName,
+				["rows"] = $"[{{\"values\":{{\"Name\":\"{bindingName}\"}}}}]",
+				["resolve-only"] = true
+			});
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ReadDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName
+			});
+
+		// Assert
+		AssertToolCallSucceeded(result);
+		AssertCommandExitCode(result, 0, "a valid call resolves");
+		AssertOutputContains(result, "nothing was written", "the answer must say it is not the real call");
+		AssertCommandExitCode(readResult, 1, "resolve-only must not save the binding");
+	}
+
+	[Test]
 	[Description("Reports through MCP that a DB-first binding exists only in the database exactly when the environment is in file system development mode, naming pkg-to-file-system as the step that writes it into the package folder (GitHub #1747).")]
 	[AllureTag(CreateDbToolName)]
 	[AllureName("Create DB-first data binding reports the package folder gap only in file system mode")]
