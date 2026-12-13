@@ -33,6 +33,7 @@ public sealed class ToolContractGetTool {
 
 	private readonly IMcpToolInvokerRegistry? _toolInvokerRegistry;
 	private readonly IServedContentMeter? _servedContentMeter;
+	private readonly IBundledPackageCatalog? _bundledPackageCatalog;
 
 	/// <summary>
 	/// Initializes the tool without a registry. Curated contracts and the lossy reflection fallback
@@ -55,10 +56,16 @@ public sealed class ToolContractGetTool {
 	/// Counts the contract bytes this session served, for the product telemetry stamp. Optional because the
 	/// count is fail-soft enrichment: without it the contract is served exactly the same, just not counted.
 	/// </param>
+	/// <param name="bundledPackageCatalog">
+	/// Reads the packages clio carries, for the <c>installs</c> field of the contracts of the tools that install
+	/// one. Optional for tests that exercise other contracts: without it those contracts omit the field.
+	/// </param>
 	public ToolContractGetTool(IMcpToolInvokerRegistry? toolInvokerRegistry,
-		IServedContentMeter? servedContentMeter = null) {
+		IServedContentMeter? servedContentMeter = null,
+		IBundledPackageCatalog? bundledPackageCatalog = null) {
 		_toolInvokerRegistry = toolInvokerRegistry;
 		_servedContentMeter = servedContentMeter;
+		_bundledPackageCatalog = bundledPackageCatalog;
 	}
 
 	/// <summary>
@@ -143,7 +150,8 @@ public sealed class ToolContractGetTool {
 			string? detail = TryRecoverFlatDetail(args) ?? args.Detail;
 			IReadOnlyList<string>? flatToolNames = TryRecoverFlatToolNames(args);
 			if (flatToolNames is not null) {
-				return ToolContractCatalog.GetContracts(flatToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape);
+				return ToolContractCatalog.GetContracts(flatToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape,
+					_bundledPackageCatalog);
 			}
 			string? aliasError = CollectLegacyAliasError(args);
 			if (aliasError is not null) {
@@ -153,7 +161,8 @@ public sealed class ToolContractGetTool {
 						"invalid-parameter-alias",
 						aliasError + " " + ExpectedArgsShapeHint));
 			}
-			return ToolContractCatalog.GetContracts(args.ToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape);
+			return ToolContractCatalog.GetContracts(args.ToolNames, _toolInvokerRegistry, detail, legacyNoNamesFullShape,
+				_bundledPackageCatalog);
 		} catch (Exception ex) {
 			return new ToolContractGetResponse(
 				false,
@@ -442,7 +451,33 @@ public sealed record ToolContractDefinition(
 	[property: JsonPropertyName("detail"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	string? Detail = null,
 	[property: JsonPropertyName("full-contract-bytes"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	int? FullContractBytes = null
+	int? FullContractBytes = null,
+	// Set only on the contract of a tool that installs a package clio carries (install-process-builder,
+	// install-dashboards-migrator), and filled when the contract is served, never when it is built: see
+	// ToolContractInstalls. Every other contract omits it, so its wire shape is unchanged.
+	[property: JsonPropertyName("installs"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<ToolContractInstall>? Installs = null
+);
+
+/// <summary>
+/// One package a tool installs, as the running clio distribution carries it, so a host can say what an
+/// approval covers ("CrtProcessBuilder 1.6.6.230, bundled in clio 8.1.0.173") without a table of its own.
+/// </summary>
+/// <param name="Package">The package name, as the environment records it.</param>
+/// <param name="Version">
+/// The version in the bundled archive's descriptor, read when the contract is served; <c>null</c> when the
+/// archive could not be read, and then <paramref name="VersionUnreadable"/> says why.
+/// </param>
+/// <param name="Source">Where the package comes from: <c>bundled</c>, inside the clio distribution.</param>
+/// <param name="ClioVersion">The version of the clio build that carries the archive.</param>
+/// <param name="VersionUnreadable">Why the version could not be read; present only when it could not.</param>
+public sealed record ToolContractInstall(
+	[property: JsonPropertyName("package")] string Package,
+	[property: JsonPropertyName("version")] string? Version,
+	[property: JsonPropertyName("source")] string Source,
+	[property: JsonPropertyName("clio-version")] string ClioVersion,
+	[property: JsonPropertyName("version-unreadable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string? VersionUnreadable = null
 );
 
 public sealed record ToolInputSchemaContract(
@@ -1184,18 +1219,23 @@ internal static class ToolContractCatalog {
 	/// index name universe instead of the compact index. Set only for the legacy CAADT 1.4.0 stdio client
 	/// (ENG-93885); every other caller passes <c>false</c>.
 	/// </param>
+	/// <param name="bundledPackageCatalog">
+	/// Reads the packages clio carries, for the <c>installs</c> field (<see cref="ToolContractInstalls"/>);
+	/// <c>null</c> leaves the field out.
+	/// </param>
 	internal static ToolContractGetResponse GetContracts(
 		IReadOnlyList<string>? toolNames,
 		IMcpToolInvokerRegistry? toolInvokerRegistry = null,
 		string? detail = null,
-		bool legacyNoNamesFullShape = false) {
+		bool legacyNoNamesFullShape = false,
+		IBundledPackageCatalog? bundledPackageCatalog = null) {
 		// Ahead of everything else, the legacy-client shape included: an explicit request names its shape.
 		if (ToolContractShortForm.IsDetail(detail, FactsDetail)) {
 			return ResolveFacts(toolNames, toolInvokerRegistry);
 		}
 		return toolNames is null || toolNames.Count == 0
-			? ResolveNoNamesContracts(toolInvokerRegistry, detail, legacyNoNamesFullShape)
-			: ResolveNamedContracts(toolNames, toolInvokerRegistry, detail);
+			? ResolveNoNamesContracts(toolInvokerRegistry, detail, legacyNoNamesFullShape, bundledPackageCatalog)
+			: ResolveNamedContracts(toolNames, toolInvokerRegistry, detail, bundledPackageCatalog);
 	}
 
 	/// <summary>
@@ -1276,13 +1316,16 @@ internal static class ToolContractCatalog {
 	private static ToolContractGetResponse ResolveNoNamesContracts(
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
 		string? detail,
-		bool legacyNoNamesFullShape) {
+		bool legacyNoNamesFullShape,
+		IBundledPackageCatalog? bundledPackageCatalog) {
 		// The same value that returns a named contract complete (ENG-100154) opts a no-names request into the
 		// legacy full-contract dump.
 		if (ToolContractShortForm.IsDetail(detail, ToolContractShortForm.FullDetail)) {
 			return new ToolContractGetResponse(
 				true,
-				CanonicalToolNames.Select(name => Contracts[name]).ToArray());
+				CanonicalToolNames
+					.Select(name => ToolContractInstalls.Apply(Contracts[name], bundledPackageCatalog))
+					.ToArray());
 		}
 		// Ahead of the legacy-client check for the same reason detail=full is: an explicit request names its shape.
 		if (ToolContractShortForm.IsDetail(detail, IndexEntriesDetail)) {
@@ -1310,7 +1353,7 @@ internal static class ToolContractCatalog {
 			List<ToolContractDefinition> legacyTools = [];
 			foreach (string name in BuildIndexToolNames(toolInvokerRegistry)) {
 				if (TryResolveFullContract(name, toolInvokerRegistry, out ToolContractDefinition contract)) {
-					legacyTools.Add(contract);
+					legacyTools.Add(ToolContractInstalls.Apply(contract, bundledPackageCatalog));
 				}
 			}
 			return new ToolContractGetResponse(true, legacyTools);
@@ -1415,7 +1458,8 @@ internal static class ToolContractCatalog {
 	private static ToolContractGetResponse ResolveNamedContracts(
 		IReadOnlyList<string> toolNames,
 		IMcpToolInvokerRegistry? toolInvokerRegistry,
-		string? detail) {
+		string? detail,
+		IBundledPackageCatalog? bundledPackageCatalog) {
 		List<string> normalizedNames = [];
 		for (int index = 0; index < toolNames.Count; index++) {
 			string? name = toolNames[index];
@@ -1436,7 +1480,9 @@ internal static class ToolContractCatalog {
 		List<ToolContractNotFound> notFound = [];
 		foreach (string normalizedName in normalizedNames.Distinct(StringComparer.OrdinalIgnoreCase)) {
 			if (TryResolveFullContract(normalizedName, toolInvokerRegistry, out ToolContractDefinition contract)) {
-				results.Add(contract);
+				// Before fitting, so the reply is measured with the field it will carry, and ahead of the short
+				// form, which keeps it (Shorten copies the record).
+				results.Add(ToolContractInstalls.Apply(contract, bundledPackageCatalog));
 				continue;
 			}
 			notFound.Add(new ToolContractNotFound(

@@ -5,6 +5,8 @@ using System.Text.Json;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using Clio.Project.NuGet;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -814,6 +816,23 @@ public sealed class ToolContractPayloadBudgetTests {
 			typeof(SchemaSyncTool).Assembly,
 			featureToggle,
 			JsonSerializerOptions.Default);
-		return new ToolContractGetTool(registry);
+		return new ToolContractGetTool(registry, bundledPackageCatalog: UnreadableBundledPackageCatalog());
+	}
+
+	// The install tools' contracts carry an `installs` field at serve time (ToolContractInstalls). It is measured
+	// at its largest: an unreadable archive, whose diagnosis names the full path clio expected it at.
+	private static IBundledPackageCatalog UnreadableBundledPackageCatalog() {
+		IBundledPackageCatalog catalog = Substitute.For<IBundledPackageCatalog>();
+		catalog.IsBundled(Arg.Any<string>()).Returns(true);
+		catalog.TryGetVersion(Arg.Any<string>(), out Arg.Any<PackageVersion>(), out Arg.Any<string>())
+			.Returns(call => {
+				string packageName = call.Arg<string>();
+				call[1] = null;
+				call[2] = $"This clio installation does not carry the bundled {packageName} archive - it was expected "
+					+ $"at '/home/a-fairly-long-user-name/.dotnet/tools/.store/clio/8.1.0.173/clio/8.1.0.173/tools/net10.0/any/{packageName}/{packageName}.gz'. "
+					+ "Reinstall or update clio itself.";
+				return false;
+			});
+		return catalog;
 	}
 }
