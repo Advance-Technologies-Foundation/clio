@@ -1206,11 +1206,16 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		ObjectRightsState state, CreatioRequestOptions requestOptions) {
 		ObjectRightsBindingResult result = _binder.Bind(target, change.SchemaName, schemaUId);
 		report.PackageBinding = PackageOutcome(result.Status);
+		// Creatio saved the binding, or there is no row to bind: no role is missing.
+		if (result.Status is ObjectRightsBindingStatus.Written or ObjectRightsBindingStatus.Removed
+			or ObjectRightsBindingStatus.NothingToBind) {
+			report.UnboundRoles = [];
+		}
 		string package = $"package '{target.PackageName}'";
 		switch (result.Status) {
 			case ObjectRightsBindingStatus.Failed:
 				UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), requestOptions);
-				report.UnboundRoles = found.Roles;
+				report.UnboundRoles = KnownRoles(found);
 				string repeat = RepeatAdvice(change, state);
 				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but they are NOT "
 					+ $"bound to {package}: {result.Error}. "
@@ -1254,6 +1259,10 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		_ => ObjectRightsPackageOutcome.Failed
 	};
 
+	// An unread check is not "none is missing".
+	private static IReadOnlyList<UnboundRole> KnownRoles(UnboundRolesResult found) =>
+		found.Error is null ? found.Roles : null;
+
 	private static IEnumerable<Guid> GranteeIds(ObjectRightsState state) => state.Roles.Select(row => row.GranteeId);
 
 	// The call that binds the rows as they are now. A removal cannot be repeated (the role has no row any more), so a
@@ -1272,7 +1281,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			return;
 		}
 		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), requestOptions);
-		report.UnboundRoles = found.Roles;
+		report.UnboundRoles = KnownRoles(found);
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
 				+ $"({found.Error}). If one is in no package, the rights would be saved and the binding would fail.");

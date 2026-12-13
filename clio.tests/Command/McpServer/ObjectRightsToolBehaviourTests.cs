@@ -167,6 +167,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		// Assert
 		write.SiteChange.Should().Be("none", because: "the call was refused before any write");
 		write.PackageBinding.Should().Be("not-attempted", because: "the call was refused before the binding");
+		JsonSerializer.Serialize(write).Should().NotContain("unbound-roles", because: "nothing was checked");
 		JsonSerializer.Serialize(read).Should().NotContain("site-change", because: "a read changes nothing")
 			.And.NotContain("package-binding", because: "a read binds nothing");
 	}

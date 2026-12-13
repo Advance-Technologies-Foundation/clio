@@ -35,7 +35,7 @@ public sealed class ObjectRightsToolResponse {
 	/// <summary>set-object-rights only: whether the call changed the object's rights on the site.</summary>
 	[JsonPropertyName("site-change")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("set-object-rights only. Whether this call changed the object's rights on the site, apart from the package: none, applied (in place and read back) or unknown (it started to write and what it left is not established).")]
+	[Description("set-object-rights only. Whether this call changed the object's rights on the site, apart from the package: none (this call changed nothing; the rights may already be in place), applied (in place and read back) or unknown (it started to write and what it left is not established).")]
 	public string? SiteChange { get; init; }
 
 	/// <summary>set-object-rights only: what became of the package part.</summary>
@@ -47,13 +47,14 @@ public sealed class ObjectRightsToolResponse {
 	/// <summary>set-object-rights only: the roles that keep the rows out of the package.</summary>
 	[JsonPropertyName("unbound-roles")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("set-object-rights only. The roles no package carries, a parent before its children: in a failed binding the cause, in a preview what would make the binding fail. Absent when there is none or it could not be read (output or error then says so).")]
+	[Description("set-object-rights only. The roles no package carries, a parent before its children: in a failed binding the cause, in a preview what would make the binding fail. An empty list: none is missing. Absent: not known (not checked, or the bindings could not be read; output or error then says so).")]
 	public IReadOnlyList<ObjectRightsUnboundRole>? UnboundRoles { get; init; }
 
 	/// <summary>The same response with what a set-object-rights call did on the site and to the package.</summary>
 	/// <param name="siteChange">Whether the call changed the rights on the site.</param>
 	/// <param name="packageBinding">What became of the package part.</param>
-	/// <param name="unboundRoles">The roles that keep the rows out of the package.</param>
+	/// <param name="unboundRoles">The roles that keep the rows out of the package; <see langword="null"/> when not
+	/// known.</param>
 	/// <returns>The response with the three fields.</returns>
 	internal ObjectRightsToolResponse With(ObjectRightsSiteChange siteChange, ObjectRightsPackageOutcome packageBinding,
 		IReadOnlyList<UnboundRole>? unboundRoles = null) => new() {
@@ -62,10 +63,8 @@ public sealed class ObjectRightsToolResponse {
 		Error = Error,
 		SiteChange = JsonNamingPolicy.KebabCaseLower.ConvertName(siteChange.ToString()),
 		PackageBinding = JsonNamingPolicy.KebabCaseLower.ConvertName(packageBinding.ToString()),
-		UnboundRoles = unboundRoles is { Count: > 0 }
-			? unboundRoles.Select(role => new ObjectRightsUnboundRole(role.Id, role.Name, role.Type,
-				JsonNamingPolicy.KebabCaseLower.ConvertName(role.Kind.ToString()))).ToArray()
-			: null
+		UnboundRoles = unboundRoles?.Select(role => new ObjectRightsUnboundRole(role.Id, role.Name, role.Type,
+			JsonNamingPolicy.KebabCaseLower.ConvertName(role.Kind.ToString()))).ToArray()
 	};
 
 	/// <summary>Builds the response from a completed command execution (output and error both redacted).</summary>

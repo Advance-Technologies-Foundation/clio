@@ -110,6 +110,24 @@ the site, so a role created on this site is bound first. `--preview` and the err
 The roles every site has (`All employees`, `All external users`, `System administrators`) and a role that another
 package carries need nothing. A role that a package installed is removed when that package is uninstalled.
 
+**The MCP answer.** `success` is `false` when any part failed. Three more fields say which part was done:
+
+- `site-change`: `none` (this call changed nothing on the site; after an exact repeat the rights are in place all the
+  same), `applied` (the change is in place and was read back), `unknown` (the call got as far as its write step and the
+  result is not established: treat it as possibly changed).
+- `package-binding`: `bound` (the package holds the object's rows), `removed` (the object has no rows any more and its
+  binding was removed), `nothing-to-bind` (the object has no rows and no binding), `left-to-existing` (a binding made by
+  hand, under another name, holds rows of this object; this call neither updated it nor wrote a second one, so the
+  package may ship the previous rights until that binding is updated or removed), `failed` (the rows are not in the
+  package, or it holds the previous ones), `not-attempted` (a refusal, a preview or a failure on the site), `unknown`
+  (the call still runs).
+- `unbound-roles`: the roles that no package carries, each with `id`, `name`, `type` and `kind` (`functional`,
+  `organizational` or `user`), a parent before its children. An empty list means that none is missing. The field is
+  absent when that is not known: it was not checked, or the bindings could not be read.
+
+`success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
+do not travel with the app.
+
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned
 change. On MCP the call applies the change: the host's approval of the call is the confirmation, and the

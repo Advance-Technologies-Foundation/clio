@@ -1967,17 +1967,37 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	}
 
 	[Test]
-	[Description("When the unbound roles cannot be read, or none is found, the failed binding keeps the general advice and names no role.")]
+	[Description("A binding that fails for another reason keeps the general advice, and the report says that no role is missing.")]
+	public void Execute_ShouldReportNoMissingRole_WhenTheBindingFailsForAnotherReason() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		BindingFails();
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		_command.Execute(options);
+
+		// Assert
+		options.Report.UnboundRoles.Should().NotBeNull(because: "the check was made").And.BeEmpty(because: "it found none");
+		ErrorContains("Run the same call again", because: "the cause may have passed");
+		_errors.Should().NotContain(m => m.Contains("could not be read"), because: "the check worked");
+	}
+
+	[Test]
+	[Description("When the unbound roles cannot be read, the failed binding keeps the general advice, names no role and reports that it is not known.")]
 	public void Execute_ShouldKeepTheGeneralAdvice_WhenNoUnboundRoleIsKnown() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
 
+		SetObjectRightsOptions options = Options("read");
+
 		// Act
-		_command.Execute(Options("read"));
+		_command.Execute(options);
 
 		// Assert
+		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
 		ErrorContains("Run the same call again", because: "the cause may have passed");
 		ErrorContains("could not be read (The request timed out.)", because: "an unread check is not a passed one");
 		_errors.Should().NotContain(m => m.Contains("no package carries"), because: "nothing shows that a role is missing");
@@ -2068,11 +2088,14 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
 
+		SetObjectRightsOptions options = Options("read", o => { o.Confirm = false; o.Preview = true; });
+
 		// Act
-		int exitCode = _command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+		int exitCode = _command.Execute(options);
 
 		// Assert
 		exitCode.Should().Be(0, because: "a preview only shows");
+		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
 		_warnings.Should().ContainSingle(m => m.Contains("could not be read (The request timed out.)"),
 			because: "an unread check is not a passed one");
 	}
@@ -2093,6 +2116,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Assert
 		change.Report.SiteChange.Should().Be(ObjectRightsSiteChange.Applied, because: "the row was added");
 		change.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Bound, because: "the rows were bound");
+		change.Report.UnboundRoles.Should().NotBeNull(because: "a saved binding is the proof").And.BeEmpty();
 		repeat.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "the row was already in place");
 		repeat.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Bound, because: "the repeat binds");
 		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(

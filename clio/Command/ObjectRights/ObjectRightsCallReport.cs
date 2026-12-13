@@ -42,6 +42,9 @@ internal sealed class ObjectRightsCallReport {
 	/// <summary>What became of the package part.</summary>
 	public ObjectRightsPackageOutcome PackageBinding { get; set; }
 
-	/// <summary>The roles that keep the rows out of the package, a parent before its children.</summary>
-	public IReadOnlyList<UnboundRole> UnboundRoles { get; set; } = [];
+	/// <summary>
+	/// The roles that keep the rows out of the package, a parent before its children; empty when none does, and
+	/// <see langword="null"/> when that is not known (not checked, or the check could not read the bindings).
+	/// </summary>
+	public IReadOnlyList<UnboundRole> UnboundRoles { get; set; }
 }
