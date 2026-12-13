@@ -224,6 +224,7 @@ internal interface IPackageDataBindingWriter {
 	/// </summary>
 	/// <param name="bindingUId">UId of the binding (<see cref="PackageDataBindingRef.UId"/>).</param>
 	/// <returns>The stored rows, each a column-name to value map; empty when the binding stores none.</returns>
+	/// <exception cref="InvalidOperationException">The site refused the read.</exception>
 	List<Dictionary<string, JsonNode>> FetchBoundRows(Guid bindingUId);
 
 	/// <summary>
@@ -235,8 +236,7 @@ internal interface IPackageDataBindingWriter {
 	/// unbounded read.</param>
 	/// <returns>The stored rows, each a column-name to value map; empty when the binding stores none.</returns>
 	/// <exception cref="TimeoutException">The deadline is spent, so the read was not sent.</exception>
-	/// <exception cref="InvalidOperationException">The site refused the read; only with
-	/// <paramref name="requestOptions"/>.</exception>
+	/// <exception cref="InvalidOperationException">The site refused the read.</exception>
 	List<Dictionary<string, JsonNode>> FetchBoundRows(Guid bindingUId, CreatioRequestOptions requestOptions);
 }
 
@@ -587,11 +587,9 @@ internal sealed class PackageDataBindingWriter(
 		string response = send is null
 			? applicationClient.ExecutePostRequest(url, body)
 			: applicationClient.ExecutePostRequest(url, body, send.TimeOut, send.MaxAttempts, send.RetryDelay);
-		// A caller that bounds the read draws a conclusion from what is not there, so a refused read must not look like
-		// a binding without rows.
-		if (send is not null) {
-			DataServiceResponse.ThrowIfUnsuccessful(response, "GetBoundSchemaData");
-		}
+		// A refused read must not look like a binding without rows: a caller would re-save the binding without the rows
+		// it holds, or report a record as bound nowhere.
+		DataServiceResponse.ThrowIfUnsuccessful(response, "GetBoundSchemaData");
 
 		using JsonDocument document = JsonDocument.Parse(response);
 		if (!document.RootElement.TryGetProperty("items", out JsonElement itemsElement)) {

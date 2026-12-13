@@ -48,6 +48,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	private const string PrintableBindingName = "UsrPrintableTemplate_Binding";
 	private string _bindingLookupResponseJson = string.Empty;
 	private string _boundSchemaDataItemsJson = "[]";
+	private string? _boundSchemaDataRefusedJson;
 	private string _existingEntityNamesJson = """{"rows":[],"success":true}""";
 	private string? _entityIdProbeResponseJson;
 	private string _schemaResponseJson = string.Empty;
@@ -80,6 +81,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		});
 		_schemaResponseJson = SchemaResponseJson;
 		_entityIdProbeResponseJson = null;
+		_boundSchemaDataRefusedJson = null;
 		_saveSchemaResponseJson = """{"success":true}""";
 		_deletePackageSchemaDataResponseJson = """{"success":true}""";
 		_settingValueTypesJson = NoSettingRowsJson;
@@ -730,6 +732,27 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		string update = ReceivedPosts().Single(post => post.Url.Contains("UpdateQuery")).Body;
 		update.Should().Contain("\"Name\"", because: "the other values are still written");
 		update.Should().NotContain("\"File\"", because: "the DB path never writes a binary value");
+	}
+
+	[Test]
+	[Description("Fails before any write when the site refuses to read the rows a binding holds: re-saving it from an empty list would drop every other row from the package.")]
+	public void UpsertDataBindingRowDb_Should_Write_Nothing_When_The_Bound_Rows_Cannot_Be_Read() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_existingEntityNamesJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}","Name":"Contract"}],"success":true}""";
+		_boundSchemaDataRefusedJson = """{"success":false,"errorInfo":{"message":"Access denied"}}""";
+		UpsertDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			ValuesJson = $$"""{"Id":"{{ExistingRowId}}","Name":"Contract v2"}"""
+		};
+
+		// Act
+		int result = _upsertCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "what the binding holds is not known");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema") || post.Url.Contains("UpdateQuery"),
+			because: "nothing is written on an unread binding");
 	}
 
 	[Test]
@@ -2841,6 +2864,9 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		}
 
 		if (url.Contains("GetBoundSchemaData", StringComparison.Ordinal)) {
+			if (_boundSchemaDataRefusedJson is not null) {
+				return _boundSchemaDataRefusedJson;
+			}
 			return $$"""{"success":true,"items":{{JsonSerializer.Serialize(_boundSchemaDataItemsJson)}}}""";
 		}
 
