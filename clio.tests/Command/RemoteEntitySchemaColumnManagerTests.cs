@@ -196,6 +196,35 @@ internal class RemoteEntitySchemaColumnManagerTests
 		// because: publishing already refreshes the schema manager; a separate runtime-availability probe is not taken on the normal path
 	}
 
+	[TestCase(null, false, true)]
+	[TestCase(false, false, false)]
+	[TestCase(null, true, false)]
+	[TestCase(true, true, true)]
+	[Description("An added column keeps Creatio's default, a value that is copied with the record, unless the call says otherwise; an auto-numbered one is not copied unless asked.")]
+	public void ModifyColumn_SetsTheCopyFlagOfAnAddedColumn(bool? requested, bool autoNumbered, bool expected) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "add",
+			ColumnName = "UsrField",
+			Type = "Text",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(column => column.Name == "UsrField").IsValueCloneable.Should().Be(expected,
+			because: "the designer service stores the flag as it is sent, so it must be right here");
+	}
+
 	[Test]
 	[Description("REFUSES an add whose column name already exists on the COMPILED schema but not in this package's layer of it: another package contributes it, and a duplicate member breaks code generation for that schema across the whole environment rather than only for this package.")]
 	public void ModifyColumn_RefusesAdd_WhenAnotherPackageAlreadyContributesTheName() {

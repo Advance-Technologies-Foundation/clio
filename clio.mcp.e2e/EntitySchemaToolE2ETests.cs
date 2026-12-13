@@ -1156,6 +1156,32 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("Adds a column without the cloneable option through modify-entity-schema-column, reads it back as copied with the record, then modifies only the title and verifies the flag is unchanged.")]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Modify entity schema column keeps Creatio's copy default through MCP")]
+	[AllureDescription("Uses the real MCP server to add a column without cloneable, verifies the structured readback reports cloneable=true as Creatio's own designer does, then changes only the title and verifies the value stays.")]
+	public async Task ModifyEntitySchemaColumn_Should_Copy_A_New_Column_By_Default_Through_Mcp() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+		const string copiedColumnName = "UsrCopiedByDefault";
+
+		// Act
+		CommandExecutionEnvelope addResult = await ActAddColumnWithUsageTypeAsync(arrangeContext, copiedColumnName, "General");
+		EntitySchemaColumnPropertiesInfo afterAdd = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+		CommandExecutionEnvelope modifyResult = await ActModifyColumnTitleOnlyAsync(arrangeContext, copiedColumnName, "Copied renamed");
+		EntitySchemaColumnPropertiesInfo afterModify = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+
+		// Assert
+		AssertCommandSucceeded(addResult, "modify-entity-schema-column should add a column without the cloneable option");
+		afterAdd.Cloneable.Should().BeTrue(
+			because: "a new column is copied with its record in Creatio unless the call switches that off");
+		AssertCommandSucceeded(modifyResult, "modify-entity-schema-column should succeed when changing only the title");
+		afterModify.Cloneable.Should().BeTrue(because: "a modify that does not name cloneable keeps the stored value");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("Applies usage-type=Advanced through an update-entity-schema batch operation and verifies the structured readback reports Advanced.")]
 	[AllureTag(UpdateToolName)]
 	[AllureTag(ReadColumnToolName)]

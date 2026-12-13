@@ -1093,7 +1093,7 @@ public sealed class SchemaSyncToolTests {
 				Columns: [
 					new CreateEntitySchemaColumnArgs("UsrPriority", "Integer", Localizations("Priority")),
 					new CreateEntitySchemaColumnArgs("UsrOwner", "Lookup", Localizations("Owner"),
-						ReferenceSchemaName: "Contact") { Required = true }
+						ReferenceSchemaName: "Contact") { Required = true, Cloneable = false }
 				])]);
 
 		// Act
@@ -1115,6 +1115,9 @@ public sealed class SchemaSyncToolTests {
 		fakeUpdateCommand.CapturedOptions.Operations.Should().Contain(
 			operation => operation.Contains("\"reference-schema-name\":\"Contact\"", StringComparison.Ordinal),
 			because: "lookup reference metadata should survive the coercion");
+		fakeUpdateCommand.CapturedOptions.Operations.Should().ContainSingle(
+			operation => operation.Contains("\"cloneable\":false", StringComparison.Ordinal),
+			because: "only the column that switches copying off carries the flag; the other keeps the default");
 	}
 
 	[Test]

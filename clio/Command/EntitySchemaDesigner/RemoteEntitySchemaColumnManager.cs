@@ -860,7 +860,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				effectiveCultureName),
 			RequirementType = MapRequirementType(options.Required),
 			Indexed = options.Indexed ?? false,
-			IsValueCloneable = options.Cloneable ?? false,
 			IsTrackChangesInDB = options.TrackChanges ?? false,
 			MultiLineText = options.MultilineText ?? false,
 			LocalizableText = options.LocalizableText ?? false,
@@ -891,6 +890,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 
 		ApplyDefaultValue(column, options, preserveWhenUnspecified: false, options);
+		column.IsValueCloneable = EntitySchemaDesignerSupport.ResolveNewColumnCloneable(options.Cloneable, column.DefValue);
 		ApplyUsageType(column, options);
 
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];

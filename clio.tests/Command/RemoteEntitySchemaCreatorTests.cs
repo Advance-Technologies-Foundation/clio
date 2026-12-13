@@ -895,6 +895,48 @@ internal class RemoteEntitySchemaCreatorTests : BaseClioModuleTests
 			because: "settings defaults must persist canonical setting codes after resolution");
 	}
 
+	[TestCase("""{"name":"UsrField","type":"Text"}""", true, TestName = "Create_CopyFlag_OnByDefault")]
+	[TestCase("UsrField:Text", true, TestName = "Create_CopyFlag_OnByDefault_ForShorthand")]
+	[TestCase("""{"name":"UsrField","type":"Integer","cloneable":false}""", false, TestName = "Create_CopyFlag_OffOnRequest")]
+	[TestCase("""{"name":"UsrField","type":"Text","default-value-config":{"source":"Sequence","sequence-prefix":"R-","sequence-number-of-chars":5}}""", false, TestName = "Create_CopyFlag_OffForAutoNumber")]
+	[TestCase("""{"name":"UsrField","type":"Text","cloneable":true,"default-value-config":{"source":"Sequence","sequence-prefix":"R-","sequence-number-of-chars":5}}""", true, TestName = "Create_CopyFlag_OnForAutoNumberOnRequest")]
+	[Description("A new column keeps Creatio's default, a value that is copied with the record, unless the call says otherwise; an auto-numbered one is not copied unless asked, and the primary key never is.")]
+	public void Create_SetsTheCopyFlag(string columnSpec, bool expected) {
+		// Arrange
+		string saveBody = null;
+		SetupApplicationClient((url, body) => {
+			if (url.Contains("CreateNewSchema", StringComparison.Ordinal)) {
+				return "{\"success\":true,\"schema\":{\"uId\":\"22222222-2222-2222-2222-222222222222\",\"package\":{\"uId\":\"11111111-1111-1111-1111-111111111111\",\"name\":\"UsrPkg\"},\"columns\":[],\"inheritedColumns\":[],\"indexes\":[]}}";
+			}
+			if (url.Contains("SaveSchema", StringComparison.Ordinal)) {
+				saveBody = body;
+				return "{\"success\":true,\"schemaUid\":\"22222222-2222-2222-2222-222222222222\"}";
+			}
+			if (url.Contains("RuntimeEntitySchemaRequest", StringComparison.Ordinal)) {
+				return "{\"success\":true,\"schema\":{\"uId\":\"22222222-2222-2222-2222-222222222222\",\"name\":\"UsrVehicle\"}}";
+			}
+			if (url.Contains("IsODataBuildRunning", StringComparison.Ordinal)) {
+				return "{\"success\":true,\"value\":false}";
+			}
+			return "{\"success\":true,\"value\":true}";
+		});
+
+		// Act
+		_creator.Create(new CreateEntitySchemaOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Title = "Vehicle",
+			Columns = [columnSpec]
+		});
+
+		// Assert
+		JToken columns = JObject.Parse(saveBody)["columns"]!;
+		columns.Single(column => column["name"]!.Value<string>() == "UsrField")["isValueCloneable"]!.Value<bool>()
+			.Should().Be(expected, because: "the designer service stores the flag as it is sent, so it must be right here");
+		columns.Single(column => column["name"]!.Value<string>().EndsWith("Id", StringComparison.Ordinal))["isValueCloneable"]!.Value<bool>()
+			.Should().BeFalse(because: "a copied primary key would collide with the original record");
+	}
+
 	[Test]
 	[Description("Creates SecureText columns from structured JSON payloads and preserves masked=true for schema-level masking.")]
 	public void Create_CreatesSchema_WithSecureTextMaskedColumn() {

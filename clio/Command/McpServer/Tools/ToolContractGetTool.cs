@@ -672,7 +672,7 @@ internal static class ToolContractCatalog {
 	private const string InheritedLookupOverrideColumnDescription =
 		"A name the parent schema already has is refused unless the item sets `override: true`: an override " +
 		"redirects that inherited Lookup to `reference-schema-name` (required) instead of adding a column, may " +
-		"carry `title-localizations`, and refuses `type`, `required`, defaults and `masked`. The parent must be " +
+		"carry `title-localizations`, and refuses `type`, `required`, defaults, `masked` and `cloneable`. The parent must be " +
 		"virtual (e.g. BaseItemInFolder), the schema must not replace its parent, and the target must be a " +
 		"non-virtual schema that inherits from the column's reference in the parent schema.";
 
@@ -6249,7 +6249,7 @@ internal static class ToolContractCatalog {
 					Field(ReferenceSchemaNameFieldName, StringType, "Optional lookup target. On a modify of an INHERITED Lookup column it redirects the inherited reference in place; the parent must be virtual, the schema must not replace its parent, and the target must be a non-virtual schema that inherits from the column's reference in the parent schema, so a redirected column can be redirected again."),
 					Field("required", BooleanType, "Optional required flag."),
 					Field("indexed", BooleanType, "Optional indexed flag."),
-					Field("cloneable", BooleanType, "Optional cloneable flag."),
+					Field("cloneable", BooleanType, "Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). On modify: unchanged."),
 					Field("track-changes", BooleanType, "Optional track-changes flag."),
 					Field("multiline-text", BooleanType, "Optional multi-line text flag. Text columns only — not Color."),
 					Field("localizable-text", BooleanType, "Optional localizable text flag. Text columns only."),
