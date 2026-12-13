@@ -189,12 +189,14 @@ public sealed class SchemaConvergenceServiceTests {
 		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
 		FakeProperties(resolver, Properties(Column("UsrExtra", "Text")));
 		SchemaConvergenceService service = new(resolver);
-		SchemaConvergenceTarget target = LookupTarget(RequestedColumn("UsrExtra", "Integer"));
+		SchemaConvergenceTarget target = LookupTarget(RequestedColumn("UsrExtra", "Integer") with { Cloneable = false });
 
 		// Act
 		SchemaConvergencePlan plan = service.Classify(target);
 
 		// Assert
+		plan.ColumnsToModify.Should().ContainSingle(operation => operation.Cloneable == false,
+			because: "an option sent with the changed type must not be dropped silently");
 		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Reconcile,
 			because: "a per-column type difference is a reconcilable modify, not a whole-schema collision");
 		plan.ColumnsToModify.Should().ContainSingle(operation => operation.ResolveColumnName() == "UsrExtra",

@@ -1306,6 +1306,7 @@ public sealed class SchemaSyncTool(
 			IsRequired: column.ResolveRequired(),
 			DefaultValue: column.DefaultValue,
 			DefaultValueSource: column.DefaultValueSource,
+			Cloneable: column.Cloneable,
 			Masked: column.Masked) {
 			LegacyTitle = column.LegacyTitle,
 			LegacyCaption = column.LegacyCaption,
