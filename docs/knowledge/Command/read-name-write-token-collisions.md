@@ -4,6 +4,8 @@ applies-to:
   - clio/Command/EntitySchemaDesigner/EntitySchemaDesignerSupport.cs
   - clio/Command/McpServer/Tools/ToolContractGetTool.cs
   - clio/Command/McpServer/Tools/EntitySchemaTool.cs
+  - clio/Command/McpServer/Tools/ResolveColumnTypesTool.cs
+  - clio.tests/Command/EntitySchemaDesignerSupportTests.cs
 ticket: ENG-93202
 date: 2026-09-09
 ---

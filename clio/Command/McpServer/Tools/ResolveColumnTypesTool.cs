@@ -80,7 +80,7 @@ public sealed class ResolveColumnTypesTool {
 /// <param name="Types">The column type texts to resolve.</param>
 public sealed record ResolveColumnTypesArgs(
 	[property: JsonPropertyName("types"), Required,
-		Description("Column type texts (at most 500), as a column payload would send them, for example [\"text50\", \"date\"]. A blank or null item is answered as unsupported.")]
+		Description("Column type texts, as a column payload would send them, for example [\"text50\", \"date\"]. A blank item is answered as unsupported.")]
 	string[] Types) {
 
 	/// <summary>Overflow bag for unknown JSON fields; a non-empty bag refuses the call.</summary>

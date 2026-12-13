@@ -6182,7 +6182,7 @@ internal static class ToolContractCatalog {
 			new ToolInputSchemaContract(
 				["types"],
 				[
-					Field("types", ArrayType, $"Column type texts (at most {ResolveColumnTypesTool.MaxTypes}), as a column payload would send them. A blank or null item is answered as unsupported.")
+					Field("types", ArrayType, $"Column type texts (at most {ResolveColumnTypesTool.MaxTypes}), as a column payload would send them. A blank item is answered as unsupported.")
 				]),
 			EnvelopeOutput(
 				SuccessFieldName,
