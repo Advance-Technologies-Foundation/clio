@@ -882,8 +882,8 @@ internal sealed class DataBindingDbService(
 			MatchedBy = decision.MatchedBy,
 			MatchedRow = decision.MatchedRow,
 			RequestedId = matchedByName && sentId is not null && !IsSameId(sentId, decision.Id) ? sentId : null,
-			NameCandidates = ambiguous ? candidates!.Take(MaxNameCandidates).ToList() : null,
-			NameCandidateCount = ambiguous ? candidates!.Count : null,
+			NameCandidates = ambiguous ? candidates.Take(MaxNameCandidates).ToList() : null,
+			NameCandidateCount = ambiguous ? candidates.Count : null,
 			LocalizedColumns = plan.LocalizationPlan is not null && localization.Cultures.Count > 0
 				? plan.LocalizationPlan.ColumnsByCulture(localization).ToDictionary(
 					culture => culture.Culture, culture => culture.Columns)
@@ -1202,7 +1202,7 @@ internal sealed class DataBindingDbService(
 		List<string> rowIds = [];
 		foreach (RowDecision decision in DecideRows(schemaName, rows, siteNames, EnsureRowId, earlierRowsAreInserted: true)) {
 			Dictionary<string, JsonNode?> row = rows[decision.Index];
-			string rowId = decision.Id!;
+			string rowId = decision.Id;
 			if (decision.MatchedBy is null) {
 				InsertEntityRow(schemaName, row, schema.SchemaColumns);
 			}
@@ -2020,10 +2020,10 @@ internal sealed class DataBindingDbService(
 				ExistingNamesRowLimit));
 		Dictionary<string, List<string>> idsByName = new(StringComparer.OrdinalIgnoreCase);
 		foreach (EntityNameRowDto row in response.Rows.Where(r => !string.IsNullOrWhiteSpace(r.Name) && !string.IsNullOrWhiteSpace(r.Id))) {
-			if (!idsByName.TryGetValue(row.Name!, out List<string>? ids)) {
-				idsByName[row.Name!] = ids = [];
+			if (!idsByName.TryGetValue(row.Name, out List<string>? ids)) {
+				idsByName[row.Name] = ids = [];
 			}
-			ids.Add(row.Id!);
+			ids.Add(row.Id);
 		}
 		return new SiteNames(idsByName, response.Rows.Count >= ExistingNamesRowLimit);
 	}
