@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using NSubstitute;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.McpServer;
@@ -30,16 +32,24 @@ public sealed class McpToolFactsRuleTests {
 		"set-object-rights: preview=true over disable-operation-permissions, enable-operation-permissions, exclusive, remove-row"
 	];
 
-	/// <summary>The facts of one call by the published rule; <paramref name="call"/> holds the arguments it sends.</summary>
+	/// <summary>The facts of one direct call of a served tool by the published rule.</summary>
+	/// <param name="toolName">The tool.</param>
+	/// <param name="argumentsJson">The call's <c>arguments</c> object, as a caller sends it.</param>
 	internal static (McpToolEffect Effect, McpToolEnvironmentImpact Impact, McpToolScope Scope, McpToolConnections Connections)
-		FactsOfCall(McpToolFacts facts, params (string Argument, string Value)[] call) {
-		ILookup<string, string> sent = call.ToLookup(
-			argument => argument.Argument, argument => argument.Value, StringComparer.OrdinalIgnoreCase);
-		McpToolArgumentFacts[] matched = sent.Any(values => values.Count() > 1)
-			? []
-			: [.. facts.ByArgument.Where(entry => sent.Contains(entry.Argument)
-				? string.Equals(sent[entry.Argument].Single(), entry.Value, StringComparison.OrdinalIgnoreCase)
-				: entry.WhenAbsent)];
+		FactsOfCall(string toolName, string argumentsJson) {
+		Registry.Value.TryGetTool(toolName, out McpServerTool tool).Should().BeTrue(because: $"clio serves {toolName}");
+		return FactsOfCall(Declared(toolName), tool.ProtocolTool.InputSchema, argumentsJson);
+	}
+
+	private static (McpToolEffect Effect, McpToolEnvironmentImpact Impact, McpToolScope Scope, McpToolConnections Connections)
+		FactsOfCall(McpToolFacts facts, JsonElement inputSchema, string argumentsJson) {
+		using JsonDocument call = JsonDocument.Parse(argumentsJson);
+		Dictionary<string, string> sent = new(StringComparer.Ordinal);
+		McpToolArgumentFacts[] matched = TryReadArguments(inputSchema, call.RootElement, sent)
+			? [.. facts.ByArgument.Where(entry => sent.TryGetValue(entry.Argument, out string value)
+				? string.Equals(value, entry.Value, StringComparison.OrdinalIgnoreCase)
+				: entry.WhenAbsent)]
+			: [];
 		McpToolArgumentFacts[] reads = [.. matched.Where(entry => entry.Effect == McpToolEffect.Read)];
 		McpToolArgumentFacts[] deciding = reads.Length > 0 ? reads : matched;
 		return deciding.Length == 0
@@ -47,6 +57,31 @@ public sealed class McpToolFactsRuleTests {
 			: (deciding.Max(entry => entry.Effect), deciding.Max(entry => entry.EnvironmentImpact),
 				deciding.Max(entry => entry.Scope), deciding.Max(entry => entry.Connections));
 	}
+
+	// Collects the arguments a call sends; false when one is not in the schema under exactly that name and place, or is
+	// sent twice. Only the args record is a place of its own: the members of other objects are one argument's value.
+	private static bool TryReadArguments(JsonElement schema, JsonElement call, Dictionary<string, string> sent) {
+		JsonElement listed = schema.GetProperty("properties");
+		foreach (JsonProperty argument in call.EnumerateObject()) {
+			if (!listed.TryGetProperty(argument.Name, out JsonElement argumentSchema)
+				|| !sent.TryAdd(argument.Name, argument.Value.ToString())) {
+				return false;
+			}
+			if (argument.Name == "args" && argumentSchema.TryGetProperty("properties", out _)
+				&& (argument.Value.ValueKind != JsonValueKind.Object
+					|| !TryReadArguments(argumentSchema, argument.Value, sent))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static readonly Lazy<McpToolInvokerRegistry> Registry = new(() => {
+		IFeatureToggleService featureToggle = Substitute.For<IFeatureToggleService>();
+		featureToggle.IsEnabled(Arg.Any<Type>()).Returns(true);
+		return new McpToolInvokerRegistry(Substitute.For<IServiceProvider>(), typeof(McpFeatureToggleFilter).Assembly,
+			featureToggle, JsonSerializerOptions.Default);
+	});
 
 	private static McpToolFacts Declared(string toolName) {
 		McpToolFactsReader.TryGet(toolName, out McpToolFacts facts).Should().BeTrue(because: $"{toolName} declares its facts");
@@ -65,30 +100,20 @@ public sealed class McpToolFactsRuleTests {
 		where wider.Length > 0
 		select $"{toolName}: {read.Argument}={read.Value} over {string.Join(", ", wider)}";
 
-	// "a=1;b=2" as the arguments of a call.
-	private static (string Argument, string Value)[] ParseArguments(string text) =>
-		[.. text.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(pair => (pair.Split('=')[0], pair.Split('=')[1]))];
-
-	private static IEnumerable<TestCaseData> PreviewCalls() {
-		yield return new TestCaseData("set-object-rights", "").SetName("Preview_ObjectRights_Plain");
-		yield return new TestCaseData("set-object-rights", "enable-operation-permissions=true")
-			.SetName("Preview_ObjectRights_WithTheSwitch");
-		yield return new TestCaseData("set-object-rights", "exclusive=true;remove-row=true")
-			.SetName("Preview_ObjectRights_WithRemovals");
-		yield return new TestCaseData("set-default-record-rights", "").SetName("Preview_DefaultRecordRights_Plain");
-		yield return new TestCaseData("set-default-record-rights", "revoke=true").SetName("Preview_DefaultRecordRights_Revoke");
-		yield return new TestCaseData("set-column-rights", "").SetName("Preview_ColumnRights_Plain");
-	}
-
-	[TestCaseSource(nameof(PreviewCalls))]
+	[TestCase("set-object-rights", """{"args":{"preview":true}}""", TestName = "Preview_ObjectRights_Plain")]
+	[TestCase("set-object-rights", """{"args":{"preview":true,"enable-operation-permissions":true}}""",
+		TestName = "Preview_ObjectRights_WithTheSwitch")]
+	[TestCase("set-object-rights", """{"args":{"preview":true,"exclusive":true,"remove-row":true}}""",
+		TestName = "Preview_ObjectRights_WithRemovals")]
+	[TestCase("set-default-record-rights", """{"args":{"preview":true}}""", TestName = "Preview_DefaultRecordRights_Plain")]
+	[TestCase("set-default-record-rights", """{"args":{"preview":true,"revoke":true}}""",
+		TestName = "Preview_DefaultRecordRights_Revoke")]
+	[TestCase("set-column-rights", """{"args":{"preview":true}}""", TestName = "Preview_ColumnRights_Plain")]
 	[Category("Unit")]
 	[Description("A preview of a rights change reads as a read that rebuilds nothing, whatever other arguments the call sends or leaves out; a host would otherwise ask for approval of a call that writes nothing.")]
-	public void PreviewCall_ShouldBeARead_WhateverElseItSends(string toolName, string others) {
-		// Arrange
-		(string, string)[] call = [("preview", "true"), .. ParseArguments(others)];
-
+	public void PreviewCall_ShouldBeARead_WhateverElseItSends(string toolName, string arguments) {
 		// Act
-		var facts = FactsOfCall(Declared(toolName), call);
+		var facts = FactsOfCall(toolName, arguments);
 
 		// Assert
 		facts.Effect.Should().Be(McpToolEffect.Read, because: "the command returns on preview before any write");
@@ -100,10 +125,13 @@ public sealed class McpToolFactsRuleTests {
 	[Category("Unit")]
 	[Description("The same call without preview, or with preview=false, is not a read.")]
 	public void CallWithoutPreview_ShouldNotBeARead(string toolName) {
-		// Act & Assert
-		FactsOfCall(Declared(toolName)).Effect.Should().Be(McpToolEffect.Change, because: "a plain grant writes rows");
-		FactsOfCall(Declared(toolName), ("preview", "false")).Effect.Should().Be(McpToolEffect.Change,
-			because: "preview=false is the real call");
+		// Act
+		var plain = FactsOfCall(toolName, """{"args":{}}""");
+		var notAPreview = FactsOfCall(toolName, """{"args":{"preview":false}}""");
+
+		// Assert
+		plain.Effect.Should().Be(McpToolEffect.Change, because: "a plain grant writes rows");
+		notAPreview.Effect.Should().Be(McpToolEffect.Change, because: "preview=false is the real call");
 	}
 
 	[Test]
@@ -117,9 +145,10 @@ public sealed class McpToolFactsRuleTests {
 			  {"argument": "confirm", "value": "false", "when-absent": true, "effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "read"},
 			  {"argument": "mode", "value": "all", "effect": "destroy"}]}}
 			""")["zz-tool"];
+		using JsonDocument schema = JsonDocument.Parse("""{"properties":{"dry-run":{},"confirm":{},"mode":{}}}""");
 
 		// Act
-		var call = FactsOfCall(facts, ("dry-run", "TRUE"), ("mode", "all"));
+		var call = FactsOfCall(facts, schema.RootElement, """{"dry-run":true,"mode":"ALL"}""");
 
 		// Assert
 		call.Should().Be(
@@ -127,33 +156,56 @@ public sealed class McpToolFactsRuleTests {
 			because: "both read entries apply, and the widest of each fact is taken among them only");
 	}
 
-	[TestCase("odata-delete", "dry-run=true", "Read")]
-	[TestCase("odata-delete", "dry-run=true;confirm=true", "Read")]
-	[TestCase("odata-delete", "", "Read")]
-	[TestCase("odata-delete", "confirm=true", "Destroy")]
-	[TestCase("odata-delete", "Confirm=true", "Destroy")]
-	[TestCase("set-object-rights", "preview=true;Preview=false;exclusive=true", "Destroy")]
-	[TestCase("set-column-rights", "", "Destroy")]
-	[TestCase("set-column-rights", "preview=false", "Destroy")]
-	[TestCase("set-default-record-rights", "revoke=true", "Destroy")]
+	[TestCase("odata-delete", """{"args":{"dry-run":true}}""", "Read")]
+	[TestCase("odata-delete", """{"args":{"dry-run":true,"confirm":true}}""", "Read")]
+	[TestCase("odata-delete", """{"args":{"entity":"Contact"}}""", "Read")]
+	[TestCase("odata-delete", """{"args":{"confirm":true}}""", "Destroy")]
+	[TestCase("set-column-rights", """{"args":{}}""", "Destroy")]
+	[TestCase("set-column-rights", """{"args":{"preview":false}}""", "Destroy")]
+	[TestCase("set-default-record-rights", """{"args":{"revoke":true}}""", "Destroy")]
+	[TestCase("link-from-repository-by-environment", """{"dryRun":true}""", "Read")]
+	[TestCase("link-from-repository-by-env-package-path", """{"dryRun":true}""", "Read")]
+	[TestCase("link-from-repository-unlocked", """{"dryRun":true}""", "Read")]
 	[Category("Unit")]
-	[Description("Each read entry holds on its own, whatever the letter case of the argument; a call that matches no entry, or sends one argument twice, keeps the tool's own, widest facts.")]
+	[Description("Each read entry holds on its own, and a call that matches no entry keeps the tool's own, widest facts.")]
 	public void Call_ShouldTakeItsEntriesFacts_OrTheToolsWhenNoneMatches(string toolName, string arguments, string effect) {
-		// Arrange
-		McpToolFacts declared = Declared(toolName);
-
 		// Act
-		var facts = FactsOfCall(declared, ParseArguments(arguments));
+		var facts = FactsOfCall(toolName, arguments);
 
 		// Assert
 		facts.Effect.Should().Be(Enum.Parse<McpToolEffect>(effect),
 			because: "only a value the catalog names narrows the tool's facts");
 	}
 
+	[TestCase("odata-delete", """{"args":{"Confirm":true}}""", TestName = "OddCall_AnotherLetterCase")]
+	[TestCase("odata-delete", """{"entity":"Contact","confirm":true}""", TestName = "OddCall_WithoutArgs")]
+	[TestCase("odata-delete", """{"args":{"entity":"Contact","zz-unknown":1}}""", TestName = "OddCall_UnknownName")]
+	[TestCase("odata-delete", """{"args":{"dry-run":true,"zz-unknown":1}}""", TestName = "OddCall_UnknownNameBesideADryRun")]
+	[TestCase("odata-delete", """{"args":{"dry-run":true,"dry-run":false}}""", TestName = "OddCall_SentTwice")]
+	[TestCase("odata-delete", """{"args":"{}"}""", TestName = "OddCall_ArgsIsNotAnObject")]
+	[TestCase("set-object-rights", """{"args":{"preview":true,"Preview":false,"exclusive":true}}""",
+		TestName = "OddCall_TwoSpellings")]
+	[TestCase("link-from-repository-by-environment", """{"DryRun":true}""", TestName = "OddCall_ParameterInAnotherLetterCase")]
+	[TestCase("link-from-repository-by-environment", """{"args":{"dryRun":true}}""", TestName = "OddCall_ParameterInsideArgs")]
+	[Category("Unit")]
+	[Description("No entry counts, when-absent ones included, for a call whose arguments are not exactly the ones the input schema lists, each once and in its place; the tool's own facts apply.")]
+	public void CallThatDoesNotFollowTheSchema_ShouldKeepTheToolsOwnFacts(string toolName, string arguments) {
+		// Arrange
+		McpToolFacts declared = Declared(toolName);
+
+		// Act
+		var facts = FactsOfCall(toolName, arguments);
+
+		// Assert
+		facts.Should().Be((declared.Effect, declared.EnvironmentImpact, declared.Scope, declared.Connections),
+			because: "clio may bind such an argument or drop it, so a host must not narrow on it");
+		declared.Effect.Should().Be(McpToolEffect.Destroy, because: "a wrong read would matter for these tools");
+	}
+
 	[Test]
 	[Category("Unit")]
-	[Description("clio binds an argument in any letter case, and the later of two spellings wins, so a host that compares names exactly would take a confirmed delete for an unconfirmed one.")]
-	public void Binder_ShouldAcceptAnArgumentInAnyLetterCase() {
+	[Description("Why the rule is strict: clio binds a member of an args record in any letter case, and the later of two spellings wins, so a host that took Confirm for an absent confirm would let a delete run as a read.")]
+	public void Binder_ShouldAcceptAnArgsMemberInAnyLetterCase() {
 		// Arrange
 		JsonSerializerOptions options = BindingsModule.CreateMcpSerializerOptions();
 
@@ -162,13 +214,13 @@ public sealed class McpToolFactsRuleTests {
 		ODataDeleteArgs twice = JsonSerializer.Deserialize<ODataDeleteArgs>("""{"entity":"Contact","environment-name":"e","confirm":false,"Confirm":true}""", options);
 
 		// Assert
-		once.Confirm.Should().BeTrue(because: "the published rule tells a host that names match in any letter case");
-		twice.Confirm.Should().BeTrue(because: "the first spelling does not decide, so a call that sends two keeps the tool's own facts");
+		once.Confirm.Should().BeTrue(because: "the confirmation reaches the tool in another letter case");
+		twice.Confirm.Should().BeTrue(because: "the first spelling does not decide");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("clio wraps a call that sends its arguments without args, so a host must look for a narrowing argument at the top level too.")]
+	[Description("Why the rule is strict: clio wraps a call that sends its arguments without args, so a confirmation outside args still reaches the tool.")]
 	public void Binder_ShouldAcceptArgumentsWithoutTheArgsWrapper() {
 		// Arrange
 		MethodInfo method = typeof(ODataDeleteTool).GetMethods()
@@ -212,12 +264,11 @@ public sealed class McpToolFactsRuleTests {
 	[Description("get-tool-contract states the rule a host follows: a matching read entry decides, otherwise the widest of each fact.")]
 	public void FactsDescription_ShouldStateThatAReadEntryWins() {
 		// Arrange
-		const string rule = "argument in any letter case, inside args or, when the call sends no args, beside the tool's "
-			+ "other arguments (clio binds all of these), value compared case-insensitively, when-absent when it also applies "
-			+ "to a call that leaves the argument out; when several match, the call is a read if any of them is, and only the "
-			+ "read entries count; take the widest of each fact among the entries that count; when none matches, or the call "
-			+ "sends one argument twice, the tool's own facts apply. A read entry holds whatever other arguments the call sends, "
-			+ "in this and later versions.";
+		const string rule = "Entries count only when the call spells every argument exactly as the tool's input schema does, "
+			+ "sends it once and puts it where the schema does (for a call through clio-run, directly in clio-run's args); "
+			+ "otherwise, and when none matches, the tool's own facts apply. When several match, the call is a read if any of "
+			+ "them is, and only the read entries count; take the widest of each fact among the entries that count. A read entry "
+			+ "holds whatever other arguments of the schema the call sends, in this and later versions.";
 
 		// Act
 		string published = ToolContractCatalog.FactsFieldDescription;

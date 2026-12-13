@@ -270,9 +270,9 @@ public class ObjectRightsToolTests {
 
 	private static (Clio.Command.McpServer.McpToolEffect Effect, Clio.Command.McpServer.McpToolEnvironmentImpact Impact)
 		FactsFor(params (string Argument, string Value)[] call) {
-		Clio.Command.McpServer.McpToolFactsReader.TryGet(SetObjectRightsTool.ToolName, out var facts).Should().BeTrue(
-			because: "set-object-rights declares its facts");
-		var ofCall = McpToolFactsRuleTests.FactsOfCall(facts, call);
+		string members = string.Join(",", call.Select(argument =>
+			$"{JsonSerializer.Serialize(argument.Argument)}:{JsonSerializer.Serialize(argument.Value)}"));
+		var ofCall = McpToolFactsRuleTests.FactsOfCall(SetObjectRightsTool.ToolName, "{\"args\":{" + members + "}}");
 		return (ofCall.Effect, ofCall.Impact);
 	}
 
