@@ -3,6 +3,7 @@ description: Creatio ClientUnitSchemaDesignerService SaveSchema takes no checksu
 applies-to:
   - clio/Command/PageUpdateOptions.cs
   - clio/Command/PageModels.cs
+  - clio/Command/ClientUnitSchemaCreate.cs
 ticket: ENG-108457
 date: 2026-12-01
 ---
@@ -15,7 +16,9 @@ in (checked in the creatio-core checkout of 2026-11). The strongest clio-side gu
 the `require-checksum` re-read of `SysSchema.Checksum` immediately before the save request
 (`conflictGuarantee: recheck-before-save`); an edit that lands inside that last round trip is still
 overwritten. A save that creates a new replacing schema re-queries the schema's absence in the target
-package at the same point (`absence-checked`), with the same last-round-trip window. That save request is
+package at the same point (`absence-checked`), with the same last-round-trip window. `create-client-unit-schema` has the same gap for a name: its name check
+is a query before the save, so a second create of that name inside that window is not prevented. The name query
+after the save detects it and reports both UIds; nothing is deleted. That save request is
 sent non-replayable: an expired-session answer re-authenticates but does not send the save again, because the
 replay would reach the server after the last read and widen the window past the reported guarantee.
 The re-read compares the row in the package the save writes to (the saved DTO's `package.uId`): a UId can be

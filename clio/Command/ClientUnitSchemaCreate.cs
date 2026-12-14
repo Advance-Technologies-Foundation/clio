@@ -1,5 +1,6 @@
 namespace Clio.Command {
 	using System;
+	using System.Collections.Generic;
 	using Clio.Command.EntitySchemaDesigner;
 	using Clio.Common;
 	using CommandLine;
@@ -35,10 +36,9 @@ namespace Clio.Command {
 		public string Error { get; set; }
 
 		/// <summary>
-		/// <c>SysSchema.Checksum</c> of the new schema, informational only: it is read in a separate request after the
-		/// save, so it can already identify another editor's change. A guarded write takes its checksum from a
-		/// <c>get-client-unit-schema</c> read whose body the edit is based on. Best-effort: omitted when the server has
-		/// none yet or it could not be read.
+		/// <c>SysSchema.Checksum</c> of the new schema, read back by its UId after the save. A guarded write takes its
+		/// checksum from a <c>get-client-unit-schema</c> read whose body the edit is based on. Omitted only when the
+		/// server reports a blank checksum, which cannot guard a write.
 		/// </summary>
 		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
 		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -64,10 +64,15 @@ namespace Clio.Command {
 			_captionCultureResolver = captionCultureResolver;
 		}
 
+		/// <summary>
+		/// Creates a client unit schema in the named package. The name is refused when any schema in any package,
+		/// layer or manager type already has it. After the save the new module is read back by its UId and the name is
+		/// checked again: a second module with the same name that appears in between is reported, never deleted here.
+		/// </summary>
 		public bool TryCreate(ClientUnitSchemaCreateOptions options, out ClientUnitSchemaCreateResponse response) {
 			try {
 				int stepNumber = 0;
-				const int totalSteps = 4;
+				const int totalSteps = 6;
 
 				LogStep(ref stepNumber, totalSteps, "Validating inputs");
 				ClientUnitSchemaCreateResponse validationError = ValidateInput(options);
@@ -86,8 +91,14 @@ namespace Clio.Command {
 				}
 				_logger.WriteInfo($"         package : {options.PackageName} (uId={packageUId})");
 
-				LogStep(ref stepNumber, totalSteps, $"Checking schema-name uniqueness for '{options.SchemaName}'");
-				if (SchemaNameExists(options.SchemaName)) {
+				LogStep(ref stepNumber, totalSteps, $"Checking schema-name uniqueness for '{options.SchemaName}' in every package, layer and manager type");
+				(bool nameTaken, string nameError) = SchemaNameTaken(options.SchemaName);
+				if (nameError is not null) {
+					response = new ClientUnitSchemaCreateResponse { Success = false, Error = nameError };
+					LogFailure(response.Error);
+					return false;
+				}
+				if (nameTaken) {
 					response = new ClientUnitSchemaCreateResponse {
 						Success = false,
 						Error = $"Schema '{options.SchemaName}' already exists in this environment."
@@ -113,16 +124,40 @@ namespace Clio.Command {
 					return false;
 				}
 
-				_logger.WriteInfo($"Schema '{options.SchemaName}' created successfully (schemaUId={newSchemaUId}).");
+				// The module exists from here on, so every failure below still reports the created UId.
 				response = new ClientUnitSchemaCreateResponse {
-					Success = true,
+					Success = false,
 					SchemaName = options.SchemaName,
 					SchemaUId = newSchemaUId,
 					PackageName = options.PackageName,
 					PackageUId = packageUId,
-					Caption = caption,
-					Checksum = ReadChecksum(newSchemaUId)
+					Caption = caption
 				};
+
+				LogStep(ref stepNumber, totalSteps, $"Reading schema back by UId '{newSchemaUId}'");
+				(string checksum, string readBackError) = ReadBackChecksum(newSchemaUId);
+				if (readBackError is not null) {
+					response.Error = $"Schema '{options.SchemaName}' was created (schemaUId={newSchemaUId}), but reading it back by UId failed: {readBackError}";
+					LogFailure(response.Error);
+					return false;
+				}
+
+				LogStep(ref stepNumber, totalSteps, $"Checking schema-name uniqueness for '{options.SchemaName}' after the save");
+				(string otherUIds, string recheckError) = FindOtherSchemasWithName(options.SchemaName, newSchemaUId);
+				if (recheckError is not null) {
+					response.Error = $"Schema '{options.SchemaName}' was created (schemaUId={newSchemaUId}), but the name check after the save failed: {recheckError}";
+					LogFailure(response.Error);
+					return false;
+				}
+				if (otherUIds is not null) {
+					response.Error = $"Schema '{options.SchemaName}' also exists with schemaUId {otherUIds} in another package or layer. The new module was created with schemaUId={newSchemaUId} and was not deleted.";
+					LogFailure(response.Error);
+					return false;
+				}
+
+				_logger.WriteInfo($"Schema '{options.SchemaName}' created successfully (schemaUId={newSchemaUId}).");
+				response.Success = true;
+				response.Checksum = checksum;
 				return true;
 			} catch (Exception ex) {
 				response = new ClientUnitSchemaCreateResponse { Success = false, Error = ex.Message };
@@ -165,22 +200,48 @@ namespace Clio.Command {
 			return null;
 		}
 
-		// Best-effort: the schema is already created, so a failed read leaves the checksum out instead of failing.
-		private string ReadChecksum(string schemaUId) {
+		// A failed query is not "not taken": the create must not save on an unknown answer.
+		private (bool taken, string error) SchemaNameTaken(string schemaName) {
+			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
+				_applicationClient, _serviceUrlBuilder, schemaName, 1, ("UId", "UId"));
+			return error is null ? (rows.Count > 0, null) : (false, error);
+		}
+
+		// Read back by UId right after the save. A failure is reported with the created UId, never as a clean create.
+		private (string checksum, string error) ReadBackChecksum(string schemaUId) {
 			try {
-				(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
+				(JToken row, string error, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
 					_applicationClient, _serviceUrlBuilder, schemaUId, ("Checksum", "Checksum"));
-				string checksum = row?["Checksum"]?.ToString();
-				return string.IsNullOrWhiteSpace(checksum) ? null : checksum;
-			} catch (Exception) {
-				return null;
+				if (row is null) {
+					return (null, error ?? $"no schema row carries UId '{schemaUId}'");
+				}
+				string checksum = row["Checksum"]?.ToString();
+				return (string.IsNullOrWhiteSpace(checksum) ? null : checksum, null);
+			} catch (Exception ex) {
+				return (null, ex.Message);
 			}
 		}
 
-		private bool SchemaNameExists(string schemaName) {
-			(JToken row, _) = PageSchemaMetadataHelper.QuerySysSchemaRow(
-				_applicationClient, _serviceUrlBuilder, schemaName, ("UId", "UId"));
-			return row != null;
+		// The save takes no precondition, so a second module with the name can appear between the pre-save check and
+		// the save. Any row whose UId is not the new module's is such a duplicate. Returns the other UIds, or null.
+		private (string otherUIds, string error) FindOtherSchemasWithName(string schemaName, string createdUId) {
+			try {
+				(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
+					_applicationClient, _serviceUrlBuilder, schemaName, PageSchemaMetadataHelper.AllRows, ("UId", "UId"));
+				if (error is not null) {
+					return (null, error);
+				}
+				var others = new List<string>();
+				foreach (JToken row in rows) {
+					string uId = row["UId"]?.ToString();
+					if (!string.IsNullOrWhiteSpace(uId) && !string.Equals(uId, createdUId, StringComparison.OrdinalIgnoreCase)) {
+						others.Add(uId);
+					}
+				}
+				return (others.Count == 0 ? null : string.Join(", ", others), null);
+			} catch (Exception ex) {
+				return (null, ex.Message);
+			}
 		}
 
 		private static JObject BuildSaveSchemaPayload(string newSchemaUId, string schemaName, string caption,
