@@ -56,7 +56,7 @@ public abstract class CreatioServiceClient
 		string response = _applicationClient.ExecutePostRequest(url, requestData,
 			sendOptions.TimeOut, sendOptions.MaxAttempts, sendOptions.RetryDelay);
 		if (string.IsNullOrWhiteSpace(response)) {
-			throw new InvalidOperationException($"Empty response from {url}.");
+			throw new NoServiceVerdictException($"Empty response from {url}.");
 		}
 		if (response.Length > maxResponseCharacters) {
 			throw new InvalidOperationException(tooLargeMessage
@@ -68,10 +68,14 @@ public abstract class CreatioServiceClient
 		catch (JsonException) {
 			// An HTML page (a login redirect, an ASP.NET error page) is never previewed: it can carry session cookies,
 			// request tokens and stack traces, and this text reaches the log and an agent transcript.
-			throw new InvalidOperationException(TextUtilities.LooksLikeMarkup(response)
+			string message = TextUtilities.LooksLikeMarkup(response)
 				? $"Unexpected response from {url}: an HTML page instead of JSON (a login redirect or a server error page)."
 				: $"Unexpected response from {url}: "
-					+ TextUtilities.SanitizeForDisplay(SensitiveErrorTextRedactor.Redact(response), MaxBodyPreviewLength));
+					+ TextUtilities.SanitizeForDisplay(SensitiveErrorTextRedactor.Redact(response), MaxBodyPreviewLength);
+			// The sign-in page refuses the request; any other page can come from a gateway after the service got it.
+			throw ReauthExecutor.IsSessionExpiredResponse(response)
+				? new InvalidOperationException(message)
+				: new NoServiceVerdictException(message);
 		}
 	}
 }

@@ -1,6 +1,7 @@
 ﻿namespace Clio.Package
 {
 	using Clio.Common;
+	using Clio.Common.ObjectRights;
 	using Clio.Common.Responses;
 	using Clio.WebApplication;
 	using Newtonsoft.Json;
@@ -484,8 +485,38 @@
 			return null;
 		}
 
-		private (bool, string) InstallPackageOnServerWithLogListener(IApplicationClient session, string fileName,
-			EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions) {
+		// The failure line for an installation request that got no answer at all: a timeout, or a connection that broke
+		// after the request may have gone out. The log is only a hint here: everyone who installs on the environment
+		// writes to it, so even a finished installation in it does not prove that this one finished.
+		private static string DescribeUnansweredInstall(Exception failure, string initialInstallLog,
+			string completeInstallLog) {
+			string hint = string.Empty;
+			if (IsLogWindowOfThisRun(initialInstallLog, completeInstallLog)) {
+				hint = InstallLogAnalyzer.IsInstallationCompleted(completeInstallLog.Substring(initialInstallLog.Length))
+					? " Its installation log shows that an installation finished after this one started, which is not "
+						+ "proof: everyone who installs on the environment writes to that log."
+					: " Its installation log does not show the end of an installation yet.";
+			}
+			return "Package installation failed: not confirmed - the environment did not answer the installation request "
+				+ $"({ObjectRightsSupport.DisplayFailure(failure)}), so the installation may have failed or may still be "
+				+ $"running.{hint} Check the environment (its installation log, or list-packages) before installing again.";
+		}
+
+		// The answer of the installation request, or the failure that left it without one. Any other failure leaves as
+		// before.
+		private (SiteHttpResponse Answer, Exception Unanswered) SendInstallRequest(IApplicationClient session,
+			string fileName, EnvironmentSettings environmentSettings, PackageInstallOptions packageInstallOptions) {
+			try {
+				return (InstallPackageOnServer(session, fileName, environmentSettings, packageInstallOptions), null);
+			}
+			catch (Exception exception) when (ObjectRightsSupport.LeavesOutcomeUnknown(exception)) {
+				return (null, exception);
+			}
+		}
+
+		private (bool Success, string Log, bool Answered) InstallPackageOnServerWithLogListener(
+			IApplicationClient session, string fileName, EnvironmentSettings environmentSettings,
+			PackageInstallOptions packageInstallOptions) {
 			_logger.WriteLine($"Install {fileName} ...");
 			_logger.WriteLine("Installation log:");
 			var initialInstallLog = GetInstallLog(session, environmentSettings) ?? string.Empty;
@@ -495,16 +526,30 @@
 				() => log = ListenForLogs(cancellationTokenSource.Token, session, environmentSettings,
 					initialInstallLog));
 			SiteHttpResponse answer;
+			Exception unanswered;
 			try {
-				answer = InstallPackageOnServer(session, fileName, environmentSettings, packageInstallOptions);
+				(answer, unanswered) =
+					SendInstallRequest(session, fileName, environmentSettings, packageInstallOptions);
 			}
 			finally {
 				cancellationTokenSource.Cancel();
 				task.GetAwaiter().GetResult();
 			}
-			BaseResponse response = ReadInstallResponse(answer);
+			BaseResponse response = unanswered is null ? ReadInstallResponse(answer) : null;
 			var completeInstallLog = GetInstallLog(session, environmentSettings) ?? string.Empty;
+			if (string.IsNullOrWhiteSpace(completeInstallLog)) {
+				_logger.WriteWarning(
+					"The installation log could not be read after the installation, so its last lines may be missing here.");
+			}
+			// What the report file keeps: the last log that was read, when the final read gave none.
+			string reportedLog = string.IsNullOrWhiteSpace(completeInstallLog) ? log : completeInstallLog;
 			var currentInstallLog = GetLogDiff(initialInstallLog, completeInstallLog);
+			if (unanswered is not null) {
+				_logger.Write(GetLogDiff(log, completeInstallLog));
+				ReportLocallyModifiedSchemas(currentInstallLog);
+				_logger.WriteError(DescribeUnansweredInstall(unanswered, initialInstallLog, completeInstallLog));
+				return (false, reportedLog, false);
+			}
 			bool successLog = true;
 			if (CheckLogsOnSuccessMessage) {
 				successLog = InstallLogAnalyzer.IsSuccessMessagePresent(completeInstallLog);
@@ -525,7 +570,7 @@
 			ReportLocallyModifiedSchemas(currentInstallLog);
 			if (ThrowInvalidGZipArchiveInstallException && !success
 				&& IsInvalidGZipArchiveFailure(response, currentInstallLog)) {
-				SaveLogFile(completeInstallLog, _reportPath);
+				SaveLogFile(reportedLog, _reportPath);
 				throw new InvalidGZipArchiveInstallException(
 					GetInvalidGZipArchiveMessage(response, currentInstallLog));
 			}
@@ -539,7 +584,7 @@
 					: "Package installation failed: "
 						+ InstallLogAnalyzer.DescribeFailure(response, currentInstallLog, successLog));
 			}
-			return (success, completeInstallLog);
+			return (success, reportedLog, true);
 		}
 
 		// One session carries every request of the installation. Installation state (uploaded archive, temp
@@ -561,9 +606,13 @@
 			if (!createBackup) {
 				_logger.WriteInfo("Package backup skipped.");
 			}
-			(bool success, string logText) =
+			(bool success, string logText, bool answered) =
 				InstallPackageOnServerWithLogListener(session, packageName, environmentSettings,
 					packageInstallOptions);
+			if (!answered) {
+				// The installation may still be running, so nothing more is sent to the environment.
+				return (false, logText);
+			}
 			if (DeveloperModeEnabled(environmentSettings)) {
 				UnlockMaintainerPackageInternal(environmentSettings);
 			}

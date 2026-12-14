@@ -605,6 +605,26 @@ public class RightManagementServiceClientTests {
 		error.Should().Contain("no rights to save", because: "a failed save is reported with the service's reason");
 	}
 
+	[TestCase("<html><body>504 Gateway Time-out</body></html>", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnErrorPage")]
+	[TestCase("", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnEmptyBody")]
+	[TestCase("{\"message\":\"Endpoint request timed out\"}", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithTheJsonOfAGateway")]
+	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"no rights\"}}", false, TestName = "Save_ShouldBeRefused_WhenTheServiceRefuses")]
+	[TestCase("<html><head><title>Login</title></head><body><script src=\"/Login/NuiLogin.aspx\"></script></body></html>", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheSignInPage")]
+	[Description("GH-2121: a save answered without a verdict of the service may have been applied; a refusal and the sign-in page settle that it was not.")]
+	public void Save_ShouldSayWhetherItMayBeApplied_WhenTheAnswerIsNotASuccess(string answer, bool outcomeUnknown) {
+		// Arrange
+		GetReturns(AdministeredObject("x"));
+		ObjectRightsInfo read = Read();
+		Post(SaveUrl).Returns(answer);
+
+		// Act
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "a failed save must never look like a successful one");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a verdict of the service settles the outcome");
+	}
+
 	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"\"}}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureMessageIsEmpty")]
 	[TestCase("{\"success\":false}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureHasNoErrorInfo")]
 	[Description("A service failure without a message is still reported with a non-empty reason, on the save and on the read: an empty string would read as 'no error'.")]

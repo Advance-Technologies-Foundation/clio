@@ -20,8 +20,14 @@ namespace Clio.Package;
 /// instead of unwrapping to the inner parser exception, whose text is the very thing this guard replaces.
 /// </para>
 /// </summary>
-internal class NonJsonServiceResponseException : InvalidOperationException, IAuthoritativeErrorMessage
+internal class NonJsonServiceResponseException : InvalidOperationException, IAuthoritativeErrorMessage,
+	IServiceVerdictFailure
 {
+	/// <inheritdoc />
+	/// <remarks>An empty body or a page can come from a gateway after the service received the request, so it settles
+	/// nothing unless the raiser knows better.</remarks>
+	public bool LeavesOutcomeUnknown { get; init; } = true;
+
 	/// <summary>Initializes the exception with a message and the underlying parser failure, when any.</summary>
 	/// <param name="message">Human-readable description of the non-JSON response.</param>
 	/// <param name="innerException">The parser failure, or <see langword="null"/> for an empty body.</param>
@@ -47,6 +53,8 @@ internal sealed class SessionExpiredServiceResponseException : NonJsonServiceRes
 	internal SessionExpiredServiceResponseException(string message)
 		: base(message)
 	{
+		// The sign-in response refuses the request: the service didn't run it.
+		LeavesOutcomeUnknown = false;
 	}
 }
 

@@ -331,8 +331,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		SiteHttpResponse answer = SiteCall.Post(_applicationClient, url, requestBody, timeoutMs, maxAttempts,
 			retryDelay);
 		try {
-			TResponse response = DeserializeResponse<TResponse>(methodName, url, answer.Body);
-			return EnsureSuccess(response, methodName);
+			TResponse response = DeserializeResponse<TResponse>(methodName, url, answer.Body,
+				answer.IsRefusedWithoutProcessing);
+			return EnsureSuccess(response, methodName, answer.Body);
 		}
 		catch (Exception) when (recordRefusal) {
 			// Every throw above is this answer failing the call, so it is what the tool reports as the site's.
@@ -360,7 +361,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			return null;
 		}
 		TResponse response = DeserializeResponse<TResponse>(methodName, url, rawResponse);
-		return EnsureSuccess(response, methodName);
+		return EnsureSuccess(response, methodName, rawResponse);
 	}
 
 	/// <summary>
@@ -378,8 +379,11 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 	/// <param name="methodName">Designer method the body came from, used to open the error message.</param>
 	/// <param name="url">Endpoint the body came from, included so the caller can tell which request failed.</param>
 	/// <param name="rawResponse">Raw response body as returned by the application client.</param>
+	/// <param name="refusedWithoutProcessing">Whether the status shows that the site refused the request without
+	/// processing it, so a body that is no service response still settles the outcome.</param>
 	/// <returns>The deserialized designer response.</returns>
-	private TResponse DeserializeResponse<TResponse>(string methodName, string url, string rawResponse)
+	private TResponse DeserializeResponse<TResponse>(string methodName, string url, string rawResponse,
+		bool refusedWithoutProcessing = false)
 		where TResponse : BaseResponse {
 		// Checked against the RAW body, before any parse attempt: IsSessionExpiredResponse also recognises the
 		// JSON 401 fault envelope, which deserializes cleanly into TResponse and would otherwise reach the
@@ -387,7 +391,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		ThrowIfSessionExpired(methodName, url, rawResponse);
 		if (string.IsNullOrWhiteSpace(rawResponse)) {
 			throw new NonJsonServiceResponseException(
-				ServiceResponseJsonGuard.BuildEmptyBodyMessage(methodName, url));
+				ServiceResponseJsonGuard.BuildEmptyBodyMessage(methodName, url)) {
+				LeavesOutcomeUnknown = !refusedWithoutProcessing
+			};
 		}
 		try {
 			return _jsonConverter.DeserializeObject<TResponse>(rawResponse);
@@ -396,7 +402,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				// NonJsonServiceResponseException (not a plain InvalidOperationException): its message is marked
 				// authoritative, so the MCP boundary surfaces this classified text instead of unwrapping to the
 				// raw parser message of the inner exception (ENG-93365).
-				throw new NonJsonServiceResponseException(BuildMarkupResponseMessage(methodName, url), rawException);
+				throw new NonJsonServiceResponseException(BuildMarkupResponseMessage(methodName, url), rawException) {
+					LeavesOutcomeUnknown = !refusedWithoutProcessing
+				};
 			}
 			string correctedJson = _jsonConverter.CorrectJson(rawResponse);
 			try {
@@ -408,7 +416,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				// to a kilobyte of unredacted response body straight into an agent transcript.
 				throw new NonJsonServiceResponseException(
 					ServiceResponseJsonGuard.BuildNonJsonMessage(methodName, url, rawResponse, correctedException),
-					correctedException);
+					correctedException) {
+					LeavesOutcomeUnknown = !refusedWithoutProcessing
+				};
 			}
 		}
 	}
@@ -464,13 +474,18 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		return $"{baseUrl}/{methodName}";
 	}
 
-	private static TResponse EnsureSuccess<TResponse>(TResponse response, string methodName)
+	private static TResponse EnsureSuccess<TResponse>(TResponse response, string methodName, string rawResponse)
 		where TResponse : BaseResponse {
 		if (response == null) {
-			throw new InvalidOperationException($"{methodName} returned an empty response.");
+			throw new NoServiceVerdictException($"{methodName} returned an empty response.");
 		}
 
 		if (!response.Success) {
+			if (!DataServiceResponse.StatesSuccess(rawResponse)) {
+				// JSON that is not the service's: a gateway can answer {"message": "..."} for a request it passed on.
+				throw new NoServiceVerdictException(
+					$"{methodName} was answered without saying whether it succeeded, so its outcome is unknown.");
+			}
 			throw new InvalidOperationException(
 				string.IsNullOrWhiteSpace(response.ErrorInfo?.Message)
 					? $"{methodName} failed."
