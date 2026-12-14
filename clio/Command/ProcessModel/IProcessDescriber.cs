@@ -3119,8 +3119,9 @@ public sealed class DescribedCreatioAi {
 	public bool? InSync { get; set; }
 
 	/// <summary>
-	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c> and <c>retyped</c> parameter names; kept
-	/// as raw JSON. A tagged parameter (for this or another Sub-agent) whose name the Sub-agent does not declare is in
+	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c>, <c>retyped</c> and <c>restamped</c>
+	/// parameter names; kept as raw JSON. <c>restamped</c> names parameters a copy brought from another process: the run
+	/// time sends none of them until a re-sync re-stamps them, so <see cref="InSync"/> is <c>false</c> while it is non-empty. A tagged parameter (for this or another Sub-agent) whose name the Sub-agent does not declare is in
 	/// <c>extra</c>; one whose name it declares is not drift, whatever its tag, since a re-sync adopts it.
 	/// Absent when <see cref="InSync"/> is <c>null</c>.
 	/// </summary>

@@ -94,7 +94,9 @@ public static class DescribeProcessPrompt {
 		   source in the write shape plus the describe-only `slot`, `bindingLevels` and `issues`), and the
 		   describe-only `agentCaption`, `agentType`, `agentMode`, `agentStatus`, `found`, `selectable`, `inputs`
 		   (each with whether it is bound), `outputs`, `results` (the status codes a branch takes), `inSync` with
-		   `drift` (what a re-sync would change; a tagged parameter the Sub-agent does not declare is in `drift.extra`)
+		   `drift` (what a re-sync would change; a tagged parameter the Sub-agent does not declare is in `drift.extra`;
+		   `drift.restamped` names parameters copied from another process, which the run time does not send until
+		   a re-sync, so `inSync` is false while it is non-empty)
 		   and `foreign` (untagged parameters the Sub-agent does not declare - every untagged one when the Sub-agent is
 		   not found or cannot be read; an input among them is still sent at run time). A parameter whose name the
 		   Sub-agent declares is in neither, whatever its tag: a re-sync adopts it.
