@@ -488,8 +488,8 @@ namespace Clio.Command
 			}
 		}
 
-		//The value is already read; a failed definition read must not take it away, so only the definition fields
-		//are left out.
+		//The value is already read; a definition read the environment failed must not take it away, so only the
+		//definition fields are left out. A defect in clio still fails the get, so it is seen rather than hidden.
 		private SysSettingDefinitionSnapshot TryReadDefinitionForGet(string code) {
 			try {
 				return _sysSettingsManager.GetSysSettingDefinition(code);

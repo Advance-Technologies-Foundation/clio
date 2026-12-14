@@ -93,11 +93,6 @@ public partial class SysSettingsCommand {
 	private SysSettingDefinitionUpdateResult ApplyDefinitionChange(UpdateSysSettingDefinitionArgs args,
 		SysSettingDefinitionSnapshot before) {
 		SysSettingDefinitionWrite merged = MergeDefinition(before, args);
-		if (string.IsNullOrWhiteSpace(merged.Name)) {
-			return DefinitionFailure(SysSettingDefinitionStatuses.InvalidName, before.Code, before,
-				$"Refused to write sys-setting '{Shown(before.Code)}' with a blank name. Nothing was changed.",
-				SysSettingFailureTexts.StoredNameBlankCause, SysSettingFailureTexts.StoredNameBlankRecovery);
-		}
 		string[] changed = DiffDefinition(before, merged);
 		int userOrRoleValueCount = before.ValueRows.Count(row => row.SysAdminUnitId != SysAdminUnitIds.AllEmployees);
 		List<SysSettingDefinitionWarning> warnings = [];
@@ -110,6 +105,12 @@ public partial class SysSettingsCommand {
 			return new SysSettingDefinitionUpdateResult(true, SysSettingDefinitionStatuses.NoChange, before.Code,
 				before.Id, Changed: changed, Before: ToView(before), After: ToView(before),
 				UserOrRoleValueCount: userOrRoleValueCount, Warnings: warnings);
+		}
+		//Only a write sends the name back, so a blank stored name does not stop a request that changes nothing.
+		if (string.IsNullOrWhiteSpace(merged.Name)) {
+			return DefinitionFailure(SysSettingDefinitionStatuses.InvalidName, before.Code, before,
+				$"Refused to write sys-setting '{Shown(before.Code)}' with a blank name. Nothing was changed.",
+				SysSettingFailureTexts.StoredNameBlankCause, SysSettingFailureTexts.StoredNameBlankRecovery);
 		}
 		IReadOnlyList<string> duplicateNameCodes = changed.Contains(NameProperty)
 			? TryFindOtherCodesWithName(merged.Name, before)

@@ -444,6 +444,25 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	}
 
 	[Test]
+	[Description("A dry run whose properties all equal the stored ones answers no-change, scans nothing and writes nothing.")]
+	public void TryUpdateSysSettingDefinition_ShouldReturnNoChange_WhenDryRunAndEveryGivenPropertyIsEqual() {
+		// Arrange
+		ArrangeDefinition(Snapshot());
+
+		// Act
+		SysSettingDefinitionUpdateResult result = _command.TryUpdateSysSettingDefinition(
+			Args(name: "Delivery mode", dryRun: true));
+
+		// Assert
+		result.Status.Should().Be(SysSettingDefinitionStatuses.NoChange,
+			because: "the contract answers no-change when nothing differs, preview or not");
+		result.Changed.Should().BeEmpty(because: "no property differs");
+		_manager.DidNotReceiveWithAnyArgs().FindDefinitionBindings(default, default);
+		_manager.DidNotReceiveWithAnyArgs().FindOtherCodesWithName(default, default);
+		_manager.DidNotReceiveWithAnyArgs().UpdateSysSettingDefinition(default);
+	}
+
+	[Test]
 	[Description("rowsAffected 0 for a setting that is gone after the write is answered not-found.")]
 	public void TryUpdateSysSettingDefinition_ShouldReturnNotFound_WhenRowsAffectedIsZeroAndSettingIsGone() {
 		// Arrange
@@ -910,6 +929,22 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	}
 
 	[Test]
+	[Description("A stored name that is blank in the user's culture does not refuse a request whose flags already have the requested values: nothing is written, so the answer is no-change.")]
+	public void TryUpdateSysSettingDefinition_ShouldReturnNoChange_WhenStoredNameIsBlankAndEveryGivenFlagIsEqual() {
+		// Arrange
+		ArrangeDefinition(Snapshot(name: string.Empty));
+
+		// Act
+		SysSettingDefinitionUpdateResult result = _command.TryUpdateSysSettingDefinition(
+			Args(cacheable: true, personal: false));
+
+		// Assert
+		result.Status.Should().Be(SysSettingDefinitionStatuses.NoChange,
+			because: "an all-equal request answers no-change, and only a write would send the blank name back");
+		_manager.DidNotReceiveWithAnyArgs().UpdateSysSettingDefinition(default);
+	}
+
+	[Test]
 	[Description("A failed duplicate-name lookup leaves duplicate-name-codes null with the duplicate-name-not-checked warning, and the change still succeeds.")]
 	public void TryUpdateSysSettingDefinition_ShouldStillSucceed_WhenDuplicateNameLookupFails() {
 		// Arrange
@@ -1156,6 +1191,22 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 		result.Success.Should().BeTrue(because: "the value was read, as before the definition fields existed");
 		result.Value.Should().Be("Courier", because: "the value is returned");
 		result.Id.Should().BeNull(because: "the definition could not be read");
+	}
+
+	[TestCaseSource(nameof(ClioDefects))]
+	[Description("get-sys-setting fails with a correlation ID when the definition read hits a defect in clio, so the defect is seen rather than hidden behind a value without its definition.")]
+	public void TryGetSysSetting_ShouldFail_WhenDefinitionReadHasADefect(Exception defect) {
+		// Arrange
+		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
+		_manager.GetSysSettingDefinition(Code).Throws(defect);
+
+		// Act
+		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "only an environment read failure keeps the value without the definition");
+		result.Value.Should().BeEmpty(because: "a failed get carries no value");
+		result.CorrelationId.Should().NotBeNullOrWhiteSpace(because: "the failure is reported with an ID the log line repeats");
 	}
 
 	//A write reads the definition three times: first, again just before the write, and back after it. The second
