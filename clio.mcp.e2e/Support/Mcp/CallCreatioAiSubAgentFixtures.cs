@@ -217,7 +217,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 	/// <summary>
 	/// Reads the stored fixture through the designer. A failed read is retried: when two runs reach a fresh stand at
 	/// once (dotnet test runs every target framework in parallel), one can read a Sub-agent the other is still saving,
-	/// and GetSchema then answers a NullReferenceException. The read changes nothing, so replaying it is safe.
+	/// and GetSchema then answers a NullReferenceException. The read changes nothing, so replaying it is safe. Only an
+	/// answer from the designer is retried: a call that got none (a failed login or the client timeout) fails at once.
 	/// </summary>
 	private static async Task<JsonObject> ReadSchemaAsync(DesignerCaller designer, string schemaUId,
 			SubAgentFixture fixture) {
@@ -228,7 +229,7 @@ internal static class CallCreatioAiSubAgentFixtures {
 				["useFullHierarchy"] = false,
 				["cultures"] = new JsonArray(Culture)
 			}, $"reading the Sub-agent {fixture.Code} (attempt {attempt} of {ReadAttempts})");
-			if (answer.Succeeded && answer.Body?["schema"] is JsonObject) {
+			if ((answer.Succeeded && answer.Body?["schema"] is JsonObject) || answer.StatusCode is null) {
 				break;
 			}
 			if (attempt < ReadAttempts) {
