@@ -14,13 +14,13 @@ public enum SchemaConvergenceOutcome {
 	/// <summary>The schema is absent and must be created.</summary>
 	Create,
 
-	/// <summary>The schema already exists in the target package and must be converged: the missing columns are added, any present-but-type-divergent columns are modified to the requested shape, and an inherited lookup whose requested override reference differs from the stored one is redirected.</summary>
+	/// <summary>The schema already exists in the target package and must be converged: the missing columns are added, and an inherited lookup whose requested override reference differs from the stored one is redirected.</summary>
 	Reconcile,
 
 	/// <summary>The schema already exists in the target package and matches the requested shape; no mutation is required.</summary>
 	AlreadySatisfied,
 
-	/// <summary>The requested schema durably collides with an existing schema (different package, or an incompatible parent/kind in the target package).</summary>
+	/// <summary>The requested schema durably collides with an existing schema (different package, or an incompatible parent/kind in the target package), or names an existing column with another type.</summary>
 	Collision
 }
 
@@ -50,8 +50,8 @@ public sealed record SchemaConvergenceTarget(
 /// </summary>
 /// <param name="Outcome">How the operation must converge.</param>
 /// <param name="ColumnsToAdd">The requested columns that are absent on the server and must be added (empty unless <see cref="SchemaConvergenceOutcome.Reconcile"/>).</param>
-/// <param name="ColumnsToModify">Requested columns present on the server with a differing shape; the reconcile write path applies them (via <c>UpdateEntitySchemaCommand</c>) alongside <see cref="ColumnsToAdd"/> to converge the existing column to the requested type.</param>
-/// <param name="CollisionPackageName">The owning package of the colliding schema; set only when <see cref="Outcome"/> is <see cref="SchemaConvergenceOutcome.Collision"/>.</param>
+/// <param name="ColumnsToModify">The redirects of inherited lookups the request overrides; the reconcile write path applies them (via <c>UpdateEntitySchemaCommand</c>) alongside <see cref="ColumnsToAdd"/>. An existing column of another type is never among them: it is a collision.</param>
+/// <param name="CollisionPackageName">The owning package of the colliding schema; set only when <see cref="Outcome"/> is <see cref="SchemaConvergenceOutcome.Collision"/>, and null when only columns collide.</param>
 /// <param name="Error">A user-friendly <c>Error: {message}</c> string; set only when <see cref="Outcome"/> is <see cref="SchemaConvergenceOutcome.Collision"/>.</param>
 public sealed record SchemaConvergencePlan(
 	SchemaConvergenceOutcome Outcome,
@@ -76,14 +76,25 @@ public interface ISchemaConvergenceService {
 
 	/// <summary>
 	/// Reads the current column set of a schema keyed by column name (case-insensitive) for the per-column
-	/// reconcile of an <c>update-entity</c> operation. This is the single server-side column read (1 read/op)
-	/// the update path uses; it never reads existence/package and never issues a mutation. Returns an empty
+	/// reconcile of an <c>update-entity</c> operation. This is the merged view of all packages;
+	/// <see cref="ReadPackageColumns"/> follows only when a File or Binary column is compared. It never reads existence/package and never issues a mutation. Returns an empty
 	/// map when the schema has no columns.
 	/// </summary>
 	/// <param name="environmentName">The environment the read resolves under.</param>
 	/// <param name="schemaName">The schema whose columns are read.</param>
 	/// <returns>The existing columns keyed by name (case-insensitive).</returns>
 	IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> ReadColumns(string environmentName, string schemaName);
+
+	/// <summary>
+	/// Reads the columns of a schema as one package holds them, inherited ones included. Unlike
+	/// <see cref="ReadColumns"/> it tells a File column from a Binary one.
+	/// </summary>
+	/// <param name="environmentName">The environment the read resolves under.</param>
+	/// <param name="packageName">The package that holds the schema.</param>
+	/// <param name="schemaName">The schema whose columns are read.</param>
+	/// <returns>The columns keyed by name (case-insensitive).</returns>
+	IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> ReadPackageColumns(string environmentName,
+		string packageName, string schemaName);
 }
 
 /// <summary>
@@ -158,18 +169,7 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, message);
 		}
 
-		(IReadOnlyList<CreateEntitySchemaColumnArgs> columnsToAdd,
-			IReadOnlyList<UpdateEntitySchemaOperationArgs> columnsToModify, string? overrideError) =
-			ComputeColumnDelta(target, existing.ParentSchemaName, requestedColumns);
-		if (overrideError != null) {
-			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
-				$"Error: {overrideError}");
-		}
-
-		if (columnsToAdd.Count == 0 && columnsToModify.Count == 0) {
-			return new SchemaConvergencePlan(SchemaConvergenceOutcome.AlreadySatisfied, [], [], null, null);
-		}
-		return new SchemaConvergencePlan(SchemaConvergenceOutcome.Reconcile, columnsToAdd, columnsToModify, null, null);
+		return PlanColumns(target, existing, requestedColumns);
 	}
 
 	private EntitySchemaSearchResult? FindExistingSchema(SchemaConvergenceTarget target) {
@@ -206,30 +206,31 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 
 	// An override converges only on a column the schema inherits; an absent or own column of that name is
 	// refused with the create-entity-schema message instead of being added or reported as satisfied.
-	private (IReadOnlyList<CreateEntitySchemaColumnArgs> ColumnsToAdd,
-		IReadOnlyList<UpdateEntitySchemaOperationArgs> ColumnsToModify, string? OverrideError) ComputeColumnDelta(
-			SchemaConvergenceTarget target,
-			string? parentSchemaName,
-			IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns) {
+	private SchemaConvergencePlan PlanColumns(SchemaConvergenceTarget target, EntitySchemaSearchResult existing,
+		IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns) {
 		if (requestedColumns.Count == 0) {
-			return ([], [], null);
+			return new SchemaConvergencePlan(SchemaConvergenceOutcome.AlreadySatisfied, [], [], null, null);
 		}
 
-		IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> existingColumns =
-			ReadColumns(target.EnvironmentName, target.SchemaName);
+		IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> existingColumns = FileColumnTypes.WithStoredTypes(
+			ReadColumns(target.EnvironmentName, target.SchemaName),
+			requestedColumns.Select(column => (column.ResolveName(), column.ResolveType())),
+			() => ReadPackageColumns(target.EnvironmentName, existing.PackageName, target.SchemaName));
 		List<CreateEntitySchemaColumnArgs> columnsToAdd = [];
 		List<UpdateEntitySchemaOperationArgs> columnsToModify = [];
+		List<ColumnTypeCollision> typeCollisions = [];
 		foreach (CreateEntitySchemaColumnArgs column in requestedColumns) {
-			string? columnName = column.ResolveName();
+			string? columnName = column.ResolveName()?.Trim();
 			if (string.IsNullOrWhiteSpace(columnName)) {
 				continue;
 			}
 			existingColumns.TryGetValue(columnName, out EntitySchemaPropertyColumnInfo? existingColumn);
 			if (column.Override == true) {
-				string? overrideError = AddOverrideRedirect(target.SchemaName, parentSchemaName, columnName, column,
+				string? overrideError = AddOverrideRedirect(target.SchemaName, existing.ParentSchemaName, columnName, column,
 					existingColumn, columnsToModify);
 				if (overrideError != null) {
-					return ([], [], overrideError);
+					return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
+						$"Error: {overrideError}");
 				}
 				continue;
 			}
@@ -237,15 +238,23 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 				columnsToAdd.Add(column);
 				continue;
 			}
-			// Present with a differing type is surfaced to the modify delta. Compare by resolved DataValueType
-			// ordinal (not friendly-name string) so a column whose read-back vocabulary diverges from the
-			// request vocabulary (e.g. phoneNumber read back as "42", text50 as ShortText) is not misclassified
-			// as changed and needlessly reconciled on replay.
+			// Compare by resolved DataValueType ordinal (not friendly-name string) so a column whose read-back
+			// vocabulary diverges from the request vocabulary (e.g. text50 read back as ShortText) does not collide
+			// with the request that created it.
 			if (!EntitySchemaDesignerSupport.AreColumnTypesEquivalent(column.ResolveType(), existingColumn.Type)) {
-				columnsToModify.Add(ToModifyOperation(column));
+				typeCollisions.Add(new ColumnTypeCollision(columnName, existingColumn.Type, column.ResolveType()));
 			}
 		}
-		return (columnsToAdd, columnsToModify, null);
+		if (typeCollisions.Count > 0) {
+			// The whole operation is refused, so the caller decides about the type before anything is saved.
+			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], null,
+				$"Error: column collision on schema '{target.SchemaName}': {ColumnTypeCollision.Describe(typeCollisions)}. "
+				+ "This operation changed nothing. A create never changes the type of an existing column. To change it, "
+				+ "send an 'update-entity' operation with an explicit 'modify' action, or use a different column name.");
+		}
+		return columnsToAdd.Count == 0 && columnsToModify.Count == 0
+			? new SchemaConvergencePlan(SchemaConvergenceOutcome.AlreadySatisfied, [], [], null, null)
+			: new SchemaConvergencePlan(SchemaConvergenceOutcome.Reconcile, columnsToAdd, columnsToModify, null, null);
 	}
 
 	// An override item carries no type; it converges on the inherited column's reference schema only: a title
@@ -274,10 +283,23 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 	public IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> ReadColumns(string environmentName, string schemaName) {
 		// Merged/effective view (no package supplied): columns from every package layer, so a column
 		// present in a lower layer is not misclassified as absent and re-added.
-		GetEntitySchemaPropertiesOptions options = new() {
+		return ReadColumns(new GetEntitySchemaPropertiesOptions {
 			Environment = environmentName,
 			SchemaName = schemaName
-		};
+		});
+	}
+
+	/// <inheritdoc/>
+	public IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> ReadPackageColumns(string environmentName,
+		string packageName, string schemaName) {
+		return ReadColumns(new GetEntitySchemaPropertiesOptions {
+			Environment = environmentName,
+			Package = packageName,
+			SchemaName = schemaName
+		});
+	}
+
+	private Dictionary<string, EntitySchemaPropertyColumnInfo> ReadColumns(GetEntitySchemaPropertiesOptions options) {
 		GetEntitySchemaPropertiesCommand command = commandResolver.Resolve<GetEntitySchemaPropertiesCommand>(options);
 		EntitySchemaPropertiesInfo properties = command.GetSchemaProperties(options);
 		Dictionary<string, EntitySchemaPropertyColumnInfo> columns = new(StringComparer.OrdinalIgnoreCase);
@@ -307,15 +329,5 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			Action: "modify",
 			ColumnName: column.ResolveName() ?? string.Empty,
 			ReferenceSchemaName: column.ResolveReferenceSchemaName()?.Trim());
-	}
-
-	private static UpdateEntitySchemaOperationArgs ToModifyOperation(CreateEntitySchemaColumnArgs column) {
-		return new UpdateEntitySchemaOperationArgs(
-			Action: "modify",
-			ColumnName: column.ResolveName() ?? string.Empty,
-			Type: column.ResolveType(),
-			ReferenceSchemaName: column.ResolveReferenceSchemaName(),
-			IsRequired: column.ResolveRequired(),
-			Cloneable: column.Cloneable);
 	}
 }
