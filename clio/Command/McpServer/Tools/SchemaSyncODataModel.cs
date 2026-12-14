@@ -228,14 +228,14 @@ internal static class SchemaSyncODataExpectations {
 
 	/// <summary>
 	/// The change of a create-lookup/create-entity that succeeded: the entity must answer with Id and every
-	/// requested column; the columns a reconcile retyped in place cannot be confirmed by a read.
+	/// requested column; the inherited lookups a reconcile redirected cannot be confirmed by a read.
 	/// </summary>
 	/// <param name="entity">The schema name.</param>
 	/// <param name="changedModel">Whether this call created or reconciled the schema.</param>
 	/// <param name="columns">The requested columns as (name, type).</param>
-	/// <param name="retypedInPlace">The existing columns a reconcile modified.</param>
+	/// <param name="redirected">The inherited lookups a reconcile redirected.</param>
 	internal static SchemaSyncODataChange ForCreate(string entity, bool changedModel,
-		IEnumerable<(string? Name, string? Type)> columns, IEnumerable<string> retypedInPlace) {
+		IEnumerable<(string? Name, string? Type)> columns, IEnumerable<string> redirected) {
 		List<SchemaSyncODataColumnStep> steps = [new(SchemaSyncODataColumnKind.Present, "Id", "Id")];
 		foreach ((string? name, string? type) in columns) {
 			if (!string.IsNullOrWhiteSpace(name)) {
@@ -243,7 +243,7 @@ internal static class SchemaSyncODataExpectations {
 					ToODataProperty(name, type)));
 			}
 		}
-		steps.AddRange(retypedInPlace.Select(name => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Unverified, name)));
+		steps.AddRange(redirected.Select(name => new SchemaSyncODataColumnStep(SchemaSyncODataColumnKind.Unverified, name)));
 		return new SchemaSyncODataChange(entity, changedModel, steps);
 	}
 

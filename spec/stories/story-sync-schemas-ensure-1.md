@@ -60,8 +60,9 @@ current unconditional `CreateEntitySchemaCommand.Execute` + reactive `TryGetColl
   lookup (e.g. a `BaseEntity`-derived entity vs. a `BaseLookup`) is ALSO a collision — never silently
   reconciled with lookup columns + a forced `EnsureLookupRegistration`. Name/package comparison uses
   `OrdinalIgnoreCase` (matches the existing `TryGetCollisionInfo` behavior, `SchemaSyncTool.cs:294`).
-  Column-shape incompatibility is a per-column concern (handled in Story 2), not a schema-level
-  collision here. **Known limitation:** `FindSchemas` filters `ManagerName == "EntitySchemaManager"`,
+  Column-shape incompatibility is a per-column concern, not a schema-level collision here. **Changed
+  2026-12-13 (issue #2119):** a create that names an existing column with another type is a column
+  collision that changes nothing; it no longer goes to Story 2's modify path. **Known limitation:** `FindSchemas` filters `ManagerName == "EntitySchemaManager"`,
   so a same-named schema under a different manager (e.g. a source-code schema) is invisible to this gate.
 - Reconcile column-add write path: adding the missing columns to an *existing* schema reuses
   `UpdateEntitySchemaCommand`'s add-column operation (`CreateEntitySchemaColumnArgs`) — the same
@@ -91,7 +92,7 @@ Pattern to follow: existing DI service + interface registration in `BindingsModu
 
 | Type | What to test | File |
 |------|-------------|------|
-| Unit `[Category("Unit")]` | classifier outcomes: absent → Create; in-target-package-subset → Reconcile(ColumnsToAdd); in-target-package-identical → AlreadySatisfied; cross-package → Collision; column-type mismatch surfaced to Story 2's modify path (not a schema collision) | `clio.tests/Command/McpServer/SchemaConvergenceServiceTests.cs` (new) |
+| Unit `[Category("Unit")]` | classifier outcomes: absent → Create; in-target-package-subset → Reconcile(ColumnsToAdd); in-target-package-identical → AlreadySatisfied; cross-package → Collision; column-type mismatch → column Collision without a package (issue #2119) | `clio.tests/Command/McpServer/SchemaConvergenceServiceTests.cs` (new) |
 | Unit `[Category("Unit")]` | `ExecuteCreateSchema` wiring: created/reconciled/already-satisfied/collision outcomes; `EnsureLookupRegistration` runs on already-exists path; collision → `success:false` + `Error:` + stop-on-first-failure | `clio.tests/Command/McpServer/SchemaSyncToolTests.cs` |
 | Unit (recompile sweep) | The new `ISchemaConvergenceService` ctor dependency breaks compilation of ALL existing `SchemaSyncToolTests` cases (~40). Story 1 explicitly OWNS updating/recompiling that fixture (target-typed `new()` or DI-resolved ctor + a default fake convergence service), not just adding new tests. | `clio.tests/Command/McpServer/SchemaSyncToolTests.cs` |
 | E2E `[Category("E2E")]` | Deferred to Story 5 (consolidated `SchemaSyncToolE2ETests`, real `mcp-server`, NOT in CI) | `clio.mcp.e2e/` |

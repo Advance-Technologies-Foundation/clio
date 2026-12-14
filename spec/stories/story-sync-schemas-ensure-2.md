@@ -33,7 +33,7 @@ not name are never disturbed
 - [ ] **AC-05** — Given an `update-entity` op requesting columns that are already present and identical, when the batch runs, then no mutation is issued for those columns and the op is `success: true` with `outcome: already-satisfied`.
 - [ ] **AC-06** — Given an `update-entity` op with a `remove` for a column that is already absent, when the batch runs, then the op treats it as "ensure absent" and returns `success: true`.
 - [ ] **AC-07** — Given an `update-entity` op, when it runs, then columns not named in the request remain unchanged (additive per-column ensure; no full-reconcile deletion — OQ-02 out of scope).
-- [ ] **AC-FR04** — Given a requested column absent on the server, it is added; given a requested column present but different (e.g. type differs), it is modified; the emitted mutation set equals exactly the computed delta (`outcome: reconciled`).
+- [ ] **AC-FR04** — Given a requested column absent on the server, it is added; given an explicit `modify` of a present column, it is modified (an `add` naming another type is a collision, see FR-04); the emitted mutation set equals exactly the computed delta (`outcome: reconciled`).
 - [ ] **AC-FR06** — Given the reconcile path, when it runs, then the column detail read goes through `IApplicationClient` server-side inside the single batch call under the held lock — no new MCP round-trip, no new backend endpoint (1 read/op for `update-entity`).
 - [ ] **AC-ERR** — Given an incompatible per-column modify-conflict, the per-op result carries `success: false` with a user-friendly `Error: {message}` and stop-on-first-failure is preserved.
 
@@ -47,13 +47,13 @@ introduced in Story 1 (this story depends on Story 1).
   `EntitySchemaPropertyColumnInfo` (`Name`, `Type`, `Required`, `ReferenceSchemaName`, `Source`).
 - Per-column reconcile:
   - requested column absent → add (existing add path / `CreateEntitySchemaColumnArgs`);
-  - requested column present but different → modify (`UpdateEntitySchemaOperationArgs`);
+  - requested column present but different → an explicit `modify` is sent (`UpdateEntitySchemaOperationArgs`), an `add` collides;
   - requested column present and identical → no-op;
   - requested `remove` and column absent → success (ensure-absent); present → issue remove.
 - Emit ONLY the delta. Columns not named in the request are left untouched — do NOT compute a
   full-reconcile "make column set exactly equal request" (A-04; would delete user columns = data loss).
 - Set the `outcome` discriminator on the per-op result (`reconciled` / `already-satisfied`).
-- A per-column type/shape conflict is a modify-conflict here, surfaced as `Error: {message}` — NOT a
+- A `modify` the backend rejects is a modify-conflict here, surfaced as `Error: {message}` — NOT a
   whole-schema collision (that gate is Story 1, package-match only).
 
 Key file: `clio/Command/McpServer/Tools/SchemaSyncTool.cs` (`ExecuteUpdateEntity`), reusing

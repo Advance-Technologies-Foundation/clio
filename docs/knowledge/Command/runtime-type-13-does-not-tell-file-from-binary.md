@@ -3,6 +3,7 @@ description: the runtime entity schema reports both File and Binary columns as d
 applies-to:
   - clio/Command/BindingBinaryColumnTypeResolver.cs
   - clio/Command/DataBindingColumnRules.cs
+  - clio/Command/McpServer/Tools/FileColumnTypes.cs
 ticket: ENG-109311
 date: 2026-12-10
 ---
@@ -19,6 +20,8 @@ A stored column keeps its stored type UId.
 **What breaks if you ignore it** - mapping 13 to a single UId declares every File column as Binary, or the reverse. On
 the DB path the platform ignores the sent type UId (see
 [`savebinding-ignores-the-column-type-uid-it-is-sent.md`](savebinding-ignores-the-column-type-uid-it-is-sent.md)),
-but the local `create-data-binding` writes the UId into `descriptor.json` as is. The designer read itself refuses an
+but the local `create-data-binding` writes the UId into `descriptor.json` as is. A comparison of column types on this read
+takes a File column for another type, so `sync-schemas` then reads the package for those columns
+(`FileColumnTypes`). The designer read itself refuses an
 empty package UId (HTTP 400 on a .NET Framework stand); see
 [`designer-read-in-a-package-context-is-not-a-closure-view.md`](designer-read-in-a-package-context-is-not-a-closure-view.md).
