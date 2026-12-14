@@ -112,11 +112,15 @@ public partial class SysSettingsCommand {
 				$"Refused to write sys-setting '{Shown(before.Code)}' with a blank name. Nothing was changed.",
 				SysSettingFailureTexts.StoredNameBlankCause, SysSettingFailureTexts.StoredNameBlankRecovery);
 		}
-		IReadOnlyList<string> duplicateNameCodes = changed.Contains(NameProperty)
-			? TryFindOtherCodesWithName(merged.Name, before)
-			: [];
-		IReadOnlyList<SysSettingBindingView> bindings = TryFindDefinitionBindings(before);
-		warnings.AddRange(DescribeDefinitionChange(before, merged, changed, userOrRoleValueCount,
+		//null, not empty, tells the caller a scan could not read the environment: the result and the warnings keep
+		//"not checked" apart from "none found".
+		IReadOnlyList<string> duplicateNameCodes = [];
+		if (changed.Contains(NameProperty) && !TryFindOtherCodesWithName(merged.Name, before, out duplicateNameCodes)) {
+			duplicateNameCodes = null;
+		}
+		IReadOnlyList<SysSettingBindingView> bindings =
+			TryFindDefinitionBindings(before, out IReadOnlyList<SysSettingBindingView> found) ? found : null;
+		warnings.AddRange(DescribeDefinitionChange(merged, changed, userOrRoleValueCount,
 			duplicateNameCodes, bindings));
 		if (args.DryRun == true) {
 			return new SysSettingDefinitionUpdateResult(true, SysSettingDefinitionStatuses.Preview, before.Code,
@@ -157,10 +161,10 @@ public partial class SysSettingsCommand {
 			return SavedButNotReadBack(before, ex);
 		}
 		if (after is null || !WrittenAsRequested(after, merged, args)) {
-			return DefinitionFailure(SysSettingDefinitionStatuses.ReadBackMismatch, before.Code, before,
+			return DefinitionProviderFailure(SysSettingDefinitionStatuses.ReadBackMismatch, before,
 				$"The definition of sys-setting '{Shown(before.Code)}' reads back differently from what was written.",
 				after is null ? SysSettingFailureTexts.ReadBackMissingCause : SysSettingFailureTexts.ReadBackMismatchCause,
-				SysSettingFailureTexts.ReadBackMismatchRecovery, SysSettingErrorCategories.ProviderFailure, after);
+				SysSettingFailureTexts.ReadBackMismatchRecovery, after);
 		}
 		bool valueUnchanged = SameValueRows(current.ValueRows, after.ValueRows);
 		if (!valueUnchanged) {
@@ -188,11 +192,10 @@ public partial class SysSettingsCommand {
 		}
 		return SameDefinition(before, current)
 			? null
-			: DefinitionFailure(SysSettingDefinitionStatuses.Failed, before.Code, before,
+			: DefinitionProviderFailure(SysSettingDefinitionStatuses.Failed, before,
 				$"Sys-setting '{Shown(before.Code)}' was changed by someone else while clio checked it. Nothing was changed.",
 				SysSettingFailureTexts.DefinitionChangedConcurrentlyCause,
-				SysSettingFailureTexts.DefinitionChangedConcurrentlyRecovery, SysSettingErrorCategories.ProviderFailure,
-				current);
+				SysSettingFailureTexts.DefinitionChangedConcurrentlyRecovery, current);
 	}
 
 	private SysSettingDefinitionUpdateResult RefuseDeletedDefinition(SysSettingDefinitionSnapshot before) =>
@@ -337,42 +340,43 @@ public partial class SysSettingsCommand {
 			return null;
 		}
 		if (response.RowsAffected != 0) {
-			return DefinitionFailure(SysSettingDefinitionStatuses.Failed, before.Code, before,
+			return DefinitionProviderFailure(SysSettingDefinitionStatuses.Failed, before,
 				$"Failed {DefinitionOperationLabel}: the environment did not confirm the change to sys-setting '{Shown(before.Code)}'.",
-				SysSettingFailureTexts.DefinitionUnexpectedRowsCause, SysSettingFailureTexts.DefinitionNotSavedRecovery,
-				SysSettingErrorCategories.ProviderFailure);
+				SysSettingFailureTexts.DefinitionUnexpectedRowsCause, SysSettingFailureTexts.DefinitionNotSavedRecovery);
 		}
 		SysSettingDefinitionSnapshot now = _sysSettingsManager.GetSysSettingDefinition(before.Code);
 		return now is null
 			? RefuseDeletedDefinition(before)
-			: DefinitionFailure(SysSettingDefinitionStatuses.Failed, before.Code, before,
+			: DefinitionProviderFailure(SysSettingDefinitionStatuses.Failed, before,
 				$"Failed {DefinitionOperationLabel}: the environment did not save the change to sys-setting '{Shown(before.Code)}'.",
-				SysSettingFailureTexts.DefinitionNotSavedCause, SysSettingFailureTexts.DefinitionNotSavedRecovery,
-				SysSettingErrorCategories.ProviderFailure, now);
+				SysSettingFailureTexts.DefinitionNotSavedCause, SysSettingFailureTexts.DefinitionNotSavedRecovery, now);
 	}
 
 	/// <summary>
 	/// Lists the package bindings that ship the definition, with whether each package can be changed here.
 	/// </summary>
-	/// <returns>The bindings; <see langword="null"/> when they could not be read. A failed scan does not fail the
-	/// change: the binding list is a fact for the caller, not a precondition.</returns>
-	private IReadOnlyList<SysSettingBindingView> TryFindDefinitionBindings(SysSettingDefinitionSnapshot before) {
+	/// <returns>Whether the bindings could be read; <paramref name="found"/> is empty when they could not. A failed
+	/// scan does not fail the change: the binding list is a fact for the caller, not a precondition.</returns>
+	private bool TryFindDefinitionBindings(SysSettingDefinitionSnapshot before,
+		out IReadOnlyList<SysSettingBindingView> found) {
+		found = [];
 		try {
 			IReadOnlyList<SysSettingDefinitionBinding> bindings =
 				_sysSettingsManager.FindDefinitionBindings(before.Id, before.Code);
 			if (bindings.Count == 0) {
-				return [];
+				return true;
 			}
 			string systemMaintainer = TryReadSystemMaintainer();
-			return bindings
+			found = bindings
 				.Select(binding => new SysSettingBindingView(binding.PackageName, binding.BindingName,
 					_packageEditability.Evaluate(binding.PackageName, binding.Maintainer,
 						binding.InstallType ?? PackageEditabilityCheck.UnknownInstallType, systemMaintainer).IsEditable,
 					binding.Unverified))
 				.ToArray();
+			return true;
 		} catch (Exception ex) when (IsEnvironmentReadFailure(ex)) {
 			_logger.WriteDebug($"The package bindings of sys-setting '{Shown(before.Code)}' could not be read ({ex.GetType().Name}).");
-			return null;
+			return false;
 		}
 	}
 
@@ -390,14 +394,17 @@ public partial class SysSettingsCommand {
 	/// <summary>
 	/// Lists the codes of other settings with the new name.
 	/// </summary>
-	/// <returns>The codes; <see langword="null"/> when they could not be read. Like the binding scan, a failed
-	/// lookup does not fail the change: a duplicate name is a warning, not a refusal.</returns>
-	private IReadOnlyList<string> TryFindOtherCodesWithName(string name, SysSettingDefinitionSnapshot before) {
+	/// <returns>Whether the codes could be read; <paramref name="codes"/> is empty when they could not. Like the
+	/// binding scan, a failed lookup does not fail the change: a duplicate name is a warning, not a refusal.</returns>
+	private bool TryFindOtherCodesWithName(string name, SysSettingDefinitionSnapshot before,
+		out IReadOnlyList<string> codes) {
 		try {
-			return _sysSettingsManager.FindOtherCodesWithName(name, before.Id);
+			codes = _sysSettingsManager.FindOtherCodesWithName(name, before.Id);
+			return true;
 		} catch (Exception ex) when (IsEnvironmentReadFailure(ex)) {
 			_logger.WriteDebug($"The other sys-settings named like '{Shown(before.Code)}' could not be read ({ex.GetType().Name}).");
-			return null;
+			codes = [];
+			return false;
 		}
 	}
 
@@ -428,7 +435,7 @@ public partial class SysSettingsCommand {
 	}
 
 	private static IEnumerable<SysSettingDefinitionWarning> DescribeDefinitionChange(
-		SysSettingDefinitionSnapshot before, SysSettingDefinitionWrite merged, string[] changed,
+		SysSettingDefinitionWrite merged, string[] changed,
 		int userOrRoleValueCount, IReadOnlyList<string> duplicateNameCodes,
 		IReadOnlyList<SysSettingBindingView> bindings) {
 		if (changed.Contains(NameProperty) || changed.Contains(DescriptionProperty)) {
@@ -488,11 +495,21 @@ public partial class SysSettingsCommand {
 	}
 
 	private SysSettingDefinitionUpdateResult DefinitionFailure(string status, string code,
-		SysSettingDefinitionSnapshot before, string error, string cause, string recovery,
-		string category = SysSettingErrorCategories.Validation, SysSettingDefinitionSnapshot after = null) {
-		SysSettingFailure failure = new(error, category, cause, recovery, _correlationIds.New());
+		SysSettingDefinitionSnapshot before, string error, string cause, string recovery) =>
+		DefinitionFailureResult(status, before?.Code ?? code, before, null,
+			new SysSettingFailure(error, SysSettingErrorCategories.Validation, cause, recovery, _correlationIds.New()));
+
+	//Reached only after the definition was read, so the code is the stored one and the environment, not the request,
+	//is what failed.
+	private SysSettingDefinitionUpdateResult DefinitionProviderFailure(string status, SysSettingDefinitionSnapshot before,
+		string error, string cause, string recovery, SysSettingDefinitionSnapshot after = null) =>
+		DefinitionFailureResult(status, before.Code, before, after,
+			new SysSettingFailure(error, SysSettingErrorCategories.ProviderFailure, cause, recovery, _correlationIds.New()));
+
+	private SysSettingDefinitionUpdateResult DefinitionFailureResult(string status, string code,
+		SysSettingDefinitionSnapshot before, SysSettingDefinitionSnapshot after, SysSettingFailure failure) {
 		_failures.LogFailureLine(failure);
-		return new SysSettingDefinitionUpdateResult(false, status, before?.Code ?? code ?? string.Empty, before?.Id,
+		return new SysSettingDefinitionUpdateResult(false, status, code ?? string.Empty, before?.Id,
 			Before: ToView(before), After: ToView(after), Error: failure.Error, ErrorCategory: failure.Category,
 			Cause: failure.Cause, RecoveryAction: failure.RecoveryAction, CorrelationId: failure.CorrelationId);
 	}

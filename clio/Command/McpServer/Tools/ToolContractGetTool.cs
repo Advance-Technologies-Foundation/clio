@@ -8152,7 +8152,7 @@ internal static class ToolContractCatalog {
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(SysSettingIdFieldName, StringType, "The setting's Id. This and the definition fields below are absent when no setting has the code."),
 				Field("name", StringType, "Display name, in the connected user's profile culture."),
-				Field("description", StringType, "Description, in the connected user's profile culture; empty when none."),
+				Field(DescriptionFieldName, StringType, "Description, in the connected user's profile culture; empty when none."),
 				Field(SysSettingValueTypeFieldName, StringType, "Stored value type, for example Text, Integer or Lookup."),
 				Field("reference-schema-name", StringType, "The Lookup's entity schema; absent for other types."),
 				Field("is-cacheable", BooleanType, "Whether Creatio caches the value."),
@@ -8233,7 +8233,7 @@ internal static class ToolContractCatalog {
 					Field("name", StringType, "Display name of the sys-setting."),
 					Field(SysSettingValueTypeFieldName, StringType, "Value type. Creatio internal name: Text, ShortText, MediumText, LongText, SecureText, MaxSizeText, Boolean, DateTime, Date, Time, Integer, Money, Float, Lookup, Binary. Aliases: Currency = Money, Decimal = Float. Binary stores opaque bytes: upload via update-sys-setting value-file-path and download via clio-run command=download-sys-setting-file with a required absolute file-name."),
 					Field(SysSettingValueFieldName, StringType, "Optional initial All-Users default value applied via update-sys-setting after creation."),
-					Field("description", StringType, "Optional description text."),
+					Field(DescriptionFieldName, StringType, "Optional description text."),
 					Field("is-cacheable", BooleanType, "Whether the setting is cacheable. Defaults to true."),
 					Field("is-personal", BooleanType, "Whether the setting stores per-user values. Defaults to false."),
 					Field(ReferenceSchemaNameFieldName, StringType, "Entity schema name for the lookup target. Required when value-type-name is 'Lookup' (e.g., 'Contact', 'UsrPhoneFormat').")
@@ -8349,7 +8349,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(SysSettingCodeFieldName, StringType, "Code of an existing sys-setting."),
 					Field("name", StringType, "New display name; blank is refused (invalid-name). Omit to keep it."),
-					Field("description", StringType, "New description; an empty string clears it. Omit to keep it."),
+					Field(DescriptionFieldName, StringType, "New description; an empty string clears it. Omit to keep it."),
 					Field("is-cacheable", BooleanType, "New caching flag. Omit to keep it."),
 					Field("is-personal", BooleanType, "New 'save value for current user' flag. Omit to keep it."),
 					Field(DryRunFieldName, BooleanType, "true returns status preview with the merged after, changed, the facts and the warnings (no-change when nothing differs), and writes nothing.")

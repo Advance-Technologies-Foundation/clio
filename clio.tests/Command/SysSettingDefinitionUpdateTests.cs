@@ -705,6 +705,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 			Args(overflow: new() { ["value-type-name"] = "Text" }));
 
 		// Assert
+		result.CorrelationId.Should().NotBeNullOrWhiteSpace(because: "the refusal carries the ID its log line repeats");
 		_logger.Received(1).WriteError(Arg.Is<string>(line => line.Contains(result.CorrelationId)));
 	}
 
