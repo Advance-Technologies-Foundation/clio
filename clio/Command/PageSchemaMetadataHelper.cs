@@ -900,7 +900,7 @@ namespace Clio.Command {
 
 		/// <summary>
 		/// Reads the <c>SysSchema</c> rows named <paramref name="schemaName"/> across every package, layer and manager
-		/// type. Zero rows is a normal answer, not an error; an error means the query was rejected or no answer arrived, so a caller that must
+		/// type. Zero rows is a normal answer, not an error; an error means the query was rejected, no answer arrived, or the reply carried no rows array, so a caller that must
 		/// not miss a duplicate treats it as a failed check.
 		/// </summary>
 		/// <param name="rowCount">The most rows to return; <see cref="AllRows"/> returns them all.</param>
@@ -916,7 +916,7 @@ namespace Clio.Command {
 				[ColumnsKey] = BuildColumnSelection(columns),
 				[RowCountKey] = rowCount
 			};
-			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
 			if (transportError is not null)
 				return (null, transportError);
 			if (!success)

@@ -144,9 +144,29 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 	}
 
 	[Test]
+	[Description("A name reply that reports success without a rows array is an unanswered check, so the create stops before the save.")]
+	public void TryCreate_ShouldNotSave_WhenTheNameReplyHasNoRowsArray() {
+		// Arrange
+		_nameResponse = () => """{"success": true}""";
+		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
+
+		// Act
+		bool result = _command.TryCreate(options, out ClientUnitSchemaCreateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "a reply without a rows array does not prove that the name is free");
+		response.Error.Should().NotBeNullOrWhiteSpace(because: "the unanswered check must be reported");
+		_postedUrls.Should().NotContain(url => url.EndsWith("/SaveSchema", StringComparison.Ordinal),
+			because: "an unanswered name check must not reach the save request");
+	}
+
+	[Test]
 	[Description("A create checks the name, saves, reads the new module back by its UId, checks the name again, and returns the UId, the package UId and the read-back checksum.")]
 	public void TryCreate_ShouldSaveThenReadBackByUId_AndReturnUIdAndChecksum() {
 		// Arrange
+		_nameResponse = () => _calls.Contains("save")
+			? $$"""{"success": true, "rows": [{"UId": "{{_savedUId}}"}]}"""
+			: """{"success": true, "rows": []}""";
 		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
 
 		// Act
@@ -180,8 +200,8 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 		// Assert
 		result.Should().BeFalse(because: "two modules now share the name");
 		response.SchemaUId.Should().Be(_savedUId, because: "the created module's UId must be reported so it can be found");
-		response.Error.Should().Contain(OtherUId, because: "the error must name the other module");
-		response.Error.Should().Contain(_savedUId, because: "the error must name the created module");
+		response.Error.Should().Contain($"also exists with schemaUId {OtherUId} in another package", because: "the error must name only the other module as the duplicate");
+		response.Error.Should().Contain($"The new module was created with schemaUId={_savedUId}", because: "the error must keep the created module apart from the duplicate");
 		_postedUrls.Count(url => url.EndsWith("/SaveSchema", StringComparison.Ordinal)).Should().Be(1,
 			because: "the create saves once and never retries the save");
 		_postedUrls.Should().NotContain(url => url.Contains("Delete", StringComparison.OrdinalIgnoreCase),
