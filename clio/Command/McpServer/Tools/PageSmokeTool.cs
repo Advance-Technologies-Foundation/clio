@@ -137,10 +137,8 @@ public sealed class PageSmokeTool(
 		}
 	}
 
-	// An absent mode is detected; a present one is trimmed and compared in lower case, so an empty value is refused as unknown.
 	private static string NormalizeMode(string mode) => mode?.Trim().ToLowerInvariant();
 
-	// An explicit mode is used as given; without one the page is looked up once on the environment.
 	private static PageSmokeModeDecision ResolveMode(IToolCommandResolver commandResolver, PageSmokeArgs args, string page) {
 		string explicitMode = NormalizeMode(args.Mode);
 		if (explicitMode is not null) {

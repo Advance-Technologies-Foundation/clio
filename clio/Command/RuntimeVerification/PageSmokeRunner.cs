@@ -278,7 +278,6 @@ internal sealed class PageSmokeRunner(
 		AuthenticatedBrowserLauncher.BuildShellUrl(environment) + "#Card/" + page
 		+ (recordId is null ? "/add" : "/edit/" + recordId);
 
-	// A list page is opened on the Shell's section route; the route carries no record.
 	internal static string BuildSectionUrl(EnvironmentSettings environment, string page) =>
 		AuthenticatedBrowserLauncher.BuildShellUrl(environment) + "#Section/" + page;
 
