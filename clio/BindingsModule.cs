@@ -608,6 +608,7 @@ public class BindingsModule {
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
 		services.AddTransient<IPageBaselineGuard, PageBaselineGuard>();
 		services.AddTransient<IPageLayerInspector, PageLayerInspector>();
+		services.AddTransient<IPageReplacingParentGuard, PageReplacingParentGuard>();
 		// Owns the persisted-resource-key read for one logical page write. Transient is deliberate: the
 		// caching scope is flow-local and STATIC inside the implementation, so the page tools (resolved
 		// from this container) and PageUpdateCommand (resolved from a SEPARATE per-tenant container built
@@ -889,6 +890,7 @@ public class BindingsModule {
 		services.AddTransient<RequestInfoToFileTool>();
 		services.AddTransient<BuildThemeTool>();
 		services.AddTransient<AdviseThemePaletteTool>();
+		services.AddTransient<ResolveColumnTypesTool>();
 		services.AddTransient<ClearThemesCacheTool>();
 		services.AddTransient<ListThemesTool>();
 		services.AddTransient<GetThemeTool>();
@@ -989,6 +991,7 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeMaintenanceClient, DataForgeMaintenanceClient>();
 		services.AddTransient<IRuntimeEntitySchemaReader, RuntimeEntitySchemaReader>();
 		services.AddTransient<IODataBuildGate, ODataBuildGate>();
+		services.AddTransient<IODataModelFreshnessCheck, ODataModelFreshnessCheck>();
 		services.AddTransient<IEntitySchemaPublisher, EntitySchemaPublisher>();
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();

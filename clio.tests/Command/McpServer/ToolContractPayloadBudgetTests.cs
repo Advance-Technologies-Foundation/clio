@@ -5,6 +5,8 @@ using System.Text.Json;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using Clio.Project.NuGet;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -224,6 +226,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
 	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
 	// "a local binding", as its siblings say). Measured 18683, 5 under.
+	// resolve-column-types, one more long-tail tool and line with the purpose "Resolves column type texts.": measured
+	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
+	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
+	// Measured 18686, 2 under.
 	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
 	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
 	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
@@ -819,6 +825,23 @@ public sealed class ToolContractPayloadBudgetTests {
 			typeof(SchemaSyncTool).Assembly,
 			featureToggle,
 			JsonSerializerOptions.Default);
-		return new ToolContractGetTool(registry);
+		return new ToolContractGetTool(registry, bundledPackageCatalog: UnreadableBundledPackageCatalog());
+	}
+
+	// The install tools' contracts carry an `installs` field at serve time (ToolContractInstalls). It is measured
+	// at its largest: an unreadable archive, whose diagnosis names the full path clio expected it at.
+	private static IBundledPackageCatalog UnreadableBundledPackageCatalog() {
+		IBundledPackageCatalog catalog = Substitute.For<IBundledPackageCatalog>();
+		catalog.IsBundled(Arg.Any<string>()).Returns(true);
+		catalog.TryGetVersion(Arg.Any<string>(), out Arg.Any<PackageVersion>(), out Arg.Any<string>())
+			.Returns(call => {
+				string packageName = call.Arg<string>();
+				call[1] = null;
+				call[2] = $"This clio installation does not carry the bundled {packageName} archive - it was expected "
+					+ $"at '/home/a-fairly-long-user-name/.dotnet/tools/.store/clio/8.1.0.173/clio/8.1.0.173/tools/net10.0/any/{packageName}/{packageName}.gz'. "
+					+ "Reinstall or update clio itself.";
+				return false;
+			});
+		return catalog;
 	}
 }

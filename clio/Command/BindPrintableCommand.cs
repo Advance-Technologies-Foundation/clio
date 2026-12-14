@@ -49,6 +49,15 @@ public sealed record BoundPrintable(
 	[property: JsonPropertyName("table-part-count")] int TablePartCount,
 	[property: JsonPropertyName("template-sha256")] string TemplateSha256);
 
+/// <summary>A printable that was already in a report binding this call re-saved; the save carries it again.</summary>
+/// <param name="Id">The printable id.</param>
+/// <param name="Caption">The printable caption.</param>
+/// <param name="TemplateSha256">The SHA-256 (lowercase hex) of the template file the binding now stores for it.</param>
+public sealed record CarriedPrintable(
+	[property: JsonPropertyName("id")] Guid Id,
+	[property: JsonPropertyName("caption")] string Caption,
+	[property: JsonPropertyName("template-sha256")] string TemplateSha256);
+
 /// <summary>The binding pair of one entity.</summary>
 /// <param name="Entity">The entity.</param>
 /// <param name="ReportBinding">The <c>SysModuleReport</c> binding name.</param>
@@ -65,7 +74,15 @@ public sealed record EntityPrintableBinding(
 	[property: JsonPropertyName("printables")] IReadOnlyList<BoundPrintable> Printables,
 	[property: JsonPropertyName("bound-printable-count")] int BoundPrintableCount,
 	[property: JsonPropertyName("report-modified-on-utc")] string? ReportModifiedOnUtc,
-	[property: JsonPropertyName("table-modified-on-utc")] string? TableModifiedOnUtc);
+	[property: JsonPropertyName("table-modified-on-utc")] string? TableModifiedOnUtc) {
+
+	/// <summary>
+	/// The printables the report binding already held that this call did not select. The save re-snapshots them too,
+	/// so the package ships their current template and an install updates them; they passed the same template checks.
+	/// </summary>
+	[JsonPropertyName("carried-printables")]
+	public IReadOnlyList<CarriedPrintable> CarriedPrintables { get; init; } = [];
+}
 
 /// <summary>What <c>bind-printable</c> saved.</summary>
 /// <param name="Package">The target package.</param>
@@ -97,8 +114,10 @@ public sealed class PrintableBindingException(string message) : InvalidOperation
 /// of the entity is reused, and is reset to install type 0, key <c>Id</c> and the D5 marks. A binding created by this
 /// call is deleted when a later step fails; one that existed before is kept, and the failure says so. A caller's
 /// cancellation is honored until the first save and ignored from then on; the CLI command and the MCP tool pass none, so
-/// for them the call runs to its end or until the MCP host stops the worker. Concurrent runs on one package are
-/// last-writer-wins.</para>
+/// for them the call runs to its end unless its process ends (the MCP tool runs in the server process, which sets it no
+/// time limit; a client that restarts the server ends it). Saving a
+/// report binding re-snapshots every printable it holds, so the printables it already held pass the template checks
+/// too and are listed as carried. Concurrent runs on one package are last-writer-wins.</para>
 /// </remarks>
 public interface IPrintableBinder {
 
@@ -167,9 +186,12 @@ internal sealed class PrintableBinder(
 		(PrintablePackageInfo target, CallScope call, List<EntityPlan> plans, Dictionary<Guid, string> templateHashes,
 			IReadOnlyList<string> dependenciesBefore) = plan;
 		List<EntityPrintableBinding> results = [];
+		Dictionary<Guid, PrintableRow> checkedRows = plans.SelectMany(entityPlan => entityPlan.Printables.Concat(entityPlan.Carried))
+			.DistinctBy(row => row.Id)
+			.ToDictionary(row => row.Id);
 		// From the first save on, cancellation is ignored: stopping between two saves leaves half a pair.
 		foreach (EntityPlan entityPlan in plans) {
-			results.Add(SaveEntity(call, entityPlan, templateHashes, results, dependenciesBefore));
+			results.Add(SaveEntity(call, entityPlan, templateHashes, checkedRows, results, dependenciesBefore));
 		}
 		List<string> added = [];
 		List<string> removed = [];
@@ -192,7 +214,7 @@ internal sealed class PrintableBinder(
 
 		PrintablePackageInfo target = reader.ReadPackage(request.PackageName)
 			?? throw Refuse($"Package '{request.PackageName}' was not found on the environment.");
-		string? systemMaintainer = editabilityCheck.ReadSystemMaintainer();
+		string? systemMaintainer = ReadSystemMaintainer(target);
 		PackageEditability editability = editabilityCheck.Evaluate(target.Name, target.Maintainer, target.InstallType,
 			systemMaintainer);
 		if (!editability.IsEditable) {
@@ -219,14 +241,31 @@ internal sealed class PrintableBinder(
 			.GroupBy(row => row.EntityName, StringComparer.OrdinalIgnoreCase)
 			.Select(group => PlanEntity(call, group.Key, group.ToList(), tableParts, reportIndex, tableIndex))
 			.ToList();
-		plans = ShareBindingIds(plans);
+		plans = AttachCarried(ShareBindingIds(plans), printables, warnings);
 		CheckColumns(new PrintableCheckScope(target, closure), printables, tableParts, plans, warnings);
 		CheckModules(call, printables);
 		Dictionary<Guid, string> templateHashes = ReadTemplateHashes(printables, cancellationToken);
+		ReadCarriedTemplateHashes(plans, templateHashes, cancellationToken);
 		cancellationToken.ThrowIfCancellationRequested();
 
 		IReadOnlyList<string> dependenciesBefore = reader.ReadDirectDependencyNames(target.UId);
 		return new CallPlan(target, call, plans, templateHashes, dependenciesBefore);
+	}
+
+	/// <summary>
+	/// Reads the <c>Maintainer</c> system setting. A user without system administrator rights usually cannot read it,
+	/// so a failure is refused with that cause instead of the generic "could not be read" of the other reads.
+	/// </summary>
+	private string? ReadSystemMaintainer(PrintablePackageInfo target) {
+		try {
+			return editabilityCheck.ReadSystemMaintainer();
+		} catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException) {
+			throw Refuse(
+				$"The Maintainer system setting could not be read, so whether package '{target.Name}' is editable cannot "
+				+ $"be checked: {DescribeCause(exception)}. The usual cause is that the user of this environment has no "
+				+ "system administrator rights; binding printables into a package needs a user who has them, so ask the "
+				+ "user to run it as one.");
+		}
 	}
 
 	private static IReadOnlyList<Guid> ParseRequest(BindPrintableRequest request) {
@@ -492,16 +531,12 @@ internal sealed class PrintableBinder(
 		List<string> notDocx = [];
 		foreach (PrintableRow printable in printables) {
 			cancellationToken.ThrowIfCancellationRequested();
-			byte[] template = reader.ReadTemplate(printable.Id);
-			if (template.Length == 0) {
+			TemplateCheck check = CheckTemplate(printable, reader.ReadTemplate(printable.Id), hashes, quoteUntrusted: false);
+			if (check.Verdict == TemplateVerdict.Empty) {
 				empty.Add(printable);
-				continue;
+			} else if (check.Verdict == TemplateVerdict.NotDocx) {
+				notDocx.Add($"{Describe(printable)} starts with {check.Prefix}");
 			}
-			if (PrintableDocumentFormat.Detect(template) != PrintableDocumentFormat.Docx) {
-				notDocx.Add($"{Describe(printable)} starts with {PrintableDocumentFormat.QuotePrefix(template)}");
-				continue;
-			}
-			hashes[printable.Id] = PrintableDocumentFormat.Sha256(template);
 		}
 		if (empty.Count > 0) {
 			throw Refuse(
@@ -515,8 +550,127 @@ internal sealed class PrintableBinder(
 		return hashes;
 	}
 
+	/// <summary>What <see cref="CheckTemplate"/> found in one template.</summary>
+	private enum TemplateVerdict {
+		/// <summary>A non-empty .docx document; its hash was added.</summary>
+		Passed,
+		/// <summary>No bytes.</summary>
+		Empty,
+		/// <summary>Bytes that are not a .docx document; <see cref="TemplateCheck.Prefix"/> quotes their start.</summary>
+		NotDocx
+	}
+
+	/// <summary>The verdict on one template, and the quoted start of the bytes when it is not a .docx document.</summary>
+	private sealed record TemplateCheck(TemplateVerdict Verdict, string? Prefix = null);
+
+	/// <summary>
+	/// Applies the template rule to one printable: a non-empty .docx document. Adds its hash when it passes. A template
+	/// the caller did not select is quoted as untrusted text.
+	/// </summary>
+	private static TemplateCheck CheckTemplate(PrintableRow printable, byte[] template, Dictionary<Guid, string> hashes,
+		bool quoteUntrusted) {
+		if (template.Length == 0) {
+			return new TemplateCheck(TemplateVerdict.Empty);
+		}
+		if (PrintableDocumentFormat.Detect(template) != PrintableDocumentFormat.Docx) {
+			string prefix = PrintableDocumentFormat.QuotePrefix(template);
+			return new TemplateCheck(TemplateVerdict.NotDocx,
+				quoteUntrusted ? SensitiveErrorTextRedactor.RedactUntrustedOrNull(prefix) ?? prefix : prefix);
+		}
+		hashes[printable.Id] = PrintableDocumentFormat.Sha256(template);
+		return new TemplateCheck(TemplateVerdict.Passed);
+	}
+
+	/// <summary>
+	/// Gives each report binding the MS Word printables it already holds that the call did not select: the save
+	/// re-snapshots them, so they are checked and listed like the selected ones. They are listed under the LAST plan
+	/// that saves the binding, whose post-check sees the final snapshot. A held row of another type is re-saved as it is,
+	/// with a warning. Ids that no longer exist are left out; the merge already warned about them.
+	/// </summary>
+	private List<EntityPlan> AttachCarried(List<EntityPlan> plans, IReadOnlyList<PrintableRow> selected,
+		List<string> warnings) {
+		HashSet<Guid> selectedIds = [.. selected.Select(row => row.Id)];
+		List<Guid> heldIds = plans.SelectMany(plan => plan.ReportIds).Where(id => !selectedIds.Contains(id)).Distinct()
+			.ToList();
+		if (heldIds.Count == 0) {
+			return plans;
+		}
+		Dictionary<Guid, PrintableRow> rows = reader.ReadPrintables(heldIds)
+			.GroupBy(row => row.Id)
+			.ToDictionary(group => group.Key, group => group.First());
+		List<PrintableRow> otherType = rows.Values.Where(row => row.TypeId != MsWordTypeId).ToList();
+		if (otherType.Count > 0) {
+			warnings.Add($"Printable(s) {Describe(otherType)} are held by a binding this call re-saves but are not MS Word "
+				+ "printables; they are re-saved as they are, without the template check.");
+		}
+		Dictionary<string, int> lastPlan = new(StringComparer.OrdinalIgnoreCase);
+		for (int index = 0; index < plans.Count; index++) {
+			lastPlan[plans[index].Report.Name] = index;
+		}
+		return plans.Select((plan, index) => plan with {
+				Carried = lastPlan[plan.Report.Name] == index
+					? plan.ReportIds
+						.Where(id => !selectedIds.Contains(id) && rows.TryGetValue(id, out PrintableRow? row)
+							&& row.TypeId == MsWordTypeId)
+						.Select(id => rows[id])
+						.ToList()
+					: []
+			})
+			.ToList();
+	}
+
+	/// <summary>
+	/// Applies the template rule of the selected printables to the carried ones, and adds their hashes for the
+	/// post-check. A carried printable with no template or a non-.docx one refuses the call: saving the binding would
+	/// ship it again and an install would update it.
+	/// </summary>
+	private void ReadCarriedTemplateHashes(IReadOnlyList<EntityPlan> plans, Dictionary<Guid, string> hashes,
+		CancellationToken cancellationToken) {
+		List<string> problems = [];
+		List<string> bindings = [];
+		foreach (EntityPlan plan in plans.Where(plan => plan.Carried.Count > 0)) {
+			List<string> planProblems = plan.Carried
+				.Select(printable => CheckCarriedTemplate(plan, printable, hashes, cancellationToken))
+				.OfType<string>()
+				.ToList();
+			if (planProblems.Count > 0) {
+				problems.AddRange(planProblems);
+				bindings.Add(plan.Report.Name);
+			}
+		}
+		if (problems.Count > 0) {
+			throw Refuse(
+				$"Binding(s) {Quote(bindings)} also hold printables this call did not select. Saving the binding ships them "
+				+ "again and an install updates them, but their template is missing or not a .docx document: "
+				+ $"{string.Join("; ", problems)}. Upload a .docx template to each with upload-printable-template, or take "
+				+ "them out of the package (delete the binding pair with delete-data-binding-db, then bind the printables "
+				+ "to keep again), then run the command again.");
+		}
+	}
+
+	/// <summary>Reads and checks the template of one carried printable.</summary>
+	/// <returns><see langword="null"/> when it passes; otherwise the problem, naming the printable.</returns>
+	private string? CheckCarriedTemplate(EntityPlan plan, PrintableRow printable, Dictionary<Guid, string> hashes,
+		CancellationToken cancellationToken) {
+		cancellationToken.ThrowIfCancellationRequested();
+		byte[] template;
+		try {
+			template = reader.ReadTemplate(printable.Id);
+		} catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException) {
+			throw Refuse($"The template of printable {Describe(printable)}, which binding '{plan.Report.Name}' already "
+				+ $"holds and this call would save again, could not be read: {DescribeCause(exception)}.");
+		}
+		TemplateCheck check = CheckTemplate(printable, template, hashes, quoteUntrusted: true);
+		return check.Verdict switch {
+			TemplateVerdict.Passed => null,
+			TemplateVerdict.Empty => $"{Describe(printable)} has no template",
+			_ => $"{Describe(printable)} starts with {check.Prefix}"
+		};
+	}
+
 	private EntityPrintableBinding SaveEntity(CallScope call, EntityPlan plan, Dictionary<Guid, string> templateHashes,
-		IReadOnlyList<EntityPrintableBinding> completed, IReadOnlyList<string> dependenciesBefore) {
+		IReadOnlyDictionary<Guid, PrintableRow> checkedRows, IReadOnlyList<EntityPrintableBinding> completed,
+		IReadOnlyList<string> dependenciesBefore) {
 		PackageRef package = call.Package;
 		SaveTracker tracker = new(plan, completed, call.Warnings);
 		try {
@@ -536,7 +690,7 @@ internal sealed class PrintableBinder(
 			tracker.Step = SaveStep.PostCheck;
 			PrintableBindingSnapshot reportSnapshot = reader.ReadSnapshot(package.Name, plan.Report.Name,
 				ColumnUId(reportSchema, IdColumn), ColumnUId(reportSchema, FileColumn));
-			CheckReportSnapshot(plan, reportSnapshot, templateHashes);
+			CheckReportSnapshot(plan, reportSnapshot, templateHashes, checkedRows);
 			PrintableBindingSnapshot? tableSnapshot = null;
 			if (plan.Table is { } checkedTable) {
 				tableSnapshot = reader.ReadSnapshot(package.Name, checkedTable.Binding.Name,
@@ -552,7 +706,10 @@ internal sealed class PrintableBinder(
 				plan.Printables.Select(row => new BoundPrintable(row.Id, row.Caption,
 					plan.TableParts.Count(part => part.PrintableId == row.Id), reportSnapshot.FileHashes[row.Id])).ToList(),
 				plan.ReportIds.Count, FormatModifiedOn(reportSnapshot.ModifiedOnUtc),
-				FormatModifiedOn(tableSnapshot?.ModifiedOnUtc));
+				FormatModifiedOn(tableSnapshot?.ModifiedOnUtc)) {
+				CarriedPrintables = plan.Carried
+					.Select(row => new CarriedPrintable(row.Id, row.Caption, reportSnapshot.FileHashes[row.Id])).ToList()
+			};
 		} catch (Exception exception) when (exception is not OutOfMemoryException) {
 			throw Fail(tracker, package, exception, call.Target, dependenciesBefore);
 		}
@@ -696,8 +853,8 @@ internal sealed class PrintableBinder(
 	}
 
 	private static void CheckReportSnapshot(EntityPlan plan, PrintableBindingSnapshot snapshot,
-		Dictionary<Guid, string> templateHashes) {
-		foreach (PrintableRow printable in plan.Printables) {
+		Dictionary<Guid, string> templateHashes, IReadOnlyDictionary<Guid, PrintableRow> checkedRows) {
+		foreach (PrintableRow printable in plan.Printables.Concat(plan.Carried)) {
 			if (!snapshot.RowIds.Contains(printable.Id)) {
 				throw new PostCheckException(
 					$"printable {Describe(printable)} is not in the snapshot of binding '{plan.Report.Name}'");
@@ -709,6 +866,16 @@ internal sealed class PrintableBinder(
 			if (!string.Equals(stored, templateHashes[printable.Id], StringComparison.OrdinalIgnoreCase)) {
 				throw new PostCheckException(
 					$"the template of printable {Describe(printable)} changed during the run; run again");
+			}
+		}
+		// A binding two entities share is saved once per entity: this save re-snapshots the rows an earlier plan checked.
+		HashSet<Guid> own = [.. plan.Printables.Concat(plan.Carried).Select(row => row.Id)];
+		foreach (Guid id in plan.ReportIds.Where(id => !own.Contains(id) && templateHashes.ContainsKey(id))) {
+			if (!snapshot.FileHashes.TryGetValue(id, out string? stored)
+				|| !string.Equals(stored, templateHashes[id], StringComparison.OrdinalIgnoreCase)) {
+				string printable = checkedRows.TryGetValue(id, out PrintableRow? row) ? Describe(row) : $"'{id}'";
+				throw new PostCheckException(
+					$"the template of printable {printable} changed during the run; run again");
 			}
 		}
 	}
@@ -950,7 +1117,11 @@ internal sealed class PrintableBinder(
 		BindingTarget Report,
 		IReadOnlyList<Guid> ReportIds,
 		Projection ReportProjection,
-		TablePlan? Table);
+		TablePlan? Table) {
+
+		/// <summary>The printables the report binding already holds that the call did not select.</summary>
+		public IReadOnlyList<PrintableRow> Carried { get; init; } = [];
+	}
 
 	/// <summary>The table binding of an entity: absent when the entity has no table part to bind.</summary>
 	private sealed record TablePlan(BindingTarget Binding, IReadOnlyList<Guid> Ids, Projection Projection);

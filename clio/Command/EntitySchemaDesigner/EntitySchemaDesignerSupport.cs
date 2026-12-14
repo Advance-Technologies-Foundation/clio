@@ -557,6 +557,18 @@ internal static class EntitySchemaDesignerSupport
 		return dataValueType == SupportedDataValueTypes[DateTimeTypeName];
 	}
 
+	/// <summary>
+	/// Resolves whether a new column's value is copied together with the record. Creatio's own default for a new
+	/// column is on, and the designer service stores a missing flag as off, so the default has to be sent.
+	/// </summary>
+	/// <param name="requested">The value the call names, or <see langword="null"/> when it names none.</param>
+	/// <param name="defaultValue">The default value of the new column, already applied.</param>
+	/// <returns>The requested value; otherwise on, except for an auto-numbered column, whose copy would repeat the
+	/// number of the original record.</returns>
+	internal static bool ResolveNewColumnCloneable(bool? requested, EntitySchemaColumnDefValueDto? defaultValue) {
+		return requested ?? defaultValue?.ValueSourceType != EntitySchemaColumnDefSource.Sequence;
+	}
+
 	internal static bool IsBinaryLikeDataValueType(int dataValueType) {
 		return BinaryLikeDataValueTypes.Contains(dataValueType);
 	}
@@ -663,6 +675,8 @@ internal static class EntitySchemaDesignerSupport
 			.FirstOrDefault(group => group.Count() > 1)?.Key;
 	}
 
+	// These names are a contract: resolve-column-types publishes them, and hosts compare its answer with a later schema
+	// read. Name a rename, removal or addition (of a write token or alias too) in the release notes.
 	internal static string GetFriendlyTypeName(int? dataValueType) {
 		if (dataValueType == null) {
 			return "<none>";

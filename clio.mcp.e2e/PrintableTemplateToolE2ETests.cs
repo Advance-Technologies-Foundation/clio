@@ -145,6 +145,61 @@ public sealed class PrintableTemplateToolE2ETests : McpContractFixtureBase {
 		}
 	}
 
+	[Test]
+	[Description("generate-printable refuses a record that the printable's entity does not hold (an Account id for a Contact printable, and an id that exists nowhere): exit code 1, the refusal names the entity, and no file is written, instead of a report with every field blank.")]
+	[AllureTag(GenerateToolName)]
+	[AllureName("generate-printable refuses a record outside the printable's entity")]
+	public async Task Generate_Should_Refuse_A_Record_Outside_The_Printable_Entity() {
+		// Arrange
+		PrintableProbeClient client = await StartAsync();
+		using CancellationTokenSource cancellation = new(CaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		Guid printableId = Guid.NewGuid();
+		try {
+			string contactEntityId = await client.ReadContactEntityIdAsync(token);
+			JsonElement accounts = await client.ReadRowsAsync("Account", ["Id"], null, token, top: 1);
+			if (accounts.GetArrayLength() == 0) {
+				Assert.Ignore("The sandbox has no Account record to pass as a record of another entity.");
+			}
+			string accountId = accounts[0].GetProperty("Id").GetString()!;
+			await client.CreatePrintableAsync(printableId, $"{PrintableProbeClient.Prefix}{suffix}", contactEntityId, token);
+			ledger.Printables.Add(printableId);
+			await client.UploadTemplateAsync(printableId, PrintableProbeClient.CopyTemplate(ledger, suffix), token);
+			string otherEntity = PrintableProbeClient.NewTempPath(ledger, suffix, ".docx");
+			string missing = PrintableProbeClient.NewTempPath(ledger, suffix + "m", ".docx");
+
+			// Act
+			CommandExecutionEnvelope ofAnotherEntity = await client.CallCommandAsync(GenerateToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["printable-id"] = printableId.ToString(),
+					["record-id"] = accountId,
+					["file-name"] = otherEntity
+				}, token);
+			CommandExecutionEnvelope ofNoEntity = await client.CallCommandAsync(GenerateToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["printable-id"] = printableId.ToString(),
+					["record-id"] = Guid.NewGuid().ToString(),
+					["file-name"] = missing
+				}, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(ofAnotherEntity, 1, "a record of another entity is refused");
+			PrintableProbeClient.Text(ofAnotherEntity).Should().Contain("was not found in 'Contact'",
+				because: "the refusal names the printable's entity");
+			File.Exists(otherEntity).Should().BeFalse(because: "a refused call writes no file");
+			PrintableProbeClient.AssertExitCode(ofNoEntity, 1, "a record that exists nowhere is refused");
+			PrintableProbeClient.Text(ofNoEntity).Should().Contain("was not found in 'Contact'",
+				because: "the refusal names the printable's entity");
+			File.Exists(missing).Should().BeFalse(because: "a refused call writes no file");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
 	private async Task<PrintableProbeClient> StartAsync() {
 		PrintableProbeClient client =
 			await PrintableProbeClient.StartAsync(Session, "printable-template E2E", sweep: !_swept);

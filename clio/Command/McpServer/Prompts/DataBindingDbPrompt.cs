@@ -54,6 +54,8 @@ public static class DataBindingDbPrompt {
 		 `force-update-columns` is the complete list of columns marked "update on install": it replaces the stored marks, an
 		 empty list clears them (each cleared mark is named in a warning), and a key or unbound column is refused.
 		 `refresh` re-saves the existing binding as stored with the bound rows that still exist, and names each dropped row.
+		 To see first what the call would do, send it with `resolve-only` `true`: nothing is written, and `rows-resolved` says for each
+		 row whether it would be created or bound to an existing record. It is a snapshot; the site can change before the real call.
 		 A `SysSettingsValue` binding always carries `SysSettings` and `TextValue` too, because the platform reads both while it saves it; a row of a SecureText setting is refused, so its secret never ships.
 		 After the remote mutation, read back from Creatio instead of treating the request payload or install log as proof.
 		 To sync the result to a local workspace after the DB write, use `restore-workspace` separately.

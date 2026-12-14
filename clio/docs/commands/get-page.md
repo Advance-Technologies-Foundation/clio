@@ -106,6 +106,23 @@ same environment arms the conflict check from it automatically — no need to pa
 `--expected-checksum` by hand. Pass `--expected-checksum` explicitly only to override the
 on-disk baseline.
 
+## Exact Layer Read
+
+`--schema-uid` with `--package-name` (MCP: `schema-uid`, `package-name`) reads exactly one layer of
+the page instead of the top layer resolved by name:
+
+- `raw.body` is that layer's own stored body — `""` when it stores none, never the generated
+  scaffold the default read returns for a package without a layer;
+- `editable.checksum` is that layer's `SysSchema.Checksum`, and `page.schemaUId` / `page.packageName`
+  identify it;
+- no bundle is merged, so a merge failure in an inherited layer cannot fail the read.
+
+A layer that does not exist, or a schema under that UId and package that is not a layer of
+`--schema-name`, is an error. An exact read writes **no** `.clio-pages` files (the MCP tool returns the
+body inline as `raw.body`), so the name-keyed conflict baseline of the default read is left as it was.
+Use it to read back the layer a guarded `update-page` created (`savedSchemaUId`, `savedPackageName`)
+and to take the `parent-checksum` for a guarded create (see `update-page`).
+
 ## Synopsis
 
 ```bash
@@ -121,6 +138,13 @@ clio get-page [options]
                                    tree (body.js / bundle.json / meta.json).
                                    Defaults to the workspace root, or the clio
                                    home root when no workspace is found
+
+--schema-uid                       Exact layer read: UId of the page layer to
+                                   read. Needs --package-name. Writes no
+                                   .clio-pages files
+
+--package-name                     Exact layer read: package that stores the
+                                   layer named by --schema-uid
 
 --uri                    -u       Application uri
 
@@ -141,6 +165,9 @@ return the merged Freedom UI bundle and raw body for UsrTodo_FormPage
 
 clio get-page --schema-name UsrTodo_FormPage -u https://my-creatio -l Supervisor -p Supervisor
 read a Freedom UI page using direct connection arguments
+
+clio get-page --schema-name Contacts_FormPage --schema-uid 2f6c0d8c-1c2b-4f43-9bb4-4c7a0b1f9e11 --package-name CrtBase -e dev
+read only the CrtBase layer of Contacts_FormPage: its own body and checksum
 ```
 
 ## Reporting Bugs

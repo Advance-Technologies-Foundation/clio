@@ -65,7 +65,7 @@ public class ModifyEntitySchemaColumnOptions : RemoteCommandOptions
 	[Option("indexed", Required = false, HelpText = "Set indexed flag")]
 	public bool? Indexed { get; set; }
 
-	[Option("cloneable", Required = false, HelpText = "Set make-copy flag")]
+	[Option("cloneable", Required = false, HelpText = "Copy the value when a user copies a record. Omitted on add: true, or false for a Sequence default (auto-number)")]
 	public bool? Cloneable { get; set; }
 
 	[Option("track-changes", Required = false, HelpText = "Set update-change-log flag")]
