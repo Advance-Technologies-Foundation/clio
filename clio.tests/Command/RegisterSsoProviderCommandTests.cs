@@ -281,6 +281,85 @@ public class RegisterSsoProviderCommandTests : BaseCommandTests<RegisterSsoProvi
 		_logger.Received().WriteError("SsoProvider with Code 'Test1code' already exists.");
 	}
 
+	[Description("Verifies a JSON object that carries a server message instead of a provider is a failed registration")]
+	[TestCase("{\"Message\":\"OIDC discovery endpoint is not reachable.\"}")]
+	[TestCase("{\"message\":\"OIDC discovery endpoint is not reachable.\"}")]
+	[TestCase("{\"Id\":null,\"Code\":null,\"Message\":\"OIDC discovery endpoint is not reachable.\"}")]
+	[TestCase("{\"code\":\"DiscoveryUnreachable\",\"message\":\"OIDC discovery endpoint is not reachable.\"}")]
+	public void Execute_ShouldReturnOne_WhenResponseObjectCarriesOnlyMessage(string response) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(response);
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(RequiredOptions());
+
+		// Assert
+		result.Should().Be(1, "because the server refused the registration and sent its message instead of a provider");
+		_logger.Received().WriteError("OIDC discovery endpoint is not reachable.");
+		_logger.DidNotReceive().WriteInfo(Arg.Is<string>(text => text.Contains("Registered SSO provider")));
+	}
+
+	[Description("Verifies a JSON object that neither describes a provider nor carries a message is a failed registration")]
+	[TestCase("{\"title\":\"Bad Request\",\"status\":400,\"detail\":\"The request is invalid.\"}")]
+	[TestCase("{\"id\":\"\",\"code\":\"okta\",\"name\":\"Okta\"}")]
+	[TestCase("{}")]
+	public void Execute_ShouldReturnOne_WhenResponseObjectIsNotAProvider(string response) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(response);
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(RequiredOptions());
+
+		// Assert
+		result.Should().Be(1, "because only an object with a provider id confirms the registration");
+		_logger.Received().WriteError(Arg.Is<string>(text => text.Contains("NOT registered")));
+		_logger.DidNotReceive().WriteInfo(Arg.Is<string>(text => text.Contains("Registered SSO provider")));
+	}
+
+	[Test]
+	[Description("Verifies json format prints the refusal payload and still fails the command")]
+	public void Execute_ShouldReturnOneAndPrintPayload_WhenRefusalObjectAndFormatIsJson() {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"Message\":\"OIDC discovery endpoint is not reachable.\"}");
+		RegisterSsoProviderOptions options = RequiredOptions();
+		options.Format = IdentityOutputFormat.Json;
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, "because a refusal is a failure in every output format");
+		_logger.Received().WriteLine(Arg.Is<string>(text => text.Contains("OIDC discovery endpoint is not reachable.")));
+		_logger.DidNotReceive().WriteInfo(Arg.Is<string>(text => text.Contains("Registered SSO provider")));
+	}
+
+	[Description("Verifies a provider object is a successful registration whatever the casing of its fields")]
+	[TestCase("{\"Id\":\"11111111-1111-1111-1111-111111111111\",\"Code\":\"okta\",\"Name\":\"Okta\"}")]
+	[TestCase("{\"id\":\"11111111-1111-1111-1111-111111111111\",\"code\":\"okta\",\"name\":\"Okta\",\"message\":\"created\"}")]
+	public void Execute_ShouldReturnZero_WhenResponseDescribesProvider(string response) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(response);
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(RequiredOptions());
+
+		// Assert
+		result.Should().Be(0, "because an object with a provider id confirms the registration");
+		_logger.Received().WriteInfo(Arg.Is<string>(text => text.Contains("Registered SSO provider")));
+	}
+
 	[Test]
 	[Description("Verifies json format pretty-prints the full server payload")]
 	public void Execute_ShouldPrintPayload_WhenFormatIsJson() {
