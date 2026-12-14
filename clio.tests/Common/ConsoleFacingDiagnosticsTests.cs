@@ -47,7 +47,8 @@ public sealed class ConsoleFacingDiagnosticsTests {
 		ILogger sink = logger ?? Substitute.For<ILogger>();
 		return new SysSettingsCommand(manager, sink, fileSystem ?? Substitute.For<IFileSystem>(),
 			new OperationCorrelationIdProvider(),
-			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()));
+			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()),
+			Substitute.For<IPackageEditabilityCheck>());
 	}
 
 	/// <summary>

@@ -73,7 +73,7 @@ mocked `ISchemaConvergenceService`. Residual risks: SM-03c p50 wall-time is a ma
 | **Replay reported as failure** (residual hole b) | Med | High | TC-U-15 / TC-U-25 assert `UpdateEntitySchemaCommand.Execute` `Received(0)` + `outcome: already-satisfied` |
 | **No-`Name` seed rows non-convergent** (residual hole c — PK-conflict on replay, not silent dup) | Med | Med | TC-U-22 / TC-U-26 assert `SkippedRows` populated + `CreatedRows` empty on `Name`-bearing replay; no-`Name` non-convergence = doc/contract assertion (TC-U-23 / TC-U-30, Story 4) |
 | **Wire-shape break** — `outcome` serialized when null breaks #910 consumers / ClioRing tolerance | Low | High | TC-U-13 asserts `WhenWritingNull` omission |
-| **update-entity over-classification** — a per-column type conflict wrongly emitted as `outcome: collision` | Med | Med | TC-U-20 asserts modify-conflict → `success:false` + `Error:` (NOT `collision`); collision gate is package-match only (Story 1) |
+| **update-entity over-classification** — a per-column type conflict wrongly emitted as `outcome: collision` | Med | Med | TC-U-20 asserts modify-conflict → `success:false` + `Error:` (NOT `collision`); a column collision comes only from a create or an `add` naming another type (issue #2119) |
 | **Heuristic surface grows instead of shrinks** (SM-01c/SM-02c) — removing the reactive probe breaks the re-run class | Med | Med | Ambiguous-failure re-run class (TC-U-24..27) must stay green after `TryGetCollisionInfo` removal (owned by Story 1); Story 6 keeps it green while reconciling #910 resume special-cases |
 | **Guidance still tells agents to hand-compose a catch-up batch** (SM-04c) | Med | Med | TC-U-30 negative assertion over the four guidance resources; `WorkspaceTemplateGuidanceDriftTests` green (TC-U-32) |
 | **MCP E2E not in CI** | High | Med | All TC-E flagged manual-run; add to PR checklist (Story 5) |
@@ -174,12 +174,20 @@ Follow the existing `SchemaSyncToolTests` shape:
   `ManagerName == "EntitySchemaManager"` blind spot (a same-name schema under a different manager is
   invisible to this gate) — out of scope for this TC, tracked as an ADR-documented limitation.
 
-#### TC-U-05: `Classify_ShouldSurfaceColumnAsModify_WhenColumnTypeDiffersInTargetPackage`
-- **Maps**: OQ-05 (column-shape is per-column, NOT a schema collision)
-- **Arrange**: same-package schema; one requested column present with a different type.
-- **Assert**: `Outcome == Reconcile` (NOT `Collision`); the differing column appears in
-  `ColumnsToModify`, not treated as a whole-schema collision (because column-shape differences are
-  per-column modify-conflicts by OQ-05).
+#### TC-U-05: `Classify_ShouldReturnCollisionWithoutDelta_WhenExistingColumnsHaveAnotherType`
+- **Maps**: FR-03, OQ-05 (a column collision, NOT a schema collision; issue #2119)
+- **Arrange**: same-package schema; two requested columns present with a different type, one missing.
+- **Assert**: `Outcome == Collision` without a package; the error names both columns with their types;
+  `ColumnsToAdd` and `ColumnsToModify` are empty.
+
+#### TC-U-05a: `Classify_ShouldCompareTheStoredType_WhenColumnIsFileOrBinary`
+- **Maps**: FR-05 (replay; issue #2119)
+- **Arrange**: the merged read reports `Binary`; the package's own read reports the stored type.
+- **Assert**: the stored type decides between `AlreadySatisfied` and `Collision`, and the error names it.
+
+#### TC-U-05b: `SchemaSync_ShouldConverge_WhenCreateAnswerWasLost` (`SchemaSyncToolTests.cs`)
+- **Maps**: FR-05 (issue #2119)
+- **Assert**: the retry is `already-satisfied`: nothing collides with the create's own columns.
 
 #### TC-U-06: `Classify_ShouldReadSchemaExactlyOnce_WhenSchemaIsAbsent`
 - **Maps**: FR-06, AC-BUDGET (create-only read count)
@@ -262,8 +270,9 @@ public async Task ExecuteCreateSchema_ShouldFailWithCollisionAndNotCallCreate_Wh
 
 ### Group C — `SchemaSyncToolTests.cs` — `ExecuteUpdateEntity` per-column reconcile — Story 2 / U2
 
-> `update-entity` reaches only `reconciled` and `already-satisfied`; a per-column incompatibility is
-> `success:false` + `Error` (modify-conflict), NOT `outcome:collision`, and there is no `created`.
+> `update-entity` reaches `reconciled`, `already-satisfied` and, for an `add` naming a present column of
+> another type, `collision` (TC-U-20a). A `modify` the backend rejects is `success:false` + `Error`, NOT
+> `outcome:collision`, and there is no `created`.
 
 #### TC-U-14: `ExecuteUpdateEntity_ShouldAddColumn_WhenRequestedColumnAbsent`
 - **Maps**: FR-04, AC-FR04
@@ -340,7 +349,8 @@ public async Task ExecuteCreateSchema_ShouldFailWithCollisionAndNotCallCreate_Wh
 - **Arrange**: an **explicit `modify`** the backend rejects as incompatible.
 - **Assert**: `success: false`, `Error:` present, `outcome != "collision"` (because a backend-rejected
   per-column incompatibility is a modify-conflict, not a collision — the collision outcome is reserved
-  for the package-match gate and for an `add` onto a present different-type column, TC-U-20a).
+  for the package-match gate and for a create (TC-U-05) or an `add` (TC-U-20a) that names a present
+  column of another type).
 
 ### Group D — seed-data contract — Story 3 / U3
 
@@ -475,6 +485,11 @@ E2E tier (manual). Do not manufacture integration TCs to fill the template.
 - **Tool**: `sync-schemas`
 - **Input**: `create-lookup` whose name collides with a schema in a different package.
 - **Expected output**: `success: false`, `outcome: collision`, `collision-info` naming the owning package.
+
+#### TC-E-04a: `SchemaSync_ShouldKeepColumnType_WhenCreateNamesAnotherType`
+- **Maps**: FR-03, FR-05 (issue #2119)
+- **Assert**: the same create again is `already-satisfied`; a create naming another type is `collision`,
+  and the schema read back is unchanged.
 
 #### TC-E-05: `ToolContract_ShouldDescribeConvergentSemantics_WhenBuildSchemaSyncRead` (AC-CONTRACT/AC-E2E)
 - **File**: `clio.mcp.e2e/ToolContractGetToolE2ETests.cs`

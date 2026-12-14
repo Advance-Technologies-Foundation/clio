@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using ATF.Repository.Providers;
 using Clio.Command;
+using Clio.Command.McpServer.Prompts;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using FluentAssertions;
@@ -31,7 +32,8 @@ public sealed class SysSettingsToolTests {
 		ILogger sink = logger ?? Substitute.For<ILogger>();
 		return new SysSettingsCommand(manager, sink, fileSystem ?? Substitute.For<IFileSystem>(),
 			new OperationCorrelationIdProvider(),
-			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()));
+			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()),
+			Substitute.For<IPackageEditabilityCheck>());
 	}
 
 	/// <summary>
@@ -911,4 +913,147 @@ public sealed class SysSettingsToolTests {
 			.Which.Should().Contain(correlationId,
 				because: "an ID nobody logged is worse than no ID - it sends the operator looking for nothing");
 	}
+
+	#region update-sys-setting-definition
+
+	[Test]
+	[Category("Unit")]
+	[Description("The update-sys-setting-definition tool advertises a stable name and the change/destructive/idempotent annotations.")]
+	public void UpdateSysSettingDefinition_Should_Advertise_Stable_Name_And_Annotations() {
+		// Arrange
+		System.Reflection.MethodInfo method =
+			typeof(SysSettingDefinitionUpdateTool).GetMethod(nameof(SysSettingDefinitionUpdateTool.UpdateSysSettingDefinition));
+
+		// Act
+		ModelContextProtocol.Server.McpServerToolAttribute attribute = (ModelContextProtocol.Server.McpServerToolAttribute)
+			Attribute.GetCustomAttribute(method!, typeof(ModelContextProtocol.Server.McpServerToolAttribute));
+
+		// Assert
+		attribute!.Name.Should().Be("update-sys-setting-definition",
+			because: "agents and clio-run address the tool by this name");
+		attribute.ReadOnly.Should().BeFalse(because: "the tool writes the definition");
+		attribute.Destructive.Should().BeTrue(because: "it overwrites the stored name, description and flags");
+		attribute.Idempotent.Should().BeTrue(because: "repeating the same request answers no-change");
+		attribute.OpenWorld.Should().BeFalse(because: "it touches only the named environment");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("update-sys-setting-definition resolves the command for the named environment, hands it the arguments and returns its result.")]
+	public void UpdateSysSettingDefinition_Should_Delegate_To_The_Command() {
+		// Arrange
+		ISysSettingsManager manager = Substitute.For<ISysSettingsManager>();
+		Guid id = Guid.NewGuid();
+		SysSettingDefinitionSnapshot stored = new(id, "UsrThing", "Old", string.Empty, "Text", Guid.Empty, null, true,
+			false, false, []);
+		manager.GetSysSettingDefinition("UsrThing").Returns(stored, stored, stored with { Name = "Thing" });
+		manager.UpdateSysSettingDefinition(default).ReturnsForAnyArgs(
+			new SysSettingsManager.UpdateSysSettingDefinitionResponse(null, 1, true));
+		IToolCommandResolver resolver = BuildResolver(manager);
+		SysSettingDefinitionUpdateTool tool = new(resolver, BuildClassifier());
+
+		// Act
+		SysSettingDefinitionUpdateResult result = tool.UpdateSysSettingDefinition(
+			new UpdateSysSettingDefinitionArgs("local", "UsrThing", "Thing", null, null, null, null));
+
+		// Assert
+		result.Status.Should().Be(SysSettingDefinitionStatuses.Updated, because: "the tool returns the command's result");
+		result.Changed.Should().Equal(["name"], because: "only the name was passed");
+		manager.Received(1).UpdateSysSettingDefinition(Arg.Is<SysSettingDefinitionWrite>(write =>
+			write.Id == id && write.Code == "UsrThing" && write.Name == "Thing"));
+		resolver.Received(1).Resolve<SysSettingsCommand>(Arg.Is<EnvironmentOptions>(options =>
+			options.Environment == "local"));
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The update-sys-setting-definition prompt routes through clio-run, keeps the value out, and tells the agent to check an unverified binding before changing its package.")]
+	public void UpdateSysSettingDefinition_Prompt_Should_Name_The_Tool_And_The_Binding_Rule() {
+		// Arrange
+		const string environment = "dev";
+		const string code = "UsrThing";
+
+		// Act
+		string prompt = SysSettingPrompt.UpdateSysSettingDefinition(environment, code);
+
+		// Assert
+		prompt.Should().Contain(SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName,
+			because: "the prompt names the long-tail tool to run through clio-run");
+		prompt.Should().Contain($"`{code}`", because: "the prompt is about the given setting");
+		prompt.Should().Contain("Never pass `value` or `value-file-path`",
+			because: "the value boundary is part of the prompt");
+		prompt.Should().Contain("`unverified: true`", because: "the prompt tells the two kinds of binding apart")
+			.And.Contain("read-data-binding-db",
+				because: "an unverified binding may not ship the setting, so it is checked before its package is changed");
+		prompt.Should().Contain("`editable: false` package to the user; do not change it",
+			because: "an agent must not write binding data into a package this environment does not develop");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A resolver failure returns the failed status with the classified parts, and logs the same correlation ID.")]
+	public void UpdateSysSettingDefinition_ResolverFailure_Should_Log_The_Same_Correlation_Id_It_Returns() {
+		// Arrange
+		ILogger logger = Substitute.For<ILogger>();
+		List<string> lines = [];
+		logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => lines.Add(call.Arg<string>()));
+		SysSettingDefinitionUpdateTool tool = new(
+			BuildResolverThatThrows(new UnauthorizedAccessException("denied")),
+			new SysSettingFailureClassifier(logger, new OperationCorrelationIdProvider()));
+
+		// Act
+		SysSettingDefinitionUpdateResult result = tool.UpdateSysSettingDefinition(
+			new UpdateSysSettingDefinitionArgs("local", "UsrThing", "Thing", null, null, null, null));
+
+		// Assert
+		result.Status.Should().Be(SysSettingDefinitionStatuses.Failed, because: "the environment could not be resolved");
+		result.ErrorCategory.Should().Be(SysSettingErrorCategories.Authentication,
+			because: "the classifier names a rejected credential");
+		result.Code.Should().Be("UsrThing", because: "the failure still names the setting");
+		lines.Should().ContainSingle(because: "the ID must find exactly one log line")
+			.Which.Should().Contain(result.CorrelationId, because: "the log line and the result carry the same ID");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("MCP arguments deserialize with kebab-case keys, keep an empty name distinct from an absent one, and capture unknown keys in the overflow bag.")]
+	public void UpdateSysSettingDefinitionArgs_Should_Deserialize_From_Mcp_Json() {
+		// Arrange
+		const string json = "{\"environment-name\":\"dev\",\"code\":\"UsrThing\",\"name\":\"\","
+			+ "\"is-cacheable\":false,\"dry-run\":true,\"value-type-name\":\"Text\"}";
+
+		// Act
+		UpdateSysSettingDefinitionArgs args = System.Text.Json.JsonSerializer.Deserialize<UpdateSysSettingDefinitionArgs>(
+			json, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+
+		// Assert
+		args!.Name.Should().BeEmpty(because: "an empty name must reach the invalid-name refusal");
+		args.Description.Should().BeNull(because: "an absent description keeps the stored one");
+		args.IsCacheable.Should().BeFalse(because: "is-cacheable maps by its kebab-case key");
+		args.IsPersonal.Should().BeNull(because: "an absent flag keeps the stored one");
+		args.DryRun.Should().BeTrue(because: "dry-run maps by its kebab-case key");
+		args.ExtensionData.Should().ContainKey("value-type-name",
+			because: "a refused property is read from the overflow bag, not dropped");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A result with unknown bindings serializes without package-bindings, and with kebab-case field names.")]
+	public void SysSettingDefinitionUpdateResult_Should_Serialize_With_Kebab_Case_And_Drop_Null_Bindings() {
+		// Arrange
+		SysSettingDefinitionUpdateResult result = new(true, SysSettingDefinitionStatuses.Updated, "UsrThing",
+			ValueUnchanged: true, UserOrRoleValueCount: 0, PackageBindings: null,
+			Warnings: [new SysSettingDefinitionWarning(SysSettingDefinitionWarningKinds.BindingsNotChecked, "m")]);
+
+		// Act
+		string json = System.Text.Json.JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+
+		// Assert
+		json.Should().Contain("\"value-unchanged\":true", because: "the field names are kebab-case on the wire")
+			.And.Contain("\"user-or-role-value-count\":0", because: "the count is sent even when it is zero")
+			.And.Contain("\"bindings-not-checked\"", because: "the warning tells the caller the bindings are unknown")
+			.And.NotContain("package-bindings", because: "the MCP serializer drops a null field");
+	}
+
+	#endregion
 }

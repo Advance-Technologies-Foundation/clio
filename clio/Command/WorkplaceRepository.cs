@@ -112,9 +112,6 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 	private const string IdColumn = "Id";
 	private const string PackageNameAlias = "PackageName";
 
-	/// <summary>The <c>BaseEntity.Id</c> column UId, which every bound row carries its key under.</summary>
-	private const string IdColumnUId = "ae0e45ca-c495-4fe7-a39d-3ab7278e1617";
-
 	/// <summary>
 	/// Platform-seeded client type ids, used when the name does not match because the profile culture translates
 	/// <c>SysApplicationClientType.Name</c>.
@@ -237,50 +234,8 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 	/// JSON text; base64 text is decoded first.
 	/// </summary>
 	/// <returns>Whether the row is shipped; null when the data is missing or cannot be parsed.</returns>
-	internal static bool? BindingDataShipsRow(string data, Guid rowId) {
-		string json = DecodeBindingData(data);
-		if (json is null) {
-			return null;
-		}
-		try {
-			using JsonDocument document = JsonDocument.Parse(json);
-			if (!document.RootElement.TryGetProperty("PackageData", out JsonElement packageData)
-				|| packageData.ValueKind != JsonValueKind.Array) {
-				return null;
-			}
-			return packageData.EnumerateArray()
-				.Where(item => item.ValueKind == JsonValueKind.Object
-					&& item.TryGetProperty("Row", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
-				.SelectMany(item => item.GetProperty("Row").EnumerateArray())
-				.Any(cell => IsIdCell(cell, rowId));
-		}
-		catch (JsonException) {
-			return null;
-		}
-	}
-
-	private static bool IsIdCell(JsonElement cell, Guid rowId) =>
-		cell.ValueKind == JsonValueKind.Object
-		&& cell.TryGetProperty("SchemaColumnUId", out JsonElement columnUId)
-		&& string.Equals(columnUId.ToString(), IdColumnUId, StringComparison.OrdinalIgnoreCase)
-		&& cell.TryGetProperty("Value", out JsonElement value)
-		&& Guid.TryParse(value.ToString(), out Guid id) && id == rowId;
-
-	private static string DecodeBindingData(string data) {
-		if (string.IsNullOrWhiteSpace(data)) {
-			return null;
-		}
-		string trimmed = data.Trim().TrimStart('\uFEFF').TrimStart();
-		if (trimmed.StartsWith('{')) {
-			return trimmed;
-		}
-		try {
-			return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(trimmed)).TrimStart('\uFEFF');
-		}
-		catch (FormatException) {
-			return null;
-		}
-	}
+	internal static bool? BindingDataShipsRow(string data, Guid rowId) =>
+		PackageBindingData.AnyRow(data, cells => cells.Any(cell => PackageBindingData.IsIdCell(cell, rowId)));
 
 	private IReadOnlyList<WorkplaceJunctionRecord> SelectJunction(string schemaName, string targetColumn,
 		SelectQueryHelper.SelectQueryFilterDefinition filter) {
