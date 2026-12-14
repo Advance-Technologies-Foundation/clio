@@ -1,9 +1,9 @@
 ---
 description: page-smoke decides list or form from ParentSchemaName in list-pages rows; a same-named override in another package has itself as parent
 applies-to:
-  - clio/clio/Command/RuntimeVerification/PageSmokeModes.cs
-  - clio/clio/Command/RuntimeVerification/PageSmokeModeResolver.cs
-  - clio/clio/Command/McpServer/Tools/PageSmokeTool.cs
+  - clio/Command/RuntimeVerification/PageSmokeModes.cs
+  - clio/Command/RuntimeVerification/PageSmokeModeResolver.cs
+  - clio/Command/McpServer/Tools/PageSmokeTool.cs
 ticket: ENG-109327
 date: 2026-12-14
 ---
