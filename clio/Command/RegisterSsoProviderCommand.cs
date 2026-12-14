@@ -173,30 +173,7 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 			return;
 		}
 		if (IsJsonObject(response)) {
-			// A successful registration returns the provider: an object with its id (id, code and
-			// name; the casing depends on the Creatio runtime). Any other object is a refusal. A
-			// .NET Framework site, for example, answers a failed validation with
-			// {"Message":"OIDC discovery endpoint is not reachable."}.
-			if (!DescribesProvider(response)) {
-				CommandSuccess = false;
-				if (options.Format == IdentityOutputFormat.Json) {
-					Logger.WriteLine(IdentityOutput.Pretty(response));
-				}
-				else if (TryGetObjectMessage(response, out string refusal)) {
-					Logger.WriteError(refusal);
-				}
-				else {
-					Logger.WriteError("The server response does not describe a provider; the provider was NOT registered.");
-					Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
-				}
-				return;
-			}
-			if (options.Format == IdentityOutputFormat.Json) {
-				Logger.WriteLine(IdentityOutput.Pretty(response));
-			}
-			else {
-				Logger.WriteInfo($"Registered SSO provider: {options.Code}");
-			}
+			ProceedObjectResponse(response, options);
 			return;
 		}
 		// Not a JSON object. A bare JSON string (e.g. "SsoProvider with Code 'x' already exists.") is a
@@ -213,6 +190,33 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		Logger.WriteError(
 			"Verify the environment is reachable, the credentials are valid, and the runtime flag "
 			+ "(--IsNetCore) matches the target instance.");
+		Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
+	}
+
+	/// <summary>
+	///     Handles a JSON object response. A successful registration returns the provider: an object
+	///     with its id (id, code and name; the casing depends on the Creatio runtime). Any other
+	///     object is a refusal. A .NET Framework site, for example, answers a failed validation with
+	///     <c>{"Message":"OIDC discovery endpoint is not reachable."}</c>.
+	/// </summary>
+	private void ProceedObjectResponse(string response, RegisterSsoProviderOptions options) {
+		bool registered = DescribesProvider(response);
+		if (!registered) {
+			CommandSuccess = false;
+		}
+		if (options.Format == IdentityOutputFormat.Json) {
+			Logger.WriteLine(IdentityOutput.Pretty(response));
+			return;
+		}
+		if (registered) {
+			Logger.WriteInfo($"Registered SSO provider: {options.Code}");
+			return;
+		}
+		if (TryGetObjectMessage(response, out string refusal)) {
+			Logger.WriteError(refusal);
+			return;
+		}
+		Logger.WriteError("The server response does not describe a provider; the provider was NOT registered.");
 		Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
 	}
 
