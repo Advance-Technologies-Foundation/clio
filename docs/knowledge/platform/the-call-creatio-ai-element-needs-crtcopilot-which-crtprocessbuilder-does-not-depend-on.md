@@ -23,7 +23,9 @@ still needs the designer-built fixture process and skips without it. The run cas
 (no working AI service) is Ignored, not failed.
 
 **Why it is this way** — a dependency on CrtCopilot would make CrtProcessBuilder uninstallable on every product that
-does not ship Creatio.ai; the element is optional, the builder is not.
+does not ship Creatio.ai; the element is optional, the builder is not. This is about the CrtCopilot PACKAGE only: the builder still compiles
+against core `Creatio.Copilot.dll`, so it does not install on every CORE (see
+`crtprocessbuilder-compiles-against-core-creatio-copilot-dll.md`).
 
 **What breaks if you ignore it** — the TeamCity process-designer lane goes green when these cases are skipped, so a
 regression in the element merges unseen if the lane's stand lacks CrtCopilot; confirm the
