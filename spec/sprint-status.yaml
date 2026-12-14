@@ -5562,3 +5562,16 @@ stories:
       - story-eng-109311-printable-package-binding-5
       - story-eng-109311-printable-package-binding-6
     blocks: []
+  - id: story-sys-setting-definition-update-1
+    title: "Change a system setting's properties (name, description, caching, personal)"
+    feature: "sys-setting-definition-update"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-108502
+    file: spec/stories/story-sys-setting-definition-update-1.md
+    prd: spec/prd/spec-sys-setting-definition-update.md
+    adr: spec/adr/adr-sys-setting-definition-update.md
+    test_plan: spec/test-plans/tp-sys-setting-definition-update.md
+    depends_on: []
+    blocks: []
