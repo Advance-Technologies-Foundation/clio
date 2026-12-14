@@ -3120,9 +3120,11 @@ public sealed class DescribedCreatioAi {
 
 	/// <summary>
 	/// Describe-only: what a re-sync would change - <c>missing</c>, <c>extra</c>, <c>retyped</c> and <c>restamped</c>
-	/// parameter names; kept as raw JSON. <c>restamped</c> names parameters a copy brought from another process: the run
-	/// time sends none of them until a re-sync re-stamps them, so <see cref="InSync"/> is <c>false</c> while it is non-empty. A tagged parameter (for this or another Sub-agent) whose name the Sub-agent does not declare is in
-	/// <c>extra</c>; one whose name it declares is not drift, whatever its tag, since a re-sync adopts it.
+	/// parameter names; kept as raw JSON. <c>restamped</c> names parameters whose name the Sub-agent declares but which
+	/// another process stamped: the run time sends none of those inputs until a re-sync re-stamps them (a
+	/// <c>setElement</c> re-syncs unless its reader guard skips it), so <see cref="InSync"/> is <c>false</c> while it
+	/// is non-empty. A tagged parameter (for this or another Sub-agent) whose name the Sub-agent does not declare is
+	/// in <c>extra</c>; one whose name it declares is otherwise not drift, whatever its tag, since a re-sync adopts it.
 	/// Absent when <see cref="InSync"/> is <c>null</c>.
 	/// </summary>
 	[JsonPropertyName("drift")]
