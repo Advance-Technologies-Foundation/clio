@@ -141,6 +141,7 @@ internal static class ProcessBlockKeyCheck {
 	private const string Performer = "performer";
 	private const string Recipient = "recipient";
 	private const string RecordId = "recordId";
+	private const string Attachments = "attachments";
 
 	private static readonly IReadOnlyDictionary<string, string> DataBlockPointers = BuildDataBlockPointers();
 
@@ -243,7 +244,7 @@ internal static class ProcessBlockKeyCheck {
 			"processParameter sourceElement sourceElementParameter expression"))
 		.With("to cc bcc", new KeySet("SendEmailRecipientDescriptor", Recipient, null,
 			"value processParameter expression referenceSchema"))
-		.With("attachments", EmailAttachment)
+		.With(Attachments, EmailAttachment)
 		.With(TaskPerformer);
 
 	private static readonly KeySet AccessRightsEntry = new KeySet("AccessRightsEntryDescriptor", "access rights entry",
@@ -330,7 +331,7 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet FileProcessingBlock = new KeySet("FileProcessingDescriptor", "fileProcessing",
 			"DescribeFileProcessingInfo", "source action attachments report files saveTo",
 			"actionStored bindingLevels outputs issues")
-		.With(new KeySet("FileProcessingAttachmentsDescriptor", "attachments", "DescribeFileProcessingAttachmentsInfo",
+		.With(new KeySet("FileProcessingAttachmentsDescriptor", Attachments, "DescribeFileProcessingAttachmentsInfo",
 				"object recordId numberOfRecords sort storage fileObject linkColumn")
 			.With(RecordId, FileProcessingValueSource)
 			.With(ReadDataSort))
@@ -390,7 +391,7 @@ internal static class ProcessBlockKeyCheck {
 			PointerMap(
 				("skill", "name the Sub-agent in 'agent' (its code or caption) or 'agentUId'"),
 				("intent", "name the Sub-agent in 'agent' (its code or caption) or 'agentUId'"),
-				("attachments", "the files handed to the Sub-agent are 'files'")))
+				(Attachments, "the files handed to the Sub-agent are 'files'")))
 		.With("files", CreatioAiFile);
 
 	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
@@ -724,7 +725,7 @@ internal static class ProcessBlockKeyCheck {
 		// and the walk must not descend into it.
 		private bool RefusesBlockShape(KeySet child, JsonNode value, string where, string path) {
 			if (child == EmailAttachment) {
-				return RefusesEntryListShape(value, where, path, "attachments", "attachment");
+				return RefusesEntryListShape(value, where, path, Attachments, "attachment");
 			}
 			if (child == CreatioAiFile) {
 				return RefusesEntryListShape(value, where, path, "files", "files slot");
