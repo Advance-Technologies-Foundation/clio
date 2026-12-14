@@ -71,9 +71,9 @@ public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 	[Description("Bound rows: column to value text.")]
 	public IReadOnlyList<IReadOnlyDictionary<string, string>>? Rows { get; init; }
 
-	/// <summary>The number of rows the deleted binding carried.</summary>
+	/// <summary>The number of rows the deleted binding carried; absent when the site refused to read them.</summary>
 	[JsonPropertyName("bound-row-count"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("Rows the deleted binding carried.")]
+	[Description("Rows the deleted binding carried; absent = not known.")]
 	public int? BoundRowCount { get; init; }
 
 	/// <summary><c>true</c> when the call only answered what it would do and wrote nothing.</summary>

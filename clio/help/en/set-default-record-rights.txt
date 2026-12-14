@@ -120,6 +120,9 @@ EXAMPLES
         clio set-default-record-rights --entity-schema-name UsrOrder --author <author-id> --grantee <role-id> --operations read,edit,delete --revoke --confirm -e production
 
 NOTES
+    The switch and the rules are written to the environment only. They are NOT bound to a package, so
+    they do not install with the app: set them again on each site.
+
     Right after the confirmation (never across the prompt) a write takes the object's write lease
     (keyed by the environment's resolved URL and the object's code), shared with set-object-rights and set-column-rights;
     a second write of the same object while one runs is refused, and nothing is changed. A preview

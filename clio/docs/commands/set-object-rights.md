@@ -92,8 +92,43 @@ naming that package. Rows bound by hand under another name are reported, and no 
 permissions" switch is part of the object's schema and travels with it; the result says whether the schema is in
 the binding's package. Package install adds and updates rows but never deletes them, so a site that already
 installed a removed row keeps it; and a row names its role by id, so it applies only where that role exists with
-the same id — ship a role created on this site too. In file system development mode the binding reaches the
+the same id. In file system development mode the binding reaches the
 database only; `pkg-to-file-system` writes it into the package folder.
+
+**A role that no package carries.** Creatio refuses the binding while a role that the rows name is in no package of
+the site, so a role created on this site is bound first. `--preview` and the error name each such role with its id and
+`SysAdminUnitTypeValue`:
+
+- A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,
+  `SysAdminUnitTypeValue`, `ParentRole`, `ConnectionType` and `Active` (the message gives the rows; an unbound
+  functional parent comes first), then make the rights call. Only named columns ship, so a role bound by its name alone
+  arrives without its type and parent. A row is matched by `Name` before `Id`, and users are in the same table: check
+  the match first with the MCP tool's `resolve-only`.
+- An organizational role (0 to 3), or a functional one under it: do not rely on a package for it. An install adds a role before it sets its parent,
+  and the target's database can refuse an organizational role without one. Give the rights to a functional role instead.
+- A user (4, 5, 7): never bind it. Give the rights to a functional role instead.
+
+The roles every site has (`All employees`, `All external users`, `System administrators`) and a role that another
+package carries need nothing. A role that a package installed is removed when that package is uninstalled.
+
+**The MCP answer.** `success` is `false` when any part failed. Three more fields say which part was done:
+
+- `site-change`: `none` (this call changed nothing on the site; after an exact repeat the rights are in place all the
+  same), `applied` (the change is in place and was read back), `unknown` (the call got as far as its write step and the
+  result is not established: treat it as possibly changed).
+- `package-binding`: `bound` (the package holds the object's rows), `removed` (the object has no rows any more and its
+  binding was removed), `nothing-to-bind` (the object has no rows and no binding), `left-to-existing` (a binding made by
+  hand, under another name, holds rows of this object; this call neither updated it nor wrote a second one, so the
+  package may ship the previous rights until that binding is updated or removed), `failed` (the rows are not in the
+  package, or it holds the previous ones), `not-attempted` (a refusal, a preview or a failure on the site), `unknown`
+  (the call still runs, or the site gave no verdict on the binding write: the rows may or may not be in the package).
+- `unbound-roles`: the roles that no package carries, each with `id`, `name`, `type` and `kind` (`functional`,
+  `organizational` or `user`), a parent before its children. An empty list means that none is missing. The field is
+  absent when that is not known: it was not checked, or the bindings could not be read. When some role or parent could
+  not be read, the list holds the roles found and the error or output says that the check was incomplete.
+
+`success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
+do not travel with the app. A repeat that fails the same way answers `none` with `failed`.
 
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned
@@ -301,7 +336,7 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   cannot be read; a title lookup that fails (when the name is a code no object has, the error says that too); a grantee that does not exist in `SysAdminUnit`; a refused plan (among them a move or a removal
   for a grantee with no row, a move above a role with no row or several, a position past the last row, a removal
   that would leave no granting row); a binding package that does not exist, is locked or cannot be read; rights that
-  were saved but could not be bound (run the same call again: it changes no row and binds them); external roles among the rows that cannot be looked up; a failed save whose
+  were saved but could not be bound (the error names the roles to bind first, or the call to repeat: it changes no row and binds them); external roles among the rows that cannot be looked up; a failed save whose
   read-back does not show the plan; a successful save whose read-back fails; a read-back that does not show a row
   this call writes, or the planned switch, or — after a move or a removal — any row that differs from the plan.
 - A re-run that changes nothing says which row already is in the requested state, or that the grantee has no row to
