@@ -230,6 +230,30 @@ public class ListUserTasksToolTests {
 			because: "the prompt has to match its tool's contract");
 	}
 
+	[Test]
+	[Description("list-user-tasks names ExecuteIntentUserTask as refused on the generic userTask route and routes it to type callCreatioAi with its creatioAi block, in the tool description and its prompt alike, outside the EmailTemplateUserTask / ApprovalUserTask older-package fallback: the generic route builds an element that calls no Sub-agent.")]
+	[Category("Unit")]
+	public void ListUserTasks_Description_ShouldRefuseTheExecuteIntentTaskOnTheGenericRoute() {
+		// Arrange
+		string description = typeof(ListUserTasksTool).GetMethod(nameof(ListUserTasksTool.ListUserTasks))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Act
+		string prompt = Clio.Command.McpServer.Prompts.ListUserTasksPrompt.PromptByEnvironmentName("sandbox");
+		int refused = description.IndexOf("ExecuteIntentUserTask (Call Creatio.ai) is REFUSED", System.StringComparison.Ordinal);
+		int fallback = description.IndexOf("for EmailTemplateUserTask and ApprovalUserTask only", System.StringComparison.Ordinal);
+
+		// Assert
+		description.Should().Contain("(Call Creatio.ai) is REFUSED on the generic route - build it as type callCreatioAi with its "
+				+ "creatioAi block",
+			because: "the description sends task names down the generic route by default, and the server refuses it for this task");
+		refused.Should().BeGreaterThan(-1, because: "the refusal names the task by its schema name and caption");
+		fallback.Should().BeGreaterThan(refused,
+			because: "the older-package fallback to a generic userTask covers only the Send email and Approval tasks");
+		prompt.Should().Contain("refused on a `userTask` - build a `callCreatioAi` element with its `creatioAi` block instead.",
+			because: "the prompt has to match its tool's contract");
+	}
+
 	private sealed class FakeListUserTasksCommand : ListUserTasksCommand {
 		public ListUserTasksOptions? CapturedOptions { get; private set; }
 

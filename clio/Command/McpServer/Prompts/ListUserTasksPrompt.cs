@@ -34,6 +34,7 @@ public static class ListUserTasksPrompt {
 		 refused; and except `WebServiceUserTask` (Call web service), which is refused on a `userTask` - build a
 		 `webService` element with its `webService` block (a registered service and its method) instead; and except
 		 `SendChatMessageUserTask` (Send chat message), which is refused on a `userTask` - build a `sendChatMessage`
-		 element with its `chatMessage` block instead.
+		 element with its `chatMessage` block instead; and except `ExecuteIntentUserTask` (Call Creatio.ai), which is
+		 refused on a `userTask` - build a `callCreatioAi` element with its `creatioAi` block instead.
 		 """;
 }
