@@ -1,0 +1,73 @@
+using System;
+using System.Collections.Generic;
+using Clio.Command;
+
+namespace Clio.Command.RuntimeVerification;
+
+/// <summary>The kinds of Freedom UI page page-smoke can open.</summary>
+public static class PageSmokeModes {
+
+	/// <summary>A form page: <c>#Card/&lt;page&gt;/add</c>, or <c>#Card/&lt;page&gt;/edit/&lt;id&gt;</c> with a record.</summary>
+	public const string Form = "form";
+
+	/// <summary>A list page: <c>#Section/&lt;page&gt;</c>, which takes no record.</summary>
+	public const string List = "list";
+}
+
+/// <summary>The mode page-smoke opens a page in, with a caveat when the mode was a fallback.</summary>
+/// <param name="Mode"><see cref="PageSmokeModes.Form"/> or <see cref="PageSmokeModes.List"/>.</param>
+/// <param name="Warning">What the caller must know about the mode, or null when it was read from the page.</param>
+public sealed record PageSmokeModeDecision(string Mode, string Warning);
+
+/// <summary>
+/// Decides whether a page is a list page, from the parent chain that list-pages reports for it. A page is a list page
+/// when its parent, or a named parent up to three steps away, is built on a list template.
+/// </summary>
+public static class PageSmokeModeClassifier {
+
+	/// <summary>How many named parents the walk follows; a deeper chain is treated as a form page.</summary>
+	internal const int MaxParentDepth = 3;
+
+	// BaseMobileListTemplate is left out on purpose: a mobile list does not open on the web Section route.
+	private static readonly HashSet<string> ListTemplates = new(StringComparer.OrdinalIgnoreCase) {
+		"ListPageV3Template",
+		"ListPageV2Template",
+		"ListFreedomTemplate",
+		"BaseGridSectionTemplate"
+	};
+
+	/// <summary>Decides the mode of a page.</summary>
+	/// <param name="page">Freedom UI page schema name.</param>
+	/// <param name="rowsOf">The list-pages rows of a schema name; several rows when packages override one another.</param>
+	/// <returns>The mode, with a warning when the page is not on the environment.</returns>
+	public static PageSmokeModeDecision Classify(string page, Func<string, IReadOnlyList<PageListItem>> rowsOf) {
+		IReadOnlyList<PageListItem> rows = rowsOf(page) ?? [];
+		if (rows.Count == 0) {
+			return new PageSmokeModeDecision(PageSmokeModes.Form,
+				$"Page '{page}' was not found on the environment; it is opened as a form page.");
+		}
+		bool isList = IsListPage(page, rows, rowsOf, 0);
+		return new PageSmokeModeDecision(isList ? PageSmokeModes.List : PageSmokeModes.Form, null);
+	}
+
+	private static bool IsListPage(string name, IReadOnlyList<PageListItem> rows,
+		Func<string, IReadOnlyList<PageListItem>> rowsOf, int depth) {
+		foreach (PageListItem row in rows) {
+			string parent = row.ParentSchemaName;
+			if (string.IsNullOrWhiteSpace(parent)) {
+				continue;
+			}
+			if (ListTemplates.Contains(parent)) {
+				return true;
+			}
+			// A page with the same name as its parent is an override in another package; its base row is in rows too.
+			if (depth >= MaxParentDepth || string.Equals(parent, name, StringComparison.OrdinalIgnoreCase)) {
+				continue;
+			}
+			if (IsListPage(parent, rowsOf(parent) ?? [], rowsOf, depth + 1)) {
+				return true;
+			}
+		}
+		return false;
+	}
+}

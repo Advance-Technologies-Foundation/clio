@@ -1312,6 +1312,7 @@ public class BindingsModule {
 		services.AddTransient<IRecordDeletionService, RecordDeletionService>();
 		services.AddTransient<ITriggerSmokeRunner, TriggerSmokeRunner>();
 		services.AddTransient<IPageSmokeRunner, PageSmokeRunner>();
+		services.AddTransient<IPageSmokeModeResolver, PageSmokeModeResolver>();
 		services.AddTransient<RunProcessCommand>();
 		services.AddTransient<ListPrintablesCommand>();
 		services.AddTransient<AddItemCommand>();

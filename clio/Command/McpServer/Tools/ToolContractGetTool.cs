@@ -5816,9 +5816,9 @@ internal static class ToolContractCatalog {
 		const string watchField = "watch";
 		return new ToolContractDefinition(
 			PageSmokeTool.ToolName,
-			"Opens a Freedom UI form page headless and reports its buttons, fields and console errors. " +
+			"Opens a Freedom UI form or list page and reports its buttons, fields and console errors, headless. " +
 			"Use it only when the task needs a UI check, instead of a Playwright script or browser steps; it is not a routine step after every page change. It logs in with the environment's stored credentials " +
-			"(no cookie or password is returned), opens #Card/{page}/edit/{record-id} (add mode without record-id), waits until the page is ready " +
+			"(no cookie or password is returned), opens #Card/{page}/edit/{record-id} (add mode without record-id) for a form page, or #Section/{page} for a list page (mode=list, no record-id), waits until the page is ready " +
 			"(Shell up, no loading mask, controls unchanged for 1.5 s), and lists buttons [{name, caption, disabled}], fields " +
 			"[{name, type, caption, required, readonly, value, error}] and consoleErrors [{kind, text, count, url}]. " +
 			"Read-only by default. click is a WRITE: it presses ONE button like a user (Save can create or change records, a process button can start a process) " +
@@ -5831,8 +5831,9 @@ internal static class ToolContractCatalog {
 				[EnvironmentNameFieldName, pageField],
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
-					Field(pageField, StringType, "Freedom UI form page schema name, e.g. UsrOrders_FormPage; list-pages names them. A Classic UI page is refused."),
-					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record)."),
+					Field(pageField, StringType, "Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them. A Classic UI page is refused."),
+					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record). Refused with mode=list."),
+					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible."),
 					Field("timeout", NumberType, "Seconds to wait for the page to be ready, 5-45, default 30."),
 					Field(clickField, StringType, "WRITE, opt-in: caption or element name of one visible button, matched case-insensitively. Refused (success=false, click.candidates) when no button or several match, or the button is disabled."),
 					Field(clickWaitField, NumberType, "With click: seconds to wait for the page to settle, 1-20, default 8."),
@@ -5847,7 +5848,7 @@ internal static class ToolContractCatalog {
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field("ready", BooleanType, "Whether the page reached the ready state."),
 				Field("url", StringType, "The opened address, relative to the environment."),
-				Field("mode", StringType, "edit or add."),
+				Field("mode", StringType, "edit, add or list."),
 				Field("title", StringType, "The page title."),
 				Field("buttons", ArrayType, "Visible page buttons {name, caption, disabled}, at most 30; buttonsOmitted counts the rest."),
 				Field("fields", ArrayType, "Visible fields {name, type, caption, required, readonly, value, error}, at most 40; fieldsOmitted counts the rest; a password value is never reported."),
@@ -5875,6 +5876,11 @@ internal static class ToolContractCatalog {
 					[EnvironmentNameFieldName] = ExampleEnvironmentName,
 					[pageField] = "UsrOrders_FormPage",
 					[recordIdField] = "8d6a5c4e-0f1b-4d6f-9d0a-2b9c1e7f3a10"
+				}),
+				Example("Open a list page: it takes no record", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[pageField] = "ConfActivityLog_ListPage",
+					["mode"] = "list"
 				}),
 				Example("Fill nothing, press Save on a new record, and see what it created (a write)", new Dictionary<string, object?> {
 					[EnvironmentNameFieldName] = ExampleEnvironmentName,

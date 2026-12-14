@@ -32,6 +32,7 @@ public interface IPageSmokeRunner {
 /// <param name="Watch">Entities diffed around the click to report the records it created.</param>
 /// <param name="BrowserPath">The browser to run, as the user chose it (<see cref="IPageSmokeBrowserResolver"/>).</param>
 /// <param name="BrowserNote">Why this browser was used when it was not the user's answer; reported as a warning.</param>
+/// <param name="Mode"><see cref="PageSmokeModes"/>: a form page opens on its card route, a list page on its section route and takes no record.</param>
 public sealed record PageSmokeRequest(
 	string Page,
 	string RecordId,
@@ -40,7 +41,8 @@ public sealed record PageSmokeRequest(
 	int ClickWaitSeconds,
 	IReadOnlyList<string> Watch,
 	string BrowserPath,
-	string BrowserNote = null);
+	string BrowserNote = null,
+	string Mode = PageSmokeModes.Form);
 
 /// <summary>What happened after the click.</summary>
 public sealed class PageClickReport {
@@ -124,7 +126,7 @@ public sealed class PageSmokeResult {
 	[JsonPropertyName("url"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string Url { get; set; }
 
-	/// <summary><c>edit</c> with a record, <c>add</c> without.</summary>
+	/// <summary><c>edit</c> with a record, <c>add</c> without, <c>list</c> for a list page (which takes no record).</summary>
 	[JsonPropertyName("mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string Mode { get; set; }
 
@@ -213,11 +215,13 @@ internal sealed class PageSmokeRunner(
 
 	/// <inheritdoc />
 	public async Task<PageSmokeResult> RunAsync(PageSmokeRequest request, CancellationToken ct) {
-		PageSmokeResult result = new() { Mode = request.RecordId is null ? "add" : "edit" };
+		PageSmokeResult result = new() { Mode = ResultMode(request) };
 		if (request.BrowserNote is not null) {
 			result.Warnings.Add(request.BrowserNote);
 		}
-		string url = BuildCardUrl(environment, request.Page, request.RecordId);
+		string url = request.Mode == PageSmokeModes.List
+			? BuildSectionUrl(environment, request.Page)
+			: BuildCardUrl(environment, request.Page, request.RecordId);
 		result.Url = RelativeUrl(url);
 		using CancellationTokenSource budgetTimer = new(TimeSpan.FromMilliseconds(TotalBudgetMs), timeProvider);
 		using CancellationTokenSource budget = CancellationTokenSource.CreateLinkedTokenSource(ct, budgetTimer.Token);
@@ -273,6 +277,13 @@ internal sealed class PageSmokeRunner(
 	internal static string BuildCardUrl(EnvironmentSettings environment, string page, string recordId) =>
 		AuthenticatedBrowserLauncher.BuildShellUrl(environment) + "#Card/" + page
 		+ (recordId is null ? "/add" : "/edit/" + recordId);
+
+	// A list page is opened on the Shell's section route; the route carries no record.
+	internal static string BuildSectionUrl(EnvironmentSettings environment, string page) =>
+		AuthenticatedBrowserLauncher.BuildShellUrl(environment) + "#Section/" + page;
+
+	private static string ResultMode(PageSmokeRequest request) =>
+		request.Mode == PageSmokeModes.List ? PageSmokeModes.List : request.RecordId is null ? "add" : "edit";
 
 	// The page address without the environment's own prefix, never with a query string or a key=value fragment (either
 	// can carry a token: an identity provider's redirect brings #id_token=...), and cut to PageEventCollector's length.
