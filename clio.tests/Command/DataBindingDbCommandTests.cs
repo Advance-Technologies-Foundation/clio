@@ -48,6 +48,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 	private const string PrintableBindingName = "UsrPrintableTemplate_Binding";
 	private string _bindingLookupResponseJson = string.Empty;
 	private string _boundSchemaDataItemsJson = "[]";
+	private string? _boundSchemaDataRefusedJson;
 	private string _existingEntityNamesJson = """{"rows":[],"success":true}""";
 	private string? _entityIdProbeResponseJson;
 	private string _schemaResponseJson = string.Empty;
@@ -80,6 +81,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		});
 		_schemaResponseJson = SchemaResponseJson;
 		_entityIdProbeResponseJson = null;
+		_boundSchemaDataRefusedJson = null;
 		_saveSchemaResponseJson = """{"success":true}""";
 		_deletePackageSchemaDataResponseJson = """{"success":true}""";
 		_settingValueTypesJson = NoSettingRowsJson;
@@ -730,6 +732,50 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		string update = ReceivedPosts().Single(post => post.Url.Contains("UpdateQuery")).Body;
 		update.Should().Contain("\"Name\"", because: "the other values are still written");
 		update.Should().NotContain("\"File\"", because: "the DB path never writes a binary value");
+	}
+
+	[Test]
+	[Description("Deletes a binding whose rows can't be read and says that their number is not known: the rows are only counted for the message, and a binding that can't be read is one the user must be able to remove.")]
+	public void DeleteDataBindingDb_Should_Delete_And_Report_No_Count_When_The_Bound_Rows_Cannot_Be_Read() {
+		// Arrange
+		_boundSchemaDataRefusedJson = """{"success":false,"errorInfo":{"message":"Access denied"}}""";
+		DeleteDataBindingDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = "SysSettings"
+		};
+
+		// Act
+		int result = _deleteCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(0, because: "the delete doesn't depend on the rows");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.Contains("DeletePackageSchemaDataRequest")), Arg.Any<string>(),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_deleteCommand.Outcome!.BoundRowCount.Should().BeNull(because: "0 would claim that the binding was empty");
+		_logger.Received(1).WriteWarning(Arg.Is<string>(text => text.Contains("Access denied")));
+		_logger.Received(1).WriteInfo(Arg.Is<string>(text =>
+			text.Contains("Deleted binding 'SysSettings'") && !text.Contains("bound row")));
+	}
+
+	[Test]
+	[Description("Fails before any write when the site refuses to read the rows a binding holds: re-saving it from an empty list would drop every other row from the package.")]
+	public void UpsertDataBindingRowDb_Should_Write_Nothing_When_The_Bound_Rows_Cannot_Be_Read() {
+		// Arrange
+		ArrangeStoredPrintableBinding();
+		_existingEntityNamesJson = $$"""{"rows":[{"Id":"{{ExistingRowId}}","Name":"Contract"}],"success":true}""";
+		_boundSchemaDataRefusedJson = """{"success":false,"errorInfo":{"message":"Access denied"}}""";
+		UpsertDataBindingRowDbOptions options = new() {
+			Environment = "dev", PackageName = PackageName, BindingName = PrintableBindingName,
+			ValuesJson = $$"""{"Id":"{{ExistingRowId}}","Name":"Contract v2"}"""
+		};
+
+		// Act
+		int result = _upsertCommand.Execute(options);
+
+		// Assert
+		result.Should().Be(1, because: "what the binding holds is not known");
+		ReceivedPosts().Should().NotContain(post => post.Url.Contains("SaveSchema") || post.Url.Contains("UpdateQuery"),
+			because: "nothing is written on an unread binding");
 	}
 
 	[Test]
@@ -2841,6 +2887,9 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		}
 
 		if (url.Contains("GetBoundSchemaData", StringComparison.Ordinal)) {
+			if (_boundSchemaDataRefusedJson is not null) {
+				return _boundSchemaDataRefusedJson;
+			}
 			return $$"""{"success":true,"items":{{JsonSerializer.Serialize(_boundSchemaDataItemsJson)}}}""";
 		}
 
@@ -3342,7 +3391,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Fails on a non-empty body that is not a service envelope (an authentication redirect page), because accepting it would report a write that never reached the service as done.")]
+	[Description("Fails on a non-empty body that is not a service envelope (an authentication redirect page), because accepting it would report a write that may not have happened as done.")]
 	public void ThrowIfUnsuccessful_Should_Fail_ForANonEnvelopeBody() {
 		// Arrange
 		const string response = "<html><body>Sign in to Creatio</body></html>";
@@ -3353,7 +3402,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(
 				because: "a binding reported as saved when nothing was registered is worse than a loud failure")
-			.WithMessage("*never reached the service*");
+			.WithMessage("*whether the request reached the service is unknown*");
 	}
 
 	[Test]
@@ -3370,7 +3419,7 @@ internal sealed class DataBindingDbCommandTests : BaseClioModuleTests {
 		act.Should().Throw<InvalidOperationException>(
 				because: "an answer that carries no envelope cannot confirm the write, and the framework's own " +
 					"element-type message tells the caller nothing")
-			.WithMessage("*never reached the service*");
+			.WithMessage("*whether the request reached the service is unknown*");
 	}
 
 	[Test]

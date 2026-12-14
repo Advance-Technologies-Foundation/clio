@@ -80,6 +80,7 @@ public class SetObjectRightsCommandRestrictTests : BaseCommandTests<SetObjectRig
 		containerBuilder.AddTransient(_ => _writer);
 		containerBuilder.AddTransient(_ => _granteeLookup);
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.Binding());
+		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.UnboundRoles());
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.Lease());
 		containerBuilder.AddTransient(_ => ObjectRightsBinderStub.SwitchStore());
 		containerBuilder.AddTransient(_ => Substitute.For<IInteractiveConsole>());

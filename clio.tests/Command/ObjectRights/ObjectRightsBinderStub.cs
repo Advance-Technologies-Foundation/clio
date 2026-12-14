@@ -32,6 +32,13 @@ internal static class ObjectRightsBinderStub {
 		return store;
 	}
 
+	/// <summary>A finder that answers these roles as carried by no package; none by default.</summary>
+	internal static IUnboundRoleFinder UnboundRoles(params UnboundRole[] roles) {
+		IUnboundRoleFinder finder = Substitute.For<IUnboundRoleFinder>();
+		finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult(roles));
+		return finder;
+	}
+
 	internal static IObjectRightsPackageBinder Binding() {
 		IObjectRightsPackageBinder binder = Substitute.For<IObjectRightsPackageBinder>();
 		binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(call => Target((string)call[0]));

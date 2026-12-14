@@ -130,6 +130,12 @@ public class SetObjectRightsOptions : RemoteCommandOptions {
 	/// before it sends its first write changes nothing. <see langword="null"/>: the call is not cancelled.
 	/// </summary>
 	internal ObjectRightsWriteGate WriteGate { get; set; }
+
+	/// <summary>
+	/// What the call did on the site and to the package, filled while it runs, for a caller that answers them apart
+	/// from the exit code (MCP); not a CLI option.
+	/// </summary>
+	internal ObjectRightsCallReport Report { get; } = new();
 }
 
 /// <summary>
@@ -180,6 +186,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	private readonly IGranteeLookup _granteeLookup;
 	private readonly IObjectRightsReadBackVerifier _readBackVerifier;
 	private readonly IObjectRightsPackageBinder _binder;
+	private readonly IUnboundRoleFinder _unboundRoles;
 	private readonly IAdministratedObjectWriteLease _lease;
 	private readonly IOperationPermissionsSwitchStore _switchStore;
 	private readonly IInteractiveConsole _console;
@@ -188,11 +195,13 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	/// <summary>Creates the command.</summary>
 	[SuppressMessage("Major Code Smell", "S107:Methods should not have too many parameters",
 		Justification = "The command composes independent DI collaborators (reader, writer, planner, grantee lookup, "
-			+ "read-back verifier, package binder, write lease, switch store, console, logger); grouping them into a parameter object "
+			+ "read-back verifier, package binder, unbound-role finder, write lease, switch store, console, logger); "
+			+ "grouping them into a parameter object "
 			+ "would hide the injected contract without changing behaviour.")]
 	public SetObjectRightsCommand(IObjectRightsReader reader, IObjectRightsWriter writer, IObjectRightsPlanner planner,
 		IGranteeLookup granteeLookup, IObjectRightsReadBackVerifier readBackVerifier, IObjectRightsPackageBinder binder,
-		IAdministratedObjectWriteLease lease, IOperationPermissionsSwitchStore switchStore, IInteractiveConsole console,
+		IUnboundRoleFinder unboundRoles, IAdministratedObjectWriteLease lease,
+		IOperationPermissionsSwitchStore switchStore, IInteractiveConsole console,
 		ILogger logger) {
 		_reader = reader;
 		_writer = writer;
@@ -200,6 +209,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		_granteeLookup = granteeLookup;
 		_readBackVerifier = readBackVerifier;
 		_binder = binder;
+		_unboundRoles = unboundRoles;
 		_lease = lease;
 		_switchStore = switchStore;
 		_console = console;
@@ -273,14 +283,15 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			if (options.Preview || !options.Confirm) {
 				_logger.WriteInfo($"  {DescribeBindingPreview(target)}"
 					+ (options.Preview ? "" : " Run the call with --confirm to bring the binding in step."));
+				PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, requestOptions);
 				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
 			if (!StartWriting(options, change.Label)) {
 				return 1;
 			}
-			return StoreSwitchUnchanged(change, target, before, requestOptions)
-				?? BindRows(change, target, before.SchemaUId, before.State);
+			return StoreSwitchUnchanged(options.Report, change, target, before, requestOptions)
+				?? BindRows(options.Report, change, target, before.SchemaUId, before.State, requestOptions);
 		}
 		IReadOnlyList<string> facts = DescribePlan(change);
 		string switchFact = DescribeSwitchStore(change, target, switchRefusal);
@@ -291,6 +302,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteInfo($"PREVIEW — nothing was changed. {change.Summary}");
 			WriteFacts(facts);
 			_logger.WriteInfo($"  {DescribeBindingPreview(target)}");
+			PreviewUnboundRoles(options.Report, target, switchRefusal, plan.After, requestOptions);
 			return 0;
 		}
 		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
@@ -324,6 +336,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		if (!StartWriting(options, change.Label)) {
 			return 1;
 		}
+		options.Report.SiteChange = ObjectRightsSiteChange.Unknown;
 		ObjectRightsSaveResult save = plan.RowSources is not null
 			? _writer.SaveRows(fresh.Snapshot, plan.After, plan.RowSources, requestOptions)
 			: plan.RewritesAllRows
@@ -344,7 +357,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		int saved = save.Succeeded
 			? ReportSaved(change, facts, actual)
 			: ReportFailedSave(change, facts, save, actual);
-		int result = saved == 0 ? BindRows(change, target, before.SchemaUId, actual.State) : saved;
+		int result = saved;
+		if (saved == 0) {
+			options.Report.SiteChange = ObjectRightsSiteChange.Applied;
+			result = BindRows(options.Report, change, target, before.SchemaUId, actual.State, requestOptions);
+		}
 		// The call's own result and the binding come first; a switch it does not change that moved after the save is a
 		// separate warning.
 		string movedAfterSave = ObjectRightsCommandInput.DescribeSwitchesChangedAfterSave(fresh, actual,
@@ -1070,17 +1087,20 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	// A confirmed call whose rows are already in place: stores (and publishes) the switch when it turns, then reads it
 	// back from get-object-rights. Returns the exit code when that failed, null to go on to the binding.
-	private int? StoreSwitchUnchanged(Change change, ObjectRightsBindingTarget target, ObjectRightsInfo before,
+	private int? StoreSwitchUnchanged(ObjectRightsCallReport report, Change change,
+		ObjectRightsBindingTarget target, ObjectRightsInfo before,
 		CreatioRequestOptions requestOptions) {
 		if (!TurnsSwitch(change)) {
 			return null;
 		}
 		bool value = SwitchValue(change);
+		report.SiteChange = ObjectRightsSiteChange.Unknown;
 		if (StoreSwitch(change, target, before.AdministratedByOperations, rowsSent: false, requestOptions,
 				out bool wrote) is int failed) {
 			return failed;
 		}
 		if (!wrote) {
+			report.SiteChange = ObjectRightsSiteChange.None;
 			return null;
 		}
 		ObjectRightsInfo actual = _reader.GetObjectRights(change.SchemaName, requestOptions);
@@ -1099,6 +1119,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ "(ask the user first: it reloads the application for every user) as the manual fallback.");
 			return 1;
 		}
+		report.SiteChange = ObjectRightsSiteChange.Applied;
 		return null;
 	}
 
@@ -1180,14 +1201,37 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	}
 
 	// Binds the rows stored now; the rows themselves are already saved and verified, so a failed binding says so and
-	// names the re-run that completes it.
-	private int BindRows(Change change, ObjectRightsBindingTarget target, Guid schemaUId, ObjectRightsState state) {
+	// names the step that completes it: the roles to bind first when no package carries them, else the re-run.
+	private int BindRows(ObjectRightsCallReport report, Change change, ObjectRightsBindingTarget target, Guid schemaUId,
+		ObjectRightsState state, CreatioRequestOptions requestOptions) {
+		report.PackageBinding = ObjectRightsPackageOutcome.Unknown;
 		ObjectRightsBindingResult result = _binder.Bind(target, change.SchemaName, schemaUId);
+		report.PackageBinding = PackageOutcome(result.Status);
+		// Creatio saved the binding, or there is no row to bind: no role is missing.
+		if (result.Status is ObjectRightsBindingStatus.Written or ObjectRightsBindingStatus.Removed
+			or ObjectRightsBindingStatus.NothingToBind) {
+			report.UnboundRoles = [];
+		}
 		string package = $"package '{target.PackageName}'";
 		switch (result.Status) {
 			case ObjectRightsBindingStatus.Failed:
+				string repeat = RepeatAdvice(change, target, state);
+				UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
+				report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but they are NOT "
-					+ $"bound to {package}: {result.Error}. Run the same call again: it changes no row and binds them.");
+					+ $"bound to {package}: {result.Error}. "
+					+ (found.Roles.Count > 0
+						? UnboundRoleText.Describe(found.Roles, target.PackageName, repeat)
+						: repeat)
+					+ (found.Error is null
+						? string.Empty
+						: $" Whether a package carries every role these rows name could not be read ({found.Error}): "
+							+ "a role in no package is a cause that a repeat does not cure. A preview checks it."));
+				return 1;
+			case ObjectRightsBindingStatus.Unconfirmed:
+				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but whether they are "
+					+ $"bound to {package} is NOT known: the write got no verdict from the site ({result.Error}). "
+					+ RepeatAdvice(change, target, state));
 				return 1;
 			case ObjectRightsBindingStatus.LeftToExisting:
 				_logger.WriteWarning($"  The rows are already bound in binding '{target.Existing.BindingName}' of package "
@@ -1212,6 +1256,82 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		}
 		WriteBindingNotes(change, target, state);
 		return 0;
+	}
+
+	private static ObjectRightsPackageOutcome PackageOutcome(ObjectRightsBindingStatus status) => status switch {
+		ObjectRightsBindingStatus.Written => ObjectRightsPackageOutcome.Bound,
+		ObjectRightsBindingStatus.Removed => ObjectRightsPackageOutcome.Removed,
+		ObjectRightsBindingStatus.NothingToBind => ObjectRightsPackageOutcome.NothingToBind,
+		ObjectRightsBindingStatus.LeftToExisting => ObjectRightsPackageOutcome.LeftToExisting,
+		ObjectRightsBindingStatus.Unconfirmed => ObjectRightsPackageOutcome.Unknown,
+		_ => ObjectRightsPackageOutcome.Failed
+	};
+
+	// An unfinished check that found no role is not "none is missing".
+	private static bool SaysWhichRoles(UnboundRolesResult found) => found.Error is null || found.Roles.Count > 0;
+
+	// The check reads the site's role bindings one by one, so under a call budget (MCP) it gets a share of its own: an
+	// MCP client may drop an answer that comes too late, and what was saved matters more than the roles' names.
+	private static readonly TimeSpan RoleCheckBudget = TimeSpan.FromSeconds(20);
+
+	private static CreatioRequestOptions RoleCheckOptions(CreatioRequestOptions requestOptions) {
+		if (requestOptions?.Deadline is not { } deadline) {
+			return requestOptions;
+		}
+		TimeSpan remaining = deadline.Remaining;
+		return requestOptions with {
+			MaxAttempts = 1,
+			Deadline = new RequestDeadline(remaining < RoleCheckBudget ? remaining : RoleCheckBudget)
+		};
+	}
+
+	private static IEnumerable<Guid> GranteeIds(ObjectRightsState state) => state.Roles.Select(row => row.GranteeId);
+
+	// The call that binds the rows as they are now. A removal cannot be repeated (the role has no row any more), so a
+	// call that turns the switch to the value it already has does it. That call needs a layer of the schema in the
+	// package; without one, a grant a remaining row already holds does it, which needs the switch ON.
+	private static string RepeatAdvice(Change change, ObjectRightsBindingTarget target, ObjectRightsState state) {
+		if (change.Request.Layout is not { Kind: RowLayoutKind.Remove }) {
+			return "Run the same call again: it changes no row and binds them.";
+		}
+		string call = $"Run set-object-rights on the object with package={target.PackageName} and ";
+		if (target.SwitchInSamePackage) {
+			return call + "only "
+				+ (state.AdministratedByOperations ? "enable-operation-permissions" : "disable-operation-permissions")
+				+ ", which it already has: it changes no row and binds them.";
+		}
+		RoleOperationRights held = state.AdministratedByOperations
+			? state.Roles.FirstOrDefault(row => OperationNames(row).Length > 0
+				&& state.Roles.Count(other => other.GranteeId == row.GranteeId) == 1)
+			: null;
+		return held is null
+			? $"No repeat binds them now: {target.PackageName} holds no layer of the object's schema. The next call that "
+				+ "changes these rows does."
+			: call + $"grantee={held.GranteeId} operations={OperationNames(held)}, which that role already has: it changes no "
+				+ "row and binds them.";
+	}
+
+	private static string OperationNames(RoleOperationRights row) => string.Join(",", new[] {
+		row.CanRead ? "read" : null, row.CanCreate ? "create" : null, row.CanEdit ? "edit" : null,
+		row.CanDelete ? "delete" : null
+	}.Where(name => name is not null));
+
+	// Names the roles that would keep the rows out of the package, before anything is written.
+	private void PreviewUnboundRoles(ObjectRightsCallReport report, ObjectRightsBindingTarget target, string switchRefusal,
+		ObjectRightsState state, CreatioRequestOptions requestOptions) {
+		if (target.Refused || switchRefusal is not null || target.Existing is not null) {
+			return;
+		}
+		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
+		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
+		if (found.Error is not null) {
+			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
+				+ $"({found.Error}). If one is in no package, the rights would be saved and the binding would fail.");
+		}
+		if (found.Roles.Count > 0) {
+			_logger.WriteWarning("  The rights would be saved, but the binding would FAIL. "
+				+ UnboundRoleText.Describe(found.Roles, target.PackageName, "Then make this call."));
+		}
 	}
 
 	// What travels with the binding and what does not.

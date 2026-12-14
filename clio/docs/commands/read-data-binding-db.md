@@ -84,7 +84,7 @@ row[0]: HomePageUId=4e48900d-..., Id=0e743480-..., LoaderId=3707a058-..., Name=L
 | Code | Meaning |
 |---|---|
 | 0 | The binding was read. |
-| 1 | The package or the binding does not exist on the environment; the message says which. |
+| 1 | The package or the binding does not exist on the environment; or the site refused to read the rows; the message says which. |
 
 ## MCP answer
 
