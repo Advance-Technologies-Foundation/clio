@@ -73,20 +73,34 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>32fdedf5</c>, the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>fd516058</c>, tagged, the
+	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>9435c3fc</c>
+	/// restamps the compile marker; the branch was cut from <c>main</c> at <c>ebe69d3a</c>, which carries 1.6.6.264 as the
+	/// squash merge <c>86d28c0c</c>). Over 1.6.6.264 it carries the Call Creatio.ai (Sub-agent) element <c>ec3a9141</c>: the
+	/// <c>callCreatioAi</c> element type and its <c>creatioAi</c> block on create, addElement and setElement, its describe
+	/// read-back, and the package's own status-code table for branches from it; <c>635feba5</c>, which stores two of
+	/// its interfaces as LF text; and <c>59a42cfe</c>, the fixes of the files member a source check of the guidance found: a
+	/// files source declared after the element is refused on create, an unscoped Process file source handed to a
+	/// Sub-agent is refused as one sent by email is, a Formula element result onto a files slot is refused, and a
+	/// replacing files list that removes slots says so; and <c>f1cf44a1</c>, the final-review fixes: setFlowResults keeps the
+	/// default status label current, a described block whose Sub-agent is deleted or unreadable sends back as a files-only
+	/// edit, the package-closure notices judge the package the process is saved into, <c>foreign</c> and
+	/// <c>drift.extra</c> follow one rule, files slots are matched ignoring case, and codes that differ only in case are
+	/// refused as ambiguous; and <c>4e15678f</c>: codes that differ only in case resolve by the <c>agentUId</c> sent beside
+	/// them (refused, with the remedy, when it names none of them or is missing), the element's own parameters are told
+	/// apart by their <c>CreatedInSchemaUId</c> stamp as core does, and three core-reuse cleanups with no change of
+	/// behaviour (one owner of the slot-name rule, one unique-caption helper, one palette-task completion).
+	/// 1.6.6.267 (<c>e208400c</c>, tagged, marker <c>744ca78f</c>) carried everything up to <c>f1cf44a1</c> and was never
+	/// released. 1.6.6.266 (<c>486aab37</c>, tagged, marker <c>8ec76324</c>) carried everything up to
+	/// <c>59a42cfe</c> and was never released. 1.6.6.265 (<c>a792db73</c>, tagged, descriptor <c>7923c849</c>) is burned: git had stored
+	/// those two files as binary with a stray CR in each line ending, so its archive carried CRLF entries.
+	/// 1.6.6.264 (<c>32fdedf5</c>, the
 	/// compile-marker restamp on the branch <c>feature/ENG-106401-case-deactivation-planner</c>, cut from <c>main</c> at
 	/// <c>eeaefd28</c> (1.6.6.259) and merged with <c>main</c> at <c>fea0f234</c> (ENG-106637, 1.6.6.260) in
-	/// <c>d01257db</c>; the descriptor stamp is its child <c>256d9e94</c>). Over 1.6.6.260 it carries a
-	/// refactoring with no change of behaviour: <c>7b6b246c</c> and its review fixes <c>049adcce</c> move the planning of
-	/// the cases a column change disables out of <c>CaseColumnChangePlanner</c> into <c>CaseDeactivationPlanner</c>; and
-	/// the QA round-2 fix <c>7322a3e6</c> with its review fixes <c>298d6224</c>: a case a column change disables is listed
-	/// in its active version's package, which decides <c>readOnly</c> (the root's read-only package still decides the
-	/// user-property note), and the notes name cases by caption with their code; and the review fixes <c>1dd49b49</c>:
-	/// the repeat note for an enabled read-only case on another column gives the toolkit route through an editable
-	/// version next to the Cases page, and a case whose package cannot be resolved is pinned as read-only. 1.6.6.261 (<c>06af067f</c>, descriptor
-	/// <c>e0640067</c>) was this branch's cut of the refactoring alone, and 1.6.6.262 (<c>6eeff919</c>, descriptor
-	/// <c>77b3617f</c>) its cut before the merge with <c>main</c>, and 1.6.6.263 (<c>1fec38b7</c>, descriptor <c>d20edcbb</c>) its cut
-	/// after that merge, before the review fixes.
+	/// <c>d01257db</c>; the descriptor stamp is its child <c>256d9e94</c>) carried, over 1.6.6.260, a
+	/// refactoring with no change of behaviour and the QA round-2 and review fixes of the column change; its earlier
+	/// cuts 1.6.6.261 (<c>06af067f</c>, descriptor <c>e0640067</c>), 1.6.6.262 (<c>6eeff919</c>, descriptor
+	/// <c>77b3617f</c>) and 1.6.6.263 (<c>1fec38b7</c>, descriptor <c>d20edcbb</c>) are in this file's git history.
 	/// 1.6.6.259 (<c>14ecd55c</c>, the
 	/// compile-marker restamp on the branch <c>fix/ENG-106719-round4</c>, cut from <c>main</c> at <c>a168459b</c>
 	/// (1.6.6.257); the descriptor stamp is its child <c>91320b2c</c>) carried, over 1.6.6.257, <c>c1a2fdae</c>: the dry-run
@@ -118,7 +132,7 @@ public class BundledProcessBuilderPackageTests {
 	/// script would have refused the version it already carried. The marker-restamp commit was exported with
 	/// <c>git -c core.autocrlf=false -c core.eol=lf archive</c>, the descriptor of its child stamp commit overlaid in
 	/// CRLF, and the export packed with <c>clio compress --skip-pdb</c>; the same recipe reproduces the 1.6.6.253 pin
-	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, and this one from <c>32fdedf5</c> and <c>256d9e94</c>. This SHA pin was set by hand after the package suite ran.
+	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, 1.6.6.264 from <c>32fdedf5</c> and <c>256d9e94</c> (re-checked at the 1.6.6.266 cut). 1.6.6.268 is a hand cut from the stamp commit, the other documented route (as 1.6.6.267 was from <c>e208400c</c>): <c>fd516058</c> exported with the same two flags and packed as it is, with no overlay; no text entry of the export carries a CR. This SHA pin was set by hand after the package suite ran.
 	/// 1.6.6.231 to 1.6.6.242 were earlier cuts of ENG-106719 and reached no release; 1.6.6.230 is ENG-108121's cut,
 	/// which 1.6.6.243 carries.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
@@ -133,18 +147,16 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
-	/// <para>What this cut carries over 1.6.6.260 is in the package's answers only: the planning of the cases a column
-	/// change disables moves into its own service with no change of behaviour, and the column-change notes name cases by
-	/// caption and list a disabled case, with its <c>readOnly</c>, in its active version's package. 1.6.6.260 (ENG-106637,
-	/// <c>01f39286</c>, a script cut) carried, over 1.6.6.259, notes, refusals and describe read-backs of case steps. No
-	/// operation, key or contract changes: the service surface is unchanged, 13 operations and 6 design-gate call sites,
-	/// counted in the shipped archive by the guards below. The case-change floor stays 1.6.6.230 and the column-change
-	/// floor 1.6.6.257, because clio reads nothing these cuts add. What earlier cuts
+	/// <para>What this cut carries over 1.6.6.264 is a new element type and block on the existing operations: the Call
+	/// Creatio.ai (Sub-agent) element, reached through create, modify and describe as they were; the request and describe
+	/// contracts gain the block, no operation is added: the service surface is unchanged, 13 operations and 6 design-gate call sites,
+	/// counted in the shipped archive by the guards below. The create and modify floor moves to 1.6.6.268 with it; the
+	/// case-change floor stays 1.6.6.230 and the column-change floor 1.6.6.257. What earlier cuts
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8254 passed, 0 failed, on
-	/// <c>dev-nf</c> and <c>dev-n8</c>, on the review-fix commit <c>1dd49b49</c>, whose sources are the producing commit's.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8356 passed, 0 failed, on
+	/// <c>dev-nf</c>, on <c>4e15678f</c> (the producing commit differs from it only in the two stamps); the test project builds on <c>dev-n8</c>.
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -226,7 +238,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"922AD2FD31DE71699A6C21C4A7FEA112516186C52305569C916405629B1E8846";
+		"CACC73DFE89123C020913A3269C408CF33B17A3FF872D316EB4828F549D85251";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -254,7 +266,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.264";
+	private const string ExpectedArchiveVersion = "1.6.6.268";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -278,7 +290,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "32fdedf5a8d0dc64ded0ec2aacd29a1c55f86362";
+	private const string ExpectedProducingCommit = "fd5160588aebf2d8dffe1f986b45e6ccbbcfafec";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -304,7 +316,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1796639641000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797059136000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -319,7 +331,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1796639634000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797059129000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -1974,6 +1986,38 @@ public class BundledProcessBuilderPackageTests {
 				"outputs", "issues" }) {
 			DeclaresMemberOn(archive, "DescribeSendChatMessageInfo", member).Should().BeTrue(
 				because: $"DescribedChatMessage reads '{member}'");
+		}
+	}
+
+	[Test]
+	[Description("clio checks the creatioAi block's keys before sending it and TYPES its describe block, and its create, modify and modify-as-new-version floors are a version number only: a later cut from a package tree that lacks the Call Creatio.ai sources would satisfy that number while dropping the block. This probes the archive for every creatioAi wire name clio sends or reads, each on its NAMED type, and for the build token ManagerMap resolves.")]
+	public void BundledArchive_ShouldDeclareTheCallCreatioAiWireNamesClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+
+		// Act & Assert
+		DeclaresMemberOn(archive, "ProcessElementDescriptor", "creatioAi").Should().BeTrue(
+			because: "create-business-process and addElement send the block on this member");
+		DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", "creatioAi").Should().BeTrue(
+			because: "setElement sends the block on this member; without it the server refuses or drops the update");
+		DeclaresMemberOn(archive, "DescribeProcessElement", "creatioAi").Should().BeTrue(
+			because: "DescribedElement.CreatioAi reads the block off this member");
+		archive.Should().Contain("CallCreatioAi = \"callcreatioai\"",
+			because: "ManagerMap resolves this build token, and the contracts advertise it as callCreatioAi");
+		foreach (string member in new[] { "agent", "agentUId", "files", "resync" }) {
+			DeclaresMemberOn(archive, "CallCreatioAiDescriptor", member).Should().BeTrue(
+				because: $"the creatioAi key set sends '{member}'");
+		}
+		foreach (string member in new[] {
+				"processParameter", "sourceElement", "sourceElementParameter", "expression", "value" }) {
+			DeclaresMemberOn(archive, "CallCreatioAiFileDescriptor", member).Should().BeTrue(
+				because: $"the creatioAi files entry key set sends '{member}'");
+		}
+		foreach (string member in new[] {
+				"agent", "agentUId", "agentCaption", "agentType", "agentMode", "agentStatus", "found", "selectable",
+				"inputs", "outputs", "results", "inSync", "drift", "foreign", "files" }) {
+			DeclaresMemberOn(archive, "DescribeCallCreatioAiInfo", member).Should().BeTrue(
+				because: $"DescribedCreatioAi reads '{member}'");
 		}
 	}
 
