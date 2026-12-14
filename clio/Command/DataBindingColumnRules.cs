@@ -59,16 +59,20 @@ internal static class DataBindingColumnRules {
 	/// <param name="package">The package the binding belongs to.</param>
 	/// <param name="column">The runtime column.</param>
 	/// <param name="warn">Receives the warning when the designer could not tell.</param>
+	/// <param name="resolveOnly">The call only answers what it would do, so the column is not bound.</param>
 	/// <returns>The column, typed when it is binary.</returns>
 	internal static DataBindingSchemaColumn WithBinaryColumnType(IBindingBinaryColumnTypeResolver resolver,
-		string schemaName, PackageRef package, DataBindingSchemaColumn column, Action<string> warn) {
+		string schemaName, PackageRef package, DataBindingSchemaColumn column, Action<string> warn,
+		bool resolveOnly = false) {
 		if (column.DataValueType != BinaryRuntimeDataValueType || column.TemplateDataTypeValueUId is not null) {
 			return column;
 		}
 		(Guid typeUId, bool fromDesigner) = resolver.Resolve(schemaName, column.Name, package.UId);
 		if (!fromDesigner) {
 			warn($"Could not read whether binary column '{column.Name}' of schema '{schemaName}' is a File or a Binary "
-				+ "column from the designer schema; it is bound as Binary.");
+				+ (resolveOnly
+					? "column from the designer schema; the real call would bind it as Binary."
+					: "column from the designer schema; it is bound as Binary."));
 		}
 		return column with { TemplateDataTypeValueUId = typeUId };
 	}

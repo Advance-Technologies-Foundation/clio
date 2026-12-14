@@ -337,6 +337,7 @@ internal sealed class RemoteEntitySchemaInheritedLookupOverrideTests : BaseClioM
 	[TestCase("\"type\":\"Lookup\"", "type")]
 	[TestCase("\"default-value-source\":\"None\"", "default-value-source")]
 	[TestCase("\"masked\":false", "masked")]
+	[TestCase("\"cloneable\":false", "cloneable")]
 	[TestCase("\"default-value\":\"Main\"", "default-value")]
 	[TestCase("\"default-value-config\":{\"source\":\"None\"}", "default-value-config")]
 	[Description("Refuses an override that carries a property other than reference-schema-name and title, naming the property.")]

@@ -78,10 +78,33 @@ for one value of one argument: an `action` of a composite tool, or a flag such a
 `effect`; a field it leaves out takes the tool's value, and the published entry carries every field resolved.
 `when-absent: true` marks the value a call gets when it leaves the argument out.
 
-A host matches an entry when the call's arguments carry `argument` with `value` (compared case-insensitively; a
-boolean as `true`/`false`), or leave `argument` out and the entry is `when-absent`. The argument is named as the
-caller writes it: inside `args` for a tool whose arguments are one args record. When several entries match, the
-host takes the widest value of each fact among them. When none matches, the tool's facts apply.
+Entries count only when the call's arguments are the ones the tool's input schema lists: each spelled exactly like
+that, sent once, and where the schema puts it (inside `args` for a tool whose arguments are one args record; for a call
+through `clio-run`, directly in `clio-run`'s `args`). With any other name or place, no entry counts, `when-absent` ones
+included, and the tool's facts apply. The rule is strict because clio binds such a call in different ways:
+
+- a member of an args record binds in any letter case, and `McpToolErrorFilter` wraps a call that sends no `args`, so
+  `odata-delete` with `Confirm: true` deletes;
+- a separate parameter binds only by its exact name and anything else is dropped without an error, so
+  `link-from-repository-by-environment` with `DryRun: true`, or with `dryRun` inside `args`, links for real.
+
+A host that follows the rule needs to know neither.
+
+An entry matches when the call carries `argument` with `value` (compared case-insensitively; a boolean as
+`true`/`false`), or leaves `argument` out and the entry is `when-absent`. When none matches, the tool's facts apply.
+When several match and one or more of them is a `read`, the call is a read and only the `read` entries count; otherwise
+all of them count. Among the entries that count, the host takes the widest value of each fact.
+
+A `read` entry therefore says more than the others: with this value the call writes nothing, whatever other arguments
+of the schema it sends. This is a published promise that later versions keep, so once the names are checked, one
+matching `read` entry is enough to clear a call. A value that writes nothing only together with another argument gets
+no `read` entry; when a tool changes so that a value can write, its entry goes.
+Declare one only where the command returns on the value before any write, or asks the site only to validate
+(the dynamic-case tools' `dry-run`). The one exception is `test-web-service-method` without `user-confirmed`: it still
+sends a GET to the external service, which the owner accepted (`adr-eng-105475-soap-web-service.md` D14).
+`McpToolFactsRuleTests` lists each `read` entry that has a wider entry on another argument beside it, so a new pair is
+reviewed. Up to 8.1.0.173 the rule was the widest of all matching entries; that made `set-object-rights` with
+`preview: true` a change, because the arguments it leaves out match too.
 
 Because an entry can only narrow, a host that ignores `by-argument` is never less careful than one that reads it.
 

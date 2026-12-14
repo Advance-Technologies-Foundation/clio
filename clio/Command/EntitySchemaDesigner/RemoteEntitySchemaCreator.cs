@@ -59,6 +59,7 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 		string? DefaultValue,
 		EntitySchemaDefaultValueConfig? DefaultValueConfig,
 		bool? Masked,
+		bool? Cloneable = null,
 		bool IsOverride = false){
 		public bool IsLookup => EntitySchemaDesignerSupport.IsLookupTypeName(Type);
 	}
@@ -90,6 +91,9 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 
 		[property: JsonPropertyName("masked")]
 		public bool? Masked { get; init; }
+
+		[property: JsonPropertyName("cloneable")]
+		public bool? Cloneable { get; init; }
 
 		[property: JsonPropertyName("override")]
 		public bool? Override { get; init; }
@@ -194,7 +198,12 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 
 		schema.Columns = columns;
 		if (!schema.ParentSchema.HasValue()) {
-			schema.PrimaryColumn = columns.FirstOrDefault(column => column.IsGuidType()) ?? schema.PrimaryColumn;
+			EntitySchemaColumnDto? primaryColumn = columns.FirstOrDefault(column => column.IsGuidType());
+			if (primaryColumn is not null) {
+				// A copied record needs a key of its own, as in Creatio's own Id column.
+				primaryColumn.IsValueCloneable = false;
+				schema.PrimaryColumn = primaryColumn;
+			}
 		}
 		schema.PrimaryDisplayColumn ??= columns.FirstOrDefault(column => column.IsTextType());
 	}
@@ -338,6 +347,8 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 			column.ValueMaskingSettings = CreateValueMaskingSettings(options.SchemaName, parsedColumn.Name);
 		}
 		ApplyDefaultValue(column, parsedColumn, options);
+		column.IsValueCloneable =
+			EntitySchemaDesignerSupport.ResolveNewColumnCloneable(parsedColumn.Cloneable, column.DefValue);
 		if (parsedColumn.IsLookup) {
 			if (!referenceSchemas.TryGetValue(parsedColumn.ReferenceSchemaName!, out ManagerItemDto referenceSchema)) {
 				throw new InvalidOperationException(
@@ -510,7 +521,8 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 			structuredColumn.DefaultValueSource,
 			structuredColumn.DefaultValue,
 			structuredColumn.DefaultValueConfig,
-			structuredColumn.Masked);
+			structuredColumn.Masked,
+			structuredColumn.Cloneable);
 	}
 
 	// An override changes only the reference schema and, optionally, the caption of an inherited lookup; every
@@ -551,7 +563,8 @@ internal sealed class RemoteEntitySchemaCreator : IRemoteEntitySchemaCreator{
 			(structuredColumn.DefaultValueSource != null, "default-value-source"),
 			(structuredColumn.DefaultValue != null, "default-value"),
 			(structuredColumn.DefaultValueConfig != null, "default-value-config"),
-			(structuredColumn.Masked.HasValue, "masked")
+			(structuredColumn.Masked.HasValue, "masked"),
+			(structuredColumn.Cloneable.HasValue, "cloneable")
 		];
 		return properties.FirstOrDefault(property => property.IsSet).Name;
 	}

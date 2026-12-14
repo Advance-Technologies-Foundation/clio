@@ -516,6 +516,23 @@ public class CreateEntitySchemaToolTests {
 	}
 
 	[Test]
+	[Description("Reads the cloneable option under its JSON name and hands it to the command layer.")]
+	[Category("Unit")]
+	public void CreateEntitySchema_Should_Carry_Cloneable_From_Json() {
+		// Arrange
+		CreateEntitySchemaColumnArgs column = JsonSerializer.Deserialize<CreateEntitySchemaColumnArgs>(
+			"""{"name":"UsrCode","type":"Text","cloneable":false}""", BindingsModule.CreateMcpSerializerOptions())!;
+
+		// Act
+		string serializedColumn = CreateEntitySchemaTool.SerializeColumns([column], "Schema 'UsrVehicle'")!.Single();
+
+		// Assert
+		using JsonDocument document = JsonDocument.Parse(serializedColumn);
+		document.RootElement.GetProperty("cloneable").GetBoolean().Should().BeFalse(
+			because: "the option must reach the command layer, which otherwise applies the default");
+	}
+
+	[Test]
 	[Description("Serializes an override column without a type and without an auto-derived caption, so the inherited Lookup keeps its type and caption.")]
 	[Category("Unit")]
 	public void CreateEntitySchema_Should_Serialize_OverrideColumn_WithoutTypeOrDefaultCaption() {
