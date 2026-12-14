@@ -218,9 +218,9 @@ internal static partial class PageBodyAstLinter {
 	private readonly record struct HeldNumber(string Text, double Value, bool FromTable);
 
 	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
-	// tracked, so only a name with ONE binding in the source counts: a `const` declared once and never assigned.
-	// A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured name),
-	// declared with `let`/`var`, or assigned (also a table's member, `WIRE.Equal = …`) is not read as a number.
+	// tracked, so only a name with ONE binding in the source counts: a `const`, `let` or `var` declared once and never
+	// written. A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured
+	// name), assigned or incremented (also a table's member, `WIRE.Equal = …`, `WIRE.Equal++`) is not read as a number.
 	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
 		NumericBindingScan scan = new();
 		CollectNumericBindings(root, scan, depth: 0);
@@ -236,17 +236,24 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
-	// catch parameter. An assignment marks its target names as reassigned, and `table.key = …` marks the table.
+	// catch parameter. An assignment, `++`/`--` or a for-in/for-of head without a declaration marks its target names as
+	// reassigned (see MarkWritten).
 	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
 		switch (node) {
-			case AssignmentExpression {Left: MemberExpression {Object: Identifier {Name: var table}}}:
-				scan.Reassigned.Add(table);
-				break;
 			case AssignmentExpression assignment:
-				VisitBindingNames(assignment.Left, name => scan.Reassigned.Add(name), depth: 0);
+				MarkWritten(assignment.Left, scan);
+				break;
+			case UpdateExpression update:
+				MarkWritten(update.Argument, scan);
+				break;
+			case ForInStatement {Left: not VariableDeclaration} forIn:
+				MarkWritten(forIn.Left, scan);
+				break;
+			case ForOfStatement {Left: not VariableDeclaration} forOf:
+				MarkWritten(forOf.Left, scan);
 				break;
 			case CatchClause {Param: not null} catchClause:
 				CountBindings(catchClause.Param, scan);
@@ -268,13 +275,51 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
+	// The names a write target changes: a name, and for a member write (`WIRE.Equal`, `WIRE[key]`, `WIRE.A.B`) the name
+	// at the root of the chain, also where it sits inside a destructuring target (`[WIRE.Equal] = …`).
+	private static void MarkWritten(Node target, NumericBindingScan scan, int depth = 0) {
+		if (target is null || depth > MaxAstDepth) {
+			return;
+		}
+		switch (target) {
+			case Identifier {Name: var name}:
+				scan.Reassigned.Add(name);
+				break;
+			case MemberExpression member:
+				Node root = member;
+				while (root is MemberExpression chain) {
+					root = chain.Object;
+				}
+				if (root is Identifier {Name: var rootName}) {
+					scan.Reassigned.Add(rootName);
+				}
+				break;
+			case ObjectPattern objectPattern:
+				foreach (Node property in objectPattern.Properties) {
+					MarkWritten(property is Property {Value: not null} keyed ? keyed.Value : property, scan, depth + 1);
+				}
+				break;
+			case ArrayPattern arrayPattern:
+				foreach (Node element in arrayPattern.Elements) {
+					MarkWritten(element, scan, depth + 1);
+				}
+				break;
+			case AssignmentPattern assignmentPattern:
+				MarkWritten(assignmentPattern.Left, scan, depth + 1);
+				break;
+			case RestElement restElement:
+				MarkWritten(restElement.Argument, scan, depth + 1);
+				break;
+		}
+	}
+
 	private static void CountBindings(Node pattern, NumericBindingScan scan) =>
 		VisitBindingNames(pattern, name => scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1, depth: 0);
 
 	private static void CountDeclaration(VariableDeclaration declaration, NumericBindingScan scan) {
 		foreach (VariableDeclarator declarator in declaration.Declarations) {
 			CountBindings(declarator.Id, scan);
-			if (declaration.Kind == VariableDeclarationKind.Const && declarator.Id is Identifier {Name: var name}
+			if (declarator.Id is Identifier {Name: var name}
 				&& declarator.Init is { } init && NumericBindingOf(FrozenArgument(init)) is { } binding) {
 				scan.Names[name] = binding;
 			}
