@@ -280,11 +280,10 @@ internal static class ExecuteEsqFilterValidator {
 	private static bool TryGetMember(JsonElement element, string name, out JsonElement value) {
 		bool found = false;
 		value = default;
-		foreach (JsonProperty property in element.EnumerateObject()) {
-			if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)) {
-				value = property.Value;
-				found = true;
-			}
+		foreach (JsonProperty property in element.EnumerateObject()
+					.Where(candidate => string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase))) {
+			value = property.Value;
+			found = true;
 		}
 		return found;
 	}
