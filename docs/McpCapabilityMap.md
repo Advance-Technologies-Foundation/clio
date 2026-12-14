@@ -680,8 +680,10 @@ the identical batch after an ambiguous failure is safe. Details an external AI r
   schema whose parent/kind is incompatible with the request) fails that op with `success: false`,
   `outcome: "collision"`, and `collision-info` (owning package); the batch stops on first failure.
   Exceptions: a `create-entity` with `extend-parent: true` treats a same-name/other-package schema as
-  its replacement target (`created`, not a collision), and a per-column type mismatch is a
-  modify-conflict, not a collision.
+  its replacement target (`created`, not a collision).
+- **Column types**: a create, or an `update-entity` `add`, that names an existing column with another
+  type also answers `outcome: "collision"`, without `collision-info`, and changes nothing. Only an
+  explicit `update-entity` `modify` changes a type.
 - **Seed-data `Name` contract**: a row is replay-safe only when the target schema has a `Name` column
   AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column) are
   non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay.

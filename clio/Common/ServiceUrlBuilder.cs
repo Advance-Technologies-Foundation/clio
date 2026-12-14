@@ -580,7 +580,16 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     consumes the key, so it is never retried. Build the URL with
 		///     <see cref="PrintableServiceRoutes.BuildGetReportFileUrl"/>.
 		/// </summary>
-		GetPrintableReportFile = 145
+		GetPrintableReportFile = 145,
+
+		/// <summary>
+		///     Rewrites the definition of an existing system setting (<c>UpdateSysSettingRequest</c>): name, code,
+		///     description, value type, reference schema and the three flags. Every column is written from the body,
+		///     so an omitted field is reset; the caller sends the full stored definition. Answers
+		///     <c>rowsAffected</c> 1 on success and 0 for an unknown id or a save that did not happen, with
+		///     <c>success: true</c> in both cases. Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		UpdateSysSettingDefinition = 146
 
 	}
 
@@ -739,6 +748,7 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.DownloadPrintableTemplate, "/rest/WordReportingDesignService/DownloadReportTemplate"},
 		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
 		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
+		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

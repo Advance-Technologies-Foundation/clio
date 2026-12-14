@@ -1064,6 +1064,7 @@ internal static class ToolContractCatalog {
 			[SysSettingsListTool.ListSysSettingsToolName] = BuildListSysSettings(),
 			[SysSettingCreateTool.CreateSysSettingToolName] = BuildCreateSysSetting(),
 			[SysSettingUpdateTool.UpdateSysSettingToolName] = BuildUpdateSysSetting(),
+			[SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName] = BuildUpdateSysSettingDefinition(),
 			[InstallGateTool.InstallGateToolName] = BuildInstallGate(),
 			[InstallProcessBuilderTool.InstallProcessBuilderToolName] = BuildInstallProcessBuilder(),
 			[InstallDashboardsMigratorTool.InstallDashboardsMigratorToolName] = BuildInstallDashboardsMigrator(),
@@ -1156,7 +1157,8 @@ internal static class ToolContractCatalog {
 		SysSettingGetTool.GetSysSettingToolName,
 		SysSettingsListTool.ListSysSettingsToolName,
 		SysSettingCreateTool.CreateSysSettingToolName,
-		SysSettingUpdateTool.UpdateSysSettingToolName
+		SysSettingUpdateTool.UpdateSysSettingToolName,
+		SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
 	];
 
 	/// <summary>The one-line purpose is truncated to this many characters for the compact index.</summary>
@@ -4764,7 +4766,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildSchemaSync() {
 		return new ToolContractDefinition(
 			SchemaSyncTool.ToolName,
-			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. create-lookup, create-entity, and update-entity are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, per-column add-if-absent/modify-if-different/remove→ensure-absent; columns not named in the request are left untouched). Only an explicit `modify` changes a present column's type: an `add` (including a `columns` add-batch item) that names a present column of a DIFFERENT type is reported as a column collision instead of silently mutating it. Because of this, re-submitting the identical batch verbatim after an ambiguous failure is a safe recovery path for the schema operations — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but any seed-data is re-run (see the seed-data replay caveat below), so a batch that seeds data must not be re-submitted blindly: prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. A fully successful batch carries a resume-plan (with no failed-operation) when a create converged to already-satisfied and its INLINE seed-rows were therefore skipped to stay replay-safe: resubmit those standalone seed-data operations only if the rows are not yet on the server. Seed-data replay safety: a row is replay-safe only when the target schema has a `Name` column AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column) are non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay, so seed-data is NOT replay-safe: such rows must not be re-submitted, and the resume-plan is the recommended path for them. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
+			"Batches create-lookup, create-entity, update-entity, and inline seed operations in one call. All three are convergent supersets: each reads current server state first and applies only the missing delta (create-if-absent, add-only-missing-columns, remove→ensure-absent; unnamed columns stay untouched). A create or an `add` that names a present column with another type is a column collision and changes nothing: only an explicit `modify` changes a type. This covers each `columns` add-batch item too, and a batch that creates a column and later modifies its type collides on replay. Re-submitting the identical batch verbatim after an ambiguous failure is a safe recovery path for the schema operations — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation, but any seed-data is re-run, so a batch that seeds data must not be re-submitted blindly: prefer the resume-plan. Transient network failures (DNS/reset/timeout/gateway) are retried per operation (up to 3 attempts with short backoff); on a mid-batch abort the response carries a resume-plan whose operations exclude the already-completed ops and convert a post-create seed failure to a standalone seed-data op. A fully successful batch carries a resume-plan (with no failed-operation) when a create converged to already-satisfied and its INLINE seed-rows were therefore skipped to stay replay-safe: resubmit those standalone seed-data operations only if the rows are not yet on the server. Seed-data replay safety: a row is replay-safe only when the target schema has a `Name` column AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column) are non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay, so seed-data is NOT replay-safe: such rows must not be re-submitted: use the resume-plan. Requests use operations[*].type; do not send operations[*].operation. Field names are VALIDATED, not ignored, with a rename hint (e.g. 'seed-data' -> 'seed-rows', 'name' -> 'schema-name') and the list of valid fields. An unbindable TOP-LEVEL field fails the call before any server request, so nothing at all is applied. An unbindable operations[i] field fails before THAT operation's first server call: nothing is applied for it, but operations earlier in the batch have already run and stand as `completed` in `results`. Field-name validation covers exactly TWO levels - the top-level arguments and each operations[i] object. Keys nested inside columns[*], update-operations[*] and seed-rows[*] are deliberately bound loosely and an unknown one there is DROPPED silently under success: true, because the get-app-info column round-trip depends on that looseness; send only the documented keys inside those three collections (`values` and `localizations` for seed-rows[*]). Note that seed-data is an operation TYPE ('type': 'seed-data'), never a field: rows always go in seed-rows. operations[*].schema-name is required and non-empty and is checked up front. Before setting is-virtual to true, call get-guidance with name virtual-entities.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, OperationsFieldName],
 				EnvironmentPackageFields(
@@ -4786,7 +4788,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, "Whether every sync-schemas operation succeeded. An OData model that is not confirmed yet does not make it false; see `warnings`."),
-				Field(ResultsFieldName, ArrayType, "Per-operation results for the operations that ran, keyed by canonical `type`. Each item carries `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect always unknown: an operation sends several writes and may be retried), `type`, `schema-name`, `success`, `status` (completed|failed), `operation-index` (zero-based index into the request operations, or the sentinel `-1` on a WHOLE-CALL rejection, where no operation was examined), an additive `outcome` discriminator (`created` | `reconciled` | `already-satisfied` | `collision`; omitted for seed-data and when null), and — only when the operation was retried for a transient fault — `attempts`. A durable collision — a same-name schema in a DIFFERENT package (except a create-entity op with `extend-parent: true`, where a same-name schema in another package is the replacement target and is classified `created`, not a collision), or a same-package schema whose parent/kind is incompatible with the request — fails that op with `success: false`, `outcome: collision`, a user-friendly `error`, and `collision-info` (the owning package); the batch then stops on first failure. An `update-entity` per-column type collision — an `add` naming a present column of a different type — also fails with `success: false` and `outcome: collision`, but carries no `collision-info` (that block names a colliding schema's package); its `error` names every colliding column and points at the explicit-`modify` remedy. A per-column modify-conflict rejected by the backend is NOT a collision: it fails with `success: false` + `error`, no `collision-info` and no `collision` outcome. Operations that never ran are NOT in this array; see `resume-plan`. The one exception is a WHOLE-CALL rejection - arguments that fail the top-level field-shape check, an omitted or empty `operations` array - where nothing ran at all: `results` then carries a SINGLE entry whose `type` is the tool name `sync-schemas` (not one of the canonical operation types), whose `operation-index` is `-1`, and no `resume-plan` is emitted, because the whole call is resubmitted after the fix."),
+				Field(ResultsFieldName, ArrayType, "Per-operation results for the operations that ran, keyed by canonical `type`. Each item carries `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect always unknown: an operation sends several writes and may be retried), `type`, `schema-name`, `success`, `status` (completed|failed), `operation-index` (zero-based index into the request operations, or the sentinel `-1` on a WHOLE-CALL rejection, where no operation was examined), an additive `outcome` discriminator (`created` | `reconciled` | `already-satisfied` | `collision`; omitted for seed-data and when null), and — only when the operation was retried for a transient fault — `attempts`. A durable collision — a same-name schema in a DIFFERENT package (except a create-entity op with `extend-parent: true`, where a same-name schema in another package is the replacement target and is classified `created`, not a collision), or a same-package schema whose parent/kind is incompatible with the request — fails that op with `success: false`, `outcome: collision`, a user-friendly `error`, and `collision-info` (the owning package); the batch then stops on first failure. A column type collision — a create, or an `update-entity` `add`, naming a present column of a different type — also fails with `success: false` and `outcome: collision`, but carries no `collision-info` (that block names a colliding schema's package); its `error` names every colliding column and points at the explicit-`modify` remedy. A `modify` the backend rejects is NOT a collision: it fails with `success: false` + `error`, no `collision-info` and no `collision` outcome. Operations that never ran are NOT in this array; see `resume-plan`. The one exception is a WHOLE-CALL rejection - arguments that fail the top-level field-shape check, an omitted or empty `operations` array - where nothing ran at all: `results` then carries a SINGLE entry whose `type` is the tool name `sync-schemas` (not one of the canonical operation types), whose `operation-index` is `-1`, and no `resume-plan` is emitted, because the whole call is resubmitted after the fix."),
 				Field("resume-plan", ObjectType, "Present when the batch aborted before completing, and ALSO on a fully successful batch that deferred an inline seed (the deferred seed-data operations are carried in `operations`) — presence is not equivalent to failure. Carries `instruction`, `failed-operation` (operation-index/type/schema-name/error), `not-run-operation-indexes`, and `operations` — normally the failed operation followed by every not-run operation, echoed in re-submittable input shape. Exception: when the operation failed a FIELD-SHAPE check (an unbindable field name, an unbindable `type`, a missing `schema-name`, or a virtual `create-entity` carrying `seed-rows`) it is deliberately OMITTED from `operations`, because replaying it verbatim would just repeat the rejected payload; `instruction` then tells the caller to correct the field names first and resubmit it alongside the listed operations, and `operations` may be EMPTY when the shape-rejected operation was the last one and nothing was deferred — the plan is still emitted, because `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. Resubmit resume-plan.operations as a new sync-schemas call for the efficient path; resubmitting the whole batch verbatim is also safe for the convergent schema operations (they replay as already-satisfied/reconciled) but re-runs any seed-data, which is not replay-safe."),
 				Field("odata-model", ObjectType, "The OData check of what the batch names (a new schema, an added or renamed column). A call that changed the model reads OData until it serves them, at most 90 s, re-requesting the rebuild halfway; a re-submit reads once. Carries `confirmed`, `checked`, `not-confirmed`, `unreachable` (read refused or unanswered), `unverified` (same-name retype a read cannot check), each `entity`+`columns`, `build-status` (read|unavailable|not-read), `rebuild-re-requested`, `waited-seconds`."),
 				Field("warnings", ArrayType, "One per entity not confirmed (OData reads of its new columns may fail) or not checkable (access). The schema change succeeded; do not edit it again. To rebuild, submit the same batch again (it reads once, re-requesting the rebuild) or, with the user's OK, run compile-creatio."),
@@ -8124,6 +8126,7 @@ internal static class ToolContractCatalog {
 	private const string SysSettingCodeFieldName = "code";
 	private const string SysSettingValueFieldName = ValueFieldName;
 	private const string SysSettingValueTypeFieldName = "value-type-name";
+	private const string SysSettingIdFieldName = "id";
 	private const string ExampleSysSettingCode = "MaxFileSize";
 	private const string ExampleSysSettingName = "Maximum file size";
 	private const string ExampleSysSettingValueType = "Integer";
@@ -8131,7 +8134,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildGetSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingGetTool.GetSysSettingToolName,
-			"Reads the All-Users default value of a Creatio system setting by code. Returns an empty value when the setting is not configured - an empty value always arrives with success:true; a rejected session is reported as success:false with an authentication error instead. Pair with list-sys-settings to discover codes.",
+			"Reads a system setting value and definition. Returns the All-Users default value of a Creatio system setting by code, and the setting's definition (name, description, value type, flags) when it exists. Returns an empty value when the setting is not configured - an empty value always arrives with success:true; a rejected session is reported as success:false with an authentication error instead. Pair with list-sys-settings to discover codes.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, SysSettingCodeFieldName],
 				[
@@ -8146,7 +8149,15 @@ internal static class ToolContractCatalog {
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
 				Field(SysSettingCodeFieldName, StringType, "Sys-setting code echoed from the request."),
 				Field(SysSettingValueFieldName, StringType, "Raw string value of the sys-setting. Empty string when not configured."),
-				Field(ErrorFieldName, StringType, FailureMessageDescription)
+				Field(ErrorFieldName, StringType, FailureMessageDescription),
+				Field(SysSettingIdFieldName, StringType, "The setting's Id. This and the definition fields below are absent when no setting has the code."),
+				Field("name", StringType, "Display name, in the connected user's profile culture."),
+				Field(DescriptionFieldName, StringType, "Description, in the connected user's profile culture; empty when none."),
+				Field(SysSettingValueTypeFieldName, StringType, "Stored value type, for example Text, Integer or Lookup."),
+				Field("reference-schema-name", StringType, "The Lookup's entity schema; absent for other types."),
+				Field("is-cacheable", BooleanType, "Whether Creatio caches the value."),
+				Field("is-personal", BooleanType, "Whether the value is saved per user ('save value for current user')."),
+				Field("is-ssp-available", BooleanType, "Whether portal users may read the setting.")
 			),
 			CommonErrorContract,
 			[],
@@ -8170,7 +8181,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildListSysSettings() {
 		return new ToolContractDefinition(
 			SysSettingsListTool.ListSysSettingsToolName,
-			"Lists Creatio system settings with their All-Users default values, value-type-name, and metadata. Binary-type settings (whose value is stored as blob data, e.g. the logo) are listed too, with their value shown as <binary> because MCP does not surface the blob value; write them with update-sys-setting using value-file-path.",
+			"Lists system settings. Returns Creatio system settings with their All-Users default values, value-type-name, and metadata. Binary-type settings (whose value is stored as blob data, e.g. the logo) are listed too, with their value shown as <binary> because MCP does not surface the blob value; write them with update-sys-setting using value-file-path.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -8206,7 +8217,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingCreateTool.CreateSysSettingToolName,
-			"Creates a new Creatio system setting and optionally assigns an initial All-Users default value. " +
+			"Creates a system setting. Registers a new Creatio system setting and optionally assigns an initial All-Users default value. " +
 			"Allowed value-type-name values match Creatio internal names: Text, ShortText, MediumText, LongText, SecureText, MaxSizeText, " +
 			"Boolean, DateTime, Date, Time, Integer, Money, Float, Lookup, Binary. " +
 			"Aliases: Currency = Money, Decimal = Float. Binary settings store opaque bytes: assign the value via update-sys-setting with value-file-path; download exact bytes via clio-run command=download-sys-setting-file with a required absolute file-name. No MIME type or extension is inferred. " +
@@ -8222,7 +8233,7 @@ internal static class ToolContractCatalog {
 					Field("name", StringType, "Display name of the sys-setting."),
 					Field(SysSettingValueTypeFieldName, StringType, "Value type. Creatio internal name: Text, ShortText, MediumText, LongText, SecureText, MaxSizeText, Boolean, DateTime, Date, Time, Integer, Money, Float, Lookup, Binary. Aliases: Currency = Money, Decimal = Float. Binary stores opaque bytes: upload via update-sys-setting value-file-path and download via clio-run command=download-sys-setting-file with a required absolute file-name."),
 					Field(SysSettingValueFieldName, StringType, "Optional initial All-Users default value applied via update-sys-setting after creation."),
-					Field("description", StringType, "Optional description text."),
+					Field(DescriptionFieldName, StringType, "Optional description text."),
 					Field("is-cacheable", BooleanType, "Whether the setting is cacheable. Defaults to true."),
 					Field("is-personal", BooleanType, "Whether the setting stores per-user values. Defaults to false."),
 					Field(ReferenceSchemaNameFieldName, StringType, "Entity schema name for the lookup target. Required when value-type-name is 'Lookup' (e.g., 'Contact', 'UsrPhoneFormat').")
@@ -8274,7 +8285,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildUpdateSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingUpdateTool.UpdateSysSettingToolName,
-			"Updates the All-Users default value of an existing Creatio system setting. The setting must already exist; use create-sys-setting first to register a new code. Provide exactly one of value or value-file-path. For a Binary setting (blob data, e.g. the logo) pass value-file-path so clio Base64-encodes the file locally.",
+			"Sets a system setting value. Updates the All-Users default value of an existing Creatio system setting. The setting must already exist; use create-sys-setting first to register a new code. Provide exactly one of value or value-file-path. For a Binary setting (blob data, e.g. the logo) pass value-file-path so clio Base64-encodes the file locally.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, SysSettingCodeFieldName],
 				[
@@ -8310,6 +8321,77 @@ internal static class ToolContractCatalog {
 					SysSettingUpdateTool.UpdateSysSettingToolName
 				],
 				"Discover the existing sys-setting via list-sys-settings, then apply the new value."),
+			[],
+			[]);
+	}
+
+	private const string SysSettingDefinitionViewDescription =
+		"Definition object: name, description, value-type-name, reference-schema-name (Lookup only, else absent), "
+		+ "is-cacheable, is-personal, is-ssp-available.";
+
+	private static ToolContractDefinition BuildUpdateSysSettingDefinition() {
+		return new ToolContractDefinition(
+			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName,
+			"Changes system setting properties. Changes the name, description, caching flag or personal flag of an "
+			+ "existing Creatio system setting by code; only the properties given change. Never changes the value (use "
+			+ "update-sys-setting). Refuses, "
+			+ "with its own status and nothing written: a value-type-name, new-code, reference-schema-name or "
+			+ "is-ssp-available that differs from the stored one (an equal one is ignored), value or value-file-path, "
+			+ "and is-cacheable true for a Binary, LongText, MaxSizeText, SecureText, Date, Time or DateTime setting "
+			+ "that is not cached now. Name and description are written in the connected user's profile culture only. "
+			+ "A package-bindings entry ships the old properties until the binding is created again "
+			+ "(get-guidance name=sys-settings): only in a package with editable true, and an unverified entry is "
+			+ "checked with read-data-binding-db first; an editable false package is reported to the user, not "
+			+ "changed.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, SysSettingCodeFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					Field(SysSettingCodeFieldName, StringType, "Code of an existing sys-setting."),
+					Field("name", StringType, "New display name; blank is refused (invalid-name). Omit to keep it."),
+					Field(DescriptionFieldName, StringType, "New description; an empty string clears it. Omit to keep it."),
+					Field("is-cacheable", BooleanType, "New caching flag. Omit to keep it."),
+					Field("is-personal", BooleanType, "New 'save value for current user' flag. Omit to keep it."),
+					Field(DryRunFieldName, BooleanType, "true returns status preview with the merged after, changed, the facts and the warnings (no-change when nothing differs), and writes nothing.")
+				]),
+			SysSettingEnvelopeOutput(
+				SuccessFieldName,
+				[
+					SuccessFalseSignal
+				],
+				Field(SuccessFieldName, BooleanType, "true for status updated, no-change and preview."),
+				Field("status", StringType, "updated | no-change | preview | nothing-to-change | invalid-name | invalid-request | unknown-argument | value-not-accepted | code-change-not-supported | value-type-change-not-supported | reference-schema-change-not-supported | ssp-flag-not-supported | cacheable-not-allowed-for-type | not-found | failed | read-back-mismatch."),
+				Field(SysSettingCodeFieldName, StringType, "The stored code when the setting was found, else the requested one."),
+				Field(SysSettingIdFieldName, StringType, "The setting's Id, when found."),
+				Field("changed", ArrayType, "Properties that differ: name, description, is-cacheable, is-personal."),
+				Field("before", ObjectType, "The stored definition, when found. " + SysSettingDefinitionViewDescription),
+				Field("after", ObjectType, "updated and read-back-mismatch: read back; preview: merged; no-change: equal to before; failed after a concurrent change: the definition as it is now."),
+				Field("value-unchanged", BooleanType, "updated: whether every value row reads back as it was; false adds the warning value-rows-changed."),
+				Field("user-or-role-value-count", NumberType, "Value rows set for a user or role other than All employees."),
+				Field("duplicate-name-codes", ArrayType, "updated, preview: when name changes, codes of other settings with the new name, ignoring case; absent when they could not be read (warning duplicate-name-not-checked)."),
+				Field("package-bindings", ArrayType, "updated, preview: [{package, binding, editable, unverified}] for the data bindings that ship the definition row (matched by Id or code). editable: the package's maintainer is the Maintainer setting and it was not installed from an archive. unverified: the binding's data could not be read, so it may not ship this setting. Absent when the bindings could not be read (warning bindings-not-checked)."),
+				Field("warnings", ArrayType, "[{kind, message}] on success; kinds: name-culture, cache-reload, cacheable-type, personal-precedence, duplicate-name, duplicate-name-not-checked, package-binding-stale, bindings-not-checked, value-rows-changed."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription)
+			),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Rename a sys-setting", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[SysSettingCodeFieldName] = ExampleSysSettingCode,
+					["name"] = ExampleSysSettingName
+				})
+			],
+			Flow(
+				[
+					SysSettingGetTool.GetSysSettingToolName,
+					SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
+				],
+				"Read the current definition with get-sys-setting, then pass only the properties to change. For a "
+				+ "package-bindings entry with editable true, re-create the binding (create-data-binding-db) so the "
+				+ "package ships the new properties, after checking an unverified one with read-data-binding-db; "
+				+ "report an editable false package to the user instead of changing it."),
 			[],
 			[]);
 	}

@@ -230,6 +230,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
 	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
 	// Measured 18686, 2 under.
+	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
+	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
+	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
+	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
+	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

@@ -523,14 +523,15 @@ public sealed class UpdateEntitySchemaTool(
 		// Checked before the localization contract, which uses the column name as its caption fallback and
 		// would otherwise fail first and blame the caption. `column-name` is optional in the emitted schema on
 		// purpose so its `name` alias stays usable, so this is where "at least one of the two" is enforced.
-		ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
+		string columnName =
+			ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
 		IReadOnlyDictionary<string, string>? titleLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationTitleLocalizations(
 				operation.Action,
 				operation.TitleLocalizations,
 				operation.LegacyTitle,
 				operation.LegacyCaption,
-				operation.ResolveColumnName(),
+				columnName,
 				context);
 		IReadOnlyDictionary<string, string>? descriptionLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationDescriptionLocalizations(
@@ -540,7 +541,7 @@ public sealed class UpdateEntitySchemaTool(
 				context);
 		return new Dictionary<string, object?> {
 			["action"] = operation.Action,
-			["column-name"] = operation.ResolveColumnName(),
+			["column-name"] = columnName,
 			["new-name"] = operation.NewName,
 			["type"] = operation.ResolveType(),
 			[CreateEntitySchemaTool.TitleLocalizationsArgument] = titleLocalizations,

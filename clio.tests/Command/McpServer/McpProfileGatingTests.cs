@@ -131,6 +131,8 @@ public sealed class McpProfileGatingTests
 			because: "get-sys-setting was moved to the long tail; it is reachable via clio-run / get-tool-contract, not flat in tools/list");
 		selected.Should().NotContain(typeof(SysSettingsListTool),
 			because: "list-sys-settings was moved to the long tail; it is reachable via clio-run / get-tool-contract, not flat in tools/list");
+		selected.Should().NotContain(typeof(SysSettingDefinitionUpdateTool),
+			because: "update-sys-setting-definition is a long-tail tool (ENG-108502); it is reachable via clio-run / get-tool-contract, not flat in tools/list");
 	}
 
 	[Test]

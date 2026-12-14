@@ -265,6 +265,73 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		TestContext.Out.WriteLine($"Creatio temporal alias readback: {context.EntitySchemaName}; Date/Time on create and update -> DateTime.");
 	}
 
+	[TestCase("create-entity")]
+	[TestCase("create-lookup")]
+	[Description("A create that names an existing column with another type changes nothing and reports both types; the same create sent again stays satisfied, its File and Date columns included.")]
+	[AllureTag(ToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureName("sync-schemas create keeps the type of an existing column")]
+	[AllureDescription("Creates a schema with a column of every writable type that needs no reference in a sandbox package, sends the same create again, then sends a create that names two columns with another type beside a new column, and reads the schema back through the MCP server.")]
+	public async Task SchemaSync_ShouldKeepColumnType_WhenCreateNamesAnotherType(string operationType) {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
+		CancellationToken token = context.CancellationTokenSource.Token;
+		string schemaName = operationType == "create-lookup" ? context.LookupSchemaName! : context.EntitySchemaName!;
+		Dictionary<string, object?> Request(params (string Name, string Type)[] columns) => new() {
+			["args"] = new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
+				["operations"] = new object[] {
+					new Dictionary<string, object?> {
+						["type"] = operationType, ["schema-name"] = schemaName,
+						["title-localizations"] = BuildLocalizations("Column type probe"),
+						["columns"] = columns.Select(column => new Dictionary<string, object?> {
+							["name"] = column.Name, ["type"] = column.Type,
+							["title-localizations"] = BuildLocalizations(column.Name)
+						}).ToArray()
+					}
+				}
+			}
+		};
+		// Every writable type that needs no reference: one that read back as another would fail the repeated create.
+		string[] otherTypes = ["Text", "Text50", "Text250", "Text500", "TextUnlimited", "RichText", "PhoneNumber", "WebLink",
+			"Email", "SecureText", "Boolean", "DateTime", "Guid", "Color", "Binary", "Image", "Decimal0", "Decimal1", "Decimal2",
+			"Decimal3", "Decimal4", "Decimal8", "Currency0", "Currency1", "Currency2", "Currency3"];
+		Dictionary<string, object?> original = Request([("UsrAmount", "Integer"), ("UsrDocument", "File"), ("UsrDay", "Date"),
+			.. otherTypes.Select(type => ($"Usr{type}Probe", type))]);
+
+		// Act
+		JsonElement created = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, original, token));
+		AllureApi.Step("Verify the schema was created", () => created.GetProperty("success").GetBoolean().Should().BeTrue(
+			because: $"the arranged columns are supported: {FormatPayload(created)}"));
+		JsonElement repeated = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, original, token));
+		JsonElement retyped = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName,
+			Request(("UsrAmount", "Text"), ("UsrDocument", "Binary"), ("UsrAdded", "Text")), token));
+		EntitySchemaPropertiesInfo readback = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, context.PackageName!, schemaName, token);
+
+		// Assert
+		AllureApi.Step("Verify the same create again is satisfied", () =>
+			repeated.GetProperty("results")[0].GetProperty("outcome").GetString().Should().Be("already-satisfied",
+				because: $"a create must not collide with its own columns: {FormatPayload(repeated)}"));
+		AllureApi.Step("Verify the other type is refused", () => {
+			JsonElement result = retyped.GetProperty("results")[0];
+			result.GetProperty("outcome").GetString().Should().Be("collision",
+				because: $"a create never changes the type of an existing column: {FormatPayload(retyped)}");
+			result.GetProperty("error").GetString().Should().Contain("'UsrAmount' exists as 'Integer' but was requested as 'Text'",
+				because: "the caller needs both types to decide");
+			result.GetProperty("error").GetString().Should().Contain("'UsrDocument' exists as 'File' but was requested as 'Binary'",
+				because: "the stored type has to be told from the one the merged read shows");
+		});
+		AllureApi.Step("Verify the schema is unchanged", () => {
+			readback.Columns.Should().ContainSingle(column => column.Name == "UsrAmount" && column.Type == "Integer",
+				because: "the refused create must leave the type as it was");
+			readback.Columns.Should().ContainSingle(column => column.Name == "UsrDocument" && column.Type == "File",
+				because: "the refused create must leave the type as it was");
+			readback.Columns.Should().NotContain(column => column.Name == "UsrAdded",
+				because: "a refused create adds nothing either");
+		});
+	}
+
 	// ENG-92459: one shared workspace+package+push for the whole fixture instead of one push-workspace
 	// round-trip per environment-bound test. Lazily initialized by the first requireEnvironment arrange so
 	// its Assert.Ignore on a missing destructive opt-in / unreachable environment / cliogate only skips the
