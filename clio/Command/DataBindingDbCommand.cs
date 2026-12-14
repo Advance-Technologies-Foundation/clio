@@ -250,10 +250,10 @@ public class DeleteDataBindingDbCommand(IDataBindingDbService dataBindingDbServi
 				PackageName = options.PackageName,
 				BoundRowCount = boundRowCount
 			};
-			logger.WriteInfo(
-				$"Deleted binding '{options.BindingName}' from package '{options.PackageName}'"
-				+ (boundRowCount is null ? "" : $" ({boundRowCount} bound {(boundRowCount == 1 ? "row" : "rows")})")
-				+ ". The records stay in the table.");
+			string rowWord = boundRowCount == 1 ? "row" : "rows";
+			string boundRows = boundRowCount is null ? "" : $" ({boundRowCount} bound {rowWord})";
+			logger.WriteInfo($"Deleted binding '{options.BindingName}' from package '{options.PackageName}'{boundRows}. "
+				+ "The records stay in the table.");
 			logger.WriteInfo("Done");
 			return 0;
 		}

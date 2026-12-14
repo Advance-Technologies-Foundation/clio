@@ -1217,7 +1217,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			case ObjectRightsBindingStatus.Failed:
 				string repeat = RepeatAdvice(change, target, state);
 				UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
-				report.UnboundRoles = KnownRoles(found);
+				report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but they are NOT "
 					+ $"bound to {package}: {result.Error}. "
 					+ (found.Roles.Count > 0
@@ -1268,20 +1268,22 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	};
 
 	// An unfinished check that found no role is not "none is missing".
-	private static IReadOnlyList<UnboundRole> KnownRoles(UnboundRolesResult found) =>
-		found.Error is null || found.Roles.Count > 0 ? found.Roles : null;
+	private static bool SaysWhichRoles(UnboundRolesResult found) => found.Error is null || found.Roles.Count > 0;
 
 	// The check reads the site's role bindings one by one, so under a call budget (MCP) it gets a share of its own: an
 	// MCP client may drop an answer that comes too late, and what was saved matters more than the roles' names.
 	private static readonly TimeSpan RoleCheckBudget = TimeSpan.FromSeconds(20);
 
-	private static CreatioRequestOptions RoleCheckOptions(CreatioRequestOptions requestOptions) =>
-		requestOptions?.Deadline is { } deadline
-			? requestOptions with {
-				MaxAttempts = 1,
-				Deadline = new RequestDeadline(deadline.Remaining < RoleCheckBudget ? deadline.Remaining : RoleCheckBudget)
-			}
-			: requestOptions;
+	private static CreatioRequestOptions RoleCheckOptions(CreatioRequestOptions requestOptions) {
+		if (requestOptions?.Deadline is not { } deadline) {
+			return requestOptions;
+		}
+		TimeSpan remaining = deadline.Remaining;
+		return requestOptions with {
+			MaxAttempts = 1,
+			Deadline = new RequestDeadline(remaining < RoleCheckBudget ? remaining : RoleCheckBudget)
+		};
+	}
 
 	private static IEnumerable<Guid> GranteeIds(ObjectRightsState state) => state.Roles.Select(row => row.GranteeId);
 
@@ -1299,17 +1301,17 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				+ ", which it already has: it changes no row and binds them.";
 		}
 		RoleOperationRights held = state.AdministratedByOperations
-			? state.Roles.FirstOrDefault(row => Operations(row).Length > 0
+			? state.Roles.FirstOrDefault(row => OperationNames(row).Length > 0
 				&& state.Roles.Count(other => other.GranteeId == row.GranteeId) == 1)
 			: null;
 		return held is null
 			? $"No repeat binds them now: {target.PackageName} holds no layer of the object's schema. The next call that "
 				+ "changes these rows does."
-			: call + $"grantee={held.GranteeId} operations={Operations(held)}, which that role already has: it changes no "
+			: call + $"grantee={held.GranteeId} operations={OperationNames(held)}, which that role already has: it changes no "
 				+ "row and binds them.";
 	}
 
-	private static string Operations(RoleOperationRights row) => string.Join(",", new[] {
+	private static string OperationNames(RoleOperationRights row) => string.Join(",", new[] {
 		row.CanRead ? "read" : null, row.CanCreate ? "create" : null, row.CanEdit ? "edit" : null,
 		row.CanDelete ? "delete" : null
 	}.Where(name => name is not null));
@@ -1321,7 +1323,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			return;
 		}
 		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
-		report.UnboundRoles = KnownRoles(found);
+		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
 				+ $"({found.Error}). If one is in no package, the rights would be saved and the binding would fail.");
