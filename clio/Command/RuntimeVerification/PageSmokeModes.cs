@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Clio.Command;
 
 namespace Clio.Command.RuntimeVerification;
 
@@ -36,18 +35,24 @@ public static class PageSmokeModeClassifier {
 		"BaseGridSectionTemplate"
 	};
 
-	/// <summary>Decides the mode of a page.</summary>
+	/// <summary>Decides the mode of a page. A lookup that fails gives a form page with a warning; it never throws.</summary>
 	/// <param name="page">Freedom UI page schema name.</param>
 	/// <param name="rowsOf">The list-pages rows of a schema name; several rows when packages override one another.</param>
-	/// <returns>The mode, with a warning when the page is not on the environment.</returns>
+	/// <returns>The mode, with a warning when the page is not on the environment or its mode could not be read.</returns>
 	public static PageSmokeModeDecision Classify(string page, Func<string, IReadOnlyList<PageListItem>> rowsOf) {
-		IReadOnlyList<PageListItem> rows = rowsOf(page) ?? [];
-		if (rows.Count == 0) {
-			return new PageSmokeModeDecision(PageSmokeModes.Form,
-				$"Page '{page}' was not found on the environment; it is opened as a form page.");
+		try {
+			IReadOnlyList<PageListItem> rows = rowsOf(page) ?? [];
+			if (rows.Count == 0) {
+				return new PageSmokeModeDecision(PageSmokeModes.Form,
+					$"Page '{page}' was not found on the environment; it is opened as a form page.");
+			}
+			bool isList = IsListPage(page, rows, rowsOf, 0);
+			return new PageSmokeModeDecision(isList ? PageSmokeModes.List : PageSmokeModes.Form, null);
 		}
-		bool isList = IsListPage(page, rows, rowsOf, 0);
-		return new PageSmokeModeDecision(isList ? PageSmokeModes.List : PageSmokeModes.Form, null);
+		catch (PageSmokeModeLookupException exception) {
+			return new PageSmokeModeDecision(PageSmokeModes.Form,
+				$"Could not read page '{page}' to tell its mode ({exception.Message}); it is opened as a form page.");
+		}
 	}
 
 	private static bool IsListPage(string name, IReadOnlyList<PageListItem> rows,

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Clio.Command;
 using Clio.Common;
 
 namespace Clio.Command.RuntimeVerification;
@@ -21,26 +20,16 @@ internal sealed class PageSmokeModeResolver(PageListCommand pageList) : IPageSmo
 	private const int RowLimit = 200;
 
 	/// <inheritdoc />
-	public PageSmokeModeDecision Resolve(string page) => DecideWith(page, RowsOf);
-
-	internal static PageSmokeModeDecision DecideWith(string page, Func<string, IReadOnlyList<PageListItem>> rowsOf) {
-		try {
-			return PageSmokeModeClassifier.Classify(page, rowsOf);
-		}
-		catch (PageSmokeModeLookupException exception) {
-			return new PageSmokeModeDecision(PageSmokeModes.Form,
-				$"Could not read page '{page}' to tell its mode ({exception.Message}); it is opened as a form page.");
-		}
-	}
+	public PageSmokeModeDecision Resolve(string page) => PageSmokeModeClassifier.Classify(page, RowsOf);
 
 	private IReadOnlyList<PageListItem> RowsOf(string name) {
 		bool answered = pageList.TryListPages(new PageListOptions { SearchPattern = name, Limit = RowLimit },
 			out PageListResponse response);
-		if (!answered || response is null || !response.Success) {
+		if (!answered) {
 			throw new PageSmokeModeLookupException(
 				SensitiveErrorTextRedactor.Redact(response?.Error ?? "the list-pages query failed"));
 		}
-		return (response.Pages ?? [])
+		return response.Pages
 			.Where(page => string.Equals(page.SchemaName, name, StringComparison.OrdinalIgnoreCase))
 			.ToList();
 	}

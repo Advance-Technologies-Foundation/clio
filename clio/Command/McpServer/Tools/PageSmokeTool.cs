@@ -105,7 +105,7 @@ public sealed class PageSmokeTool(
 				new EnvironmentOptions { Environment = args.EnvironmentName });
 			string recordId = string.IsNullOrWhiteSpace(args.RecordId) ? null : Guid.Parse(args.RecordId).ToString();
 			// Settled before the browser question, so a refused call never asks the user about a browser.
-			PageSmokeModeDecision mode = ResolveMode(commandResolver, args, args.Page.Trim());
+			PageSmokeModeDecision mode = ResolveMode(args);
 			if (mode.Mode == PageSmokeModes.List && recordId is not null) {
 				return PageSmokeResponse.Failure(RecordIdInListModeError);
 			}
@@ -139,14 +139,14 @@ public sealed class PageSmokeTool(
 
 	private static string NormalizeMode(string mode) => mode?.Trim().ToLowerInvariant();
 
-	private static PageSmokeModeDecision ResolveMode(IToolCommandResolver commandResolver, PageSmokeArgs args, string page) {
+	private PageSmokeModeDecision ResolveMode(PageSmokeArgs args) {
 		string explicitMode = NormalizeMode(args.Mode);
 		if (explicitMode is not null) {
 			return new PageSmokeModeDecision(explicitMode, null);
 		}
 		IPageSmokeModeResolver modes = commandResolver.Resolve<IPageSmokeModeResolver>(
 			new EnvironmentOptions { Environment = args.EnvironmentName });
-		return modes.Resolve(page);
+		return modes.Resolve(args.Page.Trim());
 	}
 
 	internal static string Validate(PageSmokeArgs args) {
