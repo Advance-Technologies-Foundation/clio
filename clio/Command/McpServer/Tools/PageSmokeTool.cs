@@ -29,7 +29,6 @@ public sealed class PageSmokeTool(
 	internal const string ValidArgsHint =
 		"Valid: environment-name, page, record-id, mode, timeout, click, click-wait, watch, browser, browser-path.";
 
-	// A list page opens on #Section/<page>, which has no record to name.
 	internal const string RecordIdInListModeError =
 		"record-id applies only to a form page; list mode opens #Section/<page> and takes no record.";
 

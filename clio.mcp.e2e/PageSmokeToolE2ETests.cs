@@ -27,7 +27,6 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 	// A form page every Creatio product ships (CrtUIv2, Studio included); add mode needs no record, so the read-only check changes nothing.
 	private const string TaskFormPage = "Tasks_FormPage";
 
-	// The list page of the same section, shipped by every Creatio product with the form above.
 	private const string TaskListPage = "Tasks_ListPage";
 
 	[Test]
