@@ -76,6 +76,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 	private const string CompositeObjectList = "651ec16f-d140-46db-b9e2-825c985a8ac2";
 	private const string SkillType = "Skill";
 	private const int DesignerTimeoutMilliseconds = 120_000;
+	private const int ReadAttempts = 3;
+	private const int ReadRetryDelayMilliseconds = 3_000;
 
 	// The designer's Where to use: "API" is Workflows (Behavior.SkipForChat), "Chat" is Prompt agents.
 	private const string WorkflowsMode = "API";
@@ -212,13 +214,27 @@ internal static class CallCreatioAiSubAgentFixtures {
 			+ saved.Describe());
 	}
 
+	/// <summary>
+	/// Reads the stored fixture through the designer. A failed read is retried: when two runs reach a fresh stand at
+	/// once (dotnet test runs every target framework in parallel), one can read a Sub-agent the other is still saving,
+	/// and GetSchema then answers a NullReferenceException. The read changes nothing, so replaying it is safe.
+	/// </summary>
 	private static async Task<JsonObject> ReadSchemaAsync(DesignerCaller designer, string schemaUId,
 			SubAgentFixture fixture) {
-		DesignerAnswer answer = await designer.CallAsync("GetSchema", new JsonObject {
-			["schemaUId"] = schemaUId,
-			["useFullHierarchy"] = false,
-			["cultures"] = new JsonArray(Culture)
-		}, $"reading the Sub-agent {fixture.Code}");
+		DesignerAnswer answer = null!;
+		for (int attempt = 1; attempt <= ReadAttempts; attempt++) {
+			answer = await designer.CallAsync("GetSchema", new JsonObject {
+				["schemaUId"] = schemaUId,
+				["useFullHierarchy"] = false,
+				["cultures"] = new JsonArray(Culture)
+			}, $"reading the Sub-agent {fixture.Code} (attempt {attempt} of {ReadAttempts})");
+			if (answer.Succeeded && answer.Body?["schema"] is JsonObject) {
+				break;
+			}
+			if (attempt < ReadAttempts) {
+				await Task.Delay(ReadRetryDelayMilliseconds);
+			}
+		}
 		(answer.Succeeded && answer.Body?["schema"] is JsonObject).Should().BeTrue(
 			because: $"the stored fixture {fixture.Code} must be readable through the designer; {answer.Describe()}");
 		return answer.Body!["schema"]!.AsObject();
