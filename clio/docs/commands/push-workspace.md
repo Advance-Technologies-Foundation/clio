@@ -116,6 +116,11 @@ with the packages that may not have been installed, then exits with `1`:
 [ERR] - Workspace packages may not have been installed: UsrApp, UsrAppData.
 ```
 
+When the reason starts with `not confirmed`, the environment gave no verdict: it
+answered with a 5xx, did not answer in time, or the connection broke. The
+installation may have failed or may still be running, so check the environment
+(its installation log, or `list-packages`) before pushing again.
+
 When Creatio refuses the backup and the installation must go ahead without one,
 pass `--skip-backup true`. When it refuses the app-aware backup with
 ValidateException, as it does for an archive whose packages carry more than one

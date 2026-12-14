@@ -111,7 +111,10 @@ EXIT CODES
         installed.
 
     1   The installation actually failed, Creatio did not confirm the backup
-        before it, or clio could not reach the environment. When Creatio refuses
+        before it, or clio could not reach the environment. A reason that starts
+        with "not confirmed" means the environment gave no verdict (a 5xx, a
+        timeout or a broken connection) and may still be installing: check it
+        before installing again. When Creatio refuses
         the backup and the installation must go ahead without one, pass
         --skip-backup true. When it refuses the app-aware backup with
         ValidateException, as it does for an archive whose packages carry more

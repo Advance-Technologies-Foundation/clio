@@ -16,7 +16,8 @@ date: 2026-12-08
 
 **What is true** — the installers return `false` for an installation that failed or was stopped: the service's
 response says it failed, the install log lacks the success marker, or Creatio did not confirm the backup
-before it. Each of these writes `[ERR] - Package installation failed: <reason>` first. A package that is not
+before it. An installation request that got no answer (a timeout, a broken connection) returns `false` too, as
+"not confirmed", and nothing more is sent to the environment, which may still be installing. Each of these writes `[ERR] - Package installation failed: <reason>` first. A package that is not
 found by its path also returns `false`, after a plain `WriteLine`. Failures to reach the environment -
 upload, login, the design-node session, an install answer that is not JSON under a 2xx or unknown
 status - throw instead. So does an invalid gzip archive on the application-installer path
