@@ -860,6 +860,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the contract must advertise that create-lookup/create-entity/update-entity are convergent");
 		contract.Description.Should().Contain("already-satisfied/reconciled",
 			because: "the contract must advertise that already-applied operations replay as already-satisfied/reconciled with no duplicate mutation (AC-03 recovery guidance)");
+		contract.Description.Should().Contain("only an explicit `modify` changes a type",
+			because: "the short contract, which agents get by default, must say that a create never changes a column's type");
 		contract.Description.Should().Contain("`Name`",
 			because: "the contract must advertise the Name-keyed seed-data replay-safety rule");
 		contract.Description.Should().Contain("NOT replay-safe",

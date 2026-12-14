@@ -325,7 +325,7 @@ and when no caption is present the `en-US` value is derived from the column name
 
 - A column that `create-entity`, `create-lookup` or `update-entity` adds is copied when a user copies a record, as in Creatio. `cloneable: false` switches that off.
 - A column added with auto-numbering (default source `Sequence`) is not copied unless `cloneable: true` is sent. When you make an existing column auto-numbered, send `cloneable: false` with it: a modify keeps the stored value.
-- An existing column keeps its stored value: a different `cloneable` in `columns` doesn't make `create-entity` change the column. It is applied only together with a changed `type`. To change it on its own, send a `modify` entry in `update-operations`.
+- An existing column keeps its stored value: a different `cloneable` in `columns` doesn't make `create-entity` change the column. To change it, send a `modify` entry in `update-operations`.
 - `get-app-info` doesn't report `cloneable`. Read it with [get-entity-schema-column-properties](get-entity-schema-column-properties.md).
 
 ## Masking Behavior
@@ -344,9 +344,10 @@ operation type names are unchanged.
 - **`create-lookup` (and the shared `create-entity` create path)** — if the schema is absent it is
   created and its `Lookups` registration is ensured; if it already exists in the target package only
   the missing columns are added (never recreated) and the `Lookups` registration is still ensured
-  (idempotent by name).
+  (idempotent by name). An existing column keeps its type: naming it with another type is a
+  [column collision](#collision-failure). An `override` of an inherited lookup is still redirected.
 - **`update-entity`** — per-column reconcile: a requested column that is absent is added, one that is
-  present but different is modified, one that is present and identical is a no-op, and a `remove` for
+  present but different is modified by an explicit `modify` only, one that is present and identical is a no-op, and a `remove` for
   an already-absent column succeeds as "ensure absent". **Columns you do not name are left
   untouched** — there is no delete-unlisted full reconcile. Type comparison is by canonical
   `DataValueType` ordinal (with a case-insensitive string fallback), so a replay whose read-back
@@ -369,17 +370,17 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 | `outcome` | Meaning |
 |---|---|
 | `created` | The schema (or column set) did not exist and was created. |
-| `reconciled` | The schema already existed; only the missing/different columns were applied. |
+| `reconciled` | The schema already existed; only the missing columns and the explicit changes were applied. |
 | `already-satisfied` | The requested shape was already present; no mutation was issued. |
-| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
+| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
 ### Collision failure
 
 A durable collision is detected pre-emptively (before any mutation) and fails that operation with
-`success: false`, `outcome: "collision"`, a user-friendly `error` string, and a `collision-info`
-object naming the owning package. A collision is raised when:
+`success: false`, `outcome: "collision"` and a user-friendly `error` string. A **schema collision** also
+carries a `collision-info` object naming the owning package. It is raised when:
 
 - the requested schema name already exists in a **different** package — **except** a `create-entity`
   op with `extend-parent: true`, where a same-name schema in another package is the intended
@@ -387,10 +388,11 @@ object naming the owning package. A collision is raised when:
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
 
-`update-entity` also raises a **column collision** when an `add` names a column that is already
-present with a **different** type. The add is never rewritten into a type-changing `modify`: a
-genuine replay of your own add carries the same type and is a no-op, so a type divergence means a
-*different*, pre-existing column already owns that name. This applies to an explicit
+`create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
+they name a column that is already present with a **different** type. They are never turned into a
+type-changing `modify`, because a changed type can lose what people entered. A genuine replay of your
+own request carries the same type and is a no-op, so a type divergence means a *different*,
+pre-existing column already owns that name. For `update-entity` this applies to an explicit
 `action: "add"` and to every item of a `columns` add-batch alike. The operation fails with
 `success: false` and `outcome: "collision"`, its `error` names **every** colliding column with its
 existing and requested type, and no mutation is issued (columns that would have been added in the
@@ -402,11 +404,18 @@ predecessors leave behind. So an ordered `remove` + `add` of the same column rec
 re-add correctly sees the column as absent), and a remove-then-re-add at a *different* type is a
 legitimate recreate rather than a collision.
 
-To change a present column's type in place, send an explicit `modify`:
+A `File` column is compared by the type stored in the target package, because the read of the whole
+object reports `File` and `Binary` alike. If the package doesn't show the column, clio can't tell its
+type and leaves the column alone.
+
+To change a present column's type in place, send an `update-entity` operation with an explicit `modify`:
 
 ```json
 {"action": "modify", "column-name": "UsrCode", "type": "Text"}
 ```
+
+A batch that creates a column and then changes its type with a `modify` collides when you submit it
+again: the create names the old type. Send the column with its new type instead.
 
 This means a `get-app-info` → edit → `columns` round-trip can add columns and leave matching ones
 untouched, but **cannot** change a type — switch that item to an explicit `modify`.
@@ -414,9 +423,6 @@ untouched, but **cannot** change a type — switch that item to an explicit `mod
 A per-column type/shape mismatch that the backend rejects on an explicit `modify` is a
 **modify-conflict**, NOT a collision: it fails with `success: false` + `error`, and carries neither
 `collision-info` nor the `collision` outcome.
-
-> Note: the `create-entity` reconcile path still converges a type divergence through its
-> `ColumnsToModify` delta — the collision rule above is scoped to `update-entity` adds.
 
 ## Seed Data Replay Contract
 
@@ -578,7 +584,7 @@ never seeded, so the plan is the recovery affordance. Never resubmit the create 
 satisfied.
 
 A failed operation carries `success: false` and a user-friendly `error`. A durable collision
-additionally carries `outcome: "collision"` and `collision-info` (owning package). The safe recovery
+additionally carries `outcome: "collision"`, and a schema collision also `collision-info` (owning package). The safe recovery
 after an ambiguous failure is to fix the real cause (if any) and **re-submit the identical batch** when
 it is schema-only — the convergent ops replay already-applied work as `already-satisfied`/`reconciled`.
 If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row is
