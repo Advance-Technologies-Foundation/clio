@@ -32,9 +32,9 @@ public class CreateDataBindingDbTool(
 		+ "re-running it with existing rows adds translations without rewriting the rows. "
 		+ "A re-save keeps every column the binding already stores, plus the columns the rows name. A binary column "
 		+ "(Binary, File) is bound with a null value and never written; set a printable template with "
-		+ "upload-printable-template. Platform warnings of the save are reported.")]
+		+ "upload-printable-template. Platform warnings of the save are reported. An existing binding of another schema is refused. resolve-only=true writes nothing and answers what the call would do: a snapshot, and for an ambiguous Name the real call may pick another record.")]
 	public DataBindingDbExecutionResult CreateDataBindingDb(
-		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows, force-update-columns, refresh (optional)")]
+		[Description("Parameters: environment-name, package-name, schema-name (all required); binding-name, rows, force-update-columns, refresh, resolve-only (optional)")]
 		[Required]
 		CreateDataBindingDbArgs args) {
 		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
@@ -50,7 +50,8 @@ public class CreateDataBindingDbTool(
 			BindingName = args.BindingName,
 			RowsJson = args.RowsJson,
 			ForceUpdateColumns = ForceUpdateColumnsArgument.ToOption(args.ForceUpdateColumns),
-			Refresh = args.Refresh ?? false
+			Refresh = args.Refresh ?? false,
+			ResolveOnly = args.ResolveOnly == true
 		};
 		CreateDataBindingDbCommand? ran = null;
 		CommandExecutionResult result = InternalExecute<CreateDataBindingDbCommand>(options, command => ran = command);
@@ -297,10 +298,20 @@ public sealed record CreateDataBindingDbArgs(
 		+ "with the bound rows that still exist, so its snapshot takes the live values; each dropped row is warned about. "
 		+ "Refused for an unknown binding, with rows, with a schema-name other than the binding's, for a binding that "
 		+ "stores no rows, and when none of its rows exists any more. Accepts force-update-columns.")]
-	bool? Refresh = null
+	bool? Refresh = null,
+
+	[property: JsonPropertyName("resolve-only")]
+	[property: Description(CreateDataBindingDbArgs.ResolveOnlyDescription)]
+	bool? ResolveOnly = null
 ) {
+	internal const string ResolveOnlyDescription =
+		"Optional. true writes nothing on the site or in the package: it runs the checks and reads of the real call and "
+		+ "answers in rows-resolved what that call would do with each row. A refusal is the one the real call gives. The "
+		+ "answer is a snapshot: the site can change before the real call, and when several records carry a Name "
+		+ "(name-candidates) the real call may pick another record. Not with refresh.";
+
 	internal const string ValidArguments =
-		"Valid: environment-name, package-name, schema-name, binding-name, rows, force-update-columns, refresh.";
+		"Valid: environment-name, package-name, schema-name, binding-name, rows, force-update-columns, refresh, resolve-only.";
 
 	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
 	[JsonExtensionData]

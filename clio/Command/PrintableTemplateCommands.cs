@@ -350,7 +350,12 @@ public sealed class PrintableTemplateUploader(
 			"406" => "The environment did not accept the file as a valid .docx template, or a concurrent upload "
 				+ "removed its temporary file (the platform cleans temporary upload rows globally); run the upload again.",
 			"404" => $"Printable '{printableId}' does not exist or is not an MS Word printable.",
-			"405" => $"The environment rejected the template of printable '{printableId}'.",
+			// The platform answers 405 for ANY exception of the save, a missing right included, so it names no cause.
+			"405" => $"The environment could not save the template of printable '{printableId}': it answered error "
+				+ "code 405, which the platform returns for any failure of the save. The usual cause is that the user of "
+				+ "this environment has no right to change printables, so ask the user to upload it as a system "
+				+ "administrator; the environment's log names the exact cause. Download the template with "
+				+ "download-printable-template to see whether it changed.",
 			_ => $"The template upload failed: HTTP {(int)status}"
 				+ (string.IsNullOrWhiteSpace(errorCode) ? "." : $", error code {errorCode}.")
 		});
@@ -451,7 +456,8 @@ public sealed class PrintableReportGenerator(
 		Guid templateId = PrintableServiceRoutes.ParseId(printableId, "printable-id");
 		Guid record = PrintableServiceRoutes.ParseId(recordId, "record-id");
 		string destination = printableFiles.PrepareDestination(fileName);
-		bool convertInPdf = ReadConvertInPdf(templateId);
+		(bool convertInPdf, string? entityName) = ReadPrintable(templateId);
+		CheckRecordExists(printableId, entityName, record);
 
 		// templateId must not be empty: an empty one makes the report service pick another engine.
 		string createBody = JsonSerializer.Serialize(new {
@@ -477,11 +483,16 @@ public sealed class PrintableReportGenerator(
 		return printableFiles.Write(destination, bytes, format);
 	}
 
-	private bool ReadConvertInPdf(Guid templateId) {
+	/// <summary>Reads the printable's PDF flag and its entity, which the report service resolves the same way:
+	/// <c>SysEntitySchema</c>, else the entity of its module.</summary>
+	private (bool ConvertInPdf, string? EntityName) ReadPrintable(Guid templateId) {
 		object query = SelectQueryHelper.BuildSelectQuery("SysModuleReport", [
 			new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id"),
 			new SelectQueryHelper.SelectQueryColumnDefinition("ConvertInPDF", "ConvertInPDF"),
-			new SelectQueryHelper.SelectQueryColumnDefinition("Type.Id", "TypeId")
+			new SelectQueryHelper.SelectQueryColumnDefinition("Type.Id", "TypeId"),
+			new SelectQueryHelper.SelectQueryColumnDefinition("SysEntitySchema.Name", "EntitySchemaName"),
+			new SelectQueryHelper.SelectQueryColumnDefinition(
+				"SysModule.SysModuleEntity.[SysSchema:UId:SysEntitySchemaUId].Name", "ModuleEntitySchemaName")
 		], [
 			new SelectQueryHelper.SelectQueryFilterDefinition("Id", templateId.ToString(), SelectQueryHelper.GuidDataValueType)
 		]);
@@ -493,7 +504,38 @@ public sealed class PrintableReportGenerator(
 			throw new InvalidOperationException(
 				$"Printable '{templateId}' is not an MS Word printable, so generate-printable cannot generate it.");
 		}
-		return row.ConvertInPdf;
+		string? entityName = string.IsNullOrWhiteSpace(row.EntitySchemaName) ? row.ModuleEntitySchemaName : row.EntitySchemaName;
+		return (row.ConvertInPdf, string.IsNullOrWhiteSpace(entityName) ? null : entityName);
+	}
+
+	/// <summary>
+	/// Refuses a record the printable's entity does not hold: the report service fills such a document with blanks and
+	/// still answers with success. The read runs with the user's rights, as the report does. A printable whose entity
+	/// cannot be read is left to the report service.
+	/// </summary>
+	private void CheckRecordExists(string printableId, string? entityName, Guid record) {
+		if (entityName is null) {
+			return;
+		}
+		object query = SelectQueryHelper.BuildSelectQuery(entityName,
+			[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")],
+			[new SelectQueryHelper.SelectQueryFilterDefinition("Id", record.ToString(), SelectQueryHelper.GuidDataValueType)],
+			rowCount: 1);
+		RecordRowsResponse response;
+		try {
+			response = SelectQueryHelper.ExecuteSelectQuery<RecordRowsResponse>(applicationClient, serviceUrlBuilder, query);
+		} catch (InvalidOperationException exception) {
+			throw new InvalidOperationException(
+				$"Record '{record}' could not be read from '{entityName}', the entity of printable '{printableId}': "
+				+ $"{exception.Message.TrimEnd('.')}. The user of this environment may have no right to read it. The report "
+				+ "was not generated and no file was written.", exception);
+		}
+		if (response.Rows.Count == 0) {
+			throw new InvalidOperationException(
+				$"Record '{record}' was not found in '{entityName}', the entity of printable '{printableId}': it does not "
+				+ "exist, belongs to another entity, or the user of this environment cannot read it. The report would be "
+				+ "generated with every field blank, so it was not generated and no file was written.");
+		}
 	}
 
 	/// <summary>Reads the report key from the wrapped answer of <c>CreateReport</c>.</summary>
@@ -535,6 +577,22 @@ public sealed class PrintableReportGenerator(
 
 		[JsonPropertyName("TypeId")]
 		public string? TypeId { get; init; }
+
+		[JsonPropertyName("EntitySchemaName")]
+		public string? EntitySchemaName { get; init; }
+
+		[JsonPropertyName("ModuleEntitySchemaName")]
+		public string? ModuleEntitySchemaName { get; init; }
+	}
+
+	private sealed class RecordRowsResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+		[JsonPropertyName("rows")]
+		public System.Collections.Generic.List<RecordRow> Rows { get; init; } = [];
+	}
+
+	private sealed class RecordRow {
+		[JsonPropertyName("Id")]
+		public string? Id { get; init; }
 	}
 }
 

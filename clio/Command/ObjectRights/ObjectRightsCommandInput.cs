@@ -271,13 +271,14 @@ internal static class ObjectRightsCommandInput {
 	/// <param name="needs">What needs the time, for the message: <c>the launch needs</c>.</param>
 	/// <param name="outcome">What the refusal leaves: <c>nothing was changed</c>.</param>
 	/// <param name="logger">Where the refusal is written.</param>
+	/// <param name="extra">Time the step needs beyond its requests, such as a publish.</param>
 	/// <returns><see langword="true"/> when the step may be sent.</returns>
 	internal static bool HasTimeFor(CreatioRequestOptions requestOptions, int requests, string schemaName, string step,
-		string needs, string outcome, ILogger logger) {
+		string needs, string outcome, ILogger logger, TimeSpan extra = default) {
 		if (requestOptions.Deadline is not { } deadline) {
 			return true;
 		}
-		TimeSpan needed = TimeSpan.FromMilliseconds((double)requests * requestOptions.TimeOut);
+		TimeSpan needed = TimeSpan.FromMilliseconds((double)requests * requestOptions.TimeOut) + extra;
 		if (deadline.Remaining >= needed) {
 			return true;
 		}

@@ -38,7 +38,10 @@ internal interface IRemoteEntitySchemaDesignerClient
 	/// build on legacy instances or an incremental configuration build plus an
 	/// <c>EntitySchemaManager</c> refresh on modern ones.
 	/// </summary>
-	BaseResponse PublishConfigurationChanges(RemoteCommandOptions options);
+	/// <param name="options">Remote command options identifying the target environment.</param>
+	/// <param name="timeoutMilliseconds">The publish request's timeout; <see langword="null"/> keeps the 60-minute
+	/// default a configuration build needs. A caller with its own time limit passes what is left of it.</param>
+	BaseResponse PublishConfigurationChanges(RemoteCommandOptions options, int? timeoutMilliseconds = null);
 
 	/// <summary>
 	/// Requests a rebuild of the OData entities assembly so a freshly published schema becomes reachable
@@ -183,7 +186,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			"SaveSchemaDbStructure");
 	}
 
-	public BaseResponse PublishConfigurationChanges(RemoteCommandOptions options) {
+	public BaseResponse PublishConfigurationChanges(RemoteCommandOptions options, int? timeoutMilliseconds = null) {
 		// Build POST is non-idempotent: retrying a timed-out build may stack concurrent full compiles.
 		// One attempt, no retries (maxAttempts: 1), regardless of the command-level defaults. The value is
 		// the total attempt count (minimum 1), so 1 issues exactly one request with no retry.
@@ -193,7 +196,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				BuildWorkspace = true,
 				BuildChangedConfiguration = true
 			},
-			PublishConfigurationTimeoutMs,
+			timeoutMilliseconds ?? PublishConfigurationTimeoutMs,
 			maxAttempts: 1,
 			options.RetryDelay,
 			"PublishConfigurationChanges");

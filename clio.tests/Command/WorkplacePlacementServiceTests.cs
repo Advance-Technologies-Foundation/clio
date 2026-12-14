@@ -1107,6 +1107,9 @@ public sealed class WorkplacePlacementServiceTests {
 		public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) =>
 			Bindings.Where(b => b.Value.Schema == entitySchemaName).Select(b => b.Key).ToList();
 
+		public DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options) =>
+			throw new NotSupportedException();
+
 		public DataBindingResult CreateBinding(CreateDataBindingDbOptions options) {
 			options.Environment.Should().Be(Environment, because: "every binding call targets the caller's environment");
 			options.RowsJson.Should().BeNull(because: "rows go in through the Id-matched upsert, never the Name-matched create");

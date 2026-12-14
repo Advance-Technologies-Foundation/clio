@@ -6,6 +6,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -27,27 +30,56 @@ public sealed class SetObjectRightsTool(
 
 	internal const string ValidArguments =
 		"Valid: environment-name, entity-schema-name, grantee, operations, revoke, enable-operation-permissions, "
-		+ "disable-operation-permissions, position, above, remove-row, package, preview.";
+		+ "disable-operation-permissions, exclusive, position, above, remove-row, package, preview.";
 
-	// The worker is killed at its budget (120 s by default, McpWorkerCallDispatcher.DefaultBudget), and a call makes up
-	// to six requests in sequence: the grantee lookup, the SysSchema lookup, the read, the external-role lookup (a move
-	// or a removal only), the save and the read-back. So each request gets one attempt of at most 25 s, all of them
-	// share a 100 s limit, and the save is sent only while 50 s are left for it and the read-back. A save that gets no
-	// answer is then still read back and reported as "may still be applied" before the kill, instead of being lost to it.
+	// The call is bounded as if it ran in a worker killed at the default budget (120 s,
+	// McpWorkerCallDispatcher.DefaultBudget). Today it runs in the server process (it is in no McpWorkerCohort list,
+	// and as a destructive tool the read-response deadline does not cut it off), so these limits are clio's own.
+	// A call without the switch makes up to six requests in sequence: the grantee lookup, the SysSchema lookup, the
+	// read, the external-role lookup (a move or a removal only), the save and the read-back. So each request gets one
+	// attempt of at most 25 s, all of them share a 100 s limit, and the save is sent only while 50 s are left for it and
+	// the read-back. A save that gets no answer is then still read back and reported as "may still be applied".
 	// The package binding adds reads before the save (the schema's package and the rights bindings, under the call's
 	// options, so they count against the window the save needs; the package lookups and the bound-row reads of
-	// bindings made by hand are not bounded) and the binding write after it, which is not under the budget: a kill there
-	// leaves the rights saved and the binding stale, and re-running the same call changes no row and binds them.
+	// bindings made by hand are not bounded) and the binding write after it, which is not under the budget: an
+	// interruption there leaves the rights saved and the binding stale, and re-running the same call binds them.
+	// A call that turns the switch (enable- or disable-operation-permissions) also stores it in the object's schema and
+	// publishes the configuration. The publish is not one request: the OData gate first waits out a running OData
+	// build (up to 90 s) and the build itself takes 25-45 s, so OperationPermissionsSwitchStore.PublishCost (135 s)
+	// counts it in the time gates, and the publish request gets what is left of the call's deadline, not 60 minutes.
+	// The row save goes out only while 6 x 25 s + 135 s are left, the schema save only while 5 x 25 s + 135 s are,
+	// within McpSwitchCallBudget (360 s, leaving 75 s for the reads before the row save).
+	// That is longer than an MCP client waits: Claude Code desktop gives up on a call after 60 s and restarts the
+	// server on its next call (McpProgressHeartbeat.DefaultResponseDeadline), which would kill the publish. So a
+	// switch call runs under the same heartbeat and response-deadline envelope as compile-creatio and
+	// create-app-section: progress beats while it works, and if it has not finished by the response deadline (45 s by
+	// default) the call answers an IN PROGRESS note and the work goes on in the server, under the object's write lease
+	// and the per-environment lock (BaseTool.InternalExecute), so every clio call to that environment waits until it
+	// ends: about 360 s at most from when the lock was taken (the deadline starts then), longer while the binding is
+	// written after the limit. The note tells the caller to wait that out and then run the same call once more,
+	// whatever get-object-rights reads: a server that died between the switch store and the binding leaves the object
+	// ON with unbound rows, and the re-run (no row change, layer and rights agreeing) saves and publishes nothing and
+	// binds the rows. A cancel before the first write stops the call (ObjectRightsWriteGate); after it the work cannot
+	// be stopped, so the cancel answers the same note. The tool is declared ParentKillExtended, like the other tools
+	// whose call builds the configuration, so moving it into a worker would not kill it at 120 s.
 	internal const int McpRequestTimeoutMilliseconds = 25_000;
 
 	internal static readonly TimeSpan McpCallBudget = TimeSpan.FromSeconds(100);
+
+	internal static readonly TimeSpan McpSwitchCallBudget = TimeSpan.FromSeconds(360);
+
+	/// <summary>
+	/// Test seam for the response deadline of a switch call; <see langword="null"/> in production, where
+	/// <see cref="McpProgressHeartbeat.DefaultResponseDeadline"/> applies.
+	/// </summary>
+	internal TimeSpan? ResponseDeadlineOverride { get; set; }
 
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
 		Lifetime = McpToolExecutionLifetime.PerCall,
 		OperationFamily = McpToolOperationFamily.None,
-		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
-		RequiresClientRequests = McpToolClientRequests.None,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillExtended,
+		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
 	[Description("Changes object permissions. Grants or revokes OBJECT operation permissions (read/create/edit/delete) for one role on ONE object, or moves or removes that role's row — the SysEntitySchemaOperationRight / \"Object permissions\" layer (DESTRUCTIVE — changes access rights). " +
@@ -56,15 +88,19 @@ public sealed class SetObjectRightsTool(
 		"grantee is a SysAdminUnit id (roles/users; names are not unique); it must exist. " +
 		"A grant or revoke needs grantee and operations (read,create,edit,delete): nothing is granted by default. revoke=true clears the named operations on the role's row while KEEPING the row, as a deny. " +
 		"The rows are a priority list: a user in several roles gets the highest matching row, and a row with an operation cleared denies it to users for whom it is that row. A new row goes at the lowest priority; the result names the rows above the grantee's row. " +
+		"To make operations ONE role's alone (e.g. only HR can read/edit), grant them with exclusive=true (plus enable-operation-permissions when off): the role's row goes first and every other row, All employees included, has them cleared; a plain enabling grant keeps All employees with every operation ABOVE the new row, so it restricts nothing. " +
 		"To change where the grantee's row sits, pass grantee with ONE of position (0 = highest) or above (a role id whose single row it goes directly above): e.g. above All employees, so a narrower role's row decides first for its members. remove-row=true deletes the grantee's row: its members are then decided by the next matching row, which can WIDEN their access. Each is a call of its own (no operations, revoke or switch flag); the other rows keep their relative order and are renumbered 0..n-1. Preview first: it lists the rows before and after and every role, external roles included, whose access widens or narrows. " +
-		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). A revoke never turns them off; one that would leave no granting row is refused. " +
+		"The switch changes only through its flags, or the call is refused: enable-operation-permissions turns the object's operation permissions ON, with a grant or alone (from then on its rows decide who can reach it; when the object has rows but none for All employees, an All employees row with every operation is added below them); disable-operation-permissions ALONE (no grantee, operations or revoke) turns them OFF and keeps every row (the object becomes available to ALL internal users). Either flag also stores the switch in the object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call is refused before any write) and publishes the configuration when that layer changes or the rights service still reads the old value (a publish can take minutes); no compile or restart beyond that, and the call succeeds only once get-object-rights reads the switch back. A failure says exactly what was stored and published; re-running the same call repairs it. Such a call streams notifications/progress; if it has not finished within the MCP response deadline (45 s by default) it answers success=false with an IN PROGRESS note while the work goes on in clio, and every clio call to this environment waits until it finishes: do NOT re-run it at once; after the wait the note names, run the same call once more (it changes nothing that is already in place and binds the rows). A revoke never turns them off; one that would leave no granting row is refused. " +
 		"After every successful call the object's stored rows are bound to a package (binding SysEntitySchemaOperationRight_<object code>), so they install with the app on another site: package names it, default the package of the object's schema, or the CurrentPackageId package when that one is locked (product objects; the binding then carries every row this site stores for the object); a named package that does not exist or is locked is refused before any write, naming one to use. Rows already bound by hand elsewhere are reported, not bound twice. Install adds and updates rows but never deletes them, and a row names its role by id - see get-guidance object-rights. " +
 		"preview=true is a dry run: it writes nothing and shows what the call would change and the binding it would write. Read the result back with get-object-rights. Does NOT change column or record permissions. " +
 		"Unknown or misspelled argument names are REFUSED before any read or write.")]
-	public ObjectRightsToolResponse SetObjectRights(
-		[Description("Parameters: environment-name, entity-schema-name (required); grantee and operations (required for a grant or revoke); grantee and one of position, above, remove-row (to move or remove a row); revoke, enable-operation-permissions, disable-operation-permissions, package, preview (optional).")]
+	public async Task<ObjectRightsToolResponse> SetObjectRights(
+		[Description("Parameters: environment-name, entity-schema-name (required); grantee and operations (required for a grant or revoke); grantee and one of position, above, remove-row (to move or remove a row); revoke, enable-operation-permissions, disable-operation-permissions, exclusive, package, preview (optional).")]
 		[Required]
-		SetObjectRightsArgs args) {
+		SetObjectRightsArgs args,
+		global::ModelContextProtocol.Server.McpServer server = null,
+		RequestContext<CallToolRequestParams> requestContext = null,
+		CancellationToken cancellationToken = default) {
 		// A long-tail tool reached through clio-run: the flat-argument classifier never sees this wrapped payload,
 		// and the serializer silently DROPS unknown keys. On a destructive tool that turns a typo into the opposite
 		// change ({"revok":true} binds Revoke=false and GRANTS), so refuse before any read or write.
@@ -73,11 +109,63 @@ public sealed class SetObjectRightsTool(
 		if (!string.IsNullOrWhiteSpace(aliasError)) {
 			return ObjectRightsToolResponse.FromValidationError(aliasError);
 		}
+		SetObjectRightsOptions options = BuildOptions(args);
+		if (!WritesSwitch(options)) {
+			return Run(options);
+		}
+		// The work outlives the response, so a cancel cannot stop it once it writes: the gate makes the call check the
+		// cancel just before its first write, and tells this answer whether that point was passed.
+		ObjectRightsWriteGate gate = new(cancellationToken);
+		options.WriteGate = gate;
 		try {
-			return ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(BuildOptions(args)));
+			return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+				server,
+				requestContext?.Params?.ProgressToken,
+				ToolName,
+				() => Run(options),
+				deadline: ResponseDeadlineOverride,
+				cancellationToken: cancellationToken).ConfigureAwait(false);
+		} catch (McpResponseDeadlineExceededException) {
+			return ObjectRightsToolResponse.FromValidationError(InProgressMessage(options,
+				$"This call answered at its response deadline of "
+				+ $"{(ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline).TotalSeconds:0} s so the "
+				+ "client does not drop it"));
+		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+			return gate.WritingStarted
+				? ObjectRightsToolResponse.FromValidationError(InProgressMessage(options,
+					"The request was cancelled after the call had started writing, so it could not be stopped"))
+				: ObjectRightsToolResponse.FromValidationError(
+					$"Cancelled: set-object-rights on '{options.EntitySchemaName}' was cancelled before its first write. "
+					+ "Nothing was changed.");
+		}
+	}
+
+	private ObjectRightsToolResponse Run(SetObjectRightsOptions options) {
+		try {
+			return ObjectRightsToolResponse.From(InternalExecute<SetObjectRightsCommand>(options));
 		} catch (Exception ex) {
 			return ObjectRightsToolResponse.FromError(ex);
 		}
+	}
+
+	// A confirmed call that turns the switch: it may store the switch in the schema and publish.
+	internal static bool WritesSwitch(SetObjectRightsOptions options) =>
+		!options.Preview && (options.EnableOperationPermissions || options.DisableOperationPermissions);
+
+	/// <summary>The answer of a switch call still running when the response returns.</summary>
+	/// <param name="options">The call's options.</param>
+	/// <param name="why">Why the call answered before it finished, as a sentence without its full stop.</param>
+	internal static string InProgressMessage(SetObjectRightsOptions options, string why) {
+		string state = options.EnableOperationPermissions ? "ON" : "OFF";
+		return $"IN PROGRESS — set-object-rights on '{options.EntitySchemaName}' in '{options.Environment}' is still "
+			+ $"running: it saves the rows, stores the 'Use operation permissions' switch {state} in the object's schema, "
+			+ $"publishes the configuration and binds the rows to a package, which can take minutes. {why}; nothing is "
+			+ "confirmed yet, and the work goes on in clio. Until it finishes, every clio call to this environment waits. "
+			+ $"It stops itself after about {McpSwitchCallBudget.TotalSeconds:0} s, longer while the binding is written. "
+			+ "Do NOT run the call again at once: wait that long, then run the SAME set-object-rights call once more, "
+			+ "whatever get-object-rights reads. The re-run changes nothing that is already in place (no row save, no "
+			+ "publish when the schema and get-object-rights agree), finishes what is missing, binds the rows, and says "
+			+ $"what it did. Then check with get-object-rights entity-schema-name={options.EntitySchemaName}.";
 	}
 
 	/// <summary>The command options an MCP call runs with.</summary>
@@ -91,6 +179,7 @@ public sealed class SetObjectRightsTool(
 			Grantee = args.Grantee,
 			Operations = args.Operations,
 			Revoke = args.Revoke ?? false,
+			Exclusive = args.Exclusive ?? false,
 			EnableOperationPermissions = args.EnableOperationPermissions ?? false,
 			DisableOperationPermissions = args.DisableOperationPermissions ?? false,
 			Position = args.Position,
@@ -103,7 +192,9 @@ public sealed class SetObjectRightsTool(
 			Confirm = !preview,
 			TimeOut = McpRequestTimeoutMilliseconds,
 			MaxAttempts = 1,
-			CallBudget = McpCallBudget
+			CallBudget = (args.EnableOperationPermissions ?? false) || (args.DisableOperationPermissions ?? false)
+				? McpSwitchCallBudget
+				: McpCallBudget
 		};
 	}
 }
@@ -116,6 +207,7 @@ public sealed class SetObjectRightsTool(
 /// <param name="Revoke">Revoke instead of grant.</param>
 /// <param name="EnableOperationPermissions">Turn operation permissions on: with a grant, or alone.</param>
 /// <param name="DisableOperationPermissions">Turn operation permissions off, alone: no row changes.</param>
+/// <param name="Exclusive">Make the granted operations the grantee's alone.</param>
 /// <param name="Position">Move the grantee's row to this position, 0 the highest.</param>
 /// <param name="Above">Move the grantee's row directly above this role's row.</param>
 /// <param name="RemoveRow">Remove the grantee's row.</param>
@@ -151,6 +243,10 @@ public sealed record SetObjectRightsArgs(
 	[property: JsonPropertyName("disable-operation-permissions")]
 	[property: Description("Turn the object's operation permissions OFF, keeping every row as it is (default false): the object becomes available to ALL internal users, and external users have no access while it is off. A call of its own: not with grantee, operations or revoke.")]
 	bool? DisableOperationPermissions = null,
+
+	[property: JsonPropertyName("exclusive")]
+	[property: Description("With a grant (default false): make the named operations the grantee's ALONE. Its row moves to position 0 and every other row, All employees included, has them cleared (kept as a deny). Its row then decides EVERY operation for its members: they get exactly that row's operations (those it already held plus the named ones). Not with revoke, a row move or disable-operation-permissions.")]
+	bool? Exclusive = null,
 
 	[property: JsonPropertyName("position")]
 	[property: Description("Move the grantee's row to this position, 0 the highest priority; the other rows keep their relative order and are renumbered 0..n-1. A call of its own with grantee: not with operations, revoke, above, remove-row or a switch flag. A position past the last row is refused.")]

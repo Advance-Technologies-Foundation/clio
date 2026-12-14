@@ -98,6 +98,12 @@ internal sealed record DataBindingLocalizationPlan(
 	/// <summary>Returns the site's spelling of <paramref name="culture"/> (<c>ru-ru</c> → <c>ru-RU</c>).</summary>
 	public string ToSiteCultureName(string culture) =>
 		CultureNames is not null && CultureNames.TryGetValue(culture, out string? siteName) ? siteName : culture;
+
+	/// <summary>The cultures, as the site spells them, and the columns a row's translations are written to.</summary>
+	public IEnumerable<(string Culture, IReadOnlyList<string> Columns)> ColumnsByCulture(
+		DataBindingRowLocalization localization) =>
+		localization.Cultures.Select(culture =>
+			(ToSiteCultureName(culture.Key), (IReadOnlyList<string>)culture.Value.Keys.ToList()));
 }
 
 /// <summary>
@@ -270,8 +276,8 @@ internal sealed class DataBindingDbLocalizer(
 					ReadValues(schemaName, rowId, columns, useLocalization: true);
 				WriteRow(plan, schemaName, rowId, localization, columns, profileValues);
 				int firstWrite = written.Count;
-				written.AddRange(localization.Cultures.Select(culture => new DataBindingLocalizationWrite(
-					rowId, localization.RowLabel, plan.ToSiteCultureName(culture.Key), culture.Value.Keys.ToList())));
+				written.AddRange(plan.ColumnsByCulture(localization).Select(culture => new DataBindingLocalizationWrite(
+					rowId, localization.RowLabel, culture.Culture, culture.Columns)));
 				RowVerification verification = VerifyRow(plan, schemaName, rowId, localization, columns);
 				mismatches.AddRange(verification.Mismatches);
 				MarkUnverified(written, firstWrite, verification.UnverifiedCultures, plan);

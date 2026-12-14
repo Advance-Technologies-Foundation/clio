@@ -48,6 +48,9 @@ requires (SysSettings and TextValue of a SysSettingsValue binding). Unrelated
 runtime-only columns do not block Account-like schemas. A stored column the schema no
 longer has is dropped with a warning naming it. A requested column of an unsupported
 runtime type still fails.
+When the binding exists and stores records of another schema than `--schema`, or the environment does
+not report its schema, the call is refused before anything is written: its stored rows are records of
+the other table.
 A re-save of an existing binding keeps what it already stores: its install type and, for
 the columns it still delivers, its key columns and "update on install" marks (for example
 the mark on Name that the case designer or the case tools set on a stage value binding).
@@ -56,7 +59,9 @@ platform snapshots its live value into the package) and never written to the rec
 non-null value is refused before anything is written. To change the .docx template of an
 MS Word printable, use upload-printable-template, then bind the column with null. A new
 binary column takes the File type when the designer schema says File, otherwise Binary
-(with a warning when the designer schema could not be read).
+(with a warning when the designer schema could not be read). A SysModuleReport binding that
+does not carry File gets a warning, because the package then ships the printables without their
+template; the warning points to bind-printable. Other binary columns left out are not named.
 After the save clio reads the stored columns back; when a projected column is missing, the
 call fails with "Binding '<binding>' of package '<package>' was saved, but column(s)
 '<columns>' are not stored." The save is not repeated. A warning the platform returns with
@@ -155,7 +160,26 @@ disk.
 
 ## MCP answer
 
-The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, `rows-created` (`id`, `values`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`). A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
+The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, the `schema-name`, `binding-uid` and `columns` of the saved binding (a refresh answers them too), `rows-created` (`id`, `values`, `index`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`, `index`). `index` is the row's position in the request's `rows`, from 0. A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
+
+### resolve-only
+
+The MCP tool also accepts `resolve-only: true` (there is no command-line option). It runs every check and read the real call runs before its first write, writes nothing on the site or in the package folder, and answers what the call would do. A refusal is the one the real call gives, with the same message and `error-code`. `refresh: true` together with `resolve-only: true` is refused with `argument` before the site is read.
+
+The answer carries `resolve-only`, `binding-name`, `package-name`, `schema-name`, `columns` (the columns the binding would ship), `binding-exists`, and for an existing binding `binding-uid` and `rows-already-bound`. `names-incomplete: true` means the name read hit its limit of 10000 records, so a match may be missed. It has no `rows-created` or `rows-skipped`. `rows-resolved` has one entry per requested row, in request order:
+
+| Field | Meaning |
+|---|---|
+| `index` | Position in the request's `rows`, from 0; the same number the real call answers |
+| `action` | `create` or `bind-existing` |
+| `id` | The record the row ends up with. A match by Id answers the Id as it was sent. `null`: the real call generates the id |
+| `matched-by` | `name` or `id`; `bind-existing` only |
+| `matched-row` | The row matched this earlier row of the call, not a record of the site. `id` is then the id of that row, or `null` when the real call generates it |
+| `requested-id` | The Id the row sent, when its Name matched a different record |
+| `name-candidates`, `name-candidate-count` | Two or more records carry the Name: their ids (at most 10, the chosen one first) and how many there are |
+| `localized-columns` | The cultures and columns the call would translate, on matched records too |
+
+Rows are matched by Name first (ignoring case), then by Id, as in the real call. No row value or translation is answered or logged, except where a refusal of the real call quotes one. The answer is a snapshot: the site can change before the real call, and when several records carry a Name the real call may pick another of them. A warning about a change of the binding (a dropped column, a cleared mark) says what the real call would do. A write the site refuses (for example for missing rights) shows up only in the real call. When a translation is written for a user whose own culture has none stored, the platform also stores that culture's current value; `localized-columns` lists only the requested cultures.
 
 ## Examples
 

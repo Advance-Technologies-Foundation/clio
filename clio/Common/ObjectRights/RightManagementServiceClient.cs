@@ -73,6 +73,23 @@ public interface IObjectRightsWriter {
 	/// a planned row with no read row to carry it is not sent at all — and whether no answer came.</returns>
 	ObjectRightsSaveResult SaveRowLayout(ObjectRightsSnapshot snapshot, ObjectRightsState after,
 		CreatioRequestOptions requestOptions);
+
+	/// <summary>
+	/// Writes the rows of <paramref name="after"/> as the object's COMPLETE row list, in their planned order, with the
+	/// switch: each planned row with a source keeps that read row's node — its id and every field the projection cannot
+	/// represent — with its position and four operation flags replaced; a planned row without a source is added. A read
+	/// row no planned row names is deleted (the save replaces the list). The record, column and entity-operation
+	/// collections are sent as null.
+	/// </summary>
+	/// <param name="snapshot">The object as it was read.</param>
+	/// <param name="after">The planned state.</param>
+	/// <param name="sources">Per row of <paramref name="after"/>, in its order, the row read that it rewrites, or
+	/// <see langword="null"/> for a new row (see <see cref="ObjectRightsPlan.RowSources"/>).</param>
+	/// <param name="requestOptions">Timeout, retry and deadline settings.</param>
+	/// <returns><see cref="ObjectRightsSaveResult.Saved"/> on success, otherwise why the save failed or was not sent — a
+	/// source that is not one of the rows read is not sent at all — and whether no answer came.</returns>
+	ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectRightsState after,
+		IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions);
 }
 
 /// <summary>
@@ -244,6 +261,53 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 			rows.Add(node);
 		}
 		payload[OperationRowsField] = rows;
+		payload[RecordRulesField] = null;
+		payload[ColumnRightsField] = null;
+		payload["entityOperationGrantees"] = null;
+		return SendSave(payload, requestOptions);
+	}
+
+	/// <inheritdoc />
+	public ObjectRightsSaveResult SaveRows(ObjectRightsSnapshot snapshot, ObjectRightsState after,
+		IReadOnlyList<RoleOperationRights> sources, CreatioRequestOptions requestOptions) {
+		ArgumentNullException.ThrowIfNull(snapshot);
+		ArgumentNullException.ThrowIfNull(after);
+		ArgumentNullException.ThrowIfNull(sources);
+		if (sources.Count != after.Roles.Count) {
+			throw new ArgumentException("Every planned row needs its source (or null for a new row).", nameof(sources));
+		}
+		JsonObject payload = snapshot.Node.DeepClone().AsObject();
+		List<(JsonObject Node, RoleOperationRights Read)> unused = ReadOperationRows(payload)
+			.Select((node, index) => (node, ProjectRow(node, index)))
+			.OrderBy(entry => entry.Item2.Position)
+			.ToList();
+		JsonArray rows = new();
+		for (int index = 0; index < after.Roles.Count; index++) {
+			RoleOperationRights row = after.Roles[index];
+			RoleOperationRights source = sources[index];
+			JsonObject node;
+			if (source is null) {
+				node = new JsonObject { ["sysAdminUnit"] = new JsonObject { ["id"] = row.GranteeId.ToString() } };
+			} else {
+				int read = unused.FindIndex(entry => entry.Read.SameRowAs(source));
+				if (read < 0) {
+					return new ObjectRightsSaveResult($"the row {ObjectRightsSupport.FormatRow(source)} is not one of the "
+						+ "rows read, so it cannot be rewritten; nothing was sent");
+				}
+				// The node is detached from the read array before it joins the new one: a JsonNode has one parent.
+				node = unused[read].Node;
+				unused.RemoveAt(read);
+				node.Parent?.AsArray().Remove(node);
+			}
+			node["position"] = row.Position;
+			node[FieldOf(ObjectOperation.Read)] = row.CanRead;
+			node[FieldOf(ObjectOperation.Create)] = row.CanCreate;
+			node[FieldOf(ObjectOperation.Edit)] = row.CanEdit;
+			node[FieldOf(ObjectOperation.Delete)] = row.CanDelete;
+			rows.Add(node);
+		}
+		payload[OperationRowsField] = rows;
+		payload[AdministratedByOperationsField] = after.AdministratedByOperations;
 		payload[RecordRulesField] = null;
 		payload[ColumnRightsField] = null;
 		payload["entityOperationGrantees"] = null;

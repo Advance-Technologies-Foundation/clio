@@ -65,7 +65,7 @@ public sealed class BindPrintableToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
-	[Description("bind-printable advertises ReadOnly=false, Destructive=true, Idempotent=true and OpenWorld=false, declares its execution placement with the extended parent-kill budget and is long-tail.")]
+	[Description("bind-printable advertises ReadOnly=false, Destructive=true, Idempotent=true and OpenWorld=false, runs in process with no worker budget and is long-tail.")]
 	public void BindPrintableTool_Should_Advertise_The_Adr_Flags() {
 		// Arrange
 		MethodInfo method = typeof(BindPrintableTool).GetMethod(nameof(BindPrintableTool.Bind))!;
@@ -82,8 +82,9 @@ public sealed class BindPrintableToolTests : BaseClioModuleTests {
 		attribute.OpenWorld.Should().BeFalse(because: "the tool talks only to the registered environment");
 		McpToolExecutionAttribute execution = method.GetCustomAttribute<McpToolExecutionAttribute>();
 		execution.Should().NotBeNull(because: "every tool declares its execution placement");
-		execution!.BudgetPolicy.Should().Be(McpToolBudgetPolicy.ParentKillDefault,
-			because: "an ordinary per-call worker is killed at the default budget; the extended policy is for sticky workers");
+		execution!.Location.Should().Be(McpToolExecutionLocation.InProcess,
+			because: "a call runs for minutes, longer than a worker budget, and a killed worker leaves a half-bound package");
+		execution.BudgetPolicy.Should().Be(McpToolBudgetPolicy.None, because: "an in-process tool has no worker budget");
 		McpCoreToolProfile.CoreToolTypes.Should().NotContain(typeof(BindPrintableTool), because: "the tool is long-tail, reached through clio-run");
 	}
 

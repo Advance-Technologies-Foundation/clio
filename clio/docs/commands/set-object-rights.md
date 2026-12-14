@@ -32,7 +32,12 @@ follows that model:
 - A role's row is **moved or removed only by a call of its own**, with `--grantee` and exactly one of `--position`,
   `--above` or `--remove-row` (no `--operations`, `--revoke` or switch flag). A row placed below
   `All employees` is shadowed for every internal user, so a grant to a narrower internal role takes effect only once
-  its row is moved above `All employees` (`--above <All employees id>`).
+  its row is moved above `All employees` (`--above <All employees id>`). The result of such a grant says so when the
+  `All employees` row above it grants every operation the grant names.
+- `--exclusive` with a grant makes the named operations the grantee's alone in one call: its row goes to position 0
+  and every other row has them cleared, kept as a deny, so only the grantee's members get them (apart from holders of
+  the "…any data" system operations). With `--enable-operation-permissions` on an object that does not use operation
+  permissions, the `All employees` row the enable keeps or adds loses only the named operations.
 - A removal lets the role's members fall through to the next matching row, which can **widen** their access — unlike
   a revoke, which keeps the row as a deny. Like the designer, the rows left keep their relative order and are
   renumbered `0..n-1`.
@@ -104,7 +109,7 @@ code — `'Creatio functionality' (Feature)` — so the developer sees which obj
 ## Synopsis
 
 ```bash
-clio set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> --operations <read,create,edit,delete> [--revoke] [--enable-operation-permissions] [--package <name>] [--confirm | --preview] -e <environment>
+clio set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> --operations <read,create,edit,delete> [--revoke | --exclusive] [--enable-operation-permissions] [--package <name>] [--confirm | --preview] -e <environment>
 clio set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> (--position <n> | --above <SysAdminUnitId> | --remove-row) [--package <name>] [--confirm | --preview] -e <environment>
 clio set-object-rights --entity-schema-name <EntitySchemaName> (--enable-operation-permissions | --disable-operation-permissions) [--package <name>] [--confirm | --preview] -e <environment>
 ```
@@ -128,6 +133,13 @@ is granted by default. A value that names no operation ("", ",") is refused.
 Revoke the operations named in --operations instead of granting them. The role's row is kept, with those operations
 cleared, as a deny: a revoke never removes the row (--remove-row does).
 
+--exclusive
+With a grant: make the named operations the grantee's ALONE. Its row moves to position 0 and every other row,
+`All employees` included, has those operations cleared (kept as a deny). Its row then decides every operation for
+its members: they get exactly that row's operations. The rows are
+renumbered `0..n-1` and the preview lists them before and after and every role whose operations change. Not valid
+with --revoke, a row move or --disable-operation-permissions.
+
 --position N
 Move the grantee's row to this position, 0 the highest priority. A position past the last row is refused, naming
 the valid range. A call of its own, with --grantee.
@@ -143,12 +155,15 @@ operations it gives. A call of its own, with --grantee.
 --enable-operation-permissions
 Turn the object's operation permissions ON. With --grantee and --operations it lets the grant turn them on; without
 it, a grant on an object that does not use operation permissions is refused (exit 1) and the refusal names the rows
-that would start to decide. Alone it turns them on with the stored rows as they are. Not valid with --revoke.
+that would start to decide. Alone it turns them on with the stored rows as they are. The switch is also stored in the
+object's schema layer in the package the rows are bound to (it must hold that schema and be unlocked, else the call
+is refused before any write), and the configuration is published, which can take minutes; no compile or restart is
+needed beyond that. The call succeeds only once `get-object-rights` reads the switch back. Not valid with --revoke.
 
 --disable-operation-permissions
 Turn the object's operation permissions OFF, keeping every row as it is, operations included: the object becomes
-available to ALL internal users, and the rows apply again if operation permissions are turned back on. A call of its
-own: not valid with --grantee, --operations, --revoke or --enable-operation-permissions.
+available to ALL internal users, and the rows apply again if operation permissions are turned back on. Stored in the
+schema like --enable-operation-permissions. A call of its own: not valid with --grantee, --operations, --revoke or --enable-operation-permissions.
 
 --package NAME
 Package the object's operation permission rows are bound to. Default: the package of the object's base schema, or
@@ -184,6 +199,15 @@ Grant read on an object that does not use operation permissions yet (turns them 
 
 ```bash
 clio set-object-rights --entity-schema-name UsrOrder --grantee <role-id> --operations read --enable-operation-permissions --confirm -e production
+```
+
+Make an object readable and editable by one role only (an enabling grant alone keeps `All employees` with every
+operation above the role's row, so it restricts nothing):
+
+```bash
+clio set-object-rights --entity-schema-name UsrHrDocument --grantee <role-id> --operations read,create,edit,delete --enable-operation-permissions --exclusive --preview -e production
+clio set-object-rights --entity-schema-name UsrHrDocument --grantee <role-id> --operations read,create,edit,delete --enable-operation-permissions --exclusive --confirm -e production
+clio get-object-rights --entity-schema-name UsrHrDocument -e production
 ```
 
 Cover an object's lookups: list them, then grant read on each approved lookup in its own call:

@@ -43,6 +43,7 @@ public sealed class BindPrintableToolE2ETests : McpContractFixtureBase {
 	private const string ReadBindingToolName = ReadDataBindingDbTool.ReadDataBindingDbToolName;
 	private const string UploadToolName = UploadPrintableTemplateTool.ToolName;
 	private const string SchemaPropertiesToolName = GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName;
+	private const string CreateBindingToolName = CreateDataBindingDbTool.CreateDataBindingDbToolName;
 	private const string ReportBinding = "SysModuleReport_Contact";
 	private const string TableBinding = "SysModuleReportTable_Contact";
 	private const string ProbeDependency = PrintableProbeClient.ProbeDependency;
@@ -247,6 +248,89 @@ public sealed class BindPrintableToolE2ETests : McpContractFixtureBase {
 				because: "its table part is bound");
 			(await client.ReadFirstIdAsync("SysModuleReport", "Id", dropId.ToString(), token)).Should().NotBeNull(
 				because: "deleting a binding removes the registration only, never the live printable");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("A re-run of bind-printable for a second probe printable re-saves the binding that already holds the first: the receipt lists the first under carried-printables with the SHA-256 of its template, and printables lists only the second.")]
+	[AllureTag(BindToolName)]
+	[AllureName("bind-printable lists the printables a re-saved binding already held as carried")]
+	public async Task BindPrintable_Should_List_The_Printables_The_Binding_Already_Held() {
+		// Arrange
+		PrintableProbeClient client = await StartAsync();
+		using CancellationTokenSource cancellation = new(CaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		Guid firstId = Guid.NewGuid();
+		Guid secondId = Guid.NewGuid();
+		try {
+			string contactEntityId = await client.ReadContactEntityIdAsync(token);
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			await client.CreatePrintableAsync(firstId, $"{PrintableProbeClient.Prefix}{suffix}A", contactEntityId, token);
+			ledger.Printables.Add(firstId);
+			await client.CreatePrintableAsync(secondId, $"{PrintableProbeClient.Prefix}{suffix}B", contactEntityId, token);
+			ledger.Printables.Add(secondId);
+			string firstTemplate = PrintableProbeClient.CopyTemplate(ledger, suffix);
+			string secondTemplate = PrintableProbeClient.WriteTemplateVariant(ledger, suffix + "b", "second probe template");
+			await client.UploadTemplateAsync(firstId, firstTemplate, token);
+			await client.UploadTemplateAsync(secondId, secondTemplate, token);
+			(CommandExecutionEnvelope firstRun, _) = await client.BindAsync(packageName, [firstId], token);
+			PrintableProbeClient.AssertExitCode(firstRun, 0, "the first run binds the first probe printable");
+
+			// Act
+			(CommandExecutionEnvelope secondRun, JsonElement? receipt) = await client.BindAsync(packageName, [secondId], token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(secondRun, 0, "the second run binds the second probe printable");
+			JsonElement binding = SingleBinding(receipt);
+			binding.GetProperty("printables").EnumerateArray().Select(printable => printable.GetProperty("id").GetGuid())
+				.Should().Equal([secondId], because: "printables lists only the printable this call selected");
+			JsonElement[] carried = binding.GetProperty("carried-printables").EnumerateArray().ToArray();
+			carried.Should().ContainSingle(because: "the reused binding already held the first printable");
+			carried[0].GetProperty("id").GetGuid().Should().Be(firstId, because: "the first printable is carried");
+			carried[0].GetProperty("template-sha256").GetString().Should().Be(PrintableProbeClient.Sha256(firstTemplate),
+				because: "the receipt reports the hash of the template the binding now stores for the carried printable");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("create-data-binding-db on SysModuleReport for a probe printable, with a row that names only Id, saves the binding and warns that it does not carry the binary column File, pointing to bind-printable.")]
+	[AllureTag(CreateBindingToolName)]
+	[AllureName("create-data-binding-db warns about a File column the binding does not carry")]
+	public async Task CreateDataBindingDb_Should_Warn_About_The_File_Column_It_Does_Not_Carry() {
+		// Arrange
+		PrintableProbeClient client = await StartAsync();
+		using CancellationTokenSource cancellation = new(CaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = Guid.NewGuid().ToString("N")[..8];
+		Guid printableId = Guid.NewGuid();
+		try {
+			string contactEntityId = await client.ReadContactEntityIdAsync(token);
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			await client.CreatePrintableAsync(printableId, $"{PrintableProbeClient.Prefix}{suffix}", contactEntityId, token);
+			ledger.Printables.Add(printableId);
+
+			// Act
+			CommandExecutionEnvelope created = await client.CallCommandAsync(CreateBindingToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["package-name"] = packageName,
+					["schema-name"] = "SysModuleReport",
+					["binding-name"] = ReportBinding,
+					["rows"] = $"[{{\"values\":{{\"Id\":\"{printableId}\"}}}}]"
+				}, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(created, 0, "a binding without the File column is still saved");
+			PrintableProbeClient.Text(created).Should().Contain("does not carry binary column 'File'",
+					because: "the caller learns before export that the package ships no template")
+				.And.Contain("bind-printable", because: "on SysModuleReport the warning points to the printable route");
 		} finally {
 			await client.CleanupAsync(ledger);
 		}
