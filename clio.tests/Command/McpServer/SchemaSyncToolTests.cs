@@ -320,7 +320,8 @@ public sealed class SchemaSyncToolTests {
 				ParentSchemaName: "BaseEntity",
 				Columns: [
 					new CreateEntitySchemaColumnArgs(null!, "MediumText", Localizations("Customer name")) {
-						ColumnNameAlias = "UsrName"
+						ColumnNameAlias = "UsrName",
+						Cloneable = false
 					}
 				])]);
 
@@ -336,6 +337,8 @@ public sealed class SchemaSyncToolTests {
 			because: "the ordered batch previously stopped here because the alias was serialized as name:null");
 		document.RootElement.GetProperty("type").GetString().Should().Be("MediumText",
 			because: "the type token is passed through verbatim — resolution is case-insensitive downstream");
+		document.RootElement.GetProperty("cloneable").GetBoolean().Should().BeFalse(
+			because: "create-entity must hand on the request not to copy the value");
 	}
 
 	[Test]
@@ -1093,7 +1096,7 @@ public sealed class SchemaSyncToolTests {
 				Columns: [
 					new CreateEntitySchemaColumnArgs("UsrPriority", "Integer", Localizations("Priority")),
 					new CreateEntitySchemaColumnArgs("UsrOwner", "Lookup", Localizations("Owner"),
-						ReferenceSchemaName: "Contact") { Required = true }
+						ReferenceSchemaName: "Contact") { Required = true, Cloneable = false }
 				])]);
 
 		// Act
@@ -1115,6 +1118,9 @@ public sealed class SchemaSyncToolTests {
 		fakeUpdateCommand.CapturedOptions.Operations.Should().Contain(
 			operation => operation.Contains("\"reference-schema-name\":\"Contact\"", StringComparison.Ordinal),
 			because: "lookup reference metadata should survive the coercion");
+		fakeUpdateCommand.CapturedOptions.Operations.Should().ContainSingle(
+			operation => operation.Contains("\"cloneable\":false", StringComparison.Ordinal),
+			because: "only the column that switches copying off carries the flag; the other keeps the default");
 	}
 
 	[Test]

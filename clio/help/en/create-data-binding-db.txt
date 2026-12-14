@@ -37,6 +37,9 @@ BEHAVIOR:
   runtime-only columns do not block Account-like schemas. A stored column the schema no
   longer has is dropped with a warning naming it. A requested column of an unsupported
   runtime type still fails.
+  When the binding exists and stores records of another schema than --schema, or the
+  environment does not report its schema, the call is refused before anything is written: its
+  stored rows are records of the other table.
   A re-save of an existing binding keeps what it already stores: its install type and, for
   the columns it still delivers, its key columns and "update on install" marks (for example
   the mark on Name that the case designer or the case tools set on a stage value binding).

@@ -13,7 +13,7 @@ namespace Clio.Command.McpServer.Tools;
 public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 
 	/// <summary>The <c>error-code</c> of a refused argument, before the command ran.</summary>
-	public const string ArgumentErrorCode = "argument";
+	public const string ArgumentErrorCode = DataBindingDbException.Argument;
 
 	private DataBindingDbExecutionResult(CommandExecutionResult result) : base(result) {
 	}
@@ -48,12 +48,12 @@ public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 
 	/// <summary>The rows the call inserted.</summary>
 	[JsonPropertyName("rows-created"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("Rows inserted: id, values.")]
+	[Description("Rows inserted: id, values, index (position in rows).")]
 	public IReadOnlyList<DataBindingDbRow>? RowsCreated { get; init; }
 
 	/// <summary>The rows the call bound to existing records without writing them.</summary>
 	[JsonPropertyName("rows-skipped"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("Rows bound to an existing record: id, matched-by (name or id), values.")]
+	[Description("Rows bound to an existing record: id, matched-by (name or id), values, index (position in rows).")]
 	public IReadOnlyList<DataBindingDbRow>? RowsSkipped { get; init; }
 
 	/// <summary>On a failed create, the ids of the rows it inserted before it failed.</summary>
@@ -75,6 +75,31 @@ public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 	[JsonPropertyName("bound-row-count"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	[Description("Rows the deleted binding carried.")]
 	public int? BoundRowCount { get; init; }
+
+	/// <summary><c>true</c> when the call only answered what it would do and wrote nothing.</summary>
+	[JsonPropertyName("resolve-only"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("true on a resolve-only answer; the fields after it come only there.")]
+	public bool? ResolveOnly { get; init; }
+
+	/// <summary>Whether the binding exists in the package (resolve-only).</summary>
+	[JsonPropertyName("binding-exists"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("Whether the package has the binding.")]
+	public bool? BindingExists { get; init; }
+
+	/// <summary><c>true</c> when the name read hit its row limit, so a match may be missed (resolve-only).</summary>
+	[JsonPropertyName("names-incomplete"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("true: the name read hit its row limit; a match may be missed.")]
+	public bool? NamesIncomplete { get; init; }
+
+	/// <summary>The rows the existing binding carries (resolve-only).</summary>
+	[JsonPropertyName("rows-already-bound"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("Rows the existing binding holds; absent without one.")]
+	public int? RowsAlreadyBound { get; init; }
+
+	/// <summary>What the call would do with each requested row (resolve-only).</summary>
+	[JsonPropertyName("rows-resolved"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("Per requested row, in order, without values: index, action (create or bind-existing), id (null: the real call generates it), matched-by (name or id), matched-row (the earlier row it matched, not a site record), requested-id (the sent Id, when the Name matched another record), name-candidates (max 10) and name-candidate-count (several records carry the Name), localized-columns (culture to columns).")]
+	public IReadOnlyList<DataBindingResolvedRow>? RowsResolved { get; init; }
 
 	/// <summary>Wraps a refusal produced before the command ran.</summary>
 	internal static DataBindingDbExecutionResult FromArgumentError(CommandExecutionResult result) =>
@@ -102,7 +127,12 @@ public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 			CreatedRowIds = outcome.CreatedRowIds,
 			Columns = outcome.Columns,
 			Rows = outcome.Rows,
-			BoundRowCount = outcome.BoundRowCount
+			BoundRowCount = outcome.BoundRowCount,
+			ResolveOnly = outcome.Resolution is null ? null : true,
+			BindingExists = outcome.Resolution is null ? null : outcome.BindingUId.HasValue,
+			NamesIncomplete = outcome.Resolution is { NamesIncomplete: true } ? true : null,
+			RowsAlreadyBound = outcome.Resolution?.RowsAlreadyBound,
+			RowsResolved = outcome.Resolution?.Rows
 		};
 	}
 }
@@ -111,11 +141,14 @@ public sealed record DataBindingDbExecutionResult : CommandExecutionResult {
 /// <param name="Id">The row's id: the inserted id, or the existing record's id for a skipped row.</param>
 /// <param name="MatchedBy">For a skipped row, <c>name</c> or <c>id</c>; absent for a created row.</param>
 /// <param name="Values">The row's column values as text.</param>
+/// <param name="Index">The row's position in the request's rows; absent when the row does not come from one.</param>
 public sealed record DataBindingDbRow(
 	[property: JsonPropertyName("id")] string Id,
 	[property: JsonPropertyName("matched-by"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	string? MatchedBy,
-	[property: JsonPropertyName("values")] IReadOnlyDictionary<string, string?> Values) {
+	[property: JsonPropertyName("values")] IReadOnlyDictionary<string, string?> Values,
+	[property: JsonPropertyName("index"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	int? Index = null) {
 
-	internal static DataBindingDbRow From(DataBindingCreatedRow row) => new(row.Id, row.MatchedBy, row.Values);
+	internal static DataBindingDbRow From(DataBindingCreatedRow row) => new(row.Id, row.MatchedBy, row.Values, row.Index);
 }

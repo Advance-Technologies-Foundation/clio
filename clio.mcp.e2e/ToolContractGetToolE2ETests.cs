@@ -890,7 +890,9 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 					CreateDataBindingDbTool.CreateDataBindingDbToolName,
 					UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName,
 					RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName
-				}
+				},
+				// The three together are over the inline budget, so a default lookup shortens the largest.
+				["detail"] = ToolContractShortForm.FullDetail
 			});
 
 		// Assert
@@ -913,6 +915,16 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		createContract.Description.Should().Contain(
 			"plus the primary key and the columns the rows reference",
 			because: "the canonical DB-first create contract should explain the subset-column projection rule");
+		createContract.InputSchema.Properties.Should().Contain(field =>
+				field.Name == "resolve-only" &&
+				field.Description.Contains("writes nothing") &&
+				field.Description.Contains("snapshot"),
+			because: "a host must learn that resolve-only writes nothing and that its answer can go stale");
+		createContract.OutputContract.Fields.Should().Contain(field =>
+				field.Name == "rows-resolved" &&
+				field.Description.Contains("matched-row") &&
+				field.Description.Contains("name-candidate-count"),
+			because: "a host reads the decision of every row from this field");
 		createContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					SchemaSyncTool.ToolName
@@ -926,7 +938,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the fallback guidance should keep standalone lookup seeding on the MCP surface");
 		createContract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "rows" &&
-				field.Description.Contains("values object"),
+				field.Description.Contains("{\"values\":{\"<column>\":<value>}}", StringComparison.Ordinal),
 			because: "the canonical contract should describe the required rows[].values wrapper shape");
 		createContract.Examples.Should().Contain(example =>
 				example.Arguments != null &&
@@ -1344,8 +1356,11 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 				field.Name == "files" &&
 				field.Description.Contains("bodyFile", StringComparison.Ordinal),
 			because: "get-page materializes the editable JavaScript source on disk, so the contract must advertise files.bodyFile");
-		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "raw",
-			because: "the successful get-page MCP envelope carries no raw property (issue #1185)");
+		// Issue #1185: the default get-page envelope carries no raw property. Only the exact layer read (ENG-109662)
+		// returns one, and its contract entry must say so.
+		pageGetContract.OutputContract.Fields.Where(field => field.Name == "raw").Should().OnlyContain(
+			field => field.Description.Contains("Exact layer read", StringComparison.Ordinal),
+			because: "the default get-page MCP envelope carries no raw property (issue #1185); only the exact layer read documents one");
 		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "bundle",
 			because: "the successful get-page MCP envelope writes the bundle to disk instead of inlining it (issue #1185)");
 	}

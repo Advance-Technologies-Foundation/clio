@@ -152,6 +152,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		// Reads a WSDL (local files, or downloaded by the platform's WSDL endpoint, which saves nothing) and returns
 		// register-web-service arguments; it saves no service.
 		"read-wsdl",
+		// Translates caller-supplied column type texts in memory; touches no file, setting or site.
+		"resolve-column-types",
 		"resolve-oauth-system-user",
 		"restart-status",
 		"show-passing-infrastructure",
