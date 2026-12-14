@@ -134,10 +134,11 @@ namespace Clio.Command {
 					Caption = caption
 				};
 
+				string createdMessage = $"Schema '{options.SchemaName}' was created (schemaUId={newSchemaUId})";
 				LogStep(ref stepNumber, totalSteps, $"Reading schema back by UId '{newSchemaUId}'");
 				(string checksum, string readBackError) = ReadBackChecksum(newSchemaUId);
 				if (readBackError is not null) {
-					response.Error = $"Schema '{options.SchemaName}' was created (schemaUId={newSchemaUId}), but reading it back by UId failed: {readBackError}";
+					response.Error = $"{createdMessage}, but reading it back by UId failed: {readBackError}";
 					LogFailure(response.Error);
 					return false;
 				}
@@ -145,7 +146,7 @@ namespace Clio.Command {
 				LogStep(ref stepNumber, totalSteps, $"Checking schema-name uniqueness for '{options.SchemaName}' after the save");
 				(string otherUIds, string recheckError) = FindOtherSchemasWithName(options.SchemaName, newSchemaUId);
 				if (recheckError is not null) {
-					response.Error = $"Schema '{options.SchemaName}' was created (schemaUId={newSchemaUId}), but the name check after the save failed: {recheckError}";
+					response.Error = $"{createdMessage}, but the name check after the save failed: {recheckError}";
 					LogFailure(response.Error);
 					return false;
 				}
@@ -202,18 +203,31 @@ namespace Clio.Command {
 
 		// A failed query is not "not taken": the create must not save on an unknown answer.
 		private (bool taken, string error) SchemaNameTaken(string schemaName) {
+			(List<string> uIds, string error) = FindSchemaUIdsByName(schemaName, 1);
+			return error is null ? (uIds.Count > 0, null) : (false, error);
+		}
+
+		// Every row with the name, in any package, layer or manager type. A row with a blank UId still counts as a row.
+		private (List<string> uIds, string error) FindSchemaUIdsByName(string schemaName, int rowCount) {
 			(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
-				_applicationClient, _serviceUrlBuilder, schemaName, 1, ("UId", "UId"));
-			return error is null ? (rows.Count > 0, null) : (false, error);
+				_applicationClient, _serviceUrlBuilder, schemaName, rowCount, ("UId", "UId"));
+			if (error is not null) {
+				return (null, error);
+			}
+			var uIds = new List<string>();
+			foreach (JToken row in rows) {
+				uIds.Add(row["UId"]?.ToString());
+			}
+			return (uIds, null);
 		}
 
 		// Read back by UId right after the save. A failure is reported with the created UId, never as a clean create.
 		private (string checksum, string error) ReadBackChecksum(string schemaUId) {
 			try {
-				(JToken row, string error, _) = PageSchemaMetadataHelper.QuerySysSchemaRowByUIdWithStatus(
+				(JToken row, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowByUId(
 					_applicationClient, _serviceUrlBuilder, schemaUId, ("Checksum", "Checksum"));
 				if (row is null) {
-					return (null, error ?? $"no schema row carries UId '{schemaUId}'");
+					return (null, error);
 				}
 				string checksum = row["Checksum"]?.ToString();
 				return (string.IsNullOrWhiteSpace(checksum) ? null : checksum, null);
@@ -226,14 +240,12 @@ namespace Clio.Command {
 		// the save. Any row whose UId is not the new module's is such a duplicate. Returns the other UIds, or null.
 		private (string otherUIds, string error) FindOtherSchemasWithName(string schemaName, string createdUId) {
 			try {
-				(JArray rows, string error) = PageSchemaMetadataHelper.QuerySysSchemaRowsByNameAnyManager(
-					_applicationClient, _serviceUrlBuilder, schemaName, PageSchemaMetadataHelper.AllRows, ("UId", "UId"));
+				(List<string> uIds, string error) = FindSchemaUIdsByName(schemaName, PageSchemaMetadataHelper.AllRows);
 				if (error is not null) {
 					return (null, error);
 				}
 				var others = new List<string>();
-				foreach (JToken row in rows) {
-					string uId = row["UId"]?.ToString();
+				foreach (string uId in uIds) {
 					if (!string.IsNullOrWhiteSpace(uId) && !string.Equals(uId, createdUId, StringComparison.OrdinalIgnoreCase)) {
 						others.Add(uId);
 					}

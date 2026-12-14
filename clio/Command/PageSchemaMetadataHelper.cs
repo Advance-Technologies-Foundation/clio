@@ -910,16 +910,10 @@ namespace Clio.Command {
 			string schemaName,
 			int rowCount,
 			params (string alias, string path)[] columns) {
-			var columnsItems = new JObject();
-			foreach ((string alias, string path) in columns) {
-				columnsItems[alias] = new JObject {
-					[ExpressionKey] = new JObject { [ExpressionTypeKey] = 0, [ColumnPathKey] = path }
-				};
-			}
 			var query = new JObject {
 				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
-				[FiltersKey] = BuildFilterGroup(("byName", BuildEqFilter("Name", 1, schemaName))),
-				[ColumnsKey] = new JObject { [ItemsKey] = columnsItems },
+				[FiltersKey] = BuildFilterGroup((ByNameFilterKey, BuildEqFilter("Name", 1, schemaName))),
+				[ColumnsKey] = BuildColumnSelection(columns),
 				[RowCountKey] = rowCount
 			};
 			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
@@ -927,7 +921,7 @@ namespace Clio.Command {
 				return (null, transportError);
 			if (!success)
 				return (null, SchemaMetadataQueryFailedMessage);
-			return (rows ?? new JArray(), null);
+			return (rows, null);
 		}
 	}
 }

@@ -169,10 +169,9 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 	[Description("A second module with the same name that appears between the check and the save is reported with both UIds, and nothing is deleted.")]
 	public void TryCreate_ShouldReportBothUIdsWithoutDeleting_WhenAnotherSchemaAppearsBeforeTheSave() {
 		// Arrange
-		int nameCalls = 0;
-		_nameResponse = () => ++nameCalls == 1
-			? """{"success": true, "rows": []}"""
-			: $$"""{"success": true, "rows": [{"UId": "{{_savedUId}}"}, {"UId": "{{OtherUId}}"}]}""";
+		_nameResponse = () => _calls.Contains("save")
+			? $$"""{"success": true, "rows": [{"UId": "{{_savedUId}}"}, {"UId": "{{OtherUId}}"}]}"""
+			: """{"success": true, "rows": []}""";
 		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
 
 		// Act
@@ -193,10 +192,9 @@ internal class ClientUnitSchemaCreateCommandTests : BaseCommandTests<ClientUnitS
 	[Description("A post-save name check that cannot run reports the created UId as a failure, not as a clean create.")]
 	public void TryCreate_ShouldReportTheCreatedUId_WhenThePostSaveNameCheckFails() {
 		// Arrange
-		int nameCalls = 0;
-		_nameResponse = () => ++nameCalls == 1
-			? """{"success": true, "rows": []}"""
-			: """{"success": false, "rows": []}""";
+		_nameResponse = () => _calls.Contains("save")
+			? """{"success": false, "rows": []}"""
+			: """{"success": true, "rows": []}""";
 		ClientUnitSchemaCreateOptions options = new() { SchemaName = "UsrHelperModule", PackageName = "Custom" };
 
 		// Act
