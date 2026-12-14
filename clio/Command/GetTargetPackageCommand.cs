@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -32,6 +33,32 @@ public sealed class GetTargetPackageResponse : EnvironmentProbeResponse {
 	[JsonPropertyName("package-name")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string PackageName { get; init; }
+
+	/// <summary>
+	/// Gets notes about how the call was read, for example that <c>package-name</c> was accepted as
+	/// <c>package</c>; omitted when there is nothing to note.
+	/// </summary>
+	[JsonPropertyName("warnings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string> Warnings { get; init; }
+
+	/// <summary>
+	/// Returns this response with <paramref name="warnings"/> attached, or this instance itself when there are none,
+	/// so a canonical call answers byte-for-byte as before.
+	/// </summary>
+	/// <param name="warnings">Notes about how the call was read; <see langword="null"/> for none.</param>
+	public GetTargetPackageResponse WithWarnings(IReadOnlyList<string> warnings) {
+		if (warnings is null || warnings.Count == 0) {
+			return this;
+		}
+		return new GetTargetPackageResponse {
+			Success = Success,
+			ResolutionFailed = ResolutionFailed,
+			Error = Error,
+			PackageName = PackageName,
+			Warnings = warnings
+		};
+	}
 }
 
 /// <summary>

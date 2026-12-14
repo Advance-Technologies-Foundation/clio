@@ -238,6 +238,24 @@ internal static class McpToolArgumentSupport {
 			.Replace("\"", string.Empty);
 
 	/// <summary>
+	/// Lower-cases an argument key and drops <c>-</c> and <c>_</c>, so <c>package-name</c>, <c>package_name</c> and
+	/// <c>packageName</c> are one spelling. For matching synonyms only; messages echo the caller's own spelling.
+	/// </summary>
+	/// <param name="key">The key as the caller spelled it.</param>
+	public static string NormalizeArgumentKey(string key) =>
+		(key ?? string.Empty).Replace("-", string.Empty, StringComparison.Ordinal)
+			.Replace("_", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+
+	/// <summary>
+	/// The warning a tool returns when it accepted a synonym of one of its arguments, so every tool that accepts one
+	/// words it the same way.
+	/// </summary>
+	/// <param name="callerKey">The key as the caller spelled it; sanitized here.</param>
+	/// <param name="canonical">The canonical argument name it was accepted as.</param>
+	public static string AcceptedSynonymNote(string callerKey, string canonical) =>
+		$"Argument '{DescribeCallerKey(callerKey)}' was accepted as '{canonical}'; use '{canonical}' in future calls.";
+
+	/// <summary>
 	/// Joins already-rendered caller-key fragments, capped at <see cref="MaxEchoedKeys"/> with an
 	/// "and N more" tail. Without the cap a payload of many distinct keys costs a proportional
 	/// <c>string.Join</c> and an equally proportional response, for a call that never reaches a tool.
