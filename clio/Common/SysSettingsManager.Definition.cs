@@ -30,16 +30,25 @@ public partial class SysSettingsManager
 	/// <inheritdoc />
 	public SysSettingDefinitionSnapshot GetSysSettingDefinition(string code) {
 		SysSettings setting = GetSysSettingByCodeWithValues(code);
-		if (setting is null) {
-			return null;
-		}
+		return setting is null
+			? null
+			: ToDefinitionSnapshot(setting, (setting.SysSettingsValues ?? [])
+				.Select(row => new SysSettingValueRowSnapshot(row.Id, row.SysAdminUnitId, row.IsDef, row.TextValue,
+					row.IntegerValue, row.FloatValue, row.BooleanValue, row.DateTimeValue, row.GuidValue, row.ModifiedOn))
+				.ToArray());
+	}
+
+	/// <inheritdoc />
+	public SysSettingDefinitionSnapshot GetSysSettingDefinitionWithoutValueRows(string code) {
+		SysSettings setting = GetSysSettingByCode(code);
+		return setting is null ? null : ToDefinitionSnapshot(setting, []);
+	}
+
+	private SysSettingDefinitionSnapshot ToDefinitionSnapshot(SysSettings setting,
+		IReadOnlyList<SysSettingValueRowSnapshot> rows) {
 		string referenceSchemaName = setting.ReferenceSchemaUIdId == Guid.Empty
 			? null
 			: GetSysSchemaNameByUid(setting.ReferenceSchemaUIdId);
-		SysSettingValueRowSnapshot[] rows = (setting.SysSettingsValues ?? [])
-			.Select(row => new SysSettingValueRowSnapshot(row.Id, row.SysAdminUnitId, row.IsDef, row.TextValue,
-				row.IntegerValue, row.FloatValue, row.BooleanValue, row.DateTimeValue, row.GuidValue, row.ModifiedOn))
-			.ToArray();
 		return new SysSettingDefinitionSnapshot(setting.Id, setting.Code, setting.Name ?? string.Empty,
 			setting.Description ?? string.Empty, setting.ValueTypeName, setting.ReferenceSchemaUIdId,
 			referenceSchemaName, setting.IsCacheable, setting.IsPersonal, setting.IsSSPAvailable, rows);

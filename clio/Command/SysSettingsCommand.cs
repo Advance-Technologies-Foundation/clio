@@ -492,7 +492,7 @@ namespace Clio.Command
 		//definition fields are left out. A defect in clio still fails the get, so it is seen rather than hidden.
 		private SysSettingDefinitionSnapshot TryReadDefinitionForGet(string code) {
 			try {
-				return _sysSettingsManager.GetSysSettingDefinition(code);
+				return _sysSettingsManager.GetSysSettingDefinitionWithoutValueRows(code);
 			} catch (Exception ex) when (IsEnvironmentReadFailure(ex)) {
 				_logger.WriteDebug($"The definition of sys-setting '{Shown(code)}' could not be read ({ex.GetType().Name}).");
 				return null;

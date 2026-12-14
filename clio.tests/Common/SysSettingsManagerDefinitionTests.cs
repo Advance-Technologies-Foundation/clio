@@ -215,6 +215,42 @@ public sealed class SysSettingsManagerDefinitionTests {
 	}
 
 	[Test]
+	[Description("The definition read for a report maps the definition columns and does not query the value rows.")]
+	public void GetSysSettingDefinitionWithoutValueRows_ShouldNotQueryValueRows_WhenSettingExists() {
+		// Arrange
+		Guid id = Guid.NewGuid();
+		DataProviderMock provider = new();
+		provider.MockItems("SysSettings").Returns(new List<Dictionary<string, object>> {
+			new() {
+				{ "Id", id }, { "Code", "UsrDeliveryMode" }, { "Name", "Delivery mode" },
+				{ "Description", "Used by orders" }, { "ValueTypeName", "Lookup" },
+				{ "ReferenceSchemaUId", ContactSchemaUId }, { "IsCacheable", false }, { "IsPersonal", true },
+				{ "IsSSPAvailable", true }
+			}
+		});
+		IItemsMock valueRows = provider.MockItems("SysSettingsValue");
+		valueRows.Returns(new List<Dictionary<string, object>> {
+			ValueRow(Guid.NewGuid(), id, AllEmployees, Guid.NewGuid(), new DateTime(2026, 12, 4, 10, 30, 0))
+		});
+		provider.MockItems("SysSchema").Returns(new List<Dictionary<string, object>> {
+			new() { { "Id", Guid.NewGuid() }, { "UId", ContactSchemaUId }, { "Name", "Contact" } }
+		});
+		ISysSettingsManager sut = BuildSut(provider);
+
+		// Act
+		SysSettingDefinitionSnapshot actual = sut.GetSysSettingDefinitionWithoutValueRows("UsrDeliveryMode");
+
+		// Assert
+		actual.Should().NotBeNull(because: "the setting exists");
+		actual.Id.Should().Be(id, because: "the Id identifies the setting");
+		actual.Name.Should().Be("Delivery mode", because: "the name is part of the definition");
+		actual.ReferenceSchemaName.Should().Be("Contact", because: "the caller reads the schema by name");
+		actual.IsPersonal.Should().BeTrue(because: "the flag is read as stored");
+		actual.ValueRows.Should().BeEmpty(because: "the value rows are not read for a report");
+		valueRows.ReceivedCount.Should().Be(0, because: "a personal setting can hold a value row per user");
+	}
+
+	[Test]
 	[Description("Other settings with the same name are found ignoring case, and the setting itself is not reported.")]
 	public void FindOtherCodesWithName_ShouldMatchIgnoringCaseAndExcludeTheSetting_WhenNamesCollide() {
 		// Arrange

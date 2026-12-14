@@ -714,7 +714,8 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	public void TryGetSysSetting_ShouldReturnDefinitionFieldsAndKeepMask_WhenSettingIsSecureText() {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType(Code).Returns(("secret", "SecureText"));
-		ArrangeDefinition(Snapshot(type: "SecureText", cacheable: false, description: "Token"));
+		_manager.GetSysSettingDefinitionWithoutValueRows(Code)
+			.Returns(Snapshot(type: "SecureText", cacheable: false, description: "Token"));
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));
@@ -735,7 +736,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	public void TryGetSysSetting_ShouldReturnNullDefinitionFields_WhenCodeIsUnknown() {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType("UsrNoSuch").Returns(((string)null, (string)null));
-		_manager.GetSysSettingDefinition("UsrNoSuch").Returns((SysSettingDefinitionSnapshot)null);
+		_manager.GetSysSettingDefinitionWithoutValueRows("UsrNoSuch").Returns((SysSettingDefinitionSnapshot)null);
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, "UsrNoSuch"));
@@ -748,6 +749,21 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	}
 
 	[Test]
+	[Description("get-sys-setting reads the definition without its value rows: a personal setting can hold a value row per user, and the get reports the definition only.")]
+	public void TryGetSysSetting_ShouldReadTheDefinitionWithoutValueRows_WhenReportingTheDefinition() {
+		// Arrange
+		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
+		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Returns(Snapshot());
+
+		// Act
+		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));
+
+		// Assert
+		result.Id.Should().Be(SettingId, because: "the definition fields come from the read without value rows");
+		_manager.DidNotReceiveWithAnyArgs().GetSysSettingDefinition(default);
+	}
+
+	[Test]
 	[Description("The quiet probe read does not read the definition.")]
 	public void TryGetSysSettingQuietly_ShouldNotReadDefinition_WhenProbing() {
 		// Arrange
@@ -757,6 +773,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 		_command.TryGetSysSettingQuietly(new GetSysSettingArgs(Environment, Code));
 
 		// Assert
+		_manager.DidNotReceiveWithAnyArgs().GetSysSettingDefinitionWithoutValueRows(default);
 		_manager.DidNotReceiveWithAnyArgs().GetSysSettingDefinition(default);
 	}
 
@@ -1039,7 +1056,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	public void TryGetSysSetting_ShouldKeepTheValue_WhenDefinitionReadFailsInAWrappedException(Exception failure) {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
-		_manager.GetSysSettingDefinition(Code).Throws(failure);
+		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Throws(failure);
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));
@@ -1183,7 +1200,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	public void TryGetSysSetting_ShouldKeepTheValue_WhenDefinitionReadFails() {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
-		_manager.GetSysSettingDefinition(Code).Throws(new DataProviderFailureException("SysSchema read denied"));
+		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Throws(new DataProviderFailureException("SysSchema read denied"));
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));
@@ -1199,7 +1216,7 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	public void TryGetSysSetting_ShouldFail_WhenDefinitionReadHasADefect(Exception defect) {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
-		_manager.GetSysSettingDefinition(Code).Throws(defect);
+		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Throws(defect);
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, Code));

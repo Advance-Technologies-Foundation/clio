@@ -200,6 +200,15 @@ public interface ISysSettingsManager
 	SysSettingDefinitionSnapshot GetSysSettingDefinition(string code);
 
 	/// <summary>
+	/// Reads the stored definition of the system setting <paramref name="code"/> without its value rows, for a read
+	/// that reports the definition only: a personal setting can hold a value row per user.
+	/// </summary>
+	/// <param name="code">The setting code, matched as in <see cref="GetSysSettingDefinition"/>.</param>
+	/// <returns>The definition with no <see cref="SysSettingDefinitionSnapshot.ValueRows"/>, or
+	/// <see langword="null"/> when no setting has the code.</returns>
+	SysSettingDefinitionSnapshot GetSysSettingDefinitionWithoutValueRows(string code);
+
+	/// <summary>
 	/// Codes of the other system settings whose name equals <paramref name="name"/>, ignoring case.
 	/// </summary>
 	/// <remarks>
