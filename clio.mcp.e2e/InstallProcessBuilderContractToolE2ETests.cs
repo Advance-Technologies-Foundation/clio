@@ -120,7 +120,7 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 	}
 
 	[Test]
-	[Description("get-tool-contract returns the curated install-process-builder contract: environment-name required, and a description that states the outcome check without claiming the install needs no restart.")]
+	[Description("get-tool-contract returns the curated install-process-builder contract: environment-name required, and a description that states the outcome check without claiming the install needs no restart, and installs names the bundled package with the version read from the archive.")]
 	[AllureTag(ToolName)]
 	[AllureName("install-process-builder advertises a curated contract with the corrected restart wording")]
 	[AllureDescription("Reads the curated install-process-builder contract over the real MCP path and verifies the required argument, that the preferred flow stops at this tool rather than naming a hardcoded follow-up, that the flow note claims no version comparison while still stating the liveness-only limit, and that the description does not reassert the retracted \"no application restart\" claim.")]
@@ -137,6 +137,18 @@ public sealed class InstallProcessBuilderContractToolE2ETests : McpContractFixtu
 		response.Tools.Should().NotBeNull(
 			because: "a successful named contract lookup must carry the tool definition");
 		ToolContractDefinition contract = response.Tools!.Single(tool => tool.Name == ToolName);
+		ToolContractInstall install = contract.Installs.Should().ContainSingle(
+			because: "a host names what the approval covers from this field, so a default named lookup must carry it")
+			.Subject;
+		install.Package.Should().Be(BundledPackages.ProcessBuilderPackageName);
+		install.Source.Should().Be("bundled", because: "the package ships inside clio");
+		// Three parts for the dashboards migrator, whose app-descriptor names its version; four for a plain package.
+		install.Version.Should().MatchRegex(@"^\d+(\.\d+){2,3}$",
+			because: "the archive is tracked in the repository and copied next to clio.dll, so the server reads its "
+				+ "descriptor version at lookup time");
+		install.VersionUnreadable.Should().BeNull(because: "the version was read");
+		install.ClioVersion.Should().MatchRegex(@"^\d+\.\d+\.\d+\.\d+$",
+			because: "the host names the clio build that carries the archive");
 		contract.InputSchema.Required.Should().Equal(["environment-name"],
 			because: "the environment is the tool's only argument and it is mandatory — the package ships inside "
 				+ "clio, so there is nothing else for the caller to supply");

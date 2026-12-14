@@ -121,6 +121,22 @@ internal class PageBodyAstLinterPortedRulesTests {
 		findings[0].Message.Should().Contain("`WAIT`", because: "the finding names how the delay is written");
 	}
 
+	[TestCase("var WAIT = 2000;", 1)]
+	[TestCase("let WAIT = 2000;", 1)]
+	[TestCase("let WAIT = 2000; WAIT++;", 0)]
+	[Description("A delay held in a var or let declared once and never written counts as a constant delay; one that is written does not")]
+	public void Lint_ShouldReadVarOrLetDelay_OnlyWhenNeverWritten(string declaration, int expected) {
+		// Arrange
+		string body = Page("[" + Handler("crt.HandleViewModelInitRequest",
+			declaration + "\nsetTimeout(() => request.$context.reloadGrid(), WAIT);") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleFixedWaitBeforeRead);
+
+		// Assert
+		findings.Should().HaveCount(expected, because: "the delay binding is read the way numeric-comparison-type reads its codes");
+	}
+
 	#endregion
 
 	#region undocumented-platform-api

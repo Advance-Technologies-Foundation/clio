@@ -452,7 +452,7 @@ public sealed class EntitySchemaToolTests {
 			.Returns(registrationService);
 		CreateLookupTool tool = new(defaultCommand, ConsoleLogger.Instance, commandResolver, new OptionSuggestionService());
 		CreateEntitySchemaColumnArgs[] columns = [
-			new("UsrSortOrder", "Integer", Localizations("Sort order"))
+			new("UsrSortOrder", "Integer", Localizations("Sort order")) { Cloneable = false }
 		];
 
 		// Act
@@ -488,6 +488,8 @@ public sealed class EntitySchemaToolTests {
 			because: "custom columns should be serialized into the underlying create-schema options");
 		resolvedCommand.CapturedOptions.Columns!.Single().Should().Contain("\"name\":\"UsrSortOrder\"",
 			because: "the create-lookup custom column name must be preserved");
+		resolvedCommand.CapturedOptions.Columns!.Single().Should().Contain("\"cloneable\":false",
+			because: "a caller who switches copying off must get a column that is not copied");
 		registrationService.Received(1).EnsureLookupRegistration("UsrPkg", "UsrOrderStatus", "Order status");
 	}
 

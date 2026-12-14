@@ -120,6 +120,10 @@ NOTES
       stops the batch on that operation. A reference override requires a virtual
       parent, a schema that does not replace its parent, and a non-virtual target
       that inherits from the column's reference in the parent schema
+    - an added column is copied when a user copies a record, as in Creatio;
+      "cloneable": false switches that off. A column added with a Sequence default
+      (auto-number) is not copied unless "cloneable": true is sent. A modify keeps the
+      stored value, so send "cloneable": false when you make a column auto-numbered
     - each operation may set usage-type (General, Advanced, or None; any column
       type); on modify the stored value is left unchanged when omitted
     - execution stops on the first failed operation

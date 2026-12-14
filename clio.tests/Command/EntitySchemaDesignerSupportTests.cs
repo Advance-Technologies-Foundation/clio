@@ -54,6 +54,90 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		}
 	}
 
+	// Every column type text the write tools accept, and the name resolve-column-types and the schema reads answer
+	// with. Written out by hand on purpose: hosts outside this repository compare these names.
+	private static readonly IReadOnlyDictionary<string, string> PublishedTypeNames = new Dictionary<string, string> {
+		// Tokens
+		["guid"] = "Guid",
+		["text"] = "Text",
+		["text50"] = "ShortText",
+		["text250"] = "MediumText",
+		["text500"] = "LongText",
+		["textUnlimited"] = "MaxSizeText",
+		["phoneNumber"] = "PhoneNumber",
+		["webLink"] = "WebLink",
+		["email"] = "Email",
+		["richText"] = "RichText",
+		["binary"] = "Binary",
+		["image"] = "Image",
+		["imageLookup"] = "ImageLookup",
+		["file"] = "File",
+		["secureText"] = "SecureText",
+		["integer"] = "Integer",
+		["datetime"] = "DateTime",
+		["lookup"] = "Lookup",
+		["boolean"] = "Boolean",
+		["color"] = "Color",
+		["decimal0"] = "Decimal0",
+		["decimal1"] = "Decimal1",
+		["decimal2"] = "Float",
+		["decimal3"] = "Decimal3",
+		["decimal4"] = "Decimal4",
+		["decimal8"] = "Decimal8",
+		["currency0"] = "Currency0",
+		["currency1"] = "Currency1",
+		["currency2"] = "Currency2",
+		["currency3"] = "Currency3",
+		// Aliases ("securetext" is the token secureText in another case)
+		["shorttext"] = "ShortText",
+		["mediumtext"] = "MediumText",
+		["longtext"] = "LongText",
+		["maxsizetext"] = "MaxSizeText",
+		["emailaddress"] = "Email",
+		["imagelink"] = "ImageLookup",
+		["blob"] = "Binary",
+		["float"] = "Float",
+		["decimal"] = "Float",
+		["money"] = "Currency2",
+		["date"] = "DateTime",
+		["time"] = "DateTime",
+		["encrypted"] = "SecureText",
+		["password"] = "SecureText",
+		["float0"] = "Decimal0",
+		["float1"] = "Decimal1",
+		["float2"] = "Float",
+		["float3"] = "Decimal3",
+		["float4"] = "Decimal4",
+		["float8"] = "Decimal8",
+		["money0"] = "Currency0",
+		["money1"] = "Currency1",
+		["money3"] = "Currency3",
+		["phonetext"] = "PhoneNumber",
+		["webtext"] = "WebLink",
+		["emailtext"] = "Email"
+	};
+
+	[Test]
+	[Description("Pins the complete list of writable column type texts to the published type name, so a rename, removal or addition is a visible decision.")]
+	public void GetFriendlyTypeName_ShouldKeepThePublishedNames_ForEveryWritableToken() {
+		// Arrange
+		IEnumerable<string> writableTexts = EntitySchemaDesignerSupport.SupportedDataValueTypes.Keys
+			.Concat(EntitySchemaDesignerSupport.SupportedDataValueTypeAliases.Keys)
+			.Distinct(StringComparer.OrdinalIgnoreCase);
+
+		// Act
+		IEnumerable<string> actual = writableTexts.Select(text =>
+			EntitySchemaDesignerSupport.TryResolveDataValueType(text, out int dataValueType)
+				? $"{text} -> {EntitySchemaDesignerSupport.GetFriendlyTypeName(dataValueType)}"
+				: $"{text} -> unsupported");
+
+		// Assert
+		actual.Should().BeEquivalentTo(PublishedTypeNames.Select(pair => $"{pair.Key} -> {pair.Value}"),
+			because: "these names are a contract: hosts compare the answer of resolve-column-types with later schema "
+				+ "reads. If this change is intended, update PublishedTypeNames AND name the renamed, removed or added "
+				+ "type in the release notes");
+	}
+
 	[TestCase(6, "Currency2")]
 	[TestCase(48, "Currency0")]
 	[TestCase(49, "Currency1")]

@@ -454,11 +454,14 @@ internal sealed class PackageDataBindingWriter(
 	/// <param name="bindingName">The binding folder name.</param>
 	/// <param name="packageName">The package that owns the binding.</param>
 	/// <param name="undeliveredKeys">The stored key columns the save does not deliver.</param>
+	/// <param name="resolveOnly">The call only answers what it would do, so nothing was saved.</param>
 	internal static string BuildUndeliveredKeysWarning(string bindingName, string packageName,
-		IReadOnlyList<string> undeliveredKeys) =>
+		IReadOnlyList<string> undeliveredKeys, bool resolveOnly = false) =>
 		$"Data binding '{bindingName}' of package '{packageName}' stores key column(s) " +
-		$"{string.Join(", ", undeliveredKeys)} that this save no longer delivers, so it now keys on Id. " +
-		"Its 'update on install' marks are kept.";
+		$"{string.Join(", ", undeliveredKeys)} that " +
+		(resolveOnly
+			? "the real call would no longer deliver, so it would key on Id."
+			: "this save no longer delivers, so it now keys on Id. Its 'update on install' marks are kept.");
 
 	// The binding delete is sent once and never retried.
 	private const int DeleteBindingAttempts = 1;

@@ -478,20 +478,6 @@ internal class PageBodyAstLinterQualityTests {
 	}
 
 	[Test]
-	[Description("A comparison code held in a local numeric constant raises numeric-comparison-type")]
-	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInLocalConstant() {
-		// Arrange
-		string body = Page("[" + Handler("usr.Filter", "const EQUAL = 3; const f = { comparisonType: EQUAL };") + "]");
-
-		// Act
-		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
-
-		// Assert
-		findings.Should().ContainSingle(because: "a constant bound to a number is the same bare number under a name")
-			.Which.Message.Should().Contain("from a local constant", because: "the finding says where the number comes from");
-	}
-
-	[Test]
 	[Description("A table member holding no number, an unknown member and the sdk.ComparisonType value raise no numeric-comparison-type")]
 	public void Lint_ShouldNotWarnNumericComparisonType_ForNamedValuesThroughTables() {
 		// Arrange
@@ -507,13 +493,77 @@ internal class PageBodyAstLinterQualityTests {
 		findings.Should().BeEmpty(because: "none of these reads a number the source bound locally");
 	}
 
-	[Test]
-	[Description("A name bound twice, bound with let, or reassigned raises no numeric-comparison-type: only a single const counts")]
-	public void Lint_ShouldNotWarnNumericComparisonType_ForRebindableNames() {
+	[TestCase("const")]
+	[TestCase("var")]
+	[TestCase("let")]
+	[Description("A comparison code held in a local numeric constant declared once and never written raises numeric-comparison-type, whatever the keyword")]
+	public void Lint_ShouldWarnNumericComparisonType_WhenHeldInLocalConstant(string keyword) {
 		// Arrange
-		string code = "function a() { const CODE = 3; return CODE; }\n"
-			+ "function b() { const CODE = sdk.ComparisonType.Equal; return { comparisonType: CODE }; }\n"
-			+ "let OTHER = 3; OTHER = sdk.ComparisonType.Equal; const f = { comparisonType: OTHER };";
+		string body = Page("[" + Handler("usr.Filter", keyword + " IS_NULL = 1; const f = { comparisonType: IS_NULL };") + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().ContainSingle(because: "a name declared once and never written holds its number whatever the keyword")
+			.Which.Message.Should().Contain("`comparisonType: IS_NULL` is the bare number `1` from a local constant",
+				because: "the finding names the constant and the number it stands for");
+	}
+
+	[TestCase("var")]
+	[TestCase("let")]
+	[Description("A comparison code read from a var or let table of numbers raises numeric-comparison-type, as a const table does")]
+	public void Lint_ShouldWarnNumericComparisonType_WhenReadFromVarOrLetTable(string keyword) {
+		// Arrange
+		string code = keyword + " WIRE = { IsNull: 1 };\nconst a = { comparisonType: WIRE.IsNull }; const b = { comparisonType: WIRE[\"IsNull\"] };";
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().HaveCount(2, because: "a table member that holds a number hides the operator whatever the table's keyword");
+		findings.Should().OnlyContain(f => f.Message.Contains("`comparisonType: WIRE.IsNull` is the bare number `1` from a local table"),
+			because: "both reads name the table member and the number");
+	}
+
+	[TestCase("var CODE = sdk.ComparisonType.IsNull; const f = { comparisonType: CODE };")]
+	[TestCase("let CODE = sdk.ComparisonType.IsNull; const f = { comparisonType: CODE };")]
+	[TestCase("var WIRE = { IsNull: sdk.ComparisonType.IsNull }; const f = { comparisonType: WIRE.IsNull };")]
+	[Description("A var or let that holds the named sdk.ComparisonType value raises no numeric-comparison-type")]
+	public void Lint_ShouldNotWarnNumericComparisonType_WhenVarOrLetHoldsNamedValue(string code) {
+		// Arrange
+		string body = Page("[" + Handler("usr.Filter", code) + "]");
+
+		// Act
+		List<PageBodyLintFinding> findings = Findings(body, PageBodyAstLinter.RuleNumericComparisonType);
+
+		// Assert
+		findings.Should().BeEmpty(because: "the named sdk value is what the rule asks for");
+	}
+
+	[TestCase("function a() { const CODE = 3; return CODE; }\nfunction b() { const CODE = sdk.ComparisonType.Equal; return { comparisonType: CODE }; }")]
+	[TestCase("var CODE = 3; var CODE = sdk.ComparisonType.Equal; const f = { comparisonType: CODE };")]
+	[TestCase("let OTHER = 3; OTHER = sdk.ComparisonType.Equal; const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; OTHER += 1; const f = { comparisonType: OTHER };")]
+	[TestCase("let OTHER = 3; OTHER++; const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; --OTHER; const f = { comparisonType: OTHER };")]
+	[TestCase("var WIRE = { Equal: 3 }; WIRE.Equal++; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; WIRE[key] = sdk.ComparisonType.Equal; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("const WIRE = { Equal: 3 }; WIRE.Nested.Equal = 1; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; WIRE = { Equal: sdk.ComparisonType.Equal }; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var OTHER; OTHER = 3; const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; for (OTHER of codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("let OTHER = 3; for (OTHER in codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; for (var OTHER of codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var OTHER = 3; for (var OTHER in codes) { use(OTHER); } const f = { comparisonType: OTHER };")]
+	[TestCase("var WIRE = { Equal: 3 }; [WIRE.Equal] = [sdk.ComparisonType.Equal]; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; ({ code: WIRE.Equal } = next); const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var WIRE = { Equal: 3 }; [first, ...WIRE.Rest] = list; const f = { comparisonType: WIRE.Equal };")]
+	[TestCase("var OTHER = 3; [OTHER = 1] = list; const f = { comparisonType: OTHER };")]
+	[Description("A name bound twice, assigned, or incremented raises no numeric-comparison-type: only a name declared once and never written counts")]
+	public void Lint_ShouldNotWarnNumericComparisonType_ForRebindableNames(string code) {
+		// Arrange
 		string body = Page("[" + Handler("usr.Filter", code) + "]");
 
 		// Act
@@ -521,6 +571,21 @@ internal class PageBodyAstLinterQualityTests {
 
 		// Assert
 		findings.Should().BeEmpty(because: "scope is not tracked, so a name that can hold another value is never read as a number");
+	}
+
+	[Test]
+	[Description("A client module's comparison code held in a var constant is reported in the module")]
+	public void LintClientModule_ShouldWarnNumericComparisonType_WhenHeldInVarConstant() {
+		// Arrange
+		string body = Module("var IS_NULL_COMPARISON = 1;\nfunction filterOf() { return { comparisonType: IS_NULL_COMPARISON }; }");
+
+		// Act
+		List<PageBodyLintFinding> findings = LintModule(body)
+			.Where(f => f.Rule == PageBodyAstLinter.RuleNumericComparisonType).ToList();
+
+		// Assert
+		findings.Should().ContainSingle(because: "a module's var constant hides the operator as a literal does")
+			.Which.Line.Should().Be(4, because: "the finding points at the comparisonType property");
 	}
 
 	[Test]

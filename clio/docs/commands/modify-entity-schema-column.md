@@ -77,7 +77,9 @@ ImageLookup ("Image link") type. The binary Image type does not work with crt.Im
 --reference-schema             Lookup reference schema name (not used for ImageLookup)
 --required                     Set required flag
 --indexed                      Set indexed flag
---cloneable                    Set make-copy flag
+--cloneable                    Copy the value when a user copies a record. When omitted on add:
+true, as in Creatio, or false for a Sequence default (auto-number);
+on modify the stored value stays
 --track-changes                Set update-change-log flag
 --default-value-source         Legacy default value shorthand: Const or None
 --default-value                Legacy constant default value shorthand
