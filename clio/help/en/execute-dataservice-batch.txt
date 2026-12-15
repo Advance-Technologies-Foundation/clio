@@ -20,6 +20,13 @@ reads back the inserts of that part once; a row found is completed, a row not
 found stays unknown. Read back until two reads agree before resending only
 the missing rows, with the same record-id.
 
+Example: 42 inserts; the site answers 19 of the first 20 rows. The answer
+reads completed-count 19, unknown-count 1, failed-count 22:
+  rows 0-18   completed  saved; do not resend
+  row 19      unknown    sent, outcome unknown; read it back before resending
+  rows 20-41  failed     "not sent: part 1 ..."; nothing was sent, resend them
+                         (diagnostic write-attempted false)
+
 Continues after item errors. No atomicity guarantee or automatic retry.
 Inspect completed/failed/unknown item outcomes; verify records before retrying.
 Use native sequence enrollment for participant lifecycle changes.

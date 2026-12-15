@@ -72,6 +72,18 @@ public sealed class DataServiceBatchPartsTests {
 		return new JsonObject { ["queryResults"] = results }.ToJsonString();
 	};
 
+	// Answers only the items at the given positions of the part; the site's answer leaves the others out.
+	private Func<string, string> AnswerOnly(params int[] answeredItems) => body => {
+		JsonArray results = [];
+		JsonArray items = JsonNode.Parse(body)!["items"]!.AsArray();
+		foreach (int position in answeredItems) {
+			results.Add(new JsonObject {
+				["queryId"] = items[position]!["queryId"]!.GetValue<Guid>(), ["success"] = true, ["rowsAffected"] = 1
+			});
+		}
+		return new JsonObject { ["queryResults"] = results }.ToJsonString();
+	};
+
 	private Func<string, string> TimeOut(TimeSpan after) => _ => {
 		_time.Advance(after);
 		throw new AggregateException(new TaskCanceledException("A task was canceled."));
@@ -216,6 +228,34 @@ public sealed class DataServiceBatchPartsTests {
 			&& item.Error.Contains("not that this call wrote it"));
 		result.Items.Where(item => !onSite.Contains(item.RecordId)).Should().OnlyContain(item => item.State == "unknown",
 			because: "a row not found may still be on its way; it is never reported as not written");
+	}
+
+	[Test]
+	[Description("A mixed answer keeps three kinds of rows apart: saved, unknown (read back before any resend) and never sent (resend), so no row is reported as merely attempted.")]
+	public void Execute_ShouldTellSavedUnknownAndNotSentRowsApart() {
+		// Arrange: part 1 answers 19 of its 20 inserts, so the 20th is unknown and parts 2 and 3 are not sent.
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 42).Select(_ => Insert()).ToArray();
+		AnswerParts(AnswerOnly(Enumerable.Range(0, 19).ToArray()));
+		AnswerSelects(_ => Rows());
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations);
+
+		// Assert
+		(result.CompletedCount, result.UnknownCount, result.FailedCount).Should().Be((19, 1, 22));
+		result.Items.Take(19).Should().OnlyContain(item => item.State == "completed"
+			&& item.Diagnostic.SideEffect == "acknowledged");
+		DataServiceBatchItemResult unknown = result.Items[19];
+		unknown.State.Should().Be("unknown");
+		unknown.Diagnostic.WriteAttempted.Should().BeTrue(because: "this row was sent, so it may be on the site");
+		unknown.Diagnostic.RetryAdvice.Should().Contain("Read affected records before deciding whether to resubmit",
+			because: "an unknown row is read back before any resend");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
+			&& item.Error.StartsWith("not sent: part 1")
+			&& !item.Diagnostic.WriteAttempted
+			&& item.Diagnostic.RetryAdvice.StartsWith("Nothing was sent for this row. Send it again"),
+			because: "a row never sent is resent, and nothing calls it attempted");
+		_selects.Should().ContainSingle(because: "the unknown insert is read back once, and a row not found stays unknown");
 	}
 
 	[Test]
