@@ -24,9 +24,9 @@ internal class NonJsonServiceResponseException : InvalidOperationException, IAut
 	IServiceVerdictFailure
 {
 	/// <inheritdoc />
-	/// <remarks>An empty body or a page can come from a gateway after the service received the request, so it settles
-	/// nothing unless the raiser knows better.</remarks>
-	public bool LeavesOutcomeUnknown { get; init; } = true;
+	/// <remarks>Set by a raiser that knows the body answered a write: an empty body or a page can come from a gateway
+	/// after the service received the request. On a read, the default, nothing was written.</remarks>
+	public bool LeavesOutcomeUnknown { get; init; }
 
 	/// <summary>Initializes the exception with a message and the underlying parser failure, when any.</summary>
 	/// <param name="message">Human-readable description of the non-JSON response.</param>

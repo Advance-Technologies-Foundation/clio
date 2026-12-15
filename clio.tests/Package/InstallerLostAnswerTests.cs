@@ -103,6 +103,50 @@ internal sealed class InstallerLostAnswerTests(bool useApplicationInstaller) : B
 				reportPath: reportPath);
 	}
 
+	// The same installation through a client that keeps the status, the way the real one does: the log reads (GET) and
+	// the installation request (POST) answer with a status.
+	private bool InstallKeepingStatus(SiteHttpResponse installAnswer, params SiteHttpResponse[] logReads) {
+		const string packagePath = "T:\\UsrLost.gz";
+		FileSystem.AddFile(packagePath, new System.IO.Abstractions.TestingHelpers.MockFileData(Array.Empty<byte>()));
+		_session = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		using ManualResetEventSlim listenerHasRead = new();
+		int reads = 0;
+		((IStatusPreservingApplicationClient)_session).SendKeepingStatus(default, default, default, default, default,
+				default, default)
+			.ReturnsForAnyArgs(call => {
+				if (call.ArgAt<SiteRequestVerb>(0) == SiteRequestVerb.Get) {
+					int read = Interlocked.Increment(ref reads);
+					if (read == 2) {
+						listenerHasRead.Set();
+					}
+					return logReads[Math.Min(read, logReads.Length) - 1];
+				}
+				if (call.ArgAt<string>(1).Contains("Backup", StringComparison.Ordinal)) {
+					return new SiteHttpResponse(200, "{\"success\":true}");
+				}
+				if (!listenerHasRead.Wait(TimeSpan.FromSeconds(30))) {
+					throw new InvalidOperationException("The log was not read while the installation ran.");
+				}
+				return installAnswer;
+			});
+		IApplicationClientFactory clientFactory = Substitute.For<IApplicationClientFactory>();
+		clientFactory.CreateClient(Arg.Any<EnvironmentSettings>()).Returns(_session);
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<string>(), Arg.Any<EnvironmentSettings>()).Returns(call => call.ArgAt<string>(0));
+		ApplicationLogProvider logProvider = new(urlBuilder);
+		IPackageArchiver archiver = Substitute.For<IPackageArchiver>();
+		ISqlScriptExecutor sqlExecutor = Substitute.For<ISqlScriptExecutor>();
+		IDesignNodeSessionGuard guard = Substitute.For<IDesignNodeSessionGuard>();
+		FileSystem fileSystem = new(FileSystem);
+		return useApplicationInstaller
+			? new ApplicationInstaller(logProvider, _settings, clientFactory, _application, archiver, sqlExecutor,
+				urlBuilder, fileSystem, _logger, _lockManager, guard).Install(packagePath, _settings)
+			: new PackageInstaller(logProvider, _settings, clientFactory, _application, archiver, sqlExecutor,
+				urlBuilder, fileSystem, _logger, _lockManager, guard).Install(packagePath, _settings);
+	}
+
+	private static SiteHttpResponse Log(string body) => new(200, body);
+
 	private static Func<string> Breaks(Exception failure) => () => throw failure;
 
 	private string PrintedLog => string.Concat(Logged(nameof(ILogger.Write)));
@@ -165,6 +209,53 @@ internal sealed class InstallerLostAnswerTests(bool useApplicationInstaller) : B
 		// Assert
 		Logged(nameof(ILogger.WriteError)).Should().ContainSingle()
 			.Which.Should().Contain("does not show the end of an installation yet");
+	}
+
+	[TestCase(502)]
+	[TestCase(504)]
+	[Description("GH-2122 review: a gateway's 5xx without a verdict can come while the installation still runs, so nothing more is sent, as with no answer at all.")]
+	public void Install_ShouldSendNothingMore_WhenA5xxAnswersWithoutAVerdict(int status) {
+		// Act
+		bool result = InstallKeepingStatus(new SiteHttpResponse(status, string.Empty), Log(Baseline),
+			Log(Baseline + StartedLines), Log(Baseline + StartedLines));
+
+		// Assert
+		result.Should().BeFalse(because: "nothing proves that the package was installed");
+		Logged(nameof(ILogger.WriteError)).Should().ContainSingle()
+			.Which.Should().StartWith("Package installation failed: not confirmed");
+		_application.DidNotReceiveWithAnyArgs().Restart(default, default);
+		_lockManager.ReceivedCalls().Should().BeEmpty(because: "packages are not unlocked while the site may still install");
+	}
+
+	private static IEnumerable<TestCaseData> ErrorAnswersToTheLogRead() {
+		yield return new TestCaseData(new SiteHttpResponse(502, "upstream request timeout")).SetArgDisplayNames("plain text");
+		yield return new TestCaseData(new SiteHttpResponse(500, "{\"Message\":\"An error has occurred.\"}")).SetArgDisplayNames("JSON");
+		yield return new TestCaseData(new SiteHttpResponse(504, ErrorPage)).SetArgDisplayNames("HTML page");
+	}
+
+	[TestCaseSource(nameof(ErrorAnswersToTheLogRead))]
+	[Description("GH-2122 review: any error answer to a log read is no log, whatever its body, so no line of the real log is skipped.")]
+	public void Install_ShouldSkipAnErrorAnswer_WhenItComesBetweenTwoLogReads(SiteHttpResponse error) {
+		// Act
+		bool result = InstallKeepingStatus(new SiteHttpResponse(200, "{\"success\":true}"), Log(Baseline), error,
+			Log(Baseline + StartedLines + FinishedLines));
+
+		// Assert
+		result.Should().BeTrue(because: "the service confirmed the installation");
+		PrintedLog.Should().Be(StartedLines + FinishedLines, because: "every line of this run is printed once");
+	}
+
+	[Test]
+	[Description("GH-2122 review: a refused connection proves the installation request never reached the environment, so it is not reported as possibly running.")]
+	public void Install_ShouldNotSayItMayStillRun_WhenTheConnectionIsRefused() {
+		// Act
+		Action act = () => Install(Breaks(new HttpRequestException("Connection refused",
+				new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused))),
+			Baseline, Baseline, Baseline);
+
+		// Assert
+		act.Should().Throw<HttpRequestException>(because: "the request was never sent, so the installation did not start");
+		Logged(nameof(ILogger.WriteError)).Should().NotContain(line => line.Contains("not confirmed"));
 	}
 
 	[Test]

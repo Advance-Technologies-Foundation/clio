@@ -509,9 +509,26 @@
 			try {
 				return (InstallPackageOnServer(session, fileName, environmentSettings, packageInstallOptions), null);
 			}
-			catch (Exception exception) when (ObjectRightsSupport.LeavesOutcomeUnknown(exception)) {
+			catch (Exception exception) when (ObjectRightsSupport.LeavesOutcomeUnknown(exception)
+				&& !WasNeverSent(exception)) {
 				return (null, exception);
 			}
+		}
+
+		// A connection the environment refused, or a host that does not resolve: the request never reached it.
+		private static bool WasNeverSent(Exception exception) {
+			for (Exception current = exception; current is not null; current = current.InnerException) {
+				if (current is AggregateException aggregate) {
+					return aggregate.Flatten().InnerExceptions.All(WasNeverSent);
+				}
+				if (current is System.Net.Sockets.SocketException {
+						SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused
+							or System.Net.Sockets.SocketError.HostNotFound
+					}) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		private (bool Success, string Log, bool Answered) InstallPackageOnServerWithLogListener(
@@ -584,7 +601,8 @@
 					: "Package installation failed: "
 						+ InstallLogAnalyzer.DescribeFailure(response, currentInstallLog, successLog));
 			}
-			return (success, reportedLog, true);
+			// A gateway's 5xx without a verdict can come while the installation still runs, like no answer at all.
+			return (success, reportedLog, !(noServiceVerdict && answer.StatusCode >= 500));
 		}
 
 		// One session carries every request of the installation. Installation state (uploaded archive, temp
@@ -610,7 +628,7 @@
 				InstallPackageOnServerWithLogListener(session, packageName, environmentSettings,
 					packageInstallOptions);
 			if (!answered) {
-				// The installation may still be running, so nothing more is sent to the environment.
+				// The installation may still be running, so this installation sends nothing more to the environment.
 				return (false, logText);
 			}
 			if (DeveloperModeEnabled(environmentSettings)) {

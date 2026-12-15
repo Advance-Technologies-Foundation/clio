@@ -53,8 +53,13 @@ public abstract class CreatioServiceClient
 		string url = _urlBuilder.Build(route);
 		string requestData = JsonSerializer.Serialize(request);
 		CreatioRequestOptions sendOptions = requestOptions.ForNextRequest();
-		string response = _applicationClient.ExecutePostRequest(url, requestData,
+		SiteHttpResponse answer = SiteCall.Post(_applicationClient, url, requestData,
 			sendOptions.TimeOut, sendOptions.MaxAttempts, sendOptions.RetryDelay);
+		string response = answer.Body;
+		if (answer.IsRefusedWithoutProcessing) {
+			throw new InvalidOperationException(
+				$"{url} refused the request without processing it (HTTP {answer.StatusCode}).");
+		}
 		if (string.IsNullOrWhiteSpace(response)) {
 			throw new NoServiceVerdictException($"Empty response from {url}.");
 		}

@@ -605,6 +605,32 @@ public class RightManagementServiceClientTests {
 		error.Should().Contain("no rights to save", because: "a failed save is reported with the service's reason");
 	}
 
+	[TestCase(413, false, TestName = "Save_ShouldBeRefused_WhenA413PageRefusesItWithoutProcessing")]
+	[TestCase(504, true, TestName = "Save_ShouldBePossiblyApplied_WhenA504PageAnswersIt")]
+	[Description("GH-2121 review: the save keeps the status, so a page that refuses the request without processing it settles that nothing was saved, and a gateway's 5xx page does not.")]
+	public void Save_ShouldReadTheStatus_WhenAnsweredWithAPage(int status, bool outcomeUnknown) {
+		// Arrange
+		string select = $"{{\"success\":true,\"rows\":[{{\"UId\":\"{SchemaUId}\"}}]}}";
+		string Answer(string url) => url == SelectUrl ? select : AdministeredObject("x");
+		IApplicationClient keeping = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		keeping.ExecutePostRequest(default, default, default, default, default)
+			.ReturnsForAnyArgs(call => Answer(call.ArgAt<string>(0)));
+		((IStatusPreservingApplicationClient)keeping).SendKeepingStatus(default, default, default, default, default,
+				default, default)
+			.ReturnsForAnyArgs(call => call.ArgAt<string>(1) == SaveUrl
+				? new SiteHttpResponse(status, "<html><body>Error</body></html>")
+				: new SiteHttpResponse(200, Answer(call.ArgAt<string>(1))));
+		RightManagementServiceClient client = new(keeping, _urlBuilder);
+		ObjectRightsInfo read = client.GetObjectRights("UsrFoo", new CreatioRequestOptions());
+
+		// Act
+		ObjectRightsSaveResult save = client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "the save did not succeed");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a refusal without processing settles the outcome");
+	}
+
 	[TestCase("<html><body>504 Gateway Time-out</body></html>", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnErrorPage")]
 	[TestCase("", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnEmptyBody")]
 	[TestCase("{\"message\":\"Endpoint request timed out\"}", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithTheJsonOfAGateway")]

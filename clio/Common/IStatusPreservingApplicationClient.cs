@@ -12,7 +12,10 @@ public enum SiteRequestVerb {
 	Patch,
 
 	/// <summary>DELETE.</summary>
-	Delete
+	Delete,
+
+	/// <summary>GET.</summary>
+	Get
 
 }
 
@@ -76,6 +79,14 @@ public static class SiteCall {
 				replayAllowed: false)
 			: new SiteHttpResponse(null,
 				client.ExecuteNonReplayablePostRequest(url, requestData, requestTimeout, maxAttempts, delaySec));
+
+	/// <summary>Sends a GET, like <see cref="IApplicationClient.ExecuteGetRequest"/>.</summary>
+	public static SiteHttpResponse Get(IApplicationClient client, string url, int requestTimeout = Timeout.Infinite,
+		int maxAttempts = 1, int delaySec = 1) =>
+		client is IStatusPreservingApplicationClient keeping
+			? keeping.SendKeepingStatus(SiteRequestVerb.Get, url, null, requestTimeout, maxAttempts, delaySec,
+				replayAllowed: true)
+			: new SiteHttpResponse(null, client.ExecuteGetRequest(url, requestTimeout, maxAttempts, delaySec));
 
 	/// <summary>Sends a PATCH, never replayed, like <see cref="IApplicationClient.ExecutePatchRequest"/>.</summary>
 	public static SiteHttpResponse Patch(IApplicationClient client, string url, string requestData,
