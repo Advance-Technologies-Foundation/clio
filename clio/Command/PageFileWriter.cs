@@ -51,10 +51,11 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// target directory keeps the destructive swap below contained inside `.clio-pages/`: a name that
 	// matches this pattern cannot contain a path separator, `..`, or a drive/volume marker, so neither the
 	// published directory nor its `.staging/{schema}` counterpart can escape the workspace anchor.
-	// The only name clio gives a folder under `.staging/{schema}/`: a staging folder (8 hex digits). The purge
-	// deletes no other folder there.
+	// The names clio gives a folder under `.staging/{schema}/`: a staging folder (8 hex digits), and a retired
+	// generation (`old-` + 8 hex digits) as earlier clio versions left it there. The purge deletes no other
+	// folder there.
 	private static readonly Regex StagingResidueName =
-		new(@"^[0-9a-f]{8}\z", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+		new(@"^(old-)?[0-9a-f]{8}\z", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
 	// The files clio writes into a schema or staging folder, and the temp name WriteFileAtomically gives one
 	// (`.<name>.<32 hex>.tmp`). A staging or retired folder is emptied of these and nothing else.
@@ -254,11 +255,14 @@ public sealed class PageFileWriter : IPageFileWriter {
 		try {
 			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir, schemaDir]);
 			_fileSystem.Directory.Move(stagingDir, schemaDir);
-		} catch (Exception) {
-			if (retired) {
-				// Not walked: this is a rename within `.clio-pages`, which cannot leave it, and refusing it would
-				// only leave the user's tree under its retired name.
-				TryMoveDirectory(retiredDir, schemaDir);
+		} catch (Exception ex) {
+			// Not walked: this is a rename within `.clio-pages`, which cannot leave it, and refusing it would
+			// only leave the user's tree under its retired name.
+			if (retired && !TryMoveDirectory(retiredDir, schemaDir)) {
+				throw new IOException(
+					$"{ex.Message} The previous page files could not be put back in place; they are in "
+					+ $"'{_fileSystem.Path.Combine(ClioPagesDirectoryName, _fileSystem.Path.GetFileName(retiredDir))}'.",
+					ex);
 			}
 			throw;
 		}
@@ -268,7 +272,7 @@ public sealed class PageFileWriter : IPageFileWriter {
 	}
 
 	// Clears whatever an earlier interrupted publication of THIS schema left behind. Best-effort: residue
-	// is inert (nothing reads `.staging`), so failing to remove it must never fail the fetch that repairs
+	// is inert (nothing reads `.staging` or a `.old-{schema}-*` folder), so failing to remove it must never fail the fetch that repairs
 	// the very state the residue came from.
 	//
 	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory), and each
@@ -300,13 +304,17 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// A folder name under <paramref name="parent"/> made of <paramref name="prefix"/> and 8 hex digits that is
 	// not taken yet.
 	private string FreeName(string parent, string prefix) {
-		while (true) {
+		for (int attempt = 0; attempt < FreeNameAttempts; attempt++) {
 			string candidate = _fileSystem.Path.Combine(parent, prefix + Guid.NewGuid().ToString("N")[..8]);
 			if (!_fileSystem.Directory.Exists(candidate) && !_fileSystem.File.Exists(candidate)) {
 				return candidate;
 			}
 		}
+		throw new IOException($"No free folder name '{prefix}<8 hex digits>' was found in '{parent}' after "
+			+ $"{FreeNameAttempts} tries; clear the leftovers there and retry.");
 	}
+
+	private const int FreeNameAttempts = 16;
 
 	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
 	// Never recursive: a recursive delete walks a tree the agent controls and deletes each entry by path
@@ -334,12 +342,13 @@ public sealed class PageFileWriter : IPageFileWriter {
 		}
 	}
 
-	private void TryMoveDirectory(string source, string destination) {
+	// Answers whether the previous generation is back; the caller reports where it is when it is not.
+	private bool TryMoveDirectory(string source, string destination) {
 		try {
 			_fileSystem.Directory.Move(source, destination);
+			return true;
 		} catch {
-			// ignore — the publish failure is already being reported; this only tries to give the previous
-			// generation back.
+			return false;
 		}
 	}
 

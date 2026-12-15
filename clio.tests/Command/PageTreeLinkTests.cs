@@ -114,8 +114,9 @@ public sealed class PageTreeLinkTests {
 		Directory.CreateDirectory(stagingRoot);
 		string ownLeftover = Path.Combine(stagingRoot, "0123abcd");
 		string ownRetired = UnderAnchor($".clio-pages/.old-{SchemaName}-89abcdef");
+		string olderLayoutRetired = Path.Combine(stagingRoot, "old-76543210");
 		string foreign = Path.Combine(stagingRoot, "notes");
-		foreach (string folder in new[] { ownLeftover, ownRetired, foreign }) {
+		foreach (string folder in new[] { ownLeftover, ownRetired, olderLayoutRetired, foreign }) {
 			Directory.CreateDirectory(folder);
 			File.WriteAllText(Path.Combine(folder, "body.js"), "x");
 		}
@@ -129,6 +130,8 @@ public sealed class PageTreeLinkTests {
 		written.Success.Should().BeTrue(because: "a link among the leftovers is not on any path the writes take: " + written.Error);
 		Directory.Exists(ownLeftover).Should().BeFalse(because: "a staging folder of an interrupted run is clio's residue");
 		Directory.Exists(ownRetired).Should().BeFalse(because: "a retired generation of an interrupted run is clio's residue");
+		Directory.Exists(olderLayoutRetired).Should().BeFalse(
+			because: "earlier clio versions retired the previous generation under .staging, and that residue is clio's too");
 		Directory.Exists(foreign).Should().BeTrue(because: "a folder clio never names is not clio's to delete");
 		IsLinkEntry(linkedLeftover).Should().BeTrue(because: "the link itself is left where it is");
 		AssertOutsideUntouched();
