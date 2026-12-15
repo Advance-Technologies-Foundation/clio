@@ -16,7 +16,7 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>What a <c>sync-schemas</c> call does with its batch, decided by <see cref="ISchemaSyncBatchJournal"/>.</summary>
 public enum SchemaSyncBatchTurnKind {
-	/// <summary>No unreceived run of this batch exists: this call runs it.</summary>
+	/// <summary>No record of this batch, or <c>run-again</c> asked for a new run: this call runs it.</summary>
 	Run,
 
 	/// <summary>This clio process is running the batch: the call waits for that run.</summary>
@@ -25,20 +25,18 @@ public enum SchemaSyncBatchTurnKind {
 	/// <summary>Another clio process that is still alive is running the batch: the call waits for its record.</summary>
 	WaitForOtherProcess,
 
-	/// <summary>A run of the batch ended and no caller has received its result: the call answers it.</summary>
+	/// <summary>The batch already ran: the call answers its stored result.</summary>
 	Result,
 
 	/// <summary>The run stopped before it recorded a result (its process ended, or it failed): its outcome is unknown.</summary>
-	OutcomeUnknown,
-
-	/// <summary>Another caller received the result meanwhile, so for this call the same batch is a new run.</summary>
-	ReceivedByAnother
+	OutcomeUnknown
 }
 
 /// <summary>The journal's answer to one call: what to do, and what with.</summary>
 /// <param name="Kind">What the call does.</param>
 /// <param name="Key">The batch key.</param>
 /// <param name="StartedUtc">When the run this turn refers to started; <see langword="null"/> for a new run.</param>
+/// <param name="FinishedUtc">When that run ended, when it did.</param>
 /// <param name="Run">The run of this process, for <see cref="SchemaSyncBatchTurnKind.Run"/> and
 /// <see cref="SchemaSyncBatchTurnKind.JoinRun"/>.</param>
 /// <param name="Response">The stored result, for <see cref="SchemaSyncBatchTurnKind.Result"/>.</param>
@@ -46,6 +44,7 @@ public sealed record SchemaSyncBatchTurn(
 	SchemaSyncBatchTurnKind Kind,
 	string Key,
 	DateTime? StartedUtc,
+	DateTime? FinishedUtc = null,
 	Task<SchemaSyncBatchOutcome>? Run = null,
 	SchemaSyncResponse? Response = null);
 
@@ -55,24 +54,25 @@ public sealed record SchemaSyncBatchTurn(
 public sealed record SchemaSyncBatchOutcome(SchemaSyncResponse? Response, Exception? Failure);
 
 /// <summary>
-/// Remembers each <c>sync-schemas</c> batch from its start until a caller has received its result, so the
-/// same batch sent again after an <c>in-progress</c> answer gets the first run's result instead of applying
-/// the batch a second time (GH-2118).
+/// Remembers each <c>sync-schemas</c> batch and its result for <see cref="SchemaSyncBatchJournal.RecordLifetime"/>, so
+/// the same batch sent again (after an <c>in-progress</c> answer, or after an answer that was lost) gets the stored
+/// result instead of applying the batch a second time (GH-2118).
 /// </summary>
 /// <remarks>
 /// <para>
-/// A batch is the environment, the package and the operations, as clio read them. A record lives in a file,
-/// so a clio process started after the one that ran the batch still finds it: it answers the stored result,
-/// or, when the process that ran the batch stopped without recording one, says that the outcome is unknown.
+/// A batch is the resolved target (site and user), the environment, the package and the operations, as clio read
+/// them. A record lives in an owner-only file, so a clio process started after the one that ran the batch still
+/// finds it: it answers the stored result, or, when the run stopped without recording one, that the outcome is
+/// unknown.
 /// </para>
 /// <para>
-/// A result is handed back until a caller has received it. After that the same batch is a new run, so a
-/// caller can still apply the same rows twice on purpose.
+/// clio cannot tell an answer the caller received from one that was lost, so a stored result is answered to every
+/// repeat. A caller that means to apply the same batch again sends it with <c>run-again: true</c>.
 /// </para>
 /// </remarks>
 public interface ISchemaSyncBatchJournal {
 
-	/// <summary>Decides what a call with <paramref name="args"/> does, and claims the batch for a new run.</summary>
+	/// <summary>Decides what a call with <paramref name="args"/> does, and records a new run.</summary>
 	/// <param name="args">The call's arguments, as clio read them.</param>
 	/// <param name="target">Who the call acts as and where: the resolved site and credential identity, so an
 	/// environment name registered again to another site or user is another batch.</param>
@@ -83,13 +83,8 @@ public interface ISchemaSyncBatchJournal {
 	/// <summary>Reads what became of a batch another process runs.</summary>
 	/// <param name="key">The batch key.</param>
 	/// <returns><see cref="SchemaSyncBatchTurnKind.WaitForOtherProcess"/> while it runs, otherwise the turn
-	/// that answers it, which then counts as received.</returns>
+	/// that answers it.</returns>
 	SchemaSyncBatchTurn Poll(string key);
-
-	/// <summary>Claims the result of the batch for this caller, so the next call is a new run.</summary>
-	/// <param name="key">The batch key.</param>
-	/// <returns><see langword="true"/> when no other caller had received it.</returns>
-	bool MarkReceived(string key);
 }
 
 /// <inheritdoc />
@@ -103,6 +98,7 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 
 	private const string RunningState = "running";
 	private const string FinishedState = "finished";
+	private const string UnknownState = "unknown";
 
 	private static readonly JsonSerializerOptions RecordJson = new() {
 		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -142,27 +138,33 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 
 	/// <summary>
 	/// The key of a batch: a hash of the target (the resolved site and credential identity), the environment, the
-	/// package and the operations as clio read them. Only the hash is stored, never the target itself.
+	/// package and the operations as clio read them; <c>run-again</c> is not part of it. Only the hash is stored, never
+	/// the target itself.
 	/// </summary>
 	/// <param name="args">The call's arguments.</param>
 	/// <param name="target">The resolved target identity.</param>
 	internal static string KeyOf(SchemaSyncArgs args, string target) {
-		byte[] batch = Encoding.UTF8.GetBytes(target + "\n" + JsonSerializer.Serialize(args));
-		return Convert.ToHexString(SHA256.HashData(batch)).ToLowerInvariant();
+		string batch = JsonSerializer.Serialize(args with { RunAgain = null });
+		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(target + "\n" + batch))).ToLowerInvariant();
 	}
 
 	/// <inheritdoc />
 	public SchemaSyncBatchTurn Begin(SchemaSyncArgs args, string target, Func<Task<SchemaSyncBatchOutcome>> run) {
 		string key = KeyOf(args, target);
+		bool runAgain = args.RunAgain == true;
 		lock (_sync) {
+			// A run still going is joined even with run-again: two runs of one batch at once would race each other.
 			if (_runs.TryGetValue(key, out Task<SchemaSyncBatchOutcome>? running)) {
-				return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.JoinRun, key, null, running);
+				return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.JoinRun, key, null, Run: running);
 			}
 			SchemaSyncBatchTurn turn = _gate.Enter(_lockFile, () => {
 				Sweep();
 				BatchRecord? record = Read(key);
 				if (record is not null) {
-					return Settle(key, record);
+					SchemaSyncBatchTurn settled = Settle(key, record);
+					if (!runAgain || settled.Kind == SchemaSyncBatchTurnKind.WaitForOtherProcess) {
+						return settled;
+					}
 				}
 				Write(key, new BatchRecord {
 					State = RunningState,
@@ -186,20 +188,16 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 		_gate.Enter(_lockFile, () => {
 			BatchRecord? record = Read(key);
 			return record is null
-				? new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.ReceivedByAnother, key, null)
+				? new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.OutcomeUnknown, key, null)
 				: Settle(key, record);
 		});
 
-	/// <inheritdoc />
-	/// <remarks>The record is the claim: whoever deletes it received the result.</remarks>
-	public bool MarkReceived(string key) => _gate.Enter(_lockFile, () => Delete(key));
-
-	// A record found by a call that did not start it: a finished run is handed back once, a running one is waited
-	// for while its process lives, and a running one whose process is gone has an unknown outcome.
+	// A record found by a call that did not start the run: a finished run answers its stored result, a running one is
+	// waited for while its process lives, and a running one whose process is gone has an unknown outcome, which is
+	// recorded so every repeat answers the same until run-again.
 	private SchemaSyncBatchTurn Settle(string key, BatchRecord record) {
 		if (record.State == FinishedState && record.Response is not null) {
-			Delete(key);
-			return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.Result, key, record.StartedUtc,
+			return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.Result, key, record.StartedUtc, record.FinishedUtc,
 				Response: record.Response);
 		}
 		// A running record of this very process that this process does not run is left by an earlier process that had
@@ -209,8 +207,14 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 				new DateTimeOffset(DateTime.SpecifyKind(record.ProcessStartUtc, DateTimeKind.Utc)))) {
 			return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.WaitForOtherProcess, key, record.StartedUtc);
 		}
-		Delete(key);
-		return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.OutcomeUnknown, key, record.StartedUtc);
+		if (record.State != UnknownState && record.StartedUtc != default) {
+			record.State = UnknownState;
+			record.ProcessId = 0;
+			record.FinishedUtc = Now();
+			Write(key, record);
+		}
+		return new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.OutcomeUnknown, key,
+			record.StartedUtc == default ? null : record.StartedUtc);
 	}
 
 	private async Task<SchemaSyncBatchOutcome> StartRecorded(string key, Func<Task<SchemaSyncBatchOutcome>> run) {
@@ -225,12 +229,13 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 		try {
 			_gate.Enter(_lockFile, () => {
 				BatchRecord? record = Read(key);
-				// Received already (a caller waited for this run in this process): nothing left to hand back.
-				if (record is null || record.ProcessId != _processId) {
+				// Replaced meanwhile (swept, or another process ran it again): not this run's record any more.
+				if (record is null || record.ProcessId != _processId || record.State != RunningState) {
 					return;
 				}
 				if (outcome.Response is null) {
-					// A run that threw recorded no result: a later call says the outcome is unknown, once.
+					// A run that threw recorded no result: a later call says the outcome is unknown.
+					record.State = UnknownState;
 					record.ProcessId = 0;
 				}
 				else {
@@ -310,15 +315,6 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 		_hardening.HardenFile(temporary);
 		_fileSystem.File.WriteAllText(temporary, JsonSerializer.Serialize(record, RecordJson), Encoding.UTF8);
 		_fileSystem.File.Move(temporary, path, overwrite: true);
-	}
-
-	private bool Delete(string key) {
-		string path = PathOf(key);
-		if (!_fileSystem.File.Exists(path)) {
-			return false;
-		}
-		_fileSystem.File.Delete(path);
-		return true;
 	}
 
 	private string PathOf(string key) => Path.Combine(_directory, key + ".json");

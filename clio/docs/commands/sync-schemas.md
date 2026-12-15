@@ -29,14 +29,21 @@ submit the same batch once more, unchanged. It is not applied again: the call wa
 every operation's result, `odata-model` and any OData warning, and an `earlier-run` note saying so.
 Seed rows without a `Name` or an `Id` are therefore inserted once.
 
+```json
+{"success": true, "results": [...], "earlier-run": "ALREADY RAN — this same batch already ran (started ... UTC, finished ... UTC); this is its stored result, and this call applied nothing. To apply the same batch again on purpose, send it with run-again: true."}
+```
+
 The same batch means the same site and user the environment resolves to, and the same environment name,
-package and operations, as clio read them. A changed batch is a new run. clio keeps a run's result until
-a caller receives it (at most 24 hours), in a file under the clio home folder that only your user can
-read, so a clio process started after the one that ran the batch still answers it. The file holds the
-run's state and result, never credentials. Every call that joined the run while it went on gets its
-result.
-Once a caller has received the result, a failure included, the same batch is a new run, as the
-`resume-plan` describes.
+package and operations, as clio read them. A changed batch is a new run. clio keeps a run's result for
+24 hours, in a file under the clio home folder that only your user can read, so a clio process started
+after the one that ran the batch still answers it. The file holds the run's state and result, never
+credentials.
+
+clio cannot tell an answer that reached the caller from one that was lost on the way, so the same batch
+sent again within those 24 hours answers the stored result, a failure included, even after a caller got
+it, and applies nothing. To apply the same batch again on purpose, for example after a failure the
+`resume-plan` describes, send it with `"run-again": true`. While the same batch still runs, `run-again`
+waits for that run instead of starting a second one.
 
 When the clio process that ran the batch stopped before it recorded a result (for example, the MCP
 server was restarted), the repeated call applies nothing and answers:
@@ -45,8 +52,8 @@ server was restarted), the repeated call applies nothing and answers:
 {"success": false, "results": [], "outcome-unknown": "OUTCOME UNKNOWN — the same sync-schemas batch on 'dev' started at ..."}
 ```
 
-Which operations that run applied is unknown. Read what the batch names before sending it again: the
-note is received, so the same batch then runs as a new batch.
+Which operations that run applied is unknown. Read what the batch names, then send what is still
+missing, or the same batch with `"run-again": true`; the same batch without it answers this note again.
 
 ## OData model check
 
@@ -486,8 +493,8 @@ Each result carries:
 
 Next to `results`, the reply carries `odata-model` and `warnings` after a change OData sees (see
 [OData model check](#odata-model-check)), and `in-progress` when the call answered at its response
-deadline (see [Progress](#progress)). `earlier-run` marks the result of the same batch sent earlier,
-and `outcome-unknown` a run that stopped without a result (see [Progress](#progress)).
+deadline (see [Progress](#progress)). `earlier-run` marks the stored result of the same batch that already
+ran, and `outcome-unknown` a run that stopped without a result (see [Progress](#progress)).
 
 Operations that never ran are **not** included in `results` — they are enumerated in the `resume-plan` (see below).
 

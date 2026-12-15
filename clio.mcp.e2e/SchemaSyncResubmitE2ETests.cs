@@ -30,7 +30,7 @@ public sealed class SchemaSyncResubmitE2ETests {
 
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
-	[Description("GH-2118: against an endpoint that never answers, a batch answers in-progress; the same batch sent again joins that run instead of starting another, and after the clio MCP server restarts it answers outcome-unknown and applies nothing.")]
+	[Description("GH-2118: against an endpoint that never answers, a batch answers in-progress; the same batch sent again joins that run instead of starting another, after the clio MCP server restarts it answers outcome-unknown and applies nothing, again on every repeat, until run-again: true starts a new run.")]
 	[AllureFeature(ToolName)]
 	[AllureTag(ToolName)]
 	[AllureName("sync-schemas does not apply a re-submitted batch again, also after a restart")]
@@ -93,9 +93,11 @@ public sealed class SchemaSyncResubmitE2ETests {
 			}
 			JsonElement afterRestart;
 			JsonElement next;
+			JsonElement runAgain;
 			await using (McpServerSession restarted = await McpServerSession.StartAsync(settings, timeout.Token)) {
 				afterRestart = await SyncAsync(restarted, "Fiction", timeout.Token);
 				next = await SyncAsync(restarted, "Fiction", timeout.Token);
+				runAgain = await SyncAsync(restarted, "Fiction", timeout.Token, runAgain: true);
 			}
 
 			// Assert
@@ -110,9 +112,11 @@ public sealed class SchemaSyncResubmitE2ETests {
 			afterRestart.GetProperty("outcome-unknown").GetString().Should().StartWith(
 				"OUTCOME UNKNOWN — the same sync-schemas batch on 'stalling-e2e' started at ",
 				because: "the clio process that ran the batch was stopped before it recorded a result");
-			next.TryGetProperty("outcome-unknown", out _).Should().BeFalse(
-				because: "the unknown outcome was received, so the same batch then runs as a new batch");
-			next.GetProperty("in-progress").GetString().Should().Contain("not applied again");
+			next.GetProperty("outcome-unknown").GetString().Should().StartWith("OUTCOME UNKNOWN",
+				because: "clio cannot tell a received answer from a lost one, so every repeat gets the same answer");
+			runAgain.TryGetProperty("outcome-unknown", out _).Should().BeFalse(
+				because: "run-again: true applies the batch again on purpose");
+			runAgain.GetProperty("in-progress").GetString().Should().Contain("not applied again");
 		}
 		finally {
 			await acceptCts.CancelAsync();
@@ -129,9 +133,10 @@ public sealed class SchemaSyncResubmitE2ETests {
 	}
 
 	private static async Task<JsonElement> SyncAsync(McpServerSession session, string genre,
-		CancellationToken cancellationToken) {
+		CancellationToken cancellationToken, bool? runAgain = null) {
 		CallToolResult result = await session.CallToolAsync(ToolName, new Dictionary<string, object?> {
 			["args"] = new Dictionary<string, object?> {
+				["run-again"] = runAgain,
 				["environment-name"] = EnvironmentName,
 				["package-name"] = "UsrPkg",
 				["operations"] = new object[] {

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -70,7 +72,8 @@ public sealed class SchemaSyncBatchJournalTests {
 		_seed.Invocations.Should().Be(1, because: "the repeated batch must not insert the rows again");
 		response.Success.Should().BeTrue();
 		response.Results.Should().ContainSingle().Which.Type.Should().Be("seed-data");
-		response.EarlierRun.Should().Contain("did not apply the batch again");
+		response.EarlierRun.Should().ContainAll("ALREADY RAN", "this is its stored result", "applied nothing",
+			"run-again: true");
 	}
 
 	[Test]
@@ -92,22 +95,79 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	[Test]
-	[Description("GH-2118: once a caller received a result, the same batch is a new run, so the rows can be inserted again on purpose.")]
-	public async Task SchemaSync_ShouldRunTheBatchAgain_WhenItsResultWasReceived() {
+	[Description("GH-2118: a retry after an answer that may have been lost gets the stored result, visibly: it says the batch already ran, when, and names run-again.")]
+	public async Task SchemaSync_ShouldReplayTheStoredResultVisibly_WhenTheBatchAlreadyRanAndItsAnswerWasReturned() {
 		// Arrange
 		SchemaSyncBatchJournal journal = Journal(FirstProcess);
 		_seed.Release.Set();
 		SchemaSyncResponse first = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+		_clock.Now += TimeSpan.FromMinutes(5);
 
 		// Act
 		SchemaSyncResponse again = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
 
 		// Assert
-		first.EarlierRun.Should().BeNull(because: "the first caller received the result of its own run");
-		again.EarlierRun.Should().BeNull();
-		_seed.Invocations.Should().Be(2, because: "a received result does not stop the same batch from running");
-		_fileSystem.AllFiles.Should().NotContain(file => file.EndsWith(".json"),
-			because: "a received result is not kept");
+		first.EarlierRun.Should().BeNull(because: "the first caller ran the batch itself");
+		_seed.Invocations.Should().Be(1, because: "clio cannot tell a lost answer from a received one");
+		again.Results.Should().BeEquivalentTo(first.Results);
+		again.EarlierRun.Should().Be("ALREADY RAN — this same batch already ran (started 2026-12-15 12:00:00 UTC, "
+			+ "finished 2026-12-15 12:00:00 UTC); this is its stored result, and this call applied nothing. To apply "
+			+ "the same batch again on purpose, send it with run-again: true.");
+		JsonSerializer.Serialize(again).Should().Contain("\"earlier-run\":\"ALREADY RAN");
+	}
+
+	[Test]
+	[Description("GH-2118: run-again: true applies the same batch again on purpose, and the next repeat answers that new run.")]
+	public async Task SchemaSync_ShouldRunTheBatchAgain_WhenRunAgainIsSet() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+		_seed.Release.Set();
+		await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+		_clock.Now += TimeSpan.FromMinutes(5);
+
+		// Act
+		SchemaSyncResponse again = await Tool(journal, deadlineMs: 5000)
+			.SchemaSync(SeedGenres() with { RunAgain = true });
+		SchemaSyncResponse repeat = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		again.EarlierRun.Should().BeNull(because: "run-again ran the batch instead of replaying it");
+		_seed.Invocations.Should().Be(2);
+		repeat.EarlierRun.Should().Contain("started 2026-12-15 12:05:00 UTC",
+			because: "the stored result is now the one of the deliberate second run");
+		RecordCount().Should().Be(1);
+	}
+
+	[Test]
+	[Description("GH-2118: run-again while the same batch still runs joins that run; two runs of one batch never race.")]
+	public async Task SchemaSync_ShouldJoinTheRunningBatch_EvenWithRunAgain() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+		await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+		Task<SchemaSyncResponse> runAgain = Tool(journal, deadlineMs: 5000)
+			.SchemaSync(SeedGenres() with { RunAgain = true });
+
+		// Act
+		_seed.Release.Set();
+		SchemaSyncResponse response = await runAgain;
+
+		// Assert
+		_seed.Invocations.Should().Be(1);
+		response.EarlierRun.Should().NotBeNull();
+	}
+
+	[Test]
+	[Description("GH-2118: the sync-schemas contract names run-again and the stored-result replay.")]
+	public void SchemaSyncContract_ShouldNameRunAgain() {
+		// Arrange
+		string description = typeof(SchemaSyncTool).GetMethod(nameof(SchemaSyncTool.SchemaSync))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+		string argument = typeof(SchemaSyncArgs).GetProperty(nameof(SchemaSyncArgs.RunAgain))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Assert
+		description.Should().ContainAll("stored result", "'earlier-run'", "run-again: true");
+		argument.Should().Contain("applies nothing");
 	}
 
 	[TestCase("dev", "UsrPkg", "Drama", TestName = "SchemaSync_ShouldRunItsOwnBatch_WhenTheOperationsDiffer")]
@@ -132,8 +192,8 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	[Test]
-	[Description("GH-2118: a failed batch hands its result back once; sent after that, it runs again, as resume-plan describes.")]
-	public async Task SchemaSync_ShouldHandBackAFailureOnce_ThenRunAgain() {
+	[Description("GH-2118: a failed batch hands its stored result back on a repeat too; run-again runs it again, as resume-plan describes.")]
+	public async Task SchemaSync_ShouldHandBackAFailure_UntilRunAgain() {
 		// Arrange
 		_seed.ExitCode = 1;
 		SchemaSyncBatchJournal journal = Journal(FirstProcess);
@@ -143,13 +203,15 @@ public sealed class SchemaSyncBatchJournalTests {
 
 		// Act
 		SchemaSyncResponse handedBack = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
-		SchemaSyncResponse again = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+		SchemaSyncResponse repeated = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+		SchemaSyncResponse again = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres() with { RunAgain = true });
 
 		// Assert
 		handedBack.Success.Should().BeFalse();
 		handedBack.EarlierRun.Should().NotBeNull(because: "the failure is the first run's result");
+		repeated.EarlierRun.Should().NotBeNull();
 		again.EarlierRun.Should().BeNull();
-		_seed.Invocations.Should().Be(2, because: "after its failure was received, the batch runs again");
+		_seed.Invocations.Should().Be(2, because: "only run-again runs the failed batch again");
 	}
 
 	[Test]
@@ -162,6 +224,7 @@ public sealed class SchemaSyncBatchJournalTests {
 
 		// Act
 		SchemaSyncResponse response = await Tool(restarted, deadlineMs: 5000).SchemaSync(SeedGenres());
+		SchemaSyncResponse repeated = await Tool(restarted, deadlineMs: 5000).SchemaSync(SeedGenres());
 		_seed.Release.Set();
 		SchemaSyncResponse next = await Tool(restarted, deadlineMs: 5000).SchemaSync(SeedGenres(genre: "Drama"));
 
@@ -171,6 +234,7 @@ public sealed class SchemaSyncBatchJournalTests {
 		response.Results.Should().BeEmpty();
 		response.OutcomeUnknown.Should().StartWith("OUTCOME UNKNOWN — the same sync-schemas batch on 'dev' started at ");
 		response.OutcomeUnknown.Should().ContainAll("stopped before it recorded a result", "This call applied nothing");
+		repeated.OutcomeUnknown.Should().StartWith("OUTCOME UNKNOWN", because: "the unknown outcome is kept like a result");
 		next.OutcomeUnknown.Should().BeNull();
 		JsonSerializer.Serialize(response).Should().Contain("\"outcome-unknown\":\"OUTCOME UNKNOWN");
 	}
@@ -310,7 +374,7 @@ public sealed class SchemaSyncBatchJournalTests {
 		SchemaSyncResponse response = await Tool(Journal(SecondProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
 
 		// Assert
-		keptBeforeExpiry.Should().Be(1, because: "the unreceived result is younger than its lifetime");
+		keptBeforeExpiry.Should().Be(2, because: "both results are younger than their lifetime");
 		response.EarlierRun.Should().BeNull(because: "the expired record was swept, so the batch runs as new");
 		_seed.Invocations.Should().Be(3);
 	}
@@ -331,12 +395,12 @@ public sealed class SchemaSyncBatchJournalTests {
 		// Assert
 		_seed.Invocations.Should().Be(1);
 		answers.Should().AllSatisfy(answer => answer.EarlierRun.Should().NotBeNull());
-		RecordCount().Should().Be(0, because: "the result was received");
+		RecordCount().Should().Be(1, because: "the result is kept for a retry after a lost answer");
 	}
 
 	[Test]
-	[Description("GH-2118 review: once another process received the result, the process that ran the batch runs the same batch again as new; it keeps no stale result in memory.")]
-	public async Task SchemaSync_ShouldRunAgainInTheProcessThatRanIt_WhenAnotherProcessReceivedTheResult() {
+	[Description("GH-2118 review: the process that ran the batch and another process both answer the stored result from the record; no run stays in memory after it ended.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_InTheProcessThatRanIt_AndInAnother() {
 		// Arrange
 		SchemaSyncBatchJournal ranIt = Journal(FirstProcess);
 		await Tool(ranIt, deadlineMs: 200).SchemaSync(SeedGenres());
@@ -349,8 +413,8 @@ public sealed class SchemaSyncBatchJournalTests {
 
 		// Assert
 		received.EarlierRun.Should().NotBeNull();
-		again.EarlierRun.Should().BeNull();
-		_seed.Invocations.Should().Be(2);
+		again.EarlierRun.Should().Contain("finished", because: "it was read from the record, not a run kept in memory");
+		_seed.Invocations.Should().Be(1);
 	}
 
 	[Test]
@@ -373,15 +437,15 @@ public sealed class SchemaSyncBatchJournalTests {
 	public async Task SchemaSync_ShouldAnswerTheResult_WhenTheJournalFailsAfterTheRun() {
 		// Arrange
 		_seed.Release.Set();
-		SchemaSyncBatchJournal real = Journal(FirstProcess);
-		ISchemaSyncBatchJournal failing = Substitute.For<ISchemaSyncBatchJournal>();
-		failing.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
-			.Returns(call => real.Begin(call.Arg<SchemaSyncArgs>(), call.Arg<string>(),
-				call.Arg<Func<Task<SchemaSyncBatchOutcome>>>()));
-		failing.MarkReceived(Arg.Any<string>()).Returns(_ => throw new TimeoutException("gate busy"));
+		int hardened = 0;
+		_hardening.When(hardening => hardening.HardenFile(Arg.Any<string>())).Do(_ => {
+			if (++hardened > 1) {
+				throw new IOException("disk full");
+			}
+		});
 
 		// Act
-		SchemaSyncResponse response = await Tool(failing, deadlineMs: 5000).SchemaSync(SeedGenres());
+		SchemaSyncResponse response = await Tool(Journal(FirstProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
 
 		// Assert
 		response.Success.Should().BeTrue();

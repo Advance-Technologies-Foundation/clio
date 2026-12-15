@@ -140,7 +140,7 @@ public sealed class SchemaSyncTool(
 		"default-value-config (Const value = the stable lookup record GUID) or the legacy default-value-source + default-value shorthand. " +
 		"Long-running: streams notifications/progress (a per-operation stage marker before each op); do not retry on a perceived timeout. " +
 		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more, unchanged. " +
-		"The same batch sent again before its result was received is not applied again: it answers that result ('earlier-run'), or 'outcome-unknown' if that run stopped without one; once received, it is a new run. " +
+		"The same batch sent again within 24 h is not applied again: it answers the stored result ('earlier-run' says when it ran), or 'outcome-unknown' if that run stopped without one; run-again: true applies it again on purpose. " +
 		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change, one read on a re-submit. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
 		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
@@ -191,17 +191,7 @@ public sealed class SchemaSyncTool(
 		};
 	}
 
-	// Claims a result for this caller. A journal that cannot be written must not take a result the batch has.
-	private bool Claim(string key) {
-		try {
-			return batchJournal!.MarkReceived(key);
-		}
-		catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
-			logger.WriteWarning(
-				$"sync-schemas could not mark the batch's result as received: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
-			return true;
-		}
-	}
+
 
 	/// <summary>Whether this instance keeps batches in the journal; false only where a test builds it without one.</summary>
 	internal bool KeepsBatchJournal => batchJournal is not null;
@@ -245,14 +235,12 @@ public sealed class SchemaSyncTool(
 			return InProgressResponse(args);
 		}
 		catch (Exception) when (ended.Task.IsCompleted) {
-			// The batch threw and this caller gets the error, so nothing is left to hand back.
+			// The batch threw: this caller gets the error, and the record says the outcome is unknown.
 			await turn.Run!.ConfigureAwait(false);
-			Claim(turn.Key);
 			throw;
 		}
-		// This caller ran the batch, so it answers its result whether or not a re-submit got it too.
+		// The record keeps the result, so a retry after a lost answer gets it instead of applying the batch again.
 		await turn.Run!.ConfigureAwait(false);
-		Claim(turn.Key);
 		return response;
 	}
 
@@ -269,9 +257,8 @@ public sealed class SchemaSyncTool(
 		await wait.CancelAsync().ConfigureAwait(false);
 		SchemaSyncBatchOutcome outcome = await run.ConfigureAwait(false);
 		// Every call that joined while the run went on answers its result: all of them were sent before it ended.
-		Claim(turn.Key);
 		return outcome.Response is not null
-			? WithEarlierRun(outcome.Response, startedUtc: null)
+			? WithEarlierRun(outcome.Response, startedUtc: null, finishedUtc: null)
 			: OutcomeUnknownResponse(args, null, outcome.Failure);
 	}
 
@@ -302,19 +289,18 @@ public sealed class SchemaSyncTool(
 
 	private static SchemaSyncResponse Answer(SchemaSyncArgs args, SchemaSyncBatchTurn turn) =>
 		turn.Kind switch {
-			SchemaSyncBatchTurnKind.Result when turn.Response is not null => WithEarlierRun(turn.Response, turn.StartedUtc),
-			// Another call took the result while this one waited: this call applies nothing rather than run again.
-			SchemaSyncBatchTurnKind.ReceivedByAnother => new SchemaSyncResponse {
-				Success = false,
-				OutcomeUnknown = $"OUTCOME UNKNOWN — the same sync-schemas batch on '{args.EnvironmentName}' ended "
-					+ "while this call waited, and another call received its result. This call applied nothing. Read "
-					+ "what the batch names before sending it again: sending the same batch once more runs it as a new batch."
-			},
+			SchemaSyncBatchTurnKind.Result when turn.Response is not null =>
+				WithEarlierRun(turn.Response, turn.StartedUtc, turn.FinishedUtc),
 			_ => OutcomeUnknownResponse(args, turn.StartedUtc, null)
 		};
 
-	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc) {
-		string started = startedUtc is { } at ? $" (started {at:yyyy-MM-dd HH:mm:ss} UTC)" : string.Empty;
+	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc,
+		DateTime? finishedUtc) {
+		string when = (startedUtc, finishedUtc) switch {
+			({ } started, { } finished) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC, finished {finished:yyyy-MM-dd HH:mm:ss} UTC)",
+			({ } started, null) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC)",
+			_ => " (this call waited for it)"
+		};
 		return new SchemaSyncResponse {
 			Success = response.Success,
 			Results = response.Results,
@@ -322,8 +308,8 @@ public sealed class SchemaSyncTool(
 			DataForge = response.DataForge,
 			ODataModel = response.ODataModel,
 			Warnings = response.Warnings,
-			EarlierRun = $"This is the result of the same batch sent earlier{started}, which no caller had received "
-				+ "yet. This call did not apply the batch again. Sending the same batch once more runs it as a new batch."
+			EarlierRun = $"ALREADY RAN — this same batch already ran{when}; this is its stored result, and this call "
+				+ "applied nothing. To apply the same batch again on purpose, send it with run-again: true."
 		};
 	}
 
@@ -342,8 +328,9 @@ public sealed class SchemaSyncTool(
 			OutcomeUnknown = $"OUTCOME UNKNOWN — the same sync-schemas batch on '{args.EnvironmentName}' started{started}, "
 				+ $"and {cause}. Some of its operations may be applied, including seed-data rows. This call applied "
 				+ "nothing. Read what the batch names before sending it again (get-entity-schema-properties for the "
-				+ "schemas, a data read for seed-data rows) and leave out what is already there: sending the same batch "
-				+ "once more runs it as a new batch, which inserts again the seed-data rows that have neither a Name nor an Id."
+				+ "schemas, a data read for seed-data rows). Sending the same batch again answers this note; to run it "
+				+ "again, leave out what is already there or send it with run-again: true, which inserts again the "
+				+ "seed-data rows that have neither a Name nor an Id."
 		};
 	}
 
@@ -363,7 +350,8 @@ public sealed class SchemaSyncTool(
 			+ $"environment waits. Wait about {waitSeconds} s, then submit the same batch once more"
 			+ (journaled
 				? ", unchanged: it is not applied again; the call waits for this run and answers its result, with every "
-					+ "operation's result, odata-model and any OData warning. A changed batch is a new run."
+					+ "operation's result, odata-model and any OData warning. A changed batch is a new run; do not set "
+					+ "run-again for this re-submit."
 				: ": the schema operations already applied replay as already-satisfied, it reads OData once without "
 					+ "waiting, and the reply carries every operation's result, odata-model and any OData warning. Leave "
 					+ "out seed-data rows that have neither a Name nor an Id: they would be inserted again.");
@@ -1897,6 +1885,15 @@ public sealed record SchemaSyncArgs(
 	/// </summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+
+	/// <summary>
+	/// Runs the batch again on purpose although the same batch already ran in the last 24 hours. Without it, the same
+	/// batch answers the stored result of that run and applies nothing (GH-2118).
+	/// </summary>
+	[JsonPropertyName("run-again")]
+	[Description("true to apply the same batch again on purpose; by default a batch that already ran in the last 24 hours answers its stored result ('earlier-run') and applies nothing")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? RunAgain { get; init; }
 }
 
 /// <summary>
