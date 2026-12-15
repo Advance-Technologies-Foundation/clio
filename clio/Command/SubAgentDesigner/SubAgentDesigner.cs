@@ -373,8 +373,8 @@ public sealed class SubAgentDesigner(
 				? "a deactivated Sub-agent sends its callers down their failure branch"
 				: "its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync";
 		return count == 0
-			? "No process calls this Sub-agent, so no Call Creatio.ai element needs a re-sync."
-			: $"{count} process version(s) call this Sub-agent and are listed in callers: {why}."
+			? "No process in any package calls this Sub-agent, so no Call Creatio.ai element needs a re-sync."
+			: $"{count} process version(s), in all packages, call this Sub-agent and are listed in callers: {why}."
 				+ (signatureChanged
 					? " describe-business-process shows the drift of each; re-sync the writable ones."
 					: string.Empty);

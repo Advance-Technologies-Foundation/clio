@@ -8409,7 +8409,7 @@ internal static class ToolContractCatalog {
 		Field(SuccessFieldName, BooleanType, "true when the Sub-agent was saved."),
 		Field("sub-agent", ObjectType, "As it reads back: code, uid, package, caption, status, mode (Workflows), inputs and outputs [{name, type, caption}]."),
 		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}."),
-		Field("callers", ArrayType, "modify, when inputs or outputs changed, the Sub-agent was deactivated or a replacement was saved: every process version that calls it [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too."),
+		Field("callers", ArrayType, "modify, when inputs or outputs changed, the Sub-agent was deactivated or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too."),
 		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills, a broken element list, the replacement's package dependency, the callers to re-sync."),
 		Field(ErrorFieldName, StringType, "Why nothing was saved; every check runs before the first write.")
 	];

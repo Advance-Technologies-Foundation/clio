@@ -646,6 +646,8 @@ public sealed class SubAgentDesignerTests {
 		// Assert
 		result.Callers.Should().ContainSingle(because: "the caller of a deactivated Sub-agent is affected");
 		result.Notices.Should().Contain(notice => notice.Contains("failure branch"), because: "the notice says why");
+		result.Notices.Should().Contain(notice => notice.Contains("in all packages"),
+			because: "the caller scan covers every package, and an agent must not tell the user that other packages were skipped");
 	}
 
 	[Test]
