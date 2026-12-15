@@ -63,7 +63,8 @@ as one read in the module.
 `numeric-comparison-type` reports a comparison code that is a number literal, or a name or `table.member`
 (`table["member"]`) the same source binds to one: `const EQUAL = 3`, or a local table such as
 `const WIRE = { Equal: 3 }` (also through `Object.freeze`), nested to any depth
-(`const ESQ = { comparison: { equal: 3 } }`, read as `ESQ.comparison.equal`). Scope is not tracked, so only a name declared once in
+(`const ESQ = { comparison: { equal: 3 } }`, read as `ESQ.comparison.equal`). An entry that a later same key, spread or computed key
+can replace is not read as a number. Scope is not tracked, so only a name declared once in
 the source (`const`, `let` or `var`) and never written counts; a name declared twice, assigned, or incremented
 (`x++`, `WIRE.Equal++`) is not read as a number. `fixed-wait-before-read` reads a named delay through the same
 bindings. `sdk.ComparisonType.Equal` is bound nowhere in the source and passes. `classic-api-in-freedom-code` reports a string or template literal holding a DataService path

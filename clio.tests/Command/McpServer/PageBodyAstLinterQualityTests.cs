@@ -451,6 +451,7 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("const ESQ = Object.freeze({ comparison: Object.freeze({ equal: 3 }) }); const f = { comparisonType: ESQ.comparison.equal };", "ESQ.comparison.equal")]
 	[TestCase("const ESQ = Object.freeze({ comparison: { equal: 3 }, logical: { and: 0 } }); const f = { comparisonType: ESQ[\"comparison\"][\"equal\"] };", "ESQ.comparison.equal")]
 	[TestCase("var A = { b: { c: { equal: 3 } } }; const f = { comparisonType: A.b.c.equal };", "A.b.c.equal")]
+	[TestCase("const ESQ = { comparison: { ...defaults, [key]: 1, equal: sdk.ComparisonType.Equal, equal: 3 } }; const f = { comparisonType: ESQ.comparison.equal };", "ESQ.comparison.equal")]
 	[Description("A comparison code read from a table nested in a local table, at any depth and also frozen, raises numeric-comparison-type naming the whole path")]
 	public void Lint_ShouldWarnNumericComparisonType_WhenReadFromNestedTable(string code, string path) {
 		// Arrange
@@ -473,7 +474,13 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; const f = { comparisonType: ESQ.comparison.equal.value };")]
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; ESQ.comparison.equal = sdk.ComparisonType.Equal; const f = { comparisonType: ESQ.comparison.equal };")]
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; const f = { comparisonType: other.ESQ.comparison.equal };")]
-	[Description("A nested table read that resolves to no number, or a table that is written to, raises no numeric-comparison-type")]
+	[TestCase("const ESQ = { comparison: { equal: 3, ...{ equal: sdk.ComparisonType.Equal } } }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3, equal: sdk.ComparisonType.Equal } }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3, [key]: sdk.ComparisonType.Equal } }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3 }, comparison: sdk.ComparisonType }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3 }, ...overrides }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const WIRE = { Equal: 3, ...overrides }; const f = { comparisonType: WIRE.Equal };")]
+	[Description("A nested table read that resolves to no number, or a table that is written to or whose entry a later one can replace, raises no numeric-comparison-type")]
 	public void Lint_ShouldNotWarnNumericComparisonType_WhenNestedReadHoldsNoNumber(string code) {
 		// Arrange
 		string body = Page("[" + Handler("usr.Filter", code) + "]");
@@ -639,6 +646,36 @@ internal class PageBodyAstLinterQualityTests {
 		// Assert
 		findings.Should().ContainSingle(because: "a module holds the same rule as a page section")
 			.Which.Line.Should().Be(4, because: "the finding points at the comparisonType property");
+	}
+
+	[Test]
+	[Description("A client module's comparison code read from a table nested in its local table is reported with the whole path")]
+	public void LintClientModule_ShouldWarnNumericComparisonType_WhenReadFromNestedTable() {
+		// Arrange
+		string body = Module("const ESQ = Object.freeze({ comparison: Object.freeze({ isNull: 1, equal: 3 }) });\nfunction filterOf(id) { return { comparisonType: ESQ.comparison.equal, value: id }; }");
+
+		// Act
+		List<PageBodyLintFinding> findings = LintModule(body)
+			.Where(f => f.Rule == PageBodyAstLinter.RuleNumericComparisonType).ToList();
+
+		// Assert
+		findings.Should().ContainSingle(because: "a module holds the same rule as a page section")
+			.Which.Message.Should().Contain("`comparisonType: ESQ.comparison.equal` is the bare number `3` from a local table",
+				because: "the finding names the path the module reads");
+	}
+
+	[Test]
+	[Description("A client module's nested table entry that a later spread replaces raises nothing")]
+	public void LintClientModule_ShouldNotWarnNumericComparisonType_WhenNestedEntryIsOverridden() {
+		// Arrange
+		string body = Module("const ESQ = { comparison: { equal: 3, ...{ equal: sdk.ComparisonType.Equal } } };\nfunction filterOf(id) { return { comparisonType: ESQ.comparison.equal, value: id }; }");
+
+		// Act
+		List<PageBodyLintFinding> findings = LintModule(body)
+			.Where(f => f.Rule == PageBodyAstLinter.RuleNumericComparisonType).ToList();
+
+		// Assert
+		findings.Should().BeEmpty(because: "the value the module reads is the named SDK member, not the number before it");
 	}
 
 	#endregion

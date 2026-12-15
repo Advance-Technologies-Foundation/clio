@@ -342,11 +342,17 @@ internal static partial class PageBodyAstLinter {
 			Arguments: [var frozen]
 		} ? frozen : init;
 
+	// The entries are read in source order, as JavaScript builds the object: a later entry replaces an earlier one of the
+	// same key, and a spread or a computed key can replace any entry before it.
 	private static Dictionary<string, NumericBinding> NumericTable(ObjectExpression table, int depth) {
 		Dictionary<string, NumericBinding> codes = new(StringComparer.Ordinal);
-		foreach (Property property in table.Properties.OfType<Property>()) {
-			if (TableKeyOf(property) is { } key && NumericBindingOf(property.Value, depth + 1) is { } code) {
+		foreach (Node entry in table.Properties) {
+			if (entry is not Property property || TableKeyOf(property) is not { } key) {
+				codes.Clear();
+			} else if (NumericBindingOf(property.Value, depth + 1) is { } code) {
 				codes[key] = code;
+			} else {
+				codes.Remove(key);
 			}
 		}
 		return codes;
