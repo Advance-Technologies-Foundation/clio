@@ -320,7 +320,7 @@ public sealed class SchemaSyncBatchJournalTests {
 		JsonDocument.Parse(content).RootElement.EnumerateObject().Select(property => property.Name).Should()
 			.BeSubsetOf(["state", "process-id", "process-start-utc", "started-utc", "finished-utc", "response"]);
 		Received.InOrder(() => {
-			_hardening.HardenDirectory($"{Root}/sync-schemas-batches");
+			_hardening.HardenDirectory(Path.Combine(Root, "sync-schemas-batches"));
 			_hardening.HardenFile(Arg.Is<string>(path => path.EndsWith(".json.tmp")));
 		});
 	}
@@ -512,7 +512,7 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	private void WaitUntilRecorded(SchemaSyncArgs args, string state) {
-		string path = $"{Root}/sync-schemas-batches/{SchemaSyncBatchJournal.KeyOf(args, "tenant-a")}.json";
+		string path = Path.Combine(Root, "sync-schemas-batches", $"{SchemaSyncBatchJournal.KeyOf(args, "tenant-a")}.json");
 		SpinWait.SpinUntil(() => _fileSystem.File.Exists(path)
 				&& _fileSystem.File.ReadAllText(path).Contains($"\"state\":\"{state}\""), TimeSpan.FromSeconds(10))
 			.Should().BeTrue(because: $"the record should reach the {state} state");
