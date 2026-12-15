@@ -26,7 +26,7 @@ internal static class ProcessMetadataScan {
 	internal const string ProcessManagerName = "ProcessSchemaManager";
 
 	/// <summary>The column the metadata comes back in.</summary>
-	internal const string MetaDataColumn = "MetaData";
+	internal const string MetaDataColumn = DataServiceRowReader.MetaDataColumn;
 
 	private const string OrderColumn = "Id";
 

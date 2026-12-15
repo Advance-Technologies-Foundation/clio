@@ -81,8 +81,10 @@ public sealed class SubAgentCallerFinder(
 		foreach (JsonObject row in processes) {
 			Guid id = DataServiceRow.Id(row, "Id");
 			string checksum = DataServiceRow.Text(row, ChecksumColumn);
-			if (known.TryGetValue(id, out ProcessSubAgentReferences entry) && !string.IsNullOrEmpty(checksum)
-				&& string.Equals(entry.Checksum, checksum, StringComparison.Ordinal)) {
+			// A process that could not be read is read again: the cache is shared by every user of the environment, and
+			// another user, or the same one after a rights change, may be able to read it.
+			if (known.TryGetValue(id, out ProcessSubAgentReferences entry) && !entry.Unreadable
+				&& !string.IsNullOrEmpty(checksum) && string.Equals(entry.Checksum, checksum, StringComparison.Ordinal)) {
 				current[id] = entry;
 			} else {
 				changed.Add(id);

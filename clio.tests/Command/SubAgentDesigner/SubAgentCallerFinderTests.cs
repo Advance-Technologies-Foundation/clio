@@ -109,6 +109,25 @@ public sealed class SubAgentCallerFinderTests {
 	}
 
 	[Test]
+	[Description("A process cached as unreadable is read again even when its checksum is unchanged, since another user may be able to read it.")]
+	public void FindCallers_Should_Read_Again_A_Process_Cached_As_Unreadable() {
+		// Arrange
+		Guid hidden = Guid.NewGuid();
+		_cache.Load().Returns(new Dictionary<Guid, ProcessSubAgentReferences> {
+			[hidden] = new("same", true, [])
+		});
+		GivenProcesses(ProcessRow(hidden, "UsrHidden", "same"));
+		GivenMetadata(hidden, "same", Metadata(("Ai1", OtherUId)));
+
+		// Act
+		IReadOnlyList<SubAgentCaller> callers = _sut.FindCallers([SubAgentUId]);
+
+		// Assert
+		callers.Should().BeEmpty(because: "the process, read now, calls another Sub-agent");
+		_savedCache[hidden].Unreadable.Should().BeFalse(because: "the cache keeps what the new read found");
+	}
+
+	[Test]
 	[Description("Callers are listed with version, active flag and writability; a process whose cached checksum is unchanged is not read again, a changed one is read alone, and the cache is saved.")]
 	public void FindCallers_Should_Read_Only_Changed_Processes() {
 		// Arrange

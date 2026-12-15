@@ -97,8 +97,23 @@ public static class DataServiceRow {
 public sealed class DataServiceRowReader(IApplicationClient applicationClient, IServiceUrlBuilder urlBuilder)
 	: CreatioServiceClient(applicationClient, urlBuilder), IDataServiceRowReader {
 
+	/// <summary>The column of schema metadata, the one read that can be large.</summary>
+	internal const string MetaDataColumn = "MetaData";
+
 	/// <summary>A page of process metadata can take far longer than a lookup on a loaded stand.</summary>
-	private static readonly CreatioRequestOptions RequestOptions = new() { TimeOut = 300_000, MaxAttempts = 1 };
+	internal static readonly CreatioRequestOptions MetaDataRequestOptions = new() { TimeOut = 300_000, MaxAttempts = 1 };
+
+	/// <summary>
+	/// Any other read: the client's default timeout, so a hung stand fails a lookup in time. One attempt, since
+	/// <see cref="Query"/> retries a transient failure itself.
+	/// </summary>
+	internal static readonly CreatioRequestOptions LookupRequestOptions = new() { MaxAttempts = 1 };
+
+	/// <summary>The options for a query: the long timeout only when it selects schema metadata.</summary>
+	internal static CreatioRequestOptions OptionsFor(JsonObject query) =>
+		query?["columns"]?["items"] is JsonObject items && items.ContainsKey(MetaDataColumn)
+			? MetaDataRequestOptions
+			: LookupRequestOptions;
 
 	/// <summary>Whether an equality filter on the column compares unique identifiers rather than text.</summary>
 	internal static bool IsGuidColumn(string columnPath) =>
@@ -153,7 +168,7 @@ public sealed class DataServiceRowReader(IApplicationClient applicationClient, I
 	/// <inheritdoc />
 	public IReadOnlyList<JsonObject> Query(JsonObject query, string rootSchemaName) {
 		SelectResponse response = Clio.Package.SelectQueryHelper.SendWithTransientRetry(
-			() => PostAndDeserialize<SelectResponse>(ServiceUrlBuilder.KnownRoute.Select, query, RequestOptions),
+			() => PostAndDeserialize<SelectResponse>(ServiceUrlBuilder.KnownRoute.Select, query, OptionsFor(query)),
 			answer => answer is { Success: false }
 				&& Clio.Package.SelectQueryHelper.IsTransientServerFailure(answer.ErrorInfo?.Message, string.Empty));
 		if (response is not { Success: true }) {
