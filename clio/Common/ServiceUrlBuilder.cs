@@ -592,32 +592,47 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		UpdateSysSettingDefinition = 146,
 
 		/// <summary>
+		///     Deletes system settings by id (<c>DeleteSysSettingRequest</c>, body <c>primaryColumnValues</c>). The
+		///     platform removes the definition, every value row and the access rights, and answers
+		///     <c>rowsAffected</c> with <c>success: true</c> whatever it deleted; a caller without
+		///     <c>CanManageSysSettings</c> gets 403 with <c>responseStatus.ErrorCode</c> <c>SecurityException</c>.
+		///     Never replayed: a second send of a delete that was committed answers <c>rowsAffected</c> 0.
+		/// </summary>
+		DeleteSysSetting = 147,
+
+		/// <summary>
+		///     Expires the system setting caches (definitions, values, admin units, rights) without changing data
+		///     (<c>ClearSysSettingsCacheRequest</c>, empty body). Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		ClearSysSettingsCache = 148,
+
+		/// <summary>
 		///     Starts a new Creatio.ai Sub-agent in a package (<c>CopilotIntentSchemaDesignerService.CreateNewSchema</c>):
 		///     answers an unsaved design schema with defaults and writes the schema's default operation rights at once,
 		///     before anything is saved. Requires <c>CanManageSolution</c>.
 		/// </summary>
-		CopilotIntentCreateNewSchema = 147,
+		CopilotIntentCreateNewSchema = 149,
 
 		/// <summary>
 		///     Reads a Creatio.ai Sub-agent as the designer edits it (<c>CopilotIntentSchemaDesignerService.GetSchema</c>).
 		///     For a Sub-agent in a foreign package it answers a new, unsaved replacement in the current package and
 		///     writes default rights for its UId. Requires <c>CanManageSolution</c>.
 		/// </summary>
-		CopilotIntentGetSchema = 148,
+		CopilotIntentGetSchema = 150,
 
 		/// <summary>
 		///     Saves a whole Creatio.ai Sub-agent (<c>CopilotIntentSchemaDesignerService.SaveSchema</c>). Every member is
 		///     written from the body, so an omitted one is reset (mode to Chat, parameters removed). Requires
 		///     <c>CanManageSolution</c>.
 		/// </summary>
-		CopilotIntentSaveSchema = 149,
+		CopilotIntentSaveSchema = 151,
 
 		/// <summary>
 		///     The Call Creatio.ai element's Sub-agent list
 		///     (<c>CopilotIntentSchemaDesignerService.GetActiveApiCopilotIntentSchemas</c>): Workflows-mode Sub-agents the
 		///     user can select, keyed by caption. Fails for every user while two of them share a caption.
 		/// </summary>
-		CopilotIntentGetActiveApiSchemas = 150
+		CopilotIntentGetActiveApiSchemas = 152
 
 	}
 
@@ -777,6 +792,8 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
 		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
 		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
+		{KnownRoute.DeleteSysSetting, "DataService/json/SyncReply/DeleteSysSettingRequest"},
+		{KnownRoute.ClearSysSettingsCache, "DataService/json/SyncReply/ClearSysSettingsCacheRequest"},
 		{KnownRoute.CopilotIntentCreateNewSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema"},
 		{KnownRoute.CopilotIntentGetSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema"},
 		{KnownRoute.CopilotIntentSaveSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema"},

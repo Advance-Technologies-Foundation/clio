@@ -221,6 +221,7 @@ set-pkg-version:set-pkg-version,spv
 set-syssetting:set-syssetting,get-syssetting,ss,sys-setting,syssetting
 download-sys-setting-file:download-sys-setting-file
 update-sys-setting-definition:update-sys-setting-definition
+delete-sys-setting:delete-sys-setting,delete-syssetting
 create-sub-agent:create-sub-agent
 modify-sub-agent:modify-sub-agent
 get-sub-agent:get-sub-agent

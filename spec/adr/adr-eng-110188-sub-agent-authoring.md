@@ -6,7 +6,7 @@
 ## D1 - The designer service, not DataService writes
 
 All writes go through `CopilotIntentSchemaDesignerService` (`CreateNewSchema`, `GetSchema`, `SaveSchema`), registered
-as `KnownRoute` 147-149, and the list check through `GetActiveApiCopilotIntentSchemas` (150). The service is core on
+as `KnownRoute` 149-151, and the list check through `GetActiveApiCopilotIntentSchemas` (152). The service is core on
 both runtimes, so no cliogate or CrtProcessBuilder change. Reads (packages, schemas, captions, cultures, parameters,
 operations) use DataService `SelectQuery` through the shared `IDataServiceRowReader`.
 

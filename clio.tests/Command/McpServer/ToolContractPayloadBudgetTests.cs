@@ -235,6 +235,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
 	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
 	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
+	// delete-sys-setting (ENG-108501), one more line with the purpose "Deletes a setting.": measured 18738, 50 over.
+	// Paid by the same family, whose leads said "system setting" next to a tool name that already says sys-setting:
+	// "system " dropped from get-, list-, create-, update-sys-setting and update-sys-setting-definition, and
+	// download-sys-setting-file -> "Saves a Binary setting to disk.". Measured 18687, 1 under.
 	// create-sub-agent and modify-sub-agent, two more lines with the purposes "Creates a Workflows Sub-agent." and
 	// "Changes a Workflows Sub-agent.": measured 18796, 108 over. Paid by first sentences the cut truncated, the rest
 	// of each old first sentence now its second: link-from-repository-by-environment ("Links repository packages by

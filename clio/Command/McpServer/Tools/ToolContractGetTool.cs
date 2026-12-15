@@ -1065,6 +1065,7 @@ internal static class ToolContractCatalog {
 			[SysSettingCreateTool.CreateSysSettingToolName] = BuildCreateSysSetting(),
 			[SysSettingUpdateTool.UpdateSysSettingToolName] = BuildUpdateSysSetting(),
 			[SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName] = BuildUpdateSysSettingDefinition(),
+			[SysSettingDeleteTool.DeleteSysSettingToolName] = BuildDeleteSysSetting(),
 			[CreateSubAgentTool.ToolName] = BuildCreateSubAgent(),
 			[ModifySubAgentTool.ToolName] = BuildModifySubAgent(),
 			[GetSubAgentTool.ToolName] = BuildGetSubAgent(),
@@ -1162,6 +1163,7 @@ internal static class ToolContractCatalog {
 		SysSettingCreateTool.CreateSysSettingToolName,
 		SysSettingUpdateTool.UpdateSysSettingToolName,
 		SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName,
+		SysSettingDeleteTool.DeleteSysSettingToolName,
 		CreateSubAgentTool.ToolName,
 		ModifySubAgentTool.ToolName,
 		GetSubAgentTool.ToolName
@@ -4798,7 +4800,7 @@ internal static class ToolContractCatalog {
 				Field("resume-plan", ObjectType, "Present when the batch aborted before completing, and ALSO on a fully successful batch that deferred an inline seed (the deferred seed-data operations are carried in `operations`) — presence is not equivalent to failure. Carries `instruction`, `failed-operation` (operation-index/type/schema-name/error), `not-run-operation-indexes`, and `operations` — normally the failed operation followed by every not-run operation, echoed in re-submittable input shape. Exception: when the operation failed a FIELD-SHAPE check (an unbindable field name, an unbindable `type`, a missing `schema-name`, or a virtual `create-entity` carrying `seed-rows`) it is deliberately OMITTED from `operations`, because replaying it verbatim would just repeat the rejected payload; `instruction` then tells the caller to correct the field names first and resubmit it alongside the listed operations, and `operations` may be EMPTY when the shape-rejected operation was the last one and nothing was deferred — the plan is still emitted, because `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. Resubmit resume-plan.operations as a new sync-schemas call for the efficient path; resubmitting the whole batch verbatim is also safe for the convergent schema operations (they replay as already-satisfied/reconciled) but re-runs any seed-data, which is not replay-safe."),
 				Field("odata-model", ObjectType, "The OData check of what the batch names (a new schema, an added or renamed column). A call that changed the model reads OData until it serves them, at most 90 s, re-requesting the rebuild halfway; a re-submit reads once. Carries `confirmed`, `checked`, `not-confirmed`, `unreachable` (read refused or unanswered), `unverified` (same-name retype a read cannot check), each `entity`+`columns`, `build-status` (read|unavailable|not-read), `rebuild-re-requested`, `waited-seconds`."),
 				Field("warnings", ArrayType, "One per entity not confirmed (OData reads of its new columns may fail) or not checkable (access). The schema change succeeded; do not edit it again. To rebuild, submit the same batch again (it reads once, re-requesting the rebuild) or, with the user's OK, run compile-creatio."),
-				Field("in-progress", StringType, "Set when the call answered at the response deadline while the batch goes on in clio. `success` is then false and `results` empty. Wait the time it names, then submit the same batch once more; leave out seed rows with neither Name nor Id.")
+				Field("in-progress", StringType, "Set when the call answered at the response deadline while the batch goes on in clio. `success` is then false and `results` empty. Wait the time it names, then resend the batch unchanged: it answers that run's stored result (`earlier-run`) or `outcome-unknown`, applying nothing; `run-again: true` reapplies.")
 			),
 			CommonErrorContract,
 			EnvironmentPackageAliases(),
@@ -8140,7 +8142,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildGetSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingGetTool.GetSysSettingToolName,
-			"Reads a system setting value and definition. Returns the All-Users default value of a Creatio system setting by code, and the setting's definition (name, description, value type, flags) when it exists. Returns an empty value when the setting is not configured - an empty value always arrives with success:true; a rejected session is reported as success:false with an authentication error instead. Pair with list-sys-settings to discover codes.",
+			"Reads a setting value and definition. Returns the All-Users default value of a Creatio system setting by code, and the setting's definition (name, description, value type, flags) when it exists. Returns an empty value with success:true when the setting exists but has no All-Users value; a code that does not exist answers success:false with error-category NotFound; a rejected session is reported as success:false with an authentication error. Pair with list-sys-settings to discover codes.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, SysSettingCodeFieldName],
 				[
@@ -8154,7 +8156,7 @@ internal static class ToolContractCatalog {
 				],
 				Field(SuccessFieldName, BooleanType, ToolSucceededDescription),
 				Field(SysSettingCodeFieldName, StringType, "Sys-setting code echoed from the request."),
-				Field(SysSettingValueFieldName, StringType, "Raw string value of the sys-setting. Empty string when not configured."),
+				Field(SysSettingValueFieldName, StringType, "Raw string value of the sys-setting. Empty when the setting exists but has no All employees value. A code that does not exist answers success:false, error-category NotFound."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field(SysSettingIdFieldName, StringType, "The setting's Id. This and the definition fields below are absent when no setting has the code."),
 				Field("name", StringType, "Display name, in the connected user's profile culture."),
@@ -8187,7 +8189,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildListSysSettings() {
 		return new ToolContractDefinition(
 			SysSettingsListTool.ListSysSettingsToolName,
-			"Lists system settings. Returns Creatio system settings with their All-Users default values, value-type-name, and metadata. Binary-type settings (whose value is stored as blob data, e.g. the logo) are listed too, with their value shown as <binary> because MCP does not surface the blob value; write them with update-sys-setting using value-file-path.",
+			"Lists settings. Returns Creatio system settings with their All-Users default values, value-type-name, and metadata. Binary-type settings (whose value is stored as blob data, e.g. the logo) are listed too, with their value shown as <binary> because MCP does not surface the blob value; write them with update-sys-setting using value-file-path.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -8223,7 +8225,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildCreateSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingCreateTool.CreateSysSettingToolName,
-			"Creates a system setting. Registers a new Creatio system setting and optionally assigns an initial All-Users default value. " +
+			"Creates a setting. Registers a new Creatio system setting and optionally assigns an initial All-Users default value. " +
 			"Allowed value-type-name values match Creatio internal names: Text, ShortText, MediumText, LongText, SecureText, MaxSizeText, " +
 			"Boolean, DateTime, Date, Time, Integer, Money, Float, Lookup, Binary. " +
 			"Aliases: Currency = Money, Decimal = Float. Binary settings store opaque bytes: assign the value via update-sys-setting with value-file-path; download exact bytes via clio-run command=download-sys-setting-file with a required absolute file-name. No MIME type or extension is inferred. " +
@@ -8291,7 +8293,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildUpdateSysSetting() {
 		return new ToolContractDefinition(
 			SysSettingUpdateTool.UpdateSysSettingToolName,
-			"Sets a system setting value. Updates the All-Users default value of an existing Creatio system setting. The setting must already exist; use create-sys-setting first to register a new code. Provide exactly one of value or value-file-path. For a Binary setting (blob data, e.g. the logo) pass value-file-path so clio Base64-encodes the file locally.",
+			"Sets a setting value. Updates the All-Users default value of an existing Creatio system setting. The setting must already exist; use create-sys-setting first to register a new code. Provide exactly one of value or value-file-path. For a Binary setting (blob data, e.g. the logo) pass value-file-path so clio Base64-encodes the file locally.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, SysSettingCodeFieldName],
 				[
@@ -8338,7 +8340,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractDefinition BuildUpdateSysSettingDefinition() {
 		return new ToolContractDefinition(
 			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName,
-			"Changes system setting properties. Changes the name, description, caching flag or personal flag of an "
+			"Changes setting properties. Changes the name, description, caching flag or personal flag of an "
 			+ "existing Creatio system setting by code; only the properties given change. Never changes the value (use "
 			+ "update-sys-setting). Refuses, "
 			+ "with its own status and nothing written: a value-type-name, new-code, reference-schema-name or "
@@ -8398,6 +8400,81 @@ internal static class ToolContractCatalog {
 				+ "package-bindings entry with editable true, re-create the binding (create-data-binding-db) so the "
 				+ "package ships the new properties, after checking an unverified one with read-data-binding-db; "
 				+ "report an editable false package to the user instead of changing it."),
+			[],
+			[]);
+	}
+
+	//A delete example never names a product setting: an agent may copy it.
+	private const string ExampleDeletableSysSettingCode = "UsrOrderLimit";
+
+	private static ToolContractDefinition BuildDeleteSysSetting() {
+		return new ToolContractDefinition(
+			SysSettingDeleteTool.DeleteSysSettingToolName,
+			"Deletes a setting. Deletes a Creatio system setting by exact code with every value it has (All "
+			+ "employees, users, roles) and its access rights; irreversible. Two calls: without confirm it writes nothing "
+			+ "and returns status needs-user-confirmation with the plan and a plan-checksum; after the user's explicit yes "
+			+ "in chat, repeat with confirm true and that plan-checksum. The confirmed call runs the pre-flight again and "
+			+ "answers plan-changed, writing nothing, when the setting, its values or its bindings changed. Refuses, "
+			+ "writing nothing: bound-in-package (bindings in editable packages ship it; keep-package-bindings true only "
+			+ "after the user's separate yes), foreign-package (a package that cannot be edited here ships it; no "
+			+ "override), code-without-prefix (nothing ships it and the code lacks the environment prefix; no override), "
+			+ "forbidden (no CanManageSysSettings or CanManageSolution). success is true only for deleted, after a "
+			+ "database read-back finds neither the definition nor a value row.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName, SysSettingCodeFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					Field(SysSettingCodeFieldName, StringType, "Exact code of the setting; case matters (a code differing only in case answers not-found with did-you-mean)."),
+					Field("confirm", BooleanType, "false or omitted: preview, nothing written. true: delete; only after the user's explicit yes to the preview, never on a host approval prompt alone."),
+					Field("plan-checksum", StringType, "The plan-checksum of the preview the user agreed to; required with confirm true."),
+					Field("keep-package-bindings", BooleanType, "true only after the user's own separate yes to delete while editable packages keep shipping the setting; send the same value on the preview and the confirmed call. Never overrides foreign-package.")
+				]),
+			SysSettingEnvelopeOutput(
+				SuccessFieldName,
+				[
+					SuccessFalseSignal
+				],
+				Field(SuccessFieldName, BooleanType, "true only for status deleted."),
+				Field("status", StringType, "needs-user-confirmation | deleted | not-found | forbidden | bound-in-package | foreign-package | code-without-prefix | plan-changed | invalid-request | unavailable | delete-unverified | delete-failed."),
+				Field(SysSettingCodeFieldName, StringType, "The code echoed from the request."),
+				Field("deleted", BooleanType, "true when the read-back found the setting gone; false when nothing was deleted; null for delete-unverified."),
+				Field("setting", ObjectType, "{id, name, value-type-name, is-cacheable, is-personal, is-ssp-available, default-value}; name in the connected user's culture; default-value masked as list-sys-settings masks it."),
+				Field("values", ObjectType, "{all-employees, user-values, role-values, units, units-truncated}: the value rows deleted with the setting; units lists up to 25 {name, kind} other than All employees; kind: user, portal-user, role, all-external-users."),
+				Field("bindings", ArrayType, "Every package data binding that ships the setting or a value of it, value bindings first: {package, package-editable, package-maintainer, package-install-type, package-is-locked, binding, schema, matched-by, rows-in-binding, matched-row-ids}; matched-by: code, id, setting-id, value-row-id."),
+				Field("keep-package-bindings", BooleanType, "The flag the plan was made with."),
+				Field("warnings", ArrayType, "[{kind, message, remedy?}]; kinds: usages-not-checked (always), values-of-other-units, portal-readable, unverified-bindings, package-bindings-kept, metadata-cache-stale (remedy get-sys-setting or restart-app), delete-call-failed."),
+				Field("plan-checksum", StringType, "needs-user-confirmation and plan-changed: the checksum to send with confirm true after the user's yes."),
+				Field("rows-affected", NumberType, "The platform's count after the write; informational, the read-back decides."),
+				Field("values-removed", NumberType, "deleted: the value rows the pre-flight counted; the read-back found none left."),
+				Field("did-you-mean", StringType, "not-found: an existing code that differs only in case."),
+				Field(ErrorFieldName, StringType, FailureMessageDescription)
+			),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Preview the delete of a sys-setting (writes nothing)", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[SysSettingCodeFieldName] = ExampleDeletableSysSettingCode
+				}),
+				Example("Delete it after the user's explicit yes to that preview", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					[SysSettingCodeFieldName] = ExampleDeletableSysSettingCode,
+					["confirm"] = true,
+					["plan-checksum"] = "sha256:<plan-checksum of the preview>"
+				})
+			],
+			Flow(
+				[
+					SysSettingGetTool.GetSysSettingToolName,
+					SysSettingDeleteTool.DeleteSysSettingToolName,
+					SysSettingDeleteTool.DeleteSysSettingToolName,
+					SysSettingGetTool.GetSysSettingToolName
+				],
+				"Preview with delete-sys-setting (no confirm), show setting, values, bindings and warnings to the user "
+				+ "and ask; on an explicit yes, call it again with confirm true and the plan-checksum; then "
+				+ "get-sys-setting answers NotFound. On bound-in-package, never set keep-package-bindings on your own: "
+				+ "ask the user that separate question, naming the packages."),
 			[],
 			[]);
 	}
@@ -8548,4 +8625,5 @@ internal static class ToolContractCatalog {
 			[],
 			[]);
 	}
+
 }
