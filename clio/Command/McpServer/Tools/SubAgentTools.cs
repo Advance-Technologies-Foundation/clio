@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using Clio.Command.SubAgentDesigner;
+using Clio.Common;
+using ModelContextProtocol.Server;
+
+namespace Clio.Command.McpServer.Tools;
+
+/// <summary>Creates a Workflows-mode Creatio.ai Sub-agent, as the Sub-agent page creates one.</summary>
+[McpServerToolType]
+public sealed class CreateSubAgentTool(IToolCommandResolver commandResolver) {
+
+	internal const string ToolName = "create-sub-agent";
+
+	internal const string ValidHint = "Valid: environment-name, package-name, code, caption, prompt, description, "
+		+ "status, inputs, outputs, culture.";
+
+	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+	[McpToolExecution(
+		Location = McpToolExecutionLocation.Worker,
+		Lifetime = McpToolExecutionLifetime.PerCall,
+		OperationFamily = McpToolOperationFamily.None,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		RequiresClientRequests = McpToolClientRequests.None,
+		SharedFileResource = McpToolSharedFileResource.None)]
+	[Description("""
+				 Creates a Workflows Sub-agent. It is the Creatio.ai Sub-agent with Where to use = Workflows, the kind a business process calls with the Call Creatio.ai element, exactly as the Sub-agent page creates one (the designer's own service, its default rights included). Prompt agents (chat) Sub-agents are out of scope.
+
+				 Needs an explicit writable package-name, a code with the environment's schema-name prefix that no schema uses in any package, a caption, the prompt and a description the model reads to decide when the Sub-agent applies. Inputs and outputs take the types the page offers (a collection for inputs only); a bare 'Text' is refused as ambiguous. A caption equal to another Active or In development Workflows Sub-agent's, in any active culture, is refused because it breaks the element's Sub-agent list. Status defaults to Active; In development is saved with a notice when the CanDevelopAISkills operation is missing. Every check runs before the first write. Returns the Sub-agent as it reads back: code, UId, package, caption, status, mode, inputs and outputs.
+				 """)]
+	/// <summary>Creates a Workflows Sub-agent in the environment the arguments name.</summary>
+	/// <param name="args">What to create.</param>
+	/// <returns>The Sub-agent as it reads back, or why nothing was created.</returns>
+	public SubAgentResult CreateSubAgent(
+		[Description("Parameters: environment-name, package-name, code, caption, prompt, description (required); status, inputs, outputs, culture (optional)")]
+		[Required]
+		CreateSubAgentArgs args) =>
+		SubAgentToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData, ValidHint,
+			designer => designer.Create(args));
+}
+
+/// <summary>Changes a Workflows-mode Creatio.ai Sub-agent: read, merge the fields sent, save the whole schema.</summary>
+[McpServerToolType]
+public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver) {
+
+	internal const string ToolName = "modify-sub-agent";
+
+	internal const string ValidHint = "Valid: environment-name, code, package-name, caption, prompt, description, "
+		+ "status, inputs, outputs, culture.";
+
+	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
+	[McpToolExecution(
+		Location = McpToolExecutionLocation.Worker,
+		Lifetime = McpToolExecutionLifetime.PerCall,
+		OperationFamily = McpToolOperationFamily.None,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		RequiresClientRequests = McpToolClientRequests.None,
+		SharedFileResource = McpToolSharedFileResource.None)]
+	[Description("""
+				 Changes a Workflows Sub-agent. The Creatio.ai Sub-agent is found by code; changes caption, prompt, description, status, inputs or outputs. The stored Sub-agent is read, only the fields sent are changed, and the whole Sub-agent is saved, so its Where to use, LLM model, JSON response schema and other settings stay. inputs and outputs are complete lists: a stored parameter left out is removed, [] removes all, an omitted list keeps them; a listed parameter without type keeps its stored type.
+
+				 A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a replacement in the writable package-name (an existing replacement there is updated), which every caller then runs, and which makes that package depend on the product package. When the change touches inputs or outputs, deactivates the Sub-agent or goes through a replacement, the answer lists every process version that calls it (package, version, active, writable), so the callers can be checked with describe-business-process and re-synced. Caption, In development and list rules are those of create-sub-agent.
+				 """)]
+	/// <summary>Changes a Workflows Sub-agent in the environment the arguments name.</summary>
+	/// <param name="args">What to change.</param>
+	/// <returns>The Sub-agent as it reads back, its replacement and callers when they apply, or why nothing changed.</returns>
+	public SubAgentResult ModifySubAgent(
+		[Description("Parameters: environment-name, code (required); package-name, caption, prompt, description, status, inputs, outputs, culture (optional)")]
+		[Required]
+		ModifySubAgentArgs args) =>
+		SubAgentToolRunner.Run(commandResolver, args?.EnvironmentName, args?.ExtensionData, ValidHint,
+			designer => designer.Modify(args));
+}
+
+/// <summary>Resolves the environment's Sub-agent designer and turns a failure into the tool's answer.</summary>
+internal static class SubAgentToolRunner {
+
+	/// <summary>Spellings agents use for the code, answered with a rename hint rather than bound.</summary>
+	internal static readonly IReadOnlyDictionary<string, string> CodeAliases = WebServiceToolRunner.WithAliases(
+		McpToolArgumentSupport.EnvironmentNameAliases,
+		("sub-agent-code", "code"), ("subAgentCode", "code"), ("sub_agent_code", "code"),
+		("package", "package-name"), ("packageName", "package-name"));
+
+	/// <summary>Refuses unknown arguments, resolves the designer for the environment and runs the action.</summary>
+	internal static SubAgentResult Run(IToolCommandResolver resolver, string environmentName,
+		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint,
+		Func<ISubAgentDesigner, SubAgentResult> action) {
+		try {
+			WebServiceToolRunner.RejectUnknownArguments(extensionData, validHint, CodeAliases);
+			if (string.IsNullOrWhiteSpace(environmentName)) {
+				throw new ArgumentException("environment-name is required.");
+			}
+			return action(resolver.Resolve<ISubAgentDesigner>(new EnvironmentOptions { Environment = environmentName }));
+		} catch (Exception exception) {
+			return new SubAgentResult(false, SensitiveErrorTextRedactor.Redact(exception.Message));
+		}
+	}
+}

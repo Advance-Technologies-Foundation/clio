@@ -154,6 +154,7 @@ internal sealed class DataBindingDbLocalizer(
 	IApplicationClient applicationClient,
 	IServiceUrlBuilder serviceUrlBuilder,
 	ICreatioCultureCatalog cultureCatalog,
+	IPrimaryCultureReader primaryCultureReader,
 	IRemoteEntitySchemaDesignerClient designerClient,
 	ICurrentUserCultureResolverFactory cultureResolverFactory,
 	EnvironmentSettings environmentSettings) : IDataBindingDbLocalizer {
@@ -162,11 +163,6 @@ internal sealed class DataBindingDbLocalizer(
 	private const int LocalizableStringDataValueType = 19;
 
 	private const string CultureNameAlias = "CultureName";
-
-	private const string PrimaryCultureSettingCode = "PrimaryCulture";
-
-	/// <summary>The culture the platform falls back to when <c>PrimaryCulture</c> has no value.</summary>
-	private const string PlatformFallbackCulture = "en-US";
 
 	/// <summary>Maximum length of the fixed-size runtime text types; the other text types are not limited.</summary>
 	private static readonly IReadOnlyDictionary<int, int> TextLengthByDataValueType = new Dictionary<int, int> {
@@ -202,56 +198,12 @@ internal sealed class DataBindingDbLocalizer(
 				+ $"be read ({profileCulture.FailureReason}).");
 		}
 
-		(string? defaultCulture, string? defaultCultureFailureReason) = ReadDefaultCulture();
+		(string? defaultCulture, string? defaultCultureFailureReason) = primaryCultureReader.Read();
 		return new DataBindingLocalizationPlan(
 			profileCulture.Culture,
 			cultureNames,
 			defaultCulture ?? DataBindingLocalizationPlan.UnknownDefaultCulture,
 			defaultCultureFailureReason);
-	}
-
-	/// <summary>
-	/// Reads the site's default culture the way the platform resolves it: the All-employees value of the
-	/// <c>PrimaryCulture</c> system setting, or <c>en-US</c> when the setting has no value.
-	/// </summary>
-	/// <returns>The culture name, or <see langword="null"/> with the reason when it could not be read (for example no
-	/// read access to system settings); verification then reports a culture without a localization row as not
-	/// verifiable.</returns>
-	private (string? Culture, string? FailureReason) ReadDefaultCulture() {
-		try {
-			JsonArray settingRows = ReadRows(
-				ServiceUrlBuilder.KnownRoute.Select,
-				"SelectQuery",
-				SelectQueryHelper.BuildSelectQuery(
-					"SysSettingsValue",
-					[new SelectQueryHelper.SelectQueryColumnDefinition("GuidValue", "GuidValue")],
-					[
-						new SelectQueryHelper.SelectQueryFilterDefinition(
-							"SysSettings.Code", PrimaryCultureSettingCode, SelectQueryHelper.TextDataValueType),
-						new SelectQueryHelper.SelectQueryFilterDefinition(
-							"SysAdminUnit", SysAdminUnitIds.AllEmployees.ToString(), SelectQueryHelper.GuidDataValueType)
-					]));
-			string? cultureId = settingRows.FirstOrDefault()?["GuidValue"]?.GetValue<string>();
-			if (string.IsNullOrEmpty(cultureId) || (Guid.TryParse(cultureId, out Guid id) && id == Guid.Empty)) {
-				return (PlatformFallbackCulture, null);
-			}
-
-			JsonArray cultureRows = ReadRows(
-				ServiceUrlBuilder.KnownRoute.Select,
-				"SelectQuery",
-				SelectQueryHelper.BuildSelectQuery(
-					"SysCulture",
-					[new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")],
-					[new SelectQueryHelper.SelectQueryFilterDefinition("Id", cultureId, SelectQueryHelper.GuidDataValueType)]));
-			// A setting that points at a culture this user cannot read leaves the default unknown, not en-US.
-			string? cultureName = cultureRows.FirstOrDefault()?["Name"]?.GetValue<string>();
-			return cultureName is null
-				? (null, $"{PrimaryCultureSettingCode} points at culture '{cultureId}', which the connected user cannot read")
-				: (cultureName, null);
-		}
-		catch (Exception exception) when (exception is not OperationCanceledException) {
-			return (null, exception.Message);
-		}
 	}
 
 	/// <inheritdoc />

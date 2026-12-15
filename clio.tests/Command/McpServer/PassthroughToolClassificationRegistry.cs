@@ -459,6 +459,8 @@ internal static class PassthroughToolClassificationRegistry {
 			["update-sql-schema"] = PassthroughClassification.NotApplicable,
 			["update-sys-setting"] = PassthroughClassification.NotApplicable,
 			["update-sys-setting-definition"] = PassthroughClassification.NotApplicable,
+			["create-sub-agent"] = PassthroughClassification.NotApplicable,
+			["modify-sub-agent"] = PassthroughClassification.NotApplicable,
 			["update-theme"] = PassthroughClassification.NotApplicable,
 			["upsert-data-binding-row-db"] = PassthroughClassification.NotApplicable,
 			["validate-page"] = PassthroughClassification.NotApplicable,

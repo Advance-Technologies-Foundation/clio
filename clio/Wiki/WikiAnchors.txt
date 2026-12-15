@@ -221,6 +221,8 @@ set-pkg-version:set-pkg-version,spv
 set-syssetting:set-syssetting,get-syssetting,ss,sys-setting,syssetting
 download-sys-setting-file:download-sys-setting-file
 update-sys-setting-definition:update-sys-setting-definition
+create-sub-agent:create-sub-agent
+modify-sub-agent:modify-sub-agent
 set-webservice-url:set-webservice-url,swu,webservice
 show-diff:show-diff,compare,diff
 show-local-envs:show-local-envs,localenvs

@@ -589,7 +589,35 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     <c>rowsAffected</c> 1 on success and 0 for an unknown id or a save that did not happen, with
 		///     <c>success: true</c> in both cases. Requires <c>CanManageSysSettings</c>.
 		/// </summary>
-		UpdateSysSettingDefinition = 146
+		UpdateSysSettingDefinition = 146,
+
+		/// <summary>
+		///     Starts a new Creatio.ai Sub-agent in a package (<c>CopilotIntentSchemaDesignerService.CreateNewSchema</c>):
+		///     answers an unsaved design schema with defaults and writes the schema's default operation rights at once,
+		///     before anything is saved. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentCreateNewSchema = 147,
+
+		/// <summary>
+		///     Reads a Creatio.ai Sub-agent as the designer edits it (<c>CopilotIntentSchemaDesignerService.GetSchema</c>).
+		///     For a Sub-agent in a foreign package it answers a new, unsaved replacement in the current package and
+		///     writes default rights for its UId. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentGetSchema = 148,
+
+		/// <summary>
+		///     Saves a whole Creatio.ai Sub-agent (<c>CopilotIntentSchemaDesignerService.SaveSchema</c>). Every member is
+		///     written from the body, so an omitted one is reset (mode to Chat, parameters removed). Requires
+		///     <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentSaveSchema = 149,
+
+		/// <summary>
+		///     The Call Creatio.ai element's Sub-agent list
+		///     (<c>CopilotIntentSchemaDesignerService.GetActiveApiCopilotIntentSchemas</c>): Workflows-mode Sub-agents the
+		///     user can select, keyed by caption. Fails for every user while two of them share a caption.
+		/// </summary>
+		CopilotIntentGetActiveApiSchemas = 150
 
 	}
 
@@ -749,6 +777,10 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
 		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
 		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
+		{KnownRoute.CopilotIntentCreateNewSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema"},
+		{KnownRoute.CopilotIntentGetSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema"},
+		{KnownRoute.CopilotIntentSaveSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema"},
+		{KnownRoute.CopilotIntentGetActiveApiSchemas, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas"},
 	};
 
 	private EnvironmentSettings _environmentSettings;
