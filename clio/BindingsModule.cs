@@ -941,6 +941,7 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeEnrichmentBuilder, DataForgeEnrichmentBuilder>();
 		services.AddTransient<IApplicationCreateEnrichmentService, ApplicationCreateEnrichmentService>();
 		services.AddTransient<ISchemaEnrichmentService, SchemaEnrichmentService>();
+		services.AddSingleton<ISchemaSyncBatchJournal, SchemaSyncBatchJournal>();
 		services.AddTransient<ISchemaConvergenceService, SchemaConvergenceService>();
 		// Synchronous backoff for the sync-schemas per-operation transient-retry loop (ENG-93374). The
 		// loop runs inside the per-tenant McpToolExecutionLock where await is illegal, so the delay must
