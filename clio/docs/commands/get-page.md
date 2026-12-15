@@ -69,10 +69,10 @@ lock states cost one SysPackage query.
 > absolute paths it cannot open; there is no API-native body-retrieval path today.
 >
 > **get-page REPLACES the schema directory on every call.** `.clio-pages/{schema-name}/` is
-> deleted recursively before the fresh `body.js` / `bundle.json` / `meta.json` are written,
-> so a second `get-page` of the same schema destroys an edit made in place (and anything
-> else kept in that directory). Send the edit through `update-page` / `sync-pages`, or copy
-> it out first.
+> moved aside and the fresh `body.js` / `bundle.json` / `meta.json` take its place, so a
+> second `get-page` of the same schema destroys an edit made in place to those three files.
+> Send the edit through `update-page` / `sync-pages`, or copy it out first. Any other file
+> kept in that directory is left in `.clio-pages/.staging/{schema-name}/old-<id>/`.
 >
 > **No links below the output directory.** get-page, update-page and sync-pages refuse a
 > symbolic link, junction or other reparse point at `.clio-pages`, `.staging`, `.locks`, the

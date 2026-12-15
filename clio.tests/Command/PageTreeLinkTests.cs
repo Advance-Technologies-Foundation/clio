@@ -117,7 +117,7 @@ public sealed class PageTreeLinkTests {
 		string foreign = Path.Combine(stagingRoot, "notes");
 		foreach (string folder in new[] { ownLeftover, ownRetired, foreign }) {
 			Directory.CreateDirectory(folder);
-			File.WriteAllText(Path.Combine(folder, "file.txt"), "x");
+			File.WriteAllText(Path.Combine(folder, "body.js"), "x");
 		}
 		string linkedLeftover = Path.Combine(stagingRoot, "fedcba98");
 		CreateDirectoryLink(linkedLeftover, _outside);
@@ -132,6 +132,51 @@ public sealed class PageTreeLinkTests {
 		Directory.Exists(foreign).Should().BeTrue(because: "a folder clio never names is not clio's to delete");
 		IsLinkEntry(linkedLeftover).Should().BeTrue(because: "the link itself is left where it is");
 		AssertOutsideUntouched();
+	}
+
+	[Test]
+	[Description("The staging purge never recurses: in a leftover it deletes only the files clio writes, and a folder it did not make keeps the leftover in place.")]
+	public void WritePageFiles_ShouldDeleteOnlyItsOwnFiles_FromAStagingLeftover() {
+		// Arrange
+		string leftover = UnderAnchor($".clio-pages/.staging/{SchemaName}/deadbeef");
+		Directory.CreateDirectory(Path.Combine(leftover, "sub"));
+		File.WriteAllText(Path.Combine(leftover, "body.js"), "x");
+		File.WriteAllText(Path.Combine(leftover, $".body.js.{new string('a', 32)}.tmp"), "x");
+		File.WriteAllText(Path.Combine(leftover, "sub", "f"), "kept");
+
+		// Act
+		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		written.Success.Should().BeTrue(because: written.Error);
+		File.Exists(Path.Combine(leftover, "body.js")).Should().BeFalse(because: "body.js is a file clio writes");
+		Directory.GetFiles(leftover).Should().BeEmpty(because: "clio's temp files go too");
+		File.ReadAllText(Path.Combine(leftover, "sub", "f")).Should().Be("kept",
+			because: "a folder clio did not make is never entered, so a link swapped into it mid-delete reaches nothing");
+	}
+
+	[Test]
+	[Description("A re-fetch retires the previous page folder without recursing: clio's files go, a folder kept in it stays in the retired folder.")]
+	public void WritePageFiles_ShouldKeepAForeignFolder_InTheRetiredTree() {
+		// Arrange
+		string schemaDir = UnderAnchor($".clio-pages/{SchemaName}");
+		Directory.CreateDirectory(Path.Combine(schemaDir, "notes"));
+		File.WriteAllText(Path.Combine(schemaDir, "body.js"), "old");
+		File.WriteAllText(Path.Combine(schemaDir, "meta.json"), "{}");
+		File.WriteAllText(Path.Combine(schemaDir, "notes", "f"), "kept");
+		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
+
+		// Act
+		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		written.Success.Should().BeTrue(because: written.Error);
+		Directory.Exists(Path.Combine(schemaDir, "notes")).Should().BeFalse(because: "the schema folder is the fresh generation");
+		string[] retired = Directory.GetDirectories(stagingRoot, "old-*");
+		retired.Should().ContainSingle(because: "the retired folder still holds a folder clio did not make");
+		Directory.GetFiles(retired[0]).Should().BeEmpty(because: "clio's own files are deleted from the retired folder");
+		File.ReadAllText(Path.Combine(retired[0], "notes", "f")).Should().Be("kept",
+			because: "clio never deletes recursively in a tree the agent can change");
 	}
 
 	[Test]

@@ -157,8 +157,8 @@ internal static class PageBaselineStore {
 	/// that schema's <c>meta.json</c> path: <c>{anchor}/.clio-pages/.locks/{schema}.lock</c>.
 	/// <para>
 	/// The sentinel deliberately sits in a sibling <c>.locks</c> directory rather than inside
-	/// <c>.clio-pages/{schema}/</c>, because <see cref="PageFileWriter"/> deletes that subtree
-	/// recursively on every get-page: a sentinel inside it would be unlinked from under its holder on
+	/// <c>.clio-pages/{schema}/</c>, because <see cref="PageFileWriter"/> replaces that subtree
+	/// on every get-page: a sentinel inside it would be moved away from under its holder on
 	/// Unix, and on Windows would make the delete fail against the open exclusive handle and turn a
 	/// working get-page into an error. The <c>.gitignore</c> that <see cref="PageFileWriter"/> writes
 	/// at the <c>.clio-pages</c> root already excludes everything below it, <c>.locks</c> included.

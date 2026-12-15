@@ -1051,7 +1051,7 @@ public sealed class PageSyncTool(
 	private static string ReadBackNotWritten(string reason) =>
 		$"The page was saved and verified, but the read-back was not written to .clio-pages: {reason} "
 		+ "The conflict baseline was not updated, so the next save of this page may report a conflict that is "
-		+ "not real; remove the link and re-run get-page.";
+		+ "not real; remove the link or fix the access to the path named above, then re-run get-page.";
 
 	// FR-13: the verify read-back already rewrites body.js; without also rewriting meta.json the
 	// stored baseline would keep the PRE-save checksum and the next write would false-conflict.

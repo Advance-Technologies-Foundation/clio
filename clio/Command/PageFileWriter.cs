@@ -56,6 +56,12 @@ public sealed class PageFileWriter : IPageFileWriter {
 	private static readonly Regex StagingResidueName =
 		new("^(old-)?[0-9a-f]{8}$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
+	// The files clio writes into a schema or staging folder, and the temp name WriteFileAtomically gives one
+	// (`.<name>.<32 hex>.tmp`). A staging or retired folder is emptied of these and nothing else.
+	private static readonly Regex OwnPageFileName = new(
+		@"^(body\.js|bundle\.json|meta\.json|\.(body\.js|bundle\.json|meta\.json)\.[0-9a-f]{32}\.tmp)$",
+		RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
 	private static readonly Regex SchemaNamePattern =
 		new("^[A-Za-z0-9_]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
@@ -232,15 +238,20 @@ public sealed class PageFileWriter : IPageFileWriter {
 		// The `old-` prefix keeps the retired tree from ever colliding with a staging directory name.
 		string retiredDir = _fileSystem.Path.Combine(stagingRoot, $"old-{Guid.NewGuid().ToString("N")[..8]}");
 		bool retired = false;
+		// Walked right before each rename: the last walk ran before the three writes, and a folder on these paths
+		// swapped for a link during them would move the user's page tree, or the new one, outside the output
+		// directory.
+		PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingRoot, stagingDir, schemaDir]);
 		if (_fileSystem.Directory.Exists(schemaDir)) {
 			_fileSystem.Directory.Move(schemaDir, retiredDir);
 			retired = true;
 		}
 		try {
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir, schemaDir]);
 			_fileSystem.Directory.Move(stagingDir, schemaDir);
 		} catch (Exception) {
 			if (retired) {
-				TryMoveDirectory(retiredDir, schemaDir);
+				TryMoveDirectory(anchor, retiredDir, schemaDir);
 			}
 			throw;
 		}
@@ -253,8 +264,8 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// is inert (nothing reads `.staging`), so failing to remove it must never fail the fetch that repairs
 	// the very state the residue came from.
 	//
-	// Only names clio itself gives a staging or retired folder are deleted, and each one only after a full
-	// walk from the output directory finds no link on its way: the listing below runs on a path string, and
+	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory), and each
+	// one only after a full walk from the output directory finds no link on its way: the listing below runs on a path string, and
 	// an agent's shell, which never takes the gate, can swap `.clio-pages`, `.staging` or the schema's
 	// staging folder for a link between the walk under the gate and this listing. Without the walk the
 	// listing would then name the link target's real subfolders, and the delete would empty them.
@@ -273,21 +284,35 @@ public sealed class PageFileWriter : IPageFileWriter {
 		}
 	}
 
-	// Deletes a folder clio created, after a full walk from the output directory finds no link on its way.
-	// What remains open is the instant between that walk and the delete call itself.
+	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
+	// Never recursive: a recursive delete walks a tree the agent controls and deletes each entry by path
+	// string, so a subfolder swapped for a link part-way through would be opened and emptied wherever it
+	// points, for as long as the agent makes the tree. Each file and the folder are walked from the output
+	// directory right before their own delete; a link, a path outside the output directory or a probe that
+	// fails skips the delete. Anything clio does not name stays behind as inert residue (`.clio-pages` is
+	// gitignored), and a folder that still holds it is left in place.
 	private void TryDeleteDirectory(string anchor, string directory) {
 		try {
-			if (FileSystemLinks.FindLinkWithin(_fileSystem, anchor, directory, throwWhenUnreadable: true) is null
-					&& _fileSystem.Directory.Exists(directory)) {
-				_fileSystem.Directory.Delete(directory, recursive: true);
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
+			if (!_fileSystem.Directory.Exists(directory)) {
+				return;
 			}
+			foreach (string file in _fileSystem.Directory.GetFiles(directory)) {
+				if (OwnPageFileName.IsMatch(_fileSystem.Path.GetFileName(file))) {
+					PageTreeFiles.RefuseLinks(_fileSystem, anchor, [file]);
+					_fileSystem.File.Delete(file);
+				}
+			}
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
+			_fileSystem.Directory.Delete(directory, recursive: false);
 		} catch {
 			// ignore — leftover staging is inert and is cleared by the next fetch of this schema.
 		}
 	}
 
-	private void TryMoveDirectory(string source, string destination) {
+	private void TryMoveDirectory(string anchor, string source, string destination) {
 		try {
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [source, destination]);
 			_fileSystem.Directory.Move(source, destination);
 		} catch {
 			// ignore — the publish failure is already being reported; this only tries to give the previous

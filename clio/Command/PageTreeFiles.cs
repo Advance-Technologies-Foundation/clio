@@ -26,12 +26,14 @@ namespace Clio.Command;
 /// another drive is an ordinary layout. Writing into it writes where the caller pointed.
 /// </para>
 /// <para>
-/// The check is made right before each step, under the schema's interprocess gate where the step has one, and a
-/// delete walks the whole path again right before it runs. The gate holds back other clio processes only: an agent's
-/// shell never takes it, and it is often sandboxed to the workspace while clio is not, so it is the one party that may
-/// swap a folder for a link mid-call. What stays open is the instant between a walk and the call after it. A write
-/// there lands under a fixed name clio chose, created exclusively, never on an existing file; a delete there is the
-/// one step that could reach outside, which is why the purge deletes only folder names clio gives and walks first.
+/// The check is made right before each step, under the schema's interprocess gate where the step has one, and every
+/// create, rename and delete walks its path again right before it runs. The gate holds back other clio processes
+/// only: an agent's shell never takes it, and it is often sandboxed to the workspace while clio is not, so it is the
+/// one party that may swap a folder for a link mid-call. Nothing is deleted recursively, because a recursive delete
+/// walks a tree the agent controls by path string for as long as the agent makes it: clio deletes only the files it
+/// names, one by one, then the folder if that left it empty. What stays open is the instant between a walk and the
+/// single call after it: a create there makes one folder or one exclusively created file under a name clio chose, a
+/// rename moves one of clio's own folders, and a delete removes one file named like a page file or one empty folder.
 /// </para>
 /// <para>
 /// <see cref="RefuseNonRegularFile"/> and the read after it are also check-then-open: a FIFO swapped in between them
