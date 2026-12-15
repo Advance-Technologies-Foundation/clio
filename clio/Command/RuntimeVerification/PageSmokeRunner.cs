@@ -281,8 +281,12 @@ internal sealed class PageSmokeRunner(
 	internal static string BuildSectionUrl(EnvironmentSettings environment, string page) =>
 		AuthenticatedBrowserLauncher.BuildShellUrl(environment) + "#Section/" + page;
 
-	private static string ResultMode(PageSmokeRequest request) =>
-		request.Mode == PageSmokeModes.List ? PageSmokeModes.List : request.RecordId is null ? "add" : "edit";
+	private static string ResultMode(PageSmokeRequest request) {
+		if (request.Mode == PageSmokeModes.List) {
+			return PageSmokeModes.List;
+		}
+		return request.RecordId is null ? "add" : "edit";
+	}
 
 	// The page address without the environment's own prefix, never with a query string or a key=value fragment (either
 	// can carry a token: an identity provider's redirect brings #id_token=...), and cut to PageEventCollector's length.

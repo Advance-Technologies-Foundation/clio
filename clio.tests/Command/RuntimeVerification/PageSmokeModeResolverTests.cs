@@ -40,7 +40,10 @@ public sealed class PageSmokeModeResolverTests {
 			.Returns(call => {
 				string body = call.ArgAt<string>(1);
 					JObject query = JObject.Parse(body);
-					string searched = (string)query.SelectToken("filters.items.Name.rightExpression.parameter.value") ?? string.Empty;
+					string searched = (string)query.SelectToken("filters.items.Name.rightExpression.parameter.value");
+					if (string.IsNullOrEmpty(searched)) {
+						throw new InvalidOperationException("the list-pages query carries no searched name at the expected path");
+					}
 					int rowCount = query.Value<int>("rowCount");
 				JArray matches = new();
 				foreach (JObject page in pages) {

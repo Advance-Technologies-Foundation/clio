@@ -35,4 +35,4 @@ internal sealed class PageSmokeModeResolver(PageListCommand pageList) : IPageSmo
 	}
 }
 
-internal sealed class PageSmokeModeLookupException(string message) : Exception(message);
+public sealed class PageSmokeModeLookupException(string message) : Exception(message);

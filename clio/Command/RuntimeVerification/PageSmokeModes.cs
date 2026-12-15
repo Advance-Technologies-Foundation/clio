@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Clio.Command.RuntimeVerification;
 
@@ -74,8 +75,7 @@ public static class PageSmokeModeClassifier {
 	private static bool IsListPage(string name, IReadOnlyList<PageListItem> rows,
 		Func<string, IReadOnlyList<PageListItem>> rowsOf, int depth) {
 		PageSmokeModeLookupException failure = null;
-		foreach (PageListItem row in rows) {
-			string parent = row.ParentSchemaName;
+		foreach (string parent in rows.Select(row => row.ParentSchemaName)) {
 			if (string.IsNullOrWhiteSpace(parent)) {
 				continue;
 			}

@@ -171,12 +171,9 @@ public sealed class PageSmokeTool(
 		if (!string.IsNullOrWhiteSpace(args.RecordId) && !Guid.TryParse(args.RecordId, out _)) {
 			return "record-id must be a GUID; omit it to open the page in add mode.";
 		}
-		string mode = NormalizeMode(args.Mode);
-		if (mode is not null && mode is not (PageSmokeModes.Form or PageSmokeModes.List)) {
-			return "mode must be form or list.";
-		}
-		if (mode == PageSmokeModes.List && !string.IsNullOrWhiteSpace(args.RecordId)) {
-			return RecordIdInListModeError;
+		string modeError = ValidateMode(args);
+		if (modeError is not null) {
+			return modeError;
 		}
 		if (args.Timeout is < 5 or > PageSmokeRunner.MaxTimeoutSeconds) {
 			return $"timeout must be between 5 and {PageSmokeRunner.MaxTimeoutSeconds} seconds.";
@@ -191,6 +188,17 @@ public sealed class PageSmokeTool(
 			return "browser=existing needs browser-path: the browser-path of the choice the user picked in browserConsent.choices.";
 		}
 		return ValidateClick(args);
+	}
+
+	private static string ValidateMode(PageSmokeArgs args) {
+		string mode = NormalizeMode(args.Mode);
+		if (mode is not null && mode is not (PageSmokeModes.Form or PageSmokeModes.List)) {
+			return "mode must be form or list.";
+		}
+		if (mode == PageSmokeModes.List && !string.IsNullOrWhiteSpace(args.RecordId)) {
+			return RecordIdInListModeError;
+		}
+		return null;
 	}
 
 	// The opt-in click and the arguments that only make sense with it.
