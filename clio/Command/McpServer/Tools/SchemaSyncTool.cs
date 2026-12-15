@@ -140,7 +140,7 @@ public sealed class SchemaSyncTool(
 		"default-value-config (Const value = the stable lookup record GUID) or the legacy default-value-source + default-value shorthand. " +
 		"Long-running: streams notifications/progress (a per-operation stage marker before each op); do not retry on a perceived timeout. " +
 		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more, unchanged. " +
-		"The same batch sent again before its result was received is not applied again: it answers that result ('earlier-run'), or 'outcome-unknown' if the clio process running it stopped; once received, it is a new run. " +
+		"The same batch sent again before its result was received is not applied again: it answers that result ('earlier-run'), or 'outcome-unknown' if that run stopped without one; once received, it is a new run. " +
 		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change, one read on a re-submit. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
 		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
@@ -162,10 +162,10 @@ public sealed class SchemaSyncTool(
 		SchemaSyncBatchTurn? turn = null;
 		if (batchJournal is not null && args?.Operations is not null) {
 			try {
-				turn = batchJournal.Begin(args, () => ended.Task);
+				string target = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = args.EnvironmentName });
+				turn = batchJournal.Begin(args, target, () => ended.Task);
 			}
-			catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException
-				or TimeoutException) {
+			catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
 				// The journal is a safeguard for a re-submit, not a condition of the batch: without it the batch runs
 				// as before, and the note says that a re-submit may apply it again.
 				logger.WriteWarning(
@@ -189,6 +189,18 @@ public sealed class SchemaSyncTool(
 				.ConfigureAwait(false),
 			_ => Answer(args, turn)
 		};
+	}
+
+	// Claims a result for this caller. A journal that cannot be written must not take a result the batch has.
+	private bool Claim(string key) {
+		try {
+			return batchJournal!.MarkReceived(key);
+		}
+		catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
+			logger.WriteWarning(
+				$"sync-schemas could not mark the batch's result as received: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+			return true;
+		}
 	}
 
 	/// <summary>Whether this instance keeps batches in the journal; false only where a test builds it without one.</summary>
@@ -235,11 +247,12 @@ public sealed class SchemaSyncTool(
 		catch (Exception) when (ended.Task.IsCompleted) {
 			// The batch threw and this caller gets the error, so nothing is left to hand back.
 			await turn.Run!.ConfigureAwait(false);
-			batchJournal!.MarkReceived(turn.Key);
+			Claim(turn.Key);
 			throw;
 		}
+		// This caller ran the batch, so it answers its result whether or not a re-submit got it too.
 		await turn.Run!.ConfigureAwait(false);
-		batchJournal!.MarkReceived(turn.Key);
+		Claim(turn.Key);
 		return response;
 	}
 
@@ -255,7 +268,8 @@ public sealed class SchemaSyncTool(
 		}
 		await wait.CancelAsync().ConfigureAwait(false);
 		SchemaSyncBatchOutcome outcome = await run.ConfigureAwait(false);
-		batchJournal!.MarkReceived(turn.Key);
+		// Every call that joined while the run went on answers its result: all of them were sent before it ended.
+		Claim(turn.Key);
 		return outcome.Response is not null
 			? WithEarlierRun(outcome.Response, startedUtc: null)
 			: OutcomeUnknownResponse(args, null, outcome.Failure);
@@ -264,10 +278,18 @@ public sealed class SchemaSyncTool(
 	// Another clio process runs the same batch: read its record until it ends, the process stops or the deadline.
 	private async Task<SchemaSyncResponse> WaitForOtherProcess(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
 		CancellationToken cancellationToken) {
-		DateTime giveUp = DateTime.UtcNow + ResponseDeadline;
-		while (DateTime.UtcNow < giveUp) {
+		System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+		while (waited.Elapsed < ResponseDeadline) {
 			await Task.Delay(OtherProcessPollInterval, cancellationToken).ConfigureAwait(false);
-			SchemaSyncBatchTurn now = batchJournal!.Poll(turn.Key);
+			SchemaSyncBatchTurn now;
+			try {
+				now = batchJournal!.Poll(turn.Key);
+			}
+			catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
+				logger.WriteWarning(
+					$"sync-schemas could not read the batch's record: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+				break;
+			}
 			if (now.Kind != SchemaSyncBatchTurnKind.WaitForOtherProcess) {
 				return Answer(args, now);
 			}
@@ -279,9 +301,17 @@ public sealed class SchemaSyncTool(
 	internal TimeSpan OtherProcessPollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
 	private static SchemaSyncResponse Answer(SchemaSyncArgs args, SchemaSyncBatchTurn turn) =>
-		turn.Kind == SchemaSyncBatchTurnKind.Result && turn.Response is not null
-			? WithEarlierRun(turn.Response, turn.StartedUtc)
-			: OutcomeUnknownResponse(args, turn.StartedUtc, null);
+		turn.Kind switch {
+			SchemaSyncBatchTurnKind.Result when turn.Response is not null => WithEarlierRun(turn.Response, turn.StartedUtc),
+			// Another call took the result while this one waited: this call applies nothing rather than run again.
+			SchemaSyncBatchTurnKind.ReceivedByAnother => new SchemaSyncResponse {
+				Success = false,
+				OutcomeUnknown = $"OUTCOME UNKNOWN — the same sync-schemas batch on '{args.EnvironmentName}' ended "
+					+ "while this call waited, and another call received its result. This call applied nothing. Read "
+					+ "what the batch names before sending it again: sending the same batch once more runs it as a new batch."
+			},
+			_ => OutcomeUnknownResponse(args, turn.StartedUtc, null)
+		};
 
 	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc) {
 		string started = startedUtc is { } at ? $" (started {at:yyyy-MM-dd HH:mm:ss} UTC)" : string.Empty;
@@ -305,7 +335,7 @@ public sealed class SchemaSyncTool(
 		Exception? failure) {
 		string started = startedUtc is { } at ? $" at {at:yyyy-MM-dd HH:mm:ss} UTC" : string.Empty;
 		string cause = failure is null
-			? "the clio process that ran it stopped before it recorded a result (for example, the MCP server was restarted)"
+			? "it stopped before it recorded a result (the clio process that ran it ended, for example when the MCP server was restarted, or the run failed)"
 			: $"it stopped with an error before it reported a result: {SensitiveErrorTextRedactor.Redact(failure.Message)}";
 		return new SchemaSyncResponse {
 			Success = false,

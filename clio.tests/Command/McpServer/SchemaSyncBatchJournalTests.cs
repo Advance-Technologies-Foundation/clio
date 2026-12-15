@@ -32,6 +32,8 @@ public sealed class SchemaSyncBatchJournalTests {
 	private IProcessLivenessProbe _liveness = null!;
 	private CountingSeedCommand _seed = null!;
 	private IToolCommandResolver _resolver = null!;
+	private IFileSecurityHardening _hardening = null!;
+	private ManualClock _clock = null!;
 
 	[SetUp]
 	public void SetUp() {
@@ -41,6 +43,8 @@ public sealed class SchemaSyncBatchJournalTests {
 		_seed = new CountingSeedCommand();
 		_resolver = Substitute.For<IToolCommandResolver>();
 		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("tenant-a");
+		_hardening = Substitute.For<IFileSecurityHardening>();
+		_clock = new ManualClock(new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero));
 		_resolver.Resolve<CreateDataBindingDbCommand>(Arg.Any<CreateDataBindingDbOptions>()).Returns(_seed);
 	}
 
@@ -216,6 +220,177 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	[Test]
+	[Description("GH-2118 review: the same environment name resolving to another site or user is another batch, so it never answers that caller with the old site's result.")]
+	public async Task SchemaSync_ShouldRunItsOwnBatch_WhenTheNameResolvesToAnotherTarget() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+		await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+		_seed.Release.Set();
+		WaitUntilRecorded(SeedGenres(), "finished");
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("tenant-b");
+
+		// Act
+		SchemaSyncResponse response = await Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		response.EarlierRun.Should().BeNull();
+		_seed.Invocations.Should().Be(2);
+	}
+
+	[Test]
+	[Description("GH-2118 review: the record holds only what the answer needs; the target identity, which carries the credential fingerprint, is neither in it nor in its name, and the record is made owner-only before its content is written.")]
+	public async Task SchemaSync_ShouldKeepNoSecretInTheRecord_AndMakeItOwnerOnly() {
+		// Arrange
+		const string secret = "Password=S3cr3t-Token-42";
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns($"http://site|Supervisor|{secret}");
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+
+		// Act
+		await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+
+		// Assert
+		string record = _fileSystem.AllFiles.Single(file => file.EndsWith(".json"));
+		record.Should().NotContain("S3cr3t");
+		string content = _fileSystem.File.ReadAllText(record);
+		content.Should().NotContain("S3cr3t").And.NotContain("Supervisor").And.NotContain("http://site");
+		JsonDocument.Parse(content).RootElement.EnumerateObject().Select(property => property.Name).Should()
+			.BeSubsetOf(["state", "process-id", "process-start-utc", "started-utc", "finished-utc", "response"]);
+		Received.InOrder(() => {
+			_hardening.HardenDirectory($"{Root}/sync-schemas-batches");
+			_hardening.HardenFile(Arg.Is<string>(path => path.EndsWith(".json.tmp")));
+		});
+	}
+
+	[Test]
+	[Description("GH-2118 review: on a Unix disk the record and its folder are readable by their owner only.")]
+	public async Task SchemaSync_ShouldWriteOwnerOnlyRecords_OnAUnixDisk() {
+		if (OperatingSystem.IsWindows()) {
+			Assert.Ignore("Unix permissions only; Windows relies on the per-user profile ACL.");
+		}
+		// Arrange
+		string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"clio-journal-{Guid.NewGuid():N}");
+		try {
+			SchemaSyncBatchJournal journal = new(new System.IO.Abstractions.FileSystem(), new FileSecurityHardening(),
+				new PassThroughGate(), _liveness, _clock, root, FirstProcess, ProcessStart);
+
+			// Act
+			await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+
+			// Assert
+			string folder = System.IO.Path.Combine(root, "sync-schemas-batches");
+			string record = System.IO.Directory.GetFiles(folder, "*.json").Single();
+			System.IO.File.GetUnixFileMode(record).Should().Be(System.IO.UnixFileMode.UserRead | System.IO.UnixFileMode.UserWrite);
+			System.IO.File.GetUnixFileMode(folder).Should().Be(
+				System.IO.UnixFileMode.UserRead | System.IO.UnixFileMode.UserWrite | System.IO.UnixFileMode.UserExecute);
+		}
+		finally {
+			_seed.Release.Set();
+			SpinWait.SpinUntil(() => _seed.Invocations == 1, TimeSpan.FromSeconds(10));
+			Thread.Sleep(200);
+			if (System.IO.Directory.Exists(root)) {
+				System.IO.Directory.Delete(root, recursive: true);
+			}
+		}
+	}
+
+	[Test]
+	[Description("GH-2118: a record older than the journal's lifetime, on its own clock, is swept; a younger one is kept.")]
+	public async Task SchemaSync_ShouldSweepRecords_OlderThanTheirLifetime() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+		await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+		_seed.Release.Set();
+		WaitUntilRecorded(SeedGenres(), "finished");
+		_clock.Now += SchemaSyncBatchJournal.RecordLifetime - TimeSpan.FromMinutes(1);
+		await Tool(Journal(SecondProcess), deadlineMs: 5000).SchemaSync(SeedGenres(genre: "Drama"));
+		int keptBeforeExpiry = RecordCount();
+		_clock.Now += TimeSpan.FromMinutes(2);
+
+		// Act
+		SchemaSyncResponse response = await Tool(Journal(SecondProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		keptBeforeExpiry.Should().Be(1, because: "the unreceived result is younger than its lifetime");
+		response.EarlierRun.Should().BeNull(because: "the expired record was swept, so the batch runs as new");
+		_seed.Invocations.Should().Be(3);
+	}
+
+	[Test]
+	[Description("GH-2118 review: two calls that joined the run while it went on both answer its result; the rows are inserted once.")]
+	public async Task SchemaSync_ShouldAnswerEveryCallThatJoinedTheRun() {
+		// Arrange
+		SchemaSyncBatchJournal journal = Journal(FirstProcess);
+		await Tool(journal, deadlineMs: 200).SchemaSync(SeedGenres());
+		Task<SchemaSyncResponse> one = Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+		Task<SchemaSyncResponse> two = Tool(journal, deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Act
+		_seed.Release.Set();
+		SchemaSyncResponse[] answers = await Task.WhenAll(one, two);
+
+		// Assert
+		_seed.Invocations.Should().Be(1);
+		answers.Should().AllSatisfy(answer => answer.EarlierRun.Should().NotBeNull());
+		RecordCount().Should().Be(0, because: "the result was received");
+	}
+
+	[Test]
+	[Description("GH-2118 review: once another process received the result, the process that ran the batch runs the same batch again as new; it keeps no stale result in memory.")]
+	public async Task SchemaSync_ShouldRunAgainInTheProcessThatRanIt_WhenAnotherProcessReceivedTheResult() {
+		// Arrange
+		SchemaSyncBatchJournal ranIt = Journal(FirstProcess);
+		await Tool(ranIt, deadlineMs: 200).SchemaSync(SeedGenres());
+		_seed.Release.Set();
+		WaitUntilRecorded(SeedGenres(), "finished");
+		SchemaSyncResponse received = await Tool(Journal(SecondProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Act
+		SchemaSyncResponse again = await Tool(ranIt, deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		received.EarlierRun.Should().NotBeNull();
+		again.EarlierRun.Should().BeNull();
+		_seed.Invocations.Should().Be(2);
+	}
+
+	[Test]
+	[Description("GH-2118 review: a clio restarted with the same process id (a container) does not wait on the record its predecessor left; the outcome is unknown.")]
+	public async Task SchemaSync_ShouldSayTheOutcomeIsUnknown_WhenTheRecordIsFromAnEarlierProcessWithTheSameId() {
+		// Arrange
+		_liveness.IsAlive(Arg.Any<int>(), Arg.Any<DateTimeOffset?>()).Returns(true);
+		await Tool(Journal(FirstProcess), deadlineMs: 200).SchemaSync(SeedGenres());
+
+		// Act
+		SchemaSyncResponse response = await Tool(Journal(FirstProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		response.OutcomeUnknown.Should().NotBeNull();
+		_seed.Invocations.Should().Be(1);
+	}
+
+	[Test]
+	[Description("GH-2118 review: a journal that fails after the batch ran does not take the result from its caller.")]
+	public async Task SchemaSync_ShouldAnswerTheResult_WhenTheJournalFailsAfterTheRun() {
+		// Arrange
+		_seed.Release.Set();
+		SchemaSyncBatchJournal real = Journal(FirstProcess);
+		ISchemaSyncBatchJournal failing = Substitute.For<ISchemaSyncBatchJournal>();
+		failing.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
+			.Returns(call => real.Begin(call.Arg<SchemaSyncArgs>(), call.Arg<string>(),
+				call.Arg<Func<Task<SchemaSyncBatchOutcome>>>()));
+		failing.MarkReceived(Arg.Any<string>()).Returns(_ => throw new TimeoutException("gate busy"));
+
+		// Act
+		SchemaSyncResponse response = await Tool(failing, deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		response.Success.Should().BeTrue();
+		response.Results.Should().ContainSingle();
+	}
+
+	private int RecordCount() => _fileSystem.AllFiles.Count(file => file.EndsWith(".json"));
+
+	[Test]
 	[NonParallelizable]
 	[Description("GH-2118: the container gives sync-schemas the batch journal, so the fix is on wherever the tool is built by clio.")]
 	public void SchemaSync_ShouldGetTheBatchJournal_FromTheContainer() {
@@ -248,7 +423,7 @@ public sealed class SchemaSyncBatchJournalTests {
 	public async Task SchemaSync_ShouldRunAndKeepTheOldAdvice_WhenTheJournalCannotBeWritten() {
 		// Arrange
 		ISchemaSyncBatchJournal broken = Substitute.For<ISchemaSyncBatchJournal>();
-		broken.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
+		broken.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
 			.Returns(_ => throw new System.IO.IOException("disk full"));
 
 		// Act
@@ -262,7 +437,7 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	private SchemaSyncBatchJournal Journal(int processId) =>
-		new(_fileSystem, new PassThroughGate(), _liveness, TimeProvider.System, Root, processId, ProcessStart);
+		new(_fileSystem, _hardening, new PassThroughGate(), _liveness, _clock, Root, processId, ProcessStart);
 
 	private SchemaSyncTool Tool(ISchemaSyncBatchJournal journal, int deadlineMs) {
 		ISchemaConvergenceService convergence = Substitute.For<ISchemaConvergenceService>();
@@ -273,7 +448,7 @@ public sealed class SchemaSyncBatchJournalTests {
 	}
 
 	private void WaitUntilRecorded(SchemaSyncArgs args, string state) {
-		string path = $"{Root}/sync-schemas-batches/{SchemaSyncBatchJournal.KeyOf(args)}.json";
+		string path = $"{Root}/sync-schemas-batches/{SchemaSyncBatchJournal.KeyOf(args, "tenant-a")}.json";
 		SpinWait.SpinUntil(() => _fileSystem.File.Exists(path)
 				&& _fileSystem.File.ReadAllText(path).Contains($"\"state\":\"{state}\""), TimeSpan.FromSeconds(10))
 			.Should().BeTrue(because: $"the record should reach the {state} state");
@@ -288,6 +463,11 @@ public sealed class SchemaSyncBatchJournalTests {
 				})
 			])
 		]);
+
+	private sealed class ManualClock(DateTimeOffset now) : TimeProvider {
+		public DateTimeOffset Now { get; set; } = now;
+		public override DateTimeOffset GetUtcNow() => Now;
+	}
 
 	private sealed class PassThroughGate : IInterprocessFileGate {
 		private readonly object _lock = new();

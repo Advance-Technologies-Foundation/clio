@@ -29,9 +29,12 @@ submit the same batch once more, unchanged. It is not applied again: the call wa
 every operation's result, `odata-model` and any OData warning, and an `earlier-run` note saying so.
 Seed rows without a `Name` or an `Id` are therefore inserted once.
 
-The same batch means the same environment, package and operations, as clio read them. A changed batch
-is a new run. clio keeps a run's result until a caller receives it (at most 24 hours), in a file under
-the clio home folder, so a clio process started after the one that ran the batch still answers it.
+The same batch means the same site and user the environment resolves to, and the same environment name,
+package and operations, as clio read them. A changed batch is a new run. clio keeps a run's result until
+a caller receives it (at most 24 hours), in a file under the clio home folder that only your user can
+read, so a clio process started after the one that ran the batch still answers it. The file holds the
+run's state and result, never credentials. Every call that joined the run while it went on gets its
+result.
 Once a caller has received the result, a failure included, the same batch is a new run, as the
 `resume-plan` describes.
 
