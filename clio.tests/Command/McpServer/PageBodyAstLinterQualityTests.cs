@@ -473,6 +473,8 @@ internal class PageBodyAstLinterQualityTests {
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; const f = { comparisonType: ESQ.comparison[kind] };")]
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; const f = { comparisonType: ESQ.comparison.equal.value };")]
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; ESQ.comparison.equal = sdk.ComparisonType.Equal; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3 } }; ESQ.comparison = { equal: sdk.ComparisonType.Equal }; const f = { comparisonType: ESQ.comparison.equal };")]
+	[TestCase("const ESQ = { comparison: { equal: 3 } }; ESQ.comparison.equal++; const f = { comparisonType: ESQ.comparison.equal };")]
 	[TestCase("const ESQ = { comparison: { equal: 3 } }; const f = { comparisonType: other.ESQ.comparison.equal };")]
 	[TestCase("const ESQ = { comparison: { equal: 3, ...{ equal: sdk.ComparisonType.Equal } } }; const f = { comparisonType: ESQ.comparison.equal };")]
 	[TestCase("const ESQ = { comparison: { equal: 3, equal: sdk.ComparisonType.Equal } }; const f = { comparisonType: ESQ.comparison.equal };")]
