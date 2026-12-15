@@ -2218,10 +2218,16 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
 			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
 			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			// The seeded page can carry a blank SysSchema checksum (get-page then reports none), and a blank
+			// parent-checksum is refused as an argument error before any conflict check. The "target package already
+			// holds a layer" refusal runs before the parent comparison, so any non-blank value reaches it.
+			string parentChecksum = string.IsNullOrWhiteSpace(byName.Editable.Checksum)
+				? "blank-checksum-placeholder"
+				: byName.Editable.Checksum;
 
 			// Act
 			PageUpdateResponse intoOwnPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
-				readDir, byName.Page.PackageUId, byName.Page.SchemaUId, byName.Page.PackageName, byName.Editable.Checksum);
+				readDir, byName.Page.PackageUId, byName.Page.SchemaUId, byName.Page.PackageName, parentChecksum);
 
 			// Assert
 			intoOwnPackage.Success.Should().BeFalse(because: "the page's own package already holds its layer");
