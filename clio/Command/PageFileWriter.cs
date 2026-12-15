@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text.RegularExpressions;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -38,13 +39,13 @@ public interface IPageFileWriter {
 /// <inheritdoc />
 public sealed class PageFileWriter : IPageFileWriter {
 
-	private const string ClioPagesDirectoryName = ".clio-pages";
+	private const string ClioPagesDirectoryName = PageTreeFiles.ClioPagesDirectoryName;
 
 	// Sibling of `.locks` at the `.clio-pages` root: every transient copy of a page tree lives under
 	// `.staging/{schema}/`, so the pages root itself never carries litter and a purge of one schema's
 	// residue is a WHOLE-SEGMENT match that cannot reach another schema's in-flight publication. The
 	// `.gitignore` written at the root already excludes it, `.locks` included.
-	private const string StagingDirectoryName = ".staging";
+	private const string StagingDirectoryName = PageTreeFiles.StagingDirectoryName;
 
 	// Platform client-unit schema names are alphanumeric + underscore. Validating before building the
 	// target directory keeps the destructive swap below contained inside `.clio-pages/`: a name that
@@ -107,11 +108,16 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string lockFilePath = _fileGate is null
 			? null
 			: PageBaselineStore.ResolveSchemaLockFilePath(_fileSystem, rootDir, schemaName);
+		// Before the gate, because taking it creates `.locks` and opens the lock file: a link at either would
+		// otherwise be followed before anything else is checked.
+		if (RefuseLinks(anchor, schemaName, schemaDir) is { } refused) {
+			return refused;
+		}
 		try {
 			return lockFilePath is null
-				? WritePageFilesUnderLock(response, schemaName, environmentName, uri, rootDir, schemaDir)
+				? WritePageFilesUnderLock(response, schemaName, environmentName, uri, anchor, schemaDir)
 				: _fileGate.Enter(lockFilePath,
-					() => WritePageFilesUnderLock(response, schemaName, environmentName, uri, rootDir, schemaDir));
+					() => WritePageFilesUnderLock(response, schemaName, environmentName, uri, anchor, schemaDir));
 		} catch (TimeoutException ex) {
 			return new PageGetResponse {
 				Success = false,
@@ -139,8 +145,14 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string schemaName,
 		string environmentName,
 		string uri,
-		string rootDir,
+		string anchor,
 		string schemaDir) {
+		// Again under the gate, right before the first write: another clio process cannot change the tree while
+		// the gate is held, so this is the state the writes below meet.
+		if (RefuseLinks(anchor, schemaName, schemaDir) is { } refused) {
+			return refused;
+		}
+		string rootDir = _fileSystem.Path.Combine(anchor, ClioPagesDirectoryName);
 		string stagingRoot = _fileSystem.Path.Combine(rootDir, StagingDirectoryName, schemaName);
 		// A short discriminator, not a full GUID: this segment is pure added depth against the Windows
 		// MAX_PATH budget of a workspace tree, and it only has to be unique among the leftovers of THIS
@@ -153,6 +165,7 @@ public sealed class PageFileWriter : IPageFileWriter {
 			// guarded by another schema's gate and may be in flight right now.
 			PurgeStagingResidue(stagingRoot);
 			_fileSystem.Directory.CreateDirectory(stagingDir);
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir]);
 		} catch (Exception ex) {
 			return new PageGetResponse {
 				Success = false,
@@ -165,8 +178,9 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string fetchedAt = DateTime.UtcNow.ToString("o");
 		PageBaselineInfo baseline = BuildBaseline(schemaName, environmentName, uri, response, fetchedAt);
 		try {
-			_fileSystem.File.WriteAllText(_fileSystem.Path.Combine(stagingDir, "body.js"), response.Raw.Body);
-			_fileSystem.File.WriteAllText(_fileSystem.Path.Combine(stagingDir, "bundle.json"),
+			// Created exclusively: the staging folder is new, so an entry already at either name is not ours.
+			PageTreeFiles.WriteNewFile(_fileSystem, _fileSystem.Path.Combine(stagingDir, "body.js"), response.Raw.Body);
+			PageTreeFiles.WriteNewFile(_fileSystem, _fileSystem.Path.Combine(stagingDir, "bundle.json"),
 				System.Text.Json.JsonSerializer.Serialize(response.Bundle));
 			// meta.json is the file every other page path reads, so it is written atomically even inside
 			// staging: a reader outside this gate (an older clio, a foreign tool) must never observe a
@@ -236,7 +250,11 @@ public sealed class PageFileWriter : IPageFileWriter {
 				return;
 			}
 			foreach (string leftover in _fileSystem.Directory.GetDirectories(stagingRoot)) {
-				TryDeleteDirectory(leftover);
+				// A link among the leftovers is not ours: clio only ever creates folders here. Deleting through it
+				// would empty whatever it points at, so it is left where it is.
+				if (!FileSystemLinks.IsLink(_fileSystem, leftover)) {
+					TryDeleteDirectory(leftover);
+				}
 			}
 		} catch {
 			// ignore — see above.
@@ -267,12 +285,25 @@ public sealed class PageFileWriter : IPageFileWriter {
 			if (!_fileSystem.Directory.Exists(rootDir)) {
 				_fileSystem.Directory.CreateDirectory(rootDir);
 			}
-			string gitignorePath = _fileSystem.Path.Combine(rootDir, ".gitignore");
+			string gitignorePath = _fileSystem.Path.Combine(rootDir, PageTreeFiles.GitIgnoreFileName);
 			if (!_fileSystem.File.Exists(gitignorePath)) {
-				_fileSystem.File.WriteAllText(gitignorePath, "*\n!.gitignore\n");
+				PageTreeFiles.WriteFileAtomically(_fileSystem, gitignorePath, "*\n!.gitignore\n", overwrite: false);
 			}
 		} catch {
 			// ignore — gitignore is best-effort hygiene; never block a successful get-page.
+		}
+	}
+
+	// Answers a failed response naming the link, or null when the schema's page tree has none.
+	private PageGetResponse RefuseLinks(string anchor, string schemaName, string schemaDir) {
+		try {
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, schemaName);
+			return null;
+		} catch (IOException ex) {
+			return new PageGetResponse {
+				Success = false,
+				Error = $"Failed to write page files to '{schemaDir}': {ex.Message}"
+			};
 		}
 	}
 

@@ -1025,13 +1025,17 @@ public sealed class PageSyncTool(
 		string schemaDir = PageBaselineStore.ResolveSchemaDirectory(fileSystem, rootDir, schemaName);
 		string bodyFile = fileSystem.Path.Combine(schemaDir, "body.js");
 		string metaFile = fileSystem.Path.Combine(schemaDir, "meta.json");
+		// Before the gate, because taking it creates `.locks` and opens the lock file; again under it, right
+		// before the writes. A link anywhere below the output directory fails the page (PageTreeFiles).
+		PageTreeFiles.RefuseLinks(fileSystem, anchor, schemaName);
 		// H-1: the verify read-back rewrites files a concurrent clio process may be reading, so the
 		// directory-create and both writes run under the schema's interprocess gate.
 		string? metaWarning = RunUnderSchemaGate(rootDir, schemaName, () => {
+			PageTreeFiles.RefuseLinks(fileSystem, anchor, schemaName);
 			fileSystem.Directory.CreateDirectory(schemaDir);
 			// A failed body write is the page's failure (it propagates out of the gate to SyncSinglePage's
 			// catch); a failed meta write is only a warning, because the save it describes already landed.
-			fileSystem.File.WriteAllText(bodyFile, body);
+			PageTreeFiles.WriteFileAtomically(fileSystem, bodyFile, body);
 			return WriteFreshMeta(metaFile, schemaName, environmentName, getResponse);
 		});
 		return (bodyFile, metaWarning);

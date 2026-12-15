@@ -74,6 +74,12 @@ lock states cost one SysPackage query.
 > else kept in that directory). Send the edit through `update-page` / `sync-pages`, or copy
 > it out first.
 >
+> **No links below the output directory.** get-page, update-page and sync-pages refuse a
+> symbolic link, junction or other reparse point at `.clio-pages`, `.staging`, `.locks`, the
+> schema directory, `.gitignore` or a page file, and name it in the error: a write through it
+> would land wherever it points. A `meta.json` that is a directory, device, FIFO or empty file
+> is not read. The output directory itself may be reached through a link.
+>
 > **`warnings` is optional.** A schema chain that the Creatio differ rejects fails get-page with
 > an error naming the page. One shape is read anyway so the page can be repaired: a
 > `viewConfigDiff` `insert` or `move` with a `parentName` but no `propertyName` (older clio
