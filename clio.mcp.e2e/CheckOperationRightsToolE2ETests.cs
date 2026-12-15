@@ -79,7 +79,7 @@ public sealed class CheckOperationRightsSandboxE2ETests : McpContractFixtureBase
 	[Test]
 	[AllureTag(CheckOperationRightsTool.ToolName)]
 	[AllureName("check-operation-rights answers each code on the sandbox environment")]
-	[Description("Calls check-operation-rights read-only against the configured sandbox environment for two known codes and, in a second call, a made-up one: the sandbox user may manage solutions, the codes come back in the order asked, and the site answers the unknown code with an error, which is success:false with no operations. Nothing is written.")]
+	[Description("Calls check-operation-rights read-only against the configured sandbox environment for two known codes and, in a second call, a made-up one: the sandbox user may manage solutions, the codes come back in the order asked, the lowercase spelling of a known code is refused (codes are case-sensitive), and the site answers the unknown code with an error, which is success:false with no operations. Nothing is written.")]
 	public async Task CheckOperationRights_Should_Answer_Each_Code_When_Sandbox_Is_Reachable() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -95,6 +95,7 @@ public sealed class CheckOperationRightsSandboxE2ETests : McpContractFixtureBase
 
 		// Act
 		OperationRightsResult known = await CallAsync(context, environmentName!, "CanManageSolution", "CanManageProcessDesign");
+		OperationRightsResult lowercase = await CallAsync(context, environmentName!, "canmanagesolution");
 		OperationRightsResult unknown = await CallAsync(context, environmentName!, "ClioE2ENoSuchOperation");
 
 		// Assert
@@ -104,10 +105,13 @@ public sealed class CheckOperationRightsSandboxE2ETests : McpContractFixtureBase
 			because: "the answer names each code in the order asked");
 		known.Operations["CanManageSolution"].Should().BeTrue(
 			because: "the sandbox user installs and pushes the packages the other sandbox tests use");
+		lowercase.Success.Should().BeFalse(
+			because: "the site matches operation codes case-sensitively, as the contract says");
+		lowercase.Operations.Should().BeNull();
 		unknown.Success.Should().BeFalse(
 			because: "the site answers an error, not false, for a code it does not know, as the contract says");
 		unknown.Operations.Should().BeNull(because: "a site error is never read as a false right");
-		unknown.Error.Should().NotBeNullOrWhiteSpace();
+		unknown.Error.Should().Contain("Access is denied", because: "the contract quotes the site's answer");
 	}
 
 	private static async Task<OperationRightsResult> CallAsync(ArrangeContext context, string environmentName,

@@ -1241,7 +1241,7 @@ What the environment's own user may do. Theme rights are read by `check-theming-
   answers `{ success, operations: { <code>: true|false } }` through `RightsService.GetCanExecuteOperation`, so a
   caller learns before a write whether the site would refuse it for want of a right. A site error (an error body,
   a `null` answer) is `success: false` with `error`, never a `false` value. The site answers a code it does not
-  know with an error ("Access is denied"), so one misspelled code fails the whole call. Malformed codes (a code is a letter followed by 1 to 63 letters, digits or underscores)
+  know with an error ("Access is denied"), so one misspelled code fails the whole call. Codes are case-sensitive. Malformed codes (a code is a letter followed by 1 to 63 letters, digits or underscores)
   are refused before the site is asked.
 
 ## Prompt Layer: What The AI Gets Beyond Raw Tools

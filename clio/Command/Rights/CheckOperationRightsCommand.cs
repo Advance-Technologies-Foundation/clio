@@ -29,15 +29,23 @@ public class CheckOperationRightsCommand : Command<CheckOperationRightsOptions>
 	private static readonly Regex CodePattern = new(@"\A[A-Za-z][A-Za-z0-9_]{1,63}\z", RegexOptions.CultureInvariant,
 		TimeSpan.FromMilliseconds(100));
 
+	/// <summary>
+	/// The time one call may take for all its codes together: inside the parent's kill of a worker call, so a slow
+	/// site ends as a structured failure, not a killed worker. As <c>odata-delete</c> bounds its call.
+	/// </summary>
+	internal static readonly TimeSpan CallBudget = TimeSpan.FromSeconds(100);
+
 	private readonly ICreatioRightsClient _rightsClient;
 	private readonly ILogger _logger;
+	private readonly TimeProvider _clock;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="CheckOperationRightsCommand"/> class.
 	/// </summary>
-	public CheckOperationRightsCommand(ICreatioRightsClient rightsClient, ILogger logger) {
+	public CheckOperationRightsCommand(ICreatioRightsClient rightsClient, ILogger logger, TimeProvider? clock = null) {
 		_rightsClient = rightsClient;
 		_logger = logger;
+		_clock = clock ?? TimeProvider.System;
 	}
 
 	/// <summary>
@@ -72,11 +80,13 @@ public class CheckOperationRightsCommand : Command<CheckOperationRightsOptions>
 		if (refusal is not null) {
 			throw new ArgumentException(refusal, nameof(codes));
 		}
-		CreatioRequestOptions requestOptions = new();
-		// Creatio matches operation codes without regard to case, so two spellings are one question; the first
-		// spelling names it in the answer.
-		Dictionary<string, bool> rights = new(StringComparer.OrdinalIgnoreCase);
-		foreach (string code in codes.Distinct(StringComparer.OrdinalIgnoreCase)) {
+		// One deadline for every code: each request's timeout is cut to what is left, and a request that would start
+		// after it is not sent (TimeoutException), so the call answers success:false in time.
+		CreatioRequestOptions requestOptions = new() { Deadline = new RequestDeadline(CallBudget, _clock) };
+		// The site matches operation codes case-sensitively (a lowercase known code is refused), so only an exact
+		// repeat is the same question.
+		Dictionary<string, bool> rights = new(StringComparer.Ordinal);
+		foreach (string code in codes.Distinct(StringComparer.Ordinal)) {
 			// A reply without the answer throws: "the site did not answer" must never read as "no right".
 			rights[code] = _rightsClient.GetCanExecuteOperationOrThrow(code, requestOptions);
 		}

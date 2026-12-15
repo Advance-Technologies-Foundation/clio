@@ -228,19 +228,50 @@ public class CheckOperationRightsToolTests {
 	}
 
 	[Test]
-	[Description("Codes that differ only in case are one question, since Creatio matches codes without regard to case; the first spelling names it.")]
-	public void CheckOperationRights_ShouldAskOnce_ForCodesThatDifferOnlyInCase() {
+	[Description("Codes that differ only in case are separate questions, because the site matches codes case-sensitively.")]
+	public void CheckOperationRights_ShouldAskEachSpelling_ForCodesThatDifferOnlyInCase() {
 		// Arrange
 		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
-		rights.GetCanExecuteOperationOrThrow(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("canManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(false);
 
 		// Act
 		string json = JsonSerializer.Serialize(tool.CheckOperationRights(
-			new CheckOperationRightsArgs("dev", ["canManageSolution", "CanManageSolution", "CANMANAGESOLUTION"])));
+			new CheckOperationRightsArgs("dev", ["CanManageSolution", "canManageSolution"])));
 
 		// Assert
-		json.Should().Be("{\"success\":true,\"operations\":{\"canManageSolution\":true}}");
-		rights.ReceivedWithAnyArgs(1).GetCanExecuteOperationOrThrow(default!, default!);
+		json.Should().Be("{\"success\":true,\"operations\":{\"CanManageSolution\":true,\"canManageSolution\":false}}");
+		rights.ReceivedWithAnyArgs(2).GetCanExecuteOperationOrThrow(default!, default!);
+	}
+
+	[Test]
+	[Description("The codes share one 100-second deadline: once a slow site has used it up, the next code is not asked and the call answers success:false in time, instead of outliving the parent's kill of the worker.")]
+	public void CheckOperationRights_ShouldFail_WhenTheCallDeadlineIsSpent() {
+		// Arrange
+		SteppingClock clock = new();
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		List<int> timeouts = [];
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => {
+				timeouts.Add(call.ArgAt<int>(2));
+				clock.Advance(TimeSpan.FromSeconds(60));
+				return "{\"GetCanExecuteOperationResult\":true}";
+			});
+		CreatioRightsClient client = new(applicationClient,
+			new ServiceUrlBuilder(new EnvironmentSettings { Uri = "http://localhost" }));
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient _) = CreateTool(client, clock);
+
+		// Act
+		OperationRightsResult result = tool.CheckOperationRights(
+			new CheckOperationRightsArgs("dev", ["CanDo1", "CanDo2", "CanDo3"]));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the third code would start after the 100-second budget");
+		result.Operations.Should().BeNull();
+		result.Error.Should().Contain("time limit of 100 s is spent");
+		timeouts.Should().Equal([100_000, 40_000],
+			because: "each request's timeout is cut to what is left of the call's budget");
 	}
 
 	[Test]
@@ -307,9 +338,9 @@ public class CheckOperationRightsToolTests {
 	}
 
 	private static (CheckOperationRightsTool tool, IToolCommandResolver resolver, ICreatioRightsClient rights)
-		CreateTool(ICreatioRightsClient? client = null) {
+		CreateTool(ICreatioRightsClient? client = null, TimeProvider? clock = null) {
 		ICreatioRightsClient rights = client ?? Substitute.For<ICreatioRightsClient>();
-		CheckOperationRightsCommand resolvedCommand = new(rights, Substitute.For<ILogger>());
+		CheckOperationRightsCommand resolvedCommand = new(rights, Substitute.For<ILogger>(), clock);
 		CheckOperationRightsCommand defaultCommand = new(Substitute.For<ICreatioRightsClient>(), Substitute.For<ILogger>());
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		resolver.Resolve<CheckOperationRightsCommand>(Arg.Any<EnvironmentOptions>()).Returns(resolvedCommand);
@@ -317,5 +348,15 @@ public class CheckOperationRightsToolTests {
 			.Returns(Substitute.For<ICreatioVersionChecker>());
 		CheckOperationRightsTool tool = new(defaultCommand, Substitute.For<ILogger>(), resolver);
 		return (tool, resolver, rights);
+	}
+
+	private sealed class SteppingClock : TimeProvider {
+		private long _ticks;
+
+		public void Advance(TimeSpan by) => _ticks += by.Ticks;
+
+		public override long GetTimestamp() => _ticks;
+
+		public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 	}
 }

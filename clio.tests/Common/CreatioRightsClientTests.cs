@@ -98,7 +98,8 @@ public class CreatioRightsClientTests {
 		act.Should().Throw<InvalidOperationException>()
 			.Which.Message.Should().StartWith(
 				"The response from http://localhost/0/rest/RightsService/GetCanExecuteOperation carries no answer: ")
-			.And.Contain(previewPart);
+			.And.Contain(previewPart)
+			.And.NotContain("abc.def.ghi", because: "a token in the reply is redacted before it is shown");
 	}
 
 	[Test]

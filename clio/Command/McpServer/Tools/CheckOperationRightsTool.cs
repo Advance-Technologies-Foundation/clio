@@ -37,7 +37,7 @@ public sealed class CheckOperationRightsTool(
 		+ "Returns { success, operations: { <code>: true|false }, error? }; false means the user may not execute it. "
 		+ "A site error returns success:false, never false values; the site also answers a code it does not know "
 		+ "with an error (Access is denied), so check the spelling when one fails the call. "
-		+ "1 to 20 codes per call, matched without regard to case; each code is a "
+		+ "1 to 20 codes per call; codes are case-sensitive, and an exact repeat is asked once. Each code is a "
 		+ "letter followed by 1 to 63 letters, digits or underscores.")]
 	public OperationRightsResult CheckOperationRights(
 		[Description("Parameters: environment-name (required); codes (required, 1-20 system operation codes).")]
