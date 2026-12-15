@@ -2188,20 +2188,32 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			// Assert
 			exact.Success.Should().BeTrue(because: $"the layer exists. Error: {exact.Error}");
 			exact.Page.SchemaUId.Should().Be(byName.Page.SchemaUId, because: "the exact read names the layer it read");
-			// get-page by name returns the design-package layer as raw.body, or a GENERATED empty body when the design
-			// package holds no layer yet (the seeded page on TeamCity), while page.schemaUId is the top layer. Only
-			// when the two are the same layer can the bodies be compared; otherwise the top layer's own body summary
-			// is the by-name witness of that layer.
-			bool editableIsTopLayer = byName.Editable.EditableSchemaExists
+			// get-page by name returns the design-package layer as raw.body (and builds page.ownBodySummary from it), or
+			// a GENERATED empty body when the design package holds no layer yet (the seeded page on TeamCity), while
+			// page.schemaUId is the top layer. Each case has its own by-name witness of the layer read exactly.
+			bool editableExists = byName.Editable.EditableSchemaExists;
+			bool editableIsTopLayer = editableExists
 				&& string.Equals(byName.Editable.EditableSchemaUId, byName.Page.SchemaUId, StringComparison.OrdinalIgnoreCase);
 			if (editableIsTopLayer) {
 				exact.Raw.Body.Should().Be(nameBody,
 					because: "for a page edited in its own package the exact layer is the editable layer get-page resolved");
 				exact.Editable.Checksum.Should().Be(byName.Editable.Checksum, because: "it is the same SysSchema row");
-			} else {
+			} else if (!editableExists) {
+				// No editable layer: page.ownBodySummary describes the top layer itself.
 				exact.Raw.Body.Length.Should().Be(byName.Page.OwnBodySummary.BodyLength,
 					because: "the exact read returns the top layer's own stored body, not the body generated for the "
 						+ "design package");
+				exact.Page.OwnBodySummary.Should().BeEquivalentTo(byName.Page.OwnBodySummary,
+					because: "both summaries describe the same stored top layer");
+			} else {
+				// The editable layer is not the top one: nothing by name describes the top layer's body, so the exact
+				// read of the editable layer is what must match the by-name raw body and checksum.
+				PageGetResponse exactEditable = await GetExactLayerAsync(arrangeContext, page,
+					byName.Editable.EditableSchemaUId, byName.Page.DesignPackageName, environmentName, exactDir);
+				exactEditable.Success.Should().BeTrue(because: $"the editable layer exists. Error: {exactEditable.Error}");
+				exactEditable.Raw.Body.Should().Be(nameBody,
+					because: "the exact read of the editable layer returns the body get-page resolved by name");
+				exactEditable.Editable.Checksum.Should().Be(byName.Editable.Checksum, because: "it is the same SysSchema row");
 			}
 			exact.Files.Should().BeNull(because: "an exact read writes no files");
 			Directory.EnumerateFileSystemEntries(exactDir, "*", SearchOption.AllDirectories).Should().BeEmpty(
