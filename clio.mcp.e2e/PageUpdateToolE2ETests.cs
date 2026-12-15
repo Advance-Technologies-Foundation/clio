@@ -2225,7 +2225,8 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 
 			// Assert
 			intoOwnPackage.Success.Should().BeFalse(because: "the page's own package already holds its layer");
-			intoOwnPackage.Conflict.Should().BeTrue(because: "the refusal travels as a machine-readable conflict");
+			intoOwnPackage.Conflict.Should().BeTrue(
+				because: $"the refusal travels as a machine-readable conflict. Error: {intoOwnPackage.Error}");
 			intoOwnPackage.ConflictDetails.Reason.Should().Be("schema-created-externally",
 				because: "a guarded create never writes into an existing schema");
 			intoOwnPackage.Error.Should().Contain("Nothing was written", because: "the caller must know nothing was created");
