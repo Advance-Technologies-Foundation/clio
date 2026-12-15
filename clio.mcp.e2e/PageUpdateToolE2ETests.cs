@@ -2187,7 +2187,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 
 			// Assert
 			exact.Success.Should().BeTrue(because: $"the layer exists. Error: {exact.Error}");
-			exact.Raw.Body.Should().Be(nameBody,
+			// On TeamCity the by-name read returned this layer with LF and the exact read with CRLF (build 16438753);
+			// the content is what must match.
+			exact.Raw.Body.ReplaceLineEndings("\n").Should().Be(nameBody.ReplaceLineEndings("\n"),
 				because: "for a page edited in its own package the exact layer is the editable layer get-page resolved");
 			exact.Editable.Checksum.Should().Be(byName.Editable.Checksum, because: "it is the same SysSchema row");
 			exact.Files.Should().BeNull(because: "an exact read writes no files");
