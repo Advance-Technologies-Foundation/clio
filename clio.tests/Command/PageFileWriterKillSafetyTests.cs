@@ -150,7 +150,8 @@ public sealed class PageFileWriterKillSafetyTests {
 	[Description("get-page must clear staging residue left by an interrupted run of the SAME schema, and must not touch residue belonging to another schema whose name it merely starts with.")]
 	public void WritePageFiles_ShouldPurgeOnlyItsOwnSchemaResidue_WhenAPreviousRunWasInterrupted() {
 		// Arrange — residue of this schema's own interrupted run, and of a sibling whose name is a prefix of it.
-		string ownResidue = _fileSystem.Path.Combine(_stagingDir, SchemaName, "interrupted", "body.js");
+		// A name clio gives a staging folder (8 hex digits): the purge deletes nothing else.
+		string ownResidue = _fileSystem.Path.Combine(_stagingDir, SchemaName, "1a2b3c4d", "body.js");
 		string siblingResidue = _fileSystem.Path.Combine(_stagingDir, SiblingSchemaName, "in-flight", "body.js");
 		_fileSystem.AddFile(ownResidue, new MockFileData("half-published by a killed worker"));
 		_fileSystem.AddFile(siblingResidue, new MockFileData("another schema's publication, in flight right now"));

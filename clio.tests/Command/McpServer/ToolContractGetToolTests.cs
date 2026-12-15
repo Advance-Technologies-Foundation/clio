@@ -2212,7 +2212,7 @@ public sealed class ToolContractGetToolTests {
 		residentDescription.Should().Contain("MCP SERVER host",
 			because: "a remote client reading only tools/list must still learn the returned paths are not on its own filesystem");
 		residentDescription.Should().Contain("Destructive=false",
-			because: "the recursive delete is confined to the clio-owned .clio-pages scratch tree, and the payload's Destructive=false is only defensible if the description says so");
+			because: "the replacement is confined to the clio-owned .clio-pages scratch tree, and the payload's Destructive=false is only defensible if the description says so");
 	}
 
 	[Test]

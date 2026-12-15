@@ -242,6 +242,11 @@ DESCRIPTION
 	--force, the write proceeds unchecked and the response warns that detection
 	did not run and why.
 
+	A meta.json, or a folder of its .clio-pages tree, that is a symbolic link,
+	junction or other reparse point is not read or rewritten, and neither is a
+	meta.json that is a directory, device, FIFO or empty file; the response warns
+	that detection did not run and names the path.
+
 	With --target-package-uid or --target-schema-uid, the on-disk baseline applies
 	only when the target resolves to the page it was captured for: the same editable
 	schema, or, when get-page recorded no editable schema yet, the same design
