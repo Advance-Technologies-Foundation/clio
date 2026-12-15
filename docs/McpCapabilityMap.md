@@ -573,6 +573,12 @@ This area gives the AI a clean application-level view of the platform.
   Remove a section from an existing application; returns the deleted-section readback.
 - `list-app-sections`
   List the sections of an existing installed application.
+- `check-operation-rights`
+  Read-only: for 1 to 20 system operation codes (for example `CanManageSolution`, `CanManageProcessDesign`),
+  answers `{ success, operations: { <code>: true|false } }` through `RightsService.GetCanExecuteOperation`, so a
+  caller learns before a write whether the site would refuse it for want of a right. A code the site does not
+  know also reads `false`. Malformed codes (a code is a letter followed by 1 to 63 letters, digits or underscores)
+  are refused before the site is asked.
 - `delete-app`
   Uninstall an application by name or code.
 - `install-application`
@@ -1392,6 +1398,7 @@ All lifecycle tools now declare explicit safety metadata (`ReadOnly`, `Destructi
 - `update-theme`
 - `delete-theme`
 - `check-theming-access`
+- `check-operation-rights`
 
 ### 4. Mixed response shapes
 
