@@ -353,6 +353,27 @@ public sealed class PageSmokeToolTests {
 		seen.RecordId.Should().BeNull(because: "a list page takes no record");
 		modes.DidNotReceiveWithAnyArgs().Resolve(default(string));
 		resolver.DidNotReceive().Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>());
+		}
+
+		[Test]
+		[Description("An explicit mode with stray spaces and capitals is trimmed before routing, so ' List ' opens the list route and not the form.")]
+		public async Task Run_Should_Trim_An_Explicit_Mode_Before_Routing() {
+			// Arrange
+			IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+			IPageSmokeRunner runner = Substitute.For<IPageSmokeRunner>();
+			PageSmokeRequest seen = null;
+			runner.RunAsync(Arg.Do<PageSmokeRequest>(request => seen = request), Arg.Any<CancellationToken>())
+				.Returns(new PageSmokeResult { Success = true, Ready = true });
+			resolver.Resolve<IPageSmokeRunner>(Arg.Any<EnvironmentOptions>()).Returns(runner);
+			PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser());
+
+			// Act
+			PageSmokeResponse response = await tool.Run(Args(page: "ConfActivityLog_ListPage", mode: " List "));
+
+			// Assert
+			response.Success.Should().BeTrue(because: "the runner succeeded");
+			seen.Mode.Should().Be(PageSmokeModes.List, because: "the padded, capitalised mode is read as list");
+			seen.RecordId.Should().BeNull(because: "a list page takes no record");
 	}
 
 	[Test]

@@ -69,6 +69,51 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 			because: "the refusal names the rule");
 	}
 
+	[Test]
+	[Category("McpE2E.NoEnvironment")]
+	[Description("An explicit list mode with a record id is refused through clio-run before any environment or browser is touched, because a list page takes no record.")]
+	[AllureTag(ToolName)]
+	[AllureName("page-smoke refuses a record with an explicit list mode")]
+	public async Task PageSmoke_Should_Refuse_A_Record_With_An_Explicit_List_Mode() {
+		// Arrange
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+
+		// Act
+		JsonElement response = await RunAsync(arrange, new Dictionary<string, object?> {
+			["environment-name"] = "no-such-environment",
+			["page"] = TaskListPage,
+			["mode"] = "list",
+			["record-id"] = "00000000-0000-0000-0000-000000000001"
+		});
+
+		// Assert
+		response.GetProperty("success").GetBoolean().Should().BeFalse(because: "a list page takes no record");
+		response.GetProperty("error").GetString().Should().Contain("record-id applies only to a form page",
+			because: "the refusal names the rule");
+	}
+
+	[Test]
+	[Category("McpE2E.NoEnvironment")]
+	[Description("A mode other than form or list is refused through clio-run before any environment or browser is touched, so a typo never opens the wrong route.")]
+	[AllureTag(ToolName)]
+	[AllureName("page-smoke refuses an unknown mode")]
+	public async Task PageSmoke_Should_Refuse_An_Unknown_Mode() {
+		// Arrange
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+
+		// Act
+		JsonElement response = await RunAsync(arrange, new Dictionary<string, object?> {
+			["environment-name"] = "no-such-environment",
+			["page"] = TaskFormPage,
+			["mode"] = "grid"
+		});
+
+		// Assert
+		response.GetProperty("success").GetBoolean().Should().BeFalse(because: "grid is not a page kind");
+		response.GetProperty("error").GetString().Should().Contain("mode must be form or list.",
+			because: "the refusal names the two page kinds");
+	}
+
 	// A page with the Freedom UI DOM contract page-smoke reads (crt-root, the page outlet, named crt-* controls, a hidden
 	// loading mask). Its Run button navigates, logs a console error and throws, so a click has something to report.
 	private const string StubShellPage = """
