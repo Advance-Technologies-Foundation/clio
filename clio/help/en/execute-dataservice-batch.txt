@@ -18,7 +18,7 @@ response deadline (CLIO_MCP_RESPONSE_DEADLINE_SECONDS, 45 s by default) less
 5 s, at most 100 s; 40 s by default and in an MCP worker. A part that would
 start with too little of the budget left (for the first part, only after a
 wait for another call on the environment), or after the caller cancelled, is
-not sent. A part
+not sent; a cancel does not abort the part in flight. A part
 with no answer is unknown (the site may still be writing it); the rows after
 it are not sent and are reported failed with "not sent: part K ...". clio
 reads back the inserts of that part once; a row found is completed, a row not

@@ -144,7 +144,9 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	private const string Unknown = "unknown";
 	private const string InsertOperation = "insert";
 	private const string Advice = "Rows go in parts of 20, each part at most once, without retry; rows marked not sent were not submitted. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
-	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
+	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id.";
+	private const string NotSentAfterUnknownAdvice =
+		"Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
 	private readonly TimeProvider _time = time ?? TimeProvider.System;
 	private readonly TimeSpan _budget =
 		ResolveBudget(responseDeadline ?? Clio.Command.McpServer.Tools.McpProgressHeartbeat.DefaultResponseDeadline);
@@ -185,7 +187,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			int count = Math.Min(PartSize, operations.Count - first);
 			notSentReason ??= ReasonNotToStart(part, Left(), spentBeforeStart, cancellationToken);
 			if (notSentReason is not null) {
-				MarkNotSent(run, first, count, notSentReason);
+				MarkNotSent(run, first, count, notSentReason,
+					unknownPart is null ? NotSentAdvice : NotSentAfterUnknownAdvice);
 				continue;
 			}
 			TimeSpan timeout = Min(PartTimeoutCap, Left() - PartReserve);
@@ -200,7 +203,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 				+ "send it again after the unknown rows are settled";
 			partFinished?.Invoke($"part {part + 1} of {partCount} left rows unknown; the rows after it are not sent");
 		}
-		if (unknownPart is (int unknownFirst, int unknownCount)) {
+		// A cancelled caller no longer waits for the answer, so the read-back is skipped and its rows stay unknown.
+		if (unknownPart is (int unknownFirst, int unknownCount) && !cancellationToken.IsCancellationRequested) {
 			ReadBackInserts(run, unknownFirst, unknownCount, Left);
 		}
 		DataServiceBatchItemResult[] results = WithDiagnostics(run);
@@ -209,12 +213,12 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		return new(completed == operations.Count, completed, failed, results.Length - completed - failed, results, Advice);
 	}
 
-	// Why part number part (0-based) is not sent, or null when it may start.
+	// Why part number part (0-based) is not sent, or null when it may start. It is asked only while no earlier part
+	// left rows unknown, so its reasons send the row again without waiting for anything.
 	private string ReasonNotToStart(int part, TimeSpan left, TimeSpan spentBeforeStart,
 		CancellationToken cancellationToken) {
 		if (cancellationToken.IsCancellationRequested) {
-			return $"not sent: the call was cancelled before part {part + 1}; "
-				+ "send it again after the unknown rows are settled";
+			return $"not sent: the call was cancelled before part {part + 1}; send it again";
 		}
 		// Part 1 needs the same room as any part, capped at the budget less 1 s: a short budget still writes and never
 		// answers "not sent" for every row, and a part never starts with a wait too short for rows that start
@@ -226,14 +230,13 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		return part == 0 && spentBeforeStart > TimeSpan.Zero
 			? $"not sent: waiting {spentBeforeStart.TotalSeconds:0} s for another call on this environment left too "
 				+ $"little of the call's {_budget.TotalSeconds:0} s budget for part 1; send it again"
-			: $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
-				+ "send it again after the unknown rows are settled";
+			: $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; send it again";
 	}
 
-	private static void MarkNotSent(BatchRun run, int first, int count, string reason) {
+	private static void MarkNotSent(BatchRun run, int first, int count, string reason, string advice) {
 		for (int index = first; index < first + count; index++) {
 			run.Results[index] = new(index, run.Operations[index].RecordId, Failed, null, reason);
-			run.RowAdvice[index] = NotSentAdvice;
+			run.RowAdvice[index] = advice;
 		}
 	}
 
@@ -366,6 +369,9 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 
 	// An HttpClient timeout surfaces as a TaskCanceledException, often wrapped ("One or more errors occurred. (A task
 	// was canceled.)").
+	// The request is not tied to the caller's token: a cancel takes effect between parts and never aborts a part in
+	// flight, whose rows would be left unknown either way. A cancellation the client throws is therefore its own
+	// timeout.
 	private static bool IsTimeout(Exception exception) {
 		for (Exception current = exception; current is not null; current = current.InnerException) {
 			if (current is OperationCanceledException or TimeoutException) {

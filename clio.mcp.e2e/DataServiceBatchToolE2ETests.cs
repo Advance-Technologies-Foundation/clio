@@ -114,7 +114,9 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 				["args"] = new Dictionary<string, object?> { ["environment-name"] = environmentName, ["operations"] = deletes }
 			}, arrange.CancellationTokenSource.Token);
 		}
-		EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(cleanup).CompletedCount.Should().Be(60,
-			because: "the cleanup must delete every test City it inserted");
+		cleanup!.IsError.Should().NotBeTrue(because: "the cleanup call itself must succeed before its count is read");
+		DataServiceBatchResult deleted = EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(cleanup);
+		deleted.CompletedCount.Should().Be(60,
+			because: $"the cleanup must delete every test City it inserted: {deleted.Items.FirstOrDefault(item => item.State != "completed")?.Error}");
 	}
 }

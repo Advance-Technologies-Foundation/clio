@@ -149,6 +149,7 @@ public sealed class DataServiceBatchPartsTests {
 			because: "a timeout is named, with its length, and not reported as \"A task was canceled\"");
 		result.Items.Skip(40).Should().OnlyContain(item => item.State == "failed"
 			&& item.Error == "not sent: part 2 timed out before it; send it again after the unknown rows are settled"
+			&& item.Diagnostic.RetryAdvice.EndsWith("once the unknown rows are settled.")
 			&& item.Diagnostic.WriteAttempted == false);
 		(result.CompletedCount, result.FailedCount, result.UnknownCount).Should().Be((20, 20, 20));
 		result.Success.Should().BeFalse();
@@ -204,8 +205,11 @@ public sealed class DataServiceBatchPartsTests {
 
 		// Assert
 		_sent.Should().HaveCount(2, because: "26 s left is too little to start a part safely");
+		result.UnknownCount.Should().Be(0, because: "both parts sent were answered in full");
 		result.Items.Skip(40).Should().OnlyContain(item => item.State == "failed"
-			&& item.Error.StartsWith("not sent: the call's 100 s budget ran out before part 3"));
+			&& item.Error == "not sent: the call's 100 s budget ran out before part 3; send it again"
+			&& item.Diagnostic.RetryAdvice == "Nothing was sent for this row. Send it again, with the same record-id.",
+			because: "no row is unknown, so a resend has nothing to wait for");
 	}
 
 	[Test]
@@ -385,8 +389,57 @@ public sealed class DataServiceBatchPartsTests {
 		_sent.Should().ContainSingle();
 		result.Items.Take(20).Should().OnlyContain(item => item.State == "completed");
 		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
-			&& item.Error == "not sent: the call was cancelled before part 2; send it again after the unknown rows are settled"
+			&& item.Error == "not sent: the call was cancelled before part 2; send it again"
+			&& item.Diagnostic.RetryAdvice == "Nothing was sent for this row. Send it again, with the same record-id."
 			&& !item.Diagnostic.WriteAttempted);
+	}
+
+	[Test]
+	[Description("A cancel while a part is in flight does not abort it: the part's own timeout is reported as a timeout, no further part is sent and the read-back is skipped for the caller who left.")]
+	public void Execute_ShouldReportThePartTimeout_AndSkipTheReadBack_WhenCancelledDuringAPart() {
+		// Arrange
+		using CancellationTokenSource cancel = new();
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 40).Select(_ => Insert()).ToArray();
+		AnswerParts(body => { cancel.Cancel(); return TimeOut(TimeSpan.FromSeconds(60))(body); });
+		AnswerSelects(_ => Rows());
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations, cancellationToken: cancel.Token);
+
+		// Assert
+		_sent.Should().ContainSingle(because: "the cancel stops the call before part 2");
+		_selects.Should().BeEmpty(because: "nobody waits for a read-back after a cancel");
+		result.Items.Take(20).Should().OnlyContain(item => item.State == "unknown"
+			&& item.Error.StartsWith("No answer from the site within 60 s for part 1"),
+			because: "the request is not tied to the token, so what it throws is its own timeout");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
+			&& item.Error == "not sent: part 1 timed out before it; send it again after the unknown rows are settled",
+			because: "the unknown part, not the cancel, is what the resend has to wait for");
+	}
+
+	[Test]
+	[Description("A read-back that does not answer with rows settles nothing: a failed select, a malformed answer and a spent budget all leave the inserts unknown.")]
+	[TestCase("{\"success\":false,\"rows\":[]}", 60)]
+	[TestCase("not json", 60)]
+	[TestCase("throws", 60)]
+	[TestCase("never sent", 100)]
+	public void Execute_ShouldLeaveInsertsUnknown_WhenTheReadBackSettlesNothing(string selectAnswer, int partTakesSeconds) {
+		// Arrange
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 5).Select(_ => Insert()).ToArray();
+		AnswerParts(TimeOut(TimeSpan.FromSeconds(partTakesSeconds)));
+		AnswerSelects(_ => selectAnswer == "throws"
+			? throw new InvalidOperationException("Synthetic select failure")
+			: selectAnswer);
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations);
+
+		// Assert
+		_selects.Should().HaveCount(selectAnswer == "never sent" ? 0 : 1,
+			because: "a select goes out only while some of the budget is left");
+		result.Items.Should().OnlyContain(item => item.State == "unknown"
+			&& item.Error.StartsWith("No answer from the site within 60 s for part 1"),
+			because: "only a select that returns the row may settle it");
 	}
 
 	[Test]
