@@ -381,16 +381,47 @@
     },
     {
       "id": "marketing",
-      "option": "Marketing (sequences, email templates, printables)",
+      "option": "Marketing (email templates)",
       "label": "component:marketing",
       "color": "c5def5",
-      "description": "Marketing sequences, email templates and printables",
+      "description": "Marketing email templates",
       "owners": [],
       "paths": [
+        "clio/Command/McpServer/Tools/EmailTemplateTool.cs"
+      ]
+    },
+    {
+      "id": "sales",
+      "option": "Sales (sequences: context and participant enrollment)",
+      "label": "component:sales",
+      "color": "c5def5",
+      "description": "Sales sequences: their context and participant enrollment",
+      "owners": [],
+      "paths": [
+        "clio/Command/SequenceContextCommand.cs",
+        "clio/Command/SequenceEnrollmentCommand.cs",
         "clio/Command/McpServer/Tools/SequenceContextTool.cs",
-        "clio/Command/McpServer/Tools/SequenceEnrollmentTool.cs",
-        "clio/Command/McpServer/Tools/EmailTemplateTool.cs",
-        "clio/Command/McpServer/Tools/ListPrintablesTool.cs"
+        "clio/Command/McpServer/Tools/SequenceEnrollmentTool.cs"
+      ]
+    },
+    {
+      "id": "printables",
+      "option": "Printables (list printables, upload and download templates, bind printables to a package)",
+      "label": "component:printables",
+      "color": "c5def5",
+      "description": "Printables, their templates and their package bindings",
+      "owners": [],
+      "paths": [
+        "clio/Command/BindPrintableCommand.cs",
+        "clio/Command/ListPrintablesCommand.cs",
+        "clio/Command/PrintableBindingReader.cs",
+        "clio/Command/PrintableColumnCheck.cs",
+        "clio/Command/PrintableColumnReferenceReader.cs",
+        "clio/Command/PrintableTemplateCommands.cs",
+        "clio/Common/PrintableServiceRoutes.cs",
+        "clio/Command/McpServer/Tools/BindPrintableTool.cs",
+        "clio/Command/McpServer/Tools/ListPrintablesTool.cs",
+        "clio/Command/McpServer/Tools/PrintableTemplateTools.cs"
       ]
     },
     {
@@ -439,7 +470,9 @@
         "clio/Command/McpServer/Tools/PackageHotfixTool.cs",
         "clio/Command/McpServer/Tools/RemovePackageDependencyTool.cs",
         "clio/Command/McpServer/Tools/WatchCompilationTool.cs",
-        "clio/Command/McpServer/Tools/CreatePackageTool.cs"
+        "clio/Command/McpServer/Tools/CreatePackageTool.cs",
+        "clio/Command/McpServer/Tools/DownloadPackageTool.cs",
+        "clio/Command/McpServer/Tools/DeletePkgRemoteTool.cs"
       ]
     },
     {
