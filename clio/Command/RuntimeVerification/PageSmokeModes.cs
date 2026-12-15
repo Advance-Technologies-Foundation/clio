@@ -90,11 +90,7 @@ public static class PageSmokeModeClassifier {
 			if (ListTemplates.Contains(parent)) {
 				return true;
 			}
-			if (FormTemplates.Contains(parent)) {
-			    continue;
-			}
-			// A page with the same name as its parent is an override in another package; its base row is in rows too.
-			if (depth >= MaxParentDepth || string.Equals(parent, name, StringComparison.OrdinalIgnoreCase)) {
+			if (!ShouldFollow(parent, name, depth)) {
 				continue;
 			}
 			try {
@@ -111,4 +107,11 @@ public static class PageSmokeModeClassifier {
 		}
 		return false;
 	}
+
+	// A form template ends the walk. A page with the same name as its parent is an override in another package; its base
+	// row is in rows too.
+	private static bool ShouldFollow(string parent, string name, int depth) =>
+		!FormTemplates.Contains(parent)
+		&& depth < MaxParentDepth
+		&& !string.Equals(parent, name, StringComparison.OrdinalIgnoreCase);
 }
