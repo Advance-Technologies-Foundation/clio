@@ -242,13 +242,17 @@ public sealed class PageGetToolE2ETests : McpContractFixtureBase {
 		string link = Path.Combine(outputDirectory, ".clio-pages");
 		AllureApi.Step("Plant .clio-pages as a link to a folder outside the output directory",
 			() => CreateDirectoryLink(link, outside));
+		// The seeded page by default; CLIO_E2E_LINK_PAGE names another page for a site that lacks the seed.
+		string schemaName = Environment.GetEnvironmentVariable("CLIO_E2E_LINK_PAGE") is { Length: > 0 } named
+			? named
+			: SavePage;
 
 		// Act
 		CallToolResult result = await context.Session.Client.CallToolAsync(ClioRunTool.ToolName,
 			new Dictionary<string, object?> {
 				["command"] = ToolName,
 				["args"] = new Dictionary<string, object?> {
-					["schema-name"] = SavePage,
+					["schema-name"] = schemaName,
 					["environment-name"] = context.EnvironmentName,
 					["output-directory"] = outputDirectory
 				}
@@ -258,7 +262,8 @@ public sealed class PageGetToolE2ETests : McpContractFixtureBase {
 		// Assert
 		AllureApi.Step("Assert get-page failed", () => response.Success.Should().BeFalse(
 			because: "the page files would land outside the output directory through the link"));
-		AllureApi.Step("Assert the error names the link", () => response.Error.Should().Contain(link)
+		// An MCP reply redacts absolute paths, so the link is named relative to the output directory.
+		AllureApi.Step("Assert the error names the link", () => response.Error.Should().Contain("'.clio-pages' in the output directory")
 			.And.Contain("symbolic link, junction", because: "the user must learn which link to remove"));
 		AllureApi.Step("Assert nothing was written through the link", () =>
 			Directory.EnumerateFileSystemEntries(outside).Select(Path.GetFileName).Should().BeEquivalentTo(["keep.txt"],

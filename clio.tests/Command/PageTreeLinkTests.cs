@@ -6,8 +6,10 @@ using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using FluentAssertions;
+using NSubstitute;
 using NUnit.Framework;
 using FileSystem = System.IO.Abstractions.FileSystem;
+using IDirectory = System.IO.Abstractions.IDirectory;
 using IFileSystem = System.IO.Abstractions.IFileSystem;
 
 namespace Clio.Tests.Command;
@@ -83,6 +85,82 @@ public sealed class PageTreeLinkTests {
 		written.Error.Should().Contain(link, because: "the error must name the link so the user can remove it")
 			.And.Contain("symbolic link, junction", because: "the error must say why the path is refused");
 		AssertOutsideUntouched();
+	}
+
+	[TestCase("body.js")]
+	[TestCase("bundle.json")]
+	[Description("get-page refuses a page file that is a link and leaves the file it points at unchanged.")]
+	public void WritePageFiles_ShouldRefuseAndLeaveTheTargetAlone_WhenAPageFileIsALink(string fileName) {
+		// Arrange
+		string schemaDir = UnderAnchor($".clio-pages/{SchemaName}");
+		Directory.CreateDirectory(schemaDir);
+		string link = Path.Combine(schemaDir, fileName);
+		CreateFileLinkOrIgnore(link, Path.Combine(_outside, Sentinel));
+
+		// Act
+		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		written.Success.Should().BeFalse(because: "a page file that is a link is not clio's");
+		written.Error.Should().Contain(link, because: "the error must name the link");
+		AssertOutsideUntouched();
+	}
+
+	[Test]
+	[Description("The staging purge deletes only folder names clio gives, and never through a link among the leftovers.")]
+	public void WritePageFiles_ShouldPurgeOnlyItsOwnLeftovers_AndNeverThroughALink() {
+		// Arrange
+		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
+		Directory.CreateDirectory(stagingRoot);
+		string ownLeftover = Path.Combine(stagingRoot, "0123abcd");
+		string ownRetired = Path.Combine(stagingRoot, "old-89abcdef");
+		string foreign = Path.Combine(stagingRoot, "notes");
+		foreach (string folder in new[] { ownLeftover, ownRetired, foreign }) {
+			Directory.CreateDirectory(folder);
+			File.WriteAllText(Path.Combine(folder, "file.txt"), "x");
+		}
+		string linkedLeftover = Path.Combine(stagingRoot, "fedcba98");
+		CreateDirectoryLink(linkedLeftover, _outside);
+
+		// Act
+		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		written.Success.Should().BeTrue(because: "a link among the leftovers is not on any path the writes take: " + written.Error);
+		Directory.Exists(ownLeftover).Should().BeFalse(because: "a staging folder of an interrupted run is clio's residue");
+		Directory.Exists(ownRetired).Should().BeFalse(because: "a retired generation of an interrupted run is clio's residue");
+		Directory.Exists(foreign).Should().BeTrue(because: "a folder clio never names is not clio's to delete");
+		IsLinkEntry(linkedLeftover).Should().BeTrue(because: "the link itself is left where it is");
+		AssertOutsideUntouched();
+	}
+
+	[Test]
+	[Description("A staging folder swapped for a link after the check under the gate, while the purge lists it, is not deleted through, and the new staging folder is not created through it.")]
+	public void WritePageFiles_ShouldNotDeleteThroughALink_SwappedInWhileThePurgeLists() {
+		// Arrange
+		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
+		Directory.CreateDirectory(stagingRoot);
+		string victim = Path.Combine(_outside, "a1b2c3d4");
+		Directory.CreateDirectory(victim);
+		File.WriteAllText(Path.Combine(victim, Sentinel), SentinelContent);
+		bool swapped = false;
+		IFileSystem swapping = SwapOnFirstListing(stagingRoot, () => {
+			Directory.Move(stagingRoot, stagingRoot + "-moved");
+			CreateDirectoryLink(stagingRoot, _outside);
+			swapped = true;
+		});
+
+		// Act
+		PageGetResponse written = new PageFileWriter(swapping, CreateGate())
+			.WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		swapped.Should().BeTrue(because: "the test has to reach the purge's listing");
+		written.Success.Should().BeFalse(because: "the staging path now leads outside the output directory");
+		Directory.EnumerateFileSystemEntries(_outside).Select(Path.GetFileName)
+			.Should().BeEquivalentTo([Sentinel, "a1b2c3d4"], because: "nothing may be created or deleted through the link");
+		File.ReadAllText(Path.Combine(victim, Sentinel)).Should().Be(SentinelContent,
+			because: "a folder with a clio-like name behind the link must survive the purge");
 	}
 
 	[Test]
@@ -250,6 +328,37 @@ public sealed class PageTreeLinkTests {
 		foreach (string name in alsoAbsent) {
 			File.Exists(Path.Combine(_outside, name)).Should().BeFalse();
 		}
+	}
+
+	// The real file system, except that the first listing of the staging folder runs a swap just before it lists,
+	// the way an agent's shell could between clio's check and its listing.
+	private IFileSystem SwapOnFirstListing(string stagingRoot, Action swap) {
+		IDirectory real = _fileSystem.Directory;
+		IDirectory directory = Substitute.For<IDirectory>();
+		directory.GetCurrentDirectory().Returns(_ => real.GetCurrentDirectory());
+		directory.Exists(Arg.Any<string>()).Returns(call => real.Exists(call.Arg<string>()));
+		directory.CreateDirectory(Arg.Any<string>()).Returns(call => real.CreateDirectory(call.Arg<string>()));
+		directory.When(d => d.Delete(Arg.Any<string>(), Arg.Any<bool>()))
+			.Do(call => real.Delete(call.ArgAt<string>(0), call.ArgAt<bool>(1)));
+		directory.When(d => d.Move(Arg.Any<string>(), Arg.Any<string>()))
+			.Do(call => real.Move(call.ArgAt<string>(0), call.ArgAt<string>(1)));
+		bool done = false;
+		directory.GetDirectories(Arg.Any<string>()).Returns(call => {
+			string path = call.Arg<string>();
+			if (!done && string.Equals(Path.GetFullPath(path), Path.GetFullPath(stagingRoot), StringComparison.Ordinal)) {
+				done = true;
+				swap();
+			}
+			return real.GetDirectories(path);
+		});
+		IFileSystem fileSystem = Substitute.For<IFileSystem>();
+		fileSystem.Path.Returns(_fileSystem.Path);
+		fileSystem.File.Returns(_fileSystem.File);
+		fileSystem.FileInfo.Returns(_fileSystem.FileInfo);
+		fileSystem.DirectoryInfo.Returns(_fileSystem.DirectoryInfo);
+		fileSystem.FileStream.Returns(_fileSystem.FileStream);
+		fileSystem.Directory.Returns(directory);
+		return fileSystem;
 	}
 
 	private string UnderAnchor(string relative) =>

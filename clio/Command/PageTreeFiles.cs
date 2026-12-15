@@ -26,10 +26,17 @@ namespace Clio.Command;
 /// another drive is an ordinary layout. Writing into it writes where the caller pointed.
 /// </para>
 /// <para>
-/// The check is made right before each step, under the schema's interprocess gate where the step has one. It closes
-/// a link that is already there, which is how one arrives with a repository. It does not close a race in which a
-/// process of the same account swaps a folder for a link between the check and the open: such a process can already
-/// write anything the account can.
+/// The check is made right before each step, under the schema's interprocess gate where the step has one, and a
+/// delete walks the whole path again right before it runs. The gate holds back other clio processes only: an agent's
+/// shell never takes it, and it is often sandboxed to the workspace while clio is not, so it is the one party that may
+/// swap a folder for a link mid-call. What stays open is the instant between a walk and the call after it. A write
+/// there lands under a fixed name clio chose, created exclusively, never on an existing file; a delete there is the
+/// one step that could reach outside, which is why the purge deletes only folder names clio gives and walks first.
+/// </para>
+/// <para>
+/// <see cref="RefuseNonRegularFile"/> and the read after it are also check-then-open: a FIFO swapped in between them
+/// blocks that read while the schema gate is held, so other clio calls on the same page wait out the gate's timeout.
+/// That is a stall of the agent's own work, not a read or a write anywhere else; .NET has no non-blocking open.
 /// </para>
 /// </remarks>
 internal static class PageTreeFiles {
@@ -57,16 +64,44 @@ internal static class PageTreeFiles {
 		RefuseLinks(fileSystem, anchor, TreePaths(fileSystem, anchor, schemaName));
 
 	/// <summary>
+	/// Same as <see cref="RefuseLinks(IFileSystem, string, string)"/>, but answers <see langword="false"/> with the
+	/// reason instead of throwing, for a link and for a path that could not be inspected alike.
+	/// </summary>
+	internal static bool TryRefuseLinks(IFileSystem fileSystem, string anchor, string schemaName, out string reason) {
+		try {
+			RefuseLinks(fileSystem, anchor, schemaName);
+			reason = null;
+			return true;
+		} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+			or ArgumentException or NotSupportedException) {
+			reason = exception.Message;
+			return false;
+		}
+	}
+
+	/// <summary>
 	/// Refuses when any of <paramref name="paths"/>, or any folder between it and <paramref name="anchor"/>, is a
-	/// link.
+	/// link, and when a path is not under <paramref name="anchor"/> at all.
 	/// </summary>
 	/// <exception cref="IOException">A path is a link, or is not under <paramref name="anchor"/>.</exception>
 	internal static void RefuseLinks(IFileSystem fileSystem, string anchor, IEnumerable<string> paths) {
+		string root = fileSystem.Path.GetFullPath(anchor);
+		string rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+			+ Path.DirectorySeparatorChar;
 		foreach (string path in paths) {
+			string full = fileSystem.Path.GetFullPath(path);
+			if (!FileSystemLinks.PathsEqual(full, root)
+					&& !full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) {
+				throw new IOException($"'{full}' is not under the output directory '{root}'.");
+			}
 			string link = FileSystemLinks.FindLinkWithin(fileSystem, anchor, path, throwWhenUnreadable: true);
 			if (link is not null) {
+				// The path relative to the output directory comes first: an MCP reply redacts absolute paths, and the
+				// user still has to learn which link to remove.
+				string relative = fileSystem.Path.GetRelativePath(fileSystem.Path.GetFullPath(anchor), link);
 				throw new IOException(
-					$"'{link}' is a symbolic link, junction or other reparse point. clio does not read or write page "
+					$"'{relative}' in the output directory ('{link}') is a symbolic link, junction or other reparse "
+					+ "point. clio does not read or write page "
 					+ "files through a link, because they would land wherever it points. Remove the link, or choose an "
 					+ "output directory without one.");
 			}
@@ -100,8 +135,15 @@ internal static class PageTreeFiles {
 			RefuseLinks(fileSystem, known.Anchor, known.SchemaName);
 			return;
 		}
+		// The schema lock sits beside the schema folder as RunGated derives it: <parent>/.locks/<schema>.lock.
 		string directory = fileSystem.Path.GetDirectoryName(fileSystem.Path.GetFullPath(metaFilePath));
-		RefuseLinks(fileSystem, fileSystem.Path.GetDirectoryName(directory) ?? directory, [directory, metaFilePath]);
+		string parent = fileSystem.Path.GetDirectoryName(directory);
+		string root = (parent is null ? null : fileSystem.Path.GetDirectoryName(parent)) ?? parent ?? directory;
+		List<string> paths = [directory, metaFilePath];
+		if (parent is not null) {
+			paths.Add(fileSystem.Path.Combine(parent, LocksDirectoryName, $"{fileSystem.Path.GetFileName(directory)}.lock"));
+		}
+		RefuseLinks(fileSystem, root, paths);
 	}
 
 	/// <summary>
