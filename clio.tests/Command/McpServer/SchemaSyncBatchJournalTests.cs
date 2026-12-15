@@ -452,6 +452,41 @@ public sealed class SchemaSyncBatchJournalTests {
 		response.Results.Should().ContainSingle();
 	}
 
+	[Test]
+	[Description("GH-2118 site check: a stored result whose operations carry messages, a site response and a diagnostic, as a real failure does, is answered again whole in another process instead of as an unknown outcome.")]
+	public void Begin_ShouldAnswerAStoredResultWithMessages_InAnotherProcess() {
+		// Arrange
+		SchemaSyncResponse failure = new() {
+			Success = false,
+			Results = [
+				new SchemaSyncOperationResult {
+					Type = "create-lookup", SchemaName = "UsrGenre", Success = false, Status = "failed", OperationIndex = 0,
+					Error = "create-lookup failed with exit code 1: Unable to save changes for item \"UsrGenre\".",
+					SiteResponse = JsonSerializer.Deserialize<SiteResponse>(
+						"{\"status\":200,\"message\":\"Unable to save changes.\",\"code\":\"ObjectIsReadOnlyException\",\"body\":\"json\"}"),
+					Diagnostic = JsonSerializer.Deserialize<DataWriteDiagnostic>(
+						"{\"write-attempted\":true,\"transport-outcome\":\"response-received\",\"side-effect\":\"unknown\",\"retry-advice\":\"Read back first.\"}"),
+					Messages = [new ErrorMessage("Unable to save changes."), new InfoMessage("create-lookup UsrGenre")]
+				}
+			]
+		};
+		SchemaSyncBatchJournal ranIt = Journal(FirstProcess);
+		SchemaSyncBatchTurn first = ranIt.Begin(SeedGenres(), "tenant-a",
+			() => Task.FromResult(new SchemaSyncBatchOutcome(failure, null)));
+		first.Run!.GetAwaiter().GetResult();
+
+		// Act
+		SchemaSyncBatchTurn replay = Journal(SecondProcess).Begin(SeedGenres(), "tenant-a",
+			() => throw new AssertionException("the stored result must be answered, not run again"));
+
+		// Assert
+		replay.Kind.Should().Be(SchemaSyncBatchTurnKind.Result,
+			because: "a result with messages was stored, so it is answered, not reported as an unknown outcome");
+		JsonSerializer.Serialize(replay.Response).Should().Be(JsonSerializer.Serialize(failure));
+		replay.Response!.Results.Single().Messages!.Select(message => message.LogDecoratorType)
+			.Should().Equal(LogDecoratorType.Error, LogDecoratorType.Info);
+	}
+
 	private int RecordCount() => _fileSystem.AllFiles.Count(file => file.EndsWith(".json"));
 
 	[Test]

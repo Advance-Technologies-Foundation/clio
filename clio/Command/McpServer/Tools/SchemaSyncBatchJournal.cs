@@ -100,8 +100,11 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 	private const string FinishedState = "finished";
 	private const string UnknownState = "unknown";
 
+	// A result carries its messages as LogMessage, an abstract type: the record reads them back through its own
+	// converter, or no stored result with a message could be answered again.
 	private static readonly JsonSerializerOptions RecordJson = new() {
-		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+		Converters = { new RecordedLogMessageConverter() }
 	};
 
 	private readonly IFileSystem _fileSystem;
@@ -349,5 +352,53 @@ public sealed class SchemaSyncBatchJournal : ISchemaSyncBatchJournal {
 
 		[JsonPropertyName("response")]
 		public SchemaSyncResponse? Response { get; set; }
+	}
+}
+
+/// <summary>
+/// Writes a <see cref="LogMessage"/> as its type and value, and reads it back as the concrete message of that type,
+/// so a stored <c>sync-schemas</c> result keeps its messages.
+/// </summary>
+internal sealed class RecordedLogMessageConverter : JsonConverter<LogMessage> {
+
+	private const string TypeProperty = "message-type";
+	private const string ValueProperty = "value";
+
+	/// <inheritdoc />
+	public override LogMessage Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+		using JsonDocument document = JsonDocument.ParseValue(ref reader);
+		JsonElement root = document.RootElement;
+		LogDecoratorType type = LogDecoratorType.None;
+		if (root.TryGetProperty(TypeProperty, out JsonElement typeElement)) {
+			type = typeElement.ValueKind switch {
+				JsonValueKind.String when Enum.TryParse(typeElement.GetString(), true, out LogDecoratorType named) => named,
+				JsonValueKind.Number when Enum.IsDefined(typeof(LogDecoratorType), typeElement.GetInt32()) =>
+					(LogDecoratorType)typeElement.GetInt32(),
+				_ => LogDecoratorType.None
+			};
+		}
+		object value = root.TryGetProperty(ValueProperty, out JsonElement valueElement)
+			? valueElement.ValueKind == JsonValueKind.String ? valueElement.GetString()! : valueElement.Clone()
+			: string.Empty;
+		string text = value as string ?? value.ToString() ?? string.Empty;
+		LogMessage message = type switch {
+			LogDecoratorType.Info => new InfoMessage(text),
+			LogDecoratorType.Error => new ErrorMessage(text),
+			LogDecoratorType.Warning => new WarningMessage(text),
+			LogDecoratorType.Debug => new DebugMessage(text),
+			_ => new UndecoratedMessage(text)
+		};
+		// A table or other structured value keeps its JSON shape.
+		message.Value = value;
+		return message;
+	}
+
+	/// <inheritdoc />
+	public override void Write(Utf8JsonWriter writer, LogMessage value, JsonSerializerOptions options) {
+		writer.WriteStartObject();
+		writer.WriteString(TypeProperty, value.LogDecoratorType.ToString());
+		writer.WritePropertyName(ValueProperty);
+		JsonSerializer.Serialize(writer, value.Value, value.Value?.GetType() ?? typeof(object), options);
+		writer.WriteEndObject();
 	}
 }
