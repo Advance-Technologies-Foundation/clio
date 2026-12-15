@@ -1,6 +1,7 @@
 namespace Clio.Command {
 	using System;
 	using System.Collections.Generic;
+	using System.Linq;
 	using Clio.Command.EntitySchemaDesigner;
 	using Clio.Common;
 	using CommandLine;
@@ -244,12 +245,10 @@ namespace Clio.Command {
 				if (error is not null) {
 					return (null, error);
 				}
-				var others = new List<string>();
-				foreach (string uId in uIds) {
-					if (!string.IsNullOrWhiteSpace(uId) && !string.Equals(uId, createdUId, StringComparison.OrdinalIgnoreCase)) {
-						others.Add(uId);
-					}
-				}
+				List<string> others = uIds
+					.Where(uId => !string.IsNullOrWhiteSpace(uId)
+						&& !string.Equals(uId, createdUId, StringComparison.OrdinalIgnoreCase))
+					.ToList();
 				return (others.Count == 0 ? null : string.Join(", ", others), null);
 			} catch (Exception ex) {
 				return (null, ex.Message);
