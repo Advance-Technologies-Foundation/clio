@@ -31,9 +31,12 @@ namespace Clio.Command;
 /// only: an agent's shell never takes it, and it is often sandboxed to the workspace while clio is not, so it is the
 /// one party that may swap a folder for a link mid-call. Nothing is deleted recursively, because a recursive delete
 /// walks a tree the agent controls by path string for as long as the agent makes it: clio deletes only the files it
-/// names, one by one, then the folder if that left it empty. What stays open is the instant between a walk and the
-/// single call after it: a create there makes one folder or one exclusively created file under a name clio chose, a
-/// rename moves one of clio's own folders, and a delete removes one file named like a page file or one empty folder.
+/// names, one by one, then the folder if that left it empty. A folder whose contents are the agent's is renamed only
+/// within the folder it is in (the previous page tree is retired as <c>.clio-pages/.old-{schema}-{hex}</c>), because a
+/// rename within one folder cannot leave it, while a rename into another folder follows a link swapped in on that
+/// path. What stays open is the instant between a walk and the single call after it: a create there makes one folder
+/// or one exclusively created file under a name clio chose, the publish rename brings clio's staging folder in, and a
+/// delete removes one file named like a page file or one empty folder.
 /// </para>
 /// <para>
 /// <see cref="RefuseNonRegularFile"/> and the read after it are also check-then-open: a FIFO swapped in between them

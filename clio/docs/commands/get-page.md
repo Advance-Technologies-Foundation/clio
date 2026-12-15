@@ -72,7 +72,7 @@ lock states cost one SysPackage query.
 > moved aside and the fresh `body.js` / `bundle.json` / `meta.json` take its place, so a
 > second `get-page` of the same schema destroys an edit made in place to those three files.
 > Send the edit through `update-page` / `sync-pages`, or copy it out first. Any other file
-> kept in that directory is left in `.clio-pages/.staging/{schema-name}/old-<id>/`.
+> kept in that directory is left in `.clio-pages/.old-{schema-name}-<id>/`.
 >
 > **No links below the output directory.** get-page, update-page and sync-pages refuse a
 > symbolic link, junction or other reparse point at `.clio-pages`, `.staging`, `.locks`, the

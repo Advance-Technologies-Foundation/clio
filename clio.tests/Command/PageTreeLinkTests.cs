@@ -113,7 +113,7 @@ public sealed class PageTreeLinkTests {
 		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
 		Directory.CreateDirectory(stagingRoot);
 		string ownLeftover = Path.Combine(stagingRoot, "0123abcd");
-		string ownRetired = Path.Combine(stagingRoot, "old-89abcdef");
+		string ownRetired = UnderAnchor($".clio-pages/.old-{SchemaName}-89abcdef");
 		string foreign = Path.Combine(stagingRoot, "notes");
 		foreach (string folder in new[] { ownLeftover, ownRetired, foreign }) {
 			Directory.CreateDirectory(folder);
@@ -164,7 +164,7 @@ public sealed class PageTreeLinkTests {
 		File.WriteAllText(Path.Combine(schemaDir, "body.js"), "old");
 		File.WriteAllText(Path.Combine(schemaDir, "meta.json"), "{}");
 		File.WriteAllText(Path.Combine(schemaDir, "notes", "f"), "kept");
-		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
+		string rootDir = UnderAnchor(".clio-pages");
 
 		// Act
 		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
@@ -172,7 +172,7 @@ public sealed class PageTreeLinkTests {
 		// Assert
 		written.Success.Should().BeTrue(because: written.Error);
 		Directory.Exists(Path.Combine(schemaDir, "notes")).Should().BeFalse(because: "the schema folder is the fresh generation");
-		string[] retired = Directory.GetDirectories(stagingRoot, "old-*");
+		string[] retired = Directory.GetDirectories(rootDir, $".old-{SchemaName}-*");
 		retired.Should().ContainSingle(because: "the retired folder still holds a folder clio did not make");
 		Directory.GetFiles(retired[0]).Should().BeEmpty(because: "clio's own files are deleted from the retired folder");
 		File.ReadAllText(Path.Combine(retired[0], "notes", "f")).Should().Be("kept",
@@ -188,6 +188,9 @@ public sealed class PageTreeLinkTests {
 		string victim = Path.Combine(_outside, "a1b2c3d4");
 		Directory.CreateDirectory(victim);
 		File.WriteAllText(Path.Combine(victim, Sentinel), SentinelContent);
+		// A file clio itself would delete from a leftover: it must survive because nothing is deleted through
+		// the link, not because the delete is non-recursive.
+		File.WriteAllText(Path.Combine(victim, "body.js"), SentinelContent);
 		bool swapped = false;
 		IFileSystem swapping = SwapOnFirstListing(stagingRoot, () => {
 			Directory.Move(stagingRoot, stagingRoot + "-moved");
@@ -206,6 +209,37 @@ public sealed class PageTreeLinkTests {
 			.Should().BeEquivalentTo([Sentinel, "a1b2c3d4"], because: "nothing may be created or deleted through the link");
 		File.ReadAllText(Path.Combine(victim, Sentinel)).Should().Be(SentinelContent,
 			because: "a folder with a clio-like name behind the link must survive the purge");
+		File.ReadAllText(Path.Combine(victim, "body.js")).Should().Be(SentinelContent,
+			because: "a page-named file behind the link is not clio's either");
+	}
+
+	[Test]
+	[Description("The staging folder swapped for a link just before the retire rename: the previous page tree is retired inside .clio-pages, never into the folder the link points at, and the failed publish puts it back.")]
+	public void WritePageFiles_ShouldRetireInsideTheOutputDirectory_WhenStagingIsSwappedForALinkBeforeTheRename() {
+		// Arrange
+		string schemaDir = UnderAnchor($".clio-pages/{SchemaName}");
+		Directory.CreateDirectory(Path.Combine(schemaDir, "notes"));
+		File.WriteAllText(Path.Combine(schemaDir, "body.js"), "old");
+		File.WriteAllText(Path.Combine(schemaDir, "notes", "f"), "kept");
+		string stagingRoot = UnderAnchor($".clio-pages/.staging/{SchemaName}");
+		bool swapped = false;
+		IFileSystem swapping = SwapOnFirstMove(() => {
+			Directory.Move(stagingRoot, stagingRoot + "-moved");
+			CreateDirectoryLink(stagingRoot, _outside);
+			swapped = true;
+		});
+
+		// Act
+		PageGetResponse written = new PageFileWriter(swapping, CreateGate())
+			.WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
+
+		// Assert
+		swapped.Should().BeTrue(because: "the test has to reach the retire rename");
+		written.Success.Should().BeFalse(because: "the new staging folder is no longer where clio wrote it");
+		AssertOutsideUntouched();
+		File.ReadAllText(Path.Combine(schemaDir, "notes", "f")).Should().Be("kept",
+			because: "the user's page tree must come back from its retired name inside .clio-pages");
+		File.ReadAllText(Path.Combine(schemaDir, "body.js")).Should().Be("old");
 	}
 
 	[Test]
@@ -375,9 +409,14 @@ public sealed class PageTreeLinkTests {
 		}
 	}
 
+	// The real file system, except that the first folder rename runs a swap just before it renames.
+	private IFileSystem SwapOnFirstMove(Action swap) => Wrap(null, null, swap);
+
 	// The real file system, except that the first listing of the staging folder runs a swap just before it lists,
 	// the way an agent's shell could between clio's check and its listing.
-	private IFileSystem SwapOnFirstListing(string stagingRoot, Action swap) {
+	private IFileSystem SwapOnFirstListing(string stagingRoot, Action swap) => Wrap(stagingRoot, swap, null);
+
+	private IFileSystem Wrap(string listedPath, Action swapOnListing, Action swapOnMove) {
 		IDirectory real = _fileSystem.Directory;
 		IDirectory directory = Substitute.For<IDirectory>();
 		directory.GetCurrentDirectory().Returns(_ => real.GetCurrentDirectory());
@@ -385,14 +424,23 @@ public sealed class PageTreeLinkTests {
 		directory.CreateDirectory(Arg.Any<string>()).Returns(call => real.CreateDirectory(call.Arg<string>()));
 		directory.When(d => d.Delete(Arg.Any<string>(), Arg.Any<bool>()))
 			.Do(call => real.Delete(call.ArgAt<string>(0), call.ArgAt<bool>(1)));
+		bool moved = false;
 		directory.When(d => d.Move(Arg.Any<string>(), Arg.Any<string>()))
-			.Do(call => real.Move(call.ArgAt<string>(0), call.ArgAt<string>(1)));
+			.Do(call => {
+				if (!moved && swapOnMove is not null) {
+					moved = true;
+					swapOnMove();
+				}
+				real.Move(call.ArgAt<string>(0), call.ArgAt<string>(1));
+			});
+		directory.GetFiles(Arg.Any<string>()).Returns(call => real.GetFiles(call.Arg<string>()));
 		bool done = false;
 		directory.GetDirectories(Arg.Any<string>()).Returns(call => {
 			string path = call.Arg<string>();
-			if (!done && string.Equals(Path.GetFullPath(path), Path.GetFullPath(stagingRoot), StringComparison.Ordinal)) {
+			if (!done && swapOnListing is not null
+					&& string.Equals(Path.GetFullPath(path), Path.GetFullPath(listedPath), StringComparison.Ordinal)) {
 				done = true;
-				swap();
+				swapOnListing();
 			}
 			return real.GetDirectories(path);
 		});
