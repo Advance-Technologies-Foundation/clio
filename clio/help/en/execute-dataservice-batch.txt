@@ -1,4 +1,4 @@
-execute-dataservice-batch - Write explicit records in one native DataService batch
+execute-dataservice-batch - Write explicit records through native DataService batches
 
 Usage: clio execute-dataservice-batch -e <environment> --input <operations.json>
 
@@ -15,8 +15,9 @@ Usage: clio execute-dataservice-batch -e <environment> --input <operations.json>
 
 Sends the rows in parts of 20, in input order, within one budget: the MCP
 response deadline (CLIO_MCP_RESPONSE_DEADLINE_SECONDS, 45 s by default) less
-5 s, at most 100 s; 40 s by default. A part that would start with too little
-of it left is not sent. A part
+5 s, at most 100 s; 40 s by default. The first part is always sent; a later
+part that would start with too little of the budget left, or after the caller
+cancelled, is not sent. A part
 with no answer is unknown (the site may still be writing it); the rows after
 it are not sent and are reported failed with "not sent: part K ...". clio
 reads back the inserts of that part once; a row found is completed, a row not

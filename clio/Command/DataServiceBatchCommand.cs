@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Clio.Common;
 using Clio.Package;
 using CommandLine;
@@ -13,7 +14,7 @@ using CommandLine;
 namespace Clio.Command;
 
 /// <summary>Options for a single bounded DataService batch.</summary>
-[Verb("execute-dataservice-batch", HelpText = "Write explicit records in one native DataService batch")]
+[Verb("execute-dataservice-batch", HelpText = "Write explicit records through native DataService batches")]
 public sealed class DataServiceBatchOptions : RemoteCommandOptions {
 	/// <summary>JSON file containing an array of explicit operations.</summary>
 	[Option("input", Required = true, HelpText = "JSON operations file (1–100 operations, at most 200000 UTF-8 bytes)")]
@@ -58,8 +59,12 @@ public interface IDataServiceBatchService {
 	/// <summary>Submits 1–100 explicit operations once and correlates native outcomes.</summary>
 	/// <param name="operations">The operations, in the order they are sent.</param>
 	/// <param name="partFinished">Called after each part with a short line saying how far the call got.</param>
+	/// <param name="spentBeforeStart">Time the call has already used before this method, such as waiting for the
+	/// tenant lock; it comes off the budget.</param>
+	/// <param name="cancellationToken">Checked before each part; once cancelled, no further part is sent.</param>
 	DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations,
-		Action<string> partFinished = null);
+		Action<string> partFinished = null, TimeSpan spentBeforeStart = default,
+		CancellationToken cancellationToken = default);
 }
 
 /// <summary>CLI and MCP command entry point for native batch writes.</summary>
@@ -67,7 +72,9 @@ public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IF
 	: Command<DataServiceBatchOptions> {
 	/// <summary>Executes an already decoded operation list.</summary>
 	public DataServiceBatchResult ExecuteBatch(IReadOnlyList<DataServiceBatchOperation> operations,
-		Action<string> partFinished = null) => service.Execute(operations, partFinished);
+		Action<string> partFinished = null, TimeSpan spentBeforeStart = default,
+		CancellationToken cancellationToken = default) =>
+		service.Execute(operations, partFinished, spentBeforeStart, cancellationToken);
 	/// <inheritdoc />
 	public override int Execute(DataServiceBatchOptions options) {
 		try {
@@ -104,12 +111,13 @@ public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IF
 /// <para>
 /// The call answers within the client's wait, which clio's response deadline names
 /// (<c>CLIO_MCP_RESPONSE_DEADLINE_SECONDS</c>, 45 s by default, so a client that gives up at 60 s still gets the
-/// per-row report): the budget is that deadline less <see cref="DeadlineMargin"/>, at most <see cref="MaximumBudget"/>,
-/// which stays below the 120 s after which the MCP parent kills this tool's worker and the answer is lost, and at least
-/// <see cref="MinimumBudget"/>. In any order of events a part starts only while
-/// max(<see cref="PartStartFloor"/>, <see cref="PartStartShare"/> of the budget) is left and waits at most
-/// <see cref="PartTimeoutCap"/> or what is left less <see cref="PartReserve"/>, and the read-back after a timeout waits
-/// at most <see cref="ReadBackCap"/> or what is left.
+/// per-row report): the budget is that deadline less <see cref="DeadlineMargin"/>, at most <see cref="MaximumBudget"/>
+/// and at least <see cref="MinimumBudget"/>. When the tool runs in a worker, 100 s also stays below the 120 s after
+/// which the MCP parent kills the worker and the answer is lost. The budget is counted from the tool's entry, so the
+/// wait for the tenant lock comes off it. Part 1 always starts; a later part starts only while
+/// max(<see cref="PartStartFloor"/>, <see cref="PartStartShare"/> of the budget) is left. A part waits at most
+/// <see cref="PartTimeoutCap"/> or what is left less <see cref="PartReserve"/>, and the read-back waits at most
+/// <see cref="ReadBackCap"/> or what is left. A cancelled call sends no further part.
 /// </para>
 /// </remarks>
 /// <param name="client">The client the batches and the read-back go through.</param>
@@ -133,7 +141,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	private const string Failed = "failed";
 	private const string Unknown = "unknown";
 	private const string InsertOperation = "insert";
-	private const string Advice = "One batch was submitted without retry. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
+	private const string Advice = "The rows were submitted in parts of 20, each part once, without retry. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
 	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
 	private readonly TimeProvider _time = time ?? TimeProvider.System;
 	private readonly TimeSpan _budget =
@@ -150,7 +158,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 
 	/// <inheritdoc />
 	public DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations,
-		Action<string> partFinished = null) {
+		Action<string> partFinished = null, TimeSpan spentBeforeStart = default,
+		CancellationToken cancellationToken = default) {
 		if (operations is null || operations.Count is < 1 or > 100) {
 			throw new ArgumentException("Provide 1–100 explicit operations.");
 		}
@@ -164,8 +173,9 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			throw new ArgumentException("Encoded batch exceeds the 200000-byte limit.");
 		}
 		long started = _time.GetTimestamp();
-		TimeSpan Left() => _budget - _time.GetElapsedTime(started);
+		TimeSpan Left() => _budget - spentBeforeStart - _time.GetElapsedTime(started);
 		var results = new DataServiceBatchItemResult[operations.Count];
+		var sent = new bool[operations.Count];
 		var answered = new bool[operations.Count];
 		var advice = new string[operations.Count];
 		int partCount = (operations.Count + PartSize - 1) / PartSize;
@@ -174,7 +184,13 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		for (int part = 0; part < partCount; part++) {
 			int first = part * PartSize;
 			int count = Math.Min(PartSize, operations.Count - first);
-			if (notSentReason is null && Left() < PartStartMinimum) {
+			if (notSentReason is null && cancellationToken.IsCancellationRequested) {
+				notSentReason = $"not sent: the call was cancelled before part {part + 1}; "
+					+ "send it again after the unknown rows are settled";
+			}
+			// Part 1 goes with what the budget leaves, so a short budget still writes and never answers "not sent" for
+			// every row; only a call whose wait for the tenant lock left no more than the reserve sends nothing.
+			if (notSentReason is null && Left() < (part == 0 ? PartReserve + TimeSpan.FromSeconds(1) : PartStartMinimum)) {
 				notSentReason = $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
 					+ "send it again after the unknown rows are settled";
 			}
@@ -186,6 +202,9 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 				continue;
 			}
 			TimeSpan timeout = Min(PartTimeoutCap, Left() - PartReserve);
+			for (int index = first; index < first + count; index++) {
+				sent[index] = true;
+			}
 			if (SendPart(operations, queries, queryIds, first, count, timeout, part + 1, results, answered, advice)) {
 				partFinished?.Invoke($"part {part + 1} of {partCount} answered (rows {first + 1}-{first + count})");
 				continue;
@@ -193,16 +212,15 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			unknownPart = (first, count);
 			notSentReason = $"not sent: part {part + 1} timed out or got no usable answer before it; "
 				+ "send it again after the unknown rows are settled";
-			partFinished?.Invoke($"part {part + 1} of {partCount} has no usable answer; the rows after it are not sent");
+			partFinished?.Invoke($"part {part + 1} of {partCount} left rows unknown; the rows after it are not sent");
 		}
 		if (unknownPart is (int unknownFirst, int unknownCount)) {
 			ReadBackInserts(operations, unknownFirst, unknownCount, Left, results, advice);
 		}
 		results = results.Select(item => {
 			DataServiceBatchOperation operation = operations[item.Index];
-			bool sent = advice[item.Index] != NotSentAdvice;
 			DataWriteDiagnostic diagnostic = DataWriteDiagnostic.Create(operation.Operation, operation.SchemaName,
-				item.Index, sent, answered[item.Index], item.State == Completed, item.Error);
+				item.Index, sent[item.Index], answered[item.Index], item.State == Completed, item.Error);
 			return item with {
 				Diagnostic = advice[item.Index] is { } text ? diagnostic with { RetryAdvice = text } : diagnostic
 			};
@@ -252,7 +270,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		}
 	}
 
-	// After a part with no usable answer: one select per object, Id in the part's insert ids. A row found is on the
+	// After a part that left rows unknown (no answer, or an answer without them): one select per object, Id in the part's insert ids. A row found is on the
 	// site; that does not prove this call wrote it (a resend of an already-saved row fails as a duplicate and is then
 	// found too), and the text says so. A row not found stays unknown: the site may still be writing it. A select that
 	// fails or times out leaves its rows unknown.
@@ -271,7 +289,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 				string[] ids = group.Select(index => operations[index].RecordId.ToString()).ToArray();
 				object query = SelectQueryHelper.BuildSelectQueryWithInFilter(group.Key,
 					[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")], "Id", ids, 0, ids.Length);
-				string response = client.ExecutePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.Select),
+				// Non-replayable: a re-login replay would wait a second time, past the read-back's share of the budget.
+				string response = client.ExecuteNonReplayablePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.Select),
 					JsonSerializer.Serialize(query), (int)timeout.TotalMilliseconds, 1, 1);
 				found = ReadIds(response);
 			} catch (Exception) {
@@ -283,10 +302,10 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			foreach (int index in group.Where(index => found.Contains(operations[index].RecordId))) {
 				results[index] = results[index] with {
 					State = Completed,
-					Error = "The site did not answer in time, but a read-back found this record on the site. That shows "
-						+ "the row exists, not that this call wrote it."
+					Error = "The site's answer did not settle this row, but a read-back found this record on the site. "
+						+ "That shows the row exists, not that this call wrote it."
 				};
-				advice[index] = "Found by a read-back after the timeout; do not resend this row.";
+				advice[index] = "Found by a read-back; do not resend this row.";
 			}
 		}
 	}

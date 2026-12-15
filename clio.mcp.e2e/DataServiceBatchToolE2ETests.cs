@@ -93,13 +93,13 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 				["Name"] = new Dictionary<string, object?> { ["data-value-type"] = 1, ["value"] = $"{marker}-{index}" }
 			}
 		}).ToArray();
-		DataServiceBatchResult? result = null;
+		CallToolResult? cleanup = null;
 		try {
 			// Act
 			CallToolResult call = await arrange.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> { ["environment-name"] = environmentName, ["operations"] = inserts }
 			}, arrange.CancellationTokenSource.Token);
-			result = EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(call);
+			DataServiceBatchResult result = EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(call);
 
 			// Assert
 			call.IsError.Should().NotBeTrue(because: "a light 60-row insert fits the parts and the budget");
@@ -109,13 +109,12 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 			object[] deletes = ids.Select(id => (object)new Dictionary<string, object?> {
 				["operation"] = "delete", ["schema-name"] = "City", ["record-id"] = id
 			}).ToArray();
-			CallToolResult cleanup = await arrange.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
+			// No assertion here: one thrown in finally would hide the failure of the call under test.
+			cleanup = await arrange.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> { ["environment-name"] = environmentName, ["operations"] = deletes }
 			}, arrange.CancellationTokenSource.Token);
-			if (result is not null) {
-				EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(cleanup).UnknownCount.Should().Be(0,
-					because: "the cleanup must leave no test City behind unaccounted for");
-			}
 		}
+		EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(cleanup).CompletedCount.Should().Be(60,
+			because: "the cleanup must delete every test City it inserted");
 	}
 }

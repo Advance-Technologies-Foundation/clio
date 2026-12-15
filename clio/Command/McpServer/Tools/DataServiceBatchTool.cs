@@ -27,18 +27,21 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 		global::ModelContextProtocol.Server.McpServer server = null,
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default) {
+		// The budget counts from here: the wait for the tenant lock and the command's setup come off it.
+		long entered = TimeProvider.System.GetTimestamp();
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
 		DataServiceBatchOptions options = new() { Environment = args.EnvironmentName };
-		// The rows go in parts inside a budget tied to the response deadline (DataServiceBatchService). A progress notification goes out after
-		// each part and on the heartbeat between them, so a client that gives up on a silent call keeps waiting.
+		// The rows go in parts inside a budget tied to the response deadline (DataServiceBatchService). A progress
+		// notification goes out after each part and on the heartbeat between them. A cancelled call sends no further part.
 		return await McpProgressHeartbeat.RunWithProgressAsync(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
 			(Action<string> report) => ExecuteUnderTenantLock(options,
-				() => ResolveCommand<DataServiceBatchCommand>(options).ExecuteBatch(args.Operations, report)),
+				() => ResolveCommand<DataServiceBatchCommand>(options).ExecuteBatch(args.Operations, report,
+					TimeProvider.System.GetElapsedTime(entered), cancellationToken)),
 			cancellationToken).ConfigureAwait(false);
 	}
 }

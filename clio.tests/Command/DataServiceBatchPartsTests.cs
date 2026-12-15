@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Common;
@@ -93,7 +94,7 @@ public sealed class DataServiceBatchPartsTests {
 	};
 
 	private void AnswerSelects(Func<string, string> answer) {
-		_client.ExecutePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+		_client.ExecuteNonReplayablePostRequest(SelectUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(info => {
 				_selects.Add((info.ArgAt<string>(1), info.ArgAt<int>(2)));
 				return answer(info.ArgAt<string>(1));
@@ -315,6 +316,77 @@ public sealed class DataServiceBatchPartsTests {
 		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
 	}
 
+	[TestCase(10, 5_000)]
+	[TestCase(24, 9_000)]
+	[Description("A short deadline still sends part 1, waiting what the budget leaves less the reserve, so a resend never loops on \"not sent\" for every row.")]
+	public void Execute_ShouldSendPartOne_WhenTheBudgetIsShort(int deadlineSeconds, int expectedTimeout) {
+		// Arrange
+		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(deadlineSeconds));
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 40).Select(_ => Update()).ToArray();
+		AnswerParts(Answer(TimeSpan.FromSeconds(1)));
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations);
+
+		// Assert
+		_sent.Should().ContainSingle().Which.Timeout.Should().Be(expectedTimeout);
+		result.Items.Take(20).Should().OnlyContain(item => item.State == "completed");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed" && item.Error.Contains("before part 2"));
+	}
+
+	[Test]
+	[Description("Time the call spent before the service, waiting for the tenant lock, comes off the budget.")]
+	public void Execute_ShouldCountTheTimeSpentBeforeStart() {
+		// Arrange
+		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(45));
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 40).Select(_ => Update()).ToArray();
+		AnswerParts(Answer(TimeSpan.FromSeconds(1)));
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations, spentBeforeStart: TimeSpan.FromSeconds(20));
+
+		// Assert
+		_sent.Should().ContainSingle(because: "19 s are left after part 1, under the 20 s a later part needs")
+			.Which.Timeout.Should().Be(10_000, because: "40 s budget less 20 s spent less the 10 s reserve");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed");
+	}
+
+	[Test]
+	[Description("A call whose wait for the tenant lock left no more than the reserve sends nothing, and says why.")]
+	public void Execute_ShouldSendNothing_WhenTheLockWaitUsedTheBudget() {
+		// Arrange
+		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(45));
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 5).Select(_ => Update()).ToArray();
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations, spentBeforeStart: TimeSpan.FromSeconds(30));
+
+		// Assert
+		_sent.Should().BeEmpty();
+		result.Items.Should().OnlyContain(item => item.State == "failed"
+			&& item.Error.StartsWith("not sent: the call's 40 s budget ran out before part 1")
+			&& !item.Diagnostic.WriteAttempted);
+	}
+
+	[Test]
+	[Description("A cancel stops the call before the next part: the rows sent keep their outcome, the rest are not sent.")]
+	public void Execute_ShouldSendNoFurtherPart_WhenCancelled() {
+		// Arrange
+		using CancellationTokenSource cancel = new();
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 60).Select(_ => Update()).ToArray();
+		AnswerParts(body => { cancel.Cancel(); return Answer(TimeSpan.FromSeconds(1))(body); });
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations, cancellationToken: cancel.Token);
+
+		// Assert
+		_sent.Should().ContainSingle();
+		result.Items.Take(20).Should().OnlyContain(item => item.State == "completed");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
+			&& item.Error == "not sent: the call was cancelled before part 2; send it again after the unknown rows are settled"
+			&& !item.Diagnostic.WriteAttempted);
+	}
+
 	[Test]
 	[Description("The answer's head keeps its field order byte for byte: the Accelerator reads it with a strict pattern.")]
 	public void Result_ShouldKeepTheHeadFieldOrder() {
@@ -323,7 +395,7 @@ public sealed class DataServiceBatchPartsTests {
 		AnswerParts(Answer(TimeSpan.FromSeconds(1)), TimeOut(TimeSpan.FromSeconds(60)));
 
 		// Act
-		string json = JsonSerializer.Serialize(_service.Execute(operations));
+		string json = JsonSerializer.Serialize(_service.Execute(operations), BindingsModule.CreateMcpSerializerOptions());
 
 		// Assert
 		json.Should().StartWith("{\"success\":false,\"completed-count\":20,\"failed-count\":0,\"unknown-count\":10,");
