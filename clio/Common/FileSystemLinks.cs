@@ -35,10 +35,7 @@ internal static class FileSystemLinks {
 		}
 		string fullRoot = fileSystem.Path.GetFullPath(confinementRoot);
 		string current = fileSystem.Path.GetFullPath(path);
-		string rootPrefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-			+ Path.DirectorySeparatorChar;
-		if (!PathsEqual(current, fullRoot)
-			&& !current.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) {
+		if (!IsAtOrUnder(current, fullRoot)) {
 			//Not under this root, so this root does not confine it - the caller's lexical check owns
 			//that case. Walking up anyway would probe every ancestor up to the filesystem root.
 			return null;
@@ -64,10 +61,21 @@ internal static class FileSystemLinks {
 		}
 	}
 
+	//Both separators count as one: on Windows Path.GetDirectoryName rewrites '/' to '\', so a root given as
+	//"/work" comes back from the walk as "\work" and must still be met.
 	internal static bool PathsEqual(string left, string right) =>
-		string.Equals(left.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-			right.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-			StringComparison.OrdinalIgnoreCase);
+		string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase);
+
+	/// <summary>Whether <paramref name="path"/> is <paramref name="root"/> or below it, either separator counting.</summary>
+	internal static bool IsAtOrUnder(string path, string root) {
+		string normalizedRoot = Normalize(root);
+		string normalizedPath = Normalize(path);
+		return string.Equals(normalizedPath, normalizedRoot, StringComparison.OrdinalIgnoreCase)
+			|| normalizedPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+	}
+
+	private static string Normalize(string path) =>
+		path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar).TrimEnd(Path.DirectorySeparatorChar);
 
 	/// <summary>
 	/// Tells whether the path itself is a link. A link whose target is gone still answers true:

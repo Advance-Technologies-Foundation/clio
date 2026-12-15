@@ -91,12 +91,9 @@ internal static class PageTreeFiles {
 	/// <exception cref="IOException">A path is a link, or is not under <paramref name="anchor"/>.</exception>
 	internal static void RefuseLinks(IFileSystem fileSystem, string anchor, IEnumerable<string> paths) {
 		string root = fileSystem.Path.GetFullPath(anchor);
-		string rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-			+ Path.DirectorySeparatorChar;
 		foreach (string path in paths) {
 			string full = fileSystem.Path.GetFullPath(path);
-			if (!FileSystemLinks.PathsEqual(full, root)
-					&& !full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) {
+			if (!FileSystemLinks.IsAtOrUnder(full, root)) {
 				throw new IOException($"'{full}' is not under the output directory '{root}'.");
 			}
 			string link = FileSystemLinks.FindLinkWithin(fileSystem, anchor, path, throwWhenUnreadable: true);

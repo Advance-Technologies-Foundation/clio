@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -85,6 +86,21 @@ public sealed class PageTreeLinkTests {
 		written.Error.Should().Contain(link, because: "the error must name the link so the user can remove it")
 			.And.Contain("symbolic link, junction", because: "the error must say why the path is refused");
 		AssertOutsideUntouched();
+	}
+
+	[Test]
+	[Description("The root of the link walk is met whichever separator a path uses: on Windows GetDirectoryName rewrites '/' to '\\', and a root given with '/' must still end the walk instead of failing closed.")]
+	public void PathChecks_ShouldTreatBothSeparatorsAlike() {
+		// Arrange
+		string root = $"{Path.AltDirectorySeparatorChar}work";
+		string sameRoot = $"{Path.DirectorySeparatorChar}work";
+		string below = $"{Path.DirectorySeparatorChar}work{Path.DirectorySeparatorChar}.clio-pages";
+
+		// Act / Assert
+		FileSystemLinks.PathsEqual(root, sameRoot).Should().BeTrue();
+		FileSystemLinks.IsAtOrUnder(below, root).Should().BeTrue();
+		FileSystemLinks.IsAtOrUnder($"{Path.DirectorySeparatorChar}workshop", root).Should().BeFalse(
+			because: "a sibling whose name starts with the root's name is not under it");
 	}
 
 	[TestCase("body.js")]
