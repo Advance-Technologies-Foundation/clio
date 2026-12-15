@@ -28,6 +28,14 @@ public static class PageSmokeModeClassifier {
 	/// <summary>How many named parents the walk follows; a deeper chain is treated as a form page.</summary>
 	internal const int MaxParentDepth = 3;
 
+	// Freedom UI record templates (docs/knowledge/Command/create-page-entity-binds-a-data-source-by-template-shape.md).
+	// A page built on one is a form page, so the walk does not follow its parents.
+	private static readonly HashSet<string> FormTemplates = new(StringComparer.OrdinalIgnoreCase) {
+	    "PageWithTabsFreedomTemplate",
+	    "BaseMiniPageTemplate",
+	    "BlankPageTemplate"
+	};
+
 	// BaseMobileListTemplate is left out on purpose: a mobile list does not open on the web Section route.
 	private static readonly HashSet<string> ListTemplates = new(StringComparer.OrdinalIgnoreCase) {
 		"ListPageV3Template",
@@ -81,6 +89,9 @@ public static class PageSmokeModeClassifier {
 			}
 			if (ListTemplates.Contains(parent)) {
 				return true;
+			}
+			if (FormTemplates.Contains(parent)) {
+			    continue;
 			}
 			// A page with the same name as its parent is an override in another package; its base row is in rows too.
 			if (depth >= MaxParentDepth || string.Equals(parent, name, StringComparison.OrdinalIgnoreCase)) {

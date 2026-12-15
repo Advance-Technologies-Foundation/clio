@@ -23,6 +23,9 @@ namespace Clio.Command {
 
 		[Option("uid", Required = false, HelpText = "Filter by schema UId (exact match)")]
 		public string UId { get; set; }
+
+		/// <summary>Matches the name exactly, not as a substring. page-smoke uses it to read one page.</summary>
+		public bool ExactName { get; set; }
 	}
 
 	public class PageListCommand : Command<PageListOptions> {
@@ -33,6 +36,7 @@ namespace Clio.Command {
 		private const string ExpressionKey = "expression";
 		private const string SuccessKey = "success";
 		private const int ContainsComparisonType = 11;
+		private const int EqualComparisonType = 3;
 		private const int EmptyFilterFallbackRowCount = 10000;
 
 		/// <summary>
@@ -49,7 +53,8 @@ namespace Clio.Command {
 			string PackageName,
 			string NameFilter,
 			string UId,
-			int EffectiveLimit);
+			int EffectiveLimit,
+			bool ExactName);
 
 		private sealed record PageFallbackResult(
 			List<PageListItem> Pages,
@@ -75,7 +80,7 @@ namespace Clio.Command {
 					context.PackageName,
 					context.NameFilter,
 					context.UId,
-					context.EffectiveLimit);
+					context.EffectiveLimit, context.ExactName);
 				if (queriedPages is null) {
 					response = new PageListResponse { Success = false, Error = "Query failed" };
 					return false;
@@ -133,7 +138,8 @@ namespace Clio.Command {
 				packageName,
 				options.SearchPattern?.Trim('*', ' ') ?? string.Empty,
 				options.UId,
-				options.Limit == 0 ? DefaultLimit : options.Limit);
+				options.Limit == 0 ? DefaultLimit : options.Limit,
+				options.ExactName);
 			response = null;
 			return true;
 		}
@@ -150,7 +156,7 @@ namespace Clio.Command {
 					packageName: string.Empty,
 					context.NameFilter,
 					context.UId,
-					EmptyFilterFallbackRowCount);
+					EmptyFilterFallbackRowCount, context.ExactName);
 			}
 			catch (Exception exception) when (exception is System.Net.Http.HttpRequestException
 				or System.Net.WebException
@@ -189,12 +195,7 @@ namespace Clio.Command {
 			if (pages.Count < context.EffectiveLimit) {
 				return CreateSuccessResponse(pages, pages.Count, truncated: false);
 			}
-			(bool countSucceeded, int countTotal) = QueryTotalPageCount(
-				context.Url,
-				context.PackageName,
-				context.NameFilter,
-				context.UId,
-				pages.Count);
+			(bool countSucceeded, int countTotal) = QueryTotalPageCount(context.Url, context.PackageName, context.NameFilter, context.UId, pages.Count, context.ExactName);
 			int total = countSucceeded ? Math.Max(countTotal, pages.Count) : pages.Count;
 			return CreateSuccessResponse(pages, total, !countSucceeded || total > pages.Count);
 		}
@@ -212,7 +213,7 @@ namespace Clio.Command {
 			};
 		}
 
-		private static JObject BuildPageFilters(string packageName, string nameFilter, string uId) {
+		private static JObject BuildPageFilters(string packageName, string nameFilter, string uId, bool exactName) {
 			var filters = new JObject {
 				[FilterTypeKey] = 6,
 				["logicalOperation"] = 0,
@@ -225,7 +226,7 @@ namespace Clio.Command {
 				filters[ItemsKey]["PackageName"] = BuildComparisonFilter("SysPackage.Name", packageName, 1, 3);
 			}
 			if (!string.IsNullOrWhiteSpace(nameFilter)) {
-				filters[ItemsKey]["Name"] = BuildComparisonFilter("Name", nameFilter, 1, ContainsComparisonType);
+				filters[ItemsKey]["Name"] = BuildComparisonFilter("Name", nameFilter, 1, exactName ? EqualComparisonType : ContainsComparisonType);
 			}
 			if (!string.IsNullOrWhiteSpace(uId)) {
 				filters[ItemsKey]["UId"] = BuildComparisonFilter("UId", uId, 0, 3);
@@ -238,11 +239,11 @@ namespace Clio.Command {
 			string packageName,
 			string nameFilter,
 			string uId,
-			int rowCount) {
+			int rowCount, bool exactName) {
 			var query = new JObject {
 				["rootSchemaName"] = "SysSchema",
 				["operationType"] = 0,
-				["filters"] = BuildPageFilters(packageName, nameFilter, uId),
+				["filters"] = BuildPageFilters(packageName, nameFilter, uId, exactName),
 				["columns"] = new JObject {
 					[ItemsKey] = BuildPageColumns()
 				},
@@ -299,12 +300,12 @@ namespace Clio.Command {
 		/// surface the unprovable case (a capped page becomes truncated) instead of silently claiming
 		/// the result is complete.
 		/// </summary>
-		private (bool Succeeded, int Total) QueryTotalPageCount(string url, string packageName, string nameFilter, string uId, int returnedCount) {
+		private (bool Succeeded, int Total) QueryTotalPageCount(string url, string packageName, string nameFilter, string uId, int returnedCount, bool exactName) {
 			try {
 				var countQuery = new JObject {
 					["rootSchemaName"] = "SysSchema",
 					["operationType"] = 0,
-					["filters"] = BuildPageFilters(packageName, nameFilter, uId),
+					["filters"] = BuildPageFilters(packageName, nameFilter, uId, exactName),
 					["columns"] = new JObject {
 						[ItemsKey] = new JObject {
 							["RecordCount"] = new JObject {

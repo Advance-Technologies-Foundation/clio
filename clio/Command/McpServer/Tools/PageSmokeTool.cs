@@ -126,10 +126,7 @@ public sealed class PageSmokeTool(
 				args.Watch ?? [],
 				browser.BrowserPath,
 				browser.Note,
-				mode.Mode), cancellationToken).ConfigureAwait(false);
-			if (mode.Warning is not null) {
-				result.Warnings.Insert(0, mode.Warning);
-			}
+				mode.Mode, mode.Warning), cancellationToken).ConfigureAwait(false);
 			return PageSmokeResponse.From(result);
 		}
 		catch (OperationCanceledException) {

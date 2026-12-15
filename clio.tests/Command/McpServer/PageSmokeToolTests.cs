@@ -427,7 +427,7 @@ public sealed class PageSmokeToolTests {
 	}
 
 	[Test]
-	[Description("A mode the resolver could not read is opened as a form, and its warning reaches the result.")]
+	[Description("A mode the resolver could not read is opened as a form, and its warning is handed to the runner with the request.")]
 	public async Task Run_Should_Carry_The_Mode_Warning_Into_The_Result() {
 		// Arrange
 		const string warning = "Could not read page 'ConfActivityLog_ListPage' to tell its mode (the query failed); it is opened as a form page.";
@@ -447,7 +447,7 @@ public sealed class PageSmokeToolTests {
 
 		// Assert
 		seen.Mode.Should().Be(PageSmokeModes.Form, because: "the fallback opens the form path");
-		response.Warnings.Should().Contain(warning, because: "the caller is told the mode was a fallback");
+		seen.ModeNote.Should().Be(warning, because: "the mode warning travels with the request, so the runner adds it before the reply is fitted to size");
 		response.Warnings.Should().Contain("the browser is headless", because: "the runner's own warnings are kept");
 	}
 
@@ -479,7 +479,7 @@ public sealed class PageSmokeToolTests {
 		// Assert
 		response.Success.Should().BeTrue(because: "the runner still runs when the lookup is late");
 		seen.Mode.Should().Be(PageSmokeModes.Form, because: "a lookup that did not answer in time opens the page as a form");
-		response.Warnings.Should().Contain(warning => warning.Contains("within 0.1 s"),
+		seen.ModeNote.Should().Contain("within 0.1 s",
 			because: "the caller is told the lookup ran past its budget");
 	}
 

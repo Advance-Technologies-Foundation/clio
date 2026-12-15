@@ -174,4 +174,39 @@ public sealed class PageSmokeModeResolverTests {
 			"Page 'Missing_ListPage' was not found on the environment; it is opened as a form page.",
 			because: "the caller must be told the mode was a fallback");
 	}
+
+	[Test]
+	[Description("The mode lookup asks list-pages for the exact name, so a substring match that pushes the page out of the row limit cannot hide it.")]
+	public void Resolve_Should_Query_The_Exact_Name() {
+		// Arrange
+		string sentBody = null;
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(
+				Arg.Any<string>(), Arg.Do<string>(sent => sentBody = sent), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(new JObject { ["success"] = true, ["rows"] = new JArray() }.ToString());
+		PageSmokeModeResolver resolver = ResolverOver(applicationClient);
+
+		// Act
+		resolver.Resolve("UsrOrders_FormPage");
+
+		// Assert
+		int comparison = JObject.Parse(sentBody).SelectToken("filters.items.Name.comparisonType").Value<int>();
+		comparison.Should().Be(3, because: "an equality comparison matches only the page itself, never a longer name that contains it");
+	}
+
+	[Test]
+	[Description("A page built on a Freedom UI record template is a form page, and the lookup does not walk on past that template: one query is enough.")]
+	public void Resolve_Should_Not_Walk_Past_A_Record_Template() {
+		// Arrange
+		IApplicationClient applicationClient = ServerKnowing(Row("UsrOrders_FormPage", "PageWithTabsFreedomTemplate"));
+		PageSmokeModeResolver resolver = ResolverOver(applicationClient);
+
+		// Act
+		PageSmokeModeDecision decision = resolver.Resolve("UsrOrders_FormPage");
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "a record template is not a list template");
+		applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
 }

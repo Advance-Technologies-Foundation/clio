@@ -33,6 +33,7 @@ public interface IPageSmokeRunner {
 /// <param name="BrowserPath">The browser to run, as the user chose it (<see cref="IPageSmokeBrowserResolver"/>).</param>
 /// <param name="BrowserNote">Why this browser was used when it was not the user's answer; reported as a warning.</param>
 /// <param name="Mode"><see cref="PageSmokeModes"/>: a form page opens on its card route, a list page on its section route and takes no record.</param>
+/// <param name="ModeNote">Why the mode is a fallback, when it was not read from the page; reported as the first warning.</param>
 public sealed record PageSmokeRequest(
 	string Page,
 	string RecordId,
@@ -42,7 +43,8 @@ public sealed record PageSmokeRequest(
 	IReadOnlyList<string> Watch,
 	string BrowserPath,
 	string BrowserNote = null,
-	string Mode = PageSmokeModes.Form);
+	string Mode = PageSmokeModes.Form,
+	string ModeNote = null);
 
 /// <summary>What happened after the click.</summary>
 public sealed class PageClickReport {
@@ -216,6 +218,9 @@ internal sealed class PageSmokeRunner(
 	/// <inheritdoc />
 	public async Task<PageSmokeResult> RunAsync(PageSmokeRequest request, CancellationToken ct) {
 		PageSmokeResult result = new() { Mode = ResultMode(request) };
+		if (request.ModeNote is not null) {
+			result.Warnings.Add(request.ModeNote);
+		}
 		if (request.BrowserNote is not null) {
 			result.Warnings.Add(request.BrowserNote);
 		}

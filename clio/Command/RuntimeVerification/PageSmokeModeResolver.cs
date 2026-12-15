@@ -23,11 +23,12 @@ internal sealed class PageSmokeModeResolver(PageListCommand pageList) : IPageSmo
 	public PageSmokeModeDecision Resolve(string page) => PageSmokeModeClassifier.Classify(page, RowsOf);
 
 	private IReadOnlyList<PageListItem> RowsOf(string name) {
-		bool answered = pageList.TryListPages(new PageListOptions { SearchPattern = name, Limit = RowLimit },
+		bool answered = pageList.TryListPages(new PageListOptions { SearchPattern = name, ExactName = true, Limit = RowLimit },
 			out PageListResponse response);
 		if (!answered) {
 			throw new PageSmokeModeLookupException(
-				SensitiveErrorTextRedactor.Redact(response?.Error ?? "the list-pages query failed"));
+				SensitiveErrorTextRedactor.ClampPreservingFence(
+                    SensitiveErrorTextRedactor.Redact(response?.Error ?? "the list-pages query failed"), PageSmokeRunner.MaxErrorChars));
 		}
 		return response.Pages
 			.Where(page => string.Equals(page.SchemaName, name, StringComparison.OrdinalIgnoreCase))
