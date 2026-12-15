@@ -230,6 +230,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
 	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
 	// Measured 18686, 2 under.
+	// check-operation-rights, one more long-tail tool and line with the purpose "Checks own system operation rights."
+	// (own: the caller's rights, not a record's): measured 18748, 60 over. Paid by rights siblings whose first
+	// sentences the cut truncated; the rest of each old first sentence is now its second: get-record-rights ->
+	// "Reads record permissions.", set-record-rights -> "Changes record permissions.", check-theming-access ->
+	// "Checks theme rights and license." Measured 18686, 2 under.
 	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
 	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
 	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings

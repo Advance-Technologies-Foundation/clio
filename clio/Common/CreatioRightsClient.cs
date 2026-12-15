@@ -23,6 +23,18 @@ public interface ICreatioRightsClient
 	bool GetCanExecuteOperation(string operationName, CreatioRequestOptions requestOptions);
 
 	/// <summary>
+	/// As <see cref="GetCanExecuteOperation"/>, but a reply without the answer (an error body the transport passes on
+	/// for a non-2xx status, a literal <c>null</c>, or a <c>null</c> result) throws instead of reading as
+	/// <c>false</c>: for a caller that must tell "no right" from "the site did not answer".
+	/// </summary>
+	/// <param name="operationName">The system operation name (for example <c>CanManageSolution</c>).</param>
+	/// <param name="requestOptions">The request timeout and retry settings.</param>
+	/// <returns><c>true</c> when the operation is permitted; <c>false</c> when the site answers that it is not.</returns>
+	/// <exception cref="InvalidOperationException">The reply is empty, not JSON, or carries no answer; its text is a
+	/// redacted preview of the reply.</exception>
+	bool GetCanExecuteOperationOrThrow(string operationName, CreatioRequestOptions requestOptions);
+
+	/// <summary>
 	/// Reads the record-level access rights rows for a single record via
 	/// <c>rest/RightsService/GetRecordRights</c>.
 	/// </summary>
@@ -61,6 +73,12 @@ public class CreatioRightsClient : CreatioServiceClient, ICreatioRightsClient
 			requestOptions);
 		return response?.Result ?? false;
 	}
+
+	public bool GetCanExecuteOperationOrThrow(string operationName, CreatioRequestOptions requestOptions) =>
+		PostAndDeserializeAnswer<CanExecuteOperationResponse>(
+			ServiceUrlBuilder.KnownRoute.RightsGetCanExecuteOperation,
+			new CanExecuteOperationRequest { Operation = operationName },
+			requestOptions, response => response.Result.HasValue).Result.Value;
 
 	public IReadOnlyList<RecordRightRow> GetRecordRights(string tableName, string recordId,
 		CreatioRequestOptions requestOptions) {
