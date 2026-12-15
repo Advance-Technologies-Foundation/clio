@@ -119,6 +119,20 @@ public sealed class PageSmokeModeClassifierTests {
 	}
 
 	[Test]
+	[Description("A page built on BaseMobileListTemplate is a form page with no warning: a mobile list does not open on the web Section route.")]
+	public void Classify_Should_Return_Form_For_A_Mobile_List_Template() {
+		// Arrange
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = Pages(Row("UsrOrders_ListPage", "BaseMobileListTemplate", "Terrasoft"));
+
+		// Act
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_ListPage", rowsOf);
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "a mobile list template is deliberately not a list template");
+		decision.Warning.Should().BeNull(because: "the page was read and is a form on the web route");
+	}
+
+	[Test]
 	[Description("A page the environment does not list is opened as a form page, and the warning says that it was not found.")]
 	public void Classify_Should_Warn_And_Open_As_A_Form_When_The_Page_Is_Missing() {
 		// Arrange
@@ -132,6 +146,70 @@ public sealed class PageSmokeModeClassifierTests {
 		decision.Warning.Should().Be(
 			"Page 'Missing_ListPage' was not found on the environment; it is opened as a form page.",
 			because: "the caller must be told the mode was a fallback");
+	}
+
+	[Test]
+	[Description("A failed lookup of one named parent does not decide the mode when another row of the page proves a list page, whatever the row order.")]
+	public void Classify_Should_Return_List_When_A_Sibling_Row_Proves_It_Despite_A_Failing_Parent_Lookup() {
+		// Arrange
+		Func<string, IReadOnlyList<PageListItem>> pages = Pages(
+			Row("UsrOrders_ListPage", "UsrBroken_ListPage"),
+			Row("UsrOrders_ListPage", "ListPageV3Template", "Terrasoft"));
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = name => name == "UsrBroken_ListPage"
+			? throw new PageSmokeModeLookupException("the query failed")
+			: pages(name);
+
+		// Act
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_ListPage", rowsOf);
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.List, because: "the second row proves a list page, so the failed lookup does not decide");
+		decision.Warning.Should().BeNull(because: "the mode was read from the page, and no fallback happened");
+	}
+
+	[Test]
+	[Description("A failed lookup of a named parent, with no row that proves a list page, opens the page as a form and says why.")]
+	public void Classify_Should_Warn_When_A_Named_Parent_Lookup_Fails_And_No_Row_Proves_A_List() {
+		// Arrange
+		Func<string, IReadOnlyList<PageListItem>> pages = Pages(Row("UsrOrders_ListPage", "UsrBroken_ListPage"));
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = name => name == "UsrBroken_ListPage"
+			? throw new PageSmokeModeLookupException("the query failed")
+			: pages(name);
+
+		// Act
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_ListPage", rowsOf);
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "no row proves a list page, so the form path is kept");
+		decision.Warning.Should().Be(
+			"Could not read page 'UsrOrders_ListPage' to tell its mode (the query failed); it is opened as a form page.",
+			because: "the caller must be told the mode was a fallback and why");
+	}
+
+	[Test]
+	[Description("A parent shared by two branches is looked up once, not once per branch.")]
+	public void Classify_Should_Look_Up_A_Shared_Parent_Once() {
+		// Arrange
+		int sharedLookups = 0;
+		Func<string, IReadOnlyList<PageListItem>> pages = Pages(
+			Row("UsrOrders_FormPage", "UsrLeft_FormPage"),
+			Row("UsrOrders_FormPage", "UsrRight_FormPage"),
+			Row("UsrLeft_FormPage", "UsrShared_FormPage"),
+			Row("UsrRight_FormPage", "UsrShared_FormPage"),
+			Row("UsrShared_FormPage", "BaseFormPageTemplate", "Terrasoft"));
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = name => {
+			if (string.Equals(name, "UsrShared_FormPage", StringComparison.OrdinalIgnoreCase)) {
+				sharedLookups++;
+			}
+			return pages(name);
+		};
+
+		// Act
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_FormPage", rowsOf);
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "no branch reaches a list template");
+		sharedLookups.Should().Be(1, because: "the second branch reuses the rows of the shared parent instead of querying them again");
 	}
 
 	[Test]

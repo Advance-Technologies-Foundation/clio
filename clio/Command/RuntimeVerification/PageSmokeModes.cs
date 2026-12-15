@@ -41,12 +41,13 @@ public static class PageSmokeModeClassifier {
 	/// <returns>The mode, with a warning when the page is not on the environment or its mode could not be read.</returns>
 	public static PageSmokeModeDecision Classify(string page, Func<string, IReadOnlyList<PageListItem>> rowsOf) {
 		try {
-			IReadOnlyList<PageListItem> rows = rowsOf(page) ?? [];
+			Func<string, IReadOnlyList<PageListItem>> lookup = Remembering(rowsOf);
+			IReadOnlyList<PageListItem> rows = lookup(page);
 			if (rows.Count == 0) {
 				return new PageSmokeModeDecision(PageSmokeModes.Form,
 					$"Page '{page}' was not found on the environment; it is opened as a form page.");
 			}
-			bool isList = IsListPage(page, rows, rowsOf, 0);
+			bool isList = IsListPage(page, rows, lookup, 0);
 			return new PageSmokeModeDecision(isList ? PageSmokeModes.List : PageSmokeModes.Form, null);
 		}
 		catch (PageSmokeModeLookupException exception) {
@@ -55,8 +56,23 @@ public static class PageSmokeModeClassifier {
 		}
 	}
 
+	// A parent shared by two branches is asked for once per decision, not once per branch.
+	private static Func<string, IReadOnlyList<PageListItem>> Remembering(Func<string, IReadOnlyList<PageListItem>> rowsOf) {
+		Dictionary<string, IReadOnlyList<PageListItem>> answers = new(StringComparer.OrdinalIgnoreCase);
+		return name => {
+			if (!answers.TryGetValue(name, out IReadOnlyList<PageListItem> rows)) {
+				rows = rowsOf(name) ?? [];
+				answers[name] = rows;
+			}
+			return rows;
+		};
+	}
+
+	// A failed lookup of one named parent does not decide the mode while another row still proves a list page. The failure
+	// is rethrown only when no row does, so the caller reports the fallback with its reason.
 	private static bool IsListPage(string name, IReadOnlyList<PageListItem> rows,
 		Func<string, IReadOnlyList<PageListItem>> rowsOf, int depth) {
+		PageSmokeModeLookupException failure = null;
 		foreach (PageListItem row in rows) {
 			string parent = row.ParentSchemaName;
 			if (string.IsNullOrWhiteSpace(parent)) {
@@ -69,9 +85,17 @@ public static class PageSmokeModeClassifier {
 			if (depth >= MaxParentDepth || string.Equals(parent, name, StringComparison.OrdinalIgnoreCase)) {
 				continue;
 			}
-			if (IsListPage(parent, rowsOf(parent) ?? [], rowsOf, depth + 1)) {
-				return true;
+			try {
+				if (IsListPage(parent, rowsOf(parent) ?? [], rowsOf, depth + 1)) {
+					return true;
+				}
 			}
+			catch (PageSmokeModeLookupException exception) {
+				failure ??= exception;
+			}
+		}
+		if (failure is not null) {
+			throw failure;
 		}
 		return false;
 	}
