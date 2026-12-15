@@ -7,6 +7,7 @@ using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using Clio.Tests.Package;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -55,11 +56,11 @@ public sealed class DataServiceBatchToolTests {
 		resolver.Resolve<DataServiceBatchCommand>(Arg.Any<EnvironmentOptions>()).Returns(command);
 		object tenantLock = new();
 		ITenantExecutionLockProvider locks = Substitute.For<ITenantExecutionLockProvider>();
-		// Another call held the environment: handing out its lock takes a while. The tool reads the real clock, so the
-		// wait is real; SpinUntil with a condition that never holds returns once that timeout has passed.
-		locks.GetLock(Arg.Any<string>()).Returns(_ => { SpinWait.SpinUntil(() => false, LockWait); return tenantLock; });
+		// Another call held the environment: handing out its lock takes 300 ms on the tool's clock.
+		ManualTimeProvider clock = new();
+		locks.GetLock(Arg.Any<string>()).Returns(_ => { clock.Advance(LockWait); return tenantLock; });
 		McpToolExecutionLock.Configure(locks, Substitute.For<ISessionContainerCache>());
-		DataServiceBatchTool tool = new(command, Substitute.For<ILogger>(), resolver);
+		DataServiceBatchTool tool = new(command, Substitute.For<ILogger>(), resolver, clock);
 		DataServiceBatchOperation[] operations = [
 			new("update", "Lead", Guid.NewGuid(), new() { ["Notes"] = new(1, JsonSerializer.SerializeToElement("x")) })
 		];
@@ -69,7 +70,7 @@ public sealed class DataServiceBatchToolTests {
 		await tool.Execute(new DataServiceBatchArgs("dev", operations), cancellationToken: cancel.Token);
 
 		// Assert
-		spent.Should().BeGreaterThanOrEqualTo(LockWait, because: "the wait for the tenant lock comes off the call's budget");
+		spent.Should().Be(LockWait, because: "the wait for the tenant lock comes off the call's budget");
 		received.Should().Be(cancel.Token, because: "a cancelled call must stop sending parts");
 		reporter.Should().NotBeNull(because: "each part reports its progress");
 	}

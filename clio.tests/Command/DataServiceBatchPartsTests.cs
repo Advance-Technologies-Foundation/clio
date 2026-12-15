@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Common;
+using Clio.Tests.Package;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -25,7 +26,8 @@ public sealed class DataServiceBatchPartsTests {
 	private const string BatchUrl = "http://site/batch";
 	private const string SelectUrl = "http://site/select";
 	private IApplicationClient _client;
-	private ManualTime _time;
+	private ManualTimeProvider _time;
+	private long _start;
 	private List<(string Body, int Timeout)> _sent;
 	private List<(string Body, int Timeout)> _selects;
 	private DataServiceBatchService _service;
@@ -37,7 +39,8 @@ public sealed class DataServiceBatchPartsTests {
 		IServiceUrlBuilder urls = Substitute.For<IServiceUrlBuilder>();
 		urls.Build(ServiceUrlBuilder.KnownRoute.BatchQuery).Returns(BatchUrl);
 		urls.Build(ServiceUrlBuilder.KnownRoute.Select).Returns(SelectUrl);
-		_time = new ManualTime();
+		_time = new ManualTimeProvider();
+		_start = _time.GetTimestamp();
 		_sent = [];
 		_selects = [];
 		_urls = urls;
@@ -187,7 +190,7 @@ public sealed class DataServiceBatchPartsTests {
 		_sent.Select(sent => sent.Timeout).Should().Equal([60_000, 31_000],
 			"the second part waits only what is left less the 10 s reserve");
 		_selects.Should().ContainSingle().Which.Timeout.Should().Be(10_000);
-		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(100),
+		_time.GetElapsedTime(_start).Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(100),
 			because: "the whole call ends inside its budget, below the 120 s worker kill");
 		result.Items.Skip(20).Take(20).Should().OnlyContain(item => item.State == "unknown",
 			because: "a read-back that times out settles nothing");
@@ -295,7 +298,7 @@ public sealed class DataServiceBatchPartsTests {
 		// Assert
 		_sent.Should().ContainSingle().Which.Timeout.Should().Be(30_000, because: "40 s budget less the 10 s reserve");
 		_selects.Should().ContainSingle().Which.Timeout.Should().Be(10_000);
-		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
+		_time.GetElapsedTime(_start).Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
 		(result.CompletedCount, result.UnknownCount, result.FailedCount).Should().Be((0, 20, 40));
 	}
 
@@ -317,7 +320,7 @@ public sealed class DataServiceBatchPartsTests {
 			&& item.Error.StartsWith("not sent: the call's 40 s budget ran out before part 2")
 			&& !item.Diagnostic.WriteAttempted,
 			because: "every row is accounted for: saved, or not sent and safe to resend");
-		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
+		_time.GetElapsedTime(_start).Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
 	}
 
 	[TestCase(10, 5_000)]
@@ -456,13 +459,5 @@ public sealed class DataServiceBatchPartsTests {
 		json.Should().StartWith("{\"success\":false,\"completed-count\":20,\"failed-count\":0,\"unknown-count\":10,");
 		Regex.IsMatch(json, "^\\{\"success\":(?:true|false),\"completed-count\":(\\d+),\"failed-count\":(\\d+),\"unknown-count\":(\\d+)[,}]")
 			.Should().BeTrue(because: "this is the head pattern the Accelerator's call outcome reader matches");
-	}
-
-	private sealed class ManualTime : TimeProvider {
-		private long _ticks;
-		public TimeSpan Elapsed => TimeSpan.FromTicks(_ticks);
-		public void Advance(TimeSpan by) => _ticks += by.Ticks;
-		public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-		public override long GetTimestamp() => _ticks;
 	}
 }

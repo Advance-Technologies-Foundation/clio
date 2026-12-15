@@ -12,7 +12,8 @@ namespace Clio.Command.McpServer.Tools;
 
 /// <summary>Environment-aware native DataService batch adapter.</summary>
 [McpServerToolType]
-public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogger logger, IToolCommandResolver resolver)
+public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogger logger, IToolCommandResolver resolver,
+	TimeProvider time)
 	: BaseTool<DataServiceBatchOptions>(command, logger, resolver) {
 	internal const string ToolName = "execute-dataservice-batch";
 	/// <summary>Submits a bounded explicit-record batch once.</summary>
@@ -28,7 +29,7 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 		RequestContext<CallToolRequestParams> requestContext = null,
 		CancellationToken cancellationToken = default) {
 		// The budget counts from here: the wait for the tenant lock and the command's setup come off it.
-		long entered = TimeProvider.System.GetTimestamp();
+		long entered = time.GetTimestamp();
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
@@ -41,7 +42,7 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 			ToolName,
 			(Action<string> report) => ExecuteUnderTenantLock(options,
 				() => ResolveCommand<DataServiceBatchCommand>(options).ExecuteBatch(args.Operations, report,
-					TimeProvider.System.GetElapsedTime(entered), cancellationToken)),
+					time.GetElapsedTime(entered), cancellationToken)),
 			cancellationToken).ConfigureAwait(false);
 	}
 }
