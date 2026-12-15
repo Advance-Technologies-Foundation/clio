@@ -74,7 +74,10 @@ Name (pos. 0)            Application package path or name
      code, provided nothing else in the run failed.
 1    General installation failure, a backup Creatio did not confirm, or an
      application FOLDER refused before upload because a folder under Schemas/
-     or Data/ has no descriptor.json (the error names each such folder)
+     or Data/ has no descriptor.json (the error names each such folder).
+     "not confirmed" in the error: the environment gave no verdict (a 5xx, a
+     timeout or a broken connection) and may still be installing, so check it
+     before installing again
 5    Creatio reported InvalidGZipArchiveException for an invalid or corrupted GZip archive
 ```
 

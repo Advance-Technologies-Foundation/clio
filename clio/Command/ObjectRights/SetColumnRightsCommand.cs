@@ -878,7 +878,7 @@ public class SetColumnRightsCommand : Command<SetColumnRightsOptions> {
 	// as failed.
 	private int ReportFailedSave(Change change, ObjectRightsSaveResult save, ReadBack readBack) {
 		string failure = save.OutcomeUnknown
-			? $"the save got no answer ({save.Error}) and may still be applied"
+			? $"the save got no usable answer ({save.Error}) and may still be applied"
 			: $"the save failed ({save.Error})";
 		if (!readBack.IsRead) {
 			_logger.WriteError($"Error: {change.Label}: {failure}, and on the read-back {ReadBackFailure(readBack)}. "

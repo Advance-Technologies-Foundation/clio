@@ -129,18 +129,47 @@ public sealed class SysSettingsToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("get-sys-setting returns an empty value (without surfacing an error) when the All-Users-only manager path reports no configured value.")]
-	public void GetSysSetting_Should_Return_Empty_When_Setting_Is_Not_Configured() {
+	[Description("ENG-108501 S5: get-sys-setting answers success:false with error-category NotFound for a code no setting has, and does not read a definition.")]
+	public void GetSysSetting_Should_Return_NotFound_When_Setting_Does_Not_Exist() {
+		// Arrange
 		ISysSettingsManager manager = Substitute.For<ISysSettingsManager>();
-		manager.GetAllUsersDefaultWithType("UnknownCode").Returns((string.Empty, (string)null));
+		manager.GetAllUsersDefaultWithType("UsrUnknownCode").Returns((string.Empty, (string)null));
 		SysSettingGetTool tool = new(BuildResolver(manager), BuildClassifier());
 
-		SysSettingGetResult result = tool.GetSysSetting(new GetSysSettingArgs("local", "UnknownCode"));
+		// Act
+		SysSettingGetResult result = tool.GetSysSetting(new GetSysSettingArgs("local", "UsrUnknownCode"));
 
+		// Assert
+		result.Success.Should().BeFalse(
+			because: "an agent must be able to tell a missing setting from one that exists with an empty value");
+		result.ErrorCategory.Should().Be(SysSettingErrorCategories.NotFound,
+			because: "every sys-setting tool reports an unknown code with the same category");
+		result.Error.Should().Contain("'UsrUnknownCode' was not found",
+			because: "the error names the code that was looked up");
+		result.CorrelationId.Should().NotBeNullOrWhiteSpace(
+			because: "a failure envelope always carries a correlation id");
+		manager.DidNotReceiveWithAnyArgs().GetSysSettingDefinitionWithoutValueRows(default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-108501 S5: a setting that exists without an All employees value still answers success:true with an empty value.")]
+	public void GetSysSetting_Should_Return_Empty_When_Setting_Exists_Without_Value() {
+		// Arrange
+		ISysSettingsManager manager = Substitute.For<ISysSettingsManager>();
+		manager.GetAllUsersDefaultWithType("UsrNoDefault").Returns((string.Empty, "Text"));
+		SysSettingGetTool tool = new(BuildResolver(manager), BuildClassifier());
+
+		// Act
+		SysSettingGetResult result = tool.GetSysSetting(new GetSysSettingArgs("local", "UsrNoDefault"));
+
+		// Assert
 		result.Success.Should().BeTrue(
-			because: "an unknown setting is not a tool-level failure — the platform reports it as 'no value configured'");
+			because: "the setting exists; only its value is empty");
 		result.Value.Should().BeEmpty(
-			because: "the tool must surface the absence of a value as an empty string, not synthesize a placeholder");
+			because: "the absence of a value surfaces as an empty string, not a placeholder");
+		result.ErrorCategory.Should().BeNull(
+			because: "a successful read carries no failure category");
 	}
 
 	[Test]

@@ -516,7 +516,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1);
-		ErrorContains("the publish was sent, but it got no answer", because: "the step is named");
+		ErrorContains("the publish was sent, but it got no usable answer", because: "the step is named");
 		ErrorContains("may have been published", because: "the build may have run");
 		ErrorContains("Wait a few minutes, then run the same call again", because: "the repair is named");
 		_errors.Should().NotContain(m => m.Contains("Nothing was published"));
@@ -656,7 +656,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1, because: "the outcome is unknown");
-		ErrorContains("got no answer", because: "the failure says no answer came");
+		ErrorContains("got no usable answer", because: "the failure says no answer came");
 		ErrorContains("may or may not be stored", because: "the caller must not assume either way");
 		ErrorContains("get-entity-schema-properties package-name='UsrApp'", because: "the read that tells is named");
 	}
@@ -1207,7 +1207,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(1, because: "nothing shows that the change landed yet");
-		ErrorContains("the save got no answer (A task was canceled.) and may still be applied",
+		ErrorContains("the save got no usable answer (A task was canceled.) and may still be applied",
 			because: "a hang is not reported as a change that did not happen");
 		ErrorContains("Re-read the object with get-object-rights before retrying or reporting a failure",
 			because: "the operator must look again before telling anyone the grant failed");
