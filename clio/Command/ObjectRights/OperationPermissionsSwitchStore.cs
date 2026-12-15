@@ -30,14 +30,15 @@ public enum OperationPermissionsSwitchStatus {
 	StoredNotPublished,
 
 	/// <summary>
-	/// The schema layer holds the value and the publish was sent, but it got no answer (its request timeout, cut to the
-	/// call's deadline, fired, or the connection broke): the configuration may have been published, or the build may
+	/// The schema layer holds the value and the publish was sent, but it got no usable answer (its request timeout, cut
+	/// to the call's deadline, fired, the connection broke, or a page that is not the service's came back): the configuration may have been published, or the build may
 	/// still be running.
 	/// </summary>
 	PublishOutcomeUnknown,
 
 	/// <summary>
-	/// The schema save, or the layer read that checks it, got no answer (a timeout or a broken connection): the value
+	/// The schema save, or the layer read that checks it, got no usable answer (a timeout, a broken connection, or
+	/// a page that is not the service's): the value
 	/// may or may not be stored. Nothing was published.
 	/// </summary>
 	OutcomeUnknown
@@ -130,7 +131,7 @@ internal sealed class OperationPermissionsSwitchStore(
 			try {
 				response = designerClient.SaveSchema(layer, options);
 			} catch (Exception ex) when (IsDesignerFailure(ex)) {
-				// No answer to the save: it may have been stored. An answered refusal stored nothing.
+				// No verdict on the save: it may have been stored. A refusal of the service stored nothing.
 				return Result(ObjectRightsSupport.LeavesOutcomeUnknown(ex)
 					? OperationPermissionsSwitchStatus.OutcomeUnknown
 					: OperationPermissionsSwitchStatus.NotStored, ex);

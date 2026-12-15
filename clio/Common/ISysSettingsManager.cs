@@ -249,6 +249,50 @@ public interface ISysSettingsManager
 	/// <returns>The bindings; a binding whose data cannot be parsed is listed as unverified, never dropped.</returns>
 	IReadOnlyList<SysSettingDefinitionBinding> FindDefinitionBindings(Guid id, string code);
 
+	/// <summary>
+	/// Finds a stored code that equals <paramref name="code"/> when case is ignored but not exactly.
+	/// </summary>
+	/// <remarks>
+	/// Compared in memory over every code, so the answer is the same on a case-insensitive MSSQL collation and on
+	/// case-sensitive PostgreSQL.
+	/// </remarks>
+	/// <param name="code">The code that has no exact match.</param>
+	/// <returns>The stored code, or <see langword="null"/> when none differs from it only in case.</returns>
+	string FindCodeDifferingInCase(string code);
+
+	/// <summary>
+	/// Reads every value row of a system setting with the administration unit it belongs to.
+	/// </summary>
+	/// <param name="settingId">The setting's Id.</param>
+	/// <returns>The value rows, empty when the setting has none, and whether the read hit its row cap.</returns>
+	SysSettingValueRows ReadSysSettingValueUnits(Guid settingId);
+
+	/// <summary>Whether the database has the definition row of a system setting.</summary>
+	/// <param name="id">The setting's Id.</param>
+	bool SysSettingExists(Guid id);
+
+	/// <summary>
+	/// Reads the package data bindings of an entity schema with the columns of their packages.
+	/// </summary>
+	/// <param name="schemaName">The bound entity schema, for example <c>SysSettings</c>.</param>
+	/// <returns>The bindings, and whether the read hit its row cap.</returns>
+	PackageBindingRows ReadPackageBindingRows(string schemaName);
+
+	/// <summary>
+	/// Sends <c>DeleteSysSettingRequest</c> for one setting, once and never replayed.
+	/// </summary>
+	/// <param name="id">The setting's Id.</param>
+	/// <returns>The classified answer; it does not prove the setting is gone.</returns>
+	/// <exception cref="SessionRejectedException">Creatio rejected the session.</exception>
+	/// <exception cref="NonJsonWriteResponseException">The answer is not the expected DataService response.</exception>
+	SysSettingDeleteCall DeleteSysSettingById(Guid id);
+
+	/// <summary>
+	/// Sends <c>ClearSysSettingsCacheRequest</c> once.
+	/// </summary>
+	/// <returns><see langword="true"/> only when the environment answered <c>success: true</c>; never throws.</returns>
+	bool ClearSysSettingsCache();
+
 }
 
 public partial class SysSettingsManager : ISysSettingsManager

@@ -12,7 +12,10 @@ namespace Clio.Common;
 /// are. A refusal of the service (<c>success</c> false), and a request refused without processing
 /// (<see cref="SiteHttpResponse.IsRefusedWithoutProcessing"/>), are verdicts and never raise this type.
 /// </remarks>
-internal sealed class NoServiceVerdictException : InvalidOperationException {
+internal sealed class NoServiceVerdictException : InvalidOperationException, IServiceVerdictFailure {
+
+	/// <inheritdoc />
+	public bool LeavesOutcomeUnknown => true;
 
 	/// <summary>Initializes the exception with the message for the caller.</summary>
 	/// <param name="message">What was asked and what came back.</param>

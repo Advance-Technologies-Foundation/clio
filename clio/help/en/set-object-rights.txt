@@ -265,8 +265,8 @@ NOTES
     A disable of an administered object with no stored rows writes no row; the object read back, now
     off, shows the All employees row the service synthesizes for it, which is not a difference.
 
-    A save that got no answer (it did not answer in time, or the connection broke after the request
-    went out) may land after the read-back, so its failure says the change may still be applied:
+    A save that got no usable answer (it did not answer in time, the connection broke after the request
+    went out, or an empty body or an error page came back) may land after the read-back, so its failure says the change may still be applied:
     re-read the object with get-object-rights before retrying or reporting a failure. The save is sent exactly once, whatever the retry settings: a transport retry of a
     committed save could add a new row a second time (it is sent without an id).
 

@@ -165,4 +165,34 @@ public static class SysSettingPrompt {
 		 entry check it with read-data-binding-db first: it may not ship this setting at all. Report an
 		 `editable: false` package to the user; do not change it.
 		 """;
+
+	/// <summary>
+	/// Builds a prompt that directs the agent to delete a Creatio system setting through MCP, with the user's
+	/// confirmation of the preview.
+	/// </summary>
+	[McpServerPrompt(Name = SysSettingDeleteTool.DeleteSysSettingToolName),
+		Description("Prompt to delete a Creatio system setting after the user confirms the preview")]
+	public static string DeleteSysSetting(
+		[Required]
+		[Description("Creatio environment name")]
+		string environmentName,
+		[Required]
+		[Description("Exact sys-setting code")]
+		string code) =>
+		$"""
+		 Use clio mcp server `clio-run` with command `{SysSettingDeleteTool.DeleteSysSettingToolName}` to delete
+		 sys-setting `{code}` on environment `{environmentName}`. Deleting a setting removes every value it has (the
+		 All employees default and each user or role value) and its access rights, and cannot be undone. First call
+		 it with `environment-name` and `code` only: that preview writes nothing and returns status
+		 `needs-user-confirmation` with `setting`, `values`, `bindings`, `warnings` and a `plan-checksum`. Show the
+		 user the setting, how many user and role values go with it, and every warning; search the workspace for the
+		 code when `usages-not-checked` applies. Ask the user in chat. A host approval prompt is not the user's yes,
+		 and the preview is not the clio-run retry. Only on an explicit yes for this setting on this environment,
+		 call it again with `confirm: true` and that `plan-checksum`. On `plan-changed`, show the new preview and ask
+		 again. On `bound-in-package`, tell the user which packages ship the setting; never set
+		 `keep-package-bindings` on your own: ask the user that separate question, naming the packages, and preview
+		 again with `keep-package-bindings: true` only on an explicit yes. `foreign-package` and
+		 `code-without-prefix` have no override: report them. After `deleted`, `{SysSettingGetTool.GetSysSettingToolName}`
+		 answers error-category NotFound; on `delete-unverified`, check with it before any retry.
+		 """;
 }

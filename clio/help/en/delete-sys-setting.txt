@@ -1,0 +1,48 @@
+delete-sys-setting
+Delete a system setting with every value it has (All employees, users, roles) and its access rights.
+Cannot be undone.
+
+Usage:
+  clio delete-sys-setting --code <code> [--preview] [--confirm] [--plan-checksum <checksum>]
+       [--keep-package-bindings] -e <environment>
+
+Aliases: delete-syssetting
+
+--code                   Required. Exact code of the system setting; case matters.
+--preview                Print what would be deleted, with its plan-checksum, and write nothing.
+                         Not with --confirm or --plan-checksum (invalid-request, exit 1).
+--confirm                Delete without a prompt. Required in a non-interactive run.
+--plan-checksum          With --confirm: the plan-checksum of a preview. The delete is refused
+                         (plan-changed) when the setting, its values or its bindings changed since.
+--keep-package-bindings  Delete even though editable packages ship the setting. They keep shipping
+                         it, and their next install creates it again. Never overrides a package that
+                         cannot be edited on this environment.
+-e                       Registered Creatio environment. Standard environment/authentication options apply.
+
+Without --confirm an interactive run shows the plan and asks; a non-interactive run is refused.
+With --confirm and no --plan-checksum, clio previews and deletes in one run.
+
+Refused, with nothing deleted:
+  not-found            No setting has exactly this code (did-you-mean names a code differing in case).
+  forbidden            The user lacks CanManageSysSettings or CanManageSolution.
+  bound-in-package     A data binding of an editable package ships the setting; remove the binding
+                       first, or pass --keep-package-bindings.
+  foreign-package      A package that cannot be edited here ships the setting. No override.
+  code-without-prefix  Nothing ships the setting and its code lacks the environment prefix
+                       (SchemaNamePrefix), so it is treated as a product setting. No override.
+  unavailable          A fact the decision needs could not be read, or the setting has 10,000 or
+                       more values, which clio does not read in full.
+
+After the delete clio reads the database back: deleted only when neither the setting nor a value
+row is left; delete-unverified when the read-back failed (check before retrying); delete-failed
+when the setting is still there. clio does not check what reads the code (column defaults,
+process formulas, C# and client code): search for it before deleting.
+
+Prints JSON: status, setting, values, bindings, warnings, plan-checksum. Exit code 0 for deleted,
+for --preview of a plan that may proceed, and for a declined prompt; 1 otherwise.
+
+Examples:
+  clio delete-sys-setting -e dev --code UsrOrderLimit --preview
+  clio delete-sys-setting -e dev --code UsrOrderLimit --confirm --plan-checksum sha256:...
+
+MCP: clio-run command=delete-sys-setting (contract: get-tool-contract).

@@ -468,6 +468,9 @@ namespace Clio.Command
 					throw new ArgumentException("code is required.");
 				}
 				(string value, string typeName) = _sysSettingsManager.GetAllUsersDefaultWithType(args.Code);
+				if (typeName is null) {
+					return ReadNotFound(args.Code, report);
+				}
 				string maskedValue = ApplySecureTextMask(typeName, value ?? string.Empty);
 				SysSettingDefinitionSnapshot definition = includeDefinition ? TryReadDefinitionForGet(args.Code) : null;
 				return definition is null
@@ -486,6 +489,22 @@ namespace Clio.Command
 				return new SysSettingGetResult(false, args.Code, string.Empty, failure.Error,
 					failure.Category, failure.Cause, failure.RecoveryAction, failure.CorrelationId);
 			}
+		}
+
+		//ValueTypeName is required on SysSettings, so a missing type means the definition row itself is missing; a
+		//setting that exists without an All employees row still answers success with an empty value.
+		private SysSettingGetResult ReadNotFound(string code, bool report) {
+			SysSettingFailure failure = new(
+				SysSettingCodes.IsValid(code)
+					? $"Sys-setting '{code}' was not found on this environment."
+					: "The sys-setting was not found on this environment.",
+				SysSettingErrorCategories.NotFound, SysSettingFailureTexts.DefinitionNotFoundCause,
+				SysSettingFailureTexts.DefinitionNotFoundRecovery, _correlationIds.New());
+			if (report) {
+				_failures.LogFailureLine(failure);
+			}
+			return new SysSettingGetResult(false, code, string.Empty, failure.Error, failure.Category, failure.Cause,
+				failure.RecoveryAction, failure.CorrelationId);
 		}
 
 		//The value is already read; a definition read the environment failed must not take it away, so only the
@@ -555,9 +574,16 @@ namespace Clio.Command
 		}
 
 		private static string FormatListValue(SysSettings setting) =>
-			string.Equals(setting.ValueTypeName, BinaryTypeName, StringComparison.Ordinal)
+			MaskValueForDisplay(setting.ValueTypeName, setting.DefValue);
+
+		/// <summary>
+		/// Masks a stored value the way list-sys-settings shows it: a Binary value as a placeholder, because the blob
+		/// is not readable here, and a SecureText value as <c>***</c>, so no read surface can harvest secrets.
+		/// </summary>
+		internal static string MaskValueForDisplay(string valueTypeName, string rawValue) =>
+			string.Equals(valueTypeName, BinaryTypeName, StringComparison.Ordinal)
 				? BinaryValuePlaceholder
-				: ApplySecureTextMask(setting.ValueTypeName, setting.DefValue);
+				: ApplySecureTextMask(valueTypeName, rawValue);
 
 		/// <summary>
 		/// Creates a new sys-setting with the supplied metadata. For <c>Lookup</c> settings resolves the

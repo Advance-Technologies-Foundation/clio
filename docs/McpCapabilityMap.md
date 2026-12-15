@@ -380,6 +380,8 @@ body alone would pass them: an empty or unrecognized body on `odata-update` / `o
   installation still runs, so the result says the write "was not confirmed" / "may or may not have been
   applied" / "may still be running" and asks to read back before retrying. An installation log line is not
   taken as proof either way: the log window is bounded by time, not by this run.
+- **No answer at all (a timeout or a broken connection).** There is no `site-response`. An installation reads like
+  a 5xx: "Package installation failed: not confirmed", with what the installation log shows as a hint.
 - **Any other 3xx or 4xx: refused, but not proof.** A 400, 404, 409 or 422 can come from the service's own
   handler after it started, and a 302 or 303 can follow a POST the server did process, so the result says the
   refusal does not prove the write was not applied, and asks to read back before retrying.
@@ -618,7 +620,8 @@ batch so the client can show which operation is running. A progress notification
 server is still working — the AI must await completion and must not retry or fall back to raw
 SQL or manual UI on a perceived client timeout.
 `sync-schemas` also answers **in progress** at the MCP response deadline (45 s by default) while the
-batch goes on in clio, and before it answers it checks over OData that the OData model serves the
+batch goes on in clio; the same batch sent again within 24 h is not applied again but answers the stored
+result (`earlier-run`, saying when it ran), or `outcome-unknown` when that run stopped without one; `run-again: true` applies it again on purpose. Before it answers it checks over OData that the OData model serves the
 schemas and columns the batch names: for at most 90 s after a change, with one read on a re-submit
 that changed nothing; an entity it cannot confirm or cannot check is named in a top-level `warnings`
 entry (see `clio/docs/commands/sync-schemas.md`).

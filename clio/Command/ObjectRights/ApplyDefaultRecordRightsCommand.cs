@@ -185,7 +185,7 @@ public class ApplyDefaultRecordRightsCommand : Command<ApplyDefaultRecordRightsO
 	// A launch that got no answer may still have started the run, and re-sending it would start a second heavy run.
 	private int ReportLaunchFailure(string schemaName, Exception ex) {
 		if (ObjectRightsSupport.LeavesOutcomeUnknown(ex)) {
-			return ReportLaunchOutcomeUnknown(schemaName, $"no answer: {ObjectRightsSupport.DisplayFailure(ex)}");
+			return ReportLaunchOutcomeUnknown(schemaName, $"no usable answer: {ObjectRightsSupport.DisplayFailure(ex)}");
 		}
 		_logger.WriteError($"Error: '{schemaName}': the record-rights update was not started "
 			+ $"({ObjectRightsSupport.DisplayFailure(ex)}).");

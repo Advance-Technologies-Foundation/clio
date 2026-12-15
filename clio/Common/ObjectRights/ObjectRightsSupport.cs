@@ -208,18 +208,22 @@ public static class ObjectRightsSupport {
 
 	/// <summary>
 	/// Whether a request that failed with <paramref name="exception"/> may still have been carried out: no answer came
-	/// back — a timeout, or a connection that broke (reset, closed) once the request may already have gone out. A fault
-	/// the server answered (an HTTP error page, an in-band failure, a body that is not JSON) is not one. A write that
-	/// failed this way must be read back and reported as possibly applied. Meaningful only for an exception
-	/// <see cref="IsServiceFailure"/> accepts.
+	/// back — a timeout, or a connection that broke (reset, closed) once the request may already have gone out — or the
+	/// answer carries no verdict of the service (<see cref="IServiceVerdictFailure"/>): an empty body or an error page
+	/// can come from a gateway after the service received the request. A refusal of the service, its sign-in response and
+	/// a request refused without processing are verdicts. A write that failed this way must be read back and reported as
+	/// possibly applied. Meaningful only for an exception <see cref="IsServiceFailure"/> accepts.
 	/// </summary>
 	/// <param name="exception">The exception a service call threw.</param>
 	/// <returns><see langword="true"/> when the request may still have been carried out.</returns>
 	public static bool LeavesOutcomeUnknown(Exception exception) =>
 		IsTimeout(exception)
 		|| (exception is AggregateException aggregate
-			? aggregate.Flatten().InnerExceptions.Any(IsSingleConnectionFault)
-			: IsSingleConnectionFault(exception));
+			? aggregate.Flatten().InnerExceptions.Any(IsSingleUnsettledFault)
+			: IsSingleUnsettledFault(exception));
+
+	private static bool IsSingleUnsettledFault(Exception exception) =>
+		IsSingleConnectionFault(exception) || exception is IServiceVerdictFailure { LeavesOutcomeUnknown: true };
 
 	// Creatio.Client reports an HTTP error status by returning the body, not by throwing, so an HttpRequestException is a
 	// fault of the connection itself; a WebException with ProtocolError carries the server's answer (a login rejection).
