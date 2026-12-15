@@ -16,6 +16,9 @@ internal static class SysAdminUnitIds {
 	/// </summary>
 	internal static readonly Guid AllPortalUsers = new("720b771c-e7a7-4f31-9cfb-52cd21c3739f");
 
+	/// <summary>The "System administrators" role.</summary>
+	internal static readonly Guid SystemAdministrators = new("83a43ebc-f36b-1410-298d-001e8c82bcad");
+
 	/// <summary>The name the output gives <see cref="AllEmployees"/>.</summary>
 	internal const string AllEmployeesName = "All employees";
 

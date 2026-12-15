@@ -94,6 +94,8 @@ clio set-default-record-rights --entity-schema-name UsrOrder --author <author-id
 
 ## Notes
 
+- The switch and the rules are written to the environment only; they are **not bound to a package**, so they do not
+  install with the app. Set them again on each site.
 - Right after the confirmation (never across the prompt) a write takes the object's write lease (keyed by the
   environment's resolved URL and the object's code), shared with `set-object-rights` and `set-column-rights`; a second write of the same object while
   one runs is refused, and nothing is changed. A preview takes none. If no lock folder can be used (the user's data

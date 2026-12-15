@@ -57,7 +57,21 @@ editable packages. Those reads share the call's request budget, and they are ski
 target package holds the object's own binding: the first bind already ran the check.
 
 **D5 — A failed binding after a saved change fails the call.** The rows stay saved; the error says they are not bound
-and that re-running the same call binds them (D1). The binding requests are not under the MCP call budget.
+and names the call that binds them: the same call again (D1), or, after a removal, a call that changes nothing on the
+rows that are left. A write that got no verdict from the site is reported as not known, not as failed. The binding requests are not under the MCP call budget.
+
+**D5a — A role that no package carries is named, not bound.** Creatio refuses a binding whose row refers to a record
+that is in no package ("Data is not bound for connected object"), so re-running does not cure a role created on the
+site. After a failed binding, and in a preview, the call reads the `SysAdminUnit` bindings of every package and names the
+roles none of them holds, with the next step by type: a functional role (6) is bound first with `create-data-binding-db`,
+an organizational one (0 to 3) and a user (4, 5, 7) are not offered for binding. The platform's message is not parsed:
+it is localized text. The call does not bind a role itself: that would put a role into the app that nobody asked for.
+The check costs one read per binding until every role is found, so a successful call does not make it.
+
+**D5b — The result tells the site part and the package part apart.** `success` stays false when the binding fails, so a
+caller that reads only it never reports an unshipped change as done. The MCP answer adds `site-change`,
+`package-binding` and `unbound-roles`, because the text alone cannot tell "nothing was changed" from "the rights are in
+place and only the package part failed".
 
 **D6 — The result states what does not travel.** Whether the object's schema (and with it the "Use operation
 permissions" switch) is in the binding's package; that rows decide nothing while the switch is OFF; every role other
