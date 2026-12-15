@@ -1050,7 +1050,7 @@ public sealed class ProcessBlockKeyCheckTests {
 			    "agentCaption": "Contract checker", "agentType": "Skill", "agentMode": "Workflows", "agentStatus": "Active",
 			    "found": true, "selectable": true, "inputs": [ { "name": "ContractText", "type": "Text", "bound": true } ],
 			    "outputs": [ "ExecutionStatus", "Summary" ], "results": [ "ExecutedSuccessfully" ], "inSync": false,
-			    "drift": { "missing": [ "Language" ], "extra": [], "retyped": [] }, "foreign": [],
+			    "drift": { "missing": [ "Language" ], "extra": [], "retyped": [], "restamped": [] }, "foreign": [],
 			    "files": [ { "processParameter": "ContractFile", "slot": "Files1", "bindingLevels": "itemOnly", "issues": null } ] } } } ]
 			""";
 

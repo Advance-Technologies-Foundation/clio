@@ -73,10 +73,13 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>fd516058</c>, tagged, the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8d3e358d</c>, tagged <c>crtprocessbuilder-1.6.6.269</c>, the
+	/// compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
+	/// the descriptor; the branch carries <c>main</c> at <c>476a997c</c>, the squash merge of 1.6.6.268). 1.6.6.268 was cut
+	/// at <c>fd516058</c> (tagged, the
 	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>9435c3fc</c>
 	/// restamps the compile marker; the branch was cut from <c>main</c> at <c>ebe69d3a</c>, which carries 1.6.6.264 as the
-	/// squash merge <c>86d28c0c</c>). Over 1.6.6.264 it carries the Call Creatio.ai (Sub-agent) element <c>ec3a9141</c>: the
+	/// squash merge <c>86d28c0c</c>). Over 1.6.6.264, 1.6.6.268 carried the Call Creatio.ai (Sub-agent) element <c>ec3a9141</c>: the
 	/// <c>callCreatioAi</c> element type and its <c>creatioAi</c> block on create, addElement and setElement, its describe
 	/// read-back, and the package's own status-code table for branches from it; <c>635feba5</c>, which stores two of
 	/// its interfaces as LF text; and <c>59a42cfe</c>, the fixes of the files member a source check of the guidance found: a
@@ -132,7 +135,9 @@ public class BundledProcessBuilderPackageTests {
 	/// script would have refused the version it already carried. The marker-restamp commit was exported with
 	/// <c>git -c core.autocrlf=false -c core.eol=lf archive</c>, the descriptor of its child stamp commit overlaid in
 	/// CRLF, and the export packed with <c>clio compress --skip-pdb</c>; the same recipe reproduces the 1.6.6.253 pin
-	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, 1.6.6.264 from <c>32fdedf5</c> and <c>256d9e94</c> (re-checked at the 1.6.6.266 cut). 1.6.6.268 is a hand cut from the stamp commit, the other documented route (as 1.6.6.267 was from <c>e208400c</c>): <c>fd516058</c> exported with the same two flags and packed as it is, with no overlay; no text entry of the export carries a CR. This SHA pin was set by hand after the package suite ran.
+	/// byte for byte from <c>f3c2fc6f</c> and <c>5b388b47</c>, 1.6.6.257 from <c>7d7836b8</c> and <c>65da1d0c</c>, 1.6.6.261 from <c>06af067f</c> and <c>e0640067</c>, 1.6.6.262 from <c>6eeff919</c> and <c>77b3617f</c>, 1.6.6.263 from <c>1fec38b7</c> and <c>d20edcbb</c>, 1.6.6.264 from <c>32fdedf5</c> and <c>256d9e94</c> (re-checked at the 1.6.6.266 cut). 1.6.6.268 is a hand cut from the stamp commit, the other documented route (as 1.6.6.267 was from <c>e208400c</c>): <c>fd516058</c> exported with the same two flags and packed as it is, with no overlay; no text entry of the export carries a CR. That SHA pin was set by hand after the package suite ran.
+	/// 1.6.6.269 is a SCRIPT cut by the same recipe: <c>8d3e358d</c> exported, the descriptor of <c>21410b76</c> overlaid in
+	/// CRLF; the script wrote the SHA, version, stamp and commit pins, and the schema-descriptor stamp was moved by hand.
 	/// 1.6.6.231 to 1.6.6.242 were earlier cuts of ENG-106719 and reached no release; 1.6.6.230 is ENG-108121's cut,
 	/// which 1.6.6.243 carries.
 	/// Many numbers below the current one are burned rather than reused — some because two branches drew
@@ -147,7 +152,11 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
-	/// <para>What this cut carries over 1.6.6.264 is a new element type and block on the existing operations: the Call
+	/// <para>What 1.6.6.269 carries over 1.6.6.268 is the core-reuse refactor of the same element (crt-process-builder
+	/// #161): Sub-agent eligibility read from core's skill list, a warning when a kept Sub-agent can no longer be called,
+	/// the multi-instance refusal of <c>files</c>, and <c>drift.restamped</c>. No operation is added and no guard moves: 13
+	/// operations and 6 design-gate call sites, as before.
+	/// What 1.6.6.268 carries over 1.6.6.264 is a new element type and block on the existing operations: the Call
 	/// Creatio.ai (Sub-agent) element, reached through create, modify and describe as they were; the request and describe
 	/// contracts gain the block, no operation is added: the service surface is unchanged, 13 operations and 6 design-gate call sites,
 	/// counted in the shipped archive by the guards below. The create and modify floor moves to 1.6.6.268 with it; the
@@ -155,8 +164,8 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8356 passed, 0 failed, on
-	/// <c>dev-nf</c>, on <c>4e15678f</c> (the producing commit differs from it only in the two stamps); the test project builds on <c>dev-n8</c>.
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8435 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the producing commit <c>8d3e358d</c> itself (the script's first step).
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -238,7 +247,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"CACC73DFE89123C020913A3269C408CF33B17A3FF872D316EB4828F549D85251";
+		"5D1C17623B744D3224B1DC77F39B0F819612D8C3D772D0C19F88592B07FDE760";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -266,7 +275,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.268";
+	private const string ExpectedArchiveVersion = "1.6.6.269";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -290,7 +299,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "fd5160588aebf2d8dffe1f986b45e6ccbbcfafec";
+	private const string ExpectedProducingCommit = "8d3e358d5a6f6eb0f30c4da28dcda4fc85c0ef33";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -316,7 +325,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797059136000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797260972000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -331,7 +340,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797059129000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797260841000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
