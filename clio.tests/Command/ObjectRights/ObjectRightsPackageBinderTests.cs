@@ -450,6 +450,26 @@ public class ObjectRightsPackageBinderTests {
 		result.Status.Should().Be(ObjectRightsBindingStatus.Unconfirmed, because: "the site may have saved it");
 	}
 
+	[TestCase(false, ObjectRightsBindingStatus.Failed, TestName = "Bind_ShouldReturnFailure_WhenAReadInsideTheSaveGetsAPage")]
+	[TestCase(true, ObjectRightsBindingStatus.Unconfirmed, TestName = "Bind_ShouldReturnUnconfirmed_WhenTheWriteGetsAPage")]
+	[Description("GH-2121 review: an error page on the read the save makes first settles that nothing was written; only a page that answered the write leaves it unconfirmed.")]
+	public void Bind_ShouldTellAReadPageFromAWritePage(bool answeredTheWrite, ObjectRightsBindingStatus expected) {
+		// Arrange
+		_writer.When(w => w.SaveBinding(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
+				Arg.Any<DataBindingColumnPolicy>()))
+			// A read raises the exception as it is; only a raiser that knows the page answered a write marks it.
+			.Do(_ => throw (answeredTheWrite
+				? new NonJsonServiceResponseException("an HTML page instead of JSON") { LeavesOutcomeUnknown = true }
+				: new NonJsonServiceResponseException("an HTML page instead of JSON")));
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(expected, because: "only a write can have been applied");
+	}
+
 	[Test]
 	[Description("A timeout before the write was sent is a failure: the binding was not touched.")]
 	public void Bind_ShouldReturnFailure_WhenAReadBeforeTheSaveTimesOut() {

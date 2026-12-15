@@ -589,7 +589,22 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     <c>rowsAffected</c> 1 on success and 0 for an unknown id or a save that did not happen, with
 		///     <c>success: true</c> in both cases. Requires <c>CanManageSysSettings</c>.
 		/// </summary>
-		UpdateSysSettingDefinition = 146
+		UpdateSysSettingDefinition = 146,
+
+		/// <summary>
+		///     Deletes system settings by id (<c>DeleteSysSettingRequest</c>, body <c>primaryColumnValues</c>). The
+		///     platform removes the definition, every value row and the access rights, and answers
+		///     <c>rowsAffected</c> with <c>success: true</c> whatever it deleted; a caller without
+		///     <c>CanManageSysSettings</c> gets 403 with <c>responseStatus.ErrorCode</c> <c>SecurityException</c>.
+		///     Never replayed: a second send of a delete that was committed answers <c>rowsAffected</c> 0.
+		/// </summary>
+		DeleteSysSetting = 147,
+
+		/// <summary>
+		///     Expires the system setting caches (definitions, values, admin units, rights) without changing data
+		///     (<c>ClearSysSettingsCacheRequest</c>, empty body). Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		ClearSysSettingsCache = 148
 
 	}
 
@@ -749,6 +764,8 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
 		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
 		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
+		{KnownRoute.DeleteSysSetting, "DataService/json/SyncReply/DeleteSysSettingRequest"},
+		{KnownRoute.ClearSysSettingsCache, "DataService/json/SyncReply/ClearSysSettingsCacheRequest"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

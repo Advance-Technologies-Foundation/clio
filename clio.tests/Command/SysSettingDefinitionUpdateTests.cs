@@ -169,8 +169,8 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 		result.Status.Should().Be(SysSettingDefinitionStatuses.NotFound, because: "no setting has the code");
 		result.Error.Should().Be($"Sys-setting '{Code}' was not found on environment '{Environment}'. Nothing was changed.",
 			because: "the error names the code and the environment it looked in");
-		result.ErrorCategory.Should().Be(SysSettingErrorCategories.Validation,
-			because: "the category stays Validation until the NotFound category exists (ENG-108501)");
+		result.ErrorCategory.Should().Be(SysSettingErrorCategories.NotFound,
+			because: "every sys-setting tool reports an unknown code with the NotFound category");
 		_manager.DidNotReceiveWithAnyArgs().UpdateSysSettingDefinition(default);
 	}
 
@@ -732,18 +732,20 @@ internal sealed class SysSettingDefinitionUpdateTests : BaseCommandTests<SysSett
 	}
 
 	[Test]
-	[Description("get-sys-setting for an unknown code keeps success:true with an empty value and no definition fields.")]
-	public void TryGetSysSetting_ShouldReturnNullDefinitionFields_WhenCodeIsUnknown() {
+	[Description("ENG-108501 S5: get-sys-setting for an unknown code answers NotFound with no definition fields.")]
+	public void TryGetSysSetting_ShouldReturnNotFound_WhenCodeIsUnknown() {
 		// Arrange
 		_manager.GetAllUsersDefaultWithType("UsrNoSuch").Returns(((string)null, (string)null));
-		_manager.GetSysSettingDefinitionWithoutValueRows("UsrNoSuch").Returns((SysSettingDefinitionSnapshot)null);
 
 		// Act
 		SysSettingGetResult result = _command.TryGetSysSetting(new GetSysSettingArgs(Environment, "UsrNoSuch"));
 
 		// Assert
-		result.Success.Should().BeTrue(because: "the not-found answer is ENG-108501's change, not this one");
-		result.Value.Should().BeEmpty(because: "an unknown code reads as an empty value");
+		result.Success.Should().BeFalse(because: "no setting has the code");
+		result.ErrorCategory.Should().Be(SysSettingErrorCategories.NotFound,
+			because: "the category tells an agent the code is wrong, not the environment");
+		result.Cause.Should().Be(SysSettingFailureTexts.DefinitionNotFoundCause,
+			because: "the cause is the same one update-sys-setting-definition gives for an unknown code");
 		result.Id.Should().BeNull(because: "there is no definition to report");
 		result.Name.Should().BeNull(because: "there is no definition to report");
 	}

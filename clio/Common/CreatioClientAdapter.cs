@@ -469,7 +469,8 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 				sends++;
 				return _loginDiagnostics.TrackRequest(() =>
 					ReadKeepingStatus(StartKeepingStatus(verb, url, requestData, requestTimeout, maxAttempts, delaySec),
-					verb, url, sentWithoutBody: verb == SiteRequestVerb.Delete && string.IsNullOrEmpty(requestData)));
+					verb, url, sentWithoutBody: verb == SiteRequestVerb.Get
+						|| (verb == SiteRequestVerb.Delete && string.IsNullOrEmpty(requestData))));
 			},
 			response => ReauthExecutor.IsSessionExpiredResponse(response.Body),
 			replayAllowed);
@@ -485,6 +486,8 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 				delaySec, CancellationToken.None),
 			SiteRequestVerb.Delete => Client.ExecuteDeleteRequestAsync(url, requestData, requestTimeout, maxAttempts,
 				delaySec, CancellationToken.None),
+			SiteRequestVerb.Get => Client.ExecuteGetRequestAsync(url, requestTimeout, maxAttempts, delaySec,
+				CancellationToken.None),
 			_ => throw new ArgumentOutOfRangeException(nameof(verb), verb, "Unsupported request verb.")
 		};
 
@@ -501,6 +504,7 @@ public class CreatioClientAdapter : IOwnedApplicationClient, IStatusPreservingAp
 		SiteRequestVerb.Post => HttpMethod.Post,
 		SiteRequestVerb.Patch => HttpMethod.Patch,
 		SiteRequestVerb.Delete => HttpMethod.Delete,
+		SiteRequestVerb.Get => HttpMethod.Get,
 		_ => throw new ArgumentOutOfRangeException(nameof(verb), verb, "Unsupported request verb.")
 	};
 
