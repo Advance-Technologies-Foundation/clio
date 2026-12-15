@@ -458,9 +458,10 @@ public class ObjectRightsPackageBinderTests {
 		_writer.When(w => w.SaveBinding(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
 				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
 				Arg.Any<DataBindingColumnPolicy>()))
-			.Do(_ => throw new NonJsonServiceResponseException("an HTML page instead of JSON") {
-				LeavesOutcomeUnknown = answeredTheWrite
-			});
+			// A read raises the exception as it is; only a raiser that knows the page answered a write marks it.
+			.Do(_ => throw (answeredTheWrite
+				? new NonJsonServiceResponseException("an HTML page instead of JSON") { LeavesOutcomeUnknown = true }
+				: new NonJsonServiceResponseException("an HTML page instead of JSON")));
 
 		// Act
 		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
