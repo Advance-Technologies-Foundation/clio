@@ -21,8 +21,12 @@ internal static class SubAgentSchemaRows {
 	internal static readonly Guid SkillTypeId = Guid.Parse("6d940b75-21c8-4a90-89ab-9867e6e4a045");
 	internal static readonly Guid WorkflowsModeId = Guid.Parse("5f2dc095-4543-4972-b6bc-6599bf6bc3fd");
 
-	/// <summary>A Sub-agent code or a parameter name: a letter, then letters, digits or _.</summary>
-	internal static readonly Regex NamePattern = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+	/// <summary>
+	/// A Sub-agent code or a parameter name: a letter, then letters, digits or _. The match timeout bounds a check of
+	/// input the caller sent.
+	/// </summary>
+	internal static readonly Regex NamePattern = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(1));
 
 	internal static readonly string[] SchemaColumns = [
 		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
