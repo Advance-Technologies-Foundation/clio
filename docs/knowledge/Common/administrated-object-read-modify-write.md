@@ -39,7 +39,8 @@ native `RightManagementService.svc` (`GetAdministratedObject`, `SaveAdministrate
    `Creatio.Client` re-sends a request after ANY exception, a timeout included, up to `maxAttempts`. A save the server
    committed but answered too late would then be sent again, and the server takes an id-less row as a new one, so it could add the row a second time (inferred from both halves, not reproduced on a stand). So the save goes with
    `maxAttempts: 1`, like the other clio writes (`manage-access`, the schema designer's save and build), and a save that
-   got no answer — it did not answer in time, or the connection broke after the request went out — is reported as
+   got no usable answer — it did not answer in time, the connection broke after the request went out, or the body
+   carries no verdict of the service (empty, an error page, JSON without `success`) — is reported as
    possibly applied, to be re-read before a retry. `Creatio.Client` returns the body of an HTTP error status instead of
    throwing, so an `HttpRequestException` is a fault of the connection itself, not the server's answer.
 

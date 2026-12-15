@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 
 namespace Clio.Common;
@@ -144,6 +145,27 @@ internal static class DataServiceResponse {
 		}
 		catch (JsonException) {
 			return null;
+		}
+	}
+
+	/// <summary>
+	/// Whether <paramref name="response"/> says if the request succeeded: a JSON object with a true/false
+	/// <c>success</c>, in any letter case. An answer without one is not the service's verdict.
+	/// </summary>
+	/// <param name="response">The raw response body.</param>
+	internal static bool StatesSuccess(string? response) {
+		if (string.IsNullOrWhiteSpace(response)) {
+			return false;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(response.TrimStart('\uFEFF'));
+			return document.RootElement.ValueKind is JsonValueKind.Object
+				&& document.RootElement.EnumerateObject().Any(property =>
+					property.Name.Equals("success", StringComparison.OrdinalIgnoreCase)
+					&& property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False);
+		}
+		catch (JsonException) {
+			return false;
 		}
 	}
 

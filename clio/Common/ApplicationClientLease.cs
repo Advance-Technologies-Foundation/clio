@@ -83,6 +83,7 @@ internal sealed class ApplicationClientLease(IApplicationClient client) : IOwned
 				delaySec),
 			SiteRequestVerb.Patch => SiteCall.Patch(_client, url, requestData, requestTimeout, maxAttempts, delaySec),
 			SiteRequestVerb.Delete => SiteCall.Delete(_client, url, requestData, requestTimeout, maxAttempts, delaySec),
+			SiteRequestVerb.Get => SiteCall.Get(_client, url, requestTimeout, maxAttempts, delaySec),
 			_ => throw new ArgumentOutOfRangeException(nameof(verb), verb, "Unsupported request verb.")
 		};
 

@@ -245,6 +245,97 @@ public class OperationPermissionsSwitchStoreTests {
 		result.Status.Should().Be(OperationPermissionsSwitchStatus.PublishOutcomeUnknown);
 	}
 
+	private static IEnumerable<TestCaseData> AnswersWithoutVerdict() {
+		yield return new TestCaseData(new SiteHttpResponse(504, "<html><body>504 Gateway Time-out</body></html>")).SetArgDisplayNames("error page");
+		yield return new TestCaseData(new SiteHttpResponse(502, string.Empty)).SetArgDisplayNames("empty body");
+		yield return new TestCaseData(new SiteHttpResponse(504, "{\"message\":\"Endpoint request timed out\"}")).SetArgDisplayNames("JSON of a gateway");
+		yield return new TestCaseData(new SiteHttpResponse(502, "upstream connect error")).SetArgDisplayNames("plain text");
+	}
+
+	private static IEnumerable<TestCaseData> Refusals() {
+		yield return new TestCaseData(new SiteHttpResponse(200, "{\"success\":false,\"errorInfo\":{\"message\":\"No rights\"}}")).SetArgDisplayNames("refusal of the service");
+		yield return new TestCaseData(new SiteHttpResponse(500, "{\"success\":false}")).SetArgDisplayNames("refusal with a 500");
+		yield return new TestCaseData(new SiteHttpResponse(401, "{\"Message\":\"Authentication failed.\",\"StackTrace\":null,\"ExceptionType\":\"System.InvalidOperationException\"}")).SetArgDisplayNames("expired session");
+		yield return new TestCaseData(new SiteHttpResponse(413, "<html><body>Request Entity Too Large</body></html>")).SetArgDisplayNames("refused without processing");
+	}
+
+	// The store over the real designer client and publisher, so the cases cover how the client reads each answer.
+	private static OperationPermissionsSwitchResult WriteOverTheWire(SiteHttpResponse saveAnswer, SiteHttpResponse publishAnswer) {
+		SiteHttpResponse success = new(200, "{\"success\":true}");
+		IApplicationClient client = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		bool saved = false;
+		((IStatusPreservingApplicationClient)client).SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(call => {
+				string url = call.ArgAt<string>(1);
+				if (url.EndsWith("/SaveSchema", StringComparison.Ordinal)) {
+					saved = true;
+					return saveAnswer;
+				}
+				if (url.EndsWith(nameof(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignItem), StringComparison.Ordinal)) {
+					string layer = saved
+						? LayerJson.Replace("\"administratedByOperations\":false", "\"administratedByOperations\":true", StringComparison.Ordinal)
+						: LayerJson;
+					return new SiteHttpResponse(200, $"{{\"success\":true,\"schema\":{layer}}}");
+				}
+				return call.ArgAt<string>(2).Contains("buildChangedConfiguration", StringComparison.OrdinalIgnoreCase)
+					&& !call.ArgAt<string>(2).Contains("22222222-2222-2222-2222-222222222222", StringComparison.Ordinal)
+						? publishAnswer
+						: success;
+			});
+		IServiceUrlBuilder urls = Substitute.For<IServiceUrlBuilder>();
+		urls.Build(Arg.Any<string>()).Returns(call => "http://site/" + call.ArgAt<string>(0));
+		urls.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns(call => "http://site/" + call.ArgAt<ServiceUrlBuilder.KnownRoute>(0));
+		RemoteEntitySchemaDesignerClient designer = new(client, new Clio.Common.JsonConverter(), urls);
+		OperationPermissionsSwitchStore store = new(designer,
+			new EntitySchemaPublisher(designer, Substitute.For<IODataBuildGate>(), Substitute.For<ILogger>()));
+		return store.Write("UsrHrDocument", "UsrHrApp", PackageUId, true, true, CallLimits);
+	}
+
+	private static SiteHttpResponse Accepted => new(200, "{\"success\":true}");
+
+	[TestCaseSource(nameof(AnswersWithoutVerdict))]
+	[Description("GH-2121: a schema save answered without a verdict of the service may have been stored, so it isn't reported as not stored.")]
+	public void Write_ShouldReportOutcomeUnknown_WhenTheSaveIsAnsweredWithoutAVerdict(SiteHttpResponse answer) {
+		// Act
+		OperationPermissionsSwitchResult result = WriteOverTheWire(answer, Accepted);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.OutcomeUnknown,
+			because: "a gateway can answer after the service received the request");
+		result.Error.Should().NotBeNullOrWhiteSpace(because: "the caller is told what came back");
+	}
+
+	[TestCaseSource(nameof(AnswersWithoutVerdict))]
+	[Description("GH-2121: a publish answered without a verdict of the service may have been carried out, or the build may still run.")]
+	public void Write_ShouldReportPublishOutcomeUnknown_WhenThePublishIsAnsweredWithoutAVerdict(SiteHttpResponse answer) {
+		// Act
+		OperationPermissionsSwitchResult result = WriteOverTheWire(Accepted, answer);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.PublishOutcomeUnknown,
+			because: "a gateway gives up before a long configuration build ends");
+	}
+
+	[TestCaseSource(nameof(Refusals))]
+	[Description("GH-2121: a refusal settles the outcome: nothing was stored.")]
+	public void Write_ShouldReportNotStored_WhenTheSaveIsRefusedOnTheWire(SiteHttpResponse answer) {
+		// Act
+		OperationPermissionsSwitchResult result = WriteOverTheWire(answer, Accepted);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.NotStored, because: "the request was refused");
+	}
+
+	[TestCaseSource(nameof(Refusals))]
+	[Description("GH-2121: a refused publish stays a definite failure.")]
+	public void Write_ShouldReportStoredNotPublished_WhenThePublishIsRefusedOnTheWire(SiteHttpResponse answer) {
+		// Act
+		OperationPermissionsSwitchResult result = WriteOverTheWire(Accepted, answer);
+
+		// Assert
+		result.Status.Should().Be(OperationPermissionsSwitchStatus.StoredNotPublished, because: "the request was refused");
+	}
+
 	[Test]
 	[Description("Round 4 m1: the layer is read back BEFORE the publish, so a read-back that gets no answer leaves the outcome unknown with nothing published, and the message that says so is true.")]
 	public void Write_ShouldPublishNothing_WhenTheLayerReadBackFails() {

@@ -79,7 +79,10 @@ NOTES
     When the installation fails - Creatio reports it as failed, or does not
     confirm the backup before it - the installer writes "Package installation
     failed: <reason>", the command closes with "Workspace packages may not
-    have been installed: <packages>", and it exits with 1. When Creatio refuses
+    have been installed: <packages>", and it exits with 1. A reason that starts
+    with "not confirmed" means the environment gave no verdict (a 5xx, a timeout
+    or a broken connection) and may still be installing: check it before pushing
+    again. When Creatio refuses
     the backup and the installation must go ahead without one, pass
     --skip-backup true. When it refuses the app-aware backup with
     ValidateException, as it does for an archive whose packages carry more than

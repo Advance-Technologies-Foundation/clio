@@ -388,14 +388,19 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 				ServiceUrlBuilder.KnownRoute.SaveAdministratedObject,
 				new JsonObject { ["administratedObject"] = payload },
 				requestOptions with { MaxAttempts = 1 });
-			return response is { Success: true }
-				? ObjectRightsSaveResult.Saved
-				: new ObjectRightsSaveResult(ServiceMessage(response?.ErrorInfo?.Message,
-					"SaveAdministratedObject reported failure."));
+			return response?.Success switch {
+				true => ObjectRightsSaveResult.Saved,
+				false => new ObjectRightsSaveResult(ServiceMessage(response.ErrorInfo?.Message,
+					"SaveAdministratedObject reported failure.")),
+				// JSON that is not the service's: a gateway can answer {"message": "..."} for a request it passed on.
+				null => new ObjectRightsSaveResult("SaveAdministratedObject was answered without saying whether it "
+					+ "succeeded", OutcomeUnknown: true)
+			};
 		}
 		catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			// No answer — a hang, or a connection that broke after the request went out — is not a refusal: the server
-			// may have committed the save, and may even commit it after the read-back.
+			// No answer (a hang, or a connection that broke after the request went out) and an answer without a verdict
+			// (a gateway's page) are not refusals: the server may have committed the save, and may even commit it after
+			// the read-back.
 			return new ObjectRightsSaveResult(ObjectRightsSupport.DisplayFailure(ex),
 				ObjectRightsSupport.LeavesOutcomeUnknown(ex));
 		}
@@ -816,7 +821,7 @@ public class RightManagementServiceClient : CreatioServiceClient, IObjectRightsR
 	private sealed class GetAdministratedObjectNodeResponse
 	{
 		[JsonPropertyName("success")]
-		public bool Success { get; set; }
+		public bool? Success { get; set; }
 
 		[JsonPropertyName("errorInfo")]
 		public ObjectRightsErrorInfo ErrorInfo { get; set; }
