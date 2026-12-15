@@ -35,8 +35,11 @@ namespace Clio.Mcp.E2E;
 /// <c>UsrClioE2eSubAgentRecords</c> (Workflows mode, Active, a CompositeObjectList input <c>Records</c> and a text
 /// input <c>Question</c>, no outputs of its own) for every case, <c>UsrClioE2eSubAgentAddress</c> (Workflows mode,
 /// Active, a text input and the outputs <c>Zip</c> and <c>City</c>) for the retarget case,
-/// <c>UsrClioE2eSubAgentChat</c> (Prompt agents, Deactivated so the chat never offers it) for the wrong-mode refusal
-/// and <c>UsrClioE2eSubAgentOff</c> (Workflows mode, Deactivated) for the inactive refusal - so no product Sub-agent
+/// <c>UsrClioE2eSubAgentChat</c> (Prompt agents, Deactivated so the chat never offers it) for the wrong-mode refusal,
+/// <c>UsrClioE2eSubAgentOff</c> (Workflows mode, Deactivated) for the inactive refusal,
+/// <c>UsrClioE2eSubAgentRecordsTwin</c> (Workflows mode, Deactivated, the records fixture's caption) for the
+/// shared-caption selection and <c>UsrClioE2eSubAgentDev</c> (Workflows mode, In development) for the In-development
+/// refusal, which reads <c>SysAdminOperation</c> to know which wording applies - so no product Sub-agent
 /// package is needed, and every stand exercises the same shapes. A fixture that can be neither created nor re-saved
 /// fails the case with the designer method and its answer. The read-only parity case needs the designer-built process
 /// <c>UsrCallCreatioAiDesignerFixture</c>; the run case needs <c>McpE2E:AllowDestructiveMcpTests</c> and an AI
@@ -185,8 +188,10 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	// The refusals are the package's own wording (CallCreatioAiAgentResolver); each case asserts only what the caller
 	// needs: the name sent and where to go instead.
 	// The list puts the closest names first: the fixtures share every word of the sent name but "No" and "Such".
-	[TestCase("UsrClioE2eNoSuchSubAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchSubAgent'",
-		"Sub-agents a process may call: UsrClioE2eSubAgent" }, TestName = "Unknown Sub-agent")]
+	// The sent name shares five words with the records fixture (code and caption) and four with the address fixture, so
+	// the records fixture is listed first; a list in code order would start with the address fixture.
+	[TestCase("UsrClioE2eNoSuchRecordsAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchRecordsAgent'",
+		"Sub-agents a process may call: " + CallCreatioAiSubAgentFixtures.RecordsAgent + " (" }, TestName = "Unknown Sub-agent")]
 	// The Prompt-agents fixture is also deactivated (so the chat never routes to it), and the refusal names every
 	// failing condition: the case asserts the mode reason is among them, not that it is the only one.
 	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process",
@@ -293,6 +298,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	public async Task CreateBusinessProcess_Should_WordTheInDevelopmentRefusal_ByTheOperation() {
 		// Arrange
 		await using ProcessDesignerArrangeContext context = await StartAsync();
+		bool siteHasTheOperation = await SiteHasTheDevelopOperationAsync(context);
 		List<string> created = [];
 		try {
 			string processName = NewProcessName("Dev");
@@ -303,16 +309,21 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
 
 			// Assert
-			if (McpCommandExecutionParser.Extract(callResult).ExitCode != 0) {
-				ShouldBeRefused(callResult, "an In-development Sub-agent is refused to a user without the operation");
-				LogText(callResult).Should().MatchRegex(
-					"it is In development, and (this site has no CanDevelopAISkills operation, so no user can select or run "
-					+ "it|you do not have the CanDevelopAISkills operation)",
-					because: "the refusal says whether the site lacks the operation or only the user does");
+			if (!siteHasTheOperation) {
+				ShouldBeRefused(callResult, "nobody can select an In-development Sub-agent where the site has no such operation");
+				LogText(callResult).Should().Contain(
+					"it is In development, and this site has no CanDevelopAISkills operation, so no user can select or run it",
+					because: "the refusal says the site, not only the user, lacks the operation");
+				await ShouldNotExistAsync(context, processName);
+			} else if (McpCommandExecutionParser.Extract(callResult).ExitCode != 0) {
+				ShouldBeRefused(callResult, "the site has the operation, so only a user without it is refused");
+				LogText(callResult).Should().Contain("it is In development, and you do not have the CanDevelopAISkills operation",
+					because: "the refusal says the user lacks the operation the site has");
 				await ShouldNotExistAsync(context, processName);
 			} else {
+				ShouldHaveLanded(callResult, "a user holding the operation selects an In-development Sub-agent");
 				WarningText(callResult).Should().Contain("In development",
-					because: "a user holding the operation builds it, with the notice to activate it before going live");
+					because: "the build carries the notice to activate the Sub-agent before the process goes live");
 			}
 		} finally {
 			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
@@ -895,6 +906,19 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	private static async Task<JsonObject> DescribeGraphAsync(ProcessDesignerArrangeContext context,
 			string processName) =>
 		DescribedProcessGraph.Read(await ProcessDesignerE2EArrange.DescribeAsync(context, processName));
+
+	/// <summary>
+	/// Whether the site defines the <c>CanDevelopAISkills</c> system operation (a <c>SysAdminOperation</c> row): no
+	/// package ships it, so on most stands nobody can select an In-development Sub-agent.
+	/// </summary>
+	private static async Task<bool> SiteHasTheDevelopOperationAsync(ProcessDesignerArrangeContext context) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysAdminOperation",
+			[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")], [
+				new SelectQueryHelper.SelectQueryFilterDefinition("Code", "CanDevelopAISkills",
+					SelectQueryHelper.TextDataValueType)
+			]), "the CanDevelopAISkills system operation");
+		return rows.GetArrayLength() > 0;
+	}
 
 	/// <summary>Asserts a refused build created nothing: describing the process name finds no process.</summary>
 	private static async Task ShouldNotExistAsync(ProcessDesignerArrangeContext context, string processName) {

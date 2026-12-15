@@ -26,14 +26,16 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 /// prints a body the service reported as failed: a fixture that cannot be created or re-saved fails the case with the
 /// designer method and its whole answer (HTTP status and body).</para>
 /// <para>Idempotent and self-healing: a fixture is looked up by its code; a missing one is created, and a present one
-/// is read back through the designer (<c>GetSchema</c>) and compared with its intended type, Where to use, status and
-/// parameters, each by name and data value type. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
+/// is read back through the designer (<c>GetSchema</c>) and compared with its intended type, Where to use, status,
+/// en-US caption and parameters, each by name and data value type. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
 /// intended values. A create or a re-save that fails is checked again before the case fails, because another run (the
 /// other framework lane, another developer) may have created or re-saved the same fixture at the same moment. Fixtures
 /// are never deleted. Only fixture codes are ever written: a product Sub-agent is never touched.</para>
 /// <para>Only the two Workflows-mode fixtures the cases must call successfully are Active. The Prompt-agents (Chat)
-/// fixture is Deactivated, so Creatio.ai chat never routes a user's prompt to it, and the inactive fixture is a
-/// deactivated Workflows-mode one; neither can be called by anybody.</para>
+/// fixture is Deactivated, so Creatio.ai chat never routes a user's prompt to it; the inactive fixture and the twin of
+/// the records fixture are deactivated Workflows-mode ones; none of the three can be called by anybody. The
+/// In-development fixture can be selected and run only by a user who holds the CanDevelopAISkills operation, which no
+/// package ships, so on most stands by nobody.</para>
 /// </summary>
 internal static class CallCreatioAiSubAgentFixtures {
 
@@ -271,6 +273,12 @@ internal static class CallCreatioAiSubAgentFixtures {
 		Compare("type", SkillType);
 		Compare("mode", fixture.Mode);
 		Compare("status", fixture.Status);
+		// The caption too: the shared-caption case passes vacuously when a hand edit on a shared stand renames one of
+		// the two Sub-agents that share it.
+		string? caption = CaptionOf(stored["caption"]);
+		if (!string.Equals(caption, fixture.Caption, StringComparison.Ordinal)) {
+			differences.Add($"caption is '{caption}', expected '{fixture.Caption}'");
+		}
 		CompareParameters("inputParameters", fixture.Inputs);
 		CompareParameters("outputParameters", fixture.Outputs);
 		return differences.Count == 0 ? null : string.Join("; ", differences);
@@ -295,6 +303,21 @@ internal static class CallCreatioAiSubAgentFixtures {
 				differences.Add($"{member} are [{string.Join(", ", actual)}], expected [{string.Join(", ", wanted)}]");
 			}
 		}
+	}
+
+	/// <summary>
+	/// The <see cref="Culture"/> value of a localizable caption as the designer answers it (a list of
+	/// <c>cultureName</c> / <c>value</c> pairs), or a plain string; <c>null</c> when it has neither.
+	/// </summary>
+	private static string? CaptionOf(JsonNode? caption) {
+		if (caption is JsonValue plain) {
+			return plain.TryGetValue(out string? text) ? text : null;
+		}
+		return (caption as JsonArray ?? []).OfType<JsonObject>()
+			.Where(entry => string.Equals(entry["cultureName"]?.GetValue<string>(), Culture,
+				StringComparison.OrdinalIgnoreCase))
+			.Select(entry => entry["value"]?.GetValue<string>())
+			.FirstOrDefault();
 	}
 
 	/// <summary>

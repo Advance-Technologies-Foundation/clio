@@ -39,15 +39,17 @@ their own fixtures, created through the Creatio.ai designer service on first use
 when the stand holds one with another type, Where to use, status or parameters (`CallCreatioAiSubAgentFixtures`):
 `UsrClioE2eSubAgentRecords` (Workflows, Active, a collection and a text input), `UsrClioE2eSubAgentAddress`
 (Workflows, Active, with outputs, for TC-I-04), `UsrClioE2eSubAgentChat` (Prompt agents, Deactivated so the chat never
-offers it, for TC-I-02) and `UsrClioE2eSubAgentOff` (Workflows, Deactivated, for TC-I-02); no product Sub-agent package
-is needed. A failed create or re-save is checked again before the case fails (a concurrent run may have done it), and
+offers it, for TC-I-02), `UsrClioE2eSubAgentOff` (Workflows, Deactivated, for TC-I-02),
+`UsrClioE2eSubAgentRecordsTwin` (Workflows, Deactivated, the records fixture's caption, for TC-I-12) and
+`UsrClioE2eSubAgentDev` (Workflows, In development, for TC-I-13); no product Sub-agent package is needed. A fixture's
+type, Where to use, status, en-US caption and parameters are compared on every run and re-saved when they differ. A failed create or re-save is checked again before the case fails (a concurrent run may have done it), and
 a fixture that can be neither created nor re-saved fails the case with the designer method and its answer. Every case
 builds its own processes and removes them in `finally`; the fixture Sub-agents are kept. Strictly sequential.
 
 | ID | What |
 |---|---|
 | TC-I-01 | Read data collection -> callCreatioAi with the collection and a text input mapped -> conditional flow on `ExecutedSuccessfully` to a Formula reading the element's `ResponseText`, and a default flow; describe reads the block and the Formula's reference to the output; replaying the described block changes nothing |
-| TC-I-02 | An unknown Sub-agent (candidates listed), a Prompt-agents skill (the wrong-mode reason among the failing conditions) and a deactivated Workflows-mode Sub-agent (inactive) are refused; nothing created |
+| TC-I-02 | An unknown Sub-agent (candidates listed, the closest names first: `UsrClioE2eNoSuchRecordsAgent` lists the records fixture first), a Prompt-agents skill (Where to use is Prompt agents, chat only) (the wrong-mode reason among the failing conditions) and a deactivated Workflows-mode Sub-agent (inactive) are refused; nothing created |
 | TC-I-03 | Collection mapping refusals; nothing created |
 | TC-I-04 | Retarget guard (a reader of a removed parameter), same-agent no-op, `resync: true`; describe round trip |
 | TC-I-05 | validate-process-graph accepts the described graph, no UNKNOWN for `callcreatioai` |
@@ -57,6 +59,8 @@ builds its own processes and removes them in `finally`; the fixture Sub-agents a
 | TC-I-09 | Run case under `McpE2E:AllowDestructiveMcpTests`: the element completes on a success or a failure branch; skipped when it stays waiting (no AI service) |
 | TC-I-10 | `files` from a Process file output and a File process parameter; describe shows `Files1` and `Files2`; re-sync keeps them; a `value` entry is refused |
 | TC-I-11 | modify-business-process-as-new-version with a `setElement` that sends the described `creatioAi` block back: the version is saved in Custom and its element describes back with the same block |
+| TC-I-12 | A caption shared by the records fixture and its deactivated twin selects the one callable Sub-agent (CrtProcessBuilder 1.6.6.270+) |
+| TC-I-13 | The In-development fixture: where the site has no `CanDevelopAISkills` operation (no `SysAdminOperation` row) the build is refused saying so; where it has one, the build is refused saying the user lacks it, or lands with the In-development notice; nothing created on a refusal (1.6.6.270+) |
 
 ## Manual QA
 
