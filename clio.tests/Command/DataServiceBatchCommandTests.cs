@@ -114,7 +114,7 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 		// Arrange
 		var operations = new[] { Operation("insert"), Operation(), Operation("delete") };
 		string sent = null;
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1).Returns(call => {
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1).Returns(call => {
 			sent = call.ArgAt<string>(1);
 			using var document = JsonDocument.Parse(sent);
 			var queries = document.RootElement.GetProperty("items").EnumerateArray().ToArray();
@@ -148,12 +148,12 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 			.Should().Be(operations[0].RecordId, because: "insert identity is explicit");
 		items[1].GetProperty("filters").ToString().Should().Contain(operations[1].RecordId.ToString(), because: "updates target the requested UUID");
 		items[2].GetProperty("filters").ToString().Should().Contain(operations[2].RecordId.ToString(), because: "deletes target the requested UUID");
-		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), sent, 30000, 1, 1);
+		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), sent, 60000, 1, 1);
 	}
 
 	private JsonElement SubmitAndReadParameter(DataServiceBatchOperation operation, string column) {
 		string sent = null;
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1).Returns(call => {
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1).Returns(call => {
 			sent = call.ArgAt<string>(1);
 			return "{}";
 		});
@@ -322,20 +322,20 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 	[Description("A missing or uncorrelated response cannot establish success, failure or nonexecution.")]
 	public void ExecuteBatch_ShouldReportUnknown_WhenAcknowledgementIsUnusable(string response) {
 		// Arrange
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1).Returns(response);
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1).Returns(response);
 		// Act
 		var result = _command.ExecuteBatch([Operation()]);
 		// Assert
 		result.UnknownCount.Should().Be(1, because: "the write may have committed without a usable acknowledgement");
 		result.Success.Should().BeFalse(because: "unknown is never success");
-		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1);
+		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1);
 	}
 
 	[Test]
 	[Description("Malformed optional row counts do not erase established correlated acknowledgements.")]
 	public void ExecuteBatch_ShouldPreserveAcknowledgements_WhenRowCountsAreNullOrStrings() {
 		// Arrange
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1).Returns(call => {
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1).Returns(call => {
 			using var document = JsonDocument.Parse(call.ArgAt<string>(1));
 			return JsonSerializer.Serialize(new { queryResults = document.RootElement.GetProperty("items").EnumerateArray().Select((item, index) => new {
 				queryId = item.GetProperty("queryId").GetString(), success = true, rowsAffected = index == 0 ? null : "invalid"
@@ -352,7 +352,7 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 	[Description("A batch-level validation error retains safe detail without inventing individual outcomes.")]
 	public void ExecuteBatch_ShouldPreserveRootError_WhenItemOutcomesAreAbsent() {
 		// Arrange
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1)
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1)
 			.Returns("{\"responseStatus\":{\"Message\":\"Invalid date password=secret\"}}");
 		// Act
 		var result = _command.ExecuteBatch([Operation()]);
@@ -366,13 +366,13 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 	[Description("A write timeout produces unknown outcomes without replay.")]
 	public void ExecuteBatch_ShouldNotRetry_WhenWriteTimesOut() {
 		// Arrange
-		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1)
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1)
 			.Returns(_ => throw new TimeoutException("Timeout password=secret"));
 		// Act
 		var result = _command.ExecuteBatch([Operation(), Operation()]);
 		// Assert
 		result.UnknownCount.Should().Be(2, because: "both writes may have committed");
 		JsonSerializer.Serialize(result).Should().NotContain("password=secret", because: "exception text is untrusted");
-		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 30000, 1, 1);
+		_client.Received(1).ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Any<string>(), 60000, 1, 1);
 	}
 }

@@ -73,4 +73,49 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 		result.Items.Where(item => item.State == "completed").Should().OnlyContain(item => item.RowsAffected == 1,
 			because: "both updates must target the selected existing lab contact");
 	}
+
+	[Test, Category("McpE2E.Sandbox")]
+	[Description("60 light inserts go as three parts of 20 and all complete in input order; a 60-row delete batch then removes them.")]
+	public async Task Execute_ShouldWriteSixtyRowsInParts_OnTheSandbox() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("Set McpE2E:AllowDestructiveMcpTests=true to run execute-dataservice-batch against the sandbox stand.");
+		}
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			$"The batch parts MCP E2E requires the configured sandbox environment '{settings.Sandbox.EnvironmentName}' to be set and reachable.");
+		await using var arrange = Arrange(TimeSpan.FromMinutes(5));
+		string marker = $"clio-e2e-batch-{Guid.NewGuid():N}";
+		Guid[] ids = Enumerable.Range(0, 60).Select(_ => Guid.NewGuid()).ToArray();
+		object[] inserts = ids.Select((id, index) => (object)new Dictionary<string, object?> {
+			["operation"] = "insert", ["schema-name"] = "City", ["record-id"] = id,
+			["values"] = new Dictionary<string, object?> {
+				["Name"] = new Dictionary<string, object?> { ["data-value-type"] = 1, ["value"] = $"{marker}-{index}" }
+			}
+		}).ToArray();
+		DataServiceBatchResult? result = null;
+		try {
+			// Act
+			CallToolResult call = await arrange.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> { ["environment-name"] = environmentName, ["operations"] = inserts }
+			}, arrange.CancellationTokenSource.Token);
+			result = EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(call);
+
+			// Assert
+			call.IsError.Should().NotBeTrue(because: "a light 60-row insert fits the parts and the budget");
+			result.CompletedCount.Should().Be(60, because: $"every light insert must be acknowledged: {result.Items.FirstOrDefault(item => item.State != "completed")?.Error}");
+			result.Items.Select(item => item.RecordId).Should().Equal(ids, because: "outcomes stay correlated with the input across parts");
+		} finally {
+			object[] deletes = ids.Select(id => (object)new Dictionary<string, object?> {
+				["operation"] = "delete", ["schema-name"] = "City", ["record-id"] = id
+			}).ToArray();
+			CallToolResult cleanup = await arrange.Session.CallToolAsync(DataServiceBatchTool.ToolName, new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> { ["environment-name"] = environmentName, ["operations"] = deletes }
+			}, arrange.CancellationTokenSource.Token);
+			if (result is not null) {
+				EntitySchemaStructuredResultParser.Extract<DataServiceBatchResult>(cleanup).UnknownCount.Should().Be(0,
+					because: "the cleanup must leave no test City behind unaccounted for");
+			}
+		}
+	}
 }

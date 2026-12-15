@@ -13,6 +13,13 @@ Usage: clio execute-dataservice-batch -e <environment> --input <operations.json>
          on a site. A number, object, boolean or empty string there is
          refused before any request.
 
+Sends the rows in parts of 20, in input order, within 100 seconds. A part
+with no answer is unknown (the site may still be writing it); the rows after
+it are not sent and are reported failed with "not sent: part K ...". clio
+reads back the inserts of that part once; a row found is completed, a row not
+found stays unknown. Read back until two reads agree before resending only
+the missing rows, with the same record-id.
+
 Continues after item errors. No atomicity guarantee or automatic retry.
 Inspect completed/failed/unknown item outcomes; verify records before retrying.
 Use native sequence enrollment for participant lifecycle changes.

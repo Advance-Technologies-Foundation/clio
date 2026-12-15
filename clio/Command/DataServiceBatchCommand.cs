@@ -56,14 +56,18 @@ public sealed record DataServiceBatchResult(
 /// <summary>Validates and submits native batches without replay.</summary>
 public interface IDataServiceBatchService {
 	/// <summary>Submits 1–100 explicit operations once and correlates native outcomes.</summary>
-	DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations);
+	/// <param name="operations">The operations, in the order they are sent.</param>
+	/// <param name="partFinished">Called after each part with a short line saying how far the call got.</param>
+	DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations,
+		Action<string> partFinished = null);
 }
 
 /// <summary>CLI and MCP command entry point for native batch writes.</summary>
 public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IFileSystem files, ILogger logger)
 	: Command<DataServiceBatchOptions> {
 	/// <summary>Executes an already decoded operation list.</summary>
-	public DataServiceBatchResult ExecuteBatch(IReadOnlyList<DataServiceBatchOperation> operations) => service.Execute(operations);
+	public DataServiceBatchResult ExecuteBatch(IReadOnlyList<DataServiceBatchOperation> operations,
+		Action<string> partFinished = null) => service.Execute(operations, partFinished);
 	/// <inheritdoc />
 	public override int Execute(DataServiceBatchOptions options) {
 		try {
@@ -85,16 +89,45 @@ public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IF
 }
 
 /// <summary>Uses native continuation and query IDs to preserve per-record outcomes.</summary>
-public sealed class DataServiceBatchService(IApplicationClient client, IServiceUrlBuilder urls) : IDataServiceBatchService {
+/// <remarks>
+/// <para>
+/// The operations go in parts of <see cref="PartSize"/>, one native BatchQuery each, in input order, inside one call
+/// budget. Each part keeps the native per-item behaviour (continueIfError: an item that fails does not stop the rest of
+/// its part, and the next part is still sent). Only a part with no usable answer stops the call: its rows are unknown,
+/// and the rows after it are not sent, because they may refer to rows of the unknown part.
+/// </para>
+/// <para>
+/// A site keeps working on a request after the client stops waiting, so one slow request (records that start
+/// business processes) used to make every row unknown while the site went on saving them. A part bounds what one
+/// timeout leaves unknown.
+/// </para>
+/// <para>
+/// The budget stays below the 120 s after which the MCP parent kills this tool's worker and the answer is lost, in any
+/// order of events: a part starts only while <see cref="PartStartMinimum"/> is left and waits at most
+/// <see cref="PartTimeoutCap"/> or what is left less <see cref="PartReserve"/>, and the read-back after a timeout waits
+/// at most <see cref="ReadBackCap"/> or what is left.
+/// </para>
+/// </remarks>
+public sealed class DataServiceBatchService(IApplicationClient client, IServiceUrlBuilder urls, TimeProvider time = null)
+	: IDataServiceBatchService {
 	internal const int MaximumBytes = 200_000;
+	internal const int PartSize = 20;
+	internal static readonly TimeSpan CallBudget = TimeSpan.FromSeconds(100);
+	internal static readonly TimeSpan PartTimeoutCap = TimeSpan.FromSeconds(60);
+	internal static readonly TimeSpan PartReserve = TimeSpan.FromSeconds(10);
+	internal static readonly TimeSpan PartStartMinimum = TimeSpan.FromSeconds(30);
+	internal static readonly TimeSpan ReadBackCap = TimeSpan.FromSeconds(10);
 	private const string Completed = "completed";
 	private const string Failed = "failed";
 	private const string Unknown = "unknown";
 	private const string InsertOperation = "insert";
 	private const string Advice = "One batch was submitted without retry. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
+	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
+	private readonly TimeProvider _time = time ?? TimeProvider.System;
 
 	/// <inheritdoc />
-	public DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations) {
+	public DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations,
+		Action<string> partFinished = null) {
 		if (operations is null || operations.Count is < 1 or > 100) {
 			throw new ArgumentException("Provide 1–100 explicit operations.");
 		}
@@ -102,36 +135,179 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			Validate(operation);
 		}
 		Guid[] queryIds = operations.Select(_ => Guid.NewGuid()).ToArray();
-		JsonArray queries = [];
-		for (int index = 0; index < operations.Count; index++) {
-			queries.Add(BuildQuery(operations[index], queryIds[index]));
-		}
-		string body = new JsonObject { ["items"] = queries, ["continueIfError"] = true }.ToJsonString();
-		if (Encoding.UTF8.GetByteCount(body) > MaximumBytes) {
+		JsonNode[] queries = operations.Select((operation, index) => BuildQuery(operation, queryIds[index])).ToArray();
+		// The whole batch is checked once, before anything is sent, as the single request was: a part is smaller.
+		if (Encoding.UTF8.GetByteCount(BuildBody(queries, 0, queries.Length)) > MaximumBytes) {
 			throw new ArgumentException("Encoded batch exceeds the 200000-byte limit.");
 		}
-		DataServiceBatchItemResult[] results;
-		bool responseReceived = false;
-		try {
-			string response = client.ExecuteNonReplayablePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.BatchQuery), body, 30_000, 1, 1);
-			responseReceived = true;
-			if (Encoding.UTF8.GetByteCount(response) > MaximumBytes) {
-				throw new InvalidOperationException("Batch response exceeded the 200000-byte limit.");
+		long started = _time.GetTimestamp();
+		TimeSpan Left() => CallBudget - _time.GetElapsedTime(started);
+		var results = new DataServiceBatchItemResult[operations.Count];
+		var answered = new bool[operations.Count];
+		var advice = new string[operations.Count];
+		int partCount = (operations.Count + PartSize - 1) / PartSize;
+		string notSentReason = null;
+		(int First, int Count)? unknownPart = null;
+		for (int part = 0; part < partCount; part++) {
+			int first = part * PartSize;
+			int count = Math.Min(PartSize, operations.Count - first);
+			if (notSentReason is null && Left() < PartStartMinimum) {
+				notSentReason = $"not sent: the call's {CallBudget.TotalSeconds:0} s budget ran out before part {part + 1}; "
+					+ "send it again after the unknown rows are settled";
 			}
-			using JsonDocument document = JsonDocument.Parse(response);
-			results = ReadResults(document.RootElement, operations, queryIds);
-		} catch (Exception exception) {
-			string error = SensitiveErrorTextRedactor.RedactUntrustedOrNull(exception.Message) ?? "Batch response unavailable.";
-			results = operations.Select((operation, index) => new DataServiceBatchItemResult(index, operation.RecordId, Unknown, null, error)).ToArray();
+			if (notSentReason is not null) {
+				for (int index = first; index < first + count; index++) {
+					results[index] = new(index, operations[index].RecordId, Failed, null, notSentReason);
+					advice[index] = NotSentAdvice;
+				}
+				continue;
+			}
+			TimeSpan timeout = Min(PartTimeoutCap, Left() - PartReserve);
+			if (SendPart(operations, queries, queryIds, first, count, timeout, part + 1, results, answered, advice)) {
+				partFinished?.Invoke($"part {part + 1} of {partCount} answered (rows {first + 1}-{first + count})");
+				continue;
+			}
+			unknownPart = (first, count);
+			notSentReason = $"not sent: part {part + 1} timed out or got no usable answer before it; "
+				+ "send it again after the unknown rows are settled";
+			partFinished?.Invoke($"part {part + 1} of {partCount} has no usable answer; the rows after it are not sent");
 		}
-		results = results.Select(item => item with {
-			Diagnostic = DataWriteDiagnostic.Create(operations[item.Index].Operation, operations[item.Index].SchemaName,
-				item.Index, true, responseReceived, item.State == Completed, item.Error)
+		if (unknownPart is (int unknownFirst, int unknownCount)) {
+			ReadBackInserts(operations, unknownFirst, unknownCount, Left, results, advice);
+		}
+		results = results.Select(item => {
+			DataServiceBatchOperation operation = operations[item.Index];
+			bool sent = advice[item.Index] != NotSentAdvice;
+			DataWriteDiagnostic diagnostic = DataWriteDiagnostic.Create(operation.Operation, operation.SchemaName,
+				item.Index, sent, answered[item.Index], item.State == Completed, item.Error);
+			return item with {
+				Diagnostic = advice[item.Index] is { } text ? diagnostic with { RetryAdvice = text } : diagnostic
+			};
 		}).ToArray();
 		int completed = results.Count(item => item.State == Completed);
 		int failed = results.Count(item => item.State == Failed);
 		return new(completed == operations.Count, completed, failed, results.Length - completed - failed, results, Advice);
 	}
+
+	// Sends one part and records its rows. Answers whether the part got a usable answer; when it did not, its rows are
+	// unknown and the call sends no further part.
+	private bool SendPart(IReadOnlyList<DataServiceBatchOperation> operations, JsonNode[] queries, Guid[] queryIds,
+		int first, int count, TimeSpan timeout, int partNumber, DataServiceBatchItemResult[] results, bool[] answered,
+		string[] advice) {
+		IReadOnlyList<DataServiceBatchOperation> partOperations = operations.Skip(first).Take(count).ToArray();
+		Guid[] partIds = queryIds.Skip(first).Take(count).ToArray();
+		bool responseReceived = false;
+		try {
+			string response = client.ExecuteNonReplayablePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.BatchQuery),
+				BuildBody(queries, first, count), (int)timeout.TotalMilliseconds, 1, 1);
+			responseReceived = true;
+			if (Encoding.UTF8.GetByteCount(response) > MaximumBytes) {
+				throw new InvalidOperationException("Batch response exceeded the 200000-byte limit.");
+			}
+			using JsonDocument document = JsonDocument.Parse(response);
+			DataServiceBatchItemResult[] partResults = ReadResults(document.RootElement, partOperations, partIds);
+			foreach (DataServiceBatchItemResult item in partResults) {
+				results[first + item.Index] = item with { Index = first + item.Index };
+				answered[first + item.Index] = true;
+			}
+			return partResults.All(item => item.State != Unknown);
+		} catch (Exception exception) {
+			bool timedOut = !responseReceived && IsTimeout(exception);
+			string error = timedOut
+				? $"No answer from the site within {timeout.TotalSeconds:0} s for part {partNumber} (rows {first + 1}-{first + count}). "
+					+ "The site may still be writing these rows."
+				: SensitiveErrorTextRedactor.RedactUntrustedOrNull(exception.Message) ?? "Batch response unavailable.";
+			for (int index = first; index < first + count; index++) {
+				results[index] = new(index, operations[index].RecordId, Unknown, null, error);
+				answered[index] = responseReceived;
+				if (timedOut) {
+					advice[index] = "The site may still be writing this row. Wait until it stops, then read the rows back "
+						+ "before resubmitting; resend only what is missing, with the same record-id. No automatic retry was made.";
+				}
+			}
+			return false;
+		}
+	}
+
+	// After a part with no usable answer: one select per object, Id in the part's insert ids. A row found is on the
+	// site; that does not prove this call wrote it (a resend of an already-saved row fails as a duplicate and is then
+	// found too), and the text says so. A row not found stays unknown: the site may still be writing it. A select that
+	// fails or times out leaves its rows unknown.
+	private void ReadBackInserts(IReadOnlyList<DataServiceBatchOperation> operations, int first, int count,
+		Func<TimeSpan> left, DataServiceBatchItemResult[] results, string[] advice) {
+		IEnumerable<IGrouping<string, int>> bySchema = Enumerable.Range(first, count)
+			.Where(index => operations[index].Operation == InsertOperation && results[index].State == Unknown)
+			.GroupBy(index => operations[index].SchemaName, StringComparer.Ordinal);
+		foreach (IGrouping<string, int> group in bySchema) {
+			TimeSpan timeout = Min(ReadBackCap, left());
+			if (timeout <= TimeSpan.Zero) {
+				return;
+			}
+			HashSet<Guid> found;
+			try {
+				string[] ids = group.Select(index => operations[index].RecordId.ToString()).ToArray();
+				object query = SelectQueryHelper.BuildSelectQueryWithInFilter(group.Key,
+					[new SelectQueryHelper.SelectQueryColumnDefinition("Id", "Id")], "Id", ids, 0, ids.Length);
+				string response = client.ExecutePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.Select),
+					JsonSerializer.Serialize(query), (int)timeout.TotalMilliseconds, 1, 1);
+				found = ReadIds(response);
+			} catch (Exception) {
+				continue;
+			}
+			if (found is null) {
+				continue;
+			}
+			foreach (int index in group.Where(index => found.Contains(operations[index].RecordId))) {
+				results[index] = results[index] with {
+					State = Completed,
+					Error = "The site did not answer in time, but a read-back found this record on the site. That shows "
+						+ "the row exists, not that this call wrote it."
+				};
+				advice[index] = "Found by a read-back after the timeout; do not resend this row.";
+			}
+		}
+	}
+
+	private static HashSet<Guid> ReadIds(string response) {
+		using JsonDocument document = JsonDocument.Parse(response);
+		JsonElement root = document.RootElement;
+		if (!root.TryGetProperty("success", out JsonElement success) || success.ValueKind != JsonValueKind.True
+			|| !root.TryGetProperty("rows", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array) {
+			return null;
+		}
+		HashSet<Guid> ids = [];
+		foreach (JsonElement row in rows.EnumerateArray()) {
+			if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("Id", out JsonElement id)
+				&& id.ValueKind == JsonValueKind.String && id.TryGetGuid(out Guid parsed)) {
+				ids.Add(parsed);
+			}
+		}
+		return ids;
+	}
+
+	private static string BuildBody(JsonNode[] queries, int first, int count) {
+		JsonArray items = [];
+		foreach (JsonNode query in queries.Skip(first).Take(count)) {
+			items.Add(query.DeepClone());
+		}
+		return new JsonObject { ["items"] = items, ["continueIfError"] = true }.ToJsonString();
+	}
+
+	// An HttpClient timeout surfaces as a TaskCanceledException, often wrapped ("One or more errors occurred. (A task
+	// was canceled.)").
+	private static bool IsTimeout(Exception exception) {
+		for (Exception current = exception; current is not null; current = current.InnerException) {
+			if (current is OperationCanceledException or TimeoutException) {
+				return true;
+			}
+			if (current is AggregateException aggregate && aggregate.InnerExceptions.Any(IsTimeout)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static TimeSpan Min(TimeSpan left, TimeSpan right) => left < right ? left : right;
 
 	private static void Validate(DataServiceBatchOperation operation) {
 		if (operation is null || operation.RecordId == Guid.Empty || !IsIdentifier(operation.SchemaName)
