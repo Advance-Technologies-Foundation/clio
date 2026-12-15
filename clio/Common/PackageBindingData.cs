@@ -5,6 +5,11 @@ using System.Text.Json;
 
 namespace Clio.Common;
 
+/// <summary>One cell of a bound row.</summary>
+/// <param name="ColumnUId">The <c>SchemaColumnUId</c> as stored.</param>
+/// <param name="Value">The value as text; <see langword="null"/> when the cell holds none.</param>
+internal readonly record struct BindingCell(string ColumnUId, string Value);
+
 /// <summary>
 /// Reads the bound data of a package data binding (<c>SysPackageSchemaData.Data</c>:
 /// <c>{"PackageData":[{"Row":[{"SchemaColumnUId":…,"Value":…},…]}]}</c>), as DataService returns it.
@@ -56,6 +61,45 @@ internal static class PackageBindingData {
 		&& string.Equals(column.ToString(), columnUId, StringComparison.OrdinalIgnoreCase)
 		&& cell.TryGetProperty("Value", out JsonElement value)
 		&& valueMatches(value.ToString());
+
+	/// <summary>
+	/// Reads every row of the bound data as column UId and value text pairs.
+	/// </summary>
+	/// <param name="data">The binding's <c>Data</c> column: JSON text, or base64 of it.</param>
+	/// <param name="rows">The rows, in stored order; empty when the data could not be read.</param>
+	/// <returns><see langword="false"/> when the data is missing or cannot be parsed, so a caller can treat the binding
+	/// as unverified instead of empty.</returns>
+	internal static bool TryReadRows(string data, out IReadOnlyList<IReadOnlyList<BindingCell>> rows) {
+		rows = [];
+		string json = Decode(data);
+		if (json is null) {
+			return false;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(json);
+			if (!document.RootElement.TryGetProperty("PackageData", out JsonElement packageData)
+				|| packageData.ValueKind != JsonValueKind.Array) {
+				return false;
+			}
+			rows = packageData.EnumerateArray()
+				.Where(item => item.ValueKind == JsonValueKind.Object
+					&& item.TryGetProperty("Row", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
+				.Select(item => (IReadOnlyList<BindingCell>)item.GetProperty("Row").EnumerateArray()
+					.Where(cell => cell.ValueKind == JsonValueKind.Object
+						&& cell.TryGetProperty("SchemaColumnUId", out _))
+					.Select(cell => new BindingCell(cell.GetProperty("SchemaColumnUId").ToString(),
+						cell.TryGetProperty("Value", out JsonElement value) && value.ValueKind != JsonValueKind.Null
+							? value.ToString()
+							: null))
+					.ToArray())
+				.ToArray();
+			return true;
+		}
+		//JsonDocument.Parse(string) throws ArgumentException, not JsonException, on a lone UTF-16 surrogate.
+		catch (Exception ex) when (ex is JsonException or ArgumentException) {
+			return false;
+		}
+	}
 
 	/// <summary>Whether <paramref name="cell"/> is the <c>Id</c> cell holding <paramref name="rowId"/>.</summary>
 	internal static bool IsIdCell(JsonElement cell, Guid rowId) =>

@@ -494,10 +494,15 @@ public partial class SysSettingsCommand {
 				+ "editable on this environment, so it keeps shipping the old properties; report it rather than change it.";
 	}
 
+	//Every sys-setting tool reports an unknown code with one category, so an agent branches the same way on each.
 	private SysSettingDefinitionUpdateResult DefinitionFailure(string status, string code,
 		SysSettingDefinitionSnapshot before, string error, string cause, string recovery) =>
 		DefinitionFailureResult(status, before?.Code ?? code, before, null,
-			new SysSettingFailure(error, SysSettingErrorCategories.Validation, cause, recovery, _correlationIds.New()));
+			new SysSettingFailure(error,
+				status == SysSettingDefinitionStatuses.NotFound
+					? SysSettingErrorCategories.NotFound
+					: SysSettingErrorCategories.Validation,
+				cause, recovery, _correlationIds.New()));
 
 	//Reached only after the definition was read, so the code is the stored one and the environment, not the request,
 	//is what failed.

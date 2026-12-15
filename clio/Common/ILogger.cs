@@ -90,6 +90,17 @@ namespace Clio.Common
 		/// </remarks>
 		/// <param name="value">The string value to be written to the log.</param>
 		void WriteInfo(string value);
+
+		/// <summary>
+		/// Writes an informational line that never goes to standard output.
+		/// </summary>
+		/// <remarks>
+		/// For a note of a command whose standard output is data, such as a JSON document: on stdout the line would
+		/// become the first line a reading program parses. Every other sink receives it as <see cref="WriteInfo"/>
+		/// does, and a logger without a console writes it as <see cref="WriteInfo"/>.
+		/// </remarks>
+		/// <param name="value">The string value to be written to the log.</param>
+		void WriteInfoToStderr(string value) => WriteInfo(value);
 		
 		/// <summary>
 		/// Writes a line to the log.

@@ -299,6 +299,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["delete-page-business-rules"] = PassthroughClassification.NotApplicable,
 			["delete-pkg-remote"] = PassthroughClassification.NotApplicable,
 			["delete-schema"] = PassthroughClassification.NotApplicable,
+			["delete-sys-setting"] = PassthroughClassification.NotApplicable,
 			["delete-theme"] = PassthroughClassification.NotApplicable,
 			["deploy-identity"] = PassthroughClassification.NotApplicable,
 			["uninstall-identity"] = PassthroughClassification.NotApplicable, // BaseTool with per-environment command resolver.
