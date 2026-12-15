@@ -5623,3 +5623,16 @@ stories:
     test_plan: spec/test-plans/tp-sys-setting-definition-update.md
     depends_on: []
     blocks: []
+  - id: story-sys-setting-delete-1
+    title: "Delete a system setting with its values, after a preview and a confirmation"
+    feature: "sys-setting-delete"
+    repo: "clio"
+    size: M
+    status: review
+    jira: ENG-108501
+    file: spec/stories/story-sys-setting-delete-1.md
+    prd: spec/prd/spec-sys-setting-delete.md
+    adr: spec/adr/adr-sys-setting-delete.md
+    test_plan: spec/test-plans/tp-sys-setting-delete.md
+    depends_on: []
+    blocks: []

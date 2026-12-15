@@ -41,6 +41,15 @@ public static class SysSettingErrorCategories {
 	/// <summary>The request was refused by clio before it reached the environment.</summary>
 	public const string Validation = "Validation";
 
+	/// <summary>The environment was read and has no such item; nothing was changed.</summary>
+	public const string NotFound = "NotFound";
+
+	/// <summary>
+	/// The environment was read and clio refused the write because of what it found, or the environment refused it as
+	/// a rights failure; nothing was changed.
+	/// </summary>
+	public const string Refused = "Refused";
+
 	/// <summary>
 	/// The environment could not be resolved from local clio configuration - it is not registered, or the
 	/// settings file is unusable. Nothing was sent anywhere.
@@ -144,6 +153,83 @@ internal static class SysSettingFailureTexts {
 	internal const string DefinitionNotFoundCause = "No system setting has this code.";
 
 	internal const string DefinitionNotFoundRecovery = "Check the code with list-sys-settings.";
+
+	internal const string DeletePreviewCause = "confirm was not true.";
+
+	internal const string DeletePreviewRecovery =
+		"Ask the user in chat; on an explicit yes, repeat the call with confirm: true and the plan-checksum.";
+
+	internal const string DeleteChecksumMissingCause = "confirm was true but plan-checksum is missing.";
+
+	internal const string DeleteChecksumMissingRecovery =
+		"Call delete-sys-setting without confirm, show the preview to the user, and on an explicit yes repeat it with "
+		+ "confirm: true and its plan-checksum.";
+
+	internal const string DeletePlanChangedCause =
+		"The setting, its values or its package bindings changed since the preview the plan-checksum belongs to.";
+
+	internal const string DeletePlanChangedRecovery =
+		"Show the new preview in this response to the user and ask again; on an explicit yes, repeat the call with "
+		+ "its plan-checksum.";
+
+	internal const string DeleteBoundInPackageCause = "The setting is shipped by a package data binding.";
+
+	internal const string DeleteBoundInPackageRecovery =
+		"Tell the user which packages ship it. Either the user removes the setting from those packages first (where "
+		+ "the package is developed, or in the Configuration section), then you preview the delete again; or, only if "
+		+ "the user explicitly agrees to delete it here while the packages keep shipping it, preview again with "
+		+ "keep-package-bindings: true.";
+
+	internal const string DeleteForeignPackageCause =
+		"The package was created by a third-party publisher or installed from the file archive (its maintainer differs "
+		+ "from this environment's Maintainer setting, or it was installed from a file or a repository). Deleting the "
+		+ "setting here would not remove it from that package, and the package's next install or update would create "
+		+ "it again.";
+
+	internal const string DeleteForeignPackageRecovery =
+		"Do not delete it here. If the package is your own, remove the setting from the package where the package is "
+		+ "developed and install the new version, or make the package editable here as the data-bindings guide "
+		+ "describes; then preview the delete again.";
+
+	internal const string DeleteCodeWithoutPrefixCause =
+		"No package ships the setting and its code lacks this environment's schema name prefix, so it is treated as a "
+		+ "product setting created by product code or an install script.";
+
+	internal const string DeleteCodeWithoutPrefixRecovery =
+		"Do not delete it through clio. If the user is sure it is their own setting, they can delete it in the System "
+		+ "settings section.";
+
+	internal const string DeleteForbiddenCause =
+		"The connected user lacks the CanManageSysSettings operation (needed to delete a setting) or "
+		+ "CanManageSolution (needed to read its values and package bindings), or the environment restricts system "
+		+ "operations.";
+
+	internal const string DeleteForbiddenRecovery =
+		"Ask an administrator to grant the operations to the user, or connect as a user who has them; then preview the "
+		+ "delete again.";
+
+	internal const string DeleteUnavailableCause =
+		"A read the pre-flight needs failed, so clio cannot prove the setting is safe to delete.";
+
+	internal const string DeleteUnavailableRecovery =
+		"Retry the preview; if it fails again, rerun clio with --debug and quote the correlation ID.";
+
+	internal const string DeleteUnverifiedCause =
+		"The delete call completed, but clio could not read back whether the setting is gone.";
+
+	internal const string DeleteUnverifiedAfterFailedCallCause =
+		"The delete call failed, and clio could not read back whether the setting is gone; the environment may have "
+		+ "applied the delete before the failure.";
+
+	internal const string DeleteUnverifiedRecovery =
+		"Check with get-sys-setting whether the setting still exists before you retry; never repeat the delete blind.";
+
+	internal const string DeleteFailedCause =
+		"The environment still has the setting, or values of it, after the delete call.";
+
+	internal const string DeleteFailedRecovery =
+		"Read the setting with get-sys-setting and check the environment's log; preview the delete again before any "
+		+ "retry.";
 
 	internal const string DefinitionDeletedCause =
 		"The setting was deleted after clio read it and before the change was written.";
