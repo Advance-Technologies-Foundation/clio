@@ -203,7 +203,7 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
-	[Description("ENG-103287: with no browser decision, page-smoke (in a worker, through clio-run) refuses with browser-consent-required and the question with its choices, without touching the environment; the user's 'no' is then remembered across calls.")]
+	[Description("ENG-103287: with no browser decision, page-smoke (in a worker, through clio-run) refuses with browser-consent-required and the question with its choices, before any browser starts (with no mode given, the page kind is looked up first); the user's 'no' is then remembered across calls.")]
 	[AllureTag(ToolName)]
 	[AllureName("page-smoke asks before it uses or downloads a browser, and remembers no")]
 	public async Task PageSmoke_Should_Ask_For_A_Browser_And_Remember_No() {

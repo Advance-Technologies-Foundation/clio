@@ -32,16 +32,19 @@ public sealed class PageSmokeModeResolverTests {
 		return applicationClient;
 	}
 
-	// A list-pages service that answers each query with every row whose name the searched text contains, as its "contains" search does.
+	// A list-pages service that answers each query with the rows whose name the searched text contains, up to the requested row count, as its "contains" search does.
 	private static IApplicationClient ServerKnowing(params JObject[] pages) {
 		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
 		applicationClient.ExecutePostRequest(
 			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(call => {
 				string body = call.ArgAt<string>(1);
+					JObject query = JObject.Parse(body);
+					string searched = (string)query.SelectToken("filters.items.Name.rightExpression.parameter.value") ?? string.Empty;
+					int rowCount = query.Value<int>("rowCount");
 				JArray matches = new();
 				foreach (JObject page in pages) {
-					if (body.Contains((string)page["Name"], StringComparison.OrdinalIgnoreCase)) {
+					if (((string)page["Name"]).Contains(searched, StringComparison.OrdinalIgnoreCase) && matches.Count < rowCount) {
 						matches.Add((JObject)page.DeepClone());
 					}
 				}

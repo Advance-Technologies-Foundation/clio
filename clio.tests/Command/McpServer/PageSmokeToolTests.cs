@@ -130,8 +130,9 @@ public sealed class PageSmokeToolTests {
 		resolver.Resolve<IPageSmokeRunner>(Arg.Is<EnvironmentOptions>(options => options.Environment == "dev")).Returns(runner);
 		PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser());
 
-		// Act
 		resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(FormPages());
+
+		// Act
 		PageSmokeResponse response = await tool.Run(Args(page: " UsrOrders_FormPage ", recordId: RecordId, click: " Save "));
 
 		// Assert
