@@ -424,7 +424,14 @@
 		// way it is recorded as the site's answer first.
 		private static BaseResponse ReadInstallResponse(SiteHttpResponse answer) {
 			try {
-				return JsonConvert.DeserializeObject<BaseResponse>(answer.Body);
+				BaseResponse response = JsonConvert.DeserializeObject<BaseResponse>(answer.Body);
+				// JSON without the service's success flag under a failure status is a gateway's, not a verdict: read
+				// as one, its missing flag would be a refusal the log could even turn into a success.
+				if (answer.IsKnownFailureStatus && !DataServiceResponse.StatesSuccess(answer.Body)) {
+					SiteResponseCapture.RecordRefusal(answer);
+					return null;
+				}
+				return response;
 			}
 			catch (JsonException) when (answer.IsKnownFailureStatus) {
 				SiteResponseCapture.RecordRefusal(answer);
@@ -515,15 +522,26 @@
 			}
 		}
 
-		// A connection the environment refused, or a host that does not resolve: the request never reached it.
+		// A failure while the connection was being made - the host did not resolve, the connection or its TLS
+		// handshake failed, the proxy refused the tunnel - so the request never reached the environment. The
+		// transport marks these with HttpRequestError; the socket errors cover a fault raised without it.
 		private static bool WasNeverSent(Exception exception) {
 			for (Exception current = exception; current is not null; current = current.InnerException) {
 				if (current is AggregateException aggregate) {
 					return aggregate.Flatten().InnerExceptions.All(WasNeverSent);
 				}
-				if (current is System.Net.Sockets.SocketException {
+				if (current is System.Net.Http.HttpRequestException {
+						HttpRequestError: System.Net.Http.HttpRequestError.NameResolutionError
+							or System.Net.Http.HttpRequestError.ConnectionError
+							or System.Net.Http.HttpRequestError.SecureConnectionError
+							or System.Net.Http.HttpRequestError.ProxyTunnelError
+					}
+					|| current is System.Net.Sockets.SocketException {
 						SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused
 							or System.Net.Sockets.SocketError.HostNotFound
+							or System.Net.Sockets.SocketError.TryAgain
+							or System.Net.Sockets.SocketError.NetworkUnreachable
+							or System.Net.Sockets.SocketError.HostUnreachable
 					}) {
 					return true;
 				}

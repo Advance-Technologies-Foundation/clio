@@ -63,6 +63,10 @@ public abstract class CreatioServiceClient
 		if (string.IsNullOrWhiteSpace(response)) {
 			throw new NoServiceVerdictException($"Empty response from {url}.");
 		}
+		// The sign-in response refuses the request, also as the JSON 401 envelope, which parses without a verdict.
+		if (ReauthExecutor.IsSessionExpiredResponse(response)) {
+			throw new InvalidOperationException($"{url} answered with the sign-in response: the session has expired.");
+		}
 		if (response.Length > maxResponseCharacters) {
 			throw new InvalidOperationException(tooLargeMessage
 				?? $"The response from {url} is longer than {maxResponseCharacters} characters.");
@@ -77,10 +81,8 @@ public abstract class CreatioServiceClient
 				? $"Unexpected response from {url}: an HTML page instead of JSON (a login redirect or a server error page)."
 				: $"Unexpected response from {url}: "
 					+ TextUtilities.SanitizeForDisplay(SensitiveErrorTextRedactor.Redact(response), MaxBodyPreviewLength);
-			// The sign-in page refuses the request; any other page can come from a gateway after the service got it.
-			throw ReauthExecutor.IsSessionExpiredResponse(response)
-				? new InvalidOperationException(message)
-				: new NoServiceVerdictException(message);
+			// Any other page can come from a gateway after the service got the request.
+			throw new NoServiceVerdictException(message);
 		}
 	}
 }

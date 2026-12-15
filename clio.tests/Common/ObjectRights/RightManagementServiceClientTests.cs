@@ -635,6 +635,7 @@ public class RightManagementServiceClientTests {
 	[TestCase("", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnEmptyBody")]
 	[TestCase("{\"message\":\"Endpoint request timed out\"}", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithTheJsonOfAGateway")]
 	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"no rights\"}}", false, TestName = "Save_ShouldBeRefused_WhenTheServiceRefuses")]
+	[TestCase("{\"Message\":\"Authentication failed.\",\"StackTrace\":null,\"ExceptionType\":\"System.InvalidOperationException\"}", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheJsonSignInFault")]
 	[TestCase("<html><head><title>Login</title></head><body><script src=\"/Login/NuiLogin.aspx\"></script></body></html>", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheSignInPage")]
 	[Description("GH-2121: a save answered without a verdict of the service may have been applied; a refusal and the sign-in page settle that it was not.")]
 	public void Save_ShouldSayWhetherItMayBeApplied_WhenTheAnswerIsNotASuccess(string answer, bool outcomeUnknown) {

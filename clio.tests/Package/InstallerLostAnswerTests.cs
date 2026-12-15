@@ -211,12 +211,13 @@ internal sealed class InstallerLostAnswerTests(bool useApplicationInstaller) : B
 			.Which.Should().Contain("does not show the end of an installation yet");
 	}
 
-	[TestCase(502)]
-	[TestCase(504)]
-	[Description("GH-2122 review: a gateway's 5xx without a verdict can come while the installation still runs, so nothing more is sent, as with no answer at all.")]
-	public void Install_ShouldSendNothingMore_WhenA5xxAnswersWithoutAVerdict(int status) {
+	[TestCase(502, "")]
+	[TestCase(504, "")]
+	[TestCase(502, "{\"Message\":\"An error has occurred.\"}")]
+	[Description("GH-2122 review: a gateway's 5xx without a verdict - an empty body or its own JSON - can come while the installation still runs, so nothing more is sent, as with no answer at all.")]
+	public void Install_ShouldSendNothingMore_WhenA5xxAnswersWithoutAVerdict(int status, string body) {
 		// Act
-		bool result = InstallKeepingStatus(new SiteHttpResponse(status, string.Empty), Log(Baseline),
+		bool result = InstallKeepingStatus(new SiteHttpResponse(status, body), Log(Baseline),
 			Log(Baseline + StartedLines), Log(Baseline + StartedLines));
 
 		// Assert
@@ -245,16 +246,28 @@ internal sealed class InstallerLostAnswerTests(bool useApplicationInstaller) : B
 		PrintedLog.Should().Be(StartedLines + FinishedLines, because: "every line of this run is printed once");
 	}
 
-	[Test]
-	[Description("GH-2122 review: a refused connection proves the installation request never reached the environment, so it is not reported as possibly running.")]
-	public void Install_ShouldNotSayItMayStillRun_WhenTheConnectionIsRefused() {
+	private static IEnumerable<TestCaseData> FailuresBeforeTheRequestLeft() {
+		static HttpRequestException Socket(System.Net.Sockets.SocketError error) =>
+			new("connect failed", new System.Net.Sockets.SocketException((int)error));
+		static HttpRequestException Marked(HttpRequestError error) => new(error, "connect failed");
+		yield return new TestCaseData(Socket(System.Net.Sockets.SocketError.ConnectionRefused)).SetArgDisplayNames("refused");
+		yield return new TestCaseData(Socket(System.Net.Sockets.SocketError.TryAgain)).SetArgDisplayNames("unknown host on Linux");
+		yield return new TestCaseData(Socket(System.Net.Sockets.SocketError.NetworkUnreachable)).SetArgDisplayNames("network unreachable");
+		yield return new TestCaseData(Socket(System.Net.Sockets.SocketError.HostUnreachable)).SetArgDisplayNames("host unreachable");
+		yield return new TestCaseData(Marked(HttpRequestError.NameResolutionError)).SetArgDisplayNames("name resolution");
+		yield return new TestCaseData(Marked(HttpRequestError.ConnectionError)).SetArgDisplayNames("connection");
+		yield return new TestCaseData(Marked(HttpRequestError.SecureConnectionError)).SetArgDisplayNames("TLS handshake");
+		yield return new TestCaseData(Marked(HttpRequestError.ProxyTunnelError)).SetArgDisplayNames("proxy tunnel");
+	}
+
+	[TestCaseSource(nameof(FailuresBeforeTheRequestLeft))]
+	[Description("GH-2122 review: a failure while the connection was being made proves the installation request never reached the environment, so it is not reported as possibly running.")]
+	public void Install_ShouldNotSayItMayStillRun_WhenTheRequestNeverLeft(HttpRequestException failure) {
 		// Act
-		Action act = () => Install(Breaks(new HttpRequestException("Connection refused",
-				new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused))),
-			Baseline, Baseline, Baseline);
+		Action act = () => Install(Breaks(new AggregateException(failure)), Baseline, Baseline, Baseline);
 
 		// Assert
-		act.Should().Throw<HttpRequestException>(because: "the request was never sent, so the installation did not start");
+		act.Should().Throw<AggregateException>(because: "the request was never sent, so the installation did not start");
 		Logged(nameof(ILogger.WriteError)).Should().NotContain(line => line.Contains("not confirmed"));
 	}
 
