@@ -112,12 +112,14 @@ public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IF
 /// The call answers within the client's wait, which clio's response deadline names
 /// (<c>CLIO_MCP_RESPONSE_DEADLINE_SECONDS</c>, 45 s by default, so a client that gives up at 60 s still gets the
 /// per-row report): the budget is that deadline less <see cref="DeadlineMargin"/>, at most <see cref="MaximumBudget"/>
-/// and at least <see cref="MinimumBudget"/>. When the tool runs in a worker, 100 s also stays below the 120 s after
-/// which the MCP parent kills the worker and the answer is lost. The budget is counted from the tool's entry, so the
-/// wait for the tenant lock comes off it. Part 1 always starts; a later part starts only while
-/// max(<see cref="PartStartFloor"/>, <see cref="PartStartShare"/> of the budget) is left. A part waits at most
-/// <see cref="PartTimeoutCap"/> or what is left less <see cref="PartReserve"/>, and the read-back waits at most
-/// <see cref="ReadBackCap"/> or what is left. A cancelled call sends no further part.
+/// and at least <see cref="MinimumBudget"/>. The tool runs in a per-call worker, which gets no deadline override
+/// (<c>McpWorkerEnvironment.ComposeChildEnvironment</c>), so there the budget is the default 40 s, well inside the
+/// 120 s after which the parent kills the worker; a raised deadline applies where the tool runs in the host. The
+/// budget is counted from the tool's entry, so the wait for the tenant lock comes off it. A part starts only while
+/// max(<see cref="PartStartFloor"/>, <see cref="PartStartShare"/> of the budget) is left; for part 1 that is capped at
+/// the budget less 1 s, so a short budget still writes. A part waits at most <see cref="PartTimeoutCap"/> or what is
+/// left less <see cref="PartReserve"/>, and the read-back waits at most <see cref="ReadBackCap"/> or what is left. A
+/// re-login runs outside these waits; the reserve absorbs it. A cancelled call sends no further part.
 /// </para>
 /// </remarks>
 /// <param name="client">The client the batches and the read-back go through.</param>
@@ -141,7 +143,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	private const string Failed = "failed";
 	private const string Unknown = "unknown";
 	private const string InsertOperation = "insert";
-	private const string Advice = "The rows were submitted in parts of 20, each part once, without retry. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
+	private const string Advice = "Rows go in parts of 20, each part at most once, without retry; rows marked not sent were not submitted. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
 	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
 	private readonly TimeProvider _time = time ?? TimeProvider.System;
 	private readonly TimeSpan _budget =
@@ -188,11 +190,16 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 				notSentReason = $"not sent: the call was cancelled before part {part + 1}; "
 					+ "send it again after the unknown rows are settled";
 			}
-			// Part 1 goes with what the budget leaves, so a short budget still writes and never answers "not sent" for
-			// every row; only a call whose wait for the tenant lock left no more than the reserve sends nothing.
-			if (notSentReason is null && Left() < (part == 0 ? PartReserve + TimeSpan.FromSeconds(1) : PartStartMinimum)) {
-				notSentReason = $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
-					+ "send it again after the unknown rows are settled";
+			// Part 1 needs the same room as any part, capped at the budget less 1 s: a short budget still writes and never
+			// answers "not sent" for every row, and a part never starts with a wait too short for rows that start
+			// processes.
+			TimeSpan startMinimum = part == 0 ? Min(PartStartMinimum, _budget - TimeSpan.FromSeconds(1)) : PartStartMinimum;
+			if (notSentReason is null && Left() < startMinimum) {
+				notSentReason = part == 0 && spentBeforeStart > TimeSpan.Zero
+					? $"not sent: waiting {spentBeforeStart.TotalSeconds:0} s for another call on this environment left too "
+						+ $"little of the call's {_budget.TotalSeconds:0} s budget for part 1; send it again"
+					: $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
+						+ "send it again after the unknown rows are settled";
 			}
 			if (notSentReason is not null) {
 				for (int index = first; index < first + count; index++) {
@@ -205,12 +212,14 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			for (int index = first; index < first + count; index++) {
 				sent[index] = true;
 			}
-			if (SendPart(operations, queries, queryIds, first, count, timeout, part + 1, results, answered, advice)) {
+			string unsettled = SendPart(operations, queries, queryIds, first, count, timeout, part + 1, results, answered,
+				advice);
+			if (unsettled is null) {
 				partFinished?.Invoke($"part {part + 1} of {partCount} answered (rows {first + 1}-{first + count})");
 				continue;
 			}
 			unknownPart = (first, count);
-			notSentReason = $"not sent: part {part + 1} timed out or got no usable answer before it; "
+			notSentReason = $"not sent: part {part + 1} {unsettled} before it; "
 				+ "send it again after the unknown rows are settled";
 			partFinished?.Invoke($"part {part + 1} of {partCount} left rows unknown; the rows after it are not sent");
 		}
@@ -230,9 +239,10 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		return new(completed == operations.Count, completed, failed, results.Length - completed - failed, results, Advice);
 	}
 
-	// Sends one part and records its rows. Answers whether the part got a usable answer; when it did not, its rows are
-	// unknown and the call sends no further part.
-	private bool SendPart(IReadOnlyList<DataServiceBatchOperation> operations, JsonNode[] queries, Guid[] queryIds,
+	// Sends one part and records its rows. Answers null when every row of the part is settled, otherwise what left rows
+	// unknown ("timed out", "got no usable answer", "was answered without N of its rows"); the call then sends no
+	// further part.
+	private string SendPart(IReadOnlyList<DataServiceBatchOperation> operations, JsonNode[] queries, Guid[] queryIds,
 		int first, int count, TimeSpan timeout, int partNumber, DataServiceBatchItemResult[] results, bool[] answered,
 		string[] advice) {
 		IReadOnlyList<DataServiceBatchOperation> partOperations = operations.Skip(first).Take(count).ToArray();
@@ -251,7 +261,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 				results[first + item.Index] = item with { Index = first + item.Index };
 				answered[first + item.Index] = true;
 			}
-			return partResults.All(item => item.State != Unknown);
+			int missing = partResults.Count(item => item.State == Unknown);
+			return missing == 0 ? null : $"was answered without {missing} of its rows";
 		} catch (Exception exception) {
 			bool timedOut = !responseReceived && IsTimeout(exception);
 			string error = timedOut
@@ -266,7 +277,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 						+ "before resubmitting; resend only what is missing, with the same record-id. No automatic retry was made.";
 				}
 			}
-			return false;
+			return timedOut ? "timed out" : "got no usable answer";
 		}
 	}
 

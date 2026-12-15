@@ -148,7 +148,7 @@ public sealed class DataServiceBatchPartsTests {
 			&& item.Diagnostic.RetryAdvice.Contains("may still be writing"),
 			because: "a timeout is named, with its length, and not reported as \"A task was canceled\"");
 		result.Items.Skip(40).Should().OnlyContain(item => item.State == "failed"
-			&& item.Error == "not sent: part 2 timed out or got no usable answer before it; send it again after the unknown rows are settled"
+			&& item.Error == "not sent: part 2 timed out before it; send it again after the unknown rows are settled"
 			&& item.Diagnostic.WriteAttempted == false);
 		(result.CompletedCount, result.FailedCount, result.UnknownCount).Should().Be((20, 20, 20));
 		result.Success.Should().BeFalse();
@@ -255,7 +255,7 @@ public sealed class DataServiceBatchPartsTests {
 		unknown.Diagnostic.RetryAdvice.Should().Contain("Read affected records before deciding whether to resubmit",
 			because: "an unknown row is read back before any resend");
 		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
-			&& item.Error.StartsWith("not sent: part 1")
+			&& item.Error.StartsWith("not sent: part 1 was answered without 1 of its rows before it")
 			&& !item.Diagnostic.WriteAttempted
 			&& item.Diagnostic.RetryAdvice.StartsWith("Nothing was sent for this row. Send it again"),
 			because: "a row never sent is resent, and nothing calls it attempted");
@@ -351,20 +351,22 @@ public sealed class DataServiceBatchPartsTests {
 		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed");
 	}
 
-	[Test]
-	[Description("A call whose wait for the tenant lock left no more than the reserve sends nothing, and says why.")]
-	public void Execute_ShouldSendNothing_WhenTheLockWaitUsedTheBudget() {
+	[TestCase(25)]
+	[TestCase(30)]
+	[Description("A lock wait that leaves less than part 1 needs (20 s of the default 40 s budget) sends nothing rather than a part with a wait too short for rows that start processes, and names the wait.")]
+	public void Execute_ShouldSendNothing_WhenTheLockWaitUsedTheBudget(int lockWaitSeconds) {
 		// Arrange
 		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(45));
 		DataServiceBatchOperation[] operations = Enumerable.Range(0, 5).Select(_ => Update()).ToArray();
+		AnswerParts(Answer(TimeSpan.FromSeconds(1)));
 
 		// Act
-		DataServiceBatchResult result = _service.Execute(operations, spentBeforeStart: TimeSpan.FromSeconds(30));
+		DataServiceBatchResult result = _service.Execute(operations, spentBeforeStart: TimeSpan.FromSeconds(lockWaitSeconds));
 
 		// Assert
-		_sent.Should().BeEmpty();
+		_sent.Should().BeEmpty(because: "a part sent with a wait of a few seconds would leave rows that start processes unknown");
 		result.Items.Should().OnlyContain(item => item.State == "failed"
-			&& item.Error.StartsWith("not sent: the call's 40 s budget ran out before part 1")
+			&& item.Error.StartsWith($"not sent: waiting {lockWaitSeconds} s for another call on this environment left too little")
 			&& !item.Diagnostic.WriteAttempted);
 	}
 

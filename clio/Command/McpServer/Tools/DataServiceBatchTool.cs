@@ -21,7 +21,7 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 		OperationFamily = McpToolOperationFamily.None, BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.Progress, SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Write 1–100 explicit records through native DataService batching. Continues after item errors; no atomicity guarantee or automatic retry. " +
-		"Sends the rows in parts of 20 within clio's response deadline less 5 s (40 s by default, at most 100 s): a part with no answer is unknown (the site may still be writing it), the rows after it are failed with \"not sent: part K ...\", and its inserts are read back once by Id. " +
+		"Sends the rows in parts of 20 within clio's response deadline less 5 s (40 s by default and in a worker, at most 100 s): a part with no answer is unknown (the site may still be writing it), the rows after it are failed with \"not sent: part K ...\", and its inserts are read back once by Id. " +
 		"Inspect per-item completed/failed/unknown outcomes and read records back before resubmission. Use native sequence enrollment for participant lifecycle changes; read get-guidance name=sequences for sequence work.")]
 	public async Task<DataServiceBatchResult> Execute([Required] DataServiceBatchArgs args,
 		global::ModelContextProtocol.Server.McpServer server = null,
