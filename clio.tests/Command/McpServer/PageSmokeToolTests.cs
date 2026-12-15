@@ -450,4 +450,59 @@ public sealed class PageSmokeToolTests {
 		response.Warnings.Should().Contain(warning, because: "the caller is told the mode was a fallback");
 		response.Warnings.Should().Contain("the browser is headless", because: "the runner's own warnings are kept");
 	}
+
+	[Test]
+	[Description("A mode lookup that runs past its own budget does not hold the call: the page opens as a form with a warning, and the runner still runs.")]
+	public async Task Run_Should_Open_A_Form_With_A_Warning_When_The_Mode_Lookup_Outlives_Its_Budget() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		IPageSmokeRunner runner = Substitute.For<IPageSmokeRunner>();
+		PageSmokeRequest seen = null;
+		runner.RunAsync(Arg.Do<PageSmokeRequest>(request => seen = request), Arg.Any<CancellationToken>())
+			.Returns(new PageSmokeResult { Success = true, Ready = true });
+		resolver.Resolve<IPageSmokeRunner>(Arg.Any<EnvironmentOptions>()).Returns(runner);
+		using ManualResetEventSlim release = new(false);
+		IPageSmokeModeResolver modes = Substitute.For<IPageSmokeModeResolver>();
+		modes.Resolve(Arg.Any<string>()).Returns(_ => {
+			release.Wait(TimeSpan.FromSeconds(10));
+			return new PageSmokeModeDecision(PageSmokeModes.List, null);
+		});
+		resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(modes);
+		PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser()) {
+			ModeLookupBudget = TimeSpan.FromMilliseconds(100)
+		};
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "ConfActivityLog_ListPage"));
+		release.Set();
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the runner still runs when the lookup is late");
+		seen.Mode.Should().Be(PageSmokeModes.Form, because: "a lookup that did not answer in time opens the page as a form");
+		response.Warnings.Should().Contain(warning => warning.Contains("within 0.1 s"),
+			because: "the caller is told the lookup ran past its budget");
+	}
+
+	[Test]
+	[Description("A call cancelled during a mode lookup stops at once, so the lookup does not hold the call until its budget runs out.")]
+	public async Task Run_Should_Stop_A_Mode_Lookup_When_The_Call_Is_Cancelled() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		using ManualResetEventSlim release = new(false);
+		IPageSmokeModeResolver modes = Substitute.For<IPageSmokeModeResolver>();
+		modes.Resolve(Arg.Any<string>()).Returns(_ => {
+			release.Wait(TimeSpan.FromSeconds(10));
+			return new PageSmokeModeDecision(PageSmokeModes.List, null);
+		});
+		resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(modes);
+		PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser());
+		using CancellationTokenSource cancellation = new(TimeSpan.FromMilliseconds(50));
+
+		// Act
+		Func<Task> run = () => tool.Run(Args(page: "ConfActivityLog_ListPage"), cancellation.Token);
+
+		// Assert
+		await run.Should().ThrowAsync<OperationCanceledException>(because: "the caller cancelled the call during the lookup");
+		release.Set();
+	}
 }

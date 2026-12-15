@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -85,6 +86,9 @@ public sealed class PageSmokeTool(
 		return response;
 	}
 
+	/// <summary>How long the mode lookup may take before the page opens as a form with a warning.</summary>
+	internal TimeSpan ModeLookupBudget { get; init; } = TimeSpan.FromSeconds(10);
+
 	private async Task<PageSmokeResponse> RunCoreAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
 		if (args is null) {
 			return PageSmokeResponse.Failure("args is required. " + ValidArgsHint);
@@ -104,7 +108,7 @@ public sealed class PageSmokeTool(
 				new EnvironmentOptions { Environment = args.EnvironmentName });
 			string recordId = string.IsNullOrWhiteSpace(args.RecordId) ? null : Guid.Parse(args.RecordId).ToString();
 			// Settled before the browser question, so a refused call never asks the user about a browser.
-			PageSmokeModeDecision mode = ResolveMode(args);
+			PageSmokeModeDecision mode = await ResolveModeAsync(args, cancellationToken).ConfigureAwait(false);
 			if (mode.Mode == PageSmokeModes.List && recordId is not null) {
 				return PageSmokeResponse.Failure(RecordIdInListModeError);
 			}
@@ -138,14 +142,22 @@ public sealed class PageSmokeTool(
 
 	private static string NormalizeMode(string mode) => mode?.Trim().ToLowerInvariant();
 
-	private PageSmokeModeDecision ResolveMode(PageSmokeArgs args) {
+	private async Task<PageSmokeModeDecision> ResolveModeAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
 		string explicitMode = NormalizeMode(args.Mode);
 		if (explicitMode is not null) {
 			return new PageSmokeModeDecision(explicitMode, null);
 		}
 		IPageSmokeModeResolver modes = commandResolver.Resolve<IPageSmokeModeResolver>(
 			new EnvironmentOptions { Environment = args.EnvironmentName });
-		return modes.Resolve(args.Page.Trim());
+		string page = args.Page.Trim();
+		Task<PageSmokeModeDecision> lookup = Task.Run(() => modes.Resolve(page), cancellationToken);
+		try {
+			return await lookup.WaitAsync(ModeLookupBudget, cancellationToken).ConfigureAwait(false);
+		}
+		catch (TimeoutException) {
+			return new PageSmokeModeDecision(PageSmokeModes.Form,
+				$"Could not read page '{page}' to tell its mode within {ModeLookupBudget.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s; it is opened as a form page.");
+		}
 	}
 
 	internal static string Validate(PageSmokeArgs args) {
