@@ -151,8 +151,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 
 	/// <summary>The call budget for a client that waits <paramref name="responseDeadline"/>.</summary>
 	internal static TimeSpan ResolveBudget(TimeSpan responseDeadline) {
-		TimeSpan budget = responseDeadline - DeadlineMargin;
-		return budget > MaximumBudget ? MaximumBudget : budget < MinimumBudget ? MinimumBudget : budget;
+		long budgetTicks = (responseDeadline - DeadlineMargin).Ticks;
+		return TimeSpan.FromTicks(Math.Clamp(budgetTicks, MinimumBudget.Ticks, MaximumBudget.Ticks));
 	}
 
 	// A part needs room for a useful wait and the reserve: 20 s at least, more with a longer budget (30 s at 100 s).
@@ -176,44 +176,21 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		}
 		long started = _time.GetTimestamp();
 		TimeSpan Left() => _budget - spentBeforeStart - _time.GetElapsedTime(started);
-		var results = new DataServiceBatchItemResult[operations.Count];
-		var sent = new bool[operations.Count];
-		var answered = new bool[operations.Count];
-		var advice = new string[operations.Count];
+		var run = new BatchRun(operations, queries, queryIds);
 		int partCount = (operations.Count + PartSize - 1) / PartSize;
 		string notSentReason = null;
 		(int First, int Count)? unknownPart = null;
 		for (int part = 0; part < partCount; part++) {
 			int first = part * PartSize;
 			int count = Math.Min(PartSize, operations.Count - first);
-			if (notSentReason is null && cancellationToken.IsCancellationRequested) {
-				notSentReason = $"not sent: the call was cancelled before part {part + 1}; "
-					+ "send it again after the unknown rows are settled";
-			}
-			// Part 1 needs the same room as any part, capped at the budget less 1 s: a short budget still writes and never
-			// answers "not sent" for every row, and a part never starts with a wait too short for rows that start
-			// processes.
-			TimeSpan startMinimum = part == 0 ? Min(PartStartMinimum, _budget - TimeSpan.FromSeconds(1)) : PartStartMinimum;
-			if (notSentReason is null && Left() < startMinimum) {
-				notSentReason = part == 0 && spentBeforeStart > TimeSpan.Zero
-					? $"not sent: waiting {spentBeforeStart.TotalSeconds:0} s for another call on this environment left too "
-						+ $"little of the call's {_budget.TotalSeconds:0} s budget for part 1; send it again"
-					: $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
-						+ "send it again after the unknown rows are settled";
-			}
+			notSentReason ??= ReasonNotToStart(part, Left(), spentBeforeStart, cancellationToken);
 			if (notSentReason is not null) {
-				for (int index = first; index < first + count; index++) {
-					results[index] = new(index, operations[index].RecordId, Failed, null, notSentReason);
-					advice[index] = NotSentAdvice;
-				}
+				MarkNotSent(run, first, count, notSentReason);
 				continue;
 			}
 			TimeSpan timeout = Min(PartTimeoutCap, Left() - PartReserve);
-			for (int index = first; index < first + count; index++) {
-				sent[index] = true;
-			}
-			string unsettled = SendPart(operations, queries, queryIds, first, count, timeout, part + 1, results, answered,
-				advice);
+			Array.Fill(run.Sent, true, first, count);
+			string unsettled = SendPart(run, first, count, timeout, part + 1);
 			if (unsettled is null) {
 				partFinished?.Invoke($"part {part + 1} of {partCount} answered (rows {first + 1}-{first + count})");
 				continue;
@@ -224,33 +201,74 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			partFinished?.Invoke($"part {part + 1} of {partCount} left rows unknown; the rows after it are not sent");
 		}
 		if (unknownPart is (int unknownFirst, int unknownCount)) {
-			ReadBackInserts(operations, unknownFirst, unknownCount, Left, results, advice);
+			ReadBackInserts(run, unknownFirst, unknownCount, Left);
 		}
-		results = results.Select(item => {
-			DataServiceBatchOperation operation = operations[item.Index];
-			DataWriteDiagnostic diagnostic = DataWriteDiagnostic.Create(operation.Operation, operation.SchemaName,
-				item.Index, sent[item.Index], answered[item.Index], item.State == Completed, item.Error);
-			return item with {
-				Diagnostic = advice[item.Index] is { } text ? diagnostic with { RetryAdvice = text } : diagnostic
-			};
-		}).ToArray();
+		DataServiceBatchItemResult[] results = WithDiagnostics(run);
 		int completed = results.Count(item => item.State == Completed);
 		int failed = results.Count(item => item.State == Failed);
 		return new(completed == operations.Count, completed, failed, results.Length - completed - failed, results, Advice);
 	}
 
+	// Why part number part (0-based) is not sent, or null when it may start.
+	private string ReasonNotToStart(int part, TimeSpan left, TimeSpan spentBeforeStart,
+		CancellationToken cancellationToken) {
+		if (cancellationToken.IsCancellationRequested) {
+			return $"not sent: the call was cancelled before part {part + 1}; "
+				+ "send it again after the unknown rows are settled";
+		}
+		// Part 1 needs the same room as any part, capped at the budget less 1 s: a short budget still writes and never
+		// answers "not sent" for every row, and a part never starts with a wait too short for rows that start
+		// processes.
+		TimeSpan startMinimum = part == 0 ? Min(PartStartMinimum, _budget - TimeSpan.FromSeconds(1)) : PartStartMinimum;
+		if (left >= startMinimum) {
+			return null;
+		}
+		return part == 0 && spentBeforeStart > TimeSpan.Zero
+			? $"not sent: waiting {spentBeforeStart.TotalSeconds:0} s for another call on this environment left too "
+				+ $"little of the call's {_budget.TotalSeconds:0} s budget for part 1; send it again"
+			: $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
+				+ "send it again after the unknown rows are settled";
+	}
+
+	private static void MarkNotSent(BatchRun run, int first, int count, string reason) {
+		for (int index = first; index < first + count; index++) {
+			run.Results[index] = new(index, run.Operations[index].RecordId, Failed, null, reason);
+			run.RowAdvice[index] = NotSentAdvice;
+		}
+	}
+
+	private static DataServiceBatchItemResult[] WithDiagnostics(BatchRun run) =>
+		run.Results.Select(item => {
+			DataServiceBatchOperation operation = run.Operations[item.Index];
+			DataWriteDiagnostic diagnostic = DataWriteDiagnostic.Create(operation.Operation, operation.SchemaName,
+				item.Index, run.Sent[item.Index], run.Answered[item.Index], item.State == Completed, item.Error);
+			return item with {
+				Diagnostic = run.RowAdvice[item.Index] is { } text ? diagnostic with { RetryAdvice = text } : diagnostic
+			};
+		}).ToArray();
+
+	// One call's operations, their encoded queries and what is known about each row so far.
+	private sealed class BatchRun(IReadOnlyList<DataServiceBatchOperation> operations, JsonNode[] queries,
+		Guid[] queryIds) {
+		public IReadOnlyList<DataServiceBatchOperation> Operations { get; } = operations;
+		public JsonNode[] Queries { get; } = queries;
+		public Guid[] QueryIds { get; } = queryIds;
+		public DataServiceBatchItemResult[] Results { get; } = new DataServiceBatchItemResult[operations.Count];
+		public bool[] Sent { get; } = new bool[operations.Count];
+		public bool[] Answered { get; } = new bool[operations.Count];
+		public string[] RowAdvice { get; } = new string[operations.Count];
+	}
+
 	// Sends one part and records its rows. Answers null when every row of the part is settled, otherwise what left rows
 	// unknown ("timed out", "got no usable answer", "was answered without N of its rows"); the call then sends no
 	// further part.
-	private string SendPart(IReadOnlyList<DataServiceBatchOperation> operations, JsonNode[] queries, Guid[] queryIds,
-		int first, int count, TimeSpan timeout, int partNumber, DataServiceBatchItemResult[] results, bool[] answered,
-		string[] advice) {
-		IReadOnlyList<DataServiceBatchOperation> partOperations = operations.Skip(first).Take(count).ToArray();
-		Guid[] partIds = queryIds.Skip(first).Take(count).ToArray();
+	private string SendPart(BatchRun run, int first, int count, TimeSpan timeout, int partNumber) {
+		IReadOnlyList<DataServiceBatchOperation> partOperations = run.Operations.Skip(first).Take(count).ToArray();
+		Guid[] partIds = run.QueryIds.Skip(first).Take(count).ToArray();
 		bool responseReceived = false;
 		try {
 			string response = client.ExecuteNonReplayablePostRequest(urls.Build(ServiceUrlBuilder.KnownRoute.BatchQuery),
-				BuildBody(queries, first, count), (int)timeout.TotalMilliseconds, 1, 1);
+				BuildBody(run.Queries, first, count), (int)timeout.TotalMilliseconds, 1, 1);
 			responseReceived = true;
 			if (Encoding.UTF8.GetByteCount(response) > MaximumBytes) {
 				throw new InvalidOperationException("Batch response exceeded the 200000-byte limit.");
@@ -258,8 +276,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			using JsonDocument document = JsonDocument.Parse(response);
 			DataServiceBatchItemResult[] partResults = ReadResults(document.RootElement, partOperations, partIds);
 			foreach (DataServiceBatchItemResult item in partResults) {
-				results[first + item.Index] = item with { Index = first + item.Index };
-				answered[first + item.Index] = true;
+				run.Results[first + item.Index] = item with { Index = first + item.Index };
+				run.Answered[first + item.Index] = true;
 			}
 			int missing = partResults.Count(item => item.State == Unknown);
 			return missing == 0 ? null : $"was answered without {missing} of its rows";
@@ -270,10 +288,10 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 					+ "The site may still be writing these rows."
 				: SensitiveErrorTextRedactor.RedactUntrustedOrNull(exception.Message) ?? "Batch response unavailable.";
 			for (int index = first; index < first + count; index++) {
-				results[index] = new(index, operations[index].RecordId, Unknown, null, error);
-				answered[index] = responseReceived;
+				run.Results[index] = new(index, run.Operations[index].RecordId, Unknown, null, error);
+				run.Answered[index] = responseReceived;
 				if (timedOut) {
-					advice[index] = "The site may still be writing this row. Wait until it stops, then read the rows back "
+					run.RowAdvice[index] = "The site may still be writing this row. Wait until it stops, then read the rows back "
 						+ "before resubmitting; resend only what is missing, with the same record-id. No automatic retry was made.";
 				}
 			}
@@ -285,8 +303,10 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	// site; that does not prove this call wrote it (a resend of an already-saved row fails as a duplicate and is then
 	// found too), and the text says so. A row not found stays unknown: the site may still be writing it. A select that
 	// fails or times out leaves its rows unknown.
-	private void ReadBackInserts(IReadOnlyList<DataServiceBatchOperation> operations, int first, int count,
-		Func<TimeSpan> left, DataServiceBatchItemResult[] results, string[] advice) {
+	private void ReadBackInserts(BatchRun run, int first, int count, Func<TimeSpan> left) {
+		IReadOnlyList<DataServiceBatchOperation> operations = run.Operations;
+		DataServiceBatchItemResult[] results = run.Results;
+		string[] advice = run.RowAdvice;
 		IEnumerable<IGrouping<string, int>> bySchema = Enumerable.Range(first, count)
 			.Where(index => operations[index].Operation == InsertOperation && results[index].State == Unknown)
 			.GroupBy(index => operations[index].SchemaName, StringComparer.Ordinal);
@@ -307,9 +327,6 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			} catch (Exception) {
 				continue;
 			}
-			if (found is null) {
-				continue;
-			}
 			foreach (int index in group.Where(index => found.Contains(operations[index].RecordId))) {
 				results[index] = results[index] with {
 					State = Completed,
@@ -326,7 +343,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		JsonElement root = document.RootElement;
 		if (!root.TryGetProperty("success", out JsonElement success) || success.ValueKind != JsonValueKind.True
 			|| !root.TryGetProperty("rows", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array) {
-			return null;
+			// An answer that is not a successful select finds nothing: its rows stay unknown.
+			return [];
 		}
 		HashSet<Guid> ids = [];
 		foreach (JsonElement row in rows.EnumerateArray()) {
