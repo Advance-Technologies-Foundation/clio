@@ -63,7 +63,8 @@ public abstract class CreatioServiceClient
 		CreatioRequestOptions requestOptions, Func<TResponse, bool> hasAnswer) where TResponse : class {
 		(string url, string text, TResponse response) = PostAndRead<TResponse>(route, request, requestOptions, null, null);
 		if (response is null || !hasAnswer(response)) {
-			throw new InvalidOperationException($"The response from {url} carries no answer: {Preview(text)}");
+			// An error body (often from a gateway) or a null answer: the service gave no verdict.
+			throw new NoServiceVerdictException($"The response from {url} carries no answer: {Preview(text)}");
 		}
 		return response;
 	}
@@ -73,10 +74,19 @@ public abstract class CreatioServiceClient
 		string url = _urlBuilder.Build(route);
 		string requestData = JsonSerializer.Serialize(request);
 		CreatioRequestOptions sendOptions = requestOptions.ForNextRequest();
-		string response = _applicationClient.ExecutePostRequest(url, requestData,
+		SiteHttpResponse answer = SiteCall.Post(_applicationClient, url, requestData,
 			sendOptions.TimeOut, sendOptions.MaxAttempts, sendOptions.RetryDelay);
+		string response = answer.Body;
+		if (answer.IsRefusedWithoutProcessing) {
+			throw new InvalidOperationException(
+				$"{url} refused the request without processing it (HTTP {answer.StatusCode}).");
+		}
 		if (string.IsNullOrWhiteSpace(response)) {
-			throw new InvalidOperationException($"Empty response from {url}.");
+			throw new NoServiceVerdictException($"Empty response from {url}.");
+		}
+		// The sign-in response refuses the request, also as the JSON 401 envelope, which parses without a verdict.
+		if (ReauthExecutor.IsSessionExpiredResponse(response)) {
+			throw new InvalidOperationException($"{url} answered with the sign-in response: the session has expired.");
 		}
 		if (response.Length > maxResponseCharacters) {
 			throw new InvalidOperationException(tooLargeMessage
@@ -86,7 +96,8 @@ public abstract class CreatioServiceClient
 			return (url, response, JsonSerializer.Deserialize<TResponse>(response, ResponseJsonOptions));
 		}
 		catch (JsonException) {
-			throw new InvalidOperationException($"Unexpected response from {url}: {Preview(response)}");
+			// Any other page can come from a gateway after the service got the request.
+			throw new NoServiceVerdictException($"Unexpected response from {url}: {Preview(response)}");
 		}
 	}
 

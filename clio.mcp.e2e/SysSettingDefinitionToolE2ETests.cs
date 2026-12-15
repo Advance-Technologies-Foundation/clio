@@ -6,6 +6,7 @@ using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
+using Clio.Mcp.E2E.Support;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
@@ -460,54 +461,12 @@ public sealed class SysSettingDefinitionToolE2ETests : McpContractFixtureBase {
 		}
 	}
 
-	// clio has no delete-sys-setting; the platform's own delete request removes the definition and its value rows.
-	// The Id comes from a query of its own, not from get-sys-setting: get keeps the value when its definition read
-	// fails and then reports no Id, which would pass for a setting that is already gone. The budget is the
-	// teardown's own, so a test that ran out of time still removes its setting.
+	// clio's own two-call delete (ENG-108501): a preview, then the confirmed call with its checksum. It answers
+	// "deleted" only after its own read-back, and a code outside the scratch prefix is refused before any call.
 	private static async Task DeleteSettingByCodeAsync(ArrangeContext arrangeContext, string code) {
-		using CancellationTokenSource teardownBudget = new(TimeSpan.FromMinutes(2));
-		Guid? id = await FindSettingIdAsync(arrangeContext, code, teardownBudget.Token);
-		if (id is null) {
-			return;
-		}
-		ClioCliCommandResult result = await ClioCliCommandRunner.RunAsync(arrangeContext.Settings,
-			["call-service", "-e", arrangeContext.EnvironmentName!, "--service-path",
-				"DataService/json/SyncReply/DeleteSysSettingRequest", "--body",
-				JsonSerializer.Serialize(new { primaryColumnValues = new[] { id.Value } })],
-			cancellationToken: teardownBudget.Token);
-		result.ExitCode.Should().Be(0,
-			because: $"the teardown must remove the scratch setting: {result.StandardOutput}{result.StandardError}");
-		(await FindSettingIdAsync(arrangeContext, code, teardownBudget.Token)).Should().BeNull(
-			because: "the scratch setting must be gone after the teardown");
-	}
-
-	private static async Task<Guid?> FindSettingIdAsync(ArrangeContext arrangeContext, string code,
-		CancellationToken cancellationToken) {
-		string query = JsonSerializer.Serialize(new {
-			rootSchemaName = "SysSettings", operationType = 0,
-			columns = new { items = new { Id = new { expression = new { expressionType = 0, columnPath = "Id" } } } },
-			filters = new {
-				filterType = 6,
-				items = new {
-					code = new {
-						filterType = 1, comparisonType = 3,
-						leftExpression = new { expressionType = 0, columnPath = "Code" },
-						rightExpression = new { expressionType = 2, parameter = new { dataValueType = 1, value = code } }
-					}
-				}
-			}
-		});
-		ClioCliCommandResult result = await ClioCliCommandRunner.RunAsync(arrangeContext.Settings,
-			["call-service", "-e", arrangeContext.EnvironmentName!, "--service-path",
-				"DataService/json/SyncReply/SelectQuery", "--body", query],
-			cancellationToken: cancellationToken);
-		result.ExitCode.Should().Be(0,
-			because: $"the teardown must be able to look the setting up: {result.StandardOutput}{result.StandardError}");
-		using JsonDocument document = JsonDocument.Parse(result.StandardOutput);
-		document.RootElement.GetProperty("success").GetBoolean().Should().BeTrue(
-			because: $"an unread lookup cannot tell a deleted setting from a failed read: {result.StandardOutput}");
-		JsonElement[] rows = document.RootElement.GetProperty("rows").EnumerateArray().ToArray();
-		return rows.Length == 0 ? null : rows[0].GetProperty("Id").GetGuid();
+		string? leftover = await SysSettingScratchCleanup.DeleteAsync(arrangeContext.Settings,
+			arrangeContext.EnvironmentName!, code);
+		leftover.Should().BeNull(because: "the teardown must remove the scratch setting");
 	}
 
 	private static async Task<CallToolResult> CallToolAsync(ArrangeContext arrangeContext, string toolName,

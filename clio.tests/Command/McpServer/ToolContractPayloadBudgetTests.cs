@@ -240,6 +240,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
 	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
 	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
+	// delete-sys-setting (ENG-108501), one more line with the purpose "Deletes a setting.": measured 18738, 50 over.
+	// Paid by the same family, whose leads said "system setting" next to a tool name that already says sys-setting:
+	// "system " dropped from get-, list-, create-, update-sys-setting and update-sys-setting-definition, and
+	// download-sys-setting-file -> "Saves a Binary setting to disk.". Measured 18687, 1 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

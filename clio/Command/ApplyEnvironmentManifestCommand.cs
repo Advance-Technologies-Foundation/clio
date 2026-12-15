@@ -94,7 +94,7 @@ public class ApplyEnvironmentManifestCommand : Command<ApplyEnvironmentManifestO
 		List<SysInstalledApp> apps = _environmentManager.FindApplicationsInAppHub(options.ManifestFilePath);
 		foreach (string zipFileName in apps.Select(app => app.ZipFileName)) {
 			ApplyEntryOrRecordFailure(failures, $"installing application '{zipFileName}'",
-				"the environment refused the installation",
+				"the installation failed or was not confirmed",
 				() => _applicationInstaller.Install(zipFileName, environmentInstance));
 		}
 	}

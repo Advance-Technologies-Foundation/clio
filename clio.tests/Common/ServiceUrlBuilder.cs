@@ -212,6 +212,11 @@ internal class ServiceUrlBuilderCommandTests
 			// ENG-108502: the sys-setting definition write.
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition, "https://localhost/0/DataService/json/SyncReply/UpdateSysSettingRequest");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition, "https://localhost/DataService/json/SyncReply/UpdateSysSettingRequest");
+			// ENG-108501: the sys-setting delete and the sys-settings cache clear.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.DeleteSysSetting, "https://localhost/0/DataService/json/SyncReply/DeleteSysSettingRequest");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.DeleteSysSetting, "https://localhost/DataService/json/SyncReply/DeleteSysSettingRequest");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/0/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/0/DataService/json/SyncReply/BatchQuery");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/DataService/json/SyncReply/BatchQuery");
 			// ENG-90576 (localize-page): page designer schema read/save and the post-save script-cache reset.
@@ -533,6 +538,23 @@ internal class ServiceUrlBuilderCommandTests
 		// Assert
 		actual.Should().Be(last + 1,
 			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+	}
+
+	[Test]
+	[Description("The sys-setting delete and cache-clear routes continue the KnownRoute sequence after UpdateSysSettingDefinition.")]
+	public void DeleteSysSettingRoutes_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition;
+
+		// Act
+		int delete = (int)ServiceUrlBuilder.KnownRoute.DeleteSysSetting;
+		int clearCache = (int)ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache;
+
+		// Assert
+		delete.Should().Be(last + 1,
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+		clearCache.Should().Be(last + 2,
+			because: "the cache-clear route follows the delete route in the same sequence");
 	}
 
 	[TestCase(false, "https://localhost/0/rest/WordReportingDesignService/DownloadReportTemplate/0a1b2c3d-0000-4000-8000-000000000001")]

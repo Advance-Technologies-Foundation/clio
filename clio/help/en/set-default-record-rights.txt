@@ -136,5 +136,5 @@ NOTES
     Then apply the rules to existing records only when the user decides to:
     apply-default-record-rights. Read the result back with get-object-rights.
 
-    A save that got no answer may land after the read-back: re-read the object with
+    A save that got no usable answer may land after the read-back: re-read the object with
     get-object-rights before retrying or reporting a failure. The save is sent exactly once.

@@ -108,7 +108,7 @@ clio set-default-record-rights --entity-schema-name UsrOrder --author <author-id
   `a29a3ba5-4b0d-de11-9a51-005056c00008`, All external users `720b771c-e7a7-4f31-9cfb-52cd21c3739f`, System
   administrators `83a43ebc-f36b-1410-298d-001e8c82bcad`. Portal users see a record only through a rule (author or
   grantee "All external users" or a portal role).
-- The save is sent exactly once. A save that got no answer may land after the read-back: re-read with
+- The save is sent exactly once. A save that got no usable answer may land after the read-back: re-read with
   `get-object-rights` before retrying.
 - A re-run of a call that already landed changes nothing and exits 0.
 - Last writer wins on the whole rule list: a rule another client saves between the read and the save is lost; the
