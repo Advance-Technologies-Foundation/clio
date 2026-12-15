@@ -28,6 +28,7 @@ public sealed class DataServiceBatchPartsTests {
 	private List<(string Body, int Timeout)> _sent;
 	private List<(string Body, int Timeout)> _selects;
 	private DataServiceBatchService _service;
+	private IServiceUrlBuilder _urls;
 
 	[SetUp]
 	public void SetUp() {
@@ -38,7 +39,9 @@ public sealed class DataServiceBatchPartsTests {
 		_time = new ManualTime();
 		_sent = [];
 		_selects = [];
-		_service = new DataServiceBatchService(_client, urls, _time);
+		_urls = urls;
+		// The Accelerator's 420 s response deadline: the full 100 s budget.
+		_service = new DataServiceBatchService(_client, urls, _time, TimeSpan.FromSeconds(420));
 	}
 
 	private static DataServiceBatchOperation Insert(string schema = "Lead") => new("insert", schema, Guid.NewGuid(),
@@ -182,7 +185,7 @@ public sealed class DataServiceBatchPartsTests {
 		_sent.Select(sent => sent.Timeout).Should().Equal([60_000, 31_000],
 			"the second part waits only what is left less the 10 s reserve");
 		_selects.Should().ContainSingle().Which.Timeout.Should().Be(10_000);
-		_time.Elapsed.Should().BeLessThanOrEqualTo(DataServiceBatchService.CallBudget,
+		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(100),
 			because: "the whole call ends inside its budget, below the 120 s worker kill");
 		result.Items.Skip(20).Take(20).Should().OnlyContain(item => item.State == "unknown",
 			because: "a read-back that times out settles nothing");
@@ -256,6 +259,60 @@ public sealed class DataServiceBatchPartsTests {
 			&& item.Diagnostic.RetryAdvice.StartsWith("Nothing was sent for this row. Send it again"),
 			because: "a row never sent is resent, and nothing calls it attempted");
 		_selects.Should().ContainSingle(because: "the unknown insert is read back once, and a row not found stays unknown");
+	}
+
+	[TestCase("45", 40)]
+	[TestCase("420", 100)]
+	[TestCase("not-a-number", 40)]
+	[TestCase("10", 15)]
+	[Description("The budget is clio's response deadline less 5 s, at most 100 s (under the 120 s worker kill) and at least 15 s; an unparsable deadline falls back to 45 s.")]
+	public void ResolveBudget_ShouldFollowTheResponseDeadline(string rawDeadline, int expectedSeconds) {
+		// Act
+		TimeSpan budget = DataServiceBatchService.ResolveBudget(
+			Clio.Command.McpServer.Tools.McpProgressHeartbeat.ResolveResponseDeadline(rawDeadline));
+
+		// Assert
+		budget.Should().Be(TimeSpan.FromSeconds(expectedSeconds));
+	}
+
+	[Test]
+	[Description("At the default 45 s deadline every wait ends by 40 s: a first part that times out waits 30 s and the read-back 10 s, so a client that gives up at 60 s still gets the per-row report.")]
+	public void Execute_ShouldEndEveryWaitByFortySeconds_AtTheDefaultDeadline() {
+		// Arrange
+		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(45));
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 60).Select(_ => Insert()).ToArray();
+		AnswerParts(body => TimeOut(TimeSpan.FromMilliseconds(_sent[^1].Timeout))(body));
+		AnswerSelects(_ => { _time.Advance(TimeSpan.FromMilliseconds(_selects[^1].Timeout)); throw new TaskCanceledException(); });
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations);
+
+		// Assert
+		_sent.Should().ContainSingle().Which.Timeout.Should().Be(30_000, because: "40 s budget less the 10 s reserve");
+		_selects.Should().ContainSingle().Which.Timeout.Should().Be(10_000);
+		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
+		(result.CompletedCount, result.UnknownCount, result.FailedCount).Should().Be((0, 20, 40));
+	}
+
+	[Test]
+	[Description("At the default 45 s deadline a slow first part that answers leaves too little for the next: the later rows are not sent, and no row is lost.")]
+	public void Execute_ShouldNotSendTheRest_WhenASlowFirstPartUsesTheDefaultBudget() {
+		// Arrange
+		_service = new DataServiceBatchService(_client, _urls, _time, TimeSpan.FromSeconds(45));
+		DataServiceBatchOperation[] operations = Enumerable.Range(0, 60).Select(_ => Update()).ToArray();
+		AnswerParts(Answer(TimeSpan.FromSeconds(25)));
+
+		// Act
+		DataServiceBatchResult result = _service.Execute(operations);
+
+		// Assert
+		_sent.Should().ContainSingle(because: "15 s left is under the 20 s a part needs to start");
+		result.Items.Take(20).Should().OnlyContain(item => item.State == "completed");
+		result.Items.Skip(20).Should().OnlyContain(item => item.State == "failed"
+			&& item.Error.StartsWith("not sent: the call's 40 s budget ran out before part 2")
+			&& !item.Diagnostic.WriteAttempted,
+			because: "every row is accounted for: saved, or not sent and safe to resend");
+		_time.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(40));
 	}
 
 	[Test]

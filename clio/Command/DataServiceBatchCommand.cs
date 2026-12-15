@@ -102,20 +102,32 @@ public sealed class DataServiceBatchCommand(IDataServiceBatchService service, IF
 /// timeout leaves unknown.
 /// </para>
 /// <para>
-/// The budget stays below the 120 s after which the MCP parent kills this tool's worker and the answer is lost, in any
-/// order of events: a part starts only while <see cref="PartStartMinimum"/> is left and waits at most
+/// The call answers within the client's wait, which clio's response deadline names
+/// (<c>CLIO_MCP_RESPONSE_DEADLINE_SECONDS</c>, 45 s by default, so a client that gives up at 60 s still gets the
+/// per-row report): the budget is that deadline less <see cref="DeadlineMargin"/>, at most <see cref="MaximumBudget"/>,
+/// which stays below the 120 s after which the MCP parent kills this tool's worker and the answer is lost, and at least
+/// <see cref="MinimumBudget"/>. In any order of events a part starts only while
+/// max(<see cref="PartStartFloor"/>, <see cref="PartStartShare"/> of the budget) is left and waits at most
 /// <see cref="PartTimeoutCap"/> or what is left less <see cref="PartReserve"/>, and the read-back after a timeout waits
 /// at most <see cref="ReadBackCap"/> or what is left.
 /// </para>
 /// </remarks>
-public sealed class DataServiceBatchService(IApplicationClient client, IServiceUrlBuilder urls, TimeProvider time = null)
+/// <param name="client">The client the batches and the read-back go through.</param>
+/// <param name="urls">Builds the service URLs.</param>
+/// <param name="time">The clock the budget is measured on; the system clock when <see langword="null"/>.</param>
+/// <param name="responseDeadline">The client's wait; clio's response deadline when <see langword="null"/>.</param>
+public sealed class DataServiceBatchService(IApplicationClient client, IServiceUrlBuilder urls, TimeProvider time = null,
+	TimeSpan? responseDeadline = null)
 	: IDataServiceBatchService {
 	internal const int MaximumBytes = 200_000;
 	internal const int PartSize = 20;
-	internal static readonly TimeSpan CallBudget = TimeSpan.FromSeconds(100);
+	internal static readonly TimeSpan MaximumBudget = TimeSpan.FromSeconds(100);
+	internal static readonly TimeSpan MinimumBudget = TimeSpan.FromSeconds(15);
+	internal static readonly TimeSpan DeadlineMargin = TimeSpan.FromSeconds(5);
 	internal static readonly TimeSpan PartTimeoutCap = TimeSpan.FromSeconds(60);
 	internal static readonly TimeSpan PartReserve = TimeSpan.FromSeconds(10);
-	internal static readonly TimeSpan PartStartMinimum = TimeSpan.FromSeconds(30);
+	internal static readonly TimeSpan PartStartFloor = TimeSpan.FromSeconds(20);
+	internal const double PartStartShare = 0.3;
 	internal static readonly TimeSpan ReadBackCap = TimeSpan.FromSeconds(10);
 	private const string Completed = "completed";
 	private const string Failed = "failed";
@@ -124,6 +136,17 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	private const string Advice = "One batch was submitted without retry. Continuation is enabled; atomicity is not guaranteed. Results are native acknowledgements, not independent readback. Verify affected records before resubmitting unknown items. Use native sequence enrollment for lifecycle changes.";
 	private const string NotSentAdvice = "Nothing was sent for this row. Send it again, with the same record-id, once the unknown rows are settled.";
 	private readonly TimeProvider _time = time ?? TimeProvider.System;
+	private readonly TimeSpan _budget =
+		ResolveBudget(responseDeadline ?? Clio.Command.McpServer.Tools.McpProgressHeartbeat.DefaultResponseDeadline);
+
+	/// <summary>The call budget for a client that waits <paramref name="responseDeadline"/>.</summary>
+	internal static TimeSpan ResolveBudget(TimeSpan responseDeadline) {
+		TimeSpan budget = responseDeadline - DeadlineMargin;
+		return budget > MaximumBudget ? MaximumBudget : budget < MinimumBudget ? MinimumBudget : budget;
+	}
+
+	// A part needs room for a useful wait and the reserve: 20 s at least, more with a longer budget (30 s at 100 s).
+	private TimeSpan PartStartMinimum => Max(PartStartFloor, _budget * PartStartShare);
 
 	/// <inheritdoc />
 	public DataServiceBatchResult Execute(IReadOnlyList<DataServiceBatchOperation> operations,
@@ -141,7 +164,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			throw new ArgumentException("Encoded batch exceeds the 200000-byte limit.");
 		}
 		long started = _time.GetTimestamp();
-		TimeSpan Left() => CallBudget - _time.GetElapsedTime(started);
+		TimeSpan Left() => _budget - _time.GetElapsedTime(started);
 		var results = new DataServiceBatchItemResult[operations.Count];
 		var answered = new bool[operations.Count];
 		var advice = new string[operations.Count];
@@ -152,7 +175,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 			int first = part * PartSize;
 			int count = Math.Min(PartSize, operations.Count - first);
 			if (notSentReason is null && Left() < PartStartMinimum) {
-				notSentReason = $"not sent: the call's {CallBudget.TotalSeconds:0} s budget ran out before part {part + 1}; "
+				notSentReason = $"not sent: the call's {_budget.TotalSeconds:0} s budget ran out before part {part + 1}; "
 					+ "send it again after the unknown rows are settled";
 			}
 			if (notSentReason is not null) {
@@ -308,6 +331,8 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	}
 
 	private static TimeSpan Min(TimeSpan left, TimeSpan right) => left < right ? left : right;
+
+	private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
 
 	private static void Validate(DataServiceBatchOperation operation) {
 		if (operation is null || operation.RecordId == Guid.Empty || !IsIdentifier(operation.SchemaName)
