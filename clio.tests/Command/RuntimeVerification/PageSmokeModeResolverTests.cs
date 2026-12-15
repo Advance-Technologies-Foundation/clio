@@ -6,11 +6,12 @@ using Clio.Common;
 using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.RuntimeVerification;
 
-/// <summary>The list-pages lookup behind page-smoke's mode: an exact name, a bounded row count, and a form fallback when the query fails.</summary>
+/// <summary>The list-pages lookup behind page-smoke's mode: an exact name, a bounded row count, redacted errors and a form fallback when the query fails.</summary>
 [TestFixture]
 [Category("Unit")]
 [Property("Module", "Command")]
@@ -31,6 +32,24 @@ public sealed class PageSmokeModeResolverTests {
 		return applicationClient;
 	}
 
+	// A list-pages service that answers each query with every row whose name the searched text contains, as its "contains" search does.
+	private static IApplicationClient ServerKnowing(params JObject[] pages) {
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(call => {
+				string body = call.ArgAt<string>(1);
+				JArray matches = new();
+				foreach (JObject page in pages) {
+					if (body.Contains((string)page["Name"], StringComparison.OrdinalIgnoreCase)) {
+						matches.Add((JObject)page.DeepClone());
+					}
+				}
+				return new JObject { ["success"] = true, ["rows"] = matches }.ToString();
+			});
+		return applicationClient;
+	}
+
 	private static bool RequestsRows(string body, int rowCount) {
 		JToken token = JObject.Parse(body).SelectToken("$..rowCount");
 		return token is not null && token.Value<int>() == rowCount;
@@ -44,14 +63,14 @@ public sealed class PageSmokeModeResolverTests {
 	}
 
 	[Test]
-	[Description("A page is decided by its exact name: a longer name that contains it is dropped, and the exact row decides the mode.")]
+	[Description("A page is decided by its exact name: a longer name that contains it is dropped even when it is built on a list template, so the exact form row decides.")]
 	public void Resolve_Should_Decide_From_The_Exact_Name_Only() {
 		// Arrange
 		JObject response = new() {
 			["success"] = true,
 			["rows"] = new JArray {
-				Row("ConfActivityLog_ListPage_Copy", "BaseFormPageTemplate"),
-				Row("ConfActivityLog_ListPage", "ListPageV3Template")
+				Row("ConfActivityLog_ListPage_Copy", "ListPageV3Template"),
+				Row("ConfActivityLog_ListPage", "BaseFormPageTemplate")
 			}
 		};
 		PageSmokeModeResolver resolver = ResolverOver(DataServiceAnswers(response));
@@ -60,8 +79,24 @@ public sealed class PageSmokeModeResolverTests {
 		PageSmokeModeDecision decision = resolver.Resolve("ConfActivityLog_ListPage");
 
 		// Assert
-		decision.Mode.Should().Be(PageSmokeModes.List, because: "the exact row is built on a list template");
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "the exact row is built on a form template; the longer list-template row is another page");
 		decision.Warning.Should().BeNull(because: "the mode was read from the page");
+	}
+
+	[Test]
+	[Description("A named parent is looked up through the same list-pages query, so a page built on a named base that is built on a list template is a list page.")]
+	public void Resolve_Should_Follow_A_Named_Parent_Through_The_Lookup() {
+		// Arrange
+		PageSmokeModeResolver resolver = ResolverOver(ServerKnowing(
+			Row("UsrOrders_ListPage", "UsrBaseOrders_ListPage"),
+			Row("UsrBaseOrders_ListPage", "ListPageV3Template")));
+
+		// Act
+		PageSmokeModeDecision decision = resolver.Resolve("UsrOrders_ListPage");
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.List, because: "the named parent, read through the lookup, is built on a list template");
+		decision.Warning.Should().BeNull(because: "the mode was read from the chain");
 	}
 
 	[Test]
@@ -96,6 +131,26 @@ public sealed class PageSmokeModeResolverTests {
 		decision.Warning.Should().Be(
 			"Could not read page 'ConfActivityLog_ListPage' to tell its mode (Query failed); it is opened as a form page.",
 			because: "the caller must be told the mode was a fallback and why");
+	}
+
+	[Test]
+	[Description("A lookup error that carries a credential is redacted before it reaches the warning, so the page warning never shows the password or the host.")]
+	public void Resolve_Should_Redact_Credentials_From_A_Lookup_Error() {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Throws(new InvalidOperationException("Unable to reach https://svc:s3cr3t@db.internal/DataService"));
+		PageSmokeModeResolver resolver = ResolverOver(applicationClient);
+
+		// Act
+		PageSmokeModeDecision decision = resolver.Resolve("ConfActivityLog_ListPage");
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "the mode is unknown, so the existing form path is kept");
+		decision.Warning.Should().Contain("[redacted-uri]", because: "the reason is kept, with the credential-bearing URI replaced");
+		decision.Warning.Should().NotContain("s3cr3t", because: "the password must never reach the warning");
+		decision.Warning.Should().NotContain("db.internal", because: "the host behind the credential must not reach the warning either");
 	}
 
 	[Test]

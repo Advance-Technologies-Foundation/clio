@@ -213,6 +213,35 @@ public sealed class PageSmokeModeClassifierTests {
 	}
 
 	[Test]
+	[Description("A parent shared by two branches whose lookup fails is also asked for once, so the second branch does not query it again.")]
+	public void Classify_Should_Look_Up_A_Failing_Shared_Parent_Once() {
+		// Arrange
+		int sharedLookups = 0;
+		Func<string, IReadOnlyList<PageListItem>> pages = Pages(
+			Row("UsrOrders_ListPage", "UsrLeft_ListPage"),
+			Row("UsrOrders_ListPage", "UsrRight_ListPage"),
+			Row("UsrLeft_ListPage", "UsrShared_ListPage"),
+			Row("UsrRight_ListPage", "UsrShared_ListPage"));
+		Func<string, IReadOnlyList<PageListItem>> rowsOf = name => {
+			if (string.Equals(name, "UsrShared_ListPage", StringComparison.OrdinalIgnoreCase)) {
+				sharedLookups++;
+				throw new PageSmokeModeLookupException("the query failed");
+			}
+			return pages(name);
+		};
+
+		// Act
+		PageSmokeModeDecision decision = PageSmokeModeClassifier.Classify("UsrOrders_ListPage", rowsOf);
+
+		// Assert
+		decision.Mode.Should().Be(PageSmokeModes.Form, because: "no branch reaches a list template, and the failed lookup cannot prove one");
+		decision.Warning.Should().Be(
+			"Could not read page 'UsrOrders_ListPage' to tell its mode (the query failed); it is opened as a form page.",
+			because: "the caller must be told the mode was a fallback and why");
+		sharedLookups.Should().Be(1, because: "the failed answer is kept too, so the second branch does not query the shared parent again");
+	}
+
+	[Test]
 	[Description("The walk through named parents stops after three of them, so a list template four named parents up does not make the page a list page.")]
 	public void Classify_Should_Stop_Following_Named_Parents_After_Three() {
 		// Arrange

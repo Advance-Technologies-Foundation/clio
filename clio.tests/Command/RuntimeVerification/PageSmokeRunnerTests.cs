@@ -303,6 +303,22 @@ public sealed class PageSmokeRunnerTests {
 			because: "the reason the page was still loading is given");
 		harness.Cdp.Calls.Count(call => call.Method == "Runtime.evaluate").Should().BeLessThan(30,
 			because: "the wait polls every 250 ms for 5 s");
+		}
+
+	[Test]
+	[Description("A list page that never gets ready is told to check that it is a list page, and not that a record exists.")]
+	public async Task RunAsync_Should_Name_A_List_Page_When_It_Times_Out() {
+		// Arrange
+		Harness harness = Create();
+		harness.Cdp.QueueReady("""{"state":"loading","why":"a loading mask is showing"}""");
+		PageSmokeRequest request = new("UsrOrders_ListPage", null, 5, null, 8, [], BrowserPath, null, PageSmokeModes.List);
+
+		// Act
+		PageSmokeResult result = await harness.Runner.RunAsync(request, CancellationToken.None);
+
+		// Assert
+		result.Error.Should().Contain("is a Freedom UI list page", because: "the advice names the kind of page that was opened")
+			.And.NotContain("record exists", because: "a list page takes no record, so that advice would point at the wrong cause");
 	}
 
 	[Test]

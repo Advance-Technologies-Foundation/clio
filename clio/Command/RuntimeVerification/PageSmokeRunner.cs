@@ -424,7 +424,9 @@ internal sealed class PageSmokeRunner(
 		"classic" => $"'{request.Page}' opened as a Classic UI page; page-smoke reads Freedom UI pages only.",
 		"unsettled" => $"The page kept changing for the whole {request.TimeoutSeconds} s wait; raise timeout, or read "
 			+ "consoleErrors for a loop.",
-		_ => $"The page was not ready after {request.TimeoutSeconds} s ({state.Why}). Check that '{request.Page}' is a "
+		_ => request.Mode == PageSmokeModes.List
+			? $"The page was not ready after {request.TimeoutSeconds} s ({state.Why}). Check that '{request.Page}' is a Freedom UI list page (list-pages), and read consoleErrors."
+			: $"The page was not ready after {request.TimeoutSeconds} s ({state.Why}). Check that '{request.Page}' is a "
 			+ "Freedom UI form page (list-pages), that the record exists, and read consoleErrors."
 	};
 

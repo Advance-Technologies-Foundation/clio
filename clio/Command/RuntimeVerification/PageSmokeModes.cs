@@ -56,15 +56,16 @@ public static class PageSmokeModeClassifier {
 		}
 	}
 
-	// A parent shared by two branches is asked for once per decision, not once per branch.
+	// A parent shared by two branches is asked for once per decision, not once per branch. A failed answer is kept as well:
+	// Lazy rethrows the same failure to every branch that asks, without a second query.
 	private static Func<string, IReadOnlyList<PageListItem>> Remembering(Func<string, IReadOnlyList<PageListItem>> rowsOf) {
-		Dictionary<string, IReadOnlyList<PageListItem>> answers = new(StringComparer.OrdinalIgnoreCase);
+		Dictionary<string, Lazy<IReadOnlyList<PageListItem>>> answers = new(StringComparer.OrdinalIgnoreCase);
 		return name => {
-			if (!answers.TryGetValue(name, out IReadOnlyList<PageListItem> rows)) {
-				rows = rowsOf(name) ?? [];
-				answers[name] = rows;
+			if (!answers.TryGetValue(name, out Lazy<IReadOnlyList<PageListItem>> answer)) {
+				answer = new Lazy<IReadOnlyList<PageListItem>>(() => rowsOf(name) ?? []);
+				answers[name] = answer;
 			}
-			return rows;
+			return answer.Value;
 		};
 	}
 
