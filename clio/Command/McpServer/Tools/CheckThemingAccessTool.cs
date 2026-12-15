@@ -31,7 +31,7 @@ public sealed class CheckThemingAccessTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false),
-	 Description("Checks theme permissions. It tells whether the caller can manage custom themes on a registered environment. " +
+	 Description("Checks theme rights and license. It tells whether the caller can manage custom themes on a registered environment. " +
 		"Runs on ANY Creatio version — it reads only the RightsService/LicenseService endpoints, so it is safe " +
 		"as the first step of the branding flow. Note that the theme WRITE commands (create/update/delete-theme) " +
 		"still require Creatio " + ThemeServiceRequirement.MinVersion + " or later, which this tool reports back " +

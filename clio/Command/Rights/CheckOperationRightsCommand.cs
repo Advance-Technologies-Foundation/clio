@@ -26,7 +26,7 @@ public class CheckOperationRightsCommand : Command<CheckOperationRightsOptions>
 	/// <summary>The most operation codes one call may ask about.</summary>
 	internal const int MaxCodes = 20;
 
-	private static readonly Regex CodePattern = new("^[A-Za-z][A-Za-z0-9_]{1,63}$", RegexOptions.CultureInvariant,
+	private static readonly Regex CodePattern = new(@"\A[A-Za-z][A-Za-z0-9_]{1,63}\z", RegexOptions.CultureInvariant,
 		TimeSpan.FromMilliseconds(100));
 
 	private readonly ICreatioRightsClient _rightsClient;
@@ -73,9 +73,12 @@ public class CheckOperationRightsCommand : Command<CheckOperationRightsOptions>
 			throw new ArgumentException(refusal, nameof(codes));
 		}
 		CreatioRequestOptions requestOptions = new();
-		Dictionary<string, bool> rights = new(StringComparer.Ordinal);
-		foreach (string code in codes.Distinct(StringComparer.Ordinal)) {
-			rights[code] = _rightsClient.GetCanExecuteOperation(code, requestOptions);
+		// Creatio matches operation codes without regard to case, so two spellings are one question; the first
+		// spelling names it in the answer.
+		Dictionary<string, bool> rights = new(StringComparer.OrdinalIgnoreCase);
+		foreach (string code in codes.Distinct(StringComparer.OrdinalIgnoreCase)) {
+			// A reply without the answer throws: "the site did not answer" must never read as "no right".
+			rights[code] = _rightsClient.GetCanExecuteOperationOrThrow(code, requestOptions);
 		}
 		return rights;
 	}

@@ -59,6 +59,48 @@ public class CreatioRightsClientTests {
 		granted.Should().BeFalse(because: "a false result means the operation is denied");
 	}
 
+	[TestCase("{\"GetCanExecuteOperationResult\":true}", true)]
+	[TestCase("{\"GetCanExecuteOperationResult\":false}", false)]
+	[Category("Unit")]
+	[Description("The strict read returns the site's answer when the reply carries one.")]
+	public void GetCanExecuteOperationOrThrow_ShouldReturnTheAnswer(string reply, bool expected) {
+		// Arrange
+		(CreatioRightsClient client, IApplicationClient applicationClient) = CreateClient();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(reply);
+
+		// Act
+		bool granted = client.GetCanExecuteOperationOrThrow("CanManageSolution", new CreatioRequestOptions());
+
+		// Assert
+		granted.Should().Be(expected);
+	}
+
+	[TestCase("{\"Message\":\"boom\"}", "{\"Message\":\"boom\"}")]
+	[TestCase("null", "null")]
+	[TestCase("{\"GetCanExecuteOperationResult\":null}", "{\"GetCanExecuteOperationResult\":null}")]
+	[TestCase("{}", "{}")]
+	[TestCase("{\"Message\":\"denied for Bearer abc.def.ghi\"}", "[redacted]")]
+	[Category("Unit")]
+	[Description("The strict read throws, with a redacted preview of the reply, when the reply parses but carries no answer: an error body the transport passes on for a non-2xx status, a literal null, or a null result never reads as false.")]
+	public void GetCanExecuteOperationOrThrow_ShouldThrow_WhenTheReplyCarriesNoAnswer(string reply, string previewPart) {
+		// Arrange
+		(CreatioRightsClient client, IApplicationClient applicationClient) = CreateClient();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(reply);
+
+		// Act
+		Action act = () => client.GetCanExecuteOperationOrThrow("CanManageSolution", new CreatioRequestOptions());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith(
+				"The response from http://localhost/0/rest/RightsService/GetCanExecuteOperation carries no answer: ")
+			.And.Contain(previewPart);
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Returns false when the response omits the result property (defensive default).")]

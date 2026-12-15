@@ -30,12 +30,14 @@ public sealed class CheckOperationRightsTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false),
-	 Description("Checks system operation rights. It answers whether the environment's user may execute each named "
+	 Description("Checks own system operation rights. It answers whether the environment's user may execute each named "
 		+ "Creatio system operation, for example CanManageSolution (install, push or create packages) or CanManageProcessDesign (the process designer). "
+		+ "Use it before an operation to learn whether the site will refuse it for want of a right. "
 		+ "Reads RightsService.GetCanExecuteOperation for each code and changes nothing. "
-		+ "Returns { success, operations: { <code>: true|false }, error? }. "
-		+ "false means the user may not execute it; the site also answers false for a code it does not know, so "
-		+ "check the spelling of a code that comes back false unexpectedly. 1 to 20 codes per call; each code is a "
+		+ "Returns { success, operations: { <code>: true|false }, error? }; false means the user may not execute it. "
+		+ "A site error returns success:false, never false values; the site also answers a code it does not know "
+		+ "with an error (Access is denied), so check the spelling when one fails the call. "
+		+ "1 to 20 codes per call, matched without regard to case; each code is a "
 		+ "letter followed by 1 to 63 letters, digits or underscores.")]
 	public OperationRightsResult CheckOperationRights(
 		[Description("Parameters: environment-name (required); codes (required, 1-20 system operation codes).")]

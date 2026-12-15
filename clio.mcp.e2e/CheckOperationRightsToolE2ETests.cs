@@ -79,7 +79,7 @@ public sealed class CheckOperationRightsSandboxE2ETests : McpContractFixtureBase
 	[Test]
 	[AllureTag(CheckOperationRightsTool.ToolName)]
 	[AllureName("check-operation-rights answers each code on the sandbox environment")]
-	[Description("Calls check-operation-rights read-only against the configured sandbox environment for CanManageSolution and CanManageProcessDesign, and verifies the site answered a verdict for each code. Nothing is written.")]
+	[Description("Calls check-operation-rights read-only against the configured sandbox environment for two known codes and, in a second call, a made-up one: the sandbox user may manage solutions, the codes come back in the order asked, and the site answers the unknown code with an error, which is success:false with no operations. Nothing is written.")]
 	public async Task CheckOperationRights_Should_Answer_Each_Code_When_Sandbox_Is_Reachable() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
@@ -94,20 +94,33 @@ public sealed class CheckOperationRightsSandboxE2ETests : McpContractFixtureBase
 		await using ArrangeContext context = Arrange(TimeSpan.FromMinutes(3));
 
 		// Act
+		OperationRightsResult known = await CallAsync(context, environmentName!, "CanManageSolution", "CanManageProcessDesign");
+		OperationRightsResult unknown = await CallAsync(context, environmentName!, "ClioE2ENoSuchOperation");
+
+		// Assert
+		known.Error.Should().BeNull();
+		known.Success.Should().BeTrue();
+		known.Operations!.Keys.Should().Equal(["CanManageSolution", "CanManageProcessDesign"],
+			because: "the answer names each code in the order asked");
+		known.Operations["CanManageSolution"].Should().BeTrue(
+			because: "the sandbox user installs and pushes the packages the other sandbox tests use");
+		unknown.Success.Should().BeFalse(
+			because: "the site answers an error, not false, for a code it does not know, as the contract says");
+		unknown.Operations.Should().BeNull(because: "a site error is never read as a false right");
+		unknown.Error.Should().NotBeNullOrWhiteSpace();
+	}
+
+	private static async Task<OperationRightsResult> CallAsync(ArrangeContext context, string environmentName,
+		params string[] codes) {
 		CallToolResult callResult = await context.Session.CallToolAsync(
 			CheckOperationRightsTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
 					["environment-name"] = environmentName,
-					["codes"] = new[] { "CanManageSolution", "CanManageProcessDesign" }
+					["codes"] = codes
 				}
 			},
 			context.CancellationTokenSource.Token);
-		OperationRightsResult result = EntitySchemaStructuredResultParser.Extract<OperationRightsResult>(callResult);
-
-		// Assert
-		result.Error.Should().BeNull();
-		result.Success.Should().BeTrue();
-		result.Operations.Should().ContainKeys("CanManageSolution", "CanManageProcessDesign");
+		return EntitySchemaStructuredResultParser.Extract<OperationRightsResult>(callResult);
 	}
 }

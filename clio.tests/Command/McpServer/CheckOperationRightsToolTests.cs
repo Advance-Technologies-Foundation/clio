@@ -46,8 +46,8 @@ public class CheckOperationRightsToolTests {
 	public void CheckOperationRights_ShouldReportEachCode() {
 		// Arrange
 		(CheckOperationRightsTool tool, IToolCommandResolver resolver, ICreatioRightsClient rights) = CreateTool();
-		rights.GetCanExecuteOperation("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
-		rights.GetCanExecuteOperation("CanManageProcessDesign", Arg.Any<CreatioRequestOptions>()).Returns(false);
+		rights.GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("CanManageProcessDesign", Arg.Any<CreatioRequestOptions>()).Returns(false);
 
 		// Act
 		OperationRightsResult result = tool.CheckOperationRights(new CheckOperationRightsArgs("dev",
@@ -69,7 +69,7 @@ public class CheckOperationRightsToolTests {
 	public void CheckOperationRights_ShouldAskOnce_WhenACodeIsNamedTwice() {
 		// Arrange
 		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
-		rights.GetCanExecuteOperation("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
 
 		// Act
 		OperationRightsResult result = tool.CheckOperationRights(new CheckOperationRightsArgs("dev",
@@ -77,7 +77,7 @@ public class CheckOperationRightsToolTests {
 
 		// Assert
 		result.Operations.Should().ContainSingle();
-		rights.Received(1).GetCanExecuteOperation("CanManageSolution", Arg.Any<CreatioRequestOptions>());
+		rights.Received(1).GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>());
 	}
 
 	[TestCase(null, "codes is required", TestName = "CheckOperationRights_ShouldRefuse_WhenCodesAreMissing")]
@@ -100,7 +100,7 @@ public class CheckOperationRightsToolTests {
 		result.Error.Should().Contain(expected);
 		result.Operations.Should().BeNull();
 		resolver.DidNotReceive().Resolve<CheckOperationRightsCommand>(Arg.Any<EnvironmentOptions>());
-		rights.DidNotReceiveWithAnyArgs().GetCanExecuteOperation(default!, default!);
+		rights.DidNotReceiveWithAnyArgs().GetCanExecuteOperationOrThrow(default!, default!);
 	}
 
 	[Test]
@@ -135,7 +135,7 @@ public class CheckOperationRightsToolTests {
 
 		// Assert
 		result.Success.Should().BeTrue();
-		rights.Received(1).GetCanExecuteOperation(code, Arg.Any<CreatioRequestOptions>());
+		rights.Received(1).GetCanExecuteOperationOrThrow(code, Arg.Any<CreatioRequestOptions>());
 	}
 
 	[Test]
@@ -158,7 +158,7 @@ public class CheckOperationRightsToolTests {
 	public void CheckOperationRights_ShouldReturnFailure_WhenTheSiteFails() {
 		// Arrange
 		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
-		rights.GetCanExecuteOperation(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>())
+		rights.GetCanExecuteOperationOrThrow(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>())
 			.Returns(_ => throw new InvalidOperationException("Unexpected response from RightsService: 401"));
 
 		// Act
@@ -170,12 +170,118 @@ public class CheckOperationRightsToolTests {
 		result.Operations.Should().BeNull();
 	}
 
+	[TestCase("{\"Message\":\"boom\"}")]
+	[TestCase("null")]
+	[TestCase("{\"GetCanExecuteOperationResult\":null}")]
+	[Description("A site error body, which the transport passes on for a non-2xx status, is a failure with no operations, never a false right.")]
+	public void CheckOperationRights_ShouldFail_WhenTheRealClientGetsNoAnswer(string reply) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(reply);
+		CreatioRightsClient client = new(applicationClient,
+			new ServiceUrlBuilder(new EnvironmentSettings { Uri = "http://localhost" }));
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient _) = CreateTool(client);
+
+		// Act
+		OperationRightsResult result = tool.CheckOperationRights(new CheckOperationRightsArgs("dev", ["CanManageSolution"]));
+
+		// Assert
+		JsonSerializer.Serialize(result).Should().Be(JsonSerializer.Serialize(new {
+			success = false,
+			error = "The response from [redacted-uri] carries no answer: "
+				+ reply
+		}));
+	}
+
+	[Test]
+	[Description("The failure payload is { success, error }, with no operations key.")]
+	public void CheckOperationRights_ShouldSerializeTheFailureShape() {
+		// Arrange
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
+		rights.GetCanExecuteOperationOrThrow(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>())
+			.Returns(_ => throw new InvalidOperationException("The site did not answer."));
+
+		// Act
+		string json = JsonSerializer.Serialize(
+			tool.CheckOperationRights(new CheckOperationRightsArgs("dev", ["CanManageSolution"])));
+
+		// Assert
+		json.Should().Be("{\"success\":false,\"error\":\"The site did not answer.\"}");
+	}
+
+	[Test]
+	[Description("Two codes come back in the order named, which a dictionary comparison would not check.")]
+	public void CheckOperationRights_ShouldKeepTheOrderNamed() {
+		// Arrange
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
+		rights.GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("CanManageProcessDesign", Arg.Any<CreatioRequestOptions>()).Returns(false);
+
+		// Act
+		string json = JsonSerializer.Serialize(tool.CheckOperationRights(
+			new CheckOperationRightsArgs("dev", ["CanManageSolution", "CanManageProcessDesign"])));
+
+		// Assert
+		json.Should().Be("{\"success\":true,\"operations\":{\"CanManageSolution\":true,\"CanManageProcessDesign\":false}}");
+	}
+
+	[Test]
+	[Description("Codes that differ only in case are one question, since Creatio matches codes without regard to case; the first spelling names it.")]
+	public void CheckOperationRights_ShouldAskOnce_ForCodesThatDifferOnlyInCase() {
+		// Arrange
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
+		rights.GetCanExecuteOperationOrThrow(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(true);
+
+		// Act
+		string json = JsonSerializer.Serialize(tool.CheckOperationRights(
+			new CheckOperationRightsArgs("dev", ["canManageSolution", "CanManageSolution", "CANMANAGESOLUTION"])));
+
+		// Assert
+		json.Should().Be("{\"success\":true,\"operations\":{\"canManageSolution\":true}}");
+		rights.ReceivedWithAnyArgs(1).GetCanExecuteOperationOrThrow(default!, default!);
+	}
+
+	[Test]
+	[Description("Exactly 20 codes is the most one call may ask about, and it is accepted.")]
+	public void CheckOperationRights_ShouldAccept20Codes() {
+		// Arrange
+		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
+		rights.GetCanExecuteOperationOrThrow(Arg.Any<string>(), Arg.Any<CreatioRequestOptions>()).Returns(false);
+		string[] codes = Enumerable.Range(1, 20).Select(index => $"CanDo{index}").ToArray();
+
+		// Act
+		OperationRightsResult result = tool.CheckOperationRights(new CheckOperationRightsArgs("dev", codes));
+
+		// Assert
+		result.Success.Should().BeTrue();
+		result.Operations!.Keys.Should().Equal(codes);
+	}
+
+	[TestCase("CanManageSolution\n")]
+	[TestCase("CanManageSolution\r\n")]
+	[TestCase("\nCanManageSolution")]
+	[Description("A code with a line break before or after it is refused, though .NET's $ alone would match before a final line break.")]
+	public void CheckOperationRights_ShouldRefuseACodeWithALineBreak(string code) {
+		// Arrange
+		(CheckOperationRightsTool tool, IToolCommandResolver resolver, ICreatioRightsClient rights) = CreateTool();
+
+		// Act
+		OperationRightsResult result = tool.CheckOperationRights(new CheckOperationRightsArgs("dev", [code]));
+
+		// Assert
+		result.Success.Should().BeFalse();
+		result.Error.Should().StartWith("Not a system operation code:");
+		rights.DidNotReceiveWithAnyArgs().GetCanExecuteOperationOrThrow(default!, default!);
+	}
+
 	[Test]
 	[Description("The success payload is { success, operations } with the codes as keys, exactly as the description names it.")]
 	public void CheckOperationRights_ShouldSerializeTheDocumentedShape() {
 		// Arrange
 		(CheckOperationRightsTool tool, IToolCommandResolver _, ICreatioRightsClient rights) = CreateTool();
-		rights.GetCanExecuteOperation("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
+		rights.GetCanExecuteOperationOrThrow("CanManageSolution", Arg.Any<CreatioRequestOptions>()).Returns(true);
 
 		// Act
 		string json = JsonSerializer.Serialize(
@@ -201,8 +307,8 @@ public class CheckOperationRightsToolTests {
 	}
 
 	private static (CheckOperationRightsTool tool, IToolCommandResolver resolver, ICreatioRightsClient rights)
-		CreateTool() {
-		ICreatioRightsClient rights = Substitute.For<ICreatioRightsClient>();
+		CreateTool(ICreatioRightsClient? client = null) {
+		ICreatioRightsClient rights = client ?? Substitute.For<ICreatioRightsClient>();
 		CheckOperationRightsCommand resolvedCommand = new(rights, Substitute.For<ILogger>());
 		CheckOperationRightsCommand defaultCommand = new(Substitute.For<ICreatioRightsClient>(), Substitute.For<ILogger>());
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
