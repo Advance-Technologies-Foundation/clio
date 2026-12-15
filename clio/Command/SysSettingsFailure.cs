@@ -214,6 +214,12 @@ internal static class SysSettingFailureTexts {
 	internal const string DeleteUnavailableRecovery =
 		"Retry the preview; if it fails again, rerun clio with --debug and quote the correlation ID.";
 
+	internal const string DeleteTooManyValuesCause =
+		"The setting has 10,000 or more value rows. clio does not read them all, so the preview would leave some out.";
+
+	internal const string DeleteTooManyValuesRecovery =
+		"A retry gives the same answer. Tell the user; they can delete the setting in the System settings section.";
+
 	internal const string DeleteUnverifiedCause =
 		"The delete call completed, but clio could not read back whether the setting is gone.";
 

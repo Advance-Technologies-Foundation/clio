@@ -66,20 +66,22 @@ internal static class PackageBindingData {
 	/// Reads every row of the bound data as column UId and value text pairs.
 	/// </summary>
 	/// <param name="data">The binding's <c>Data</c> column: JSON text, or base64 of it.</param>
-	/// <returns>The rows, in stored order; <see langword="null"/> when the data is missing or cannot be parsed, so a
-	/// caller can treat the binding as unverified instead of empty.</returns>
-	internal static IReadOnlyList<IReadOnlyList<BindingCell>> ReadRows(string data) {
+	/// <param name="rows">The rows, in stored order; empty when the data could not be read.</param>
+	/// <returns><see langword="false"/> when the data is missing or cannot be parsed, so a caller can treat the binding
+	/// as unverified instead of empty.</returns>
+	internal static bool TryReadRows(string data, out IReadOnlyList<IReadOnlyList<BindingCell>> rows) {
+		rows = [];
 		string json = Decode(data);
 		if (json is null) {
-			return null;
+			return false;
 		}
 		try {
 			using JsonDocument document = JsonDocument.Parse(json);
 			if (!document.RootElement.TryGetProperty("PackageData", out JsonElement packageData)
 				|| packageData.ValueKind != JsonValueKind.Array) {
-				return null;
+				return false;
 			}
-			return packageData.EnumerateArray()
+			rows = packageData.EnumerateArray()
 				.Where(item => item.ValueKind == JsonValueKind.Object
 					&& item.TryGetProperty("Row", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
 				.Select(item => (IReadOnlyList<BindingCell>)item.GetProperty("Row").EnumerateArray()
@@ -91,10 +93,11 @@ internal static class PackageBindingData {
 							: null))
 					.ToArray())
 				.ToArray();
+			return true;
 		}
 		//JsonDocument.Parse(string) throws ArgumentException, not JsonException, on a lone UTF-16 surrogate.
 		catch (Exception ex) when (ex is JsonException or ArgumentException) {
-			return null;
+			return false;
 		}
 	}
 

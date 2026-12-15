@@ -5,12 +5,14 @@
   - the answer is classified from `rowsAffected` and `success`; a server message is kept; a non-JSON body and a login
     page are failures of their own;
   - `ClearSysSettingsCacheRequest` counts only `success: true`;
-  - value units by kind, the existence probe, the case-differing code, the binding read with its 10000-row cap.
+  - value units by kind, the existence probe, the case-differing code, the binding read and the value
+    read with their 10000-row caps.
 - Unit, plan (`SysSettingDeletionPreflightTests`, `SysSettingBindingMatcherTests`, `SysSettingPlanChecksumTests`):
   - rights, not-found and a case-differing code;
   - SecureText masked; every warning kind;
   - prefix rule, and skipped for an empty prefix;
-  - bound, kept and foreign bindings; a truncated or unreadable binding read;
+  - bound, kept and foreign bindings; a truncated or unreadable binding read; a truncated value read,
+    which gives way to the foreign-package and prefix refusals;
   - matches by code, Id, setting Id and value-row Id, and an older Id found through the code;
   - the checksum changes with every input it covers and with nothing else;
   - the kept-bindings warning names plain package names only.

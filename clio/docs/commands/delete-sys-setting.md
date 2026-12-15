@@ -43,7 +43,7 @@ Nothing is deleted in any of these cases:
 | `bound-in-package` | A data binding of an editable package ships the setting or one of its values. | `--keep-package-bindings` |
 | `foreign-package` | A package that cannot be edited on this environment ships it: its `Maintainer` is not the `Maintainer` system setting, or it was installed from an archive. | none |
 | `code-without-prefix` | Nothing ships the setting and its code does not start with the `SchemaNamePrefix` of the environment, so it is treated as a product setting created by product code or an install script. | none |
-| `unavailable` | A fact the decision needs (rights, the definition, the values, the bindings, the prefix) could not be read. | — |
+| `unavailable` | A fact the decision needs (rights, the definition, the values, the bindings, the prefix) could not be read, or the setting has 10,000 or more values, which clio does not read in full. | — |
 
 A binding counts as shipping the setting by the rules package install applies: a `SysSettings` row
 with this code (or, without a code cell, this Id), and a `SysSettingsValue` row that points at the

@@ -143,6 +143,11 @@ internal sealed class SysSettingDeletion(
 			default:
 				string error = $"Not deleted: clio could not read {plan.UnavailableFact ?? "the facts"}, so it cannot "
 					+ "prove the setting is safe to delete.";
+				if (plan.UnavailableFact == SysSettingDeletionPreflight.AllValuesFact) {
+					return Failure(SysSettingDeleteStatuses.Unavailable, plan, SysSettingErrorCategories.Refused, error,
+						SysSettingFailureTexts.DeleteTooManyValuesCause,
+						SysSettingFailureTexts.DeleteTooManyValuesRecovery);
+				}
 				if (plan.Failure is null) {
 					return Failure(SysSettingDeleteStatuses.Unavailable, plan, SysSettingErrorCategories.ProviderFailure,
 						error, SysSettingFailureTexts.DeleteUnavailableCause, SysSettingFailureTexts.DeleteUnavailableRecovery);
@@ -231,8 +236,8 @@ internal sealed class SysSettingDeletion(
 				withChecksum: false);
 		}
 		return Failure(SysSettingDeleteStatuses.DeleteFailed, plan, SysSettingErrorCategories.ProviderFailure,
-			stillPresent, SysSettingFailureTexts.DeleteFailedCause, SysSettingFailureTexts.DeleteFailedRecovery,
-			rowsAffected: call?.RowsAffected);
+			stillPresent, SysSettingFailureTexts.DeleteFailedCause, SysSettingFailureTexts.DeleteFailedRecovery)
+			with { RowsAffected = call?.RowsAffected };
 	}
 
 	//A success carries no correlation ID, so the warning names the one the call's error is logged under; without it
@@ -264,9 +269,9 @@ internal sealed class SysSettingDeletion(
 				SysSettingDeleteRemedies.RestartApp);
 
 	private SysSettingDeleteResult Failure(string status, SysSettingDeletionPlan plan, string category, string error,
-		string cause, string recovery, bool withChecksum = false, bool? deleted = false, int? rowsAffected = null) =>
+		string cause, string recovery, bool withChecksum = false) =>
 		Report(status, plan, new SysSettingFailure(error, category, cause, recovery, correlationIds.New()),
-			withChecksum) with { Deleted = deleted, RowsAffected = rowsAffected };
+			withChecksum);
 
 	private SysSettingDeleteResult Failure(string status, string code, string category, string error, string cause,
 		string recovery) {

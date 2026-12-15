@@ -125,6 +125,7 @@ internal sealed class SysSettingDeletionPreflight(
 	internal const string RightsFact = "rights";
 	internal const string DefinitionFact = "the definition";
 	internal const string ValuesFact = "the values";
+	internal const string AllValuesFact = "every value of the setting";
 	internal const string MaintainerFact = "the Maintainer setting";
 	internal const string BindingsFact = "the package bindings";
 	internal const string PrefixFact = "the schema name prefix";
@@ -155,19 +156,20 @@ internal sealed class SysSettingDeletionPreflight(
 			}
 			plan = plan with { Definition = definition };
 			step = ValuesFact;
-			IReadOnlyList<SysSettingValueUnit> units = sysSettingsManager.ReadSysSettingValueUnits(definition.Id);
+			SysSettingValueRows valueRows = sysSettingsManager.ReadSysSettingValueUnits(definition.Id);
+			IReadOnlyList<SysSettingValueUnit> units = valueRows.Units;
 			(string rawDefault, _) = sysSettingsManager.GetAllUsersDefaultWithType(code);
 			plan = plan with {
 				ValueUnits = units,
 				DefaultValue = SysSettingsCommand.MaskValueForDisplay(definition.ValueTypeName, rawDefault ?? string.Empty)
 			};
-			step = MaintainerFact;
-			string systemMaintainer = packageEditability.ReadSystemMaintainer();
 			step = BindingsFact;
 			BindingScan scan = ScanBindings(code, definition.Id, units.Select(unit => unit.ValueRowId).ToArray());
 			if (scan.Blocked) {
 				return plan with { Status = SysSettingDeletionPlanStatus.Unavailable, UnavailableFact = BindingsFact };
 			}
+			step = MaintainerFact;
+			string systemMaintainer = packageEditability.ReadSystemMaintainer();
 			SysSettingDeletionBinding[] bindings = scan.Matches
 				.Select(match => new SysSettingDeletionBinding(match, packageEditability.Evaluate(
 					match.Binding.PackageName, match.Binding.PackageMaintainer,
@@ -180,7 +182,7 @@ internal sealed class SysSettingDeletionPreflight(
 			}
 			if (bindings.Length > 0) {
 				return Finish(keepPackageBindings
-					? plan
+					? ReadyWithEveryValue(plan, valueRows)
 					: plan with { Status = SysSettingDeletionPlanStatus.BoundInPackage }, scan);
 			}
 			step = PrefixFact;
@@ -189,7 +191,7 @@ internal sealed class SysSettingDeletionPreflight(
 			if (!string.IsNullOrEmpty(prefix) && !code.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
 				return Finish(plan with { Status = SysSettingDeletionPlanStatus.CodeWithoutPrefix }, scan);
 			}
-			return Finish(plan, scan);
+			return Finish(ReadyWithEveryValue(plan, valueRows), scan);
 		}
 		//Every fact decides whether a delete is safe, so a fact that cannot be read refuses the delete whatever the
 		//failure was; nothing has been written yet.
@@ -198,6 +200,14 @@ internal sealed class SysSettingDeletionPreflight(
 			return plan with { Status = SysSettingDeletionPlanStatus.Unavailable, UnavailableFact = step, Failure = ex };
 		}
 	}
+
+	//The user would confirm too low counts, and a value past the cap could change without a plan-changed. Decided after
+	//every other refusal, because this one points the user to the System settings section: a setting that a package or
+	//the product ships must be refused for that reason instead.
+	private static SysSettingDeletionPlan ReadyWithEveryValue(SysSettingDeletionPlan plan, SysSettingValueRows valueRows) =>
+		valueRows.Truncated
+			? plan with { Status = SysSettingDeletionPlanStatus.Unavailable, UnavailableFact = AllValuesFact }
+			: plan;
 
 	/// <inheritdoc />
 	public SysSettingAbsenceProbe ProbeAbsent(Guid settingId) {
@@ -209,7 +219,7 @@ internal sealed class SysSettingDeletionPreflight(
 			logger.WriteDebug($"The read-back of the setting definition failed ({ex.GetType().Name}).");
 		}
 		try {
-			valueRows = sysSettingsManager.ReadSysSettingValueUnits(settingId).Count;
+			valueRows = sysSettingsManager.ReadSysSettingValueUnits(settingId).Units.Count;
 		} catch (Exception ex) {
 			logger.WriteDebug($"The read-back of the setting values failed ({ex.GetType().Name}).");
 		}
@@ -261,19 +271,22 @@ internal sealed class SysSettingDeletionPreflight(
 						+ "install, here or on another environment, creates it again."));
 		}
 		plan = plan with { Warnings = warnings };
-		return plan.Status == SysSettingDeletionPlanStatus.Ready ? plan with { Checksum = ComputeChecksum(plan) } : plan;
+		return plan.Status == SysSettingDeletionPlanStatus.Ready ? plan with { Checksum = ComputeChecksum(plan, scan) } : plan;
 	}
 
-	private string ComputeChecksum(SysSettingDeletionPlan plan) =>
+	//The unverified bindings are part of the hash: the user agreed to delete knowing which ones could not be checked.
+	private string ComputeChecksum(SysSettingDeletionPlan plan, BindingScan scan) =>
 		SysSettingPlanChecksum.Compute(environmentSettings?.Uri,
 			plan.Definition.Id.ToString("D"),
 			plan.Code,
 			plan.Definition.ValueTypeName ?? string.Empty,
-			string.Join(",", plan.ValueUnits.Select(unit => unit.ValueRowId.ToString("D"))
-				.OrderBy(id => id, StringComparer.Ordinal)),
+			SortedIds(plan.ValueUnits.Select(unit => unit.ValueRowId)),
 			"keep-package-bindings=" + (plan.KeepPackageBindings ? "1" : "0"),
-			string.Join(",", plan.Bindings.Select(binding => binding.Match.Binding.UId.ToString("D"))
-				.OrderBy(id => id, StringComparer.Ordinal)));
+			SortedIds(plan.Bindings.Select(binding => binding.Match.Binding.UId)),
+			SortedIds(scan.Unverified.Select(binding => binding.UId)));
+
+	private static string SortedIds(IEnumerable<Guid> ids) =>
+		string.Join(",", ids.Select(id => id.ToString("D")).OrderBy(id => id, StringComparer.Ordinal));
 
 	/// <summary>The package names of the bindings, once each, in listing order.</summary>
 	internal static IReadOnlyList<string> PackageNames(IEnumerable<SysSettingDeletionBinding> bindings) =>
@@ -291,10 +304,14 @@ internal sealed class SysSettingDeletionPreflight(
 	internal static string DescribePackages(IEnumerable<SysSettingDeletionBinding> bindings) {
 		IReadOnlyList<string> names = PackageNames(bindings);
 		string[] plain = names.Where(name => PlainName.IsMatch(name)).Select(name => $"'{name}'").ToArray();
+		string noun = names.Count == 1 ? "package" : "packages";
 		string listed = plain.Length == 0 ? string.Empty : " " + string.Join(", ", plain);
 		int unnamed = names.Count - plain.Length;
-		return (names.Count == 1 ? "package" : "packages") + listed
-			+ (unnamed > 0 ? (plain.Length > 0 ? " and " : " ") + Count(unnamed, "other package") : string.Empty);
+		if (unnamed == 0) {
+			return noun + listed;
+		}
+		string separator = plain.Length > 0 ? " and " : " ";
+		return noun + listed + separator + Count(unnamed, "other package");
 	}
 
 	private static string Count(int count, string noun) =>
@@ -330,13 +347,12 @@ internal sealed class SysSettingDeletionPreflight(
 			//Missing or empty Data takes the undecodable path: a binding row always carries its data (no SysSettings or
 			//SysSettingsValue binding on the measured stand had empty Data), so an empty cell is a failed read, and
 			//reading it as "ships nothing" would let a bound setting be deleted.
-			IReadOnlyList<IReadOnlyList<BindingCell>> cells =
-				PackageBindingData.ReadRows(row.Data) ?? ReadBoundRows(row, columns);
-			if (cells is null) {
+			if (PackageBindingData.TryReadRows(row.Data, out IReadOnlyList<IReadOnlyList<BindingCell>> cells)
+				|| TryReadBoundRows(row, columns, out cells)) {
+				decoded.Add(new DecodedPackageBinding(row, cells));
+			} else {
 				unverified.Add(row);
-				continue;
 			}
-			decoded.Add(new DecodedPackageBinding(row, cells));
 		}
 		return decoded;
 	}
@@ -344,24 +360,26 @@ internal sealed class SysSettingDeletionPreflight(
 	//A binding whose Data is missing or cannot be decoded is read again through the binding service, by column name.
 	//An empty answer is a failed read, not "no rows": the service answers an error body with no items as an empty
 	//list.
-	private IReadOnlyList<IReadOnlyList<BindingCell>> ReadBoundRows(PackageBindingRow binding,
-		SysSettingBindingColumns columns) {
+	private bool TryReadBoundRows(PackageBindingRow binding, SysSettingBindingColumns columns,
+		out IReadOnlyList<IReadOnlyList<BindingCell>> cells) {
+		cells = [];
 		if (binding.UId == Guid.Empty) {
-			return null;
+			return false;
 		}
 		try {
 			List<Dictionary<string, JsonNode>> rows = bindingWriter.FetchBoundRows(binding.UId);
 			if (rows is null || rows.Count == 0) {
-				return null;
+				return false;
 			}
-			return rows.Select(row => (IReadOnlyList<BindingCell>)row
+			cells = rows.Select(row => (IReadOnlyList<BindingCell>)row
 					.Select(cell => ToCell(cell.Key, cell.Value, columns))
 					.Where(cell => cell.ColumnUId is not null)
 					.ToArray())
 				.ToArray();
+			return true;
 		} catch (Exception ex) {
 			logger.WriteDebug($"The rows of a package binding could not be read again ({ex.GetType().Name}).");
-			return null;
+			return false;
 		}
 	}
 

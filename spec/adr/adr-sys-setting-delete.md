@@ -11,7 +11,8 @@ generic `DeleteQuery` are refused on these schemas, and no cliogate endpoint is 
 **Two calls (D1).** The host's approval of a destructive call is not the user's yes: an agent can approve itself. So
 the first call writes nothing and returns the plan; the second needs `confirm: true` and the plan's checksum.
 The checksum is `sha256` over the environment URL, setting Id, code, value type, the sorted value-row Ids,
-`keep-package-bindings` and the sorted binding UIds (`SysSettingPlanChecksum`). Anything else in the plan, such as
+`keep-package-bindings`, the sorted binding UIds and the sorted UIds of the bindings that could not be read
+(`SysSettingPlanChecksum`). Anything else in the plan, such as
 names or warning texts, may change without invalidating the user's yes. A mismatch answers `plan-changed` with the new
 plan and its checksum, to show the user again.
 
@@ -27,7 +28,12 @@ another environment, so a delete that leaves it shipping is not a clean delete:
 Bindings are found from one read of `SysPackageSchemaData` per schema (`SysSettings`, `SysSettingsValue`), decoded
 in memory and matched by code, Id, setting Id or value-row Id. A definition row matched by code adds its Id, so a
 value binding of an older copy of the setting is found too. A binding whose data cannot be decoded is reported as
-unverified, a warning, not a refusal. The read is capped at 10000 rows; a truncated read refuses as `unavailable`.
+unverified: a warning, not a refusal, because one broken binding in any package would otherwise block every delete on
+the environment. The user sees the warning, the checksum covers those bindings, and a setting that no readable binding
+ships still meets the prefix rule (skipped when the prefix is empty). A binding named for the code refuses as `unavailable`.
+The binding read and the value read are capped at 10000 rows each; a truncated read refuses as `unavailable`.
+The value read is judged last: its refusal points the user to the System settings section, so a setting that a package or
+the product ships is refused for that reason first.
 
 **Outcome by read-back (D7).** The platform answers `success: true` whatever it removed, so the result comes from a
 read of the setting and its value rows afterwards: `deleted` when both are gone; `metadata-cache-stale` (with

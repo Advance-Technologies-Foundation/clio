@@ -390,6 +390,29 @@ internal sealed class SysSettingDeletionTests {
 	}
 
 	[Test]
+	[Description("A setting with more values than clio reads is refused as unavailable with a recovery that does not send the caller into a retry that cannot succeed.")]
+	public void Delete_ShouldNotAdviseARetry_WhenTheValuesWereReadOnlyInPart() {
+		// Arrange
+		_preflight.Assess(Code, false).Returns(ReadyPlan() with {
+			Status = SysSettingDeletionPlanStatus.Unavailable, Checksum = null,
+			UnavailableFact = SysSettingDeletionPreflight.AllValuesFact
+		});
+
+		// Act
+		SysSettingDeleteResult result = _sut.Delete(new DeleteSysSettingArgs("dev", Code));
+
+		// Assert
+		result.Status.Should().Be(SysSettingDeleteStatuses.Unavailable, because: "the counts would be too low");
+		result.ErrorCategory.Should().Be(SysSettingErrorCategories.Refused,
+			because: "the environment answered; clio refused because of what it found");
+		result.Error.Should().Contain("could not read every value of the setting", because: "the user must know why");
+		result.RecoveryAction.Should().Be(SysSettingFailureTexts.DeleteTooManyValuesRecovery,
+			because: "a retry reads the same capped page");
+		result.PlanChecksum.Should().BeNull(because: "there is nothing to confirm");
+		_manager.DidNotReceiveWithAnyArgs().DeleteSysSettingById(default);
+	}
+
+	[Test]
 	[Description("A pre-flight that throws is unavailable, never an exception out of the tool.")]
 	public void Delete_ShouldReportUnavailable_WhenThePreflightThrows() {
 		// Arrange

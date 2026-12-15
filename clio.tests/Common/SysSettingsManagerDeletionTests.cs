@@ -199,10 +199,10 @@ public sealed class SysSettingsManagerDeletionTests {
 		ISysSettingsManager sut = BuildSut(client);
 
 		// Act
-		IReadOnlyList<SysSettingValueUnit> units = sut.ReadSysSettingValueUnits(settingId);
+		SysSettingValueRows result = sut.ReadSysSettingValueUnits(settingId);
 
 		// Assert
-		units.Should().BeEquivalentTo([
+		result.Units.Should().BeEquivalentTo([
 				new SysSettingValueUnit(allRow, AllEmployees, "All employees", SysSettingAdminUnitKind.AllEmployees),
 				new SysSettingValueUnit(userRow, user, "Supervisor", SysSettingAdminUnitKind.User),
 				new SysSettingValueUnit(portalRow, portal, "Portal user", SysSettingAdminUnitKind.PortalUser),
@@ -211,8 +211,34 @@ public sealed class SysSettingsManagerDeletionTests {
 					SysSettingAdminUnitKind.AllExternalUsers)
 			],
 			because: "the preview tells users from roles, and the read-back counts every row");
+		result.Truncated.Should().BeFalse(because: "five rows are far below the cap");
+		using JsonDocument document = JsonDocument.Parse(selectBody);
+		document.RootElement.GetProperty("rowCount").GetInt32().Should().Be(SysSettingsManager.ValueRowCap,
+			because: "the read is capped, and a capped read is reported as incomplete");
 		selectBody.Should().Contain("\"SysSettingsValue\"", because: "the value rows live in SysSettingsValue");
 		selectBody.Should().Contain(settingId.ToString(), because: "only this setting's rows are read");
+	}
+
+	[TestCase(SysSettingsManager.ValueRowCap - 1, false)]
+	[TestCase(SysSettingsManager.ValueRowCap, true)]
+	[Description("A value read that returns as many rows as the cap is reported as truncated, so the pre-flight refuses instead of showing too low counts.")]
+	public void ReadSysSettingValueUnits_ShouldReportTruncated_WhenTheCapIsReached(int rowCount, bool expected) {
+		// Arrange
+		var rows = Enumerable.Range(0, rowCount)
+			.Select(_ => new Dictionary<string, object> { ["Id"] = Guid.NewGuid() })
+			.ToArray();
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Is<string>(url => url.EndsWith(SelectUrlSuffix)), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(JsonSerializer.Serialize(new { rows, success = true }));
+		ISysSettingsManager sut = BuildSut(client);
+
+		// Act
+		SysSettingValueRows result = sut.ReadSysSettingValueUnits(Guid.NewGuid());
+
+		// Assert
+		result.Truncated.Should().Be(expected, because: "only a full page may hide more values");
+		result.Units.Should().HaveCount(rowCount, because: "every row that was read is kept");
 	}
 
 	[Test]

@@ -20,6 +20,12 @@ public partial class SysSettingsManager
 	/// </summary>
 	internal const int PackageBindingRowCap = 10000;
 
+	/// <summary>
+	/// The row cap of the value read. A read that returns this many rows may have missed values, so the caller treats
+	/// it as incomplete.
+	/// </summary>
+	internal const int ValueRowCap = 10000;
+
 	/// <inheritdoc />
 	public string FindCodeDifferingInCase(string code) {
 		if (string.IsNullOrWhiteSpace(code)) {
@@ -38,7 +44,7 @@ public partial class SysSettingsManager
 	}
 
 	/// <inheritdoc />
-	public IReadOnlyList<SysSettingValueUnit> ReadSysSettingValueUnits(Guid settingId) {
+	public SysSettingValueRows ReadSysSettingValueUnits(Guid settingId) {
 		BindingRowsResponse response = SelectQueryHelper.ExecuteSelectQuery<BindingRowsResponse>(_creatioClient,
 			_serviceUrlBuilder,
 			SelectQueryHelper.BuildSelectQuery(SysSettingsValueSchemaName,
@@ -52,8 +58,10 @@ public partial class SysSettingsManager
 				[
 					new SelectQueryHelper.SelectQueryFilterDefinition("SysSettings", settingId,
 						SelectQueryHelper.GuidDataValueType)
-				]));
-		return (response?.Rows ?? [])
+				],
+				ValueRowCap));
+		List<Dictionary<string, JsonElement>> rows = response?.Rows ?? [];
+		SysSettingValueUnit[] units = rows
 			.Select(row => {
 				Guid.TryParse(ReadCell(row, "Id"), out Guid rowId);
 				Guid.TryParse(ReadCell(row, "AdminUnit"), out Guid unitId);
@@ -62,6 +70,7 @@ public partial class SysSettingsManager
 					SysSettingValueUnit.KindOf(unitId, type));
 			})
 			.ToArray();
+		return new SysSettingValueRows(units, rows.Count >= ValueRowCap);
 	}
 
 	/// <inheritdoc />

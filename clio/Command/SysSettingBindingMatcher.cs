@@ -75,61 +75,58 @@ internal static class SysSettingBindingMatcher {
 	internal static IReadOnlyList<SysSettingBindingMatch> Match(string code, Guid settingId,
 		IReadOnlyCollection<Guid> valueRowIds, IReadOnlyList<DecodedPackageBinding> definitionBindings,
 		IReadOnlyList<DecodedPackageBinding> valueBindings, SysSettingBindingColumns columns) {
-		HashSet<Guid> settingIds = [settingId];
-		List<SysSettingBindingMatch> definitionMatches = [];
-		foreach (DecodedPackageBinding decoded in definitionBindings) {
-			List<string> matchedIds = [];
-			string matchedBy = null;
-			foreach (IReadOnlyList<BindingCell> row in decoded.Rows) {
-				string rowId = FirstValue(row, columns.IdColumnUIds);
-				string rowCode = FirstValue(row, columns.CodeColumnUIds);
-				bool hasCodeCell = row.Any(cell => IsColumn(cell, columns.CodeColumnUIds));
-				string rowMatch = hasCodeCell
-					? string.Equals(rowCode, code, StringComparison.OrdinalIgnoreCase) ? SysSettingDeleteMatchKinds.Code : null
-					: ParseGuid(rowId) == settingId ? SysSettingDeleteMatchKinds.Id : null;
-				if (rowMatch is null) {
-					continue;
-				}
-				matchedBy ??= rowMatch;
-				matchedIds.Add(rowId);
-				if (ParseGuid(rowId) is Guid alias) {
-					settingIds.Add(alias);
-				}
-			}
-			if (matchedBy is not null) {
-				definitionMatches.Add(new SysSettingBindingMatch(decoded.Binding, DefinitionSchema, matchedBy,
-					decoded.Rows.Count, Distinct(matchedIds)));
-			}
-		}
+		SysSettingBindingMatch[] definitionMatches = MatchBindings(definitionBindings, DefinitionSchema, columns,
+			row => MatchDefinitionRow(row, code, settingId, columns));
+		//A definition row matched by its code may carry another Id, and a value row of that package points at that Id.
+		HashSet<Guid> settingIds = definitionMatches.SelectMany(match => match.MatchedRowIds)
+			.Select(ParseGuid)
+			.OfType<Guid>()
+			.Append(settingId)
+			.ToHashSet();
 		HashSet<Guid> valueIds = valueRowIds.ToHashSet();
-		List<SysSettingBindingMatch> valueMatches = [];
-		foreach (DecodedPackageBinding decoded in valueBindings) {
-			List<string> matchedIds = [];
-			string matchedBy = null;
-			foreach (IReadOnlyList<BindingCell> row in decoded.Rows) {
-				string rowId = FirstValue(row, columns.IdColumnUIds);
-				string rowMatch = ParseGuid(FirstValue(row, columns.SettingColumnUIds)) is Guid setting
-					&& settingIds.Contains(setting)
-						? SysSettingDeleteMatchKinds.SettingId
-						: ParseGuid(rowId) is Guid id && valueIds.Contains(id)
-							? SysSettingDeleteMatchKinds.ValueRowId
-							: null;
-				if (rowMatch is null) {
-					continue;
-				}
-				matchedBy ??= rowMatch;
-				matchedIds.Add(rowId);
-			}
-			if (matchedBy is not null) {
-				valueMatches.Add(new SysSettingBindingMatch(decoded.Binding, ValueSchema, matchedBy,
-					decoded.Rows.Count, Distinct(matchedIds)));
+		SysSettingBindingMatch[] valueMatches = MatchBindings(valueBindings, ValueSchema, columns,
+			row => MatchValueRow(row, settingIds, valueIds, columns));
+		return [.. valueMatches, .. definitionMatches];
+	}
+
+	//Returns the matched bindings ordered by package and binding name; a binding is matched by its first matched row.
+	private static SysSettingBindingMatch[] MatchBindings(IReadOnlyList<DecodedPackageBinding> bindings, string schema,
+		SysSettingBindingColumns columns, Func<IReadOnlyList<BindingCell>, string> matchRow) {
+		List<SysSettingBindingMatch> matches = [];
+		foreach (DecodedPackageBinding decoded in bindings) {
+			(string RowId, string MatchedBy)[] matched = decoded.Rows
+				.Select(row => (RowId: FirstValue(row, columns.IdColumnUIds), MatchedBy: matchRow(row)))
+				.Where(row => row.MatchedBy is not null)
+				.ToArray();
+			if (matched.Length > 0) {
+				matches.Add(new SysSettingBindingMatch(decoded.Binding, schema, matched[0].MatchedBy,
+					decoded.Rows.Count, Distinct(matched.Select(row => row.RowId))));
 			}
 		}
-		return valueMatches.OrderBy(match => match.Binding.PackageName, StringComparer.OrdinalIgnoreCase)
+		return matches.OrderBy(match => match.Binding.PackageName, StringComparer.OrdinalIgnoreCase)
 			.ThenBy(match => match.Binding.Name, StringComparer.OrdinalIgnoreCase)
-			.Concat(definitionMatches.OrderBy(match => match.Binding.PackageName, StringComparer.OrdinalIgnoreCase)
-				.ThenBy(match => match.Binding.Name, StringComparer.OrdinalIgnoreCase))
 			.ToArray();
+	}
+
+	//A row with a code cell is matched by the code alone; only a row without one is matched by its Id.
+	private static string MatchDefinitionRow(IReadOnlyList<BindingCell> row, string code, Guid settingId,
+		SysSettingBindingColumns columns) {
+		if (row.Any(cell => IsColumn(cell, columns.CodeColumnUIds))) {
+			return string.Equals(FirstValue(row, columns.CodeColumnUIds), code, StringComparison.OrdinalIgnoreCase)
+				? SysSettingDeleteMatchKinds.Code
+				: null;
+		}
+		return ParseGuid(FirstValue(row, columns.IdColumnUIds)) == settingId ? SysSettingDeleteMatchKinds.Id : null;
+	}
+
+	private static string MatchValueRow(IReadOnlyList<BindingCell> row, HashSet<Guid> settingIds,
+		HashSet<Guid> valueIds, SysSettingBindingColumns columns) {
+		if (ParseGuid(FirstValue(row, columns.SettingColumnUIds)) is Guid setting && settingIds.Contains(setting)) {
+			return SysSettingDeleteMatchKinds.SettingId;
+		}
+		return ParseGuid(FirstValue(row, columns.IdColumnUIds)) is Guid id && valueIds.Contains(id)
+			? SysSettingDeleteMatchKinds.ValueRowId
+			: null;
 	}
 
 	/// <summary>

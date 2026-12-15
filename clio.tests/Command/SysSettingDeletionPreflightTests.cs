@@ -43,7 +43,7 @@ public sealed class SysSettingDeletionPreflightTests {
 		_bindingWriter = Substitute.For<IPackageDataBindingWriter>();
 		_rights.GetCanExecuteOperation(default, default).ReturnsForAnyArgs(true);
 		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Returns(Definition());
-		_manager.ReadSysSettingValueUnits(SettingId).Returns([DefaultUnit()]);
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(ValueRows(DefaultUnit()));
 		_manager.GetAllUsersDefaultWithType(Code).Returns(("Courier", "Text"));
 		_manager.ReadPackageBindingRows(default).ReturnsForAnyArgs(new PackageBindingRows([], false));
 		_manager.GetSysSettingValueByCode("SchemaNamePrefix").Returns("Usr");
@@ -154,11 +154,10 @@ public sealed class SysSettingDeletionPreflightTests {
 	public void Assess_ShouldWarnAboutOtherUnitsAndPortal_WhenTheyApply() {
 		// Arrange
 		_manager.GetSysSettingDefinitionWithoutValueRows(Code).Returns(Definition(isSSPAvailable: true));
-		_manager.ReadSysSettingValueUnits(SettingId).Returns([
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(ValueRows(
 			DefaultUnit(),
 			new SysSettingValueUnit(Guid.NewGuid(), Guid.NewGuid(), "Supervisor", SysSettingAdminUnitKind.User),
-			new SysSettingValueUnit(Guid.NewGuid(), Guid.NewGuid(), "Sales", SysSettingAdminUnitKind.Role)
-		]);
+			new SysSettingValueUnit(Guid.NewGuid(), Guid.NewGuid(), "Sales", SysSettingAdminUnitKind.Role)));
 
 		// Act
 		SysSettingDeletionPlan plan = _sut.Assess(Code, false);
@@ -291,6 +290,70 @@ public sealed class SysSettingDeletionPreflightTests {
 	}
 
 	[Test]
+	[Description("A value read capped at the row limit refuses the delete as unavailable, so the user never confirms counts that leave values out.")]
+	public void Assess_ShouldBeUnavailable_WhenTheValueReadIsTruncated() {
+		// Arrange
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(new SysSettingValueRows([DefaultUnit()], true));
+
+		// Act
+		SysSettingDeletionPlan plan = _sut.Assess(Code, false);
+
+		// Assert
+		plan.Status.Should().Be(SysSettingDeletionPlanStatus.Unavailable, because: "a value may have been missed");
+		plan.UnavailableFact.Should().Be(SysSettingDeletionPreflight.AllValuesFact,
+			because: "the refusal says that the values were read only in part");
+		plan.Checksum.Should().BeNull(because: "a plan that leaves values out must not be confirmable");
+	}
+
+	[Test]
+	[Description("A capped value read also refuses a delete that would keep the package bindings, so no ready path skips the check.")]
+	public void Assess_ShouldBeUnavailable_WhenTheValueReadIsTruncatedAndTheBindingsAreKept() {
+		// Arrange
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(new SysSettingValueRows([DefaultUnit()], true));
+		ArrangeDefinitionBindings(Binding("UsrPkg", "Customer", 0, CodeData()));
+
+		// Act
+		SysSettingDeletionPlan plan = _sut.Assess(Code, true);
+
+		// Assert
+		plan.Status.Should().Be(SysSettingDeletionPlanStatus.Unavailable, because: "a value may have been missed");
+		plan.UnavailableFact.Should().Be(SysSettingDeletionPreflight.AllValuesFact,
+			because: "the refusal says that the values were read only in part");
+		plan.Checksum.Should().BeNull(because: "a plan that leaves values out must not be confirmable");
+	}
+
+	[Test]
+	[Description("A setting of a package that cannot be edited is refused as foreign-package even when its value read is capped, so the user is not sent to delete it in the UI.")]
+	public void Assess_ShouldRefuseForeignPackage_WhenTheValueReadIsTruncatedToo() {
+		// Arrange
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(new SysSettingValueRows([DefaultUnit()], true));
+		ArrangeDefinitionBindings(Binding("CrtBase", "Creatio", 1, CodeData()));
+
+		// Act
+		SysSettingDeletionPlan plan = _sut.Assess(Code, true);
+
+		// Assert
+		plan.Status.Should().Be(SysSettingDeletionPlanStatus.ForeignPackage,
+			because: "the refusal for too many values points to the UI, which a shipped setting must not get");
+	}
+
+	[Test]
+	[Description("A setting without the environment prefix is refused as code-without-prefix even when its value read is capped, so the user is not sent to delete it in the UI.")]
+	public void Assess_ShouldRefuseCodeWithoutPrefix_WhenTheValueReadIsTruncatedToo() {
+		// Arrange
+		_manager.GetSysSettingDefinitionWithoutValueRows("DeliveryMode").Returns(Definition(code: "DeliveryMode"));
+		_manager.GetAllUsersDefaultWithType("DeliveryMode").Returns(("Courier", "Text"));
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(new SysSettingValueRows([DefaultUnit()], true));
+
+		// Act
+		SysSettingDeletionPlan plan = _sut.Assess("DeliveryMode", false);
+
+		// Assert
+		plan.Status.Should().Be(SysSettingDeletionPlanStatus.CodeWithoutPrefix,
+			because: "the refusal for too many values points to the UI, which a product setting must not get");
+	}
+
+	[Test]
 	[Description("An unreadable binding named for the setting refuses the delete as unavailable when the binding service cannot read it either.")]
 	public void Assess_ShouldBeUnavailable_WhenABindingNamedForTheSettingCannotBeRead() {
 		// Arrange
@@ -401,10 +464,9 @@ public sealed class SysSettingDeletionPreflightTests {
 		string first = _sut.Assess(Code, false).Checksum;
 		string again = _sut.Assess(Code, false).Checksum;
 		string withKeep = _sut.Assess(Code, true).Checksum;
-		_manager.ReadSysSettingValueUnits(SettingId).Returns([
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(ValueRows(
 			DefaultUnit(),
-			new SysSettingValueUnit(Guid.NewGuid(), Guid.NewGuid(), "Supervisor", SysSettingAdminUnitKind.User)
-		]);
+			new SysSettingValueUnit(Guid.NewGuid(), Guid.NewGuid(), "Supervisor", SysSettingAdminUnitKind.User)));
 
 		// Act
 		string withNewValue = _sut.Assess(Code, false).Checksum;
@@ -416,11 +478,36 @@ public sealed class SysSettingDeletionPreflightTests {
 	}
 
 	[Test]
+	[Description("The checksum changes when a binding that could not be read appears after the preview, and is the same while the same ones are unread.")]
+	public void Assess_ShouldChangeTheChecksum_WhenTheUnverifiedBindingsChange() {
+		// Arrange
+		PackageBindingRow first = Binding("UsrPkg", "Customer", 0, "not json and not base64!", name: "First");
+		PackageBindingRow second = Binding("CrtBase", "Creatio", 1, "not json and not base64!", name: "Second");
+		_bindingWriter.FetchBoundRows(default).ReturnsForAnyArgs([]);
+		string withNone = _sut.Assess(Code, false).Checksum;
+		ArrangeDefinitionBindings(first);
+		string withOne = _sut.Assess(Code, false).Checksum;
+		string withOneAgain = _sut.Assess(Code, false).Checksum;
+		ArrangeDefinitionBindings(second, first);
+		string withTwo = _sut.Assess(Code, false).Checksum;
+		ArrangeDefinitionBindings(first, second);
+
+		// Act
+		string withTwoReordered = _sut.Assess(Code, false).Checksum;
+
+		// Assert
+		withOne.Should().NotBe(withNone, because: "the preview did not name a binding that could not be checked");
+		withOneAgain.Should().Be(withOne, because: "the same facts confirm");
+		withTwo.Should().NotBe(withOne, because: "the second unread binding was not shown to the user");
+		withTwoReordered.Should().Be(withTwo, because: "the order the bindings are read in is not a fact of the plan");
+	}
+
+	[Test]
 	[Description("The read-back reports a failed read as unknown and an empty database as absent.")]
 	public void ProbeAbsent_ShouldReportEachRead_WhenTheyAnswerOrFail() {
 		// Arrange
 		_manager.SysSettingExists(SettingId).Returns(false, false);
-		_manager.ReadSysSettingValueUnits(SettingId).Returns(_ => [], _ => throw new InvalidOperationException("boom"));
+		_manager.ReadSysSettingValueUnits(SettingId).Returns(_ => ValueRows(), _ => throw new InvalidOperationException("boom"));
 
 		// Act
 		SysSettingAbsenceProbe absent = _sut.ProbeAbsent(SettingId);
@@ -431,6 +518,8 @@ public sealed class SysSettingDeletionPreflightTests {
 		unknown.ReadFailed.Should().BeTrue(because: "a failed read proves nothing");
 		unknown.Absent.Should().BeFalse(because: "absence needs both reads");
 	}
+
+	private static SysSettingValueRows ValueRows(params SysSettingValueUnit[] units) => new(units, false);
 
 	private void ArrangeDefinitionBindings(params PackageBindingRow[] rows) =>
 		_manager.ReadPackageBindingRows(SysSettingBindingMatcher.DefinitionSchema)

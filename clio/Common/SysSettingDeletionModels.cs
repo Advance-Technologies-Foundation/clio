@@ -44,3 +44,8 @@ public sealed record PackageBindingRow(Guid UId, string Name, string Data, strin
 /// <param name="Rows">The bindings read.</param>
 /// <param name="Truncated">Whether the read hit its row cap, so bindings may be missing.</param>
 public sealed record PackageBindingRows(IReadOnlyList<PackageBindingRow> Rows, bool Truncated);
+
+/// <summary>The value rows of one system setting.</summary>
+/// <param name="Units">The value rows read, with their administration units.</param>
+/// <param name="Truncated">Whether the read hit its row cap, so value rows may be missing.</param>
+public sealed record SysSettingValueRows(IReadOnlyList<SysSettingValueUnit> Units, bool Truncated);

@@ -264,8 +264,8 @@ public interface ISysSettingsManager
 	/// Reads every value row of a system setting with the administration unit it belongs to.
 	/// </summary>
 	/// <param name="settingId">The setting's Id.</param>
-	/// <returns>The value rows; empty when the setting has none.</returns>
-	IReadOnlyList<SysSettingValueUnit> ReadSysSettingValueUnits(Guid settingId);
+	/// <returns>The value rows, empty when the setting has none, and whether the read hit its row cap.</returns>
+	SysSettingValueRows ReadSysSettingValueUnits(Guid settingId);
 
 	/// <summary>Whether the database has the definition row of a system setting.</summary>
 	/// <param name="id">The setting's Id.</param>

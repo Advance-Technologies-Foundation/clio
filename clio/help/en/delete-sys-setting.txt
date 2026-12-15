@@ -30,7 +30,8 @@ Refused, with nothing deleted:
   foreign-package      A package that cannot be edited here ships the setting. No override.
   code-without-prefix  Nothing ships the setting and its code lacks the environment prefix
                        (SchemaNamePrefix), so it is treated as a product setting. No override.
-  unavailable          A fact the decision needs could not be read.
+  unavailable          A fact the decision needs could not be read, or the setting has 10,000 or
+                       more values, which clio does not read in full.
 
 After the delete clio reads the database back: deleted only when neither the setting nor a value
 row is left; delete-unverified when the read-back failed (check before retrying); delete-failed
