@@ -2161,7 +2161,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
-	[Description("ENG-109662 AC3/AC4: live, get-page by schema-uid / package-name returns exactly the layer get-page resolved by name - same body and checksum - inline and without touching .clio-pages, and a layer that does not exist is an error, not a generated body.")]
+	[Description("ENG-109662 AC3/AC4: live, get-page by schema-uid / package-name returns exactly the top layer get-page resolved by name - its own stored body (and checksum, when it is the editable layer) - inline and without touching .clio-pages, and a layer that does not exist is an error, not a generated body.")]
 	[AllureTag(PageGetTool.ToolName)]
 	[AllureName("get-page reads an exact layer and refuses a missing one")]
 	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: a default get-page names the page's layer; an exact read of that layer from a separate anchor returns the same body and checksum inline and writes no files there; an exact read of a random UId fails. Read-only.")]
@@ -2187,11 +2187,22 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 
 			// Assert
 			exact.Success.Should().BeTrue(because: $"the layer exists. Error: {exact.Error}");
-			// On TeamCity the by-name read returned this layer with LF and the exact read with CRLF (build 16438753);
-			// the content is what must match.
-			exact.Raw.Body.ReplaceLineEndings("\n").Should().Be(nameBody.ReplaceLineEndings("\n"),
-				because: "for a page edited in its own package the exact layer is the editable layer get-page resolved");
-			exact.Editable.Checksum.Should().Be(byName.Editable.Checksum, because: "it is the same SysSchema row");
+			exact.Page.SchemaUId.Should().Be(byName.Page.SchemaUId, because: "the exact read names the layer it read");
+			// get-page by name returns the design-package layer as raw.body, or a GENERATED empty body when the design
+			// package holds no layer yet (the seeded page on TeamCity), while page.schemaUId is the top layer. Only
+			// when the two are the same layer can the bodies be compared; otherwise the top layer's own body summary
+			// is the by-name witness of that layer.
+			bool editableIsTopLayer = byName.Editable.EditableSchemaExists
+				&& string.Equals(byName.Editable.EditableSchemaUId, byName.Page.SchemaUId, StringComparison.OrdinalIgnoreCase);
+			if (editableIsTopLayer) {
+				exact.Raw.Body.Should().Be(nameBody,
+					because: "for a page edited in its own package the exact layer is the editable layer get-page resolved");
+				exact.Editable.Checksum.Should().Be(byName.Editable.Checksum, because: "it is the same SysSchema row");
+			} else {
+				exact.Raw.Body.Length.Should().Be(byName.Page.OwnBodySummary.BodyLength,
+					because: "the exact read returns the top layer's own stored body, not the body generated for the "
+						+ "design package");
+			}
 			exact.Files.Should().BeNull(because: "an exact read writes no files");
 			Directory.EnumerateFileSystemEntries(exactDir, "*", SearchOption.AllDirectories).Should().BeEmpty(
 				because: "an exact read must not write the name-keyed .clio-pages baseline");
@@ -2220,12 +2231,14 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
 			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
 			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
-			// The seeded page can carry a blank SysSchema checksum (get-page then reports none), and a blank
-			// parent-checksum is refused as an argument error before any conflict check. The "target package already
-			// holds a layer" refusal runs before the parent comparison, so any non-blank value reaches it.
-			string parentChecksum = string.IsNullOrWhiteSpace(byName.Editable.Checksum)
-				? "blank-checksum-placeholder"
-				: byName.Editable.Checksum;
+			// get-page by name reports editable.checksum only for a layer in the design package, which the seeded page
+			// may not have; a blank parent-checksum is an argument error, not the conflict asserted here. The top
+			// layer's own checksum comes from the exact read.
+			PageGetResponse topLayer = await GetExactLayerAsync(arrangeContext, page, byName.Page.SchemaUId,
+				byName.Page.PackageName, environmentName, readDir);
+			topLayer.Success.Should().BeTrue(because: $"the top layer exists. Error: {topLayer.Error}");
+			string parentChecksum = topLayer.Editable.Checksum;
+			parentChecksum.Should().NotBeNullOrWhiteSpace(because: "the guarded create needs the replaced layer's checksum");
 
 			// Act
 			PageUpdateResponse intoOwnPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
