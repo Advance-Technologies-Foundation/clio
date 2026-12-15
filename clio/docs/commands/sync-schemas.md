@@ -24,9 +24,26 @@ in clio under the environment's lock:
 ```
 
 Until it finishes, every clio call to that environment waits. Wait the time the note names, then
-submit the same batch once more: the schema operations already applied replay as
-`already-satisfied`, it reads OData once without waiting, and the reply carries every operation's
-result, `odata-model` and any OData warning. Leave out seed rows that have neither a `Name` nor an `Id`; they would be inserted again.
+submit the same batch once more, unchanged. It is not applied again: the call waits for the first run
+(up to the response deadline, then it answers `in-progress` again) and answers that run's result, with
+every operation's result, `odata-model` and any OData warning, and an `earlier-run` note saying so.
+Seed rows without a `Name` or an `Id` are therefore inserted once.
+
+The same batch means the same environment, package and operations, as clio read them. A changed batch
+is a new run. clio keeps a run's result until a caller receives it (at most 24 hours), in a file under
+the clio home folder, so a clio process started after the one that ran the batch still answers it.
+Once a caller has received the result, a failure included, the same batch is a new run, as the
+`resume-plan` describes.
+
+When the clio process that ran the batch stopped before it recorded a result (for example, the MCP
+server was restarted), the repeated call applies nothing and answers:
+
+```json
+{"success": false, "results": [], "outcome-unknown": "OUTCOME UNKNOWN — the same sync-schemas batch on 'dev' started at ..."}
+```
+
+Which operations that run applied is unknown. Read what the batch names before sending it again: the
+note is received, so the same batch then runs as a new batch.
 
 ## OData model check
 
@@ -466,7 +483,8 @@ Each result carries:
 
 Next to `results`, the reply carries `odata-model` and `warnings` after a change OData sees (see
 [OData model check](#odata-model-check)), and `in-progress` when the call answered at its response
-deadline (see [Progress](#progress)).
+deadline (see [Progress](#progress)). `earlier-run` marks the result of the same batch sent earlier,
+and `outcome-unknown` a run that stopped without a result (see [Progress](#progress)).
 
 Operations that never ran are **not** included in `results` — they are enumerated in the `resume-plan` (see below).
 

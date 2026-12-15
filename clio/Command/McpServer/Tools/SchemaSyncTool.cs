@@ -29,7 +29,8 @@ public sealed class SchemaSyncTool(
 	ISchemaConvergenceService convergenceService,
 	ISchemaEnrichmentService? enrichmentService = null,
 	IRetryDelay? retryDelay = null,
-	TimeSpan? maxCumulativeRetryDelay = null) {
+	TimeSpan? maxCumulativeRetryDelay = null,
+	ISchemaSyncBatchJournal? batchJournal = null) {
 
 	internal const string ToolName = "sync-schemas";
 
@@ -138,7 +139,8 @@ public sealed class SchemaSyncTool(
 		"or set source: None to remove it; create-entity/create-lookup columns and update-operations also accept " +
 		"default-value-config (Const value = the stable lookup record GUID) or the legacy default-value-source + default-value shorthand. " +
 		"Long-running: streams notifications/progress (a per-operation stage marker before each op); do not retry on a perceived timeout. " +
-		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more. " +
+		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more, unchanged. " +
+		"The same batch sent again before its result was received is not applied again: it answers that result ('earlier-run'), or 'outcome-unknown' if the clio process running it stopped; once received, it is a new run. " +
 		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change, one read on a re-submit. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
 		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
@@ -153,27 +155,173 @@ public sealed class SchemaSyncTool(
 		// the documented recovery is a verbatim re-submit, which replays as already-satisfied and still checks the
 		// OData model: the probes come from the batch's operations, not from the lost reply. A re-submit changes
 		// nothing OData sees, so it reads OData once and answers within the deadline.
-		try {
-			return await McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
-				server,
-				requestContext?.Params?.ProgressToken,
-				ToolName,
-				reportStage => ExecuteBatch(args, reportStage, cancellationToken),
-				deadline: ResponseDeadlineOverride,
-				cancellationToken: cancellationToken).ConfigureAwait(false);
-		} catch (McpResponseDeadlineExceededException) {
-			return new SchemaSyncResponse {
-				Success = false,
-				InProgress = BuildInProgressNote(args,
-					ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline)
-			};
+		// The batch journal makes that re-submit safe for rows without a key (GH-2118): the same batch, sent again
+		// before a caller received its result, waits for the first run and answers its result instead of applying
+		// the batch again.
+		TaskCompletionSource<SchemaSyncBatchOutcome> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		SchemaSyncBatchTurn? turn = null;
+		if (batchJournal is not null && args?.Operations is not null) {
+			try {
+				turn = batchJournal.Begin(args, () => ended.Task);
+			}
+			catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException
+				or TimeoutException) {
+				// The journal is a safeguard for a re-submit, not a condition of the batch: without it the batch runs
+				// as before, and the note says that a re-submit may apply it again.
+				logger.WriteWarning(
+					$"sync-schemas could not record the batch, so sending it again may apply it again: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+			}
 		}
+		if (turn is null) {
+			try {
+				return await RunWithDeadline(args, server, requestContext,
+					reportStage => ExecuteBatch(args, reportStage, cancellationToken), cancellationToken)
+					.ConfigureAwait(false);
+			} catch (McpResponseDeadlineExceededException) {
+				return InProgressResponse(args, journaled: false);
+			}
+		}
+		return turn.Kind switch {
+			SchemaSyncBatchTurnKind.Run => await RunJournaled(args, turn, ended, server, requestContext,
+				cancellationToken).ConfigureAwait(false),
+			SchemaSyncBatchTurnKind.JoinRun => await JoinRun(args, turn, cancellationToken).ConfigureAwait(false),
+			SchemaSyncBatchTurnKind.WaitForOtherProcess => await WaitForOtherProcess(args, turn, cancellationToken)
+				.ConfigureAwait(false),
+			_ => Answer(args, turn)
+		};
+	}
+
+	/// <summary>Whether this instance keeps batches in the journal; false only where a test builds it without one.</summary>
+	internal bool KeepsBatchJournal => batchJournal is not null;
+
+	private TimeSpan ResponseDeadline => ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline;
+
+	private Task<SchemaSyncResponse> RunWithDeadline(SchemaSyncArgs args,
+		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
+		Func<Action<string>, SchemaSyncResponse> work, CancellationToken cancellationToken) =>
+		McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
+			server,
+			requestContext?.Params?.ProgressToken,
+			ToolName,
+			work,
+			deadline: ResponseDeadlineOverride,
+			cancellationToken: cancellationToken);
+
+	private SchemaSyncResponse InProgressResponse(SchemaSyncArgs args, bool journaled = true) =>
+		new() { Success = false, InProgress = BuildInProgressNote(args, ResponseDeadline, journaled) };
+
+	// This call runs the batch. Its result is received here when the batch ends before the deadline; otherwise the
+	// journal keeps it for the same batch sent again.
+	private async Task<SchemaSyncResponse> RunJournaled(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		TaskCompletionSource<SchemaSyncBatchOutcome> ended, global::ModelContextProtocol.Server.McpServer server,
+		RequestContext<CallToolRequestParams> requestContext, CancellationToken cancellationToken) {
+		SchemaSyncResponse response;
+		try {
+			response = await RunWithDeadline(args, server, requestContext, reportStage => {
+				try {
+					SchemaSyncResponse result = ExecuteBatch(args, reportStage, cancellationToken);
+					ended.TrySetResult(new SchemaSyncBatchOutcome(result, null));
+					return result;
+				}
+				catch (Exception exception) {
+					ended.TrySetResult(new SchemaSyncBatchOutcome(null, exception));
+					throw;
+				}
+			}, cancellationToken).ConfigureAwait(false);
+		}
+		catch (McpResponseDeadlineExceededException) {
+			return InProgressResponse(args);
+		}
+		catch (Exception) when (ended.Task.IsCompleted) {
+			// The batch threw and this caller gets the error, so nothing is left to hand back.
+			await turn.Run!.ConfigureAwait(false);
+			batchJournal!.MarkReceived(turn.Key);
+			throw;
+		}
+		await turn.Run!.ConfigureAwait(false);
+		batchJournal!.MarkReceived(turn.Key);
+		return response;
+	}
+
+	// This clio process runs the same batch: wait for that run up to the deadline.
+	private async Task<SchemaSyncResponse> JoinRun(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		CancellationToken cancellationToken) {
+		Task<SchemaSyncBatchOutcome> run = turn.Run!;
+		using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		Task ended = await Task.WhenAny(run, Task.Delay(ResponseDeadline, wait.Token)).ConfigureAwait(false);
+		if (ended != run) {
+			cancellationToken.ThrowIfCancellationRequested();
+			return InProgressResponse(args);
+		}
+		await wait.CancelAsync().ConfigureAwait(false);
+		SchemaSyncBatchOutcome outcome = await run.ConfigureAwait(false);
+		batchJournal!.MarkReceived(turn.Key);
+		return outcome.Response is not null
+			? WithEarlierRun(outcome.Response, startedUtc: null)
+			: OutcomeUnknownResponse(args, null, outcome.Failure);
+	}
+
+	// Another clio process runs the same batch: read its record until it ends, the process stops or the deadline.
+	private async Task<SchemaSyncResponse> WaitForOtherProcess(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		CancellationToken cancellationToken) {
+		DateTime giveUp = DateTime.UtcNow + ResponseDeadline;
+		while (DateTime.UtcNow < giveUp) {
+			await Task.Delay(OtherProcessPollInterval, cancellationToken).ConfigureAwait(false);
+			SchemaSyncBatchTurn now = batchJournal!.Poll(turn.Key);
+			if (now.Kind != SchemaSyncBatchTurnKind.WaitForOtherProcess) {
+				return Answer(args, now);
+			}
+		}
+		return InProgressResponse(args);
+	}
+
+	/// <summary>How often a call reads the record of a batch another clio process runs.</summary>
+	internal TimeSpan OtherProcessPollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+	private static SchemaSyncResponse Answer(SchemaSyncArgs args, SchemaSyncBatchTurn turn) =>
+		turn.Kind == SchemaSyncBatchTurnKind.Result && turn.Response is not null
+			? WithEarlierRun(turn.Response, turn.StartedUtc)
+			: OutcomeUnknownResponse(args, turn.StartedUtc, null);
+
+	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc) {
+		string started = startedUtc is { } at ? $" (started {at:yyyy-MM-dd HH:mm:ss} UTC)" : string.Empty;
+		return new SchemaSyncResponse {
+			Success = response.Success,
+			Results = response.Results,
+			ResumePlan = response.ResumePlan,
+			DataForge = response.DataForge,
+			ODataModel = response.ODataModel,
+			Warnings = response.Warnings,
+			EarlierRun = $"This is the result of the same batch sent earlier{started}, which no caller had received "
+				+ "yet. This call did not apply the batch again. Sending the same batch once more runs it as a new batch."
+		};
+	}
+
+	/// <summary>The answer of a batch whose earlier run stopped without a result: nothing is applied.</summary>
+	/// <param name="args">The call's arguments.</param>
+	/// <param name="startedUtc">When the earlier run started, when known.</param>
+	/// <param name="failure">What stopped the earlier run, when this process saw it.</param>
+	internal static SchemaSyncResponse OutcomeUnknownResponse(SchemaSyncArgs args, DateTime? startedUtc,
+		Exception? failure) {
+		string started = startedUtc is { } at ? $" at {at:yyyy-MM-dd HH:mm:ss} UTC" : string.Empty;
+		string cause = failure is null
+			? "the clio process that ran it stopped before it recorded a result (for example, the MCP server was restarted)"
+			: $"it stopped with an error before it reported a result: {SensitiveErrorTextRedactor.Redact(failure.Message)}";
+		return new SchemaSyncResponse {
+			Success = false,
+			OutcomeUnknown = $"OUTCOME UNKNOWN — the same sync-schemas batch on '{args.EnvironmentName}' started{started}, "
+				+ $"and {cause}. Some of its operations may be applied, including seed-data rows. This call applied "
+				+ "nothing. Read what the batch names before sending it again (get-entity-schema-properties for the "
+				+ "schemas, a data read for seed-data rows) and leave out what is already there: sending the same batch "
+				+ "once more runs it as a new batch, which inserts again the seed-data rows that have neither a Name nor an Id."
+		};
 	}
 
 	/// <summary>The answer of a batch still running when the response deadline passes.</summary>
 	/// <param name="args">The call's arguments.</param>
 	/// <param name="deadline">The response deadline that passed.</param>
-	internal static string BuildInProgressNote(SchemaSyncArgs args, TimeSpan deadline) {
+	/// <param name="journaled">Whether the batch journal keeps this run, so that the same batch is not applied again.</param>
+	internal static string BuildInProgressNote(SchemaSyncArgs args, TimeSpan deadline, bool journaled = true) {
 		int operationCount = args.Operations?.Count() ?? 0;
 		int waitSeconds = (int)Math.Ceiling(
 			(EstimatedOperationDuration * Math.Max(1, operationCount) + ODataModelFreshnessCheck.Budget).TotalSeconds);
@@ -182,10 +330,13 @@ public sealed class SchemaSyncTool(
 			+ $"{ODataModelFreshnessCheck.Budget.TotalSeconds:0} s, that the OData model serves the changed columns. "
 			+ $"This call answered at its response deadline of {deadline.TotalSeconds:0} s so the client does not drop "
 			+ "it; nothing is confirmed yet, and the work goes on in clio. Until it finishes, every clio call to this "
-			+ $"environment waits. Wait about {waitSeconds} s, then submit the same batch once more: the schema "
-			+ "operations already applied replay as already-satisfied, it reads OData once without waiting, and the "
-			+ "reply carries every operation's result, odata-model and any OData warning. Leave out seed-data rows "
-			+ "that have neither a Name nor an Id: they would be inserted again.";
+			+ $"environment waits. Wait about {waitSeconds} s, then submit the same batch once more"
+			+ (journaled
+				? ", unchanged: it is not applied again; the call waits for this run and answers its result, with every "
+					+ "operation's result, odata-model and any OData warning. A changed batch is a new run."
+				: ": the schema operations already applied replay as already-satisfied, it reads OData once without "
+					+ "waiting, and the reply carries every operation's result, odata-model and any OData warning. Leave "
+					+ "out seed-data rows that have neither a Name nor an Id: they would be inserted again.");
 	}
 
 	/// <summary>
@@ -1851,6 +2002,22 @@ public sealed class SchemaSyncResponse {
 	[JsonPropertyName("in-progress")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? InProgress { get; init; }
+
+	/// <summary>
+	/// Set when this answer is the result of the same batch sent earlier, which no caller had received: the call did
+	/// not apply the batch again (GH-2118).
+	/// </summary>
+	[JsonPropertyName("earlier-run")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? EarlierRun { get; init; }
+
+	/// <summary>
+	/// Set when the same batch was started earlier and its run stopped without a result: which operations it applied is
+	/// unknown, and this call applied nothing (GH-2118). <c>success</c> is false and <c>results</c> is empty.
+	/// </summary>
+	[JsonPropertyName("outcome-unknown")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? OutcomeUnknown { get; init; }
 }
 
 /// <summary>
