@@ -111,6 +111,9 @@
   "delete-schema": {"effect": "destroy", "rebuilds-environment": false, "scope": "machine", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read"}
   ]},
+  "delete-sys-setting": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none", "by-argument": [
+      {"argument": "confirm", "value": "false", "when-absent": true, "effect": "read"}
+  ]},
   "delete-theme": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "delete-toolkit": {"effect": "destroy", "rebuilds-environment": false, "scope": "machine", "connections": "none"},
   "deploy-creatio": {"effect": "destroy", "rebuilds-environment": true, "scope": "machine", "connections": "change", "host-paths": [

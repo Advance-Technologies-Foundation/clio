@@ -509,12 +509,12 @@ public class SetDefaultRecordRightsCommand : Command<SetDefaultRecordRightsOptio
 	}
 
 	// A save that reported an error may still have been committed, so the object is read back before the call is
-	// reported as failed; a save that got no answer can even land AFTER the read-back.
+	// reported as failed; a save that got no usable answer can even land AFTER the read-back.
 	private int ReportFailedSave(Change change, IReadOnlyList<string> facts, ObjectRightsSaveResult save,
 		ObjectRightsInfo actual) {
 		string schema = change.SchemaName;
 		string failure = save.OutcomeUnknown
-			? $"the save got no answer ({save.Error}) and may still be applied"
+			? $"the save got no usable answer ({save.Error}) and may still be applied"
 			: $"the save failed ({save.Error})";
 		string recheck = save.OutcomeUnknown
 			? " Re-read the object with get-object-rights before retrying or reporting a failure."
