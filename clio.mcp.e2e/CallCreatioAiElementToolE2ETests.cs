@@ -264,7 +264,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	#region Methods: Tests - modify
 
 	[Test]
-	[Description("TC-I-04: two elements call the fixture Sub-agent UsrClioE2eSubAgentAddress and the second reads the first's output Zip. Retargeting the first to UsrClioE2eSubAgentRecords is refused naming the read (Ai1.Zip) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync; retargeting the second (whose outputs nobody reads) lands - its inputs and outputs become UsrClioE2eSubAgentRecords' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged.")]
+	[Description("TC-I-04: two elements call the fixture Sub-agent UsrClioE2eSubAgentAddress and the second reads the first's output Zip. Retargeting the first to UsrClioE2eSubAgentRecords is refused naming the read (Ai1.Zip) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync, with an empty drift.restamped; retargeting the second (whose outputs nobody reads) lands - its inputs and outputs become UsrClioE2eSubAgentRecords' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process retargets a Call Creatio.ai element behind the removal guard")]
 	public async Task ModifyBusinessProcess_Should_Retarget_BehindTheRemovalGuard() {
@@ -323,6 +323,8 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			JsonObject first = AiBlock(Element(graph, "Ai1"));
 			Text(first, "agent").Should().Be(AddressAgent, because: "neither the refusal nor the resync changed the selection");
 			first["inSync"]!.GetValue<bool>().Should().BeTrue(because: "after a resync the element matches its Sub-agent");
+			(first["drift"]?["restamped"] as JsonArray).Should().NotBeNull(because: "the shipped CrtProcessBuilder reports drift.restamped")
+				.And.BeEmpty(because: "every parameter of an element built in this process carries this process's stamp");
 			ShouldHaveLanded(retarget, "a retarget whose removed outputs nobody reads is an ordinary setElement");
 			ShouldHaveLanded(remapped, "a mapping onto an input the retarget generated is an ordinary addMapping");
 			Text(second, "agent").Should().Be(WorkflowsAgent, because: "the retarget landed");
