@@ -605,6 +605,53 @@ public class RightManagementServiceClientTests {
 		error.Should().Contain("no rights to save", because: "a failed save is reported with the service's reason");
 	}
 
+	[TestCase(413, false, TestName = "Save_ShouldBeRefused_WhenA413PageRefusesItWithoutProcessing")]
+	[TestCase(504, true, TestName = "Save_ShouldBePossiblyApplied_WhenA504PageAnswersIt")]
+	[Description("GH-2121 review: the save keeps the status, so a page that refuses the request without processing it settles that nothing was saved, and a gateway's 5xx page does not.")]
+	public void Save_ShouldReadTheStatus_WhenAnsweredWithAPage(int status, bool outcomeUnknown) {
+		// Arrange
+		string select = $"{{\"success\":true,\"rows\":[{{\"UId\":\"{SchemaUId}\"}}]}}";
+		string Answer(string url) => url == SelectUrl ? select : AdministeredObject("x");
+		IApplicationClient keeping = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		keeping.ExecutePostRequest(default, default, default, default, default)
+			.ReturnsForAnyArgs(call => Answer(call.ArgAt<string>(0)));
+		((IStatusPreservingApplicationClient)keeping).SendKeepingStatus(default, default, default, default, default,
+				default, default)
+			.ReturnsForAnyArgs(call => call.ArgAt<string>(1) == SaveUrl
+				? new SiteHttpResponse(status, "<html><body>Error</body></html>")
+				: new SiteHttpResponse(200, Answer(call.ArgAt<string>(1))));
+		RightManagementServiceClient client = new(keeping, _urlBuilder);
+		ObjectRightsInfo read = client.GetObjectRights("UsrFoo", new CreatioRequestOptions());
+
+		// Act
+		ObjectRightsSaveResult save = client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "the save did not succeed");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a refusal without processing settles the outcome");
+	}
+
+	[TestCase("<html><body>504 Gateway Time-out</body></html>", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnErrorPage")]
+	[TestCase("", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnEmptyBody")]
+	[TestCase("{\"message\":\"Endpoint request timed out\"}", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithTheJsonOfAGateway")]
+	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"no rights\"}}", false, TestName = "Save_ShouldBeRefused_WhenTheServiceRefuses")]
+	[TestCase("{\"Message\":\"Authentication failed.\",\"StackTrace\":null,\"ExceptionType\":\"System.InvalidOperationException\"}", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheJsonSignInFault")]
+	[TestCase("<html><head><title>Login</title></head><body><script src=\"/Login/NuiLogin.aspx\"></script></body></html>", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheSignInPage")]
+	[Description("GH-2121: a save answered without a verdict of the service may have been applied; a refusal and the sign-in page settle that it was not.")]
+	public void Save_ShouldSayWhetherItMayBeApplied_WhenTheAnswerIsNotASuccess(string answer, bool outcomeUnknown) {
+		// Arrange
+		GetReturns(AdministeredObject("x"));
+		ObjectRightsInfo read = Read();
+		Post(SaveUrl).Returns(answer);
+
+		// Act
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "a failed save must never look like a successful one");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a verdict of the service settles the outcome");
+	}
+
 	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"\"}}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureMessageIsEmpty")]
 	[TestCase("{\"success\":false}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureHasNoErrorInfo")]
 	[Description("A service failure without a message is still reported with a non-empty reason, on the save and on the read: an empty string would read as 'no error'.")]

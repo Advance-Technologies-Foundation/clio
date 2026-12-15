@@ -963,14 +963,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	}
 
 	// A save that reported an error — a timeout, for example — may still have been committed, so the object is read
-	// back before the call is reported as failed. A save that got no answer (a hang, or a connection that broke after
+	// back before the call is reported as failed. A save that got no usable answer (a hang, an error page, or a connection that broke after
 	// the request went out) can even land AFTER the read-back, so that failure says the change may still be applied
 	// instead of that it did not happen.
 	private int ReportFailedSave(Change change, IReadOnlyList<string> facts, ObjectRightsSaveResult save,
 		ObjectRightsInfo actual) {
 		string label = change.Label;
 		string failure = save.OutcomeUnknown
-			? $"the save got no answer ({save.Error}) and may still be applied"
+			? $"the save got no usable answer ({save.Error}) and may still be applied"
 			: $"the save failed ({save.Error})";
 		string recheck = save.OutcomeUnknown
 			? " Re-read the object with get-object-rights before retrying or reporting a failure."
@@ -1171,7 +1171,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				return 1;
 			case OperationPermissionsSwitchStatus.OutcomeUnknown:
 				_logger.WriteError($"Error: {change.Label}: storing the 'Use operation permissions' switch {state} in the "
-					+ $"object's schema layer in {package} got no answer: {result.Error}. It may or may not be stored, and "
+					+ $"object's schema layer in {package} got no usable answer: {result.Error}. It may or may not be stored, and "
 					+ "nothing was published; the rows are not bound. Read the layer with get-entity-schema-properties "
 					+ $"package-name='{target.PackageName}' and the object with get-object-rights."
 					+ Runtime("Whether its next reload keeps that depends on what the layer holds.")
@@ -1179,7 +1179,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				return 1;
 			case OperationPermissionsSwitchStatus.PublishOutcomeUnknown:
 				_logger.WriteError($"Error: {change.Label}: the 'Use operation permissions' switch was stored {state} in "
-					+ $"the object's schema layer in {package} and the publish was sent, but it got no answer: "
+					+ $"the object's schema layer in {package} and the publish was sent, but it got no usable answer: "
 					+ $"{result.Error}. The configuration may have been published, or the build may still be running; the "
 					+ "rows are not bound." + Runtime($"The layer holds {state} as well, so a reload keeps the object {treatedAs}.")
 					+ " Wait a few minutes, then run the same call again: it publishes only if get-object-rights still "

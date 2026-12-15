@@ -380,6 +380,8 @@ body alone would pass them: an empty or unrecognized body on `odata-update` / `o
   installation still runs, so the result says the write "was not confirmed" / "may or may not have been
   applied" / "may still be running" and asks to read back before retrying. An installation log line is not
   taken as proof either way: the log window is bounded by time, not by this run.
+- **No answer at all (a timeout or a broken connection).** There is no `site-response`. An installation reads like
+  a 5xx: "Package installation failed: not confirmed", with what the installation log shows as a hint.
 - **Any other 3xx or 4xx: refused, but not proof.** A 400, 404, 409 or 422 can come from the service's own
   handler after it started, and a 302 or 303 can follow a POST the server did process, so the result says the
   refusal does not prove the write was not applied, and asks to read back before retrying.

@@ -1518,7 +1518,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				throw new NonJsonServiceResponseException(
 					BuildSchemaUnavailableMessage(schemaName, packageName, resolution,
 						SummariseTransportFailure(nonJsonException), diagnosis),
-					nonJsonException);
+					nonJsonException) {
+					LeavesOutcomeUnknown = nonJsonException.LeavesOutcomeUnknown
+				};
 			}
 		}
 		// The same enriched text on the OTHER "unavailable" shape: a well-formed envelope whose schema is null.
