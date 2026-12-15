@@ -247,7 +247,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"5D1C17623B744D3224B1DC77F39B0F819612D8C3D772D0C19F88592B07FDE760";
+		"66A88563D20241FE3C80ED8598254BD24ADC6BE9A7254AB048E2DCED1A57126F";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -275,7 +275,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.269";
+	private const string ExpectedArchiveVersion = "1.6.6.270";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -299,7 +299,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "8d3e358d5a6f6eb0f30c4da28dcda4fc85c0ef33";
+	private const string ExpectedProducingCommit = "43eaddc69a667687d462d34a39250ef4d07270c8";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -325,7 +325,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797260972000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797349651000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -340,7 +340,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797260841000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797349532000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

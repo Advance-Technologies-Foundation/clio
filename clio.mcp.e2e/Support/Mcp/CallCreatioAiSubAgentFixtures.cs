@@ -65,6 +65,21 @@ internal static class CallCreatioAiSubAgentFixtures {
 	/// <summary>A Workflows-mode Sub-agent that is Deactivated, which a process may not call.</summary>
 	internal const string InactiveAgent = "UsrClioE2eSubAgentOff";
 
+	/// <summary>The caption of <see cref="RecordsAgent"/>, which <see cref="RecordsTwinAgent"/> shares.</summary>
+	internal const string RecordsCaption = "Clio E2E records Sub-agent";
+
+	/// <summary>
+	/// A Deactivated Workflows-mode Sub-agent with the caption of <see cref="RecordsAgent"/>: the caption then names one
+	/// callable Sub-agent among two, which a build selects.
+	/// </summary>
+	internal const string RecordsTwinAgent = "UsrClioE2eSubAgentRecordsTwin";
+
+	/// <summary>
+	/// A Workflows-mode Sub-agent that is In development: selectable only by a user who holds the CanDevelopAISkills
+	/// operation, which no package ships.
+	/// </summary>
+	internal const string DevelopmentAgent = "UsrClioE2eSubAgentDev";
+
 	#endregion
 
 	#region Constants: Private
@@ -85,13 +100,14 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	private const string ActiveStatus = "Active";
 	private const string DeactivatedStatus = "Deactivated";
+	private const string InDevelopmentStatus = "InDevelopment";
 
 	#endregion
 
 	#region Fields: Private
 
 	private static readonly SubAgentFixture[] Fixtures = [
-		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a11", RecordsAgent, "Clio E2E records Sub-agent", WorkflowsMode,
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a11", RecordsAgent, RecordsCaption, WorkflowsMode,
 			ActiveStatus,
 			[
 				new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a12", CollectionInput, CompositeObjectList),
@@ -111,6 +127,14 @@ internal static class CallCreatioAiSubAgentFixtures {
 		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a41", InactiveAgent, "Clio E2E inactive Sub-agent", WorkflowsMode,
 			DeactivatedStatus,
 			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a42", TextInput, MaxSizeText)],
+			[]),
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a51", RecordsTwinAgent, RecordsCaption, WorkflowsMode,
+			DeactivatedStatus,
+			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a52", TextInput, MaxSizeText)],
+			[]),
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a61", DevelopmentAgent, "Clio E2E in-development Sub-agent", WorkflowsMode,
+			InDevelopmentStatus,
+			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a62", TextInput, MaxSizeText)],
 			[])
 	];
 

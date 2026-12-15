@@ -61,7 +61,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	/// cases instead of Ignoring them. Raise it with that floor or when a case starts asserting newer package
 	/// behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.268";
+	private const string MinimumPackageVersion = "1.6.6.270";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Call Creatio.ai element";
@@ -184,15 +184,16 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	// The refusals are the package's own wording (CallCreatioAiAgentResolver); each case asserts only what the caller
 	// needs: the name sent and where to go instead.
-	[TestCase("UsrClioE2eNoSuchSubAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchSubAgent'", "Sub-agents a process may call:" },
-		TestName = "Unknown Sub-agent")]
+	// The list puts the closest names first: the fixtures share every word of the sent name but "No" and "Such".
+	[TestCase("UsrClioE2eNoSuchSubAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchSubAgent'",
+		"Sub-agents a process may call: UsrClioE2eSubAgent" }, TestName = "Unknown Sub-agent")]
 	// The Prompt-agents fixture is also deactivated (so the chat never routes to it), and the refusal names every
 	// failing condition: the case asserts the mode reason is among them, not that it is the only one.
-	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process", "its Where to use is Chat",
-		"Where to use = Workflows" }, TestName = "Prompt-agents skill")]
+	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process",
+		"its Where to use is Prompt agents (chat only)", "set Where to use = Workflows" }, TestName = "Prompt-agents skill")]
 	[TestCase(InactiveAgent, new[] { "'" + InactiveAgent + "' cannot be called from a process", "it is deactivated - activate it" },
 		TestName = "Deactivated Sub-agent")]
-	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call; the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused naming its Where to use (Chat, not Workflows) among the failing conditions; and the deactivated Workflows-mode fixture UsrClioE2eSubAgentOff is refused because it is deactivated. Nothing is created in any case: describe of the process name answers that it was not found.")]
+	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, the closest names first; the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused naming its Where to use (Chat, not Workflows) among the failing conditions; and the deactivated Workflows-mode fixture UsrClioE2eSubAgentOff is refused because it is deactivated. Nothing is created in any case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a Sub-agent a process cannot call and creates nothing")]
 	public async Task CreateBusinessProcess_Should_RefuseAnUncallableSubAgent_AndCreateNothing(string agent,
@@ -220,13 +221,14 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		}
 	}
 
-	// RF12, the package's ProcessMappingService wording: a typed non-collection source falls to the generic type check,
-	// an entity collection to the Sub-agent check that names ResultCompositeObjectList.
+	// RF12: a typed non-collection source gets the element's remedy (from CrtProcessBuilder 1.6.6.270; the generic type
+	// check before), an entity collection the Sub-agent check that names ResultCompositeObjectList.
 	[TestCase("""{ "elementName": "Ai1", "elementParameter": "Records", "processParameter": "IssueText" }""",
-		new[] { "'Records'", "incompatible data value types" }, TestName = "A text process parameter onto the collection input")]
+		new[] { "input 'Records' is a collection and", "is not. Map a full collection onto it" },
+		TestName = "A text process parameter onto the collection input")]
 	[TestCase("""{ "elementName": "Ai1", "elementParameter": "Records", "sourceElement": "ReadData1", "sourceElementParameter": "ResultEntityCollection" }""",
 		new[] { "an entity collection is not passed to a Sub-agent", "ResultCompositeObjectList" }, TestName = "Read data ResultEntityCollection")]
-	[Description("TC-I-03: a Text process parameter and a Read data ResultEntityCollection mapped onto the Sub-agent's CompositeObjectList input are refused - the first by the generic type check (a Text value is not a CompositeObjectList), the second naming ResultCompositeObjectList as the collection to map instead. Nothing is created: describe of the process name answers that it was not found.")]
+	[Description("TC-I-03: a Text process parameter and a Read data ResultEntityCollection mapped onto the Sub-agent's CompositeObjectList input are refused - the first naming the input and asking for a full collection (not the generic type check), the second naming ResultCompositeObjectList as the collection to map instead. Nothing is created: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a non-collection source onto a Sub-agent collection input")]
 	public async Task CreateBusinessProcess_Should_RefuseANonCollectionSource_OntoTheCollectionInput(string mappingJson,
@@ -259,12 +261,70 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-12: a caption two Sub-agents share, of which only one can be called from a process (UsrClioE2eSubAgentRecords; its deactivated twin UsrClioE2eSubAgentRecordsTwin is not), selects the callable one, as the designer's list offers only that one: the build lands and describe reads the element back calling UsrClioE2eSubAgentRecords.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process selects the one callable Sub-agent among a shared caption")]
+	public async Task CreateBusinessProcess_Should_SelectTheOneCallableSubAgent_OfASharedCaption() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Caption");
+			string descriptor = LinearDescriptor(processName, "[]",
+				AiElementJson("Ai1", $$"""{ "agent": "{{CallCreatioAiSubAgentFixtures.RecordsCaption}}" }"""), "[]");
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			ShouldHaveLanded(callResult, "one Sub-agent of the shared caption can be called, so the caption names it");
+			JsonObject block = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
+			Text(block, "agent").Should().Be(WorkflowsAgent, because: "the callable Sub-agent was selected, not its twin");
+		} finally {
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-13: the In-development fixture Sub-agent UsrClioE2eSubAgentDev is selectable only by a user who holds the CanDevelopAISkills operation. Without it the build is refused saying which case applies - the site has no such operation, or the user does not hold it - and nothing is created; with it the build lands with the In-development notice.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process words the In-development refusal by whether the site has the operation")]
+	public async Task CreateBusinessProcess_Should_WordTheInDevelopmentRefusal_ByTheOperation() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Dev");
+			string descriptor = LinearDescriptor(processName, "[]",
+				AiElementJson("Ai1", $$"""{ "agent": "{{CallCreatioAiSubAgentFixtures.DevelopmentAgent}}" }"""), "[]");
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			if (McpCommandExecutionParser.Extract(callResult).ExitCode != 0) {
+				ShouldBeRefused(callResult, "an In-development Sub-agent is refused to a user without the operation");
+				LogText(callResult).Should().MatchRegex(
+					"it is In development, and (this site has no CanDevelopAISkills operation, so no user can select or run "
+					+ "it|you do not have the CanDevelopAISkills operation)",
+					because: "the refusal says whether the site lacks the operation or only the user does");
+				await ShouldNotExistAsync(context, processName);
+			} else {
+				WarningText(callResult).Should().Contain("In development",
+					because: "a user holding the operation builds it, with the notice to activate it before going live");
+			}
+		} finally {
+			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
+		}
+	}
+
 	#endregion
 
 	#region Methods: Tests - modify
 
 	[Test]
-	[Description("TC-I-04: two elements call the fixture Sub-agent UsrClioE2eSubAgentAddress and the second reads the first's output Zip. Retargeting the first to UsrClioE2eSubAgentRecords is refused naming the read (Ai1.Zip) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync, with an empty drift.restamped; retargeting the second (whose outputs nobody reads) lands - its inputs and outputs become UsrClioE2eSubAgentRecords' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged.")]
+	[Description("TC-I-04: two elements call the fixture Sub-agent UsrClioE2eSubAgentAddress and the second reads the first's output Zip. Retargeting the first to UsrClioE2eSubAgentRecords is refused naming only the read output (Zip, read by Ai2) and leaves it unchanged; re-selecting the same Sub-agent changes nothing; resync:true is accepted and leaves it in sync, with an empty drift.restamped; retargeting the second (whose outputs nobody reads) lands with a notice naming the removed parameters and the lost mapping - its inputs and outputs become UsrClioE2eSubAgentRecords' - and a changed mapping onto the new input lands too; the described block of the retargeted element re-applies unchanged.")]
 	[AllureTag(ModifyToolName)]
 	[AllureName("modify-business-process retargets a Call Creatio.ai element behind the removal guard")]
 	public async Task ModifyBusinessProcess_Should_Retarget_BehindTheRemovalGuard() {
@@ -311,9 +371,13 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 			// Assert
 			ShouldBeRefused(guarded, "a retarget that removes an output another element reads is refused");
-			LogText(guarded).Should().Contain("cannot be synchronized with",
+			LogText(guarded).Should().Contain($"Cannot switch element 'Ai1' to the Sub-agent '{WorkflowsAgent}'",
 				because: "the refusal says the switch was not applied");
-			LogText(guarded).Should().Contain("Ai1.Zip", because: "the refusal names the parameter that is still read");
+			LogText(guarded).Should().Contain("that Sub-agent has no output Zip, and ",
+				because: "the refusal names the parameter that is still read and why it goes");
+			LogText(guarded).Should().Contain("Ai2", because: "the refusal names the reader");
+			LogText(guarded).Should().NotContain("has no output City",
+				because: "an output nothing reads is no reason to refuse and is not named");
 			JsonNode.DeepEquals(afterGuard, before).Should().BeTrue(
 				because: $"a refused retarget writes nothing; before {before.ToJsonString()}, after {afterGuard.ToJsonString()}");
 			ShouldHaveLanded(sameAgent, "re-selecting the stored Sub-agent is an ordinary setElement");
@@ -326,6 +390,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			(first["drift"]?["restamped"] as JsonArray).Should().NotBeNull(because: "the shipped CrtProcessBuilder reports drift.restamped")
 				.And.BeEmpty(because: "every parameter of an element built in this process carries this process's stamp");
 			ShouldHaveLanded(retarget, "a retarget whose removed outputs nobody reads is an ordinary setElement");
+			WarningText(retarget).Should().Contain(
+					$"Call Creatio.ai element 'Ai2' was switched to the Sub-agent '{WorkflowsAgent}': removed the input(s) "
+					+ $"FullAddress and the output(s) ",
+					because: "a switch reports the parameters it removed")
+				.And.Contain("the value (mapping or constant) of FullAddress is gone with it",
+					because: "the input's mapping was removed with it");
 			ShouldHaveLanded(remapped, "a mapping onto an input the retarget generated is an ordinary addMapping");
 			Text(second, "agent").Should().Be(WorkflowsAgent, because: "the retarget landed");
 			Strings(second, "outputs").Should().BeEquivalentTo(FixedOutputs,
