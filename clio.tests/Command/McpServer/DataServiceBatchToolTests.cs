@@ -55,8 +55,9 @@ public sealed class DataServiceBatchToolTests {
 		resolver.Resolve<DataServiceBatchCommand>(Arg.Any<EnvironmentOptions>()).Returns(command);
 		object tenantLock = new();
 		ITenantExecutionLockProvider locks = Substitute.For<ITenantExecutionLockProvider>();
-		// Another call held the environment: handing out its lock takes a while.
-		locks.GetLock(Arg.Any<string>()).Returns(_ => { Thread.Sleep(LockWait); return tenantLock; });
+		// Another call held the environment: handing out its lock takes a while. The tool reads the real clock, so the
+		// wait is real; SpinUntil with a condition that never holds returns once that timeout has passed.
+		locks.GetLock(Arg.Any<string>()).Returns(_ => { SpinWait.SpinUntil(() => false, LockWait); return tenantLock; });
 		McpToolExecutionLock.Configure(locks, Substitute.For<ISessionContainerCache>());
 		DataServiceBatchTool tool = new(command, Substitute.For<ILogger>(), resolver);
 		DataServiceBatchOperation[] operations = [
