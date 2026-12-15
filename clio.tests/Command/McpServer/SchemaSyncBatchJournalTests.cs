@@ -487,6 +487,27 @@ public sealed class SchemaSyncBatchJournalTests {
 			.Should().Equal(LogDecoratorType.Error, LogDecoratorType.Info);
 	}
 
+	[TestCase("{\"Value\":\"Unable to save changes.\",\"LogDecoratorType\":1}", TestName = "Begin_ShouldSayTheOutcomeIsUnknown_ForAMessageInTheOldShape")]
+	[TestCase("{\"message-type\":\"Shout\",\"value\":\"x\"}", TestName = "Begin_ShouldSayTheOutcomeIsUnknown_ForAMessageOfAnUnknownType")]
+	[TestCase("{\"message-type\":\"Error\"}", TestName = "Begin_ShouldSayTheOutcomeIsUnknown_ForAMessageWithoutAValue")]
+	[Description("GH-2118: a stored message this journal did not write stays unreadable, so its record answers an unknown outcome, never a result with its messages blanked.")]
+	public void Begin_ShouldSayTheOutcomeIsUnknown_ForAMessageItCannotRead(string message) {
+		// Arrange
+		string path = Path.Combine(Root, "sync-schemas-batches", $"{SchemaSyncBatchJournal.KeyOf(SeedGenres(), "tenant-a")}.json");
+		_fileSystem.AddFile(path, new MockFileData(
+			"{\"state\":\"finished\",\"process-id\":7,\"started-utc\":\"2026-12-15T12:00:00Z\","
+			+ "\"finished-utc\":\"2026-12-15T12:00:01Z\",\"response\":{\"success\":false,\"results\":[{\"type\":\"seed-data\","
+			+ "\"schema-name\":\"UsrGenre\",\"success\":false,\"messages\":[" + message + "]}]}}"));
+
+		// Act
+		SchemaSyncBatchTurn turn = Journal(SecondProcess).Begin(SeedGenres(), "tenant-a",
+			() => throw new AssertionException("an unreadable record must not start a run"));
+
+		// Assert
+		turn.Kind.Should().Be(SchemaSyncBatchTurnKind.OutcomeUnknown);
+		turn.Response.Should().BeNull();
+	}
+
 	private int RecordCount() => _fileSystem.AllFiles.Count(file => file.EndsWith(".json"));
 
 	[Test]

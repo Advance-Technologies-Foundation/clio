@@ -368,18 +368,20 @@ internal sealed class RecordedLogMessageConverter : JsonConverter<LogMessage> {
 	public override LogMessage Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
 		using JsonDocument document = JsonDocument.ParseValue(ref reader);
 		JsonElement root = document.RootElement;
-		LogDecoratorType type = LogDecoratorType.None;
-		if (root.TryGetProperty(TypeProperty, out JsonElement typeElement)) {
-			type = typeElement.ValueKind switch {
-				JsonValueKind.String when Enum.TryParse(typeElement.GetString(), true, out LogDecoratorType named) => named,
-				JsonValueKind.Number when Enum.IsDefined(typeof(LogDecoratorType), typeElement.GetInt32()) =>
-					(LogDecoratorType)typeElement.GetInt32(),
-				_ => LogDecoratorType.None
-			};
+		// A message this converter did not write (for example one with the type under another name) stays unreadable,
+		// so its record answers an unknown outcome rather than a result with its messages blanked.
+		if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(TypeProperty, out JsonElement typeElement)
+			|| !root.TryGetProperty(ValueProperty, out _)) {
+			throw new JsonException($"A stored message has no '{TypeProperty}' and '{ValueProperty}'.");
 		}
-		object value = root.TryGetProperty(ValueProperty, out JsonElement valueElement)
-			? valueElement.ValueKind == JsonValueKind.String ? valueElement.GetString()! : valueElement.Clone()
-			: string.Empty;
+		LogDecoratorType type = typeElement.ValueKind switch {
+			JsonValueKind.String when Enum.TryParse(typeElement.GetString(), true, out LogDecoratorType named)
+				&& Enum.IsDefined(named) => named,
+			_ => throw new JsonException($"A stored message has an unknown '{TypeProperty}'.")
+		};
+		JsonElement valueElement = root.GetProperty(ValueProperty);
+		// A structured value (a table) comes back as its JSON, which serializes the same as the original.
+		object value = valueElement.ValueKind == JsonValueKind.String ? valueElement.GetString()! : valueElement.Clone();
 		string text = value as string ?? value.ToString() ?? string.Empty;
 		LogMessage message = type switch {
 			LogDecoratorType.Info => new InfoMessage(text),
