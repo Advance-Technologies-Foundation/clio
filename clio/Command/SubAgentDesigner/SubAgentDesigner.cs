@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+
 using Clio.Command.Localization;
 using Clio.Command.WebServiceDesigner;
 using Clio.Common;
 using Clio.Common.ObjectRights;
+using static Clio.Command.SubAgentDesigner.SubAgentSchemaRows;
 
 namespace Clio.Command.SubAgentDesigner;
 
@@ -49,6 +50,15 @@ internal sealed record SubAgentStatus(string Name, Guid LookupId, bool IsListed)
 	internal static readonly IReadOnlyList<SubAgentStatus> All = [Active, InDevelopment, Deactivated];
 
 	internal static SubAgentStatus ById(Guid lookupId) => All.FirstOrDefault(status => status.LookupId == lookupId);
+
+	/// <summary>The status a request names, spaces and case ignored; <see langword="null"/> when it names none.</summary>
+	internal static SubAgentStatus Parse(string value) {
+		string text = value?.Replace(" ", string.Empty).Trim();
+		return All.FirstOrDefault(item => string.Equals(text, item.Name, StringComparison.OrdinalIgnoreCase));
+	}
+
+	/// <summary>The status names a request may give.</summary>
+	internal static string Names => string.Join(", ", All.Select(item => item.Name));
 }
 
 /// <inheritdoc cref="ISubAgentDesigner"/>
@@ -63,9 +73,7 @@ public sealed class SubAgentDesigner(
 	IPrimaryCultureReader primaryCultureReader,
 	IRetryDelay retryDelay) : ISubAgentDesigner {
 
-	internal const string IntentManagerName = "CopilotIntentSchemaManager";
 	internal const string DefaultCulture = "en-US";
-	internal const int MaxCodeLength = 41;
 	internal const int ReadAttempts = 3;
 
 	/// <summary>The designer's Where to use: <c>API</c> is Workflows; anything else is Prompt agents (Chat).</summary>
@@ -73,19 +81,8 @@ public sealed class SubAgentDesigner(
 
 	internal const string DevelopOperation = "CanDevelopAISkills";
 
-	// Lookup values of the CopilotIntent virtual entity.
-	internal static readonly Guid SkillTypeId = Guid.Parse("6d940b75-21c8-4a90-89ab-9867e6e4a045");
-	internal static readonly Guid WorkflowsModeId = Guid.Parse("5f2dc095-4543-4972-b6bc-6599bf6bc3fd");
-
 	/// <summary>The wait between read-back attempts; a read right after a save can fail while another writer saves.</summary>
 	internal static readonly TimeSpan ReadRetryDelay = TimeSpan.FromSeconds(3);
-
-	private static readonly Regex CodePattern = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
-
-	private static readonly string[] SchemaColumns = [
-		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
-		"SysPackage.InstallType"
-	];
 
 	#region Create
 
@@ -114,7 +111,7 @@ public sealed class SubAgentDesigner(
 		if (packageError is not null) {
 			return Refused(packageError);
 		}
-		SchemaRow clash = FindSchemasNamed(code).FirstOrDefault();
+		SchemaRow clash = FindSchemasNamed(reader, code).FirstOrDefault();
 		if (clash is not null) {
 			return Refused($"The code '{code}' is already used by {Describe(clash)}. A Sub-agent needs a code no "
 				+ "schema uses, in any package: the package archive keeps one folder per code. Choose another code.");
@@ -125,7 +122,7 @@ public sealed class SubAgentDesigner(
 		}
 		if (status.IsListed) {
 			string conflict = CaptionConflict(code,
-				new Dictionary<string, List<string>> { [culture] = [args.Caption.Trim()] }, cultures, ReadCaptions());
+				new Dictionary<string, List<string>> { [culture] = [args.Caption.Trim()] }, cultures, ReadCaptions(reader));
 			if (conflict is not null) {
 				return Refused(conflict);
 			}
@@ -166,7 +163,7 @@ public sealed class SubAgentDesigner(
 	private string CreateSaveFailure(string code, Guid uId, Exception exception, List<string> notices) {
 		IReadOnlyList<SchemaRow> rows;
 		try {
-			rows = FindSchemasNamed(code);
+			rows = FindSchemasNamed(reader, code);
 		} catch (Exception) {
 			// These calls take no cancellation token: an OperationCanceledException is an HTTP timeout.
 			rows = null;
@@ -205,7 +202,7 @@ public sealed class SubAgentDesigner(
 		if (errors.Count > 0) {
 			return Refused(errors);
 		}
-		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(code);
+		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(reader, code);
 		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
 		if (root is null) {
 			SchemaRow other = rows.FirstOrDefault(row => !IsIntent(row));
@@ -214,11 +211,12 @@ public sealed class SubAgentDesigner(
 				: $"No Sub-agent has the code '{code}'. create-sub-agent creates one.");
 		}
 		JsonObject intent = reader.Select("CopilotIntent", ["Id", "Code", "Type", "Mode", "Status"],
-			new Dictionary<string, string> { ["Id"] = root.UId.ToString() }).FirstOrDefault();
+				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
+			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
 		if (intent is null) {
 			return Refused($"The Sub-agent '{code}' could not be read.");
 		}
-		if (DataServiceRow.Id(intent, "Type") != SkillTypeId || DataServiceRow.Id(intent, "Mode") != WorkflowsModeId) {
+		if (!IsWorkflows(intent)) {
 			return Refused($"'{root.Name}' is a Prompt agents (chat) Sub-agent or not a Sub-agent at all; "
 				+ "modify-sub-agent changes Workflows Sub-agents only.");
 		}
@@ -267,7 +265,7 @@ public sealed class SubAgentDesigner(
 		}
 		// A status that cannot be read is treated as listed: the caption check then runs rather than being skipped.
 		if (finalStatus?.IsListed ?? true) {
-			Dictionary<string, Dictionary<string, List<string>>> captions = ReadCaptions();
+			Dictionary<string, Dictionary<string, List<string>>> captions = ReadCaptions(reader);
 			Dictionary<string, List<string>> own = OwnCaptions(captions, root.Name);
 			if (args.Caption is not null) {
 				own[culture] = [args.Caption.Trim()];
@@ -396,19 +394,6 @@ public sealed class SubAgentDesigner(
 		}
 	}
 
-	private static void CheckCode(string code, List<string> errors) {
-		if (string.IsNullOrEmpty(code)) {
-			errors.Add("code is required");
-			return;
-		}
-		if (!CodePattern.IsMatch(code)) {
-			errors.Add($"code '{code}' must start with a letter and hold only letters, digits and _");
-		}
-		if (code.Length > MaxCodeLength) {
-			errors.Add($"code '{code}' is longer than {MaxCodeLength} characters");
-		}
-	}
-
 	private string CheckPrefix(string code) {
 		string prefix = prefixReader.Read();
 		// The platform compares the prefix case-sensitively.
@@ -418,12 +403,9 @@ public sealed class SubAgentDesigner(
 	}
 
 	private static SubAgentStatus StatusOf(string value, List<string> errors) {
-		string text = value?.Replace(" ", string.Empty).Trim();
-		SubAgentStatus status = SubAgentStatus.All.FirstOrDefault(item =>
-			string.Equals(text, item.Name, StringComparison.OrdinalIgnoreCase));
+		SubAgentStatus status = SubAgentStatus.Parse(value);
 		if (status is null) {
-			errors.Add($"status '{value}' is not one of "
-				+ string.Join(", ", SubAgentStatus.All.Select(item => item.Name)));
+			errors.Add($"status '{value}' is not one of {SubAgentStatus.Names}");
 		}
 		return status;
 	}
@@ -473,37 +455,6 @@ public sealed class SubAgentDesigner(
 			: (null, $"Package '{package.Name}' cannot {purpose}: {decision.Reason}. Choose a writable package.");
 	}
 
-	private static string Describe(SchemaRow row) {
-		string kind = row.ManagerName switch {
-			IntentManagerName => "the Sub-agent",
-			"EntitySchemaManager" => "the object",
-			"ProcessSchemaManager" => "the business process",
-			"ClientUnitSchemaManager" => "the client module",
-			"SourceCodeSchemaManager" => "the source code schema",
-			"ServiceSchemaManager" => "the web service",
-			_ => $"the {row.ManagerName} schema"
-		};
-		return $"{kind} '{row.Name}' in package '{row.PackageName}'";
-	}
-
-	private static bool IsIntent(SchemaRow row) =>
-		string.Equals(row.ManagerName, IntentManagerName, StringComparison.Ordinal);
-
-	/// <summary>
-	/// Every schema whose name equals <paramref name="code"/> ignoring case, under any manager and in any package. The
-	/// read filters with "contains", which matches a superset on any collation; the ignore-case match keeps the exact
-	/// names.
-	/// </summary>
-	private IReadOnlyList<SchemaRow> FindSchemasNamed(string code) =>
-		reader.Select("SysSchema", SchemaColumns, new Dictionary<string, string> { ["Name"] = code },
-				comparison: RowFilterComparison.Contains)
-			.Select(row => new SchemaRow(DataServiceRow.Id(row, "UId"), DataServiceRow.Text(row, "Name"),
-				DataServiceRow.Text(row, "ManagerName"), DataServiceRow.Bool(row, "ExtendParent") ?? false,
-				DataServiceRow.Text(row, "SysPackage.Name"), DataServiceRow.Id(row, "SysPackage.UId"),
-				DataServiceRow.Text(row, "SysPackage.Maintainer"), DataServiceRow.Int(row, "SysPackage.InstallType")))
-			.Where(row => string.Equals(row.Name, code, StringComparison.OrdinalIgnoreCase))
-			.ToList();
-
 	#endregion
 
 	#region Parameters
@@ -526,7 +477,7 @@ public sealed class SubAgentDesigner(
 					+ "a parameter takes name, type, caption and description");
 			}
 			string name = item.Name?.Trim();
-			if (string.IsNullOrEmpty(name) || !CodePattern.IsMatch(name)) {
+			if (string.IsNullOrEmpty(name) || !NamePattern.IsMatch(name)) {
 				errors.Add($"{kind} name '{item.Name}' must start with a letter and hold only letters, digits and _");
 				continue;
 			}
@@ -646,8 +597,7 @@ public sealed class SubAgentDesigner(
 	private string CaptionConflict(string code, IReadOnlyDictionary<string, List<string>> own, CultureSet cultures,
 		IReadOnlyDictionary<string, Dictionary<string, List<string>>> stored) {
 		var others = reader.Select("CopilotIntent", ["Id", "Code", "Type", "Mode", "Status"], null)
-			.Where(row => DataServiceRow.Id(row, "Type") == SkillTypeId
-				&& DataServiceRow.Id(row, "Mode") == WorkflowsModeId
+			.Where(row => IsWorkflows(row)
 				&& SubAgentStatus.ById(DataServiceRow.Id(row, "Status")) is { IsListed: true })
 			.Select(row => DataServiceRow.Text(row, "Code"))
 			.Where(other => !string.IsNullOrEmpty(other)
@@ -689,27 +639,6 @@ public sealed class SubAgentDesigner(
 			values = [code];
 		}
 		return new HashSet<string>(values, StringComparer.OrdinalIgnoreCase);
-	}
-
-	/// <summary>Every Sub-agent's stored captions, by code and culture, in one read.</summary>
-	private Dictionary<string, Dictionary<string, List<string>>> ReadCaptions() {
-		var captions = new Dictionary<string, Dictionary<string, List<string>>>(StringComparer.OrdinalIgnoreCase);
-		foreach (JsonObject row in reader.Select("SysLocalizableValue", ["SysSchema.Name", "SysCulture.Name", "Value"],
-			new Dictionary<string, string> { ["Key"] = "Caption", ["SysSchema.ManagerName"] = IntentManagerName })) {
-			string code = DataServiceRow.Text(row, "SysSchema.Name");
-			string culture = DataServiceRow.Text(row, "SysCulture.Name");
-			if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(culture)) {
-				continue;
-			}
-			if (!captions.TryGetValue(code, out Dictionary<string, List<string>> byCulture)) {
-				captions[code] = byCulture = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-			}
-			if (!byCulture.TryGetValue(culture, out List<string> values)) {
-				byCulture[culture] = values = [];
-			}
-			values.Add(DataServiceRow.Text(row, "Value"));
-		}
-		return captions;
 	}
 
 	/// <summary>
@@ -867,9 +796,6 @@ public sealed class SubAgentDesigner(
 	#endregion
 
 	private sealed record PackageRow(Guid UId, string Name, string Maintainer, int InstallType);
-
-	private sealed record SchemaRow(Guid UId, string Name, string ManagerName, bool ExtendParent, string PackageName,
-		Guid PackageUId, string PackageMaintainer, int? PackageInstallType);
 
 	private sealed record PlannedParameter(string Name, Guid Type, string Caption, string Description);
 

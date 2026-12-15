@@ -229,6 +229,7 @@
   "get-sql-schema": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "output-file", "kind": "file", "access": "write"}
   ]},
+  "get-sub-agent": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-sys-setting": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-target-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-telemetry-consent": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},

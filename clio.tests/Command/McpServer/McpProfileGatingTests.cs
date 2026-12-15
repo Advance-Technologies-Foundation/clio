@@ -137,6 +137,8 @@ public sealed class McpProfileGatingTests
 			because: "create-sub-agent is a long-tail tool; it is reachable via clio-run / get-tool-contract, not flat in tools/list");
 		selected.Should().NotContain(typeof(ModifySubAgentTool),
 			because: "modify-sub-agent is a long-tail tool; it is reachable via clio-run / get-tool-contract, not flat in tools/list");
+		selected.Should().NotContain(typeof(GetSubAgentTool),
+			because: "get-sub-agent is a long-tail tool; it is reachable via clio-run / get-tool-contract, not flat in tools/list");
 	}
 
 	[Test]

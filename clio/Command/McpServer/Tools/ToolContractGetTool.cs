@@ -1067,6 +1067,7 @@ internal static class ToolContractCatalog {
 			[SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName] = BuildUpdateSysSettingDefinition(),
 			[CreateSubAgentTool.ToolName] = BuildCreateSubAgent(),
 			[ModifySubAgentTool.ToolName] = BuildModifySubAgent(),
+			[GetSubAgentTool.ToolName] = BuildGetSubAgent(),
 			[InstallGateTool.InstallGateToolName] = BuildInstallGate(),
 			[InstallProcessBuilderTool.InstallProcessBuilderToolName] = BuildInstallProcessBuilder(),
 			[InstallDashboardsMigratorTool.InstallDashboardsMigratorToolName] = BuildInstallDashboardsMigrator(),
@@ -1162,7 +1163,8 @@ internal static class ToolContractCatalog {
 		SysSettingUpdateTool.UpdateSysSettingToolName,
 		SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName,
 		CreateSubAgentTool.ToolName,
-		ModifySubAgentTool.ToolName
+		ModifySubAgentTool.ToolName,
+		GetSubAgentTool.ToolName
 	];
 
 	/// <summary>The one-line purpose is truncated to this many characters for the compact index.</summary>
@@ -8420,7 +8422,7 @@ internal static class ToolContractCatalog {
 			"Creates a Workflows Sub-agent. It is the Creatio.ai Sub-agent a process calls with the Call Creatio.ai "
 			+ "element, created through the designer service the Sub-agent page uses. Refuses, before anything is written: a "
 			+ "package that is not writable, a code without the schema-name prefix (case-sensitive) or used by any "
-			+ "schema in any package, a caption equal (trimmed, ignoring case) in any active culture to another Active "
+			+ "schema in any package, a caption equal (trimmed, ignoring case) in any culture to another Active "
 			+ "or In development Workflows Sub-agent's, a type the page does not offer, duplicate parameter names. "
 			+ "In development is saved with a notice when CanDevelopAISkills is missing.",
 			new ToolInputSchemaContract(
@@ -8479,7 +8481,7 @@ internal static class ToolContractCatalog {
 					Field("code", StringType, "Code of an existing Workflows Sub-agent."),
 					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives the replacement; an existing replacement there is updated."),
 					Field("caption", StringType, "New title in the culture given."),
-					Field("prompt", StringType, "New prompt; empty is refused."),
+					Field("prompt", StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
 					Field(DescriptionFieldName, StringType, "New description; empty is refused."),
 					Field("status", StringType, "Active, InDevelopment or Deactivated."),
 					Field("inputs", ArrayType, "The complete new list of inputs. " + SubAgentParametersDescription),
@@ -8497,9 +8499,52 @@ internal static class ToolContractCatalog {
 					["status"] = "Deactivated"
 				})
 			],
-			Flow([ModifySubAgentTool.ToolName, "describe-business-process"],
-				"Change the Sub-agent, then check each writable caller in callers with describe-business-process and "
-				+ "re-sync its Call Creatio.ai element; tell the user about callers that are not writable."),
+			Flow([GetSubAgentTool.ToolName, ModifySubAgentTool.ToolName, "describe-business-process"],
+				"Read the Sub-agent with get-sub-agent, change it (send a whole prompt or parameter list built from what "
+				+ "was read), then check each writable caller in callers with describe-business-process and re-sync its "
+				+ "Call Creatio.ai element; tell the user about callers that are not writable."),
+			[],
+			[]);
+	}
+
+	private static ToolContractDefinition BuildGetSubAgent() {
+		return new ToolContractDefinition(
+			GetSubAgentTool.ToolName,
+			"Reads Workflows Sub-agents. With code, one Creatio.ai Sub-agent with the values in effect, prompt and "
+			+ "parameters included: what modify-sub-agent merges into, so read it before replacing a prompt or a "
+			+ "parameter list. Without code, a list filtered by search, package-name and status. Reads through "
+			+ "DataService only and writes nothing.",
+			new ToolInputSchemaContract(
+				[EnvironmentNameFieldName],
+				[
+					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
+					Field("code", StringType, "Code of a Workflows Sub-agent; omit it to list. Not combined with the filters."),
+					Field("search", StringType, "List only: text the code or a caption, in any culture, contains; case ignored."),
+					Field(PackageNameFieldName, StringType, "List only: Sub-agents in this package or replaced in it."),
+					Field("status", StringType, "List only: Active, InDevelopment or Deactivated.")
+				]),
+			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal], [
+				Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
+				Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
+				Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in}], sorted by code; no prompt and no parameters."),
+				Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, or a list cut to the inline reply budget."),
+				Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, list filters sent with code, a bad status.")
+			]),
+			CommonErrorContract,
+			[],
+			[],
+			[
+				Example("Find a Sub-agent by caption", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					["search"] = "address"
+				}),
+				Example("Read a Sub-agent before changing it", new Dictionary<string, object?> {
+					[EnvironmentNameFieldName] = ExampleEnvironmentName,
+					["code"] = "UsrAddressSplitter"
+				})
+			],
+			Flow([GetSubAgentTool.ToolName, ModifySubAgentTool.ToolName],
+				"List or search to find the code, read the Sub-agent, then change it with modify-sub-agent."),
 			[],
 			[]);
 	}

@@ -45,13 +45,22 @@ Run: `dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Modu
 | TC-U-34 | Replacements in other packages: callers included, notice | `SubAgentDesignerTests.Modify_Should_Include_Replacements_In_Other_Packages` |
 | TC-U-35 | A listed process the scan did not return is a possible caller | `SubAgentCallerFinderTests.FindCallers_Should_List_A_Process_The_Read_Did_Not_Return` |
 | TC-U-36 | The site default culture is read once for data binding and Sub-agents | `DataBindingDbLocalizerTests.Validate_Should_*Default_Culture*` (through `PrimaryCultureReader`) |
+| TC-U-37 | get-sub-agent reads one Sub-agent whole: prompt, description, writable, typed inputs and outputs | `SubAgentReaderTests.Get_Should_Read_One_SubAgent_With_Prompt_And_Parameters` |
+| TC-U-38 | A product Sub-agent reads as not writable, with its replacements and the values in effect | `SubAgentReaderTests.Get_Should_Report_A_Product_SubAgent_And_Its_Replacements` |
+| TC-U-39 | A code that is another schema, none, or a Prompt agents Sub-agent is refused; a code with a filter is refused before any read | `SubAgentReaderTests.Get_Should_Refuse_A_Code_That_Is_Not_A_Workflows_SubAgent`, `Get_Should_Refuse_A_Code_With_A_Filter` |
+| TC-U-40 | The list: Workflows only, sorted, replaced-in packages, no parameter reads; search (any culture), package and status filters; unknown status refused | `SubAgentReaderTests.Get_Should_List_Workflows_SubAgents`, `Get_Should_Filter_The_List`, `Get_Should_Refuse_An_Unknown_Status` |
+| TC-U-41 | get-sub-agent CLI and MCP tool: mapping, refusals, redacted failures, curated contract, long tail, read-only baseline | `SubAgentCommandsTests.GetSubAgent_*`, `SubAgentToolsTests.GetSubAgent_*`, `SubAgentToolsTests.ToolContract_Should_Describe_GetSubAgent`, `McpProfileGatingTests`, `DurableInvocationGateCompletenessTests` |
+| TC-U-42 | An invalid code (`%`, `_`, over 41 characters) is refused before the LIKE read of `SysSchema` | `SubAgentReaderTests.Get_Should_Refuse_An_Invalid_Code_Before_Reading` |
+| TC-U-43 | The CopilotIntent row is matched by `Id` even when the entity drops the filter; a missing row and replacements without a root are refused with what they are; a listed Sub-agent without a root is not writable | `SubAgentReaderTests.Get_Should_Take_The_Row_Of_The_SubAgent_When_The_Id_Filter_Is_Dropped`, `Get_Should_Refuse_When_The_Intent_Row_Is_Missing`, `Get_Should_Name_Replacements_Without_A_Root`, `Get_Should_List_A_SubAgent_Without_A_Root_As_Not_Writable` |
+| TC-U-44 | The MCP list is cut to the inline reply budget with a notice; a list that fits and one Sub-agent are not cut | `SubAgentToolsTests.GetSubAgent_Should_Cut_A_List_Over_The_Reply_Budget`, `GetSubAgent_Should_Not_Cut_A_Reply_That_Fits` |
 
 ## MCP e2e (clio.mcp.e2e, `McpE2E.Sandbox`)
 
 | ID | What | Test |
 |---|---|---|
 | TC-E-01 | Refusals through clio-run write nothing (bad prefix, bare Text, product package) | `SubAgentToolE2ETests.CreateSubAgent_Should_Refuse_Before_Writing` |
-| TC-E-02 | Create, read-back, element list, modify (prompt, inputs), deactivate; cleanup | `SubAgentToolE2ETests.SubAgent_Should_Be_Created_Changed_And_Deactivated` |
+| TC-E-02 | Create, read-back, element list, modify (prompt, inputs), get-sub-agent by code and by caption search, deactivate; cleanup | `SubAgentToolE2ETests.SubAgent_Should_Be_Created_Changed_And_Deactivated` |
+| TC-E-03 | get-sub-agent lists (sorted, status filter) and refuses an unknown code and status; writes nothing | `SubAgentToolE2ETests.GetSubAgent_Should_List_And_Refuse` |
 
 ## Manual QA
 

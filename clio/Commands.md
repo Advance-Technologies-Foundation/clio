@@ -351,6 +351,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`create-sub-agent`](docs/commands/create-sub-agent.md) - Create a Workflows-mode Creatio.ai Sub-agent in a writable package
 <a id="modify-sub-agent"></a>
 - [`modify-sub-agent`](docs/commands/modify-sub-agent.md) - Change a Workflows-mode Creatio.ai Sub-agent and list the processes that call it
+<a id="get-sub-agent"></a>
+- [`get-sub-agent`](docs/commands/get-sub-agent.md) - Read a Workflows-mode Creatio.ai Sub-agent by code, or list Sub-agents
 <a id="alm-deploy"></a>
 <a id="deploy"></a>
 - [`alm-deploy`](docs/commands/alm-deploy.md) - Deploy a package to Creatio, `deploy`

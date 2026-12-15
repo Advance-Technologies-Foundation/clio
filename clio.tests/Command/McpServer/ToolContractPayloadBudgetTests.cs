@@ -241,6 +241,9 @@ public sealed class ToolContractPayloadBudgetTests {
 	// environment."), link-from-repository-by-env-package-path ("... by path."), link-from-repository-unlocked ("Links
 	// unlocked repository packages.") and the update/delete entity/page business rules ("Updates entity business
 	// rules." and the like). Measured 18657, 31 under.
+	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
+	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
+	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes

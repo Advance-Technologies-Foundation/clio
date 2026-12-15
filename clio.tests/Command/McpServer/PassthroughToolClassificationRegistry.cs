@@ -372,6 +372,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["get-schema"] = PassthroughClassification.NotApplicable,
 			["get-schema-name-prefix"] = PassthroughClassification.NotApplicable,
 			["get-sql-schema"] = PassthroughClassification.NotApplicable,
+			["get-sub-agent"] = PassthroughClassification.NotApplicable,
 			["get-sys-setting"] = PassthroughClassification.NotApplicable,
 			["get-target-package"] = PassthroughClassification.NotApplicable,
 			["place-section-in-workplace"] = PassthroughClassification.NotApplicable,

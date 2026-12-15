@@ -100,7 +100,7 @@ public sealed record ModifySubAgentArgs(
 	string Caption = null,
 
 	[property: JsonPropertyName("prompt")]
-	[property: Description("New prompt; empty is refused")]
+	[property: Description("The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused")]
 	string Prompt = null,
 
 	[property: JsonPropertyName("description")]
@@ -162,7 +162,10 @@ public sealed record SubAgentParameterView(
 	[property: JsonPropertyName("type")] string Type,
 	[property: JsonPropertyName("caption")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	string Caption = null);
+	string Caption = null,
+	[property: JsonPropertyName("description")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Description = null);
 
 /// <summary>
 /// The replacement a change of a product Sub-agent saved, as the Sub-agent page saves one: a diff in a writable
@@ -193,3 +196,91 @@ public sealed record SubAgentCaller(
 	bool? Active,
 	[property: JsonPropertyName("writable")] bool Writable,
 	[property: JsonPropertyName("elements")] IReadOnlyList<string> Elements);
+
+/// <summary>Arguments of <c>get-sub-agent</c>: a code reads one Sub-agent, no code lists them.</summary>
+public sealed record GetSubAgentArgs(
+	[property: JsonPropertyName("environment-name")]
+	[property: Description(McpToolDescriptions.EnvironmentName)]
+	[property: Required]
+	string EnvironmentName,
+
+	[property: JsonPropertyName("code")]
+	[property: Description("Code of a Workflows Sub-agent: returns it whole, its prompt and parameters included. Omit it to list Sub-agents")]
+	string Code = null,
+
+	[property: JsonPropertyName("search")]
+	[property: Description("List only: text the code or a caption, in any culture, contains (case ignored)")]
+	string Search = null,
+
+	[property: JsonPropertyName("package-name")]
+	[property: Description("List only: Sub-agents in this package or replaced in it")]
+	string PackageName = null,
+
+	[property: JsonPropertyName("status")]
+	[property: Description("List only: Active, InDevelopment or Deactivated")]
+	string Status = null) {
+	/// <summary>Gets the arguments the contract does not define; they are refused, not ignored.</summary>
+	[JsonExtensionData] public Dictionary<string, JsonElement> ExtensionData { get; init; }
+}
+
+/// <summary>The answer of <c>get-sub-agent</c>.</summary>
+public sealed record SubAgentReadResult(
+	[property: JsonPropertyName("success")] bool Success,
+	[property: JsonPropertyName("error")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Error = null,
+	[property: JsonPropertyName("sub-agent")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	SubAgentDetails SubAgent = null,
+	[property: JsonPropertyName("sub-agents")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<SubAgentSummary> SubAgents = null,
+	[property: JsonPropertyName("notices")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string> Notices = null);
+
+/// <summary>One Sub-agent with the values in effect: what <c>modify-sub-agent</c> merges into.</summary>
+/// <param name="Code">The code.</param>
+/// <param name="UId">The UId of the Sub-agent (the product one when it is replaced).</param>
+/// <param name="Package">The package that holds it.</param>
+/// <param name="Writable">Whether it changes in its own package; otherwise a change needs <c>package-name</c>.</param>
+/// <param name="Caption">The caption in effect.</param>
+/// <param name="Status">Active, InDevelopment or Deactivated.</param>
+/// <param name="Mode">Always Workflows.</param>
+/// <param name="Description">The description the model reads.</param>
+/// <param name="Prompt">The prompt in effect.</param>
+/// <param name="Inputs">The inputs with type, caption and description.</param>
+/// <param name="Outputs">The outputs with type, caption and description.</param>
+/// <param name="Replacements">The replacements of a product Sub-agent, by package.</param>
+public sealed record SubAgentDetails(
+	[property: JsonPropertyName("code")] string Code,
+	[property: JsonPropertyName("uid")] string UId,
+	[property: JsonPropertyName("package")] string Package,
+	[property: JsonPropertyName("writable")] bool Writable,
+	[property: JsonPropertyName("caption")] string Caption,
+	[property: JsonPropertyName("status")] string Status,
+	[property: JsonPropertyName("mode")] string Mode,
+	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("prompt")] string Prompt,
+	[property: JsonPropertyName("inputs")] IReadOnlyList<SubAgentParameterView> Inputs,
+	[property: JsonPropertyName("outputs")] IReadOnlyList<SubAgentParameterView> Outputs,
+	[property: JsonPropertyName("replacements")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<SubAgentPackageRef> Replacements = null);
+
+/// <summary>One Sub-agent in a list: enough to choose it, no prompt and no parameters.</summary>
+public sealed record SubAgentSummary(
+	[property: JsonPropertyName("code")] string Code,
+	[property: JsonPropertyName("caption")] string Caption,
+	[property: JsonPropertyName("status")] string Status,
+	[property: JsonPropertyName("package")] string Package,
+	[property: JsonPropertyName("writable")] bool Writable,
+	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("replaced-in")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<string> ReplacedIn = null);
+
+/// <summary>A replacement of a product Sub-agent.</summary>
+public sealed record SubAgentPackageRef(
+	[property: JsonPropertyName("uid")] string UId,
+	[property: JsonPropertyName("package")] string Package);

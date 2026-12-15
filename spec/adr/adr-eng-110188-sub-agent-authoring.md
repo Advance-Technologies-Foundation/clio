@@ -65,6 +65,23 @@ is a success with a notice, otherwise the outcome is reported as unknown, not re
 The culture captions are written in must be an active `SysCulture`: the designer keeps a value in any culture name,
 where no user sees it.
 
+## D9 - A read goes through DataService, never the designer
+
+`get-sub-agent` reads `SysSchema` (package, replacements), `CopilotIntent` by `Id` (caption, status, description,
+prompt in effect), `CopilotIntentParameter` filtered by the Sub-agent, and `SysLocalizableValue` for a search in
+every culture. The designer's `GetSchema` would give the same data in one call, but it writes a rights row for a
+product Sub-agent every time, and a read is called far more often than a change. The virtual entities ignore a
+`Code` filter and return no parameter rows without the Sub-agent filter, so the code is resolved to its `Id` through
+`SysSchema` first, and the `CopilotIntent` row is still matched by `Id` in clio in case the filter is dropped too.
+The code must pass the code rule before that read: the `SysSchema` read filters with "contains", and the platform
+does not escape LIKE wildcards. The list has no prompt and no parameters: the parameter entity answers one Sub-agent
+per read. The MCP tool cuts a list over `McpResultSize.InlineReplyBudgetBytes` with a notice; one Sub-agent is never
+cut, since modify-sub-agent replaces its prompt whole. The DataService reads both the designer and the reader use live
+in `SubAgentSchemaRows`, so the reader never depends on the designer class.
+
+Rejected: a read in `modify-sub-agent` (a dry run) - it would still pass through `GetSchema`; and one tool per mode
+(`list-sub-agents` + `get-sub-agent`) - one more line in the tool index, already at its byte budget.
+
 ## Consequences
 
 - A change of a product Sub-agent still leaves one platform rights row per `GetSchema` (platform defect).

@@ -36,6 +36,11 @@ fits, the user builds it by hand in the Creatio.ai sub-agents section. A Sub-age
   `SysSchema.Checksum`; an unreadable process is listed (fail closed).
 - R9: the answer reads the Sub-agent back (code, UId, package, caption, status, mode, inputs, outputs) with a bounded
   retry, since `GetSchema` right after a save can fail on a fresh stand.
+- R12: `get-sub-agent` reads one Workflows Sub-agent by code with the values in effect (package, writable, caption,
+  status, description, prompt, inputs and outputs with type, caption and description, replacements), or lists them
+  filtered by search (code or a caption in any culture), package and status. It reads through DataService only:
+  `prompt`, `description`, `inputs` and `outputs` of `modify-sub-agent` replace the stored ones whole, and isolated
+  agent runs spent 27 of 122 calls guessing that read with ESQ (2026-12-15).
 - R10: no Prompt agents mode, no Agents, no delete, no feature toggle; design follows the GenAI toggles' defaults.
 - R11: CLI help, Markdown docs, `Commands.md`, WikiAnchors, MCP long-tail tools with curated contracts, facts,
   capability map, unit and MCP e2e coverage; guidance in clio-knowledge (separate PR).

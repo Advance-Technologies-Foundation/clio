@@ -60,7 +60,7 @@ public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver) {
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Changes a Workflows Sub-agent. The Creatio.ai Sub-agent is found by code; changes caption, prompt, description, status, inputs or outputs. The stored Sub-agent is read, only the fields sent are changed, and the whole Sub-agent is saved, so its Where to use, LLM model, JSON response schema and other settings stay. inputs and outputs are complete lists: a stored parameter left out is removed, [] removes all, an omitted list keeps them; a listed parameter without type keeps its stored type.
+				 Changes a Workflows Sub-agent. The Creatio.ai Sub-agent is found by code; changes caption, prompt, description, status, inputs or outputs. The stored Sub-agent is read, only the fields sent are changed, and the whole Sub-agent is saved, so its Where to use, LLM model, JSON response schema and other settings stay. prompt and description replace the stored text whole, and inputs and outputs are complete lists: a stored parameter left out is removed, [] removes all, an omitted list keeps them; a listed parameter without type keeps its stored type. Read the Sub-agent with get-sub-agent first.
 
 				 A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a replacement in the writable package-name (an existing replacement there is updated), which every caller then runs, and which makes that package depend on the product package. When the change touches inputs or outputs, deactivates the Sub-agent or goes through a replacement, the answer lists every process version that calls it (package, version, active, writable), so the callers can be checked with describe-business-process and re-synced. Caption, In development and list rules are those of create-sub-agent.
 				 """)]
@@ -75,7 +75,40 @@ public sealed class ModifySubAgentTool(IToolCommandResolver commandResolver) {
 			designer => designer.Modify(args));
 }
 
-/// <summary>Resolves the environment's Sub-agent designer and turns a failure into the tool's answer.</summary>
+/// <summary>Reads a Workflows-mode Creatio.ai Sub-agent by code, or lists them, without touching the designer.</summary>
+[McpServerToolType]
+public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
+
+	internal const string ToolName = "get-sub-agent";
+
+	internal const string ValidHint = "Valid: environment-name, code, search, package-name, status.";
+
+	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+	[McpToolExecution(
+		Location = McpToolExecutionLocation.Worker,
+		Lifetime = McpToolExecutionLifetime.PerCall,
+		OperationFamily = McpToolOperationFamily.None,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		RequiresClientRequests = McpToolClientRequests.None,
+		SharedFileResource = McpToolSharedFileResource.None)]
+	[Description("""
+				 Reads Workflows Sub-agents. With code, returns one Creatio.ai Sub-agent with the values in effect: caption, status, package, whether it is writable, description, prompt, and inputs and outputs with type, caption and description; a product Sub-agent also lists its replacements. Read it before modify-sub-agent, whose prompt, description, inputs and outputs replace the stored ones whole.
+
+				 Without code, lists the Workflows Sub-agents (code, caption, status, package, writable, description), filtered by search (text the code or a caption in any culture contains), package-name and status. Reads through DataService only, never through the Sub-agent designer, so it writes nothing.
+				 """)]
+	/// <summary>Reads a Sub-agent or lists them in the environment the arguments name.</summary>
+	/// <param name="args">The code, or the list filters.</param>
+	/// <returns>The Sub-agent, the list, or why nothing was read.</returns>
+	public SubAgentReadResult GetSubAgent(
+		[Description("Parameters: environment-name (required); code, or the list filters search, package-name, status (optional)")]
+		[Required]
+		GetSubAgentArgs args) =>
+		SubAgentToolRunner.Run<ISubAgentReader, SubAgentReadResult>(commandResolver, args?.EnvironmentName,
+			args?.ExtensionData, ValidHint, reader => SubAgentReplyBudget.Fit(reader.Get(args)),
+			error => new SubAgentReadResult(false, error));
+}
+
+/// <summary>Resolves the environment's Sub-agent service and turns a failure into the tool's answer.</summary>
 internal static class SubAgentToolRunner {
 
 	/// <summary>Spellings agents use for the code, answered with a rename hint rather than bound.</summary>
@@ -87,15 +120,22 @@ internal static class SubAgentToolRunner {
 	/// <summary>Refuses unknown arguments, resolves the designer for the environment and runs the action.</summary>
 	internal static SubAgentResult Run(IToolCommandResolver resolver, string environmentName,
 		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint,
-		Func<ISubAgentDesigner, SubAgentResult> action) {
+		Func<ISubAgentDesigner, SubAgentResult> action) =>
+		Run(resolver, environmentName, extensionData, validHint, action, error => new SubAgentResult(false, error));
+
+	/// <summary>Refuses unknown arguments, resolves the service for the environment and runs the action.</summary>
+	/// <param name="failed">The answer for a refusal or a failure, from the redacted message.</param>
+	internal static TResult Run<TService, TResult>(IToolCommandResolver resolver, string environmentName,
+		IReadOnlyDictionary<string, JsonElement> extensionData, string validHint, Func<TService, TResult> action,
+		Func<string, TResult> failed) {
 		try {
 			WebServiceToolRunner.RejectUnknownArguments(extensionData, validHint, CodeAliases);
 			if (string.IsNullOrWhiteSpace(environmentName)) {
 				throw new ArgumentException("environment-name is required.");
 			}
-			return action(resolver.Resolve<ISubAgentDesigner>(new EnvironmentOptions { Environment = environmentName }));
+			return action(resolver.Resolve<TService>(new EnvironmentOptions { Environment = environmentName }));
 		} catch (Exception exception) {
-			return new SubAgentResult(false, SensitiveErrorTextRedactor.Redact(exception.Message));
+			return failed(SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
 	}
 }

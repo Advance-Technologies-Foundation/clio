@@ -126,8 +126,8 @@ public sealed class SubAgentDesignerTests {
 
 	private static JsonObject IntentRow(string code, Guid status, Guid? mode = null, Guid? id = null) => new() {
 		["Id"] = (id ?? Guid.NewGuid()).ToString(), ["Code"] = code,
-		["Type"] = Lookup(Clio.Command.SubAgentDesigner.SubAgentDesigner.SkillTypeId),
-		["Mode"] = Lookup(mode ?? Clio.Command.SubAgentDesigner.SubAgentDesigner.WorkflowsModeId),
+		["Type"] = Lookup(SubAgentSchemaRows.SkillTypeId),
+		["Mode"] = Lookup(mode ?? SubAgentSchemaRows.WorkflowsModeId),
 		["Status"] = Lookup(status)
 	};
 

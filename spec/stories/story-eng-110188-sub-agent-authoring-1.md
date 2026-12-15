@@ -37,6 +37,8 @@ a process can call a Sub-agent without anyone building it by hand first
 - AC7: In development is saved with the notice when `CanDevelopAISkills` is missing (TC-U-09, TC-U-10).
 - AC8: no Prompt agents mode and no Agents (TC-U-11, TC-U-15).
 - AC9: callers listed on inputs/outputs change, deactivation and every replacement (TC-U-16, TC-U-17, TC-U-21..TC-U-24).
+- AC11: `get-sub-agent` reads a Sub-agent by code (prompt, parameters, writable, replacements) or lists them by
+  search, package and status, through DataService only (TC-U-37..TC-U-41, TC-E-02, TC-E-03).
 - AC10: CLI help, docs, `Commands.md`, MCP unit and e2e coverage; guidance in clio-knowledge (TC-U-25..TC-U-28,
   TC-E-01, TC-E-02).
 

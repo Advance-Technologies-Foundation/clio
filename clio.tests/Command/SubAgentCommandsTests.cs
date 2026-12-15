@@ -13,19 +13,23 @@ namespace Clio.Tests.Command;
 internal sealed class SubAgentCommandsTests : BaseCommandTests<CreateSubAgentOptions> {
 
 	private ISubAgentDesigner _designer;
+	private ISubAgentReader _reader;
 	private ILogger _logger;
 
 	protected override void AdditionalRegistrations(IServiceCollection containerBuilder) {
 		base.AdditionalRegistrations(containerBuilder);
 		_designer = Substitute.For<ISubAgentDesigner>();
+		_reader = Substitute.For<ISubAgentReader>();
 		_logger = Substitute.For<ILogger>();
 		containerBuilder.AddSingleton(_designer);
+		containerBuilder.AddSingleton(_reader);
 		containerBuilder.AddSingleton(_logger);
 	}
 
 	[TearDown]
 	public override void TearDown() {
 		_designer.ClearReceivedCalls();
+		_reader.ClearReceivedCalls();
 		_logger.ClearReceivedCalls();
 		base.TearDown();
 	}
@@ -86,5 +90,41 @@ internal sealed class SubAgentCommandsTests : BaseCommandTests<CreateSubAgentOpt
 		exitCode.Should().Be(1, because: "the designer refused the change");
 		_designer.Received(1).Modify(Arg.Is<ModifySubAgentArgs>(args => args.PackageName == "Custom"
 			&& args.Status == "Deactivated" && args.Inputs.Count == 0 && args.Outputs == null));
+	}
+
+	[Test]
+	[Description("get-sub-agent maps the code and the list filters onto the reader's arguments, prints the answer and exits 0 on success.")]
+	public void GetSubAgent_Should_Map_Options_And_Print_The_Answer() {
+		// Arrange
+		GetSubAgentCommand command = Container.GetRequiredService<GetSubAgentCommand>();
+		_reader.Get(Arg.Any<GetSubAgentArgs>()).Returns(new SubAgentReadResult(true,
+			SubAgents: [new SubAgentSummary("UsrX", "X", "Active", "Custom", true, "D")]));
+		var options = new GetSubAgentOptions {
+			Environment = "dev", Search = "address", PackageName = "Custom", Status = "Active"
+		};
+
+		// Act
+		int exitCode = command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(0, because: "the list was read");
+		_reader.Received(1).Get(Arg.Is<GetSubAgentArgs>(args => args.EnvironmentName == "dev" && args.Code == null
+			&& args.Search == "address" && args.PackageName == "Custom" && args.Status == "Active"));
+		_logger.Received(1).WriteLine(Arg.Is<string>(text => text.Contains("\"sub-agents\"") && text.Contains("UsrX")));
+	}
+
+	[Test]
+	[Description("get-sub-agent prints a reader failure as the JSON answer and exits 1.")]
+	public void GetSubAgent_Should_Print_A_Failure_And_Exit_1() {
+		// Arrange
+		GetSubAgentCommand command = Container.GetRequiredService<GetSubAgentCommand>();
+		_reader.Get(Arg.Any<GetSubAgentArgs>()).Returns(_ => throw new System.Threading.Tasks.TaskCanceledException("timed out"));
+
+		// Act
+		int exitCode = command.Execute(new GetSubAgentOptions { Environment = "dev", Code = "UsrX" });
+
+		// Assert
+		exitCode.Should().Be(1, because: "nothing was read");
+		_logger.Received(1).WriteLine(Arg.Is<string>(text => text.Contains("\"success\": false") && text.Contains("timed out")));
 	}
 }

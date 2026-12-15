@@ -497,6 +497,7 @@ public class BindingsModule {
 		services.AddTransient<UpdateSysSettingDefinitionCommand>();
 		services.AddTransient<CreateSubAgentCommand>();
 		services.AddTransient<ModifySubAgentCommand>();
+		services.AddTransient<GetSubAgentCommand>();
 		services.AddTransient<IPrintableFiles, PrintableFiles>();
 		services.AddTransient<IPrintableTemplateUploader, PrintableTemplateUploader>();
 		services.AddTransient<IPrintableTemplateDownloader, PrintableTemplateDownloader>();
@@ -1155,6 +1156,7 @@ public class BindingsModule {
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerCache, Clio.Command.SubAgentDesigner.SubAgentCallerCache>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerFinder, Clio.Command.SubAgentDesigner.SubAgentCallerFinder>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesigner, Clio.Command.SubAgentDesigner.SubAgentDesigner>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentReader, Clio.Command.SubAgentDesigner.SubAgentReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlParser, Clio.Command.WebServiceDesigner.WsdlParser>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlReader, Clio.Command.WebServiceDesigner.WsdlReader>();
 		services.AddTransient<Clio.Common.ObjectRights.IObjectRightsReader, Clio.Common.ObjectRights.RightManagementServiceClient>();

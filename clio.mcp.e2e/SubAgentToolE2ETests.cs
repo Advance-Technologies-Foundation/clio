@@ -16,9 +16,9 @@ using ModelContextProtocol.Protocol;
 namespace Clio.Mcp.E2E;
 
 /// <summary>
-/// create-sub-agent and modify-sub-agent through the real clio MCP server (long-tail tools). The writing test creates
-/// one Sub-agent with a unique code in Custom, changes it, deactivates it and deletes it; the refusal test writes
-/// nothing.
+/// create-sub-agent, modify-sub-agent and get-sub-agent through the real clio MCP server (long-tail tools). The
+/// writing test creates one Sub-agent with a unique code in Custom, reads it, changes it, deactivates it and deletes
+/// it; the refusal and list tests write nothing.
 /// </summary>
 [TestFixture]
 [Category("McpE2E.Sandbox")]
@@ -29,6 +29,7 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 
 	private const string CreateToolName = CreateSubAgentTool.ToolName;
 	private const string ModifyToolName = ModifySubAgentTool.ToolName;
+	private const string GetToolName = GetSubAgentTool.ToolName;
 	private const string Package = "Custom";
 
 	[Test]
@@ -65,8 +66,46 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[AllureTag(GetToolName)]
+	[AllureName("get-sub-agent lists Workflows Sub-agents and refuses a code that is none")]
+	[AllureDescription("Lists the Sub-agents, filters them by status, and verifies an unknown code and an unknown status are refused; nothing is written.")]
+	[Description("Lists the Sub-agents, filters them by status, and verifies an unknown code and an unknown status are refused; nothing is written.")]
+	public async Task GetSubAgent_Should_List_And_Refuse() {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(requireDestructiveOptIn: false);
+
+		// Act
+		SubAgentReadResult all = await AllureApi.Step("List every Workflows Sub-agent",
+			() => GetAsync(arrangeContext, []));
+		SubAgentReadResult active = await AllureApi.Step("List the Active ones",
+			() => GetAsync(arrangeContext, new Dictionary<string, object?> { ["status"] = "Active" }));
+		SubAgentReadResult unknown = await AllureApi.Step("Read a code nobody uses",
+			() => GetAsync(arrangeContext, new Dictionary<string, object?> { ["code"] = NewCode() }));
+		SubAgentReadResult badStatus = await AllureApi.Step("List with a status that does not exist",
+			() => GetAsync(arrangeContext, new Dictionary<string, object?> { ["status"] = "Published" }));
+
+		// Assert
+		AllureApi.Step("Assert the lists", () => {
+			all.Success.Should().BeTrue(because: $"the list is read through DataService: {all.Error}");
+			all.SubAgents.Should().NotBeNull(because: "a call without code lists");
+			all.SubAgents!.Select(item => item.Code).Should().BeInAscendingOrder(StringComparer.OrdinalIgnoreCase,
+				because: "the list is sorted by code");
+			all.SubAgents.Should().OnlyContain(item => !string.IsNullOrEmpty(item.Code) && item.Status != null,
+				because: "every listed Sub-agent has a code and a status");
+			active.SubAgents.Should().OnlyContain(item => item.Status == "Active", because: "the status filter applies");
+			active.SubAgents!.Count.Should().BeLessThanOrEqualTo(all.SubAgents.Count, because: "a filter only narrows");
+		});
+		AllureApi.Step("Assert the refusals", () => {
+			unknown.Success.Should().BeFalse(because: "no Sub-agent has the code");
+			unknown.Error.Should().Contain("No Sub-agent has the code", because: "the refusal says the code is unknown");
+			badStatus.Error.Should().Contain("Active, InDevelopment, Deactivated", because: "the refusal lists the statuses");
+		});
+	}
+
+	[Test]
 	[AllureTag(CreateToolName)]
 	[AllureTag(ModifyToolName)]
+	[AllureTag(GetToolName)]
 	[AllureName("create-sub-agent creates a Workflows Sub-agent that modify-sub-agent changes and deactivates")]
 	[AllureDescription("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, deactivates it and deletes it.")]
 	[Description("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, deactivates it and deletes it.")]
@@ -93,6 +132,12 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 						new Dictionary<string, object?> { ["name"] = "Rows" },
 						new Dictionary<string, object?> { ["name"] = "Country", ["type"] = "LongText" }
 					}
+				}));
+			SubAgentReadResult read = await AllureApi.Step("Read the changed Sub-agent",
+				() => GetAsync(arrangeContext, new Dictionary<string, object?> { ["code"] = code }));
+			SubAgentReadResult found = await AllureApi.Step("Find it by its caption",
+				() => GetAsync(arrangeContext, new Dictionary<string, object?> {
+					["search"] = caption.ToUpperInvariant(), ["package-name"] = Package
 				}));
 			SubAgentResult deactivated = await AllureApi.Step("Deactivate the Sub-agent",
 				() => ModifyAsync(arrangeContext,
@@ -123,6 +168,21 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 					because: "listed inputs stay and the new one is added");
 				extended.Callers.Should().NotBeNull(because: "a changed input set lists the callers");
 			});
+			AllureApi.Step("Assert get-sub-agent reads what was saved", () => {
+				read.Success.Should().BeTrue(because: $"the Sub-agent exists: {read.Error}");
+				read.SubAgent!.Prompt.Should().Be("New prompt", because: "the read shows the prompt in effect");
+				read.SubAgent.Writable.Should().BeTrue(because: "Custom is writable");
+				read.SubAgent.Caption.Should().Be(caption, because: "the read shows the caption the create saved");
+				read.SubAgent.Description.Should().Be("clio e2e Sub-agent.",
+					because: "the read shows the description modify-sub-agent would replace whole");
+				read.SubAgent.Inputs.Select(input => $"{input.Name}:{input.Type}").Should().Equal(
+					["FullAddress:MaxSizeText", "Rows:CompositeObjectList", "Country:LongText"],
+					because: "the read shows every stored input with its type");
+				read.SubAgent.Outputs.Select(output => output.Name).Should().Equal(["Zip"],
+					because: "the outputs were not changed");
+				found.SubAgents.Should().ContainSingle(item => item.Code == code,
+					because: "the search matches the caption, case ignored, in the package named");
+			});
 			AllureApi.Step("Assert the deactivation", () => {
 				deactivated.SubAgent!.Status.Should().Be("Deactivated", because: "the status was changed");
 				deactivated.Callers.Should().NotBeNull(because: "a deactivation lists the callers");
@@ -148,7 +208,14 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 	private static Task<SubAgentResult> ModifyAsync(ArrangeContext arrangeContext, Dictionary<string, object?> args) =>
 		CallAsync(arrangeContext, ModifyToolName, args);
 
-	private static async Task<SubAgentResult> CallAsync(ArrangeContext arrangeContext, string toolName,
+	private static Task<SubAgentReadResult> GetAsync(ArrangeContext arrangeContext, Dictionary<string, object?> args) =>
+		CallAsync<SubAgentReadResult>(arrangeContext, GetToolName, args);
+
+	private static Task<SubAgentResult> CallAsync(ArrangeContext arrangeContext, string toolName,
+		Dictionary<string, object?> args) =>
+		CallAsync<SubAgentResult>(arrangeContext, toolName, args);
+
+	private static async Task<TResult> CallAsync<TResult>(ArrangeContext arrangeContext, string toolName,
 		Dictionary<string, object?> args) {
 		args["environment-name"] = arrangeContext.EnvironmentName;
 		IReadOnlyCollection<string> toolNames =
@@ -157,7 +224,7 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 		CallToolResult result = await arrangeContext.Session.CallToolAsync(toolName,
 			new Dictionary<string, object?> { ["args"] = args }, arrangeContext.CancellationTokenSource.Token);
 		result.IsError.Should().NotBeTrue(because: "a refusal is a structured result, not a transport error");
-		return EntitySchemaStructuredResultParser.Extract<SubAgentResult>(result);
+		return EntitySchemaStructuredResultParser.Extract<TResult>(result);
 	}
 
 	/// <summary>Deletes the scratch Sub-agent; a Sub-agent that cannot be deleted is left Deactivated.</summary>

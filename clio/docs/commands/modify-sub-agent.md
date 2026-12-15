@@ -22,7 +22,8 @@ clio modify-sub-agent -e dev --code SkillAddressSplitter --package-name Custom -
 | `--culture` | No | Culture the captions are written in: an active culture of the environment; default `en-US`. |
 | `-e`, `--environment` | Standard environment selection | Registered environment; standard URI/login/OAuth options also apply. |
 
-Pass at least one of the fields to change.
+Pass at least one of the fields to change. `--prompt`, `--description`, `--inputs` and `--outputs`
+replace the stored ones whole, so read the Sub-agent first with [`get-sub-agent`](get-sub-agent.md).
 
 ## How a change is saved
 

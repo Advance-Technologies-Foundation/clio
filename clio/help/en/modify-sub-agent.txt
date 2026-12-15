@@ -20,7 +20,8 @@ Usage:
                 default en-US.
 -e              Registered Creatio environment. Standard environment/authentication options apply.
 
-The stored Sub-agent is read, only what you pass changes, and the whole Sub-agent is saved, so Where to use,
+Read the Sub-agent first with get-sub-agent: prompt, description, inputs and outputs replace the stored ones
+whole. The stored Sub-agent is read, only what you pass changes, and the whole Sub-agent is saved, so Where to use,
 the LLM model and the JSON response schema stay. Types and the caption rule are those of create-sub-agent; a
 stored Text parameter keeps its type.
 
