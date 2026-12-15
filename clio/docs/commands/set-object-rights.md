@@ -315,7 +315,8 @@ clio set-object-rights --entity-schema-name UsrOrder --enable-operation-permissi
   verified, with a request to check the object with `get-object-rights` before retrying.
 - A save that reports an error — a timeout, for example — may still have been committed, so the object is read back:
   when it shows the planned change, the call succeeds with a warning; otherwise it fails and shows the object as read.
-  A save that got no answer — it did not answer in time, or the connection broke after the request went out — may
+  A save that got no usable answer — it did not answer in time, the connection broke after the request went out, or
+  an empty body or an error page came back, which a gateway can send after the service received the request — may
   even land after that read-back, so its failure says the change may still be applied: re-read the object with
   `get-object-rights` before retrying or reporting a failure.
 - The save is sent exactly once, whatever the retry settings, like the other clio writes: a transport retry of a

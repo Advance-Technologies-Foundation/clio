@@ -249,7 +249,7 @@ internal sealed class ObjectRightsPackageBinder(
 
 	// No answer came, or the answer does not say what the service did (a gateway's error page).
 	private static bool HasNoVerdict(Exception exception) =>
-		ObjectRightsSupport.LeavesOutcomeUnknown(exception) || exception is NoServiceVerdictException;
+		ObjectRightsSupport.LeavesOutcomeUnknown(exception);
 
 	// The editable package the binding goes to, or a refusal. A locked base package of a product object falls back to
 	// the CurrentPackageId package; a named package or an existing own binding is never replaced.
