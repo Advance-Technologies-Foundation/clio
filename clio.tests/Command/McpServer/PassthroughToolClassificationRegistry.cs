@@ -256,6 +256,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["add-package"] = PassthroughClassification.NotApplicable,
 			["add-package-dependency"] = PassthroughClassification.NotApplicable,
 			["check-auth-code-flow"] = PassthroughClassification.NotApplicable,
+			["check-operation-rights"] = PassthroughClassification.NotApplicable,
 			["check-theming-access"] = PassthroughClassification.NotApplicable,
 			["clear-browser-session"] = PassthroughClassification.NotApplicable,
 			["clear-redis-db-by-credentials"] = PassthroughClassification.NotApplicable,
