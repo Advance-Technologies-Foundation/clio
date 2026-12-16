@@ -35,7 +35,13 @@ LLM model, the JSON response schema and the captions of other cultures stay.
 `--inputs` and `--outputs` are complete lists: a stored parameter you leave out is removed, `[]`
 removes all, and an omitted option keeps them. A listed parameter is matched by name, ignoring case;
 without `type` it keeps its stored type, including `Text`, which a new parameter cannot take. A new
-parameter needs a type from the [create-sub-agent](create-sub-agent.md#parameter-types) list.
+parameter needs a type from the [create-sub-agent](create-sub-agent.md#parameter-types) list, and a name
+the Call Creatio.ai element uses is refused there too. A new parameter is captioned in every active
+culture.
+
+A Sub-agent that answers with a **JSON structure** (set on the Sub-agent page) has no outputs: every save
+clears the outputs sent. `--outputs` with any output is therefore refused for it, and nothing is saved;
+switch it to output parameters on the Sub-agent page first.
 
 ## Sub-agents in Creatio-maintained packages
 
@@ -64,6 +70,9 @@ is listed too, and so is a process the scan could not read. When the scan itself
 is still a success (the change is saved) and a notice says the callers are unknown, not none. Check
 each caller with `describe-business-process` and re-sync the writable ones; a
 deactivated Sub-agent sends its callers down their failure branch.
+
+Whether inputs or outputs changed is judged against the Sub-agent as the designer opens it right before
+the save, not against the `CopilotIntentParameter` rows, which can still show an earlier save.
 
 The platform keeps no index of these calls, so the scan reads process metadata. What each process
 calls is cached per environment under the clio cache folder (`sub-agent-callers`), keyed by the

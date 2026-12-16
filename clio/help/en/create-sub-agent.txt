@@ -15,12 +15,15 @@ Usage:
 --status        Active (default), InDevelopment or Deactivated.
 --inputs        JSON array [{"name":"FullAddress","type":"MaxSizeText","caption":"...","description":"..."}].
 --outputs       JSON array of outputs, as inputs; never a collection.
---culture       Culture the captions are written in: an active culture of the environment;
-                default en-US.
+--culture       Culture of the captions sent: an active culture of the environment; default en-US.
+                The caption and the parameter captions are written in every active culture.
 -e              Registered Creatio environment. Standard environment/authentication options apply.
 
 Types: Date, Time, DateTime, Guid, Boolean, LongText (up to 500 characters), MaxSizeText (unlimited),
 Integer, Float2, Money, and CompositeObjectList (inputs only). A bare "Text" is refused as ambiguous.
+A parameter name the Call Creatio.ai element uses, ignoring case, is refused: ExecutionStatus,
+ExecutionStatusId, ErrorMessage, WarningMessage, ResponseText, IntentSchemaUId, CopilotSessionId,
+CopilotRootSessionId and Files1, Files2, ...
 
 Every check runs before anything is written. A caption equal (trimmed, ignoring case) in any active culture
 to another Active or In development Workflows Sub-agent's is refused: two such Sub-agents with one caption

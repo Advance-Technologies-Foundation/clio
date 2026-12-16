@@ -318,7 +318,7 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
-	[Description("A create saves a Workflows Skill with the code, the caption in the given culture only, the prompt, description, status and typed parameters, and answers the Sub-agent as it reads back.")]
+	[Description("A create saves a Workflows Skill with the code, the caption in every active culture, the prompt, description, status and typed parameters, and answers the Sub-agent as it reads back.")]
 	public void Create_Should_Save_A_Workflows_SubAgent_And_Answer_The_Read_Back() {
 		// Act
 		SubAgentResult result = _sut.Create(CreateArgs());
@@ -330,13 +330,16 @@ public sealed class SubAgentDesignerTests {
 		saved["mode"]!.ToString().Should().Be("API", because: "API is the designer's Workflows mode");
 		saved["type"]!.ToString().Should().Be("Skill", because: "a Sub-agent is a Skill");
 		saved["status"]!.ToString().Should().Be("Active", because: "Active is the default status");
-		saved["caption"]!.AsArray().Should().ContainSingle(because: "the designer's default captions are dropped")
-			.Which!["value"]!.ToString().Should().Be("Address splitter", because: "the caption is written in en-US");
+		saved["caption"]!.AsArray().Select(item => $"{item!["cultureName"]}={item["value"]}").Should().Equal(
+			["en-US=Address splitter", "ru-RU=Address splitter"],
+			because: "the designer's default captions are replaced by the caption in every active culture");
+		saved["responseFormatJsonSchema"].Should().BeNull(because: "a new Sub-agent answers with its outputs");
 		JsonObject input = saved["inputParameters"]!.AsArray().Single()!.AsObject();
 		input["dataValueTypeUId"]!.ToString().Should().Be(MaxSizeText, because: "the type name resolves to its UId");
 		Guid.TryParse(input["uId"]!.ToString(), out _).Should().BeTrue(because: "a parameter without a UId is refused");
-		input["caption"]!.AsArray().Single()!["value"]!.ToString().Should().Be("FullAddress",
-			because: "a parameter without a caption is captioned with its name");
+		input["caption"]!.AsArray().Select(item => item!["value"]!.ToString()).Should().Equal(
+			["FullAddress", "FullAddress"],
+			because: "a parameter without a caption is captioned with its name, in every active culture");
 		saved["outputParameters"]!.AsArray().Single()!["dataValueTypeUId"]!.ToString().Should().Be(LongText,
 			because: "the page's own type name is accepted");
 		result.SubAgent.Mode.Should().Be("Workflows", because: "the answer reads the mode back");
@@ -459,6 +462,42 @@ public sealed class SubAgentDesignerTests {
 		result.Success.Should().BeTrue(because: "ru-RU is an active culture");
 		_saved.Single()["caption"]![0]!["cultureName"]!.ToString().Should().Be("ru-RU",
 			because: "the designer keeps a value only under the culture's own spelling");
+	}
+
+	[Test]
+	[Description("A create in a culture other than the connected user's still writes the caption in every active culture, the requested one first: the platform refuses a new schema whose caption lacks the user's culture.")]
+	public void Create_Should_Write_The_Caption_In_Every_Active_Culture() {
+		// Arrange
+		CreateSubAgentArgs args = CreateArgs(caption: "Разделитель адреса") with { Culture = "ru-RU" };
+
+		// Act
+		SubAgentResult result = _sut.Create(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "ru-RU is an active culture");
+		_saved.Single()["caption"]!.AsArray().Select(item => $"{item!["cultureName"]}={item["value"]}").Should().Equal(
+			["ru-RU=Разделитель адреса", "en-US=Разделитель адреса"],
+			because: "a caption only in ru-RU is refused as not filled in for an en-US user, and the inactive de-DE is skipped");
+	}
+
+	[Test]
+	[Description("A parameter named like a parameter of the Call Creatio.ai element or like its files slots, ignoring case, is refused before any designer call.")]
+	public void Create_Should_Refuse_Reserved_Parameter_Names() {
+		// Arrange
+		CreateSubAgentArgs args = CreateArgs(
+			inputs: [new SubAgentParameterArg("files1", "MaxSizeText")],
+			outputs: [new SubAgentParameterArg("ExecutionStatus", "LongText"),
+				new SubAgentParameterArg("errormessage", "LongText")]);
+
+		// Act
+		SubAgentResult result = _sut.Create(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a process could not call a Sub-agent with such a parameter");
+		result.Error.Should().Contain("input name 'files1' is reserved", because: "a files slot name is matched ignoring case")
+			.And.Contain("output name 'ExecutionStatus' is reserved", because: "the element has its own ExecutionStatus")
+			.And.Contain("output name 'errormessage' is reserved", because: "the element's names are matched ignoring case");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
 	}
 
 	[Test]
@@ -673,6 +712,48 @@ public sealed class SubAgentDesignerTests {
 		inputs[1]!["dataValueTypeUId"]!.ToString().Should().Be(LongText, because: "the new input takes the type given");
 		_callers.Received(1).FindCallers(Arg.Is<IReadOnlyCollection<Guid>>(uIds => uIds.Contains(StoredUId)));
 		result.Callers.Should().NotBeNull(because: "a changed parameter set puts the callers out of sync");
+	}
+
+	[Test]
+	[Description("The parameters before a change are taken from the schema the designer opened, not from CopilotIntentParameter rows that may still show an earlier save: removing an input those rows lack still lists the callers.")]
+	public void Modify_Should_List_Callers_When_The_Parameter_Rows_Lag_Behind() {
+		// Arrange
+		GivenStoredSubAgent();
+		_stored["inputParameters"]!.AsArray().Add(new JsonObject {
+			["uId"] = "e1111111-0000-4000-8000-000000000003", ["name"] = "Country", ["dataValueTypeUId"] = LongText,
+			["caption"] = new JsonArray(new JsonObject { ["cultureName"] = "en-US", ["value"] = "Country" })
+		});
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress")]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the input list is valid");
+		_saved.Single()["inputParameters"]!.AsArray().Should().ContainSingle(because: "Country was left out and is removed");
+		result.Callers.Should().NotBeNull(because: "the inputs changed although the stale rows show no Country");
+		_callers.ReceivedWithAnyArgs(1).FindCallers(default);
+	}
+
+	[Test]
+	[Description("Outputs sent to a Sub-agent that answers with a JSON structure are refused before the save, which would clear them and report success; one that answers with outputs takes them.")]
+	public void Modify_Should_Refuse_Outputs_For_A_SubAgent_That_Answers_With_A_Json_Structure() {
+		// Arrange
+		GivenStoredSubAgent();
+		var outputs = new List<SubAgentParameterArg> { new("City", "LongText") };
+
+		// Act
+		SubAgentResult refused = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Outputs: outputs));
+		_stored["responseFormatJsonSchema"] = null;
+		SubAgentResult saved = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Outputs: outputs));
+
+		// Assert
+		refused.Success.Should().BeFalse(because: "the platform drops outputs of a Sub-agent that answers with JSON");
+		refused.Error.Should().Contain("answers with a JSON structure", because: "the refusal says why the outputs are not kept");
+		saved.Success.Should().BeTrue(because: "a Sub-agent that answers with outputs keeps the outputs sent");
+		_saved.Should().ContainSingle(because: "only the second change is saved")
+			.Which!["outputParameters"]!.AsArray().Single()!["name"]!.ToString().Should().Be("City",
+				because: "the outputs sent replace the stored ones");
 	}
 
 	[Test]

@@ -32,6 +32,19 @@ internal static class SubAgentSchemaRows {
 	internal static readonly Regex NamePattern = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant,
 		TimeSpan.FromSeconds(1));
 
+	/// <summary>
+	/// The parameters the Call Creatio.ai user task declares (CrtCopilot); a Sub-agent parameter of one of these names,
+	/// ignoring case, makes the process tools refuse to call the Sub-agent.
+	/// </summary>
+	internal static readonly string[] ElementParameterNames = [
+		"ExecutionStatus", "ExecutionStatusId", "ErrorMessage", "WarningMessage", "ResponseText", "IntentSchemaUId",
+		"CopilotSessionId", "CopilotRootSessionId"
+	];
+
+	/// <summary>The element's files slots, <c>Files1</c>, <c>Files2</c>, ..., recognized ignoring case.</summary>
+	internal static readonly Regex FilesSlotPattern = new(@"^Files\d+$",
+		RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+
 	internal static readonly string[] SchemaColumns = [
 		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
 		"SysPackage.InstallType"

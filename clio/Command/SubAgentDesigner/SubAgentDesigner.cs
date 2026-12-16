@@ -109,9 +109,12 @@ public sealed class SubAgentDesigner(
 		if (cultureError is not null) {
 			return Refused(cultureError);
 		}
+		JsonArray caption = LocalizableInAll(cultures, culture, args.Caption.Trim());
 		if (status.IsListed) {
 			string conflict = CaptionConflict(code,
-				new Dictionary<string, List<string>> { [culture] = [args.Caption.Trim()] }, cultures, ReadCaptions(reader));
+				caption.OfType<JsonObject>().ToDictionary(item => item[CultureNameKey]!.ToString(),
+					item => new List<string> { item["value"]!.ToString() }, StringComparer.OrdinalIgnoreCase),
+				cultures, ReadCaptions(reader));
 			if (conflict is not null) {
 				return Refused(conflict);
 			}
@@ -119,7 +122,7 @@ public sealed class SubAgentDesigner(
 		Guid uId = Guid.NewGuid();
 		JsonObject schema = client.CreateNewSchema(package.UId, uId, cultures.Active);
 		schema["name"] = code;
-		schema[CaptionKey] = Localizable(culture, args.Caption.Trim());
+		schema[CaptionKey] = caption;
 		schema[PromptKey] = args.Prompt;
 		schema["intentDescription"] = args.Description;
 		schema["type"] = "Skill";
@@ -127,8 +130,10 @@ public sealed class SubAgentDesigner(
 		schema["mode"] = WorkflowsDesignerMode;
 		schema["usePageContext"] = false;
 		schema["useChatHistory"] = false;
-		schema[InputParametersKey] = ParametersOf(inputs, [], culture);
-		schema[OutputParametersKey] = ParametersOf(outputs, [], culture);
+		schema[InputParametersKey] = ParametersOf(inputs, [], cultures, culture);
+		schema[OutputParametersKey] = ParametersOf(outputs, [], cultures, culture);
+		// A new Sub-agent answers with its outputs, never with a JSON structure.
+		schema[ResponseFormatJsonSchemaKey] = null;
 		var notices = new List<string>();
 		try {
 			client.SaveSchema(schema);
@@ -215,18 +220,21 @@ public sealed class SubAgentDesigner(
 			return Refused(conflict);
 		}
 		JsonObject schema = client.GetSchema(root.UId, cultures.Active);
-		string redirectError = RedirectToTarget(schema, root, rows, target, replacement);
+		string redirectError = RedirectToTarget(schema, root, rows, target, replacement)
+			?? JsonStructureConflict(schema, root.Name, outputs);
 		if (redirectError is not null) {
 			return Refused(redirectError);
 		}
-		Merge(schema, args, culture, requestedStatus, inputs, outputs);
+		// The parameters before the change come from the schema the designer just opened: CopilotIntentParameter is
+		// served from the schema manager and can still show the parameters of an earlier save.
+		HashSet<string> signatureBefore = Signature(schema);
+		Merge(schema, args, cultures, culture, requestedStatus, inputs, outputs);
 		string saveError = SaveChange(schema);
 		if (saveError is not null) {
 			return Refused(saveError);
 		}
 		var change = new SavedChange(root, target, replacement, SavedSchemaUId(schema, root.UId), storedStatus,
-			finalStatus,
-			!Signature(Keep(stored, true), Keep(stored, false)).SetEquals(Signature(newInputs, newOutputs)),
+			finalStatus, !signatureBefore.SetEquals(Signature(schema)),
 			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList());
 		return Answer(change, schema, cultures, culture);
 	}
@@ -400,8 +408,8 @@ public sealed class SubAgentDesigner(
 		}
 	}
 
-	private static void Merge(JsonObject schema, ModifySubAgentArgs args, string culture, SubAgentStatus status,
-		List<PlannedParameter> inputs, List<PlannedParameter> outputs) {
+	private static void Merge(JsonObject schema, ModifySubAgentArgs args, SubAgentCultures cultures, string culture,
+		SubAgentStatus status, List<PlannedParameter> inputs, List<PlannedParameter> outputs) {
 		if (args.Caption is not null) {
 			schema[CaptionKey] = Overlay(schema[CaptionKey] as JsonArray, culture, args.Caption.Trim());
 		}
@@ -417,10 +425,10 @@ public sealed class SubAgentDesigner(
 		// A save without the mode turns the Sub-agent into a Prompt agents one; it is always sent.
 		schema["mode"] = WorkflowsDesignerMode;
 		if (inputs is not null) {
-			schema[InputParametersKey] = ParametersOf(inputs, Items(schema[InputParametersKey]), culture);
+			schema[InputParametersKey] = ParametersOf(inputs, Items(schema[InputParametersKey]), cultures, culture);
 		}
 		if (outputs is not null) {
-			schema[OutputParametersKey] = ParametersOf(outputs, Items(schema[OutputParametersKey]), culture);
+			schema[OutputParametersKey] = ParametersOf(outputs, Items(schema[OutputParametersKey]), cultures, culture);
 		}
 	}
 
@@ -534,8 +542,20 @@ public sealed class SubAgentDesigner(
 			errors.Add($"{kind} name '{item.Name}' must start with a letter and hold only letters, digits and _");
 			return null;
 		}
+		if (IsReservedName(name)) {
+			errors.Add($"{kind} name '{name}' is reserved: the Call Creatio.ai element has its own parameters "
+				+ $"{string.Join(", ", ElementParameterNames)} and Files<N> slots, ignoring case, so a process could not "
+				+ "call the Sub-agent. Choose another name");
+		}
 		return name;
 	}
+
+	/// <summary>
+	/// Whether the Call Creatio.ai element already has a parameter of the name, ignoring case: one the user task declares
+	/// or a files slot. The process tools refuse to call a Sub-agent that has a parameter of such a name.
+	/// </summary>
+	private static bool IsReservedName(string name) =>
+		ElementParameterNames.Contains(name, StringComparer.OrdinalIgnoreCase) || FilesSlotPattern.IsMatch(name);
 
 	/// <summary>The parameter's type: the one named, or the stored one when none is named; null when it is refused.</summary>
 	private static Guid? TypeOf(SubAgentParameterArg item, string name, StoredParameter existing, string kind,
@@ -596,24 +616,46 @@ public sealed class SubAgentDesigner(
 			.Select(parameter => new PlannedParameter(parameter.Name, parameter.Type, null, null))
 			.ToList();
 
-	private static HashSet<string> Signature(IEnumerable<PlannedParameter> inputs,
-		IEnumerable<PlannedParameter> outputs) =>
+	/// <summary>The names and types of a design schema's inputs and outputs, what a calling element is synced to.</summary>
+	private static HashSet<string> Signature(JsonObject schema) =>
 		[
-			.. inputs.Select(parameter => $"in:{parameter.Name}:{parameter.Type:D}"),
-			.. outputs.Select(parameter => $"out:{parameter.Name}:{parameter.Type:D}")
+			.. Items(schema[InputParametersKey]).Select(parameter => "in:" + ParameterSignature(parameter)),
+			.. Items(schema[OutputParametersKey]).Select(parameter => "out:" + ParameterSignature(parameter))
 		];
+
+	private static string ParameterSignature(JsonObject parameter) {
+		string type = parameter["dataValueTypeUId"]?.ToString();
+		return $"{parameter["name"]}:{(Guid.TryParse(type, out Guid uId) ? uId.ToString("D") : type)}";
+	}
+
+	/// <summary>
+	/// Why outputs cannot be saved: a Sub-agent that answers with a JSON structure (set on the Sub-agent page) has its
+	/// outputs cleared by every save, so outputs sent to it would be lost while the save reports success.
+	/// </summary>
+	private static string JsonStructureConflict(JsonObject schema, string code, List<PlannedParameter> outputs) {
+		bool answersWithJson = schema[ResponseFormatJsonSchemaKey] is JsonValue value
+			&& value.TryGetValue(out string content) && !string.IsNullOrEmpty(content);
+		return answersWithJson && outputs is { Count: > 0 }
+			? $"The Sub-agent '{code}' answers with a JSON structure, set on the Sub-agent page, so the platform keeps no "
+				+ "outputs for it and every save clears the outputs sent; nothing was saved. Leave outputs out, or switch "
+				+ "the Sub-agent to output parameters on the Sub-agent page first."
+			: null;
+	}
 
 	/// <summary>
 	/// The design-schema parameters: a stored one (matched by name, ignoring case) keeps its UId and the captions of
-	/// other cultures; a new one gets a new UId, its name as caption when none is given and an empty description.
+	/// other cultures; a new one gets a new UId, its caption (its name when none is given) in every active culture and
+	/// an empty description.
 	/// </summary>
 	private static JsonArray ParametersOf(IEnumerable<PlannedParameter> planned, IReadOnlyList<JsonObject> stored,
-		string culture) {
+		SubAgentCultures cultures, string culture) {
 		var result = new JsonArray();
 		foreach (PlannedParameter parameter in planned) {
 			JsonObject existing = stored.FirstOrDefault(item =>
 				string.Equals(item["name"]?.ToString(), parameter.Name, StringComparison.OrdinalIgnoreCase));
-			JsonObject item = existing is null ? NewParameter(parameter, culture) : (JsonObject)existing.DeepClone();
+			JsonObject item = existing is null
+				? NewParameter(parameter, cultures, culture)
+				: (JsonObject)existing.DeepClone();
 			item["name"] = parameter.Name;
 			item["dataValueTypeUId"] = parameter.Type.ToString("D");
 			if (existing is not null && !string.IsNullOrWhiteSpace(parameter.Caption)) {
@@ -631,11 +673,11 @@ public sealed class SubAgentDesigner(
 		return result;
 	}
 
-	private static JsonObject NewParameter(PlannedParameter parameter, string culture) {
+	private static JsonObject NewParameter(PlannedParameter parameter, SubAgentCultures cultures, string culture) {
 		string caption = parameter.Caption?.Trim();
 		return new JsonObject {
 			["uId"] = Guid.NewGuid().ToString(),
-			[CaptionKey] = Localizable(culture, string.IsNullOrEmpty(caption) ? parameter.Name : caption),
+			[CaptionKey] = LocalizableInAll(cultures, culture, string.IsNullOrEmpty(caption) ? parameter.Name : caption),
 			[DescriptionKey] = parameter.Description ?? string.Empty
 		};
 	}
@@ -711,6 +753,19 @@ public sealed class SubAgentDesigner(
 
 	private static JsonArray Localizable(string culture, string value) =>
 		[new JsonObject { [CultureNameKey] = culture, ["value"] = value }];
+
+	/// <summary>
+	/// A new caption in every active culture, the request's culture first. The platform checks a new schema's caption
+	/// in the connected user's culture only, with no fallback, so a caption in one other culture is refused as not
+	/// filled in; the next save copies a caption into every culture anyway.
+	/// </summary>
+	private static JsonArray LocalizableInAll(SubAgentCultures cultures, string culture, string value) {
+		var result = new JsonArray();
+		foreach (string name in cultures.Active.Prepend(culture).Distinct(StringComparer.OrdinalIgnoreCase)) {
+			result.Add(new JsonObject { [CultureNameKey] = name, ["value"] = value });
+		}
+		return result;
+	}
 
 	/// <summary>The captions with the culture's value replaced or added, the other cultures kept.</summary>
 	private static JsonArray Overlay(JsonArray captions, string culture, string value) {
