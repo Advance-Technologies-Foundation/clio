@@ -114,8 +114,8 @@ public sealed class SubAgentDesigner(
 		JsonArray caption = LocalizableInAll(cultures, culture, args.Caption.Trim());
 		if (status.IsListed) {
 			string conflict = CaptionConflict(code,
-				caption.OfType<JsonObject>().ToDictionary(item => item[CultureNameKey]!.ToString(),
-					item => new List<string> { item["value"]!.ToString() }, StringComparer.OrdinalIgnoreCase),
+				caption.OfType<JsonObject>().ToDictionary(item => item[CultureNameKey].ToString(),
+					item => new List<string> { item["value"].ToString() }, StringComparer.OrdinalIgnoreCase),
 				cultures, ReadCaptions(reader));
 			if (conflict is not null) {
 				return Refused(conflict);
@@ -195,8 +195,8 @@ public sealed class SubAgentDesigner(
 		}
 		SubAgentStatus storedStatus = SubAgentStatus.ById(DataServiceRow.Id(intent, StatusColumn));
 		// The request alone first: what depends on the stored parameters waits for the schema the designer opens.
-		CheckUniqueNames(PlanSent(args.Inputs, [], isInput: true, storedKnown: false, errors),
-			PlanSent(args.Outputs, [], isInput: false, storedKnown: false, errors), errors);
+		CheckUniqueNames(PlanParameters(args.Inputs, [], isInput: true, storedKnown: false, errors),
+			PlanParameters(args.Outputs, [], isInput: false, storedKnown: false, errors), errors);
 		ExplainReservedNames((args.Inputs ?? []).Concat(args.Outputs ?? []), errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
@@ -219,8 +219,13 @@ public sealed class SubAgentDesigner(
 		// The stored parameters come from the schema the designer just opened: CopilotIntentParameter is served from
 		// the schema manager and can still show the parameters, and their types, of an earlier save.
 		List<StoredParameter> stored = StoredParametersOf(schema);
-		List<PlannedParameter> inputs = PlanSent(args.Inputs, stored, isInput: true, storedKnown: true, errors);
-		List<PlannedParameter> outputs = PlanSent(args.Outputs, stored, isInput: false, storedKnown: true, errors);
+		// A list the request does not send stays null: the stored parameters are kept.
+		List<PlannedParameter> inputs = args.Inputs is null
+			? null
+			: PlanParameters(args.Inputs, Directed(stored, isInput: true), isInput: true, storedKnown: true, errors);
+		List<PlannedParameter> outputs = args.Outputs is null
+			? null
+			: PlanParameters(args.Outputs, Directed(stored, isInput: false), isInput: false, storedKnown: true, errors);
 		CheckUniqueNames(Effective(inputs, stored, isInput: true), Effective(outputs, stored, isInput: false), errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
@@ -534,13 +539,9 @@ public sealed class SubAgentDesigner(
 		return planned;
 	}
 
-	/// <summary>The list a modify request sends, planned; <see langword="null"/> when it sends none.</summary>
-	private static List<PlannedParameter> PlanSent(IReadOnlyList<SubAgentParameterArg> items,
-		IReadOnlyList<StoredParameter> stored, bool isInput, bool storedKnown, List<string> errors) =>
-		items is null
-			? null
-			: PlanParameters(items, stored.Where(item => item.IsInput == isInput).ToList(), isInput, storedKnown,
-				errors);
+	/// <summary>The stored inputs, or the stored outputs.</summary>
+	private static List<StoredParameter> Directed(IEnumerable<StoredParameter> stored, bool isInput) =>
+		stored.Where(item => item.IsInput == isInput).ToList();
 
 	/// <summary>The parameter's trimmed name, or <see langword="null"/> when the parameter cannot be planned.</summary>
 	private static string CheckedName(SubAgentParameterArg item, string kind, List<string> errors) {
