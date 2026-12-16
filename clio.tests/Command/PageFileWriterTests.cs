@@ -68,6 +68,8 @@ public sealed class PageFileWriterTests {
 		PageGetResponse written = writer.WritePageFiles(CreateResponse(), SchemaName, "dev", null, OutputDirectory);
 
 		// Assert
+		failing.ReceivedCalls().Select(call => (string)call.GetArguments()[1]).Should().Contain(
+			folder => folder.Contains($".old-{SchemaName}-"), because: "the retired tree has to reach the failing cleaner");
 		written.Success.Should().BeTrue(because: "cleanup is best-effort: " + written.Error);
 		_fileSystem.File.Exists(SchemaFile("meta.json")).Should().BeTrue(because: "the fresh files are published");
 		_fileSystem.Directory.GetDirectories(_clioPagesDir, $".old-{SchemaName}-*").Should().ContainSingle(

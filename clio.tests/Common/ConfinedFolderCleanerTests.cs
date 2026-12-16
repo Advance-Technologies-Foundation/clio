@@ -139,7 +139,7 @@ public sealed class ConfinedFolderCleanerTests {
 	[TestCase("pages")]
 	[TestCase("pages/staging")]
 	[TestCase("pages/staging/leftover")]
-	[Description("A folder swapped for a link after it was opened and before its file is deleted: the file behind the link stays. Windows refuses to rename a folder while a handle below it is open, so there only the last folder can be swapped.")]
+	[Description("A folder swapped for a link after it was opened and before its file is deleted: the file behind the link stays. Windows refuses to rename a folder while a handle below it is open, even one that shares delete access, so there only the last folder can be swapped.")]
 	public void EmptyAndRemove_ShouldDeleteNothingOutside_WhenAFolderIsSwappedBeforeTheFileDelete(string relativeSwapped) {
 		// Arrange
 		string outsideFolder = CreateLeftover(_outside);
@@ -169,7 +169,7 @@ public sealed class ConfinedFolderCleanerTests {
 			(thrown is not null).Should().Be(swapped == folder,
 				because: $"only a link at the folder's own name stops its removal: {thrown}");
 			Directory.EnumerateFiles(moved, OwnFile, SearchOption.AllDirectories).Should().BeEmpty(
-				because: "the file of the folder that was opened is the one deleted");
+				because: "clio deletes its own file in the folder it opened, wherever that folder was moved");
 		} else {
 			act.Should().NotThrow(because: "the folder stayed where it was");
 			renameRefused.Should().NotBeNull(because: "the open handles below the folder block its rename");

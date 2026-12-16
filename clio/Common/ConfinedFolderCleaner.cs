@@ -11,7 +11,8 @@ namespace Clio.Common;
 /// <remarks>
 /// Every folder from the root down is opened without following a link, relative to the handle of the folder above it,
 /// and every delete names an entry relative to such a handle. A folder swapped for a symbolic link or a junction
-/// before it is opened is refused; swapped afterwards, the delete still reaches the folder that was opened.
+/// before it is opened is refused; swapped afterwards, the delete still reaches the folder that was opened. That is
+/// the folder clio filled, even if it was moved away meanwhile, and never the one a link points at.
 /// <para>
 /// Unlike <see cref="IConfinedFileAccess"/>, the root itself may be, or be reached through, a link: it is where the
 /// caller pointed. Only what lies below it is checked.
