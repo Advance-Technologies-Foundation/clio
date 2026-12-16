@@ -2161,16 +2161,50 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("ENG-109662 AC3: live, get-page by schema-uid / package-name for a layer that does not exist is an error, not a generated body, and writes no files. Read-only, so it runs without AllowDestructiveMcpTests.")]
+	[AllureTag(PageGetTool.ToolName)]
+	[AllureName("get-page refuses an exact read of a missing layer")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: a default get-page names the page's package; an exact read of a random UId in that package fails, returns no body and writes no files into its anchor. Non-destructive.")]
+	public async Task PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = SeededBlankPage.SchemaName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-missing-read-").FullName;
+		string exactDir = Directory.CreateTempSubdirectory("clio-e2e-missing-anchor-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
+
+			// Act
+			PageGetResponse missing = await GetExactLayerAsync(arrangeContext, page, Guid.NewGuid().ToString(),
+				byName.Page.PackageName, environmentName, exactDir);
+
+			// Assert
+			missing.Success.Should().BeFalse(because: "AC3: a layer that does not exist is an error");
+			missing.Raw.Should().BeNull(because: "AC3: no empty body is generated for a missing layer");
+			Directory.EnumerateFileSystemEntries(exactDir, "*", SearchOption.AllDirectories).Should().BeEmpty(
+				because: "a refused exact read must not write the name-keyed .clio-pages baseline");
+		} finally {
+			TryDeleteDirectory(readDir);
+			TryDeleteDirectory(exactDir);
+		}
+	}
+
+	[Test]
 	[Description("ENG-109662 AC3/AC4: live, get-page by schema-uid / package-name returns exactly the layer get-page resolved by name - its own stored body, which equals the blank body the arrange step saved, and its checksum - inline and without touching .clio-pages, and a layer that does not exist is an error, not a generated body.")]
 	[AllureTag(PageGetTool.ToolName)]
 	[AllureName("get-page reads an exact layer and refuses a missing one")]
-	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave, held by a SeededBlankPage lease; the arrange step saves the known blank body into its editable layer: a default get-page names the page's layer; an exact read of that layer from a separate anchor returns the blank body and the same checksum inline and writes no files there; an exact read of a random UId fails. Writes the stand: the arrange save and the lease reset.")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave, held by a SeededBlankPage lease; the arrange step saves the known blank body into its editable layer: a default get-page names the page's layer; an exact read of that layer from a separate anchor returns the blank body and the same checksum inline and writes no files there; an exact read of a random UId fails. Writes the stand: the arrange save and the lease reset. The missing-layer refusal also runs read-only in PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer.")]
 	public async Task PageGetTool_Should_Read_Exact_Layer_And_Refuse_Missing_Layer() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
 		if (!settings.AllowDestructiveMcpTests) {
-			Assert.Ignore("AllowDestructiveMcpTests is false - the seeded-page lease of the exact layer read may reset the page.");
+			Assert.Ignore("AllowDestructiveMcpTests is false - the seeded-page lease of the exact layer read may reset the page. "
+				+ "The read-only missing-layer refusal runs in PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer.");
 		}
 		string environmentName = await ResolveReachableEnvironmentAsync(settings);
 		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
@@ -2204,8 +2238,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			// Assert
 			exact.Success.Should().BeTrue(because: $"the layer exists. Error: {exact.Error}");
 			exact.Page.SchemaUId.Should().Be(byName.Page.SchemaUId, because: "the exact read names the layer it read");
-			// get-page by name returns the design-package layer as raw.body, while page.schemaUId is the top layer. The
-			// arrange step wrote the blank body into the editable layer, so that layer's exact read must return exactly it.
+			// get-page by name returns the editable layer - the page's layer stored in the design package - as raw.body
+			// (and body.js), while page.schemaUId is the top layer of the hierarchy. The arrange step wrote the blank body
+			// into the editable layer, so that layer's exact read must return exactly it.
 			// Bodies are compared without line endings: on TeamCity the by-name read returned a layer with LF and the
 			// exact read with CRLF (build 16438753).
 			byName.Editable.EditableSchemaExists.Should().BeTrue(
@@ -2217,14 +2252,16 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 				string.Equals(byName.Editable.EditableSchemaUId, byName.Page.SchemaUId, StringComparison.OrdinalIgnoreCase);
 			PageGetResponse exactEditable = editableIsTopLayer
 				? exact
-				// The editable layer is not the top one: read the editable layer exactly as well.
+				// The editable layer is not the top one: read the editable layer exactly as well. Then only the editable
+				// layer's body and checksum are verified below; the top layer's exact read is checked for Success and
+				// SchemaUId only, because the test has no independent witness of a body it did not write.
 				: await GetExactLayerAsync(arrangeContext, page, byName.Editable.EditableSchemaUId,
 					byName.Page.DesignPackageName, environmentName, exactDir);
 			exactEditable.Success.Should().BeTrue(because: $"the editable layer exists. Error: {exactEditable.Error}");
 			exactEditable.Raw.Body.ReplaceLineEndings("\n").Should().Be(expectedBody,
 				because: "the exact read of the editable layer returns its own stored body, which the arrange step wrote");
 			nameBody.ReplaceLineEndings("\n").Should().Be(expectedBody,
-				because: "get-page by name returns the editable layer's body, which the arrange step wrote");
+				because: "get-page by name returns the editable (design-package) layer's body, which the arrange step wrote");
 			exactEditable.Editable.Checksum.Should().Be(seeded.NewChecksum,
 				because: "the exact read names the SysSchema row the arrange step saved");
 			exact.Files.Should().BeNull(because: "an exact read writes no files");
