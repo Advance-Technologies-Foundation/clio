@@ -1,0 +1,549 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using Allure.NUnit;
+using Allure.NUnit.Attributes;
+using Clio.Command.McpServer.Tools;
+using Clio.Command.McpServer.Tools.ProcessDesigner;
+using Clio.Mcp.E2E.Support;
+using Clio.Mcp.E2E.Support.Configuration;
+using Clio.Mcp.E2E.Support.Mcp;
+using Clio.Mcp.E2E.Support.Results;
+using Clio.Package;
+using FluentAssertions;
+using ModelContextProtocol.Protocol;
+using NUnit.Framework;
+using static Clio.Mcp.E2E.Support.Mcp.IntermediateEventsE2ESupport;
+using static Clio.Mcp.E2E.Support.Mcp.ProcessDesignerE2ESupport;
+using static Clio.Mcp.E2E.Support.Mcp.ProcessDesignerStoredReads;
+
+namespace Clio.Mcp.E2E;
+
+/// <summary>
+/// End-to-end coverage for the five intermediate events - <c>timerWait</c>, <c>signalWait</c> (record and custom mode),
+/// <c>signalThrow</c>, <c>messageWait</c> and <c>messageThrow</c> - over the real MCP path: create, modify
+/// (<c>setElement</c>, the four-operation insert, <c>setFilter</c> on a record wait), describe and
+/// validate-process-graph. Run manually against a stand, one framework at a time; the process-designer lane runs it with
+/// the whole <c>McpE2E.ProcessDesigner</c> category.
+/// <para>What only this level can show is the wire and the platform: each block travels as JSON members the server
+/// contract must declare, the server stores the element the designer stores, and describe reads it back from a real
+/// saved schema in the shape a later <c>setElement</c> accepts.</para>
+/// <para>Stand prerequisites: a CrtProcessBuilder at <see cref="IntermediateEventsE2ESupport.MinimumPackageVersion"/>
+/// or newer (otherwise every case is Ignored). The run cases also need <c>McpE2E:AllowDestructiveMcpTests</c>; they
+/// launch processes, so every signal and message name they use is unique to the run and reaches no other process.
+/// Every case builds its own <c>UsrClioBpIev*</c> processes and removes them, newest first, in <c>finally</c> (removing
+/// a process also cancels a run still parked in it). Strictly sequential: schema writes in a parallel burst take a .NET
+/// Framework stand's app pool down.</para>
+/// </summary>
+[TestFixture]
+[AllureNUnit]
+[AllureFeature(CreateBusinessProcessTool.CreateBusinessProcessToolName)]
+[NonParallelizable]
+[Category(McpE2ECategories.ProcessDesigner)]
+public sealed class IntermediateEventsToolE2ETests {
+
+	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
+	private const string ModifyToolName = ModifyBusinessProcessTool.ModifyBusinessProcessToolName;
+
+	/// <summary>The SysProcessStatus name of a finished run.</summary>
+	private const string CompletedStatusName = "Completed";
+
+	#region Methods: Tests - create and describe
+
+	[Test]
+	[Description("TC-I-01: A create builds Start -> timerWait of one hour -> End, and describe reports the element's build token timerwait and its block in seconds (3600), the unit the platform stores.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process builds a timer wait and describe reads it back in seconds")]
+	[AllureDescription("Builds a one-hour timerWait and reads it back through describe-process.")]
+	public async Task CreateBusinessProcess_Should_BuildATimerWait_AndDescribeItInSeconds() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Timer");
+			string descriptor = LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 1, "unit": "hours" }"""))]);
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			ShouldHaveBuilt(callResult, "a one-hour wait is an ordinary create");
+			JsonObject element = Element(await DescribeGraphAsync(context, processName), "Wait1");
+			Text(element, "buildType").Should().Be(TimerWaitBuildType, because: "describe reports the element's build token");
+			JsonObject block = Block(element, "timerWait");
+			block["value"]!.GetValue<int>().Should().Be(3600, because: "the platform stores the wait in seconds");
+			Text(block, "unit").Should().Be("seconds", because: "a constant wait reads back in the unit it is stored in");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-02: A create builds a record signalWait (Contact, modified, the Name column, recordId from a Lookup process parameter) and a custom-mode signalWait; describe reads both blocks back, the record one with its describe-only entitySchemaUId, and re-applying each described block through setElement changes nothing.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process builds both signal wait modes and describe reads them back re-appliably")]
+	[AllureDescription("Builds a record and a custom signalWait, then round-trips both described blocks through setElement.")]
+	public async Task CreateBusinessProcess_Should_BuildBothSignalWaitModes_AndDescribeThemBackReappliably() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("SignalWait");
+			string signalName = NewSignalName("Wait");
+			string descriptor = LinearDescriptor(processName, ContactParameterJson, [
+				("Record1", EventElementJson("Record1", "signalWait", """
+					{ "entity": "Contact", "on": "modified", "changedColumns": [ "Name" ],
+					  "recordId": { "processParameter": "ContactId" } }
+					""")),
+				("Custom1", EventElementJson("Custom1", "signalWait", $$"""{ "name": "{{signalName}}" }"""))
+			]);
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			ShouldHaveBuilt(callResult, "a record wait bound to a parameter and a custom wait make an ordinary create");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			JsonObject record = Block(Element(graph, "Record1"), "signalWait");
+			Text(record, "entity").Should().Be("Contact", because: "the watched object reads back by name");
+			Text(record, "on").Should().Be("modified", because: "the change kind reads back");
+			(record["changedColumns"] as JsonArray ?? []).Select(column => column!.GetValue<string>()).Should()
+				.ContainSingle(column => string.Equals(column, "Name", StringComparison.OrdinalIgnoreCase),
+					because: "the one tracked column reads back");
+			Text(Block(record, "recordId"), "processParameter").Should().Be("ContactId",
+				because: "the record the wait is bound to reads back as the process parameter");
+			Text(record, "entitySchemaUId").Should().NotBeNullOrWhiteSpace(
+				because: "describe names the watched object's schema UId, a read-back member");
+			JsonObject custom = Block(Element(graph, "Custom1"), "signalWait");
+			Text(custom, "name").Should().Be(signalName, because: "a custom wait reads back by its signal name");
+			custom.ContainsKey("entity").Should().BeFalse(because: "a custom wait reports no record mode");
+			foreach ((string name, JsonObject block) in new[] { ("Record1", record), ("Custom1", custom) }) {
+				CallToolResult replayed = await ModifyAsync(context, processName,
+					$$"""[ { "op": "setElement", "elementName": "{{name}}", "elementUpdate": { "signalWait": {{block.ToJsonString()}} } } ]""");
+				ShouldHaveLanded(replayed, $"the described {name} block re-applies through setElement");
+				JsonObject after = Block(Element(await DescribeGraphAsync(context, processName), name), "signalWait");
+				JsonNode.DeepEquals(after, block).Should().BeTrue(
+					because: $"re-applying the described block changes nothing; before {block.ToJsonString()}, after {after.ToJsonString()}");
+			}
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-03: A create builds Start -> signalThrow -> End with a name unique to the run; the build warns that the signal reaches the whole environment, naming it, and describe reads the name back.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process builds a signal throw and warns that it reaches the whole environment")]
+	[AllureDescription("Builds a signalThrow, checks the environment-wide notice and the described name.")]
+	public async Task CreateBusinessProcess_Should_BuildASignalThrow_AndWarnItReachesTheEnvironment() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Throw");
+			string signalName = NewSignalName("Throw");
+			string descriptor = LinearDescriptor(processName, "[]",
+				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]);
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			ShouldHaveBuilt(callResult, "a signal throw with a unique name is an ordinary create");
+			WarningText(callResult).Should().Contain("to the whole environment",
+				because: "a thrown signal reaches every process listening for it, so the build says so");
+			WarningText(callResult).Should().Contain(signalName, because: "the notice names the signal");
+			JsonObject element = Element(await DescribeGraphAsync(context, processName), "Throw1");
+			Text(element, "buildType").Should().Be(SignalThrowBuildType, because: "describe reports the element's build token");
+			Text(Block(element, "signalThrow"), "name").Should().Be(signalName, because: "the thrown name reads back");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-10: A create builds a parallel split whose branches carry a messageThrow and a messageWait of the same name, joined before the end: no unmatched-message notice. A second process holding a lone messageWait builds with the notice that no messageThrow sends its name.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process builds a message pair silently and warns on a lone message wait")]
+	[AllureDescription("Builds a matched message pair and a lone messageWait, checking the unmatched-name notice.")]
+	public async Task CreateBusinessProcess_Should_WarnOnlyOnALoneMessageWait() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("Message");
+			string pairName = NewProcessName("Pair");
+			string loneName = NewProcessName("Lone");
+			string pair = ParallelPairDescriptor(pairName,
+				EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }"""),
+				EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }"""));
+			string lone = LinearDescriptor(loneName, "[]",
+				[("Wait1", EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }"""))]);
+
+			// Act
+			CallToolResult pairResult = await CreateAsync(context, created, pairName, pair);
+			CallToolResult loneResult = await CreateAsync(context, created, loneName, lone);
+
+			// Assert
+			ShouldHaveBuilt(pairResult, "a throw and a wait of the same name in parallel branches make an ordinary create");
+			WarningText(pairResult).Should().NotContain("which no", because: "each message of the pair has its partner");
+			JsonObject graph = await DescribeGraphAsync(context, pairName);
+			Text(Element(graph, "Throw1"), "buildType").Should().Be(MessageThrowBuildType, because: "describe reports the throw's token");
+			Text(Element(graph, "Wait1"), "buildType").Should().Be(MessageWaitBuildType, because: "describe reports the wait's token");
+			Text(Block(Element(graph, "Wait1"), "messageWait"), "name").Should().Be(messageName,
+				because: "the awaited name reads back");
+			ShouldHaveBuilt(loneResult, "an unmatched message wait still builds; it is a notice, not a refusal");
+			WarningText(loneResult).Should().Contain("which no messageThrow",
+				because: "a wait no throw in its process sends to never continues, and the build says so");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	// The refusals are the package's own wording (or clio's key check, for recordId as a string); each case asserts only
+	// what the caller needs to correct the request.
+	[TestCase("""{ "name": "Ev1", "type": "timerWait" }""", new[] { "timerWait" }, true, TestName = "Missing block")]
+	[TestCase("""{ "name": "Ev1", "type": "timerWait", "timerWait": { "value": 0, "unit": "seconds" } }""",
+		new[] { "greater than zero" }, true, TestName = "Zero seconds")]
+	[TestCase("""{ "name": "Ev1", "type": "timerWait", "timerWait": { "value": 1, "unit": "months" } }""",
+		new[] { "months" }, true, TestName = "Months")]
+	[TestCase("""{ "name": "Ev1", "type": "signalThrow", "signalThrow": { "name": "  " } }""",
+		new[] { "must not be empty" }, true, TestName = "Blank name")]
+	[TestCase("""{ "name": "Ev1", "type": "signalThrow", "signalThrow": { "name": "a\"b" } }""",
+		new[] { "double quote" }, true, TestName = "Quoted name")]
+	[TestCase("""{ "name": "Ev1", "type": "signalWait", "signalWait": { "entity": "Contact", "on": "modified" } }""",
+		new[] { "recordId" }, true, TestName = "Record mode without recordId")]
+	[TestCase("""{ "name": "Ev1", "type": "timerWait", "useBackgroundMode": false, "timerWait": { "value": 1, "unit": "hours" } }""",
+		new[] { "useBackgroundMode" }, true, TestName = "Foreground timer wait")]
+	[TestCase("""{ "name": "Ev1", "type": "signalThrow", "useBackgroundMode": true, "signalThrow": { "name": "UsrIevRefusedBackground" } }""",
+		new[] { "useBackgroundMode" }, true, TestName = "Background signal throw")]
+	[TestCase("""{ "name": "Ev1", "type": "signalWait", "signalWait": { "entity": "Contact", "recordId": "c4ed336c-3e9b-40fe-8b82-5632650b9d14" } }""",
+		new[] { "recordId" }, true, TestName = "recordId as a string")]
+	[TestCase("""{ "name": "Ev1", "type": "messageStart" }""", new[] { "messageStart" }, true, TestName = "Message start token")]
+	[TestCase("""{ "name": "Ev1", "type": "messageWait", "messageWait": { "name": "UsrIevRefusedUnreached" } }""",
+		new[] { "no incoming flow" }, false, TestName = "Unreached message wait")]
+	[Description("TC-I-06: A missing block, a zero wait, a month unit, a blank or quoted name, a record wait without recordId, useBackgroundMode false on a timerWait or true on a signalThrow, a recordId sent as a string, a message start token and a messageWait nothing leads to are each refused, naming what to correct. Nothing is created in any case: describe of the process name answers that it was not found.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-business-process refuses an unusable intermediate event and creates nothing")]
+	[AllureDescription("Sends one unusable intermediate event per case and checks the refusal and that nothing was saved.")]
+	public async Task CreateBusinessProcess_Should_RefuseAnUnusableIntermediateEvent_AndCreateNothing(string elementJson,
+			string[] expectedFragments, bool inTheChain) {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Refuse");
+			string descriptor = inTheChain
+				? LinearDescriptor(processName, ContactParameterJson, [("Ev1", elementJson)])
+				: $$"""
+					{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+					  "elements": [ { "name": "Start1", "type": "startEvent" }, {{elementJson}}, { "name": "End1", "type": "endEvent" } ],
+					  "flows": [ { "source": "Start1", "target": "End1" }, { "source": "Ev1", "target": "End1" } ] }
+					""";
+
+			// Act
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+
+			// Assert
+			ShouldBeRefused(callResult, "an intermediate event the platform cannot run is refused before anything is saved");
+			foreach (string fragment in expectedFragments) {
+				LogText(callResult).Should().ContainEquivalentOf(fragment, because: "the refusal names what to correct");
+			}
+			CallToolResult described = await ProcessDesignerE2EArrange.DescribeAsync(context, processName);
+			JsonSerializer.Serialize(described).Should().Contain("was not found",
+				because: "a refused build creates nothing, so describing it finds no process");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	#endregion
+
+	#region Methods: Tests - modify
+
+	[Test]
+	[Description("TC-I-04: Four modify operations - removeFlow, addElement, addFlow, addFlow - insert a timerWait between two existing elements; describe then reports the wait between them and no direct flow.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("modify-business-process inserts a timer wait between two elements")]
+	[AllureDescription("Inserts a timerWait into an existing flow with four operations and reads the order back.")]
+	public async Task ModifyBusinessProcess_Should_InsertATimerWait_BetweenTwoElements() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Insert");
+			string signalName = NewSignalName("Insert");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait2", EventElementJson("Wait2", "signalWait", $$"""{ "name": "{{signalName}}" }"""))]),
+				"the process to insert into");
+
+			// Act
+			CallToolResult callResult = await ModifyAsync(context, processName, """
+				[ { "op": "removeFlow", "source": "Start1", "target": "Wait2" },
+				  { "op": "addElement", "element": { "name": "Wait1", "type": "timerWait", "caption": "Wait1",
+				    "timerWait": { "value": 30, "unit": "minutes" } } },
+				  { "op": "addFlow", "source": "Start1", "target": "Wait1" },
+				  { "op": "addFlow", "source": "Wait1", "target": "Wait2" } ]
+				""");
+
+			// Assert
+			ShouldHaveLanded(callResult, "inserting an element into a flow is an ordinary modify");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			Block(Element(graph, "Wait1"), "timerWait")["value"]!.GetValue<int>().Should().Be(1800,
+				because: "the inserted wait reads back in seconds");
+			Flows(graph).Should().Contain([("Start1", "Wait1"), ("Wait1", "Wait2")],
+				because: "the wait now stands between the two elements");
+			Flows(graph).Should().NotContain(("Start1", "Wait2"), because: "the direct flow was removed");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-05: setElement changes a timerWait's length and switches a signalWait from custom to record mode, and setFilter then filters the record wait; describe reports the new length, record mode with no name, the filter value, and the elements' UIds unchanged.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("modify-business-process changes the waits in place and filters a record wait")]
+	[AllureDescription("Changes a timerWait and switches a signalWait's mode with setElement, then setFilter on the record wait.")]
+	public async Task ModifyBusinessProcess_Should_ChangeTheWaitsInPlace_AndFilterARecordWait() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Change");
+			string probe = $"ClioIevFilterProbe{Guid.NewGuid():N}";
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, ContactParameterJson, [
+				("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 1, "unit": "hours" }""")),
+				("Sig1", EventElementJson("Sig1", "signalWait", $$"""{ "name": "{{NewSignalName("Change")}}" }"""))
+			]), "the process whose waits change");
+			JsonObject before = await DescribeGraphAsync(context, processName);
+			string? waitUId = Text(Element(before, "Wait1"), "uid");
+			string? signalUId = Text(Element(before, "Sig1"), "uid");
+
+			// Act
+			CallToolResult changed = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "timerWait": { "value": 2, "unit": "days" } } },
+				  { "op": "setElement", "elementName": "Sig1", "elementUpdate": { "signalWait": { "entity": "Contact",
+				    "on": "modified", "recordId": { "processParameter": "ContactId" } } } } ]
+				""");
+			CallToolResult filtered = await ModifyAsync(context, processName, $$"""
+				[ { "op": "setFilter", "elementName": "Sig1", "filter": { "object": "Contact", "logicalOperation": "and",
+				    "conditions": [ { "column": "Name", "comparison": "contains", "value": "{{probe}}" } ] } } ]
+				""");
+
+			// Assert
+			ShouldHaveLanded(changed, "setElement changes an intermediate event's block in place");
+			ShouldHaveLanded(filtered, "a record wait takes an element-level filter");
+			CallToolResult described = await ProcessDesignerE2EArrange.DescribeAsync(context, processName);
+			JsonObject after = DescribedProcessGraph.Read(described);
+			Block(Element(after, "Wait1"), "timerWait")["value"]!.GetValue<int>().Should().Be(172800,
+				because: "two days read back in seconds");
+			JsonObject signal = Block(Element(after, "Sig1"), "signalWait");
+			Text(signal, "entity").Should().Be("Contact", because: "the wait switched to record mode");
+			signal.ContainsKey("name").Should().BeFalse(because: "a block replaces the previous one, so the custom name is gone");
+			JsonSerializer.Serialize(described).Should().Contain(probe, because: "describe decodes the record wait's filter");
+			Text(Element(after, "Wait1"), "uid").Should().Be(waitUId, because: "a change in place keeps the element");
+			Text(Element(after, "Sig1"), "uid").Should().Be(signalUId, because: "a mode switch keeps the element");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	#endregion
+
+	#region Methods: Tests - validation
+
+	[Test]
+	[Description("TC-I-07: validate-process-graph over Start -> timerWait -> signalWait -> signalThrow -> messageThrow -> messageWait -> End knows every intermediate token: no UNKNOWN finding and no error.")]
+	[AllureTag(ValidateProcessGraphTool.ToolName)]
+	[AllureName("validate-process-graph knows the five intermediate event tokens")]
+	[AllureDescription("Validates a graph holding the five intermediate event tokens.")]
+	public async Task ValidateProcessGraph_Should_KnowTheIntermediateEventTokens() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		string[] chain = ["startEvent", "timerWait", "signalWait", "signalThrow", "messageThrow", "messageWait", "endEvent"];
+
+		// Act
+		CallToolResult callResult = await ProcessDesignerE2EArrange.CallToolAsync(context, ValidateProcessGraphTool.ToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName,
+				["nodes"] = chain.Select((type, index) => GraphNode($"n{index}", type)).ToArray(),
+				["edges"] = chain.Skip(1).Select((_, index) => GraphEdge($"n{index}", $"n{index + 1}")).ToArray()
+			});
+
+		// Assert
+		ValidateProcessGraphResponse response = EntitySchemaStructuredResultParser.Extract<ValidateProcessGraphResponse>(callResult);
+		response.Success.Should().BeTrue(because: "the graph is well formed; the error was: {0}", response.Error);
+		(response.Findings ?? []).Where(finding => finding.RuleId == "UNKNOWN").Should().BeEmpty(
+			because: "every intermediate event token is a known build type");
+		response.HasErrors.Should().NotBe(true, because: "a chain of intermediate events violates no connection rule");
+	}
+
+	#endregion
+
+	#region Methods: Tests - run time
+
+	[Test]
+	[Description("TC-I-08: Run time: Start -> timerWait of 20 seconds -> End runs to Completed, and the run that completed it took at least the 20 seconds the wait holds. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process parks on a timer wait and completes after it")]
+	[AllureDescription("Runs a 20-second timerWait and checks the run completes no sooner than the wait.")]
+	public async Task RunProcess_Should_CompleteAfterTheTimerWait() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the timer wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("RunTimer");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 20, "unit": "seconds" }"""))]),
+				"the process that waits 20 seconds");
+			Stopwatch lastRun = new();
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => {
+					lastRun.Restart();
+					return RunAsync(context, processName, waitTimeout: 120);
+				});
+			lastRun.Stop();
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the wait resumes once its 20 seconds pass (run error: {0}, waiting on: {1})", run.Error,
+				JsonSerializer.Serialize(run.WaitingOn));
+			lastRun.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(20),
+				because: "the run cannot complete before the wait has held for its 20 seconds");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-09: Run time: process B parks on a custom signalWait; process A throws that signal (a name unique to the run) and completes; B's instance then reaches Completed. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process: a thrown signal continues a process waiting for it")]
+	[AllureDescription("Parks one process on a custom signal, throws it from another, and checks the first completes.")]
+	public async Task RunProcess_Should_ContinueASignalWait_WhenAnotherProcessThrowsTheSignal() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the signal throw and catch run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string signalName = NewSignalName("Run");
+			string waiterName = NewProcessName("RunWaiter");
+			string throwerName = NewProcessName("RunThrower");
+			await ArrangeProcessAsync(context, created, waiterName, LinearDescriptor(waiterName, "[]",
+				[("Wait1", EventElementJson("Wait1", "signalWait", $$"""{ "name": "{{signalName}}" }"""))]),
+				"the process that waits for the signal");
+			await ArrangeProcessAsync(context, created, throwerName, LinearDescriptor(throwerName, "[]",
+				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]),
+				"the process that throws the signal");
+			RunProcessEnvelope waiting = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, waiterName,
+				() => RunAsync(context, waiterName, waitTimeout: 0, wait: false));
+			waiting.Status.Should().Be("running", because: "the waiter parks on its signal (run error: {0})", waiting.Error);
+
+			// Act
+			RunProcessEnvelope thrown = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, throwerName,
+				() => RunAsync(context, throwerName, waitTimeout: 60));
+			string waiterStatus = await WaitForStatusAsync(context, waiting.ProcessId!, CompletedStatusName,
+				TimeSpan.FromSeconds(60));
+
+			// Assert
+			thrown.Status.Should().Be("completed", because: "throwing a signal completes the thrower (run error: {0})", thrown.Error);
+			waiterStatus.Should().Be(CompletedStatusName, because: "the thrown signal continues the instance waiting for it");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-10: Run time: the parallel message pair (messageThrow on one branch, messageWait of the same name on the other, joined before the end) runs to Completed. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process runs a message hand-over between parallel branches to the end")]
+	[AllureDescription("Runs the parallel messageThrow / messageWait pair and checks the instance completes.")]
+	public async Task RunProcess_Should_RunTheMessagePairToTheEnd() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the message pair run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunMessage");
+			string processName = NewProcessName("RunPair");
+			await ArrangeProcessAsync(context, created, processName, ParallelPairDescriptor(processName,
+				EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }"""),
+				EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""")),
+				"the process that hands a message between branches");
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the throw continues the wait in the same run and both branches reach the join (run error: {0}, "
+					+ "waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	#endregion
+
+	#region Methods: Helpers
+
+	private static Dictionary<string, object?> GraphNode(string name, string type) =>
+		new() { ["name"] = name, ["type"] = type };
+
+	private static Dictionary<string, object?> GraphEdge(string source, string target) =>
+		new() { ["source"] = source, ["target"] = target, ["flow-kind"] = "sequence" };
+
+	private static void IgnoreUnlessDestructiveTestsAreAllowed(string what) {
+		if (!TestConfiguration.Load().AllowDestructiveMcpTests) {
+			Assert.Ignore($"Set McpE2E:AllowDestructiveMcpTests=true to run {what}.");
+		}
+	}
+
+	/// <summary>Runs the process through clio-run; <paramref name="wait"/> false answers right after the launch.</summary>
+	private static async Task<RunProcessEnvelope> RunAsync(ProcessDesignerArrangeContext context, string processName,
+			int waitTimeout, bool wait = true) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = context.EnvironmentName,
+			["process-name"] = processName,
+			["wait"] = wait,
+			["wait-timeout"] = waitTimeout
+		};
+		CallToolResult result = await context.Session.CallToolAsync(ClioRunTool.ToolName,
+			new Dictionary<string, object?> { ["command"] = RunProcessTool.ToolName, ["args"] = args },
+			context.CancellationTokenSource.Token);
+		return EntitySchemaStructuredResultParser.Extract<RunProcessEnvelope>(result);
+	}
+
+	/// <summary>
+	/// Reads a process instance's <c>SysProcessLog</c> status until it is <paramref name="expected"/> or
+	/// <paramref name="timeout"/> passes, and returns the last status read.
+	/// </summary>
+	private static async Task<string> WaitForStatusAsync(ProcessDesignerArrangeContext context, string processId,
+			string expected, TimeSpan timeout) {
+		Stopwatch elapsed = Stopwatch.StartNew();
+		string status = string.Empty;
+		while (true) {
+			JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessLog",
+				[new SelectQueryHelper.SelectQueryColumnDefinition("Status", "Status")],
+				[new SelectQueryHelper.SelectQueryFilterDefinition("Id", processId, SelectQueryHelper.GuidDataValueType)],
+				rowCount: 1), "the waiting instance's SysProcessLog row");
+			status = rows.GetArrayLength() == 0 ? string.Empty : TextOf(rows[0], "Status");
+			if (string.Equals(status, expected, StringComparison.OrdinalIgnoreCase) || elapsed.Elapsed >= timeout) {
+				return status;
+			}
+			await Task.Delay(TimeSpan.FromSeconds(3), context.CancellationTokenSource.Token);
+		}
+	}
+
+	#endregion
+
+}
