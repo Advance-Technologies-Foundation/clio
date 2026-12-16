@@ -1,0 +1,19 @@
+---
+description: CanDevelopAISkills is in no package, so fresh sites lack it; GetCanExecuteOperation answers non-JSON "Access is denied." for a missing operation
+applies-to:
+  - clio/Command/SubAgentDesigner/SubAgentSaveFollowUp.cs
+ticket: ENG-110188
+date: 2026-12-15
+---
+
+**What is true** — selecting or running an In development Sub-agent needs the `CanDevelopAISkills` admin
+operation, but no package ships the `SysAdminOperation` row, so on a fresh site nobody has it. The save itself does
+not check it. For an operation that does not exist, `RightsService.GetCanExecuteOperation` answers a non-JSON
+"Access is denied." body instead of `false`.
+
+**Why it is this way** — the operation was renamed in the core in 2024 and its row was never added to a package;
+APD-5803 (gate In development runs by it) was closed Won't Fix.
+
+**What breaks if you ignore it** — refusing In development without the operation blocks every user on a fresh
+site, and treating the rights call's failure as an error aborts a valid save. clio saves and adds a notice: it reads
+`SysAdminOperation` by code first and treats a failed rights call as "not granted".

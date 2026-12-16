@@ -217,6 +217,15 @@ internal class ServiceUrlBuilderCommandTests
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.DeleteSysSetting, "https://localhost/DataService/json/SyncReply/DeleteSysSettingRequest");
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/0/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
+			// ENG-110188: the Creatio.ai Sub-agent designer.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas");
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/0/DataService/json/SyncReply/BatchQuery");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/DataService/json/SyncReply/BatchQuery");
 			// ENG-90576 (localize-page): page designer schema read/save and the post-save script-cache reset.
@@ -555,6 +564,25 @@ internal class ServiceUrlBuilderCommandTests
 			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
 		clearCache.Should().Be(last + 2,
 			because: "the cache-clear route follows the delete route in the same sequence");
+	}
+
+	[Test]
+	[Description("The four Sub-agent designer routes continue the KnownRoute sequence after ClearSysSettingsCache.")]
+	public void CopilotIntentRoutes_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache;
+
+		// Act
+		int[] routes = [
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas
+		];
+
+		// Assert
+		routes.Should().Equal([last + 1, last + 2, last + 3, last + 4],
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
 	}
 
 	[TestCase(false, "https://localhost/0/rest/WordReportingDesignService/DownloadReportTemplate/0a1b2c3d-0000-4000-8000-000000000001")]

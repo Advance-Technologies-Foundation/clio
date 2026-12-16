@@ -1,0 +1,118 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Clio.Common;
+
+namespace Clio.Command.SubAgentDesigner;
+
+/// <summary>
+/// The DataService reads and checks that <see cref="SubAgentDesigner"/> and <see cref="SubAgentReader"/> share: the
+/// <c>SysSchema</c> rows of a code, the stored captions, the code rule and what a Workflows Sub-agent is. None of them
+/// calls the designer service.
+/// </summary>
+internal static class SubAgentSchemaRows {
+
+	internal const string IntentManagerName = "CopilotIntentSchemaManager";
+	internal const int MaxCodeLength = 41;
+
+	// Columns of the CopilotIntent and CopilotIntentParameter virtual entities.
+	internal const string StatusColumn = "Status";
+	internal const string DescriptionColumn = "Description";
+
+	// Lookup values of the CopilotIntent virtual entity.
+	internal static readonly Guid SkillTypeId = Guid.Parse("6d940b75-21c8-4a90-89ab-9867e6e4a045");
+	internal static readonly Guid WorkflowsModeId = Guid.Parse("5f2dc095-4543-4972-b6bc-6599bf6bc3fd");
+
+	/// <summary>
+	/// A Sub-agent code or a parameter name: a letter, then letters, digits or _. The match timeout bounds a check of
+	/// input the caller sent.
+	/// </summary>
+	internal static readonly Regex NamePattern = new("^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant,
+		TimeSpan.FromSeconds(1));
+
+	internal static readonly string[] SchemaColumns = [
+		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
+		"SysPackage.InstallType"
+	];
+
+	/// <summary>Adds why <paramref name="code"/> cannot be a Sub-agent code, if it cannot.</summary>
+	internal static void CheckCode(string code, List<string> errors) {
+		if (string.IsNullOrEmpty(code)) {
+			errors.Add("code is required");
+			return;
+		}
+		if (!NamePattern.IsMatch(code)) {
+			errors.Add($"code '{code}' must start with a letter and hold only letters, digits and _");
+		}
+		if (code.Length > MaxCodeLength) {
+			errors.Add($"code '{code}' is longer than {MaxCodeLength} characters");
+		}
+	}
+
+	/// <summary>
+	/// Every schema whose name equals <paramref name="code"/> ignoring case, under any manager and in any package. The
+	/// read filters with "contains", which matches a superset on any collation; the ignore-case match keeps the exact
+	/// names. The code must have passed <see cref="CheckCode"/>: the platform does not escape LIKE wildcards.
+	/// </summary>
+	internal static IReadOnlyList<SchemaRow> FindSchemasNamed(IDataServiceRowReader reader, string code) =>
+		reader.Select("SysSchema", SchemaColumns, new Dictionary<string, string> { ["Name"] = code },
+				comparison: RowFilterComparison.Contains)
+			.Select(SchemaRow.From)
+			.Where(row => string.Equals(row.Name, code, StringComparison.OrdinalIgnoreCase))
+			.ToList();
+
+	/// <summary>Every Sub-agent's stored captions, by code and culture (active or not), in one read.</summary>
+	internal static Dictionary<string, Dictionary<string, List<string>>> ReadCaptions(IDataServiceRowReader reader) {
+		var captions = new Dictionary<string, Dictionary<string, List<string>>>(StringComparer.OrdinalIgnoreCase);
+		foreach (JsonObject row in reader.Select("SysLocalizableValue", ["SysSchema.Name", "SysCulture.Name", "Value"],
+			new Dictionary<string, string> { ["Key"] = "Caption", ["SysSchema.ManagerName"] = IntentManagerName })) {
+			string code = DataServiceRow.Text(row, "SysSchema.Name");
+			string culture = DataServiceRow.Text(row, "SysCulture.Name");
+			if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(culture)) {
+				continue;
+			}
+			if (!captions.TryGetValue(code, out Dictionary<string, List<string>> byCulture)) {
+				captions[code] = byCulture = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+			}
+			if (!byCulture.TryGetValue(culture, out List<string> values)) {
+				byCulture[culture] = values = [];
+			}
+			values.Add(DataServiceRow.Text(row, "Value"));
+		}
+		return captions;
+	}
+
+	/// <summary>What a schema is, for a refusal: its kind, name and package.</summary>
+	internal static string Describe(SchemaRow row) {
+		string kind = row.ManagerName switch {
+			IntentManagerName => "the Sub-agent",
+			"EntitySchemaManager" => "the object",
+			"ProcessSchemaManager" => "the business process",
+			"ClientUnitSchemaManager" => "the client module",
+			"SourceCodeSchemaManager" => "the source code schema",
+			"ServiceSchemaManager" => "the web service",
+			_ => $"the {row.ManagerName} schema"
+		};
+		return $"{kind} '{row.Name}' in package '{row.PackageName}'";
+	}
+
+	/// <summary>Whether the schema is a Sub-agent (or a replacement of one).</summary>
+	internal static bool IsIntent(SchemaRow row) =>
+		string.Equals(row.ManagerName, IntentManagerName, StringComparison.Ordinal);
+
+	/// <summary>Whether a <c>CopilotIntent</c> row is a Skill in Workflows mode.</summary>
+	internal static bool IsWorkflows(JsonObject intent) =>
+		DataServiceRow.Id(intent, "Type") == SkillTypeId && DataServiceRow.Id(intent, "Mode") == WorkflowsModeId;
+
+	/// <summary>A <c>SysSchema</c> row read with <see cref="SchemaColumns"/>.</summary>
+	internal sealed record SchemaRow(Guid UId, string Name, string ManagerName, bool ExtendParent, string PackageName,
+		Guid PackageUId, string PackageMaintainer, int? PackageInstallType) {
+		internal static SchemaRow From(JsonObject row) =>
+			new(DataServiceRow.Id(row, "UId"), DataServiceRow.Text(row, "Name"), DataServiceRow.Text(row, "ManagerName"),
+				DataServiceRow.Bool(row, "ExtendParent") ?? false, DataServiceRow.Text(row, "SysPackage.Name"),
+				DataServiceRow.Id(row, "SysPackage.UId"), DataServiceRow.Text(row, "SysPackage.Maintainer"),
+				DataServiceRow.Int(row, "SysPackage.InstallType"));
+	}
+}

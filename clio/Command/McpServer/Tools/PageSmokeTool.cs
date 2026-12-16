@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -27,7 +28,10 @@ public sealed class PageSmokeTool(
 	internal const string ToolName = "page-smoke";
 
 	internal const string ValidArgsHint =
-		"Valid: environment-name, page, record-id, timeout, click, click-wait, watch, browser, browser-path.";
+		"Valid: environment-name, page, record-id, mode, timeout, click, click-wait, watch, browser, browser-path.";
+
+	internal const string RecordIdInListModeError =
+		"record-id applies only to a form page; list mode opens #Section/<page> and takes no record.";
 
 	// The spellings a caller predictably reaches for, answered with a rename instead of a bare "unknown".
 	private static readonly IReadOnlyDictionary<string, string> ArgumentAliases =
@@ -55,10 +59,10 @@ public sealed class PageSmokeTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.BrowserSessionCache)]
 	[Description(
-		"Open a Freedom UI form page headless and report its buttons, fields and console errors. Use it instead of " +
+		"Open a Freedom UI form or list page headless and report its buttons, fields and console errors. Use it instead of " +
 		"writing a Playwright script or driving a browser, only when the task needs a UI check. It logs in with the environment's " +
 		"stored credentials (no cookie or password is ever returned), opens the Shell's #Card/{page}/edit/{record-id} " +
-		"(add mode without record-id), waits up to `timeout` seconds for the page to be ready, and returns `buttons` " +
+		"(add mode without record-id) for a form page, or #Section/{page} for a list page (mode=list, which takes no record-id), waits up to `timeout` seconds for the page to be ready, and returns `buttons` " +
 		"[{name, caption, disabled}], `fields` [{name, type, caption, required, readonly, value, error}] and " +
 		"`consoleErrors` [{kind, text, count, url}]; a longer list is cut and `buttonsOmitted`/`fieldsOmitted` count the rest (uncaught exceptions, console.error, failed requests). Read-only by " +
 		"default. `click` (a caption or element name) is a WRITE: it presses that one button like a user - Save can " +
@@ -72,7 +76,7 @@ public sealed class PageSmokeTool(
 		+ "answer is remembered. code=browser-downloading: part of the download is kept - call again without browser to resume. CHROME_PATH, when set, replaces the question (a warning says so). " +
 		McpToolDescriptions.CorrelationIdOnEveryResponse)]
 	public async Task<PageSmokeResponse> Run(
-		[Description("Parameters: environment-name, page, record-id, timeout, click, click-wait, watch, browser, browser-path.")]
+		[Description("Parameters: environment-name, page, record-id, mode, timeout, click, click-wait, watch, browser, browser-path.")]
 		[Required]
 		PageSmokeArgs args,
 		CancellationToken cancellationToken = default) {
@@ -81,6 +85,9 @@ public sealed class PageSmokeTool(
 		response.CorrelationId = correlationId;
 		return response;
 	}
+
+	/// <summary>How long the mode lookup may take before the page opens as a form with a warning.</summary>
+	internal TimeSpan ModeLookupBudget { get; init; } = TimeSpan.FromSeconds(10);
 
 	private async Task<PageSmokeResponse> RunCoreAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
 		if (args is null) {
@@ -99,6 +106,12 @@ public sealed class PageSmokeTool(
 			// answer is remembered.
 			IPageSmokeRunner runner = commandResolver.Resolve<IPageSmokeRunner>(
 				new EnvironmentOptions { Environment = args.EnvironmentName });
+			string recordId = string.IsNullOrWhiteSpace(args.RecordId) ? null : Guid.Parse(args.RecordId).ToString();
+			// Settled before the browser question, so a refused call never asks the user about a browser.
+			PageSmokeModeDecision mode = await ResolveModeAsync(args, cancellationToken).ConfigureAwait(false);
+			if (mode.Mode == PageSmokeModes.List && recordId is not null) {
+				return PageSmokeResponse.Failure(RecordIdInListModeError);
+			}
 			PageSmokeBrowserResolution browser = await browserResolver.ResolveAsync(args.Browser, args.BrowserPath,
 				cancellationToken).ConfigureAwait(false);
 			if (browser.BrowserPath is null) {
@@ -106,13 +119,14 @@ public sealed class PageSmokeTool(
 			}
 			PageSmokeResult result = await runner.RunAsync(new PageSmokeRequest(
 				args.Page.Trim(),
-				string.IsNullOrWhiteSpace(args.RecordId) ? null : Guid.Parse(args.RecordId).ToString(),
+				recordId,
 				args.Timeout ?? PageSmokeRunner.DefaultTimeoutSeconds,
 				string.IsNullOrWhiteSpace(args.Click) ? null : args.Click.Trim(),
 				args.ClickWait ?? PageSmokeRunner.DefaultClickWaitSeconds,
 				args.Watch ?? [],
 				browser.BrowserPath,
-				browser.Note), cancellationToken).ConfigureAwait(false);
+				browser.Note,
+				mode.Mode, mode.Warning), cancellationToken).ConfigureAwait(false);
 			return PageSmokeResponse.From(result);
 		}
 		catch (OperationCanceledException) {
@@ -123,16 +137,40 @@ public sealed class PageSmokeTool(
 		}
 	}
 
+	private static string NormalizeMode(string mode) => mode?.Trim().ToLowerInvariant();
+
+	private async Task<PageSmokeModeDecision> ResolveModeAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
+		string explicitMode = NormalizeMode(args.Mode);
+		if (explicitMode is not null) {
+			return new PageSmokeModeDecision(explicitMode, null);
+		}
+		IPageSmokeModeResolver modes = commandResolver.Resolve<IPageSmokeModeResolver>(
+			new EnvironmentOptions { Environment = args.EnvironmentName });
+		string page = args.Page.Trim();
+		Task<PageSmokeModeDecision> lookup = Task.Run(() => modes.Resolve(page), cancellationToken);
+		try {
+			return await lookup.WaitAsync(ModeLookupBudget, cancellationToken).ConfigureAwait(false);
+		}
+		catch (TimeoutException) {
+			return new PageSmokeModeDecision(PageSmokeModes.Form,
+				$"Could not read page '{page}' to tell its mode within {ModeLookupBudget.TotalSeconds.ToString(CultureInfo.InvariantCulture)} s; it is opened as a form page.");
+		}
+	}
+
 	internal static string Validate(PageSmokeArgs args) {
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 			return "environment-name is required.";
 		}
 		if (!CreatedRecordWatcher.IsValidEntityName(args.Page?.Trim())) {
-			return "page must be a Freedom UI form page schema name (letters, digits, underscore), for example "
-				+ "UsrOrders_FormPage; list-pages names them.";
+			return "page must be a Freedom UI page schema name (letters, digits, underscore), for example "
+				+ "UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them.";
 		}
 		if (!string.IsNullOrWhiteSpace(args.RecordId) && !Guid.TryParse(args.RecordId, out _)) {
 			return "record-id must be a GUID; omit it to open the page in add mode.";
+		}
+		string modeError = ValidateMode(args);
+		if (modeError is not null) {
+			return modeError;
 		}
 		if (args.Timeout is < 5 or > PageSmokeRunner.MaxTimeoutSeconds) {
 			return $"timeout must be between 5 and {PageSmokeRunner.MaxTimeoutSeconds} seconds.";
@@ -147,6 +185,17 @@ public sealed class PageSmokeTool(
 			return "browser=existing needs browser-path: the browser-path of the choice the user picked in browserConsent.choices.";
 		}
 		return ValidateClick(args);
+	}
+
+	private static string ValidateMode(PageSmokeArgs args) {
+		string mode = NormalizeMode(args.Mode);
+		if (mode is not null && mode is not (PageSmokeModes.Form or PageSmokeModes.List)) {
+			return "mode must be form or list.";
+		}
+		if (mode == PageSmokeModes.List && !string.IsNullOrWhiteSpace(args.RecordId)) {
+			return RecordIdInListModeError;
+		}
+		return null;
 	}
 
 	// The opt-in click and the arguments that only make sense with it.
@@ -186,7 +235,7 @@ public sealed record PageSmokeArgs {
 
 	/// <summary>Form page schema name.</summary>
 	[JsonPropertyName("page")]
-	[Description("Freedom UI form page schema name, e.g. UsrOrders_FormPage (list-pages names them).")]
+	[Description("Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage (list-pages names them).")]
 	[Required]
 	public required string Page { get; init; }
 
@@ -194,6 +243,12 @@ public sealed record PageSmokeArgs {
 	[JsonPropertyName("record-id")]
 	[Description("GUID of the record to open in edit mode; omitted opens the page in add mode (a new, unsaved record).")]
 	public string? RecordId { get; init; }
+
+	/// <summary>Page kind: form or list.</summary>
+	[JsonPropertyName("mode")]
+	[Description("form (a Card page; the default for a form page) or list (a Section list page, which takes no record-id). "
+		+ "Omitted, the mode is read from the page's parent schema; a warning says when it could not be read.")]
+	public string? Mode { get; init; }
 
 	/// <summary>Load wait, in seconds.</summary>
 	[JsonPropertyName("timeout")]

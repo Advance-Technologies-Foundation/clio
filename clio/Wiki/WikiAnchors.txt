@@ -222,6 +222,9 @@ set-syssetting:set-syssetting,get-syssetting,ss,sys-setting,syssetting
 download-sys-setting-file:download-sys-setting-file
 update-sys-setting-definition:update-sys-setting-definition
 delete-sys-setting:delete-sys-setting,delete-syssetting
+create-sub-agent:create-sub-agent
+modify-sub-agent:modify-sub-agent
+get-sub-agent:get-sub-agent
 set-webservice-url:set-webservice-url,swu,webservice
 show-diff:show-diff,compare,diff
 show-local-envs:show-local-envs,localenvs
