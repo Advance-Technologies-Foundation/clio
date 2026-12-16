@@ -5654,7 +5654,7 @@ stories:
     feature: "eng-92722-intermediate-events"
     repo: "crt-process-builder + clio + clio-knowledge"
     size: L
-    status: in-progress
+    status: review
     jira: ENG-92722
     file: spec/stories/story-eng-92722-intermediate-events-1.md
     prd: spec/prd/spec-eng-92722-intermediate-events.md
@@ -5673,7 +5673,7 @@ stories:
     feature: "eng-92722-intermediate-events"
     repo: "crt-process-builder + clio + clio-knowledge"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-92722
     file: spec/stories/story-eng-92722-intermediate-events-2.md
     prd: spec/prd/spec-eng-92722-intermediate-events.md
@@ -5687,7 +5687,7 @@ stories:
     feature: "eng-92722-intermediate-events"
     repo: "clio + clio-knowledge"
     size: M
-    status: in-progress
+    status: review
     jira: ENG-92722
     file: spec/stories/story-eng-92722-intermediate-events-3.md
     prd: spec/prd/spec-eng-92722-intermediate-events.md
