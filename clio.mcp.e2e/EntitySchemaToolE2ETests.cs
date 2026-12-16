@@ -1667,6 +1667,40 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("The search and both properties tools read titles in the same culture over the real MCP server.")]
+	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Entity schema tools agree on titles")]
+	[AllureDescription("Reads the Contact title with find-entity-schema and get-entity-schema-properties, and the Contact.Name column title with both properties tools, each for the CrtCoreBase layer, and verifies that the titles are equal.")]
+	public async Task EntitySchemaTools_ShouldReturnTheSameTitle_WhenReadingOneLayer() {
+		// Arrange
+		const string packageName = "CrtCoreBase";
+		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
+		CancellationToken cancellationToken = arrangeContext.CancellationTokenSource.Token;
+
+		// Act
+		EntitySchemaSearchResult[] layers = EntitySchemaStructuredResultParser.Extract<EntitySchemaSearchResult[]>(
+			await CallFindEntitySchemaAsync(arrangeContext.Session, arrangeContext.EnvironmentName,
+				schemaName: "Contact", cancellationToken: cancellationToken));
+		EntitySchemaPropertiesInfo schema = EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+			await CallGetSchemaPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+				"Contact", cancellationToken));
+		EntitySchemaColumnPropertiesInfo column =
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaColumnPropertiesInfo>(
+				await CallGetColumnPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+					"Contact", "Name", cancellationToken));
+
+		// Assert
+		schema.Title.Should().NotBeNullOrWhiteSpace(because: "Contact has a title on every Creatio site");
+		layers.Single(layer => layer.PackageName == packageName).Title.Should().Be(schema.Title,
+			because: "both tools must answer in the connected user's culture");
+		column.Title.Should().Be(schema.Columns!.Single(candidate => candidate.Name == "Name").Title,
+			because: "the column tool must use the same culture as the schema tool");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("Finds an entity schema through a case-insensitive substring search over the real MCP server.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema supports substring discovery")]

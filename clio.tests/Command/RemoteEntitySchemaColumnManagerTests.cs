@@ -1179,6 +1179,26 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("A package-layer column read falls back to en-US when the stored translation is blank, as the merged read does.")]
+	public void GetColumnProperties_ShouldFallBackToEnglish_WhenProfileCultureTitleIsBlank() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
+		nameColumn.Caption = CreateTranslations("Name");
+		nameColumn.Caption.Single(caption => caption.CultureName == "uk-UA").Value = " ";
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
+		SetupLoadedSchema();
+
+		// Act
+		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", ColumnName = "Name"
+		});
+
+		// Assert
+		result.Title.Should().Be("Name en-US", because: "a blank translation tells the caller nothing");
+	}
+
+	[Test]
 	[Description("A merged column read asks the runtime reader for the connected user's profile culture.")]
 	public void GetColumnProperties_ShouldReadProfileCulture_WhenPackageIsOmitted() {
 		// Arrange

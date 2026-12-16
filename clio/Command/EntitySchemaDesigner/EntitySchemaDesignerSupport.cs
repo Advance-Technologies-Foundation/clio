@@ -424,7 +424,7 @@ internal static class EntitySchemaDesignerSupport
 		string effectiveCultureName = string.IsNullOrWhiteSpace(cultureName) ? GetCurrentCultureName() : cultureName;
 		LocalizableStringDto exactMatch = localizableValues.FirstOrDefault(value =>
 			string.Equals(value.CultureName, effectiveCultureName, StringComparison.OrdinalIgnoreCase));
-		if (exactMatch != null) {
+		if (!string.IsNullOrWhiteSpace(exactMatch?.Value)) {
 			return exactMatch.Value;
 		}
 
