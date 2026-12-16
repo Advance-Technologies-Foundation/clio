@@ -6,11 +6,11 @@ ticket: APD-20804
 date: 2026-12-16
 ---
 
-**What is true** — When the server creates an app section, it ships into the app's package a `SysWorkplace`
-binding for the shared `My applications` workplace (`SysWorkplace_MyApps`) and a `SysAdminUnitInWorkplace`
-binding for the System administrators grant on it. clio's `create-app` does not write them: it calls
-`AppInstallerService.svc/CreateApp`, and clio writes `SysAdminUnitInWorkplace` only for grants on the target
-workplace of `place-section-in-workplace`. A move with `remove-from-my-applications` re-parents the
+**What is true** — App creation can leave in the app's package a `SysWorkplace` binding for the shared
+`My applications` workplace (`SysWorkplace_MyApps`; the server's section insert puts it there, see
+`spec/prd/spec-create-app-section-target-package.md`) and a `SysAdminUnitInWorkplace` binding for a role grant
+on it. clio's `create-app` writes neither: it calls `AppInstallerService.svc/CreateApp`, and clio writes
+`SysAdminUnitInWorkplace` only for grants on the target workplace of `place-section-in-workplace`. A move with `remove-from-my-applications` re-parents the
 `SysModuleInWorkplace` row, but before APD-20804 it left both bindings in the package. Since then, once no
 `SysModuleInWorkplace` row the package ships points at `My applications`, the move deletes those two bindings
 from the package with `DeleteBinding`. The workplace, the grant and every other row stay on the environment.

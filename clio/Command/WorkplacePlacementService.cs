@@ -833,7 +833,7 @@ internal sealed class WorkplacePlacementService(
 
 	/// <summary>
 	/// Drops from the target package its bindings to the <c>My applications</c> workplace and to the role grants on it,
-	/// once the package places no section there (APD-20804): the server's app creation ships both, and installing
+	/// once the package places no section there (APD-20804): app creation can leave both in the package, and installing
 	/// the package elsewhere would otherwise bring the shared workplace and its grants along. Only the bindings leave
 	/// the package: the workplace, the grants and every other row stay on the environment. A binding is kept, and
 	/// named with the reason, while any placement the package ships is still in <c>My applications</c> or cannot be

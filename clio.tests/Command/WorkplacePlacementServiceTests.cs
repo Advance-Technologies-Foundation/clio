@@ -42,6 +42,18 @@ public sealed class WorkplacePlacementServiceTests {
 			Substitute.For<IApplicationClient>(), new EnvironmentSettings());
 	}
 
+	/// <summary>
+	/// The guard the fake's throwing DeleteBinding used to be: a test that does not expect a binding drop fails when
+	/// any path drops one.
+	/// </summary>
+	[TearDown]
+	public void TearDown() {
+		if (!_env.ExpectBindingDrops) {
+			_env.DeletedBindings.Should().BeEmpty(
+				because: "the placement tool drops a binding only after a move out of My applications that leaves the package nothing there");
+		}
+	}
+
 	private static WorkplacePlacementRequest Request(IReadOnlyList<string> roles = null, bool remove = true,
 		string workplace = WorkplaceName, int? position = null) =>
 		new(Environment, null, SectionCode, workplace, "web", roles ?? ["Sales managers"], remove, position);
@@ -992,6 +1004,7 @@ public sealed class WorkplacePlacementServiceTests {
 	[Description("A move that leaves nothing of the package in My applications drops the package's bindings to that workplace and to its role grant; the workplace and the grant stay on the site.")]
 	public void Place_ShouldDropMyApplicationsBindings_WhenThePackagePlacesNothingThereAfterTheMove() {
 		// Arrange
+		_env.ExpectBindingDrops = true;
 		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		Guid grantId = _env.SeedMyApplicationsBindings();
 
@@ -1058,6 +1071,7 @@ public sealed class WorkplacePlacementServiceTests {
 	[Description("A binding that ships rows other than My applications or its grants is kept and named: dropping it would drop those rows from the package too.")]
 	public void Place_ShouldKeepABindingThatAlsoShipsOtherRows() {
 		// Arrange
+		_env.ExpectBindingDrops = true;
 		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		_env.SeedMyApplicationsBindings();
 		Guid otherWorkplace = _env.SeedWorkplace("Invoices");
@@ -1081,6 +1095,7 @@ public sealed class WorkplacePlacementServiceTests {
 	[Description("A re-run after the release finds nothing left to drop and changes nothing.")]
 	public void Place_ShouldDropNothing_WhenRunAgainAfterTheRelease() {
 		// Arrange
+		_env.ExpectBindingDrops = true;
 		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		_env.SeedMyApplicationsBindings();
 		_sut.Place(Request());
@@ -1098,6 +1113,7 @@ public sealed class WorkplacePlacementServiceTests {
 	[Description("A failed binding drop is reported like any failed write: the drop is in 'written', and a re-run converges.")]
 	public void Place_ShouldReportTheFailedDrop_WhenDeletingABindingFails() {
 		// Arrange
+		_env.ExpectBindingDrops = true;
 		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		_env.SeedMyApplicationsBindings();
 		_env.FailDeleteBinding = true;
@@ -1142,6 +1158,7 @@ public sealed class WorkplacePlacementServiceTests {
 		internal bool FailCreateBinding { get; set; }
 		internal bool FailDeleteBinding { get; set; }
 		internal List<string> DeletedBindings { get; } = [];
+		internal bool ExpectBindingDrops { get; set; }
 		internal static readonly Guid SystemAdministratorsId = Guid.NewGuid();
 		internal List<string> ReadBindingPackages { get; } = [];
 		internal Dictionary<string, int> FindWorkplacesCalls { get; } = [];
@@ -1215,7 +1232,8 @@ public sealed class WorkplacePlacementServiceTests {
 			if (!withBinding) {
 				return;
 			}
-			Bindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
+			// Shipped by another app's package, the way every create-app package ships it.
+			OtherPackageBindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
 				[MyApplicationsId] = new() { ["Id"] = MyApplicationsId.ToString() }
 			});
 		}
@@ -1258,7 +1276,7 @@ public sealed class WorkplacePlacementServiceTests {
 		public AdminUnitRecord GetAdminUnit(Guid id) => AdminUnits.FirstOrDefault(a => a.Id == id);
 
 		public IReadOnlyList<string> FindPackagesShippingBinding(string bindingName) =>
-			Bindings.ContainsKey(bindingName) ? [OtherPackage] : [];
+			OtherPackageBindings.ContainsKey(bindingName) ? [OtherPackage] : [];
 
 		public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
 			ShippingRowLookups++;
