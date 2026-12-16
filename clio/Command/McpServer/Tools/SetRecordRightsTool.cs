@@ -26,7 +26,7 @@ public sealed class SetRecordRightsTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
-	[Description("Change who can access a record or dashboard — grant or revoke a record-level access right on a single Creatio record (DESTRUCTIVE — " +
+	[Description("Changes record permissions. It changes who can access a record or dashboard — grant or revoke a record-level access right on a single Creatio record (DESTRUCTIVE — " +
 		"changes only the specified grant; other grants are untouched). " +
 		"Target it with entity + record-id (for a client-unit schema/dashboard, pass entity=SysSchemaAdminUnit and record-id=the schema UId). " +
 		"Specify grantee (SysAdminUnit GUID), operation (read/edit/delete), level (granted/delegated, default granted), and revoke to remove.")]

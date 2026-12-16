@@ -157,8 +157,8 @@ internal static class PageBaselineStore {
 	/// that schema's <c>meta.json</c> path: <c>{anchor}/.clio-pages/.locks/{schema}.lock</c>.
 	/// <para>
 	/// The sentinel deliberately sits in a sibling <c>.locks</c> directory rather than inside
-	/// <c>.clio-pages/{schema}/</c>, because <see cref="PageFileWriter"/> deletes that subtree
-	/// recursively on every get-page: a sentinel inside it would be unlinked from under its holder on
+	/// <c>.clio-pages/{schema}/</c>, because <see cref="PageFileWriter"/> replaces that subtree
+	/// on every get-page: a sentinel inside it would be moved away from under its holder on
 	/// Unix, and on Windows would make the delete fail against the open exclusive handle and turn a
 	/// working get-page into an error. The <c>.gitignore</c> that <see cref="PageFileWriter"/> writes
 	/// at the <c>.clio-pages</c> root already excludes everything below it, <c>.locks</c> included.
@@ -255,10 +255,15 @@ internal static class PageBaselineStore {
 			return null;
 		}
 		try {
+			// Before the gate too: taking it creates `.locks` and opens the lock file inside the same tree.
+			PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
 			return RunGated<PageMetaFileModel>(gate, fileSystem, metaFilePath, () => {
-				if (!fileSystem.File.Exists(metaFilePath)) {
+				PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
+				// A folder at the name is not "no baseline": it is refused below like any other non-regular entry.
+				if (!fileSystem.File.Exists(metaFilePath) && !fileSystem.Directory.Exists(metaFilePath)) {
 					return null;
 				}
+				PageTreeFiles.RefuseNonRegularFile(fileSystem, metaFilePath);
 				string json = fileSystem.File.ReadAllText(metaFilePath);
 				return JsonSerializer.Deserialize<PageMetaFileModel>(json);
 			});
@@ -316,10 +321,14 @@ internal static class PageBaselineStore {
 			return null;
 		}
 		try {
+			PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
 			return RunGated<string>(gate, fileSystem, metaFilePath, () => {
-				if (!fileSystem.File.Exists(metaFilePath)) {
+				PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
+				// A folder at the name is not "no baseline": it is refused below like any other non-regular entry.
+				if (!fileSystem.File.Exists(metaFilePath) && !fileSystem.Directory.Exists(metaFilePath)) {
 					return null;
 				}
+				PageTreeFiles.RefuseNonRegularFile(fileSystem, metaFilePath);
 				PageMetaFileModel meta = JsonSerializer.Deserialize<PageMetaFileModel>(
 					fileSystem.File.ReadAllText(metaFilePath));
 				if (meta is null) {
@@ -386,10 +395,14 @@ internal static class PageBaselineStore {
 			return null;
 		}
 		try {
+			PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
 			return RunGated<string>(gate, fileSystem, metaFilePath, () => {
-				if (!fileSystem.File.Exists(metaFilePath)) {
+				PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
+				// A folder at the name is not "no baseline": it is refused below like any other non-regular entry.
+				if (!fileSystem.File.Exists(metaFilePath) && !fileSystem.Directory.Exists(metaFilePath)) {
 					return null;
 				}
+				PageTreeFiles.RefuseNonRegularFile(fileSystem, metaFilePath);
 				PageMetaFileModel meta = JsonSerializer.Deserialize<PageMetaFileModel>(
 					fileSystem.File.ReadAllText(metaFilePath));
 				if (meta?.Baseline is null) {
@@ -415,19 +428,14 @@ internal static class PageBaselineStore {
 	/// file and a single replace, so a concurrent reader observes either the whole previous file or the
 	/// whole new one — never a truncated prefix. Callers must already hold the schema gate.
 	/// </summary>
+	/// <remarks>
+	/// The temp file is created exclusively and renamed over <c>meta.json</c>, and neither the file nor any folder
+	/// of its page tree may be a link (<see cref="PageTreeFiles"/>): the temp write and the rename used to follow one
+	/// out of the output directory.
+	/// </remarks>
 	internal static void WriteMetaAtomically(IFileSystem fileSystem, string metaFilePath, PageMetaFileModel meta) {
-		string directory = fileSystem.Path.GetDirectoryName(metaFilePath);
-		string temporary = fileSystem.Path.Combine(
-			string.IsNullOrEmpty(directory) ? "." : directory,
-			$".{fileSystem.Path.GetFileName(metaFilePath)}.{Guid.NewGuid():N}.tmp");
-		try {
-			fileSystem.File.WriteAllText(temporary, JsonSerializer.Serialize(meta));
-			fileSystem.File.Move(temporary, metaFilePath, overwrite: true);
-		} finally {
-			if (fileSystem.File.Exists(temporary)) {
-				fileSystem.File.Delete(temporary);
-			}
-		}
+		PageTreeFiles.RefuseLinksAroundMetaFile(fileSystem, metaFilePath);
+		PageTreeFiles.WriteFileAtomically(fileSystem, metaFilePath, JsonSerializer.Serialize(meta));
 	}
 
 	// A missing meta.json is the normal "no baseline captured" state, so probing for it must never itself
