@@ -59,12 +59,16 @@ internal static class PageReplacingParentRules {
 	/// <returns>The message; it always states that nothing was written.</returns>
 	internal static string DescribeRefusal(string schemaName, PageConflictDetails details) {
 		string detail = details.Reason switch {
+			PageConflictReasons.ParentChanged when details.TargetPackageName is not null =>
+				$"the target package '{details.TargetPackageName}' does not depend, directly or through other packages, "
+				+ $"on package '{details.ExpectedPackageName}' of the parent layer uId={details.ExpectedSchemaUId}, or its "
+				+ "dependencies could not be read; a layer saved there would rank below the parent instead of replacing "
+				+ "it. Pick a target package that depends on the parent's package",
 			PageConflictReasons.ParentChanged => details.ActualSchemaUId is null
 				? "the layer the new schema would replace could not be read"
 				: $"the layer the new schema would replace is now uId={details.ActualSchemaUId} in package "
 					+ $"'{details.ActualPackageName}', not uId={details.ExpectedSchemaUId} in package "
-					+ $"'{details.ExpectedPackageName}' (another layer was added or removed, or the target package does "
-					+ "not depend on the parent's package)",
+					+ $"'{details.ExpectedPackageName}' (another layer was added or removed)",
 			PageConflictReasons.ParentChecksumUnavailable =>
 				$"the checksum of the parent layer uId={details.ExpectedSchemaUId} in package '{details.ExpectedPackageName}' "
 				+ "is blank or could not be read, so parent-checksum cannot be verified",

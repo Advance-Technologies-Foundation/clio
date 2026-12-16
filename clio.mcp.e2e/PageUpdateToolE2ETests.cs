@@ -2396,6 +2396,89 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		return EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
 	}
 
+	[Test]
+	[Description("ENG-109662 reopen: live, against the OOTB BlankPageTemplate, a guarded create dry run whose target package is one the parent's package depends on (so the target cannot depend on the parent's package) is refused as parent-changed and names the target package, even though the parent identity and checksum match. Dry run only, nothing is written.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create refuses a target package that does not depend on the parent's package")]
+	[AllureDescription("get-page BlankPageTemplate names the top layer; get-page schema-uid/package-name gives its checksum; a SysPackageDependency read picks a package the parent's package depends on; a dry-run update-page with that package as target-package-uid and the matching parent-* must give conflict parent-changed with targetPackageName set. Non-destructive.")]
+	public async Task PageUpdateTool_Should_Refuse_Guarded_Create_When_Target_Package_Does_Not_Depend_On_Parent_Package() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = "BlankPageTemplate";
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-dependency-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			if (!byName.Success || byName.Page.WillCreateReplacingInDesignPackage != true) {
+				Assert.Ignore($"'{page}' has no read-only top layer below its design package on this stand. Error: {byName.Error}");
+			}
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			PageGetResponse parent = await GetExactLayerAsync(arrangeContext, page, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the top layer exists. Error: {parent.Error}");
+			(string lowerPackageUId, string lowerPackageName) =
+				await ResolveADependencyOfPackageAsync(settings, environmentName, parentPackage, arrangeContext);
+
+			// Act
+			PageUpdateResponse refused = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, lowerPackageUId, parentUId, parentPackage, parent.Editable.Checksum);
+
+			// Assert
+			if (refused.ConflictDetails?.Reason == "schema-created-externally") {
+				Assert.Ignore($"'{lowerPackageName}' holds a layer of '{page}' on this stand, so it cannot test the dependency check.");
+			}
+			refused.Conflict.Should().BeTrue(
+				because: $"a layer in '{lowerPackageName}' would rank below '{parentPackage}' instead of replacing it. Error: {refused.Error}");
+			refused.ConflictDetails.Reason.Should().Be("parent-changed",
+				because: "the docs promise parent-changed for a target that does not depend on the parent's package");
+			refused.ConflictDetails.TargetPackageName.Should().BeEquivalentTo(lowerPackageName,
+				because: "the refusal names the package that lacks the dependency");
+			refused.Error.Should().Contain("Nothing was written", because: "the refused create writes nothing");
+		} finally {
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	private static async Task<(string UId, string Name)> ResolveADependencyOfPackageAsync(McpE2ESettings settings,
+		string environmentName, string packageName, ArrangeContext arrangeContext) {
+		string query = JsonSerializer.Serialize(new {
+			rootSchemaName = "SysPackageDependency",
+			operationType = 0,
+			rowCount = 1,
+			columns = new {
+				items = new Dictionary<string, object> {
+					["UId"] = new { expression = new { expressionType = 0, columnPath = "DependOnPackage.UId" } },
+					["Name"] = new { expression = new { expressionType = 0, columnPath = "DependOnPackage.Name" } }
+				}
+			},
+			filters = new {
+				rootSchemaName = "SysPackageDependency", filterType = 6, logicalOperation = 0, isEnabled = true,
+				items = new Dictionary<string, object> {
+					["byPackage"] = new {
+						filterType = 1, comparisonType = 3, isEnabled = true, dataValueType = 1,
+						leftExpression = new { expressionType = 0, columnPath = "SysPackage.Name" },
+						rightExpression = new { expressionType = 2, parameter = new { dataValueType = 1, value = packageName } }
+					}
+				}
+			}
+		});
+		ClioCliCommandResult queried = await ClioCliCommandRunner.RunAsync(settings, [
+			"call-service", "-e", environmentName, "--service-path", "DataService/json/SyncReply/SelectQuery", "-b", query
+		], cancellationToken: arrangeContext.CancellationTokenSource.Token);
+		queried.ExitCode.Should().Be(0,
+			because: $"the test needs a package below '{packageName}'; output: {queried.StandardOutput} {queried.StandardError}");
+		using JsonDocument answer = JsonDocument.Parse(queried.StandardOutput[queried.StandardOutput.IndexOf('{')..]);
+		JsonElement rows = answer.RootElement.GetProperty("rows");
+		if (rows.GetArrayLength() == 0) {
+			Assert.Ignore($"Package '{packageName}' depends on no package on this stand.");
+		}
+		return (rows[0].GetProperty("UId").GetString()!, rows[0].GetProperty("Name").GetString()!);
+	}
+
 	private static async Task<PageUpdateResponse> GuardedCreateAsync(ArrangeContext arrangeContext,
 		string schemaName, string body, string environmentName, string outputDirectory, string targetPackageUId,
 		string parentSchemaUId, string parentPackageName, string parentChecksum, bool dryRun = true) {
