@@ -36,4 +36,10 @@ internal sealed class PageSmokeModeResolver(PageListCommand pageList) : IPageSmo
 	}
 }
 
+/// <summary>
+/// Thrown by <see cref="PageSmokeModeResolver"/> when the list-pages query for a page or one of its parents fails, so the
+/// mode of the page cannot be read. <see cref="PageSmokeModeClassifier.Classify"/> catches it and opens the page as a form
+/// page with a warning that carries the redacted reason.
+/// </summary>
+/// <param name="message">The redacted, length-clamped reason the list-pages query failed.</param>
 public sealed class PageSmokeModeLookupException(string message) : Exception(message);
