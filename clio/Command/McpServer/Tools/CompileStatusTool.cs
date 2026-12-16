@@ -16,10 +16,18 @@ namespace Clio.Command.McpServer.Tools;
 /// <summary>
 /// MCP tool surface for polling a previously started <c>compile-creatio</c> operation, used after that
 /// tool returns an in-progress notice past the MCP response deadline (ENG-91315). When this session holds no
-/// record of the compile, it reads the environment's own compilation history instead (ENG-102333).
+/// record of the compile or the tracked call is overdue, it reads the environment's compilation history.
 /// </summary>
 [McpServerToolType]
-public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolCommandResolver commandResolver) {
+public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolCommandResolver commandResolver,
+	TimeProvider clock = null) {
+
+	private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
+	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check.";
+	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
+	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
 
 	/// <summary>
 	/// Stable MCP tool name for compile-status.
@@ -251,8 +259,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 	}
 
 	/// <summary>
-	/// Returns the tracked status of a compile-creatio operation, or, when this session holds no record of it, the
-	/// environment's newest compilation-history rows.
+	/// Returns the tracked status and, when needed, the environment's newest compilation-history rows.
 	/// </summary>
 	[McpServerTool(Name = CompileStatusToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
 	[McpToolExecution(
@@ -262,7 +269,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillExtended,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.ConfigurationBuild)]
-	[Description("Returns the status of the most recent compile-creatio operation tracked for an environment, or of a specific operation-id from a compile-creatio in-progress response. Use this after compile-creatio returns an in-progress note, AND after your MCP client stopped waiting for compile-creatio (for example 'Request timed out'): the compile may still be running, and while this MCP server has not restarted it is tracked here. Do not re-run compile-creatio just to check. A not-found answer means this MCP server session holds no record, not that nothing ran: it then lists the environment's newest compilation-history rows with the time each finished (UTC, and seconds before checked-utc): " + HistoryRuleSummary)]
+	[Description("Returns the status of the most recent compile-creatio operation tracked for an environment, or of a specific operation-id from a compile-creatio in-progress response. Use this after compile-creatio returns an in-progress note, AND after your MCP client stopped waiting for compile-creatio (for example 'Request timed out'): the compile may still be running, and while this MCP server has not restarted it is tracked here. Do not re-run compile-creatio just to check. " + HistoryAvailability + " A not-found answer means this MCP server session holds no record, not that nothing ran: " + HistoryRuleSummary)]
 	public CompileStatusResponse GetStatus(
 		[Description("Status query parameters")] [Required] CompileStatusArgs args) {
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
@@ -283,10 +290,40 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 		}
 
 		if (record is null) {
-			return BuildNotFound(args, callerTenantKey);
+			string note = NoRecordSentence(args.OperationId) + NotARunVerdict;
+			return AddHistory(new CompileStatusResponse(true, "not-found", EnvironmentName: args.EnvironmentName),
+				args.EnvironmentName, callerTenantKey, note + HistoryNote, note);
 		}
 
-		return new CompileStatusResponse(
+		CompileStatusResponse tracked = ToResponse(record);
+		if (record.OutcomeUnconfirmed) {
+			return AddHistory(tracked, args.EnvironmentName, callerTenantKey, UnconfirmedHistoryNote,
+				UnconfirmedHistoryNote);
+		}
+		if (record.Status != CompileOperationStatus.Running
+			|| _clock.GetUtcNow().UtcDateTime - record.StartedUtc < McpProgressHeartbeat.DefaultResponseDeadline) {
+			return tracked;
+		}
+
+		CompileStatusResponse withHistory = AddHistory(tracked, args.EnvironmentName, callerTenantKey,
+			PendingHistoryNote, PendingHistoryNote);
+		// Prefer a verdict that arrived during the bounded history read.
+		CompileOperationRecord latest = registry.GetById(record.OperationId);
+		if (latest is null || latest.Status == CompileOperationStatus.Running) {
+			return withHistory;
+		}
+		CompileStatusResponse terminal = ToResponse(latest);
+		return latest.OutcomeUnconfirmed ? terminal with {
+			Note = UnconfirmedHistoryNote + (withHistory.CompilationHistoryError is null ? string.Empty : TrackedHistoryUnavailableNote),
+			CheckedUtc = withHistory.CheckedUtc,
+			CompilationHistory = withHistory.CompilationHistory,
+			CompilationHistoryError = withHistory.CompilationHistoryError,
+			OlderFailures = withHistory.OlderFailures
+		} : terminal;
+	}
+
+	private static CompileStatusResponse ToResponse(CompileOperationRecord record) =>
+		new(
 			true,
 			record.Status.ToString().ToLowerInvariant(),
 			record.OperationId,
@@ -297,22 +334,25 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			record.ExitCode,
 			record.MessageTail,
 			ProcessName: record.ProcessName);
-	}
 
-	private CompileStatusResponse BuildNotFound(CompileStatusArgs args, string callerTenantKey) {
-		string noRecord = NoRecordSentence(args.OperationId) + NotARunVerdict;
-		(CompilationHistoryReading reading, string error) = TryReadHistory(args.EnvironmentName, callerTenantKey);
+	private CompileStatusResponse AddHistory(CompileStatusResponse response, string environmentName, string tenantKey,
+		string note, string failureNote) {
+		(CompilationHistoryReading reading, string error) = TryReadHistory(environmentName, tenantKey);
 		if (reading is null) {
-			string unavailable = error == HistoryUnresolvedError ? UnresolvedEnvironmentNote : HistoryUnavailableNote;
-			return new CompileStatusResponse(true, "not-found", EnvironmentName: args.EnvironmentName,
-				Note: noRecord + unavailable, CompilationHistoryError: error);
+			string unavailable = TrackedHistoryUnavailableNote;
+			if (response.Status == "not-found") {
+				unavailable = error == HistoryUnresolvedError ? UnresolvedEnvironmentNote : HistoryUnavailableNote;
+			}
+			return response with { Note = failureNote + unavailable, CompilationHistoryError = error };
 		}
-		List<CompilationHistoryRow> listed = reading.Rows.Take(HistoryRowCount).ToList();
-		return new CompileStatusResponse(true, "not-found", EnvironmentName: args.EnvironmentName,
-			Note: noRecord + HistoryNote, CheckedUtc: reading.CheckedUtc,
-			CompilationHistory: listed.Select(row => ToHistoryEntry(row, reading.CheckedUtc)).ToList(),
-			OlderFailures: reading.Rows.Skip(HistoryRowCount).Where(row => !row.Succeeded).Take(OlderFailureCount)
-				.Select(row => ToHistoryEntry(row, reading.CheckedUtc)).ToList());
+		return response with {
+			Note = note,
+			CheckedUtc = reading.CheckedUtc,
+			CompilationHistory = reading.Rows.Take(HistoryRowCount)
+				.Select(row => ToHistoryEntry(row, reading.CheckedUtc)).ToList(),
+			OlderFailures = reading.Rows.Skip(HistoryRowCount).Where(row => !row.Succeeded).Take(OlderFailureCount)
+				.Select(row => ToHistoryEntry(row, reading.CheckedUtc)).ToList()
+		};
 	}
 
 	private (CompilationHistoryReading Reading, string Error) TryReadHistory(string environmentName, string tenantKey) {
@@ -446,23 +486,23 @@ public sealed record CompileStatusResponse(
 	string ProcessName = null,
 
 	[property: JsonPropertyName("checked-utc")]
-	[Description("On a not-found answer: when the compilation history was read, by this clio host's clock (UTC).")]
+	[Description("When the compilation history was read, by this clio host's clock (UTC).")]
 	DateTime? CheckedUtc = null,
 
 	[property: JsonPropertyName("compilation-history")]
-	[Description("On a not-found answer: the environment's newest compilation-history rows, newest first - one row per project a compile built, written when that project's build ended. Only rows that finished after you called compile-creatio (the started-utc of its in-progress answer) can be that compile's; other compiles and schema publishes write rows too.")]
+	[Description("The environment's newest compilation-history rows when read, newest first - one row per project a compile built, written when that project's build ended. Only rows that finished after you called compile-creatio (the started-utc of its in-progress answer) can be that compile's; other compiles and schema publishes write rows too.")]
 	IReadOnlyList<CompileHistoryEntry> CompilationHistory = null,
 
 	[property: JsonPropertyName("compilation-history-error")]
-	[Description("On a not-found answer: why the compilation history could not be read; absent when it was.")]
+	[Description("Why the compilation history could not be read, if the tool tried to read it.")]
 	string CompilationHistoryError = null,
 
 	[property: JsonPropertyName("older-failures")]
-	[Description("On a not-found answer: failed rows among the environment's newest 100 compilation-history rows that are older than those in compilation-history, newest first - a full compile writes dozens of rows, and a failure early in it must not hide behind the projects built after it.")]
+	[Description("When history is read, failed rows among the environment's newest 100 compilation-history rows that are older than those in compilation-history, newest first - a full compile writes dozens of rows, and a failure early in it must not hide behind the projects built after it.")]
 	IReadOnlyList<CompileHistoryEntry> OlderFailures = null);
 
 /// <summary>
-/// One compilation-history row in a <c>compile-status</c> not-found answer.
+/// One compilation-history row in a <c>compile-status</c> answer.
 /// </summary>
 public sealed record CompileHistoryEntry(
 

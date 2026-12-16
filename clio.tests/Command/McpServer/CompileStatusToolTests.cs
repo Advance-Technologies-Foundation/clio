@@ -70,6 +70,76 @@ public sealed class CompileStatusToolTests {
 	}
 
 	[Test]
+	[TestCase(null, null)]
+	[TestCase("Custom", null)]
+	[TestCase(null, "UsrProc")]
+	[Description("An unanswered compile keeps its operation ID and running status but includes the environment's history after the response deadline.")]
+	public void GetStatus_Should_IncludeEvidence_WhenCompileHasNotAnswered(string packageName, string processName) {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10,
+			() => CheckedUtc.AddMinutes(-11));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", packageName, processName);
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		ICompilationHistoryReader reader = GiveHistoryReader(resolver);
+		reader.ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Returns(new CompilationHistoryReading(CheckedUtc, [
+			new CompilationHistoryRow("Terrasoft.Configuration.Dev.csproj", CheckedUtc.AddMinutes(-1), 30, true, [])
+		]));
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.OperationId.Should().Be(operation.OperationId, because: "a history read still describes the tracked call");
+		response.Status.Should().Be("running", because: "history alone cannot assign a result to this operation");
+		response.ExitCode.Should().BeNull(because: "the compiler has not returned its own verdict");
+		response.CompilationHistory.Should().ContainSingle(because: "the client needs evidence of the completed project");
+		response.Note.Should().Contain("cannot confirm", because: "other builds may have written these rows");
+	}
+
+	[Test]
+	[Description("A newly started compile only needs the registry and returns before making an environment read.")]
+	public void GetStatus_Should_SkipHistory_WhenCompileIsWithinTheResponseDeadline() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc);
+		registry.Begin("tenant-a", "sandbox", packageName: "Custom");
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		ICompilationHistoryReader reader = GiveHistoryReader(resolver);
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox"));
+
+		// Assert
+		response.Status.Should().Be("running", because: "the compiler is still inside the usual response window");
+		response.CompilationHistory.Should().BeNull(because: "early status polls need only the tracked state");
+		reader.DidNotReceive().ReadLatest(Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("Unavailable history leaves an overdue compile running and reports why there is no evidence.")]
+	public void GetStatus_Should_ReportUnavailableHistory_WhenCompileHasNotAnswered() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-11));
+		registry.Begin("tenant-a", "sandbox", packageName: "Custom");
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Throws(new TimeoutException());
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox"));
+
+		// Assert
+		response.Status.Should().Be("running", because: "a history timeout is separate from the compile request");
+		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
+			because: "the caller needs to distinguish unavailable history from a history read with zero rows");
+	}
+
+	private sealed class FixedClock(DateTime utcNow) : TimeProvider {
+		public override DateTimeOffset GetUtcNow() => new(utcNow);
+	}
+
+	[Test]
 	[Description("ENG-102333: a not-found answer lists the environment's newest compilation-history rows with their UTC finish time and age, so an agent can tie one to the compile it started; the note does not read as 'nothing ran', and a compile that wrote no row since the call ends with the user, not with last-compilation-log.")]
 	public void GetStatus_Should_ListTheCompilationHistory_WhenNoOperationIsTracked() {
 		// Arrange

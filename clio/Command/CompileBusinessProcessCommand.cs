@@ -53,11 +53,11 @@ public sealed class CompileBusinessProcessService(
 	ILogger logger)
 	: ICompileBusinessProcessService {
 	/// <summary>
-	/// The same bound compile-configuration declares. A compile of a general package rebuilds the shared
-	/// configuration assembly, which took 3 min 21 s on a local stand; one attempt, never retried, because a
-	/// retry of a compile that is still running is refused by the platform rather than queued.
+	/// Bounds the single process compile POST. A general package rebuilds the shared configuration assembly
+	/// (3 min 21 s measured on a local stand). Allow time for that build, without waiting an hour for an
+	/// answer that may have been lost during reload.
 	/// </summary>
-	internal static readonly int CompileTimeoutMs = (int)TimeSpan.FromMinutes(60).TotalMilliseconds;
+	internal static readonly int CompileTimeoutMs = (int)TimeSpan.FromMinutes(10).TotalMilliseconds;
 
 	private static readonly JsonSerializerOptions JsonOptions = new() {
 		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -105,10 +105,10 @@ public sealed class CompileBusinessProcessService(
 			// while it still runs is refused by the platform rather than queued - so the caller is told so. The
 			// transport's own text is fenced: it routinely carries the request URI, and a proxy's answer is third-
 			// party prose, and this line reaches an agent through the MCP result and the compile-status tail.
-			throw new InvalidOperationException(
+			throw new CompileRequestUnconfirmedException(
 				"CompileProcess did not answer, so whether the package was compiled is UNKNOWN - the compile may "
-				+ "still be running on the server. Wait, then call compile-status, whose not-found answer lists the "
-				+ "environment's compilation-history rows with their times, or read last-compilation-log for this "
+				+ "still be running on the server. Call compile-status for the environment's compilation-history "
+				+ "rows and their times, or read last-compilation-log for this "
 				+ "environment - its verdict carries no time and can be an earlier compile's, so report it as "
 				+ "unconfirmed - and ask the user before compiling again. Transport detail: "
 				+ (UntrustedText.Fenced(exception.GetReadableMessageException()) ?? "none reported"),
@@ -117,9 +117,10 @@ public sealed class CompileBusinessProcessService(
 		if (string.IsNullOrWhiteSpace(responseBody)) {
 			// Not a parser question: Deserialize throws ArgumentNullException on a null body, which reached the
 			// caller as a bare "Value cannot be null" without the one thing it needs to know.
-			throw new InvalidOperationException(
-				"CompileProcess returned an empty body, so whether the package was compiled is UNKNOWN. Read "
-				+ "last-compilation-log for this environment before compiling again.");
+			throw new CompileRequestUnconfirmedException(
+				"CompileProcess returned an empty body, so whether the package was compiled is UNKNOWN. Call "
+				+ "compile-status for dated compilation history before compiling again. The undated "
+				+ "last-compilation-log may show a previous compile.");
 		}
 		bool isErrorPage = CreatioResponseError.TryClassifyMarkupError(responseBody, out int? pageStatus);
 		if (isErrorPage && pageStatus is 401 or 404) {
@@ -152,9 +153,9 @@ public sealed class CompileBusinessProcessService(
 			// The same guard its siblings carry: a body that is not this envelope makes the parser throw about a
 			// .NET type and a byte offset. Here the unknown is whether a compile RAN, so the message says where to
 			// read that rather than inviting a retry the platform would refuse while a compile is running.
-			throw new InvalidOperationException(
+			throw new CompileRequestUnconfirmedException(
 				"CompileProcess returned a response clio could not read, so whether the package was compiled is "
-				+ "UNKNOWN. Read last-compilation-log for this environment before compiling again.",
+				+ "UNKNOWN. Check dated history with compile-status before compiling again. The undated last-compilation-log may show a previous compile.",
 				exception);
 		}
 
@@ -199,7 +200,7 @@ public sealed class CompileBusinessProcessService(
 	// server's wording is not reproduced: a service body is not trusted text in an MCP transcript. Its numeric
 	// code is, because clio reads it as a number. last-compilation-log shows the LATEST compile, which may be an
 	// earlier one, so the caller is told to check its time rather than to read it as this call's outcome.
-	private static InvalidOperationException DescribeMissingResult(string responseBody) {
+	private static CompileRequestUnconfirmedException DescribeMissingResult(string responseBody) {
 		string? code = null;
 		bool isErrorBody = false;
 		try {
@@ -217,17 +218,17 @@ public sealed class CompileBusinessProcessService(
 			// Deserialize parsed it a moment ago; a body that still refuses is described as one without a result.
 		}
 		if (!isErrorBody) {
-			return new InvalidOperationException(
+			return new CompileRequestUnconfirmedException(
 				"CompileProcess returned a response without its result, so whether the package was compiled is "
-				+ "UNKNOWN. Read last-compilation-log for this environment before compiling again.");
+				+ "UNKNOWN. Check dated history with compile-status before compiling again. The undated last-compilation-log may show a previous compile.");
 		}
 		string codeText = code == null ? string.Empty : $" (code {code})";
-		return new InvalidOperationException(
+		return new CompileRequestUnconfirmedException(
 			$"CompileProcess answered with a Creatio error{codeText} instead of its result, so whether the package "
 			+ "was compiled is UNKNOWN. The process builder reports its own failures inside that result, so this "
 			+ "error came from the platform around it: a refusal before the builder ran compiled nothing, but a "
 			+ "failure after the compile looks the same. The server's wording is not reproduced here. Before "
-			+ "compiling again, read last-compilation-log: it shows the latest finished compile and carries no time, "
+			+ "compiling again, check dated history with compile-status. The last-compilation-log shows the latest finished compile and carries no time, "
 			+ "so it may be an earlier one - report it to the user as unconfirmed and ask before compiling again.");
 	}
 
@@ -306,6 +307,9 @@ public sealed class CompileBusinessProcessService(
 	}
 }
 
+internal sealed class CompileRequestUnconfirmedException(string message, Exception? innerException = null)
+	: InvalidOperationException(message, innerException);
+
 /// <summary>
 /// Compiles the package a business process lives in and prints what the compiler reported.
 /// </summary>
@@ -377,7 +381,7 @@ public class CompileBusinessProcessCommand(
 				+ "left Running in the process log without running), so a run before the restart proves nothing. "
 				+ "After the restart, verify on a run that the process executes the saved code.");
 			return 0;
-		} catch (Exception exception) {
+		} catch (Exception exception) when (exception is not CompileRequestUnconfirmedException) {
 			logger.WriteError(exception.Message);
 			return 1;
 		}

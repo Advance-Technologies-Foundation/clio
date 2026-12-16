@@ -65,7 +65,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		client.Received(1).ExecutePostRequest(CompileUrl,
 			Arg.Is<string>(body => Wrapped(body)["name"].GetValue<string>() == "UsrProc"
 				&& Wrapped(body)["uid"] == null),
-			CompileBusinessProcessService.CompileTimeoutMs);
+			(int)TimeSpan.FromMinutes(10).TotalMilliseconds);
 	}
 
 	[Test]
@@ -146,7 +146,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "the call did not answer")
+		act.Should().Throw<CompileRequestUnconfirmedException>(because: "the call did not return a compile verdict")
 			.WithMessage("*UNKNOWN*still be running*", because: "a retry would be refused while the compile runs");
 	}
 
@@ -164,7 +164,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Match("*UNKNOWN*last-compilation-log*", because: "the caller is told what is unknown and where to find out")
 			.And.NotContain("Creatio error", "a body that is not a recognised error must not be described as one");
 	}
@@ -182,7 +182,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Contain("answered with a Creatio error instead of its result",
 				because: "the body is a recognised error, and it carries no code to show")
 			.And.NotContain("Something failed", "the server's wording is not trusted text in an MCP transcript");
@@ -201,7 +201,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Contain("Creatio error (code 403)", because: "the code is read as a number and is safe to show")
 			.And.Contain("UNKNOWN", "the body does not say whether the handler ran")
 			.And.Contain("may be an earlier one", "the log shows the latest compile, not necessarily this one")
@@ -303,14 +303,14 @@ public sealed class CompileBusinessProcessServiceTests {
 	public void Compile_ShouldSayTheOutcomeIsUnknown_WhenTheBodyIsNotTheEnvelope() {
 		// Arrange
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
-		client.ExecutePostRequest(CompileUrl, Arg.Any<string>(), Arg.Any<int>()).Returns("<html>error</html>");
+		client.ExecutePostRequest(CompileUrl, Arg.Any<string>(), Arg.Any<int>()).Returns("<html><title>502 Bad Gateway</title></html>");
 		CompileBusinessProcessService service = CreateService(client);
 
 		// Act
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "the answer cannot be read")
+		act.Should().Throw<CompileRequestUnconfirmedException>(because: "a gateway page may have replaced the compile reply after reload")
 			.WithMessage("*UNKNOWN*last-compilation-log*",
 				because: "the caller is told what is unknown and where to find out");
 	}

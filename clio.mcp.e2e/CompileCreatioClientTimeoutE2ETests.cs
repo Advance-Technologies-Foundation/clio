@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -70,6 +71,66 @@ public sealed class CompileCreatioClientTimeoutE2ETests {
 
 	/// <summary>How long the compile may take to reach a terminal state once its login has answered.</summary>
 	private static readonly TimeSpan TerminalStateBound = TimeSpan.FromMinutes(2);
+
+	[TestCase(HttpStatusCode.OK)]
+	[TestCase(HttpStatusCode.BadGateway)]
+	[TestCase(null)]
+	[Category("McpE2E.NoEnvironment")]
+	[AllureTag(CompileCreatioTool.CompileCreatioToolName)]
+	[AllureTag(CompileStatusTool.CompileStatusToolName)]
+	[AllureName("An overdue compile status includes history while the compile response is held")]
+	[AllureDescription("Holds the actual CompileProcess POST response and publishes compilation-history evidence through the stub while the real MCP server still tracks the operation.")]
+	[Description("Clio #2064: an overdue process compile exposes timestamped history without inventing a verdict or submitting a second compile.")]
+	public async Task CompileStatus_Should_IncludeHistory_WhenCompileProcessResponseIsHeld(HttpStatusCode? replyStatus) {
+		// Arrange
+		await using CreatioWedgeStubServer stub = CreatioWedgeStubServer.Start();
+		stub.HoldCompileProcess();
+		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-e2e-2064-{Guid.NewGuid():N}");
+		Directory.CreateDirectory(tempHome);
+		try {
+			McpE2ESettings settings = IsolatedSettings(tempHome);
+			settings.ProcessEnvironmentVariables[McpProgressHeartbeat.ResponseDeadlineOverrideEnvVar] = "5";
+			using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
+				StubSettings(stub), settings.ClioProcessPath, settings.ProcessEnvironmentVariables);
+			using CancellationTokenSource scenario = new(TimeSpan.FromSeconds(45));
+			await using McpServerSession session = await McpServerSession.StartAsync(settings, scenario.Token);
+
+			// Act
+			Task<CallToolResult> compile = session.CallToolAsync(CompileCreatioTool.CompileCreatioToolName,
+				CompileArguments(), scenario.Token);
+			await stub.CompileProcessArrived.WaitAsync(scenario.Token);
+			DateTime finishedUtc = DateTime.UtcNow;
+			stub.SetCompilationHistory(CompilationHistoryRows(finishedUtc, SessionOffset), (int)SessionOffset.TotalMinutes);
+			CallToolResult acknowledgement = await compile;
+			CompileStatusResponse overdue = await AllureApi.Step("Read the history while the POST is held",
+				async () => await GetStatusAsync(session, scenario.Token));
+			stub.ReleaseCompileProcess(replyStatus);
+			CompileStatusResponse terminal = await AllureApi.Step("Read the terminal status after the POST ends",
+				async () => await WaitForTerminalStatusAsync(session, scenario.Token));
+
+			// Assert
+			acknowledgement.IsError.Should().NotBe(true, because: "the compile can outlast the MCP response deadline");
+			overdue.OperationId.Should().Be(InProgressOperationId.Match(DescribeResult(acknowledgement)).Groups[1].Value,
+				because: "the history must be returned alongside the same tracked operation");
+			overdue.Status.Should().Be("running", because: "the history shows environment activity without identifying the operation");
+			overdue.CompilationHistory.Should().HaveCount(2, because: "the stub published two dated rows while the write response was held");
+			overdue.CompilationHistory[0].FinishedUtc.Should().BeCloseTo(finishedUtc, TimeSpan.FromSeconds(1),
+				because: "the client needs the UTC timestamp to compare the row with the start of the operation");
+			if (replyStatus != HttpStatusCode.OK) {
+				terminal.Status.Should().Be("failed", because: "the POST ended without a compile verdict");
+				terminal.ExitCode.Should().Be(1, because: "the request did not return a verdict");
+				terminal.Note.Should().Contain("cannot confirm", because: "a lost reply does not prove compile failure");
+				terminal.CompilationHistory.Should().HaveCount(2, because: "the evidence remains available after the reply is lost");
+			} else {
+				terminal.Status.Should().Be("succeeded", because: "the direct CompileProcess response supplies the verdict");
+				terminal.ExitCode.Should().Be(0, because: "the stub's direct response reports success");
+			}
+			stub.CompileProcessCount.Should().Be(1, because: "polling status only reads history");
+		}
+		finally {
+			TryDeleteDirectory(tempHome);
+		}
+	}
 
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
