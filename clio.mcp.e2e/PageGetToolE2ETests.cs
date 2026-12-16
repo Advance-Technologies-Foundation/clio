@@ -224,6 +224,69 @@ public sealed class PageGetToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("Fetches a real page into an output directory whose .clio-pages folder is a link, and verifies that get-page refuses it and leaves the folder the link points at unchanged.")]
+	[AllureTag(ToolName)]
+	[AllureName("get-page refuses a .clio-pages folder that is a link")]
+	[AllureDescription("Plants .clio-pages as a symbolic link (a junction on Windows) to a folder outside the output directory, fetches the seeded page over stdio MCP, and asserts a failed result that names the link, with nothing written into the linked folder.")]
+	public async Task PageGetTool_ShouldRefuse_WhenTheClioPagesFolderIsALink() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		await using ArrangeContext context = await ArrangeAsync(settings, TimeSpan.FromMinutes(3));
+		string fixture = CreateFixtureDirectory("get-page-linked-clio-pages");
+		string outputDirectory = Path.Combine(fixture, "ws");
+		string outside = Path.Combine(fixture, "outside");
+		Directory.CreateDirectory(outputDirectory);
+		Directory.CreateDirectory(outside);
+		File.WriteAllText(Path.Combine(outside, "keep.txt"), "outside");
+		string link = Path.Combine(outputDirectory, ".clio-pages");
+		AllureApi.Step("Plant .clio-pages as a link to a folder outside the output directory",
+			() => CreateDirectoryLink(link, outside));
+		// The seeded page by default; CLIO_E2E_LINK_PAGE names another page for a site that lacks the seed.
+		string schemaName = Environment.GetEnvironmentVariable("CLIO_E2E_LINK_PAGE") is { Length: > 0 } named
+			? named
+			: SavePage;
+
+		// Act
+		CallToolResult result = await context.Session.Client.CallToolAsync(ClioRunTool.ToolName,
+			new Dictionary<string, object?> {
+				["command"] = ToolName,
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["environment-name"] = context.EnvironmentName,
+					["output-directory"] = outputDirectory
+				}
+			}, cancellationToken: context.CancellationTokenSource.Token);
+		PageGetResponse response = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
+
+		// Assert
+		AllureApi.Step("Assert get-page failed", () => response.Success.Should().BeFalse(
+			because: "the page files would land outside the output directory through the link"));
+		// An MCP reply redacts absolute paths, so the link is named relative to the output directory.
+		AllureApi.Step("Assert the error names the link", () => response.Error.Should().Contain("'.clio-pages' in the output directory")
+			.And.Contain("symbolic link, junction", because: "the user must learn which link to remove"));
+		AllureApi.Step("Assert nothing was written through the link", () =>
+			Directory.EnumerateFileSystemEntries(outside).Select(Path.GetFileName).Should().BeEquivalentTo(["keep.txt"],
+				because: "get-page must not write, move or delete anything in the folder the link points at"));
+	}
+
+	// A junction on Windows, which any account may create; a symbolic link elsewhere.
+	private static void CreateDirectoryLink(string link, string target) {
+		if (!OperatingSystem.IsWindows()) {
+			Directory.CreateSymbolicLink(link, target);
+			return;
+		}
+		System.Diagnostics.ProcessStartInfo start = new("cmd.exe") { RedirectStandardError = true };
+		foreach (string argument in new[] { "/c", "mklink", "/J", link, target }) {
+			start.ArgumentList.Add(argument);
+		}
+		using System.Diagnostics.Process process = System.Diagnostics.Process.Start(start)!;
+		string error = process.StandardError.ReadToEnd();
+		process.WaitForExit();
+		process.ExitCode.Should().Be(0, because: $"the junction is the test's setup: {error}");
+	}
+
+	[Test]
 	[Description("Starts the real clio MCP server, resolves the seeded installed application AutoTestClioMcp and one of its pages, and verifies the structured get-page metadata contract for that page.")]
 	[AllureTag(ToolName)]
 	[AllureName("get-page returns stable metadata contract for a real page")]

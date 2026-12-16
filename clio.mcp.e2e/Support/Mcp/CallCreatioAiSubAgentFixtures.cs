@@ -26,14 +26,16 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 /// prints a body the service reported as failed: a fixture that cannot be created or re-saved fails the case with the
 /// designer method and its whole answer (HTTP status and body).</para>
 /// <para>Idempotent and self-healing: a fixture is looked up by its code; a missing one is created, and a present one
-/// is read back through the designer (<c>GetSchema</c>) and compared with its intended type, Where to use, status and
-/// parameters, each by name and data value type. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
+/// is read back through the designer (<c>GetSchema</c>) and compared with its intended type, Where to use, status,
+/// en-US caption and parameters, each by name and data value type. One that differs - an older run's shape, or an edit on a shared stand - is re-saved with the
 /// intended values. A create or a re-save that fails is checked again before the case fails, because another run (the
 /// other framework lane, another developer) may have created or re-saved the same fixture at the same moment. Fixtures
 /// are never deleted. Only fixture codes are ever written: a product Sub-agent is never touched.</para>
 /// <para>Only the two Workflows-mode fixtures the cases must call successfully are Active. The Prompt-agents (Chat)
-/// fixture is Deactivated, so Creatio.ai chat never routes a user's prompt to it, and the inactive fixture is a
-/// deactivated Workflows-mode one; neither can be called by anybody.</para>
+/// fixture is Deactivated, so Creatio.ai chat never routes a user's prompt to it; the inactive fixture and the twin of
+/// the records fixture are deactivated Workflows-mode ones; none of the three can be called by anybody. The
+/// In-development fixture can be selected and run only by a user who holds the CanDevelopAISkills operation, which no
+/// package ships, so on most stands by nobody.</para>
 /// </summary>
 internal static class CallCreatioAiSubAgentFixtures {
 
@@ -65,6 +67,21 @@ internal static class CallCreatioAiSubAgentFixtures {
 	/// <summary>A Workflows-mode Sub-agent that is Deactivated, which a process may not call.</summary>
 	internal const string InactiveAgent = "UsrClioE2eSubAgentOff";
 
+	/// <summary>The caption of <see cref="RecordsAgent"/>, which <see cref="RecordsTwinAgent"/> shares.</summary>
+	internal const string RecordsCaption = "Clio E2E records Sub-agent";
+
+	/// <summary>
+	/// A Deactivated Workflows-mode Sub-agent with the caption of <see cref="RecordsAgent"/>: the caption then names one
+	/// callable Sub-agent among two, which a build selects.
+	/// </summary>
+	internal const string RecordsTwinAgent = "UsrClioE2eSubAgentRecordsTwin";
+
+	/// <summary>
+	/// A Workflows-mode Sub-agent that is In development: selectable only by a user who holds the CanDevelopAISkills
+	/// operation, which no package ships.
+	/// </summary>
+	internal const string DevelopmentAgent = "UsrClioE2eSubAgentDev";
+
 	#endregion
 
 	#region Constants: Private
@@ -91,13 +108,14 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	private const string ActiveStatus = "Active";
 	private const string DeactivatedStatus = "Deactivated";
+	private const string InDevelopmentStatus = "InDevelopment";
 
 	#endregion
 
 	#region Fields: Private
 
 	private static readonly SubAgentFixture[] Fixtures = [
-		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a11", RecordsAgent, "Clio E2E records Sub-agent", WorkflowsMode,
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a11", RecordsAgent, RecordsCaption, WorkflowsMode,
 			ActiveStatus,
 			[
 				new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a12", CollectionInput, CompositeObjectList),
@@ -117,6 +135,14 @@ internal static class CallCreatioAiSubAgentFixtures {
 		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a41", InactiveAgent, "Clio E2E inactive Sub-agent", WorkflowsMode,
 			DeactivatedStatus,
 			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a42", TextInput, MaxSizeText)],
+			[]),
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a51", RecordsTwinAgent, RecordsCaption, WorkflowsMode,
+			DeactivatedStatus,
+			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a52", TextInput, MaxSizeText)],
+			[]),
+		new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a61", DevelopmentAgent, "Clio E2E in-development Sub-agent", WorkflowsMode,
+			InDevelopmentStatus,
+			[new("0c1d5e2a-6b7f-4c3e-9a01-5e2b7d4f8a62", TextInput, MaxSizeText)],
 			[])
 	];
 
@@ -129,8 +155,9 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Creates every fixture Sub-agent the stand does not carry yet, in the <c>Custom</c> package, and re-saves every
-	/// one whose type, Where to use, status or parameters (name or data value type) differ from the fixture's. Fails the test with the designer
-	/// method and its answer when a fixture can be neither created nor re-saved.
+	/// one whose type, Where to use, status, en-US caption or parameters (name or data value type) differ from the
+	/// fixture's. Fails the test with the designer method and its answer when a fixture can be neither created nor
+	/// re-saved.
 	/// </summary>
 	internal static async Task EnsureAsync(ProcessDesignerArrangeContext context) {
 		if (EnsuredEnvironments.Contains(context.EnvironmentName)) {
@@ -202,8 +229,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Reads the stored fixture through the designer and re-saves it with the fixture's values when its type, Where to
-	/// use, status or parameters (name or data value type) differ; fails naming what is stored when it still differs
-	/// afterwards.
+	/// use, status, en-US caption or parameters (name or data value type) differ; fails naming what is stored when it
+	/// still differs afterwards.
 	/// </summary>
 	private static async Task AlignAsync(DesignerCaller designer, string schemaUId, SubAgentFixture fixture) {
 		JsonObject stored = await ReadSchemaAsync(designer, schemaUId, fixture);
@@ -216,7 +243,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 		// A failed re-save is accepted when the fixture is aligned now: a concurrent run re-saved it first.
 		string? mismatch = Mismatch(await ReadSchemaAsync(designer, schemaUId, fixture), fixture);
 		mismatch.Should().BeNull(because: $"the fixture {fixture.Code} on the stand must be a {SkillType} with Where to "
-			+ $"use {fixture.Mode}, status {fixture.Status} and its own parameters, and re-saving it did not make it so; "
+			+ $"use {fixture.Mode}, status {fixture.Status}, its en-US caption and its own parameters, and re-saving it did "
+			+ "not make it so; "
 			+ saved.Describe());
 	}
 
@@ -253,6 +281,12 @@ internal static class CallCreatioAiSubAgentFixtures {
 		Compare("type", SkillType);
 		Compare("mode", fixture.Mode);
 		Compare("status", fixture.Status);
+		// The caption too: the shared-caption case passes vacuously when a hand edit on a shared stand renames one of
+		// the two Sub-agents that share it.
+		string? caption = CaptionOf(stored["caption"]);
+		if (!string.Equals(caption, fixture.Caption, StringComparison.Ordinal)) {
+			differences.Add($"caption is '{caption}', expected '{fixture.Caption}'");
+		}
 		CompareParameters("inputParameters", fixture.Inputs);
 		CompareParameters("outputParameters", fixture.Outputs);
 		return differences.Count == 0 ? null : string.Join("; ", differences);
@@ -277,6 +311,21 @@ internal static class CallCreatioAiSubAgentFixtures {
 				differences.Add($"{member} are [{string.Join(", ", actual)}], expected [{string.Join(", ", wanted)}]");
 			}
 		}
+	}
+
+	/// <summary>
+	/// The <see cref="Culture"/> value of a localizable caption as the designer answers it (a list of
+	/// <c>cultureName</c> / <c>value</c> pairs), or a plain string; <c>null</c> when it has neither.
+	/// </summary>
+	private static string? CaptionOf(JsonNode? caption) {
+		if (caption is JsonValue plain) {
+			return plain.TryGetValue(out string? text) ? text : null;
+		}
+		return (caption as JsonArray ?? []).OfType<JsonObject>()
+			.Where(entry => string.Equals(entry["cultureName"]?.GetValue<string>(), Culture,
+				StringComparison.OrdinalIgnoreCase))
+			.Select(entry => entry["value"]?.GetValue<string>())
+			.FirstOrDefault();
 	}
 
 	/// <summary>

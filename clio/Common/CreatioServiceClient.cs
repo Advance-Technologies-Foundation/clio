@@ -49,7 +49,28 @@ public abstract class CreatioServiceClient
 	/// <exception cref="TimeoutException">The options' <see cref="CreatioRequestOptions.Deadline"/> is spent: nothing
 	/// was sent.</exception>
 	protected TResponse PostAndDeserialize<TResponse>(ServiceUrlBuilder.KnownRoute route, object request,
-		CreatioRequestOptions requestOptions, long? maxResponseCharacters = null, string tooLargeMessage = null) {
+		CreatioRequestOptions requestOptions, long? maxResponseCharacters = null, string tooLargeMessage = null) =>
+		PostAndRead<TResponse>(route, request, requestOptions, maxResponseCharacters, tooLargeMessage).Response;
+
+	/// <summary>
+	/// As <see cref="PostAndDeserialize{TResponse}"/>, but refuses a reply that parses as JSON yet does not carry the
+	/// answer: <paramref name="hasAnswer"/> decides, and a reply it rejects (a <c>null</c>, or an error body such as
+	/// <c>{"Message":"…"}</c> that the transport passes on for a non-2xx status) throws with a redacted preview of
+	/// that reply, so it is never read as a default value.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The reply is empty, not JSON, or carries no answer.</exception>
+	protected TResponse PostAndDeserializeAnswer<TResponse>(ServiceUrlBuilder.KnownRoute route, object request,
+		CreatioRequestOptions requestOptions, Func<TResponse, bool> hasAnswer) where TResponse : class {
+		(string url, string text, TResponse response) = PostAndRead<TResponse>(route, request, requestOptions, null, null);
+		if (response is null || !hasAnswer(response)) {
+			// An error body (often from a gateway) or a null answer: the service gave no verdict.
+			throw new NoServiceVerdictException($"The response from {url} carries no answer: {Preview(text)}");
+		}
+		return response;
+	}
+
+	private (string Url, string Text, TResponse Response) PostAndRead<TResponse>(ServiceUrlBuilder.KnownRoute route,
+		object request, CreatioRequestOptions requestOptions, long? maxResponseCharacters, string tooLargeMessage) {
 		string url = _urlBuilder.Build(route);
 		string requestData = JsonSerializer.Serialize(request);
 		CreatioRequestOptions sendOptions = requestOptions.ForNextRequest();
@@ -72,17 +93,18 @@ public abstract class CreatioServiceClient
 				?? $"The response from {url} is longer than {maxResponseCharacters} characters.");
 		}
 		try {
-			return JsonSerializer.Deserialize<TResponse>(response, ResponseJsonOptions);
+			return (url, response, JsonSerializer.Deserialize<TResponse>(response, ResponseJsonOptions));
 		}
 		catch (JsonException) {
-			// An HTML page (a login redirect, an ASP.NET error page) is never previewed: it can carry session cookies,
-			// request tokens and stack traces, and this text reaches the log and an agent transcript.
-			string message = TextUtilities.LooksLikeMarkup(response)
-				? $"Unexpected response from {url}: an HTML page instead of JSON (a login redirect or a server error page)."
-				: $"Unexpected response from {url}: "
-					+ TextUtilities.SanitizeForDisplay(SensitiveErrorTextRedactor.Redact(response), MaxBodyPreviewLength);
 			// Any other page can come from a gateway after the service got the request.
-			throw new NoServiceVerdictException(message);
+			throw new NoServiceVerdictException($"Unexpected response from {url}: {Preview(response)}");
 		}
 	}
+
+	// An HTML page (a login redirect, an ASP.NET error page) is never previewed: it can carry session cookies,
+	// request tokens and stack traces, and this text reaches the log and an agent transcript.
+	private static string Preview(string response) =>
+		TextUtilities.LooksLikeMarkup(response)
+			? "an HTML page instead of JSON (a login redirect or a server error page)."
+			: TextUtilities.SanitizeForDisplay(SensitiveErrorTextRedactor.Redact(response), MaxBodyPreviewLength);
 }

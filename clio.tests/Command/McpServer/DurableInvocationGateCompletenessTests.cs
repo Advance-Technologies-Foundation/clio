@@ -64,6 +64,7 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"assert-infrastructure",
 		"check-auth-code-flow",
 		"check-settings-health",
+		"check-operation-rights",
 		"check-theming-access",
 		"compile-status",
 		"dataforge-context",
