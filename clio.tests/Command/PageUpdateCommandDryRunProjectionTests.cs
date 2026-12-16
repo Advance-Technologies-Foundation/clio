@@ -404,6 +404,27 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 		savedBody.Should().Contain("usr.ShowDialogRequest", because: "the handler itself is merged into the page");
 	}
 
+	[Test]
+	[Description("An append dry run accepts a fragment whose import the page does not have, and writes nothing.")]
+	public void TryUpdatePage_ShouldSucceedWithoutSaving_WhenDryRunMergesANewImport() {
+		// Arrange
+		StubCurrentBody(WebBody("[]"));
+
+		// Act
+		bool result = _command.TryUpdatePage(
+			new PageUpdateOptions {
+				SchemaName = SchemaName, Body = WebBodyWithImport("sdk"), Mode = "append", DryRun = true
+			},
+			out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeTrue(because: response.Error);
+		response.DryRun.Should().BeTrue(because: "the caller asked for validation only");
+		response.AppendProjection.Should().NotBeNull(
+			because: "the dry run goes through the same merge as the save, imports included");
+		AssertNothingWasSaved();
+	}
+
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("An import that contradicts the page fails the append dry run and the save alike, and writes nothing.")]

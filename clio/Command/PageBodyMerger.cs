@@ -342,8 +342,13 @@ internal static class PageBodyMerger {
 				out string mergedDeps, out string mergedArgs)) {
 			return body;
 		}
-		string result = ReplaceSectionOrThrow(body, "SCHEMA_DEPS", mergedDeps, true);
-		return ReplaceSectionOrThrow(result, "SCHEMA_ARGS", mergedArgs, true);
+		string result = ReplaceImportSection(body, "SCHEMA_DEPS", mergedDeps);
+		return mergedArgs is null ? result : ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
+	}
+
+	private static string ReplaceImportSection(string body, string marker, string newContent) {
+		string result = ReplaceSection(body, marker, newContent, out bool replaced);
+		return replaced ? result : throw new PageModuleImportException(MissingMarkerPairMessage(marker));
 	}
 
 	/// <summary>
@@ -363,13 +368,15 @@ internal static class PageBodyMerger {
 	private static string ReplaceSectionOrThrow(string body, string marker, string newContent, bool incomingHasContent) {
 		string result = ReplaceSection(body, marker, newContent, out bool replaced);
 		if (!replaced && incomingHasContent) {
-			throw new InvalidOperationException(
-				$"The page's stored body has no /**{marker}*/ marker pair, so the {marker} content of the fragment "
-				+ "has nowhere to go and would be silently discarded. Read the body with get-page and save it with "
-				+ "mode 'replace', including the new content inside that marker pair.");
+			throw new InvalidOperationException(MissingMarkerPairMessage(marker));
 		}
 		return result;
 	}
+
+	private static string MissingMarkerPairMessage(string marker) =>
+		$"The page's stored body has no /**{marker}*/ marker pair, so the {marker} content of the fragment "
+		+ "has nowhere to go and would be silently discarded. Read the body with get-page and save it with "
+		+ "mode 'replace', including the new content inside that marker pair.";
 
 	/// <summary>
 	/// Merges two mobile page bodies (plain JSON with top-level <c>viewConfigDiff</c>,

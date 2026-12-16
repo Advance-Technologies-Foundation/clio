@@ -30,7 +30,10 @@ internal static class PageModuleImportMerger {
 	/// <param name="incomingDeps">The fragment's <c>SCHEMA_DEPS</c> content, or <see langword="null"/> without that pair.</param>
 	/// <param name="incomingArgs">The fragment's <c>SCHEMA_ARGS</c> content, or <see langword="null"/> without that pair.</param>
 	/// <param name="mergedDeps">The new <c>SCHEMA_DEPS</c> content when the method returns <see langword="true"/>.</param>
-	/// <param name="mergedArgs">The new <c>SCHEMA_ARGS</c> content when the method returns <see langword="true"/>.</param>
+	/// <param name="mergedArgs">
+	/// The new <c>SCHEMA_ARGS</c> content when the method returns <see langword="true"/>, or <see langword="null"/>
+	/// when the page has no such pair and no import needs an argument.
+	/// </param>
 	/// <returns><see langword="true"/> when the page's imports change.</returns>
 	/// <exception cref="PageModuleImportException">
 	/// The imports cannot be read, or the fragment contradicts the page: one module under two aliases, or one
@@ -54,6 +57,9 @@ internal static class PageModuleImportMerger {
 		}
 		mergedDeps = "[" + string.Join(", ", merged.Select(import => JsonConvert.ToString(import.Module))) + "]";
 		string argumentList = string.Join(", ", merged.Where(import => import.Alias is not null).Select(import => import.Alias));
+		if (currentArgs is null && argumentList.Length == 0) {
+			return true;
+		}
 		mergedArgs = currentArgs is null || HasOwnParentheses(currentArgs) ? $"({argumentList})" : argumentList;
 		return true;
 	}

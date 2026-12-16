@@ -157,7 +157,36 @@ public sealed class PageModuleImportMergerTests {
 		Action act = () => PageBodyMerger.Merge(current, Fragment(SdkDeps, "(sdk)"));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "the import has no place to go")
+		act.Should().Throw<PageModuleImportException>(
+				because: "the import has no place to go, and this type keeps the general marker hint out of the error")
 			.WithMessage("*SCHEMA_DEPS*replace*", because: "the caller must switch to replace mode");
+	}
+
+	[Test]
+	[Description("A module without an argument is added to a stored body that has no SCHEMA_ARGS pair")]
+	public void Merge_ShouldAddAModuleWithoutAnArgument_WhenThePageHasNoArgumentMarkers() {
+		// Arrange
+		string current = Body("[]", Args("()")).Replace("/**SCHEMA_ARGS*/", string.Empty);
+
+		// Act
+		string merged = PageBodyMerger.Merge(current, Fragment(SdkDeps, "()"));
+
+		// Assert
+		merged.Should().Contain($"/**SCHEMA_DEPS*/{SdkDeps}/**SCHEMA_DEPS*/",
+			because: "the page only has to load the module, so no argument has to be written");
+	}
+
+	[Test]
+	[Description("A stored body without the SCHEMA_ARGS pair refuses a fragment whose import has an argument")]
+	public void Merge_ShouldRefuse_WhenThePageHasNoArgumentMarkers() {
+		// Arrange
+		string current = Body("[]", Args("()")).Replace("/**SCHEMA_ARGS*/", string.Empty);
+
+		// Act
+		Action act = () => PageBodyMerger.Merge(current, Fragment(SdkDeps, "(sdk)"));
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(because: "the handler's argument has no place to go")
+			.WithMessage("*SCHEMA_ARGS*replace*", because: "the caller must switch to replace mode");
 	}
 }
