@@ -3,6 +3,7 @@ description: Creatio ClientUnitSchemaDesignerService SaveSchema takes no checksu
 applies-to:
   - clio/Command/PageUpdateOptions.cs
   - clio/Command/PageModels.cs
+  - clio/Command/ClientUnitSchemaCreate.cs
 ticket: ENG-108457
 date: 2026-12-01
 ---
