@@ -70,10 +70,12 @@ The `| Parent: â€¦` segment is omitted when there is no parent, and `| Title: â€
 
 ## Title
 
-- The title is in the connected user's culture, or in the site default culture when it is not translated.
+- The title comes from the site's schema index (`SysSchema`), in the connected user's culture, or in the site default culture when the index holds no translation.
 - An object returns one result per package layer, each with that layer's own title.
 - A missing title is never replaced with the schema name. The platform can itself store the name as the title, so a title equal to the name does not prove that someone set it.
-- `get-entity-schema-properties` also uses the connected user's culture, but falls back to `en-US`. The two can differ for an untranslated object on a site whose default culture is not `en-US`.
+- `get-entity-schema-properties` reads the full schema instead of the index and falls back to `en-US`, so the two titles can differ for a user whose culture is not the site default:
+  - the index can lack a translation that the schema has;
+  - for an object without a translation, the schema can return the title of its parent, for example the one of `BaseEntity`.
 
 ## Notes
 

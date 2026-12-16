@@ -14,7 +14,7 @@ DESCRIPTION
     maintainer, parent schema, and title for each match.
 
     The title is this package layer's own title in the connected user's culture, or in
-    the site default culture when it is not translated. It is omitted when the site
+    the site default culture when SysSchema holds no translation. It is omitted when the site
     stores none, and is never replaced with the schema name.
 
     A substring search normally uses one filtered query. If Creatio returns no rows,

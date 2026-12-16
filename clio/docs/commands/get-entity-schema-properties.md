@@ -92,6 +92,8 @@ clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehic
 - output is human-readable text, not JSON
 - titles and descriptions are in the connected user's profile culture, then `en-US`, then any
   culture that has a value; when the profile culture cannot be read, `en-US` is used
+- in a culture the object is not translated to, the platform can return the parent's title
+  (for example the one of `BaseEntity`); `find-entity-schema` returns the object's own title
 - the report includes own and inherited column counts plus grouped column lists
 - structured and MCP consumers should read the nested data.columns collection
 from the schema summary object

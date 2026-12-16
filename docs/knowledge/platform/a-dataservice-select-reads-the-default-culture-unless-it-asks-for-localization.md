@@ -21,6 +21,13 @@ of a culture left out of its map, the default one included, but rejects a requir
 `RequiredColumnsEmptyValuesException` when the map lacks the connected user's culture, even a non-default one
 (seen live, same stand).
 
+For `SysSchema.Caption` the localized read is not the same as the schema's own caption. Seen live on an `en-US` site
+with a `ru-RU` profile, 21 of 162 sampled layers differed from `RuntimeEntitySchemaRequest` and
+`EntitySchemaDesignerService`: `MobileHomePage` and `SysInactivePackage` have a Russian caption in the schema and
+only the English one in the localized `SysSchema` read, and untranslated objects (`CrmPanelField`,
+`OrganizationProperty`) answer with the Russian caption of their parent in the schema and with their own English
+caption in `SysSchema`.
+
 **Why it is this way** — Platform contract; clio only chooses which of the two reads it sends.
 
 **What breaks if you ignore it** — While the connected user's profile culture equals the default culture both
