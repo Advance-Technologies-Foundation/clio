@@ -1,0 +1,276 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using Clio.Common;
+using FluentAssertions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Common;
+
+/// <summary>
+/// Real-disk coverage for <see cref="ConfinedFolderCleaner"/>: its guarantee rests on folder handles and on
+/// per-platform flag values, and a wrong value deletes through a link without any error.
+/// </summary>
+/// <remarks>
+/// Folder links are junctions on Windows, which any account may create, and symbolic links elsewhere. The name filter
+/// runs after the folder was opened and before its file is deleted, so the swap cases use it to swap a folder there.
+/// </remarks>
+[TestFixture]
+[Category("Integration")]
+[Property("Module", "Common")]
+public sealed class ConfinedFolderCleanerTests {
+
+	private const string OwnFile = "body.js";
+	private const string OutsideContent = "outside the root";
+
+	private readonly IConfinedFolderCleaner _cleaner = new ConfinedFolderCleaner();
+	private string _sandbox;
+	private string _root;
+	private string _outside;
+
+	[SetUp]
+	public void SetUp() {
+		_sandbox = Path.Combine(Path.GetTempPath(), "cfc-" + Guid.NewGuid().ToString("N")[..8]);
+		_root = Path.Combine(_sandbox, "ws");
+		_outside = Path.Combine(_sandbox, "outside");
+		Directory.CreateDirectory(_root);
+		Directory.CreateDirectory(_outside);
+	}
+
+	[TearDown]
+	public void TearDown() {
+		try {
+			// Links first, so the recursive delete below never meets one.
+			foreach (string link in Directory.EnumerateDirectories(_sandbox, "*", new EnumerationOptions {
+				RecurseSubdirectories = true, AttributesToSkip = 0
+			}).Where(path => new DirectoryInfo(path).LinkTarget is not null).ToList()) {
+				Directory.Delete(link, recursive: false);
+			}
+			Directory.Delete(_sandbox, recursive: true);
+		} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+			// Best-effort cleanup; a leftover temp folder must never fail a test.
+		}
+	}
+
+	[Test]
+	[Description("A folder that holds only accepted files is emptied and removed, and the folder above it stays.")]
+	public void EmptyAndRemove_ShouldRemoveTheFolder_WhenItHoldsOnlyOwnFiles() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		File.WriteAllText(Path.Combine(folder, "meta.json"), "{}");
+
+		// Act
+		_cleaner.EmptyAndRemove(_root, folder, _ => true);
+
+		// Assert
+		Directory.Exists(folder).Should().BeFalse(because: "every file in it was accepted");
+		Directory.Exists(Path.GetDirectoryName(folder)).Should().BeTrue(because: "only the named folder is removed");
+	}
+
+	[Test]
+	[Description("A file the filter rejects and a subfolder stay, so the folder stays too and the caller is told.")]
+	public void EmptyAndRemove_ShouldKeepForeignEntries_AndReportTheFolderIsNotEmpty() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		File.WriteAllText(Path.Combine(folder, "notes.txt"), "kept");
+		Directory.CreateDirectory(Path.Combine(folder, "sub"));
+		File.WriteAllText(Path.Combine(folder, "sub", OwnFile), "kept");
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, folder, IsOwnFile);
+
+		// Assert
+		act.Should().Throw<IOException>(because: "a folder that still holds entries cannot be removed");
+		File.Exists(Path.Combine(folder, OwnFile)).Should().BeFalse(because: "the accepted file is deleted");
+		File.Exists(Path.Combine(folder, "notes.txt")).Should().BeTrue(because: "the filter rejected it");
+		File.Exists(Path.Combine(folder, "sub", OwnFile)).Should().BeTrue(because: "a subfolder is never entered");
+	}
+
+	[Test]
+	[Description("A file that another process holds open with full sharing does not keep its folder in place.")]
+	public void EmptyAndRemove_ShouldRemoveTheFolder_WhenAFileInItIsOpenElsewhere() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		using FileStream reader = new(Path.Combine(folder, OwnFile), FileMode.Open, FileAccess.Read,
+			FileShare.ReadWrite | FileShare.Delete);
+
+		// Act
+		_cleaner.EmptyAndRemove(_root, folder, IsOwnFile);
+
+		// Assert
+		Directory.Exists(folder).Should().BeFalse(because: "a virus scanner or an indexer reading a file must not leave residue");
+	}
+
+	[Test]
+	[Description("The root may itself be a link: it is where the caller pointed.")]
+	public void EmptyAndRemove_ShouldWork_WhenTheRootIsReachedThroughALink() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		string linkedRoot = Path.Combine(_sandbox, "ws-link");
+		CreateDirectoryLink(linkedRoot, _root);
+
+		// Act
+		_cleaner.EmptyAndRemove(linkedRoot, Path.Combine(linkedRoot, Path.GetRelativePath(_root, folder)), IsOwnFile);
+
+		// Assert
+		Directory.Exists(folder).Should().BeFalse(because: "only links below the root are refused");
+	}
+
+	[TestCase("pages")]
+	[TestCase("pages/staging")]
+	[TestCase("pages/staging/leftover")]
+	[Description("A link at any level below the root is refused and nothing behind it is deleted.")]
+	public void EmptyAndRemove_ShouldRefuse_WhenAFolderBelowTheRootIsALink(string relativeLink) {
+		// Arrange
+		string outsideFolder = CreateLeftover(_outside);
+		string link = Path.Combine(_root, relativeLink.Replace('/', Path.DirectorySeparatorChar));
+		Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+		CreateDirectoryLink(link, Path.Combine(_outside, relativeLink.Replace('/', Path.DirectorySeparatorChar)));
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, LeftoverUnder(_root), IsOwnFile);
+
+		// Assert
+		act.Should().Throw<IOException>(because: "a folder below the root is a link");
+		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
+			because: "nothing may be deleted through the link");
+	}
+
+	[TestCase("pages")]
+	[TestCase("pages/staging")]
+	[TestCase("pages/staging/leftover")]
+	[Description("A folder swapped for a link after it was opened and before its file is deleted: the file behind the link stays. Windows refuses to rename a folder while a handle below it is open, so there only the last folder can be swapped.")]
+	public void EmptyAndRemove_ShouldDeleteNothingOutside_WhenAFolderIsSwappedBeforeTheFileDelete(string relativeSwapped) {
+		// Arrange
+		string outsideFolder = CreateLeftover(_outside);
+		string folder = CreateLeftover(_root);
+		string swapped = Path.Combine(_root, relativeSwapped.Replace('/', Path.DirectorySeparatorChar));
+		string target = Path.Combine(_outside, relativeSwapped.Replace('/', Path.DirectorySeparatorChar));
+		string moved = Path.Combine(_sandbox, "moved");
+		bool canSwap = !OperatingSystem.IsWindows() || swapped == folder;
+		Exception renameRefused = null;
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
+			try {
+				Directory.Move(swapped, moved);
+				CreateDirectoryLink(swapped, target);
+			} catch (IOException exception) {
+				renameRefused = exception;
+			}
+			return IsOwnFile(name);
+		});
+
+		// Assert
+		if (canSwap) {
+			// A swapped ancestor leaves the open parent folder intact, so the removal still succeeds there.
+			Exception thrown = Record(act);
+			renameRefused.Should().BeNull(because: "the swap has to happen between the open and the delete");
+			(thrown is not null).Should().Be(swapped == folder,
+				because: $"only a link at the folder's own name stops its removal: {thrown}");
+			Directory.EnumerateFiles(moved, OwnFile, SearchOption.AllDirectories).Should().BeEmpty(
+				because: "the file of the folder that was opened is the one deleted");
+		} else {
+			act.Should().NotThrow(because: "the folder stayed where it was");
+			renameRefused.Should().NotBeNull(because: "the open handles below the folder block its rename");
+			Directory.Exists(folder).Should().BeFalse(because: "the cleanup goes on as usual");
+		}
+		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
+			because: "the delete must reach the folder that was opened, not the one the link points at");
+	}
+
+	[Test]
+	[Description("The folder swapped for a link to an empty folder before the folder itself is removed: the empty folder behind the link stays.")]
+	public void EmptyAndRemove_ShouldKeepTheEmptyFolderOutside_WhenTheFolderIsSwappedBeforeItsOwnRemoval() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		string emptyOutside = Path.Combine(_outside, "empty");
+		Directory.CreateDirectory(emptyOutside);
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
+			Directory.Move(folder, Path.Combine(_sandbox, "moved"));
+			CreateDirectoryLink(folder, emptyOutside);
+			return IsOwnFile(name);
+		});
+
+		// Assert
+		act.Should().Throw<IOException>(because: "the name leads to a link by the time the folder is removed");
+		Directory.Exists(emptyOutside).Should().BeTrue(because: "an empty folder behind the link is not clio's");
+	}
+
+	[Test]
+	[Platform("Win")]
+	[Description("On Windows an emptied folder can be turned into a junction in place, without a rename: a delete relative to the handle opened before must not follow it.")]
+	public void EmptyAndRemove_ShouldDeleteNothingOutside_WhenTheOpenFolderBecomesAJunctionInPlace() {
+		// Arrange
+		string outsideFolder = CreateLeftover(_outside);
+		string folder = CreateLeftover(_root);
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
+			File.Delete(Path.Combine(folder, name));
+			JunctionInPlace.Set(folder, outsideFolder);
+			return IsOwnFile(name);
+		});
+
+		// Assert
+		act.Should().Throw<IOException>(because: "the folder no longer holds the file and is a link itself");
+		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
+			because: "the junction set on the open folder must not redirect the delete");
+	}
+
+	[TestCase("")]
+	[TestCase("..")]
+	[TestCase("../outside")]
+	[Description("The root itself and a folder outside it are refused.")]
+	public void EmptyAndRemove_ShouldRefuse_WhenTheFolderIsNotBelowTheRoot(string relative) {
+		// Arrange
+		string outsideFile = Path.Combine(_outside, OwnFile);
+		File.WriteAllText(outsideFile, OutsideContent);
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(_root, Path.Combine(_root, relative), IsOwnFile);
+
+		// Assert
+		act.Should().Throw<IOException>(because: "only a folder below the root may be removed");
+		File.Exists(outsideFile).Should().BeTrue(because: "nothing outside the root may be deleted");
+		Directory.Exists(_root).Should().BeTrue(because: "the root is never removed");
+	}
+
+	private static bool IsOwnFile(string name) => name is OwnFile or "meta.json";
+
+	private static Exception Record(Action act) {
+		try {
+			act();
+			return null;
+		} catch (IOException exception) {
+			return exception;
+		}
+	}
+
+	private static string LeftoverUnder(string parent) => Path.Combine(parent, "pages", "staging", "leftover");
+
+	private static string CreateLeftover(string parent) {
+		string folder = LeftoverUnder(parent);
+		Directory.CreateDirectory(folder);
+		File.WriteAllText(Path.Combine(folder, OwnFile), OutsideContent);
+		return folder;
+	}
+
+	private static void CreateDirectoryLink(string link, string target) {
+		if (!OperatingSystem.IsWindows()) {
+			Directory.CreateSymbolicLink(link, target);
+			return;
+		}
+		ProcessStartInfo start = new("cmd.exe") { RedirectStandardOutput = true, RedirectStandardError = true };
+		foreach (string argument in new[] { "/c", "mklink", "/J", link, target }) {
+			start.ArgumentList.Add(argument);
+		}
+		using Process process = Process.Start(start)!;
+		string error = process.StandardError.ReadToEnd();
+		process.WaitForExit();
+		process.ExitCode.Should().Be(0, because: $"the junction is the test's setup: {error}");
+	}
+}

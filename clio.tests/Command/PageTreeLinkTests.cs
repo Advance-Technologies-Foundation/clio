@@ -218,7 +218,7 @@ public sealed class PageTreeLinkTests {
 		});
 
 		// Act
-		PageGetResponse written = new PageFileWriter(swapping, CreateGate())
+		PageGetResponse written = new PageFileWriter(swapping, new ConfinedFolderCleaner(), CreateGate())
 			.WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
 
 		// Assert
@@ -249,7 +249,7 @@ public sealed class PageTreeLinkTests {
 		});
 
 		// Act
-		PageGetResponse written = new PageFileWriter(swapping, CreateGate())
+		PageGetResponse written = new PageFileWriter(swapping, new ConfinedFolderCleaner(), CreateGate())
 			.WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
 
 		// Assert
@@ -476,7 +476,7 @@ public sealed class PageTreeLinkTests {
 	private string UnderAnchor(string relative) =>
 		Path.Combine(_anchor, relative.Replace('/', Path.DirectorySeparatorChar));
 
-	private PageFileWriter CreateWriter() => new(_fileSystem, CreateGate());
+	private PageFileWriter CreateWriter() => new(_fileSystem, new ConfinedFolderCleaner(), CreateGate());
 
 	private InterprocessFileGate CreateGate() => new(_fileSystem);
 

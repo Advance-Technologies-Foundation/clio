@@ -237,7 +237,7 @@ jobs:
   # open just succeeds without the guarantee - so every platform whose constant set differs needs a leg that
   # actually exercises it. macOS is not optional here: the Darwin O_* values are entirely different numbers
   # from the Linux ones, ELOOP is 62 there against 40 on Linux, and a Linux-only leg shipped that whole set
-  # unexercised on a product that supports macOS. The legs are a MATRIX rather than separate jobs so the
+  # unexercised on a product that supports macOS. ConfinedFolderCleanerTests rests on the same flags. The legs are a MATRIX rather than separate jobs so the
   # `Unit Tests` aggregation below keeps covering all of them through one `needs` entry.
   # BoundedGetDeadlineTests is in the same filter for the same reason: its owner-only staging-directory
   # regression is Platform(Exclude = "Win"), so the Windows unit job skips it and only this leg gates the
@@ -280,7 +280,7 @@ jobs:
           # docs/knowledge/Tests/nunit-adapter-drops-large-non-category-shard-filters.md).
           dotnet test ./clio.tests/clio.tests.csproj \
             --framework net10.0 \
-            --filter "(FullyQualifiedName~OutputPathConfinementTests|FullyQualifiedName~ConfinedFileAccessTests|FullyQualifiedName~BoundedGetDeadlineTests|FullyQualifiedName~PipeBrowserSpawnerTests|FullyQualifiedName~HeadlessPageIntegrationTests)&TestCategory=Integration" \
+            --filter "(FullyQualifiedName~OutputPathConfinementTests|FullyQualifiedName~ConfinedFileAccessTests|FullyQualifiedName~ConfinedFolderCleanerTests|FullyQualifiedName~BoundedGetDeadlineTests|FullyQualifiedName~PipeBrowserSpawnerTests|FullyQualifiedName~HeadlessPageIntegrationTests)&TestCategory=Integration" \
             -p:RunAnalyzers=false \
             --logger "console;verbosity=normal" \
             --blame-hang-timeout 5m \

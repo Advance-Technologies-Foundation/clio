@@ -1,8 +1,12 @@
+using System;
+using System.IO;
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using System.Text.Json;
 using Clio.Command;
+using Clio.Common;
 using FluentAssertions;
+using NSubstitute;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -28,7 +32,7 @@ public sealed class PageFileWriterTests {
 	public void SetUp() {
 		_fileSystem = new MockFileSystem();
 		_fileGate = new RecordingFileGate();
-		_writer = new PageFileWriter(_fileSystem, _fileGate);
+		_writer = new PageFileWriter(_fileSystem, new MockConfinedFolderCleaner(_fileSystem), _fileGate);
 		_clioPagesDir = _fileSystem.Path.Combine(_fileSystem.Path.GetFullPath(OutputDirectory), ".clio-pages");
 		_schemaDir = _fileSystem.Path.Combine(_clioPagesDir, SchemaName);
 	}
@@ -48,6 +52,27 @@ public sealed class PageFileWriterTests {
 				ModifiedOn = "2026-06-16T09:00:00"
 			}
 		};
+
+	[Test]
+	[Description("A cleanup that cannot run never fails the fetch: the fresh files are published and the previous tree stays under its retired name.")]
+	public void WritePageFiles_ShouldSucceedAndKeepTheLeftover_WhenTheFolderCleanerFails() {
+		// Arrange
+		IConfinedFolderCleaner failing = Substitute.For<IConfinedFolderCleaner>();
+		failing.When(cleaner => cleaner.EmptyAndRemove(
+				Arg.Any<string>(), Arg.Any<string>(), Arg.Any<Func<string, bool>>()))
+			.Do(_ => throw new IOException("handle-based delete is not supported here"));
+		PageFileWriter writer = new(_fileSystem, failing, _fileGate);
+		writer.WritePageFiles(CreateResponse(), SchemaName, "dev", null, OutputDirectory);
+
+		// Act
+		PageGetResponse written = writer.WritePageFiles(CreateResponse(), SchemaName, "dev", null, OutputDirectory);
+
+		// Assert
+		written.Success.Should().BeTrue(because: "cleanup is best-effort: " + written.Error);
+		_fileSystem.File.Exists(SchemaFile("meta.json")).Should().BeTrue(because: "the fresh files are published");
+		_fileSystem.Directory.GetDirectories(_clioPagesDir, $".old-{SchemaName}-*").Should().ContainSingle(
+			because: "the retired tree is kept, never deleted by path instead");
+	}
 
 	[Test]
 	[Description("WritePageFiles must persist body.js, bundle.json and meta.json under .clio-pages/{schema}/ for a successful response.")]
@@ -230,7 +255,7 @@ public sealed class PageFileWriterTests {
 	[Description("WritePageFiles must report a failure rather than throwing when the schema gate cannot be acquired, so a concurrent operation surfaces as a normal error response.")]
 	public void WritePageFiles_ShouldReturnFailure_WhenTheGateTimesOut() {
 		// Arrange
-		PageFileWriter writer = new(_fileSystem, new TimingOutFileGate());
+		PageFileWriter writer = new(_fileSystem, new MockConfinedFolderCleaner(_fileSystem), new TimingOutFileGate());
 		PageGetResponse response = CreateResponse();
 
 		// Act

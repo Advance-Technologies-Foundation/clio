@@ -1,0 +1,180 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Microsoft.Win32.SafeHandles;
+
+namespace Clio.Common;
+
+/// <summary>
+/// Windows implementation of <see cref="IConfinedFolderCleaner"/>: opens every entry with <c>NtCreateFile</c>
+/// relative to the handle of the folder above it, and deletes through the handle of the entry itself.
+/// </summary>
+/// <remarks>
+/// Win32 has no relative open, which is why this goes to <c>ntdll</c>. <c>FILE_OPEN_REPARSE_POINT</c> opens a link
+/// itself instead of its target, so a folder handle is checked before anything is opened below it. Every share mode is
+/// allowed: the handles do not have to block a rename, because no later step resolves a path again.
+/// </remarks>
+[SupportedOSPlatform("windows")]
+internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
+
+	/// <inheritdoc/>
+	public void EmptyAndRemove(string root, string folder, Func<string, bool> isOwnFile) {
+		string[] components = ConfinedFolderCleaner.ComponentsBelow(root, folder);
+		using SafeFileHandle parent = OpenParent(root, components);
+		string name = components[^1];
+		using (SafeFileHandle target = OpenFolder(parent, name, ListDirectory)) {
+			foreach (string file in ConfinedFolderCleaner.FileNames(folder)) {
+				if (isOwnFile(file)) {
+					using SafeFileHandle entry = OpenRelative(target, file, Delete, NonDirectoryFile);
+					DeleteByHandle(entry, file);
+				}
+			}
+		}
+		using SafeFileHandle emptied = OpenFolder(parent, name, Delete);
+		DeleteByHandle(emptied, folder);
+	}
+
+	private static SafeFileHandle OpenParent(string root, string[] components) {
+		SafeFileHandle current = WindowsConfinedFileAccess.PinnedPath.CreateFileW(
+			root, ListDirectory, WindowsConfinedFileAccess.PinnedPath.FileShareReadWriteDelete, IntPtr.Zero,
+			WindowsConfinedFileAccess.PinnedPath.OpenExisting, WindowsConfinedFileAccess.PinnedPath.BackupSemantics,
+			IntPtr.Zero);
+		if (current.IsInvalid) {
+			int error = Marshal.GetLastWin32Error();
+			current.Dispose();
+			throw new IOException($"could not open '{root}' (error {error}).");
+		}
+		foreach (string component in components[..^1]) {
+			// Disposed whether the child opens or not; only the last handle is handed out.
+			using SafeFileHandle above = current;
+			current = OpenFolder(above, component, ListDirectory);
+		}
+		return current;
+	}
+
+	private static SafeFileHandle OpenFolder(SafeFileHandle parent, string name, uint access) {
+		SafeFileHandle handle = OpenRelative(parent, name, access, DirectoryFile);
+		if (WindowsConfinedFileAccess.TryGetReparseTag(handle, out uint tag)
+			&& tag is not (WindowsConfinedFileAccess.ReparseTagSymlink or WindowsConfinedFileAccess.ReparseTagMountPoint)) {
+			return handle;
+		}
+		handle.Dispose();
+		throw new IOException($"'{name}' is a symbolic link or a junction, or could not be inspected; refusing to continue.");
+	}
+
+	private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint kind) {
+		IntPtr buffer = Marshal.StringToHGlobalUni(name);
+		IntPtr objectName = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+		bool parentHeld = false;
+		try {
+			ushort length = checked((ushort)(name.Length * sizeof(char)));
+			Marshal.StructureToPtr(
+				new UnicodeString { Length = length, MaximumLength = length, Buffer = buffer }, objectName, false);
+			parent.DangerousAddRef(ref parentHeld);
+			ObjectAttributes attributes = new() {
+				Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
+				RootDirectory = parent.DangerousGetHandle(),
+				ObjectName = objectName,
+				Attributes = CaseInsensitive
+			};
+			int status = NtCreateFile(out SafeFileHandle handle, access | ReadAttributes | Synchronize, ref attributes,
+				out _, IntPtr.Zero, 0, WindowsConfinedFileAccess.PinnedPath.FileShareReadWriteDelete, OpenExistingOnly,
+				kind | OpenReparsePoint | SynchronousIoNonAlert, IntPtr.Zero, 0);
+			if (status < 0) {
+				handle.Dispose();
+				throw new IOException($"could not open '{name}' relative to its folder (status 0x{status:X8}).");
+			}
+			return handle;
+		}
+		finally {
+			if (parentHeld) {
+				parent.DangerousRelease();
+			}
+			Marshal.FreeHGlobal(objectName);
+			Marshal.FreeHGlobal(buffer);
+		}
+	}
+
+	private static void DeleteByHandle(SafeFileHandle handle, string name) {
+		// POSIX semantics take the name away at once, even while a virus scanner or an indexer has the file open;
+		// without them the name stays until the last handle closes and the folder would not count as empty.
+		uint flags = DispositionDelete | DispositionPosixSemantics;
+		if (SetFileInformationByHandle(handle, FileDispositionInfoEx, ref flags, sizeof(uint))) {
+			return;
+		}
+		int error = Marshal.GetLastWin32Error();
+		// FAT and some network shares know only the original form, whose argument is a one-byte BOOLEAN.
+		if (error is ErrorInvalidFunction or ErrorNotSupported or ErrorInvalidParameter) {
+			uint delete = 1;
+			if (SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, sizeof(byte))) {
+				return;
+			}
+			error = Marshal.GetLastWin32Error();
+		}
+		throw new IOException($"could not delete '{name}' (error {error}).");
+	}
+
+	private const uint ListDirectory = 0x00000001;
+	private const uint ReadAttributes = 0x00000080;
+	private const uint Delete = 0x00010000;
+	private const uint Synchronize = 0x00100000;
+
+	private const uint CaseInsensitive = 0x00000040;
+
+	private const uint OpenExistingOnly = 1;
+
+	private const uint DirectoryFile = 0x00000001;
+	private const uint SynchronousIoNonAlert = 0x00000020;
+	private const uint NonDirectoryFile = 0x00000040;
+	private const uint OpenReparsePoint = 0x00200000;
+
+	private const int FileDispositionInfo = 4;
+	private const int FileDispositionInfoEx = 21;
+	private const uint DispositionDelete = 0x00000001;
+	private const uint DispositionPosixSemantics = 0x00000002;
+
+	private const int ErrorInvalidFunction = 1;
+	private const int ErrorNotSupported = 50;
+	private const int ErrorInvalidParameter = 87;
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct UnicodeString {
+
+		public ushort Length;
+		public ushort MaximumLength;
+		public IntPtr Buffer;
+
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct ObjectAttributes {
+
+		public uint Length;
+		public IntPtr RootDirectory;
+		public IntPtr ObjectName;
+		public uint Attributes;
+		public IntPtr SecurityDescriptor;
+		public IntPtr SecurityQualityOfService;
+
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct IoStatusBlock {
+
+		public IntPtr Status;
+		public IntPtr Information;
+
+	}
+
+	[DllImport("ntdll.dll")]
+	private static extern int NtCreateFile(out SafeFileHandle handle, uint desiredAccess,
+		ref ObjectAttributes objectAttributes, out IoStatusBlock ioStatusBlock, IntPtr allocationSize,
+		uint fileAttributes, uint shareAccess, uint createDisposition, uint createOptions, IntPtr eaBuffer,
+		uint eaLength);
+
+	[DllImport("kernel32.dll", SetLastError = true)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static extern bool SetFileInformationByHandle(SafeFileHandle file, int fileInformationClass,
+		ref uint fileInformation, uint bufferSize);
+}
