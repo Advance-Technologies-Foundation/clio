@@ -527,18 +527,46 @@
       ]
     },
     {
+      "id": "access-rights",
+      "option": "Object permissions (object operation, record, column and default record rights)",
+      "label": "component:access-rights",
+      "color": "c5def5",
+      "description": "Object operation, record and column permissions",
+      "owners": [
+        "kbondarenko-tech"
+      ],
+      "responsibilityMatrix": {
+        "function": "Object operation and records permissions",
+        "id": "d42f99ec-f277-4c79-8a84-1f43259f7f7e"
+      },
+      "paths": [
+        "clio/Command/ObjectRights/",
+        "clio/Command/RecordRights/",
+        "clio/Common/ObjectRights/",
+        "clio/Common/RecordRights/",
+        "clio/Command/McpServer/Tools/GetObjectRightsTool.cs",
+        "clio/Command/McpServer/Tools/SetObjectRightsTool.cs",
+        "clio/Command/McpServer/Tools/ObjectRightsToolResponse.cs",
+        "clio/Command/McpServer/Tools/GetRecordRightsTool.cs",
+        "clio/Command/McpServer/Tools/SetRecordRightsTool.cs",
+        "clio/Command/McpServer/Tools/GetColumnRightsTool.cs",
+        "clio/Command/McpServer/Tools/SetColumnRightsTool.cs",
+        "clio/Command/McpServer/Tools/SetDefaultRecordRightsTool.cs",
+        "clio/Command/McpServer/Tools/ApplyDefaultRecordRightsTool.cs"
+      ]
+    },
+    {
       "id": "security",
-      "option": "Users, roles, licenses, record rights, OAuth and Identity Service",
+      "option": "Users, roles, licenses, system operation rights, OAuth and Identity Service",
       "label": "component:security",
       "color": "c5def5",
-      "description": "Administration, record rights, OAuth and identity",
+      "description": "Administration, users, roles, OAuth and identity",
       "owners": [
         "kirillkrylov",
         "Alexandr-Kravchuk"
       ],
       "paths": [
         "clio/Command/Administration/",
-        "clio/Command/RecordRights/",
         "clio/Command/Rights/",
         "clio/Command/OAuthAppConfiguration/",
         "clio/Command/IdentityServiceDeployment/",
@@ -548,7 +576,6 @@
         "clio/Command/McpServer/Tools/DeployIdentityTool.cs",
         "clio/Command/McpServer/Tools/GetBrowserSessionTool.cs",
         "clio/Command/McpServer/Tools/GetIdentityServiceConfigTool.cs",
-        "clio/Command/McpServer/Tools/GetRecordRightsTool.cs",
         "clio/Command/McpServer/Tools/CheckOperationRightsTool.cs",
         "clio/Command/McpServer/Tools/IdentityAssertionTool.cs",
         "clio/Command/McpServer/Tools/ManageAccessTool.cs",
@@ -556,15 +583,8 @@
         "clio/Command/McpServer/Tools/ManageRoleTool.cs",
         "clio/Command/McpServer/Tools/ManageUserTool.cs",
         "clio/Command/McpServer/Tools/ResolveOAuthSystemUserTool.cs",
-        "clio/Command/McpServer/Tools/SetRecordRightsTool.cs",
         "clio/Command/McpServer/Tools/UninstallIdentityTool.cs",
-        "clio/Command/McpServer/Tools/VerifyOAuthAppTool.cs",
-        "clio/Command/McpServer/Tools/ApplyDefaultRecordRightsTool.cs",
-        "clio/Command/McpServer/Tools/GetColumnRightsTool.cs",
-        "clio/Command/McpServer/Tools/SetColumnRightsTool.cs",
-        "clio/Command/McpServer/Tools/GetObjectRightsTool.cs",
-        "clio/Command/McpServer/Tools/SetDefaultRecordRightsTool.cs",
-        "clio/Command/McpServer/Tools/SetObjectRightsTool.cs"
+        "clio/Command/McpServer/Tools/VerifyOAuthAppTool.cs"
       ]
     },
     {
