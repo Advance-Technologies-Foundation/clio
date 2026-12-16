@@ -18,13 +18,15 @@ internal sealed class UnixConfinedFolderCleaner : IConfinedFolderCleaner {
 		string name = components[^1];
 		using (DirectoryDescriptor target = OpenChild(parent, name)) {
 			foreach (string file in ConfinedFolderCleaner.OwnFileNames(folder, isOwnFile)) {
-				if (Interop.UnlinkAtNative(target.Value, file, 0) != 0) {
-					throw UnixConfinedFileAccess.LastError(file, "delete");
-				}
+				Unlink(target, file, 0);
 			}
 		}
-		if (Interop.UnlinkAtNative(parent.Value, name, Interop.RemoveDirectory) != 0) {
-			throw UnixConfinedFileAccess.LastError(folder, "remove");
+		Unlink(parent, name, Interop.RemoveDirectory);
+	}
+
+	private static void Unlink(DirectoryDescriptor parent, string name, int flags) {
+		if (Interop.UnlinkAtNative(parent.Value, name, flags) != 0) {
+			throw UnixConfinedFileAccess.LastError(name, "delete");
 		}
 	}
 

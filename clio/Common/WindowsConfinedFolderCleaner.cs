@@ -83,19 +83,17 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 	private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint kind) {
 		IntPtr buffer = Marshal.StringToHGlobalUni(name);
 		IntPtr objectName = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
-		bool parentHeld = false;
 		try {
 			ushort length = checked((ushort)(name.Length * sizeof(char)));
 			Marshal.StructureToPtr(
 				new UnicodeString { Length = length, MaximumLength = length, Buffer = buffer }, objectName, false);
-			parent.DangerousAddRef(ref parentHeld);
 			ObjectAttributes attributes = new() {
 				Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
-				RootDirectory = parent.DangerousGetHandle(),
+				RootDirectory = parent,
 				ObjectName = objectName,
 				Attributes = CaseInsensitive
 			};
-			int status = NtCreateFile(out SafeFileHandle handle, access | ReadAttributes | Synchronize, ref attributes,
+			int status = NtCreateFile(out SafeFileHandle handle, access | ReadAttributes | Synchronize, in attributes,
 				out _, IntPtr.Zero, 0, PinnedPath.FileShareReadWriteDelete, OpenExistingOnly,
 				kind | OpenReparsePoint | SynchronousIoNonAlert, IntPtr.Zero, 0);
 			if (status < 0) {
@@ -105,9 +103,6 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 			return handle;
 		}
 		finally {
-			if (parentHeld) {
-				parent.DangerousRelease();
-			}
 			Marshal.FreeHGlobal(objectName);
 			Marshal.FreeHGlobal(buffer);
 		}
@@ -171,7 +166,8 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 	private struct ObjectAttributes {
 
 		public uint Length;
-		public IntPtr RootDirectory;
+		/// <summary>The marshaller keeps the handle open for the duration of the call.</summary>
+		public SafeFileHandle RootDirectory;
 		public IntPtr ObjectName;
 		public uint Attributes;
 		public IntPtr SecurityDescriptor;
@@ -201,7 +197,7 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 
 	[DllImport("ntdll.dll")]
 	private static extern int NtCreateFile(out SafeFileHandle handle, uint desiredAccess,
-		ref ObjectAttributes objectAttributes, out IoStatusBlock ioStatusBlock, IntPtr allocationSize,
+		in ObjectAttributes objectAttributes, out IoStatusBlock ioStatusBlock, IntPtr allocationSize,
 		uint fileAttributes, uint shareAccess, uint createDisposition, uint createOptions, IntPtr eaBuffer,
 		uint eaLength);
 
