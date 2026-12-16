@@ -200,30 +200,32 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 			.FirstOrDefault();
 	}
 
-	/// <inheritdoc />
 	/// <summary>The row limit of <see cref="ListBindingNames"/>; a read that returns this many rows may have more.</summary>
 	internal const int BindingNameReadLimit = 10000;
 
+	private const string PackageSchemaDataSchema = "SysPackageSchemaData";
+
 	/// <inheritdoc />
 	public BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName) {
-		List<Dictionary<string, JsonElement>> rows = Select("SysPackageSchemaData", [Column("Name")],
+		List<Dictionary<string, JsonElement>> rows = Select(PackageSchemaDataSchema, [Column("Name")],
 			[GuidFilter("SysPackage.UId", packageUId), TextFilter("SysSchema.Name", entitySchemaName)],
 			BindingNameReadLimit);
 		List<string> names = rows.Select(row => ReadString(row, "Name")).ToList();
 		int nameless = names.Count(string.IsNullOrWhiteSpace);
-		string incomplete = rows.Count >= BindingNameReadLimit
-			? $"the read of the package's {entitySchemaName} bindings returned {rows.Count} rows, its limit, so it may " +
-				"have missed some"
-			: nameless > 0
-				? $"{nameless} of the package's {entitySchemaName} bindings came back without a name"
-				: null;
+		string incomplete = null;
+		if (rows.Count >= BindingNameReadLimit) {
+			incomplete = $"the read of the package's {entitySchemaName} bindings returned {rows.Count} rows, its limit, " +
+				"so it may have missed some";
+		} else if (nameless > 0) {
+			incomplete = $"{nameless} of the package's {entitySchemaName} bindings came back without a name";
+		}
 		return new BindingNameList(
 			names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
 			incomplete);
 	}
 
 	public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) {
-		return Select("SysPackageSchemaData", [Column("Name")],
+		return Select(PackageSchemaDataSchema, [Column("Name")],
 				[GuidFilter("SysPackage.UId", packageUId), TextFilter("SysSchema.Name", entitySchemaName)])
 			.Select(row => ReadString(row, "Name"))
 			.Where(name => !string.IsNullOrWhiteSpace(name))
@@ -233,7 +235,7 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	/// <inheritdoc />
 	public IReadOnlyList<string> FindPackagesShippingBinding(string bindingName) {
-		return Select("SysPackageSchemaData",
+		return Select(PackageSchemaDataSchema,
 				[new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias)],
 				[TextFilter("Name", bindingName)])
 			.Select(row => ReadString(row, PackageNameAlias))
@@ -244,7 +246,7 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	/// <inheritdoc />
 	public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
-		return Select("SysPackageSchemaData",
+		return Select(PackageSchemaDataSchema,
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
 					Column("Name"),

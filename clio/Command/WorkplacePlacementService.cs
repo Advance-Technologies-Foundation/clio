@@ -246,7 +246,7 @@ internal sealed class WorkplacePlacementService(
 	internal const string WriteBindingDropped = "binding-dropped";
 
 	private const string IdColumn = "Id";
-	private const string WorkplaceColumn = "SysWorkplace";
+	private const string WorkplaceColumn = WorkplaceSchema; // the lookup column is named after its schema
 
 	internal const string ModeExisting = "existing";
 	internal const string ModeNew = "new";
@@ -802,7 +802,7 @@ internal sealed class WorkplacePlacementService(
 		}
 		Upsert(request, package, SectionPlacementSchema, bindingName, new Dictionary<string, object> {
 			["Id"] = placementId,
-			["SysWorkplace"] = target.Id,
+			[WorkplaceColumn] = target.Id,
 			["SysModule"] = section.Id
 		});
 		return new WorkplacePlacementSection(section.Id, section.Code, placementId, action, bindingName);
@@ -825,7 +825,7 @@ internal sealed class WorkplacePlacementService(
 		}
 		Upsert(request, package, RoleGrantSchema, bindingName, new Dictionary<string, object> {
 			["Id"] = grantId,
-			["SysWorkplace"] = workplaceId,
+			[WorkplaceColumn] = workplaceId,
 			["SysAdminUnit"] = role.Id
 		});
 		return new WorkplacePlacementRole(role.Id, role.Name, grantId,
