@@ -1025,17 +1025,33 @@ public sealed class PageSyncTool(
 		string schemaDir = PageBaselineStore.ResolveSchemaDirectory(fileSystem, rootDir, schemaName);
 		string bodyFile = fileSystem.Path.Combine(schemaDir, "body.js");
 		string metaFile = fileSystem.Path.Combine(schemaDir, "meta.json");
+		// Before the gate, because taking it creates `.locks` and opens the lock file; again under it, right
+		// before the writes. A link below the output directory skips the read-back with a WARNING, not a
+		// failure: the save already landed on the server, and a failed page invites a second save or a force.
+		if (!PageTreeFiles.TryRefuseLinks(fileSystem, anchor, schemaName, out string reason)) {
+			return (null, ReadBackNotWritten(reason));
+		}
+		bool bodyWritten = false;
 		// H-1: the verify read-back rewrites files a concurrent clio process may be reading, so the
 		// directory-create and both writes run under the schema's interprocess gate.
 		string? metaWarning = RunUnderSchemaGate(rootDir, schemaName, () => {
+			if (!PageTreeFiles.TryRefuseLinks(fileSystem, anchor, schemaName, out string reasonUnderGate)) {
+				return ReadBackNotWritten(reasonUnderGate);
+			}
 			fileSystem.Directory.CreateDirectory(schemaDir);
 			// A failed body write is the page's failure (it propagates out of the gate to SyncSinglePage's
 			// catch); a failed meta write is only a warning, because the save it describes already landed.
-			fileSystem.File.WriteAllText(bodyFile, body);
+			PageTreeFiles.WriteFileAtomically(fileSystem, bodyFile, body);
+			bodyWritten = true;
 			return WriteFreshMeta(metaFile, schemaName, environmentName, getResponse);
 		});
-		return (bodyFile, metaWarning);
+		return (bodyWritten ? bodyFile : null, metaWarning);
 	}
+
+	private static string ReadBackNotWritten(string reason) =>
+		$"The page was saved and verified, but the read-back was not written to .clio-pages: {reason} "
+		+ "The conflict baseline was not updated, so the next save of this page may report a conflict that is "
+		+ "not real; remove the link or fix the access to the path named above, then re-run get-page.";
 
 	// FR-13: the verify read-back already rewrites body.js; without also rewriting meta.json the
 	// stored baseline would keep the PRE-save checksum and the next write would false-conflict.
