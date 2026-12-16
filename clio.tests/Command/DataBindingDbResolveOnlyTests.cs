@@ -531,13 +531,36 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 				because: "the caller must know how to run the real call");
 	}
 
-	[TestCase("not json", "--rows must contain valid JSON")]
-	[TestCase("""[{"Name":"New"}]""", "must be an object with a 'values' object")]
 	[TestCase("""[{"values":{"Photo":"AAAA"}}]""", "is binary")]
 	[Description("A refused row is refused by resolve-only with the real call's message and error code.")]
 	public void ResolveOnly_Should_Refuse_Rows_As_The_Real_Call_Does(string rows, string reason) {
 		// Act & Assert
 		AssertSameRefusal(reason, resolveOnly => Call(rows, resolveOnly));
+	}
+
+	[TestCase("""[{"values":{"Name":"New"},"Description":"Outside"}]""", "item #1 has unknown key 'Description'")]
+	[TestCase("""[{"values":{"Name":"New"}},{"values":{"Name":"Next"},"localisations":{"uk-UA":{"Name":"Нове"}},"Id":"x"}]""",
+		"item #2 has unknown keys 'localisations', 'Id'")]
+	[TestCase("""[{"Name":"New"}]""", "item #1 must be an object with a 'values' object")]
+	[TestCase("not json", "--rows must contain valid JSON")]
+	[TestCase("""{"values":{"Name":"New"}}""", "--rows must be a JSON array")]
+	[TestCase("""[{"values":{"Name":"New"},"localizations":"uk-UA"}]""", "'localizations' must be a JSON object")]
+	[TestCase("""[{"values":{"Name":"New"},"localizations":{"uk-UA":"x"}}]""", "'localizations' entry 'uk-UA' must be")]
+	[TestCase("""[{"values":{"Name":"New"},"localizations":{"uk-UA":{"Name":1}}}]""", "must be a string")]
+	[Description("Rows that do not have the documented shape, an unknown key next to 'values' included, are refused with error-code argument before the site is asked anything, by the real call and by resolve-only.")]
+	public void Create_Should_Refuse_A_Wrong_Rows_Shape_As_An_Argument_Before_Any_Request(string rows, string reason) {
+		// Act
+		DataBindingDbExecutionResult real = Call(rows, resolveOnly: null);
+		DataBindingDbExecutionResult resolved = Call(rows, resolveOnly: true);
+
+		// Assert
+		real.ExitCode.Should().Be(1, because: "a part of a row clio cannot read must fail the call, not vanish from the binding");
+		real.ErrorCode.Should().Be("argument", because: "the caller sent a wrong argument and can branch on the code");
+		string.Join(" ", real.Output.Select(message => message.Value)).Should().Contain(reason,
+			because: "the caller must learn which part of the argument to correct");
+		ToWire(resolved).GetRawText().Should().Be(ToWire(real).GetRawText(),
+			because: "a resolve-only refusal is the real call's own");
+		_client.ReceivedCalls().Should().BeEmpty(because: "the refusal needs nothing from the site");
 	}
 
 	[Test]

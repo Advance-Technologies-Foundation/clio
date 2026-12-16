@@ -673,12 +673,14 @@ internal sealed class DataBindingDbService(
 
 	/// <inheritdoc />
 	public DataBindingResult CreateBinding(CreateDataBindingDbOptions options) {
+		List<DataBindingDbRowInput>? rowInputs = options.Refresh ? null : ParseRowsJson(options.RowsJson);
 		(PackageRef packageRef, string bindingName, IReadOnlyList<string>? requestedMarks) = ResolveTarget(options);
 		if (options.Refresh) {
 			return RefreshBinding(options, packageRef, bindingName, requestedMarks);
 		}
 
-		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks, resolveOnly: false);
+		BindingCreatePlan plan = PrepareCreate(
+			options, rowInputs, packageRef, bindingName, requestedMarks, resolveOnly: false);
 		DataBindingDbSchema schema = plan.Schema;
 		DataBindingDbSchema bindingSchema = plan.BindingSchema;
 		List<string> boundRecordIds = plan.BoundRecordIds;
@@ -748,8 +750,10 @@ internal sealed class DataBindingDbService(
 				+ "Nothing was read or written. Send one of the two.");
 		}
 
+		List<DataBindingDbRowInput>? rowInputs = ParseRowsJson(options.RowsJson);
 		(PackageRef packageRef, string bindingName, IReadOnlyList<string>? requestedMarks) = ResolveTarget(options);
-		BindingCreatePlan plan = PrepareCreate(options, packageRef, bindingName, requestedMarks, resolveOnly: true);
+		BindingCreatePlan plan = PrepareCreate(
+			options, rowInputs, packageRef, bindingName, requestedMarks, resolveOnly: true);
 		List<DataBindingResolvedRow> rows =
 			DecideRows(options.SchemaName, plan.Rows, plan.SiteNames, ReadSentRowId, earlierRowsAreInserted: false)
 				.Select(decision => DescribeDecision(decision, plan))
@@ -784,10 +788,9 @@ internal sealed class DataBindingDbService(
 	/// runs it too, so a refusal here is the same for both: keep writes out of it. A warning that reports a change needs
 	/// its own text for <paramref name="resolveOnly"/>, where the change is not made.
 	/// </summary>
-	private BindingCreatePlan PrepareCreate(CreateDataBindingDbOptions options, PackageRef packageRef, string bindingName,
-		IReadOnlyList<string>? requestedMarks, bool resolveOnly) {
+	private BindingCreatePlan PrepareCreate(CreateDataBindingDbOptions options, List<DataBindingDbRowInput>? rowInputs,
+		PackageRef packageRef, string bindingName, IReadOnlyList<string>? requestedMarks, bool resolveOnly) {
 		DataBindingDbSchema schema = bindingWriter.FetchSchema(options.SchemaName);
-		List<DataBindingDbRowInput>? rowInputs = ParseRowsJson(options.RowsJson);
 		List<Dictionary<string, JsonNode?>>? rows = rowInputs?.Select(input => input.Values).ToList();
 		ValidateRequestedBindingColumnsSupported(schema, rows);
 		List<DataBindingRowLocalization> localizations = rowInputs?.Select(input => input.Localization).ToList() ?? [];
@@ -2086,6 +2089,9 @@ internal sealed class DataBindingDbService(
 		return Guid.TryParse(rowId, out Guid parsedRowId) && bindingWriter.RowExists(schemaName, parsedRowId);
 	}
 
+	private const string RowValuesKey = "values";
+	private const string RowLocalizationsKey = "localizations";
+
 	private static List<DataBindingDbRowInput>? ParseRowsJson(string? json) {
 		if (string.IsNullOrWhiteSpace(json)) {
 			return null;
@@ -2096,28 +2102,29 @@ internal sealed class DataBindingDbService(
 			node = JsonNode.Parse(json);
 		}
 		catch (JsonException exception) {
-			throw new InvalidOperationException($"--rows must contain valid JSON. {exception.Message}");
+			throw RefusedRows($"--rows must contain valid JSON. {exception.Message}");
 		}
 
 		if (node is not JsonArray array) {
-			throw new InvalidOperationException("--rows must be a JSON array.");
+			throw RefusedRows("--rows must be a JSON array.");
 		}
 
 		List<DataBindingDbRowInput> result = [];
 		foreach (JsonNode? item in array) {
 			if (item is not JsonObject rowObj ||
-				!rowObj.TryGetPropertyValue("values", out JsonNode? valuesNode) ||
+				!rowObj.TryGetPropertyValue(RowValuesKey, out JsonNode? valuesNode) ||
 				valuesNode is not JsonObject valuesObj) {
 				//Refused rather than skipped: a skipped row leaves an empty binding behind and reports success, so a
 				//caller who passed the columns directly never learns that nothing was bound.
-				throw new InvalidOperationException(
+				throw RefusedRows(
 					$"--rows item #{result.Count + 1} must be an object with a 'values' object that holds the column values, "
 					+ "for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.");
 			}
 
+			RefuseUnknownRowKeys(rowObj, result.Count);
 			Dictionary<string, JsonNode?> values = valuesObj.ToDictionary(kv => kv.Key, kv => kv.Value);
 			string rowLabel = DescribeRow(values, result.Count);
-			rowObj.TryGetPropertyValue("localizations", out JsonNode? localizationsNode);
+			rowObj.TryGetPropertyValue(RowLocalizationsKey, out JsonNode? localizationsNode);
 			result.Add(new DataBindingDbRowInput(
 				values,
 				new DataBindingRowLocalization(rowLabel, ParseRowLocalizations(localizationsNode, rowLabel))));
@@ -2125,6 +2132,29 @@ internal sealed class DataBindingDbService(
 
 		return result;
 	}
+
+	/// <summary>
+	/// Refuses a key next to <c>values</c> and <c>localizations</c>: a column placed there, or a misspelled
+	/// <c>localizations</c>, would otherwise be left out of a binding reported as saved.
+	/// </summary>
+	private static void RefuseUnknownRowKeys(JsonObject row, int index) {
+		List<string> unknownKeys = row
+			.Select(property => property.Key)
+			.Where(key => key is not (RowValuesKey or RowLocalizationsKey))
+			.ToList();
+		if (unknownKeys.Count == 0) {
+			return;
+		}
+
+		throw RefusedRows(
+			$"--rows item #{index + 1} has unknown {(unknownKeys.Count == 1 ? "key" : "keys")} "
+			+ $"{string.Join(", ", unknownKeys.Select(key => $"'{key}'"))}. An item takes only 'values', which holds every "
+			+ "column value, and an optional 'localizations', for example [{\"values\":{\"Name\":\"Row\"}}]. "
+			+ "Nothing was written.");
+	}
+
+	private static DataBindingDbException RefusedRows(string message) =>
+		new(DataBindingDbException.Argument, message);
 
 	private static string DescribeRow(Dictionary<string, JsonNode?> values, int index) {
 		foreach (string column in new[] { "Name", "Id" }) {
@@ -2151,20 +2181,20 @@ internal sealed class DataBindingDbService(
 		}
 
 		JsonObject cultureObject = node as JsonObject
-			?? throw new InvalidOperationException(
+			?? throw RefusedRows(
 				$"Row '{rowLabel}': 'localizations' must be a JSON object keyed by culture, then column name.");
 
 		foreach ((string culture, JsonNode? columnsNode) in cultureObject) {
 			JsonObject? columnObject = string.IsNullOrWhiteSpace(culture) ? null : columnsNode as JsonObject;
 			if (columnObject is null) {
-				throw new InvalidOperationException(
+				throw RefusedRows(
 					$"Row '{rowLabel}': 'localizations' entry '{culture}' must be a JSON object keyed by column name.");
 			}
 
 			Dictionary<string, string> values = new(StringComparer.OrdinalIgnoreCase);
 			foreach ((string column, JsonNode? valueNode) in columnObject) {
 				if (valueNode is not JsonValue jsonValue || !jsonValue.TryGetValue(out string? text)) {
-					throw new InvalidOperationException(
+					throw RefusedRows(
 						$"Row '{rowLabel}': the '{culture}' value of column '{column}' must be a string.");
 				}
 
@@ -2372,7 +2402,7 @@ public sealed record DataBindingCreatedRow(
 public sealed class DataBindingDbException(string errorCode, string message, Exception? innerException = null,
 	IReadOnlyList<string>? createdRowIds = null) : InvalidOperationException(message, innerException) {
 
-	/// <summary>The arguments of the call do not go together.</summary>
+	/// <summary>An argument has the wrong shape, or the arguments of the call do not go together.</summary>
 	public const string Argument = "argument";
 
 	/// <summary>The binding does not exist in the package.</summary>
