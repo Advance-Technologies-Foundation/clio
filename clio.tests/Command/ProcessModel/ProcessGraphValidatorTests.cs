@@ -298,6 +298,31 @@ public sealed class ProcessGraphValidatorTests {
 			because: "an error here told an agent that two shipped CrtBase processes are invalid");
 	}
 
+	[TestCase("timerWait")]
+	[TestCase("signalWait")]
+	[TestCase("messageWait")]
+	[Category("Unit")]
+	[Description("R13 on a conditional flow out of an intermediate event stays a WARNING - two shipped ones leave a catch signal and run - and adds that a build refuses a NEW one there, naming the gateway that replaces it; a flow out of a start event does not get that sentence.")]
+	public void Validate_ShouldSayABuildRefusesIt_WhenConditionalFlowOriginatesFromAnIntermediateEvent(string token) {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("s", "startEvent"), Node("w", token), Node("a", "activityUserTask"),
+			Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("s", "w"), Cond("w", "a"), Seq("a", "e")];
+		List<ProcessGraphNode> startNodes = [Node("s", "startEvent"), Node("a", "activityUserTask"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> startEdges = [Cond("s", "a"), Seq("a", "e")];
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+		ProcessGraphValidationResult startResult = Validate(startNodes, startEdges);
+
+		// Assert
+		result.Findings.Should().Contain(f => f.RuleId == "R13" && f.Severity == ProcessGraphSeverity.Warning
+				&& f.Message.Contains("A build refuses a NEW one off an intermediate event: put an exclusive gateway after the event."),
+			because: "the package refuses a new conditional flow off an intermediate event, so the plan must branch on a gateway");
+		startResult.Findings.Should().NotContain(f => f.Message.Contains("off an intermediate event"),
+			because: "a conditional flow off a start event still builds, so the refusal sentence would be false there");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("A condition supplied for a flow whose kind is NOT conditional is reported by "

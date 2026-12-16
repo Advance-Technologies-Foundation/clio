@@ -113,6 +113,11 @@ public static class DescribeProcessPrompt {
 		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
 		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
 		   `get-guidance name=process-call-creatio-ai` owns the block.
+		   An intermediate event carries the block named after its type: `timerWait` (`value` with `unit`, or ONE
+		   source giving seconds), `signalWait` (`name` for a custom signal, or `entity`, `on`, `changedColumns` and
+		   `recordId` for a record wait, plus the describe-only `entitySchemaUId` and `recordId.display`), and
+		   `signalThrow`, `messageWait`, `messageThrow` (`name`). A wait is not a start: it is never listed in
+		   `startSignals` or `startTimers`. `get-guidance name=process-intermediate-events` owns the five blocks.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
 		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not

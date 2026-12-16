@@ -595,7 +595,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|scriptTask|fileProcessing|webService|sendChatMessage|callCreatioAi (aliases ",
+		toolDescription.Should().Contain("|scriptTask|fileProcessing|webService|sendChatMessage|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().NotContain("processFile",
 			because: "the server accepts processFile on build but never emits it, and it reads like the Process-parameter variant, so the contract names only fileProcessing");
@@ -632,7 +632,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|fileProcessing|webService|sendChatMessage|callCreatioAi (aliases ",
+		toolDescription.Should().Contain("|fileProcessing|webService|sendChatMessage|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("webService? (webService elements only - a registered REST/SOAP service and its method; get-guidance name=process-web-service owns the block)",
 			because: "the block clause names what the block selects, that the service must already be registered, and the guide that owns the block");
@@ -690,7 +690,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|webService|sendChatMessage|callCreatioAi (aliases ",
+		toolDescription.Should().Contain("|webService|sendChatMessage|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("chatMessage? (sendChatMessage elements only - get-guidance name=process-send-chat-message owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
@@ -717,7 +717,7 @@ public class CreateBusinessProcessToolTests {
 		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
 
 		// Assert
-		toolDescription.Should().Contain("|sendChatMessage|callCreatioAi (aliases ",
+		toolDescription.Should().Contain("|sendChatMessage|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
@@ -731,6 +731,39 @@ public class CreateBusinessProcessToolTests {
 			because: "a branch from the element is an activity-result branch, not a formula");
 		prompt.Should().Contain("Read `get-guidance name=process-call-creatio-ai` before",
 			because: "the guide owns the block's members, notices and refusals");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The create contract names the five intermediate event types, their blocks and the guide that owns them, and gates a signalThrow on the user's confirmation of its name; the prompt routes a wait, a notification and a hand-over to them and keeps a scheduled or record-triggered process on its start.")]
+	public void CreateBusinessProcessTool_ShouldOfferTheIntermediateEventsAndRouteToTheirGuide() {
+		// Arrange
+		string toolDescription = typeof(CreateBusinessProcessTool)
+			.GetMethod(nameof(CreateBusinessProcessTool.CreateBusinessProcess))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Act
+		string prompt = CreateBusinessProcessPrompt.PromptByEnvironmentName("sandbox");
+
+		// Assert
+		toolDescription.Should().Contain("|callCreatioAi|timerWait|signalWait|signalThrow|messageWait|messageThrow (aliases ",
+			because: "the element type list is where an agent learns which type tokens a build accepts");
+		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (each on its own type only - get-guidance name=process-intermediate-events owns them)",
+			because: "the block clause names the five blocks and the guide that owns them");
+		toolDescription.Should().Contain("A signalThrow reaches other processes: ask the user to confirm its name first.",
+			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
+		ToolContractShortForm.SafetyDuty.IsMatch("A signalThrow reaches other processes: ask the user to confirm its name first.")
+			.Should().BeTrue(because: "the sentence must carry a safety marker so the short contract keeps it");
+		prompt.Should().Contain("wait a fixed time (\"wait 2 days, then remind\") -> `timerWait`",
+			because: "the prompt routes a delay to the timer wait");
+		prompt.Should().Contain("`signalThrow`, which reaches every process listening for that name on the environment",
+			because: "the prompt routes a notification to the throw signal and says why its name needs confirming");
+		prompt.Should().Contain("hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`",
+			because: "the prompt routes a hand-over between parallel branches to the message pair");
+		prompt.Should().Contain("(`timerStart`, `signalStart`), not a wait",
+			because: "a scheduled or record-triggered process is a start, not a wait");
+		prompt.Should().Contain("Read `get-guidance name=process-intermediate-events` before",
+			because: "the guide owns the five blocks");
 	}
 
 	[Test]

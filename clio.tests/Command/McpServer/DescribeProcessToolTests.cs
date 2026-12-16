@@ -585,6 +585,27 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The describe contract and its prompt name the five intermediate event blocks a described wait or throw reads back, which of their members are describe-only, and the guide that owns them; the prompt says a wait is never listed among the starts.")]
+	public void DescribeProcess_ShouldDocumentTheIntermediateEventBlocks_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait and messageThrow blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events owns them)",
+			because: "the contract names the five blocks, the members a write does not take back and the guide that owns them");
+		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
+			because: "the prompt says which read-back members to drop before a replay");
+		prompt.Should().Contain("A wait is not a start: it is never listed in",
+			because: "a wait must not be mistaken for a trigger of the process");
+		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns the five blocks.",
+			because: "the prompt routes the blocks to the guide that owns them");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot unless something reads that slot, and that a block with no agent needs files or a Sub-agent.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange

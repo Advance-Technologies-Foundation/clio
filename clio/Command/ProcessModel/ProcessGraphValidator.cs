@@ -542,15 +542,21 @@ public sealed class ProcessGraphValidator : IProcessGraphValidator {
 	// PushNotificationAboutAppUpdateAvailableProcess, CrtCustomer360AI SaveNewApiKey) and two an
 	// intermediate catch signal event. They ship and they run. The designer does not offer the
 	// connection, which is why this stays a finding at all - but an ERROR told an agent that the
-	// platform's own content is invalid, and CrtProcessBuilder builds it without complaint, so the
-	// error also promised a refusal that never comes.
+	// platform's own content is invalid, and CrtProcessBuilder builds it off a START event without
+	// complaint, so the error also promised a refusal that never comes. Off an INTERMEDIATE event the
+	// package refuses a NEW conditional or default flow since ENG-92722 (designer parity) and keeps the
+	// shipped ones, so the finding stays a warning - the validator cannot tell a planned flow from a
+	// described one - and says that a build refuses it, with the gateway that replaces it.
 	private static void CheckConditionalFlowOrigin(ProcessGraphEdge edge,
 			IReadOnlyDictionary<string, ProcessGraphNode> nodeByName, List<ProcessGraphFinding> findings) {
 		if (nodeByName.TryGetValue(edge.Source, out ProcessGraphNode source)
 				&& RoleOf(source) is not (Role.Gateway or Role.Activity)) {
 			findings.Add(new ProcessGraphFinding(ProcessGraphSeverity.Warning, "R13",
 				$"Conditional flow leaves '{edge.Source}', which is neither a gateway nor an activity. "
-				+ "The designer cannot draw that connection, though four shipped flows have it and run.",
+				+ "The designer cannot draw that connection, though four shipped flows have it and run."
+				+ (RoleOf(source) == Role.Intermediate
+					? " A build refuses a NEW one off an intermediate event: put an exclusive gateway after the event."
+					: string.Empty),
 				edge.Source, edge));
 		}
 	}

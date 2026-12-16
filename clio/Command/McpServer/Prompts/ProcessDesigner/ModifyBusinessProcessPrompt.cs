@@ -60,6 +60,12 @@ public static class ModifyBusinessProcessPrompt {
 		 a Send chat message element is `type:"sendChatMessage"` with its `chatMessage` block, never a generic
 		 `userTask` naming `SendChatMessageUserTask`; a Call Creatio.ai element is `type:"callCreatioAi"` with its
 		 `creatioAi` block, never a generic `userTask` naming `ExecuteIntentUserTask`;
+		 a wait or a throw in the middle of a flow is `type:"timerWait"`, `"signalWait"`, `"signalThrow"`,
+		 `"messageWait"` or `"messageThrow"` with the block named after its type, and `setElement` changes that
+		 block in place (`setSignal` and `setTimer` serve the START events only; `setFilter` / `clearFilter` set a
+		 record `signalWait`'s filter). A `signalThrow` reaches every process listening for its name on the
+		 environment: ask the user to confirm the name first. `get-guidance name=process-intermediate-events` owns
+		 the five blocks and how to put one into an existing flow;
 		 `setParameter` updates a parameter in place, `removeParameter` is dependency-checked — over mappings,
 		 execution-context parameters AND conditional-flow conditions, sub-processes included; `setFlowCondition`
 		 (`source` + `target` + a non-empty `condition`) turns an existing plain flow into a CONDITIONAL branch in

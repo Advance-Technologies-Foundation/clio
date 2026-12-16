@@ -71,6 +71,34 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The modify contract names the five intermediate event blocks on addElement and setElement with the guide that owns them, and gates a signalThrow on the user's confirmation of its name; the prompt says setElement changes those blocks in place, that setSignal and setTimer serve the start events only, and that setFilter sets a record wait's filter.")]
+	public void ModifyBusinessProcess_Description_ShouldOfferTheIntermediateEventBlocks() {
+		// Arrange
+		string description = ReadToolDescription(typeof(ModifyBusinessProcessTool),
+			nameof(ModifyBusinessProcessTool.ModifyBusinessProcess));
+
+		// Act
+		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess");
+
+		// Assert
+		description.Should().Contain("formula?, scriptTask?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow?})",
+			because: "addElement takes the five blocks on the element it adds");
+		description.Should().Contain("creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
+			because: "setElement changes the five blocks in place");
+		description.Should().Contain("name=process-intermediate-events the wait and throw blocks",
+			because: "the setElement clause names the guide that owns the blocks");
+		description.Should().Contain("A signalThrow reaches other processes: ask the user to confirm its name first.",
+			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
+		prompt.Should().Contain("`setSignal` and `setTimer` serve the START events only",
+			because: "the start-event operations refuse a wait, so the prompt routes the wait to setElement");
+		prompt.Should().Contain("`setFilter` / `clearFilter` set a",
+			because: "a record wait's filter is set with the filter operations, not inside its block");
+		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns",
+			because: "the guide owns the five blocks and how to put one into an existing flow");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The addElement field list names the openEditPage and preconfiguredPage blocks, each on its own element type, and says a generic userTask naming PreconfiguredPageUserTask is refused; the prompt says the same. Without it the modify contract offered no way to add either page element, and the server's refusal pointed at a block the contract never mentioned.")]
 	public void ModifyBusinessProcess_Description_ShouldOfferBothPageBlocksOnAddElement() {
 		// Arrange
@@ -880,7 +908,7 @@ public class ModifyBusinessProcessToolTests {
 		// Assert
 		description.Should().Contain("openEditPage, preconfiguredPage, fileProcessing, webService, sendChatMessage, callCreatioAi - and the same block as create-business-process",
 			because: "addElement applies the fileProcessing block only on its own element type");
-		description.Should().Contain("subProcess?, fileProcessing?, webService?, chatMessage?, creatioAi? (get-guidance",
+		description.Should().Contain("subProcess?, fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
 			because: "setElement reconfigures a Process file element in place through the same block");
 		description.Should().Contain("name=process-files the fileProcessing block",
 			because: "the contract must route the block to the guide that owns it");
@@ -994,7 +1022,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "addElement applies the webService block only on its own element type");
 		description.Should().Contain("ProcessFileProcessingUserTask, WebServiceUserTask, SendChatMessageUserTask or ExecuteIntentUserTask is REFUSED",
 			because: "the Call web service task is refused on the generic route (Q1)");
-		description.Should().Contain("fileProcessing?, webService?, chatMessage?, creatioAi? (get-guidance",
+		description.Should().Contain("fileProcessing?, webService?, chatMessage?, creatioAi?, timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (get-guidance",
 			because: "setElement reconfigures a Call web service element in place through the same block");
 		description.Should().Contain("name=process-web-service the webService block",
 			because: "the contract must route the block to the guide that owns it");
