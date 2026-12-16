@@ -5,7 +5,7 @@ applies-to:
   - clio/Command/McpServer/McpToolDeclarationScanner.cs
   - clio/Command/McpServer/McpToolFactsReader.cs
   - clio/Command/McpServer/Data/mcp-tool-facts.json
-ticket: none — prototype PR
+ticket: ENG-110437
 date: 2026-12-10
 ---
 
