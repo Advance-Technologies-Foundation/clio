@@ -13,8 +13,9 @@ namespace Clio.Command.SubAgentDesigner;
 
 /// <summary>
 /// Creates and changes Workflows-mode Creatio.ai Sub-agents through the designer service the Sub-agent page uses.
-/// Every check runs before the first designer call, because <c>CreateNewSchema</c> (and <c>GetSchema</c> of a product
-/// Sub-agent) already write operation rights that a refused change cannot take back.
+/// Every check of the request runs before the first designer call, because <c>CreateNewSchema</c> (and <c>GetSchema</c>
+/// of a product Sub-agent) already write operation rights that a refused change cannot take back. Only what depends on
+/// the stored parameters (the type of a parameter listed without one) is checked against the schema the designer opens.
 /// </summary>
 public interface ISubAgentDesigner {
 	/// <summary>Creates a Sub-agent in an explicit writable package.</summary>
@@ -85,8 +86,8 @@ public sealed class SubAgentDesigner(
 		RequireText(args.Description, DescriptionKey, errors);
 		CheckCode(code, errors);
 		SubAgentStatus status = StatusOf(args.Status ?? SubAgentStatus.Active.Name, errors);
-		List<PlannedParameter> inputs = PlanParameters(args.Inputs, [], isInput: true, errors);
-		List<PlannedParameter> outputs = PlanParameters(args.Outputs, [], isInput: false, errors);
+		List<PlannedParameter> inputs = PlanParameters(args.Inputs, [], isInput: true, storedKnown: true, errors);
+		List<PlannedParameter> outputs = PlanParameters(args.Outputs, [], isInput: false, storedKnown: true, errors);
 		ExplainReservedNames((args.Inputs ?? []).Concat(args.Outputs ?? []), errors);
 		CheckUniqueNames(inputs, outputs, errors);
 		if (errors.Count > 0) {
@@ -193,17 +194,10 @@ public sealed class SubAgentDesigner(
 			return Refused(rootError);
 		}
 		SubAgentStatus storedStatus = SubAgentStatus.ById(DataServiceRow.Id(intent, StatusColumn));
-		List<StoredParameter> stored = ReadStoredParameters(root.UId);
-		List<PlannedParameter> inputs = args.Inputs is null
-			? null
-			: PlanParameters(args.Inputs, stored.Where(item => item.IsInput).ToList(), isInput: true, errors);
-		List<PlannedParameter> outputs = args.Outputs is null
-			? null
-			: PlanParameters(args.Outputs, stored.Where(item => !item.IsInput).ToList(), isInput: false, errors);
+		// The request alone first: what depends on the stored parameters waits for the schema the designer opens.
+		CheckUniqueNames(PlanSent(args.Inputs, [], isInput: true, storedKnown: false, errors),
+			PlanSent(args.Outputs, [], isInput: false, storedKnown: false, errors), errors);
 		ExplainReservedNames((args.Inputs ?? []).Concat(args.Outputs ?? []), errors);
-		List<PlannedParameter> newInputs = Effective(inputs, stored, isInput: true);
-		List<PlannedParameter> newOutputs = Effective(outputs, stored, isInput: false);
-		CheckUniqueNames(newInputs, newOutputs, errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
 		}
@@ -222,13 +216,20 @@ public sealed class SubAgentDesigner(
 			return Refused(conflict);
 		}
 		JsonObject schema = client.GetSchema(root.UId, cultures.Active);
+		// The stored parameters come from the schema the designer just opened: CopilotIntentParameter is served from
+		// the schema manager and can still show the parameters, and their types, of an earlier save.
+		List<StoredParameter> stored = StoredParametersOf(schema);
+		List<PlannedParameter> inputs = PlanSent(args.Inputs, stored, isInput: true, storedKnown: true, errors);
+		List<PlannedParameter> outputs = PlanSent(args.Outputs, stored, isInput: false, storedKnown: true, errors);
+		CheckUniqueNames(Effective(inputs, stored, isInput: true), Effective(outputs, stored, isInput: false), errors);
+		if (errors.Count > 0) {
+			return Refused(errors);
+		}
 		string redirectError = RedirectToTarget(schema, root, rows, target, replacement)
 			?? JsonStructureConflict(schema, root.Name, outputs);
 		if (redirectError is not null) {
 			return Refused(redirectError);
 		}
-		// The parameters before the change come from the schema the designer just opened: CopilotIntentParameter is
-		// served from the schema manager and can still show the parameters of an earlier save.
 		HashSet<string> signatureBefore = Signature(schema);
 		Merge(schema, args, cultures, culture, requestedStatus, inputs, outputs);
 		string saveError = SaveChange(schema);
@@ -510,8 +511,12 @@ public sealed class SubAgentDesigner(
 	/// The parameters a request lists: names checked, types resolved; a parameter that is stored keeps its stored type
 	/// when the request gives none, and may keep <c>Text</c>, which a new one cannot take.
 	/// </summary>
+	/// <param name="storedKnown">
+	/// Whether <paramref name="stored"/> holds the stored parameters; without them, a type that only a stored parameter
+	/// could give is left to be decided once they are read, and is not refused.
+	/// </param>
 	private static List<PlannedParameter> PlanParameters(IReadOnlyList<SubAgentParameterArg> items,
-		IReadOnlyList<StoredParameter> stored, bool isInput, List<string> errors) {
+		IReadOnlyList<StoredParameter> stored, bool isInput, bool storedKnown, List<string> errors) {
 		string kind = isInput ? "input" : "output";
 		var planned = new List<PlannedParameter>();
 		foreach (SubAgentParameterArg item in items ?? []) {
@@ -521,13 +526,21 @@ public sealed class SubAgentDesigner(
 			}
 			StoredParameter existing = stored.FirstOrDefault(parameter =>
 				string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase));
-			Guid? type = TypeOf(item, name, existing, kind, isInput, errors);
+			Guid? type = TypeOf(item, name, existing, kind, isInput, storedKnown, errors);
 			// A parameter whose type was refused is still planned, so the name check sees it too; the refusal
 			// recorded in errors stops the call before any planned type is used.
 			planned.Add(new PlannedParameter(name, type ?? Guid.Empty, item.Caption, item.Description));
 		}
 		return planned;
 	}
+
+	/// <summary>The list a modify request sends, planned; <see langword="null"/> when it sends none.</summary>
+	private static List<PlannedParameter> PlanSent(IReadOnlyList<SubAgentParameterArg> items,
+		IReadOnlyList<StoredParameter> stored, bool isInput, bool storedKnown, List<string> errors) =>
+		items is null
+			? null
+			: PlanParameters(items, stored.Where(item => item.IsInput == isInput).ToList(), isInput, storedKnown,
+				errors);
 
 	/// <summary>The parameter's trimmed name, or <see langword="null"/> when the parameter cannot be planned.</summary>
 	private static string CheckedName(SubAgentParameterArg item, string kind, List<string> errors) {
@@ -568,8 +581,11 @@ public sealed class SubAgentDesigner(
 
 	/// <summary>The parameter's type: the one named, or the stored one when none is named; null when it is refused.</summary>
 	private static Guid? TypeOf(SubAgentParameterArg item, string name, StoredParameter existing, string kind,
-		bool isInput, List<string> errors) {
+		bool isInput, bool storedKnown, List<string> errors) {
 		if (string.IsNullOrWhiteSpace(item.Type)) {
+			if (!storedKnown) {
+				return null;
+			}
 			if (existing is null) {
 				errors.Add($"{kind} '{name}' is new and needs a type. Allowed: "
 					+ (isInput ? SubAgentDataTypes.InputTypeNames : SubAgentDataTypes.OutputTypeNames) + ".");
@@ -588,10 +604,20 @@ public sealed class SubAgentDesigner(
 			return existing.Type;
 		}
 		Guid? type = SubAgentDataTypes.Resolve(item.Type, isInput, out string error);
-		if (type is null) {
+		if (type is null && (storedKnown || !MayNameStoredType(item.Type))) {
 			errors.Add($"{kind} '{name}': {error}");
 		}
 		return type;
+	}
+
+	/// <summary>
+	/// Whether a type a new parameter cannot take may still be a stored parameter's type as it is reported: Text, or the
+	/// UId of a type the Sub-agent page does not offer.
+	/// </summary>
+	private static bool MayNameStoredType(string type) {
+		string text = type.Trim();
+		return string.Equals(text, SubAgentDataTypes.NameOf(SubAgentDataTypes.Text.ToString()),
+			StringComparison.OrdinalIgnoreCase) || Guid.TryParse(text, out _);
 	}
 
 	private static void CheckUniqueNames(IEnumerable<PlannedParameter> inputs, IEnumerable<PlannedParameter> outputs,
@@ -606,14 +632,16 @@ public sealed class SubAgentDesigner(
 		}
 	}
 
-	private List<StoredParameter> ReadStoredParameters(Guid subAgentUId) =>
-		reader.Select("CopilotIntentParameter", ["Code", "SourceCollection", "DataValueTypeUId"],
-				new Dictionary<string, string> { ["[CopilotIntent:Id:Intent].Id"] = subAgentUId.ToString() })
-			.Select(row => new StoredParameter(DataServiceRow.Text(row, "Code"),
-				DataServiceRow.Id(row, "DataValueTypeUId"),
-				string.Equals(DataServiceRow.Text(row, "SourceCollection"), "InputParameters",
-					StringComparison.OrdinalIgnoreCase)))
-			.ToList();
+	/// <summary>The inputs and outputs of a design schema: name, data value type and direction.</summary>
+	private static List<StoredParameter> StoredParametersOf(JsonObject schema) =>
+		[
+			.. Items(schema[InputParametersKey]).Select(parameter => StoredParameterOf(parameter, isInput: true)),
+			.. Items(schema[OutputParametersKey]).Select(parameter => StoredParameterOf(parameter, isInput: false))
+		];
+
+	private static StoredParameter StoredParameterOf(JsonObject parameter, bool isInput) =>
+		new(parameter["name"]?.ToString(),
+			Guid.TryParse(parameter["dataValueTypeUId"]?.ToString(), out Guid type) ? type : Guid.Empty, isInput);
 
 	/// <summary>The parameters after the change: the planned ones, or the stored ones when the request sent none.</summary>
 	private static List<PlannedParameter> Effective(List<PlannedParameter> planned, List<StoredParameter> stored,

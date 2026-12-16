@@ -34,7 +34,8 @@ internal static class SubAgentSchemaRows {
 
 	/// <summary>
 	/// The parameters the Call Creatio.ai user task declares (CrtCopilot); a Sub-agent parameter of one of these names,
-	/// ignoring case, makes the process tools refuse to call the Sub-agent.
+	/// ignoring case, makes the process tools refuse to call the Sub-agent. Keep in step with
+	/// <c>ProcessDesignConstants.CreatioAi.FixedParameterNames</c> in CrtProcessBuilder, the list those tools check.
 	/// </summary>
 	internal static readonly string[] ElementParameterNames = [
 		"ExecutionStatus", "ExecutionStatusId", "ErrorMessage", "WarningMessage", "ResponseText", "IntentSchemaUId",

@@ -881,9 +881,7 @@ public sealed class SubAgentDesignerTests {
 	public void Modify_Should_Refuse_Keeping_A_Type_That_Cannot_Be_Read() {
 		// Arrange
 		GivenStoredSubAgent();
-		_tables["CopilotIntentParameter"] = _ => [
-			Row(("Code", "FullAddress"), ("SourceCollection", "InputParameters"), ("DataValueTypeUId", ""))
-		];
+		_stored["inputParameters"]![0]!["dataValueTypeUId"] = "";
 
 		// Act
 		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
@@ -893,6 +891,47 @@ public sealed class SubAgentDesignerTests {
 		result.Success.Should().BeFalse(because: "an empty type would replace the stored one");
 		result.Error.Should().Contain("stored type of input 'FullAddress' could not be read",
 			because: "the refusal asks for the type");
+		_client.DidNotReceiveWithAnyArgs().SaveSchema(default);
+	}
+
+	[Test]
+	[Description("A parameter listed without a type keeps the type of the schema the designer opened, not the older type CopilotIntentParameter rows may still show; one those rows lack is not taken for a new parameter.")]
+	public void Modify_Should_Keep_The_Schema_Type_When_The_Parameter_Rows_Lag_Behind() {
+		// Arrange
+		GivenStoredSubAgent();
+		_stored["inputParameters"]![0]!["dataValueTypeUId"] = MaxSizeText;
+		_stored["inputParameters"]!.AsArray().Add(new JsonObject {
+			["uId"] = "e1111111-0000-4000-8000-000000000003", ["name"] = "Country", ["dataValueTypeUId"] = LongText,
+			["caption"] = new JsonArray(new JsonObject { ["cultureName"] = "en-US", ["value"] = "Country" })
+		});
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress"), new SubAgentParameterArg("Country")]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "both inputs are stored in the schema, so neither needs a type");
+		JsonArray saved = _saved.Single()["inputParameters"]!.AsArray();
+		saved.Select(parameter => $"{parameter!["name"]}:{parameter["dataValueTypeUId"]}").Should().Equal(
+			[$"FullAddress:{MaxSizeText}", $"Country:{LongText}"],
+			because: "the types come from the schema the designer opened, not from the stale rows");
+		result.Callers.Should().BeNull(because: "the names and types are unchanged, so no caller goes out of sync");
+	}
+
+	[Test]
+	[Description("A type that is not on the Sub-agent page and cannot name a stored type is refused before the designer opens the Sub-agent.")]
+	public void Modify_Should_Refuse_An_Unknown_Type_Before_Opening_The_SubAgent() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress", "Number")]));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "Number is no type the page offers");
+		result.Error.Should().Contain("type 'Number' is not one the Sub-agent page offers",
+			because: "the refusal names the type");
 		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
 	}
 

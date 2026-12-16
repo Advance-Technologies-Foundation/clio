@@ -34,7 +34,9 @@ LLM model, the JSON response schema and the captions of other cultures stay.
 
 `--inputs` and `--outputs` are complete lists: a stored parameter you leave out is removed, `[]`
 removes all, and an omitted option keeps them. A listed parameter is matched by name, ignoring case;
-without `type` it keeps its stored type, including `Text`, which a new parameter cannot take. A new
+without `type` it keeps its stored type, including `Text`, which a new parameter cannot take. The stored
+parameters and their types are read from the Sub-agent as the designer opens it, not from the
+`CopilotIntentParameter` rows, which can still show an earlier save. A new
 parameter needs a type from the [create-sub-agent](create-sub-agent.md#parameter-types) list, and a name
 the Call Creatio.ai element uses is refused there too. A new parameter is captioned in every active
 culture.
