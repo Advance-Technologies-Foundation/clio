@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -36,15 +37,17 @@ public sealed class McpToolsListSchemaTests {
 	}
 
 	[Test]
-	[Description("Every tool the server lists has the same name and input schema the SDK's own WithTools registration gives it, so building tools through clio's options changes nothing but the race.")]
+	[Description("The server lists exactly the tools the SDK's own WithTools registers for the same enabled tool types, none dropped and none added, each with the same input schema, so building tools through clio's options changes nothing but the race.")]
 	public void RegisterEnabledPrimitives_ShouldListTheSdkSchemas_ForEveryRegisteredTool() {
 		// Arrange
 		Assembly clioAssembly = typeof(McpFeatureToggleFilter).Assembly;
 		ServiceCollection production = new();
 		McpFeatureToggleFilter.RegisterEnabledPrimitives(
 			production.AddMcpServer(), clioAssembly, _ => true, JsonSerializerOptions.Default);
+		IEnumerable<Type> enabledToolTypes = McpFeatureToggleFilter.SelectToolTypes(McpFeatureToggleFilter.GetEnabledTypes(
+			clioAssembly, typeof(McpServerToolTypeAttribute), _ => true));
 		ServiceCollection sdk = new();
-		sdk.AddMcpServer().WithToolsFromAssembly(clioAssembly, JsonSerializerOptions.Default);
+		sdk.AddMcpServer().WithTools(enabledToolTypes, JsonSerializerOptions.Default);
 
 		// Act
 		Dictionary<string, string> listed = Schemas(production);
@@ -52,8 +55,9 @@ public sealed class McpToolsListSchemaTests {
 
 		// Assert
 		listed.Should().NotBeEmpty(because: "the server lists its core tools");
+		listed.Keys.Should().BeEquivalentTo(sdkSchemas.Keys,
+			because: "every tool the SDK registers for the enabled types is listed, and nothing else");
 		foreach ((string name, string schema) in listed) {
-			sdkSchemas.Should().ContainKey(name, because: $"{name} is a clio tool the SDK registers too");
 			schema.Should().Be(sdkSchemas[name], because: $"{name} must keep the schema clients already know");
 		}
 	}
