@@ -897,5 +897,31 @@ namespace Clio.Command {
 				return (null, $"Schema '{schemaName}' not found");
 			return (rows, null);
 		}
+
+		/// <summary>
+		/// Reads the <c>SysSchema</c> rows named <paramref name="schemaName"/> across every package, layer and manager
+		/// type. Zero rows is a normal answer, not an error; an error means the query was rejected, no answer arrived, or the reply carried no rows array, so a caller that must
+		/// not miss a duplicate treats it as a failed check.
+		/// </summary>
+		/// <param name="rowCount">The most rows to return; <see cref="AllRows"/> returns them all.</param>
+		internal static (JArray rows, string error) QuerySysSchemaRowsByNameAnyManager(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string schemaName,
+			int rowCount,
+			params (string alias, string path)[] columns) {
+			var query = new JObject {
+				[RootSchemaNameKey] = SysSchemaName, [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup((ByNameFilterKey, BuildEqFilter("Name", 1, schemaName))),
+				[ColumnsKey] = BuildColumnSelection(columns),
+				[RowCountKey] = rowCount
+			};
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query, requireRowsArray: true);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, SchemaMetadataQueryFailedMessage);
+			return (rows, null);
+		}
 	}
 }

@@ -86,7 +86,13 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	#region Constants: Private
 
-	private const string DesignerService = "ServiceModel/CopilotIntentSchemaDesignerService.svc";
+	private const string DesignerService = "CopilotIntentSchemaDesignerService";
+
+	private static readonly Dictionary<string, ServiceUrlBuilder.KnownRoute> DesignerRoutes = new() {
+		["CreateNewSchema"] = ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema,
+		["GetSchema"] = ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema,
+		["SaveSchema"] = ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema
+	};
 	private const string IntentSchemaManagerName = "CopilotIntentSchemaManager";
 	private const string Culture = "en-US";
 	private const string MaxSizeText = "c0f04627-4620-4bc0-84e5-9419dc8516b1";
@@ -373,7 +379,7 @@ internal static class CallCreatioAiSubAgentFixtures {
 		internal async Task<DesignerAnswer> CallAsync(string method, JsonObject body, string what) {
 			try {
 				using HttpResponseMessage response = await client.ExecutePostRequestAsync(
-					urlBuilder.Build($"{DesignerService}/{method}"), body.ToJsonString(), DesignerTimeoutMilliseconds);
+					urlBuilder.Build(DesignerRoutes[method]), body.ToJsonString(), DesignerTimeoutMilliseconds);
 				string text = await response.Content.ReadAsStringAsync();
 				JsonObject? parsed = TryParse(text);
 				bool succeeded = response.IsSuccessStatusCode && (parsed?["success"]?.GetValue<bool>() ?? false);
