@@ -78,6 +78,7 @@
   ]},
   "create-server-to-server-oauth-app": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "change"},
   "create-sql-schema": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+  "create-sub-agent": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-sys-setting": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-theme": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "create-user-task": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none", "host-paths": [
@@ -232,6 +233,7 @@
   "get-sql-schema": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "output-file", "kind": "file", "access": "write"}
   ]},
+  "get-sub-agent": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-sys-setting": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-target-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "get-telemetry-consent": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
@@ -373,6 +375,7 @@
   "modify-user-task-parameters": {"effect": "destroy", "rebuilds-environment": true, "scope": "environment", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
   ]},
+  "modify-sub-agent": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "modify-web-service": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
   "new-integration-test-project": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none", "host-paths": [
       {"argument": "workspace-path", "kind": "folder", "access": "read-write"}
