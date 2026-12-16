@@ -178,7 +178,7 @@ public sealed class KnowledgeGitHubReleaseTransportTests {
 		result.Status.Should().Be(KnowledgeTransportStatus.NoCandidate,
 			because: "an unchanged release list offers nothing new to install");
 		result.CatalogFingerprint.Should().Be("\"release-etag-1\"",
-			because: "the fingerprint must survive so the next check can stay conditional");
+			because: "the fingerprint is returned so a repeated releases/latest request in the same update stays conditional");
 		_handler.RequestedPaths.Should().ContainSingle(
 			because: "a 304 must cost exactly one metadata request and no asset transfer");
 	}

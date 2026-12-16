@@ -860,6 +860,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the contract must advertise that create-lookup/create-entity/update-entity are convergent");
 		contract.Description.Should().Contain("already-satisfied/reconciled",
 			because: "the contract must advertise that already-applied operations replay as already-satisfied/reconciled with no duplicate mutation (AC-03 recovery guidance)");
+		contract.Description.Should().Contain("only an explicit `modify` changes a type",
+			because: "the short contract, which agents get by default, must say that a create never changes a column's type");
 		contract.Description.Should().Contain("`Name`",
 			because: "the contract must advertise the Name-keyed seed-data replay-safety rule");
 		contract.Description.Should().Contain("NOT replay-safe",
@@ -890,7 +892,9 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 					CreateDataBindingDbTool.CreateDataBindingDbToolName,
 					UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName,
 					RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName
-				}
+				},
+				// The three together are over the inline budget, so a default lookup shortens the largest.
+				["detail"] = ToolContractShortForm.FullDetail
 			});
 
 		// Assert
@@ -907,8 +911,22 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the response should preserve the requested binding tool order");
 
 		ToolContractDefinition createContract = response.Tools.Single(tool => tool.Name == CreateDataBindingDbTool.CreateDataBindingDbToolName);
-		createContract.Description.Should().Contain("primary key plus columns referenced",
+		createContract.Description.Should().Contain(
+			"every column the binding already stores",
+			because: "the canonical DB-first create contract should say a re-save keeps the stored columns");
+		createContract.Description.Should().Contain(
+			"plus the primary key and the columns the rows reference",
 			because: "the canonical DB-first create contract should explain the subset-column projection rule");
+		createContract.InputSchema.Properties.Should().Contain(field =>
+				field.Name == "resolve-only" &&
+				field.Description.Contains("writes nothing") &&
+				field.Description.Contains("snapshot"),
+			because: "a host must learn that resolve-only writes nothing and that its answer can go stale");
+		createContract.OutputContract.Fields.Should().Contain(field =>
+				field.Name == "rows-resolved" &&
+				field.Description.Contains("matched-row") &&
+				field.Description.Contains("name-candidate-count"),
+			because: "a host reads the decision of every row from this field");
 		createContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					SchemaSyncTool.ToolName
@@ -922,7 +940,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the fallback guidance should keep standalone lookup seeding on the MCP surface");
 		createContract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "rows" &&
-				field.Description.Contains("values object"),
+				field.Description.Contains("{\"values\":{\"<column>\":<value>}}", StringComparison.Ordinal),
 			because: "the canonical contract should describe the required rows[].values wrapper shape");
 		createContract.Examples.Should().Contain(example =>
 				example.Arguments != null &&
@@ -932,8 +950,9 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the canonical contract should expose a realistic multi-row lookup seeding example");
 
 		ToolContractDefinition upsertContract = response.Tools.Single(tool => tool.Name == UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName);
-		upsertContract.Description.Should().Contain("bound rows and the requested upsert payload",
-			because: "the canonical DB-first upsert contract should explain how projected binding metadata is rebuilt");
+		upsertContract.Description.Should().Contain(
+			"keeps every stored column plus the primary key and the columns of the upsert payload",
+			because: "the canonical DB-first upsert contract should explain which columns the re-save keeps");
 		upsertContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					CreateDataBindingDbTool.CreateDataBindingDbToolName,
@@ -944,8 +963,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 			because: "the DB-first upsert contract should advertise the missing-binding failure mode");
 
 		ToolContractDefinition removeContract = response.Tools.Single(tool => tool.Name == RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName);
-		removeContract.Description.Should().Contain("remaining bound rows",
-			because: "the canonical DB-first remove contract should explain how projected binding metadata is rebuilt after deletion");
+		removeContract.Description.Should().Contain("re-saved with every column it stores",
+			because: "the canonical DB-first remove contract should explain which columns the re-save keeps after deletion");
 		removeContract.Description.Should().Contain("package schema data record",
 			because: "the DB-first remove contract should document the final-row lifecycle cleanup");
 	}
@@ -1339,8 +1358,11 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 				field.Name == "files" &&
 				field.Description.Contains("bodyFile", StringComparison.Ordinal),
 			because: "get-page materializes the editable JavaScript source on disk, so the contract must advertise files.bodyFile");
-		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "raw",
-			because: "the successful get-page MCP envelope carries no raw property (issue #1185)");
+		// Issue #1185: the default get-page envelope carries no raw property. Only the exact layer read (ENG-109662)
+		// returns one, and its contract entry must say so.
+		pageGetContract.OutputContract.Fields.Where(field => field.Name == "raw").Should().OnlyContain(
+			field => field.Description.Contains("Exact layer read", StringComparison.Ordinal),
+			because: "the default get-page MCP envelope carries no raw property (issue #1185); only the exact layer read documents one");
 		pageGetContract.OutputContract.Fields.Should().NotContain(field => field.Name == "bundle",
 			because: "the successful get-page MCP envelope writes the bundle to disk instead of inlining it (issue #1185)");
 	}

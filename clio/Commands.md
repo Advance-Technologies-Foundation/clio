@@ -108,6 +108,11 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`set-file-content-storage-connection-string`](docs/commands/set-file-content-storage-connection-string.md) - Set the connection string of a file content storage, `set-fcs-connection-string`
 <a id="download-sys-setting-file"></a>
 - [`download-sys-setting-file`](docs/commands/download-sys-setting-file.md) - Save a Binary system setting's exact bytes to a required destination filename.
+<a id="delete-sys-setting"></a>
+<a id="delete-syssetting"></a>
+- [`delete-sys-setting`](docs/commands/delete-sys-setting.md) - Delete a system setting with all its values, after a preview and a confirmation, `delete-syssetting`
+<a id="update-sys-setting-definition"></a>
+- [`update-sys-setting-definition`](docs/commands/update-sys-setting-definition.md) - Change the name, description, caching or personal flag of an existing system setting, never its value.
 
 <a id="set-syssetting"></a>
 <a id="get-syssetting"></a>
@@ -345,6 +350,12 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`create-user-task-page`](docs/commands/create-user-task-page.md) - Create and associate a Classic user-task parameter page in a workspace
 <a id="add-user-task"></a>
 - [`add-user-task`](docs/commands/add-user-task.md) - Create a user task schema in a workspace package
+<a id="create-sub-agent"></a>
+- [`create-sub-agent`](docs/commands/create-sub-agent.md) - Create a Workflows-mode Creatio.ai Sub-agent in a writable package
+<a id="modify-sub-agent"></a>
+- [`modify-sub-agent`](docs/commands/modify-sub-agent.md) - Change a Workflows-mode Creatio.ai Sub-agent and list the processes that call it
+<a id="get-sub-agent"></a>
+- [`get-sub-agent`](docs/commands/get-sub-agent.md) - Read a Workflows-mode Creatio.ai Sub-agent by code, or list Sub-agents
 <a id="alm-deploy"></a>
 <a id="deploy"></a>
 - [`alm-deploy`](docs/commands/alm-deploy.md) - Deploy a package to Creatio, `deploy`
@@ -687,6 +698,16 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`upload-file`](docs/commands/upload-file.md) - Upload a local file into a file entity, attach it to a record and print the file id
 <a id="upload-image"></a>
 - [`upload-image`](docs/commands/upload-image.md) - Upload a local image to an environment and print its image id
+<a id="list-printables"></a>
+- [`list-printables`](docs/commands/list-printables.md) - List the MS Word printables of an environment with their ids (templateId)
+<a id="upload-printable-template"></a>
+- [`upload-printable-template`](docs/commands/upload-printable-template.md) - Upload a .docx file as the template of an MS Word printable
+<a id="download-printable-template"></a>
+- [`download-printable-template`](docs/commands/download-printable-template.md) - Save the .docx template of an MS Word printable to a new file
+<a id="generate-printable"></a>
+- [`generate-printable`](docs/commands/generate-printable.md) - Generate an MS Word printable for one record and save the .docx or .pdf to a new file
+<a id="bind-printable"></a>
+- [`bind-printable`](docs/commands/bind-printable.md) - Bind MS Word printables, their table parts and templates into a package (destructive)
 
 ## Record rights
 
@@ -698,7 +719,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 ## Object rights
 
 <a id="set-object-rights"></a>
-- [`set-object-rights`](docs/commands/set-object-rights.md) - Grant or revoke object operation permissions (read/create/edit/delete) for one role on one object, move or remove that role's row (`--position`, `--above`, `--remove-row`), or turn the object's operation permissions on or off (destructive); binds the object's rows to a package (`--package`) so they install with it
+- [`set-object-rights`](docs/commands/set-object-rights.md) - Grant or revoke object operation permissions (read/create/edit/delete) for one role on one object, make the granted operations that role's alone (`--exclusive`), move or remove that role's row (`--position`, `--above`, `--remove-row`), or turn the object's operation permissions on or off (destructive); binds the object's rows to a package (`--package`) so they install with it
 
 <a id="get-object-rights"></a>
 - [`get-object-rights`](docs/commands/get-object-rights.md) - Read object operation permissions (read/create/edit/delete per role, in priority order) and record permissions (the switch and the default record rules) for an object and, optionally, its connected objects

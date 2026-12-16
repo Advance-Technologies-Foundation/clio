@@ -29,7 +29,7 @@ public sealed class AdministrationClient(IApplicationClient client, IServiceUrlB
 				throw new InvalidOperationException(InvalidResponse);
 			}
 			if (kind == AdministrationResponseKind.True && !result.GetBoolean()) {
-				throw new InvalidOperationException(FailedOperation);
+				throw new AdministrationRefusedException(FailedOperation);
 			}
 			return result.Clone();
 		}
@@ -43,7 +43,7 @@ public sealed class AdministrationClient(IApplicationClient client, IServiceUrlB
 		string inner = result.GetString();
 		if (kind == AdministrationResponseKind.ErrorString) {
 			if (inner != string.Empty) {
-				throw new InvalidOperationException(FailedOperation);
+				throw new AdministrationRefusedException(FailedOperation);
 			}
 			return result.Clone();
 		}
@@ -174,7 +174,7 @@ public sealed class AdministrationClient(IApplicationClient client, IServiceUrlB
 			throw new InvalidOperationException(InvalidResponse);
 		}
 		if (success.ValueKind != JsonValueKind.True) {
-			throw new InvalidOperationException(FailedOperation);
+			throw new AdministrationRefusedException(FailedOperation);
 		}
 	}
 }

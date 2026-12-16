@@ -89,6 +89,26 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The curated push-workspace contract tells agents that a backup Creatio does not confirm fails the push, and that skip-backup is only for a backup Creatio refuses.")]
+	public void PushWorkspaceContract_ShouldDescribeTheUnconfirmedBackupAndWhenToSkipIt() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result =
+			tool.GetToolContracts(new ToolContractGetArgs([PushWorkspaceTool.PushWorkspaceToolName]));
+
+		// Assert
+		ToolContractDefinition contract = result.Tools!.Single();
+		contract.Description.Should().Contain("does not confirm the backup before it",
+			because: "the agent must learn that an unconfirmed backup fails the push with exit code 1");
+		contract.InputSchema.Properties.Single(field => field.Name == "skip-backup").Description
+			.Should().Contain("only when Creatio refuses the backup",
+				because: "the agent should not skip the backup by default");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Publishes a curated place-section-in-workplace contract whose required fields match the tool and which carries the confirm-with-the-user and re-login duties.")]
 	public void PlaceSectionInWorkplaceContract_ShouldCarryRequiredFieldsAndDuties() {
 		// Arrange
@@ -1532,8 +1552,12 @@ public sealed class ToolContractGetToolTests {
 		result.Success.Should().BeTrue(
 			because: "get-guidance is part of the executable clio MCP contract surface");
 		ToolContractDefinition contract = result.Tools!.Single();
-		contract.InputSchema.Required.Should().ContainSingle(required => required == "name",
-			because: "guidance lookup should require the stable guide name");
+		contract.InputSchema.Required.Should().BeEmpty(
+			because: "a call without a name is answered with the guide catalog, so a host enforcing the contract must accept it");
+		contract.InputSchema.Properties.Should().Contain(field => field.Name == "name"
+				&& field.Description.StartsWith("Optional", StringComparison.Ordinal)
+				&& field.Description.Contains("catalog", StringComparison.Ordinal),
+			because: "the name stays the documented selector, and the contract says what omitting it returns");
 		contract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "name" &&
 				field.Description.Contains("page-modification", StringComparison.Ordinal) &&
@@ -1633,6 +1657,11 @@ public sealed class ToolContractGetToolTests {
 				validator.Context!.Contains("GUID string constants for Lookup targets", StringComparison.Ordinal),
 			because: "the contract should document typed constant payloads for set-values including lookup targets");
 		contract.InputSchema.Validators.Should().Contain(validator =>
+				validator.Name == "set-values-constant" &&
+				validator.Context!.Contains("To CLEAR a Lookup target", StringComparison.Ordinal) &&
+				validator.Context!.Contains("Other target types reject an empty value", StringComparison.Ordinal),
+			because: "the business-rule tools are not resident, so this curated entry is the contract an agent actually reads - ENG-106293 was a discoverability failure and the clearing form must not drift back out of it");
+		contract.InputSchema.Validators.Should().Contain(validator =>
 				validator.Name == "set-values-formula" &&
 				validator.Field == "rules[*].actions[*].items[*].value.expression" &&
 				validator.Context!.Contains("ExpressionService.svc/Validate", StringComparison.Ordinal),
@@ -1642,6 +1671,11 @@ public sealed class ToolContractGetToolTests {
 				validator.Field == "rules[*].actions[*].items[*].value.value" &&
 				validator.Context!.Contains(ODataReadTool.ToolName, StringComparison.Ordinal),
 			because: "the contract should tell callers to resolve lookup set-values constants with odata-read");
+		contract.InputSchema.Validators.Should().Contain(validator =>
+				validator.Name == "lookup-record" &&
+				validator.Field == "rules[*].actions[*].items[*].value.value" &&
+				validator.Context!.Contains("Clearing a Lookup resolves no record", StringComparison.Ordinal),
+			because: "the same entry must carve out clearing, or it keeps sending agents to look up an Id for a value that names no record");
 		contract.InputSchema.Validators.Should().Contain(validator =>
 				validator.Name == "set-values-shape" &&
 				validator.Context!.Contains("direct-field arithmetic expression", StringComparison.Ordinal),
@@ -2029,8 +2063,9 @@ public sealed class ToolContractGetToolTests {
 			.ToHashSet(StringComparer.Ordinal);
 		contractFields.Should().BeEquivalentTo(mcpEnvelopeProperties,
 			because: "the published get-page contract must describe exactly the properties the response type can serialize - the drift between them is the defect reported in issue #1185");
-		contractFields.Should().NotContain("raw",
-			because: "the successful MCP envelope materializes the editable body at files.bodyFile instead of returning raw.body");
+		pageGetContract.OutputContract.Fields.Should().Contain(field =>
+				field.Name == "raw" && field.Description.Contains("schema-uid"),
+			because: "raw.body is returned inline only by the exact layer read (ENG-109662); the default read materializes it at files.bodyFile");
 		contractFields.Should().NotContain("bundle",
 			because: "the successful MCP envelope materializes the merged bundle at files.bundleFile instead of inlining it");
 		pageGetContract.OutputContract.Fields.Should().Contain(field =>
@@ -2177,7 +2212,7 @@ public sealed class ToolContractGetToolTests {
 		residentDescription.Should().Contain("MCP SERVER host",
 			because: "a remote client reading only tools/list must still learn the returned paths are not on its own filesystem");
 		residentDescription.Should().Contain("Destructive=false",
-			because: "the recursive delete is confined to the clio-owned .clio-pages scratch tree, and the payload's Destructive=false is only defensible if the description says so");
+			because: "the replacement is confined to the clio-owned .clio-pages scratch tree, and the payload's Destructive=false is only defensible if the description says so");
 	}
 
 	[Test]
@@ -2751,7 +2786,9 @@ public sealed class ToolContractGetToolTests {
 		];
 
 		// Act
-		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs(requestedTools));
+		// In full: the three contracts together are over the inline budget, so a default lookup shortens the largest.
+		ToolContractGetResponse result = tool.GetToolContracts(
+			new ToolContractGetArgs(requestedTools, ToolContractShortForm.FullDetail));
 
 		// Assert
 		result.Success.Should().BeTrue(
@@ -2765,8 +2802,10 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == CreateDataBindingDbTool.CreateDataBindingDbToolName);
 		createContract.Description.Should().Contain("data-bindings",
 			because: "create-data-binding-db should route callers to the canonical binding guide");
-		createContract.Description.Should().Contain("primary key plus columns referenced",
-			because: "create-data-binding-db should explain the subset-column projection rule for DB-first binding metadata");
+		createContract.Description.Should().Contain("every column the binding already stores",
+			because: "create-data-binding-db should explain that a re-save keeps the stored columns");
+		createContract.Description.Should().Contain("primary key and the columns the rows reference",
+			because: "create-data-binding-db should explain which requested columns join the binding metadata");
 		createContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
 					SchemaSyncTool.ToolName
@@ -2784,7 +2823,7 @@ public sealed class ToolContractGetToolTests {
 			because: "the deprecation guidance should route callers to the canonical binding guide");
 		createContract.InputSchema.Properties.Should().Contain(field =>
 				field.Name == "rows" &&
-				field.Description.Contains("values object") &&
+				field.Description.Contains("{\"values\":{\"<column>\":<value>}}", StringComparison.Ordinal) &&
 				field.Description.Contains("projected", StringComparison.Ordinal),
 			because: "create-data-binding-db should canonically describe the required rows[].values shape");
 		createContract.Examples.Should().Contain(example =>
@@ -2796,7 +2835,7 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == UpsertDataBindingRowDbTool.UpsertDataBindingRowDbToolName);
 		upsertContract.Description.Should().Contain("data-bindings",
 			because: "upsert-data-binding-row-db should route callers to the canonical binding guide");
-		upsertContract.Description.Should().Contain("bound rows and the requested upsert payload",
+		upsertContract.Description.Should().Contain("keeps every stored column plus the primary key and the columns of the upsert payload",
 			because: "upsert-data-binding-row-db should explain how projected binding metadata is rebuilt");
 		upsertContract.PreferredFlow.Tools.Should().Equal(
 				new[] {
@@ -2811,7 +2850,7 @@ public sealed class ToolContractGetToolTests {
 			contract.Name == RemoveDataBindingRowDbTool.RemoveDataBindingRowDbToolName);
 		removeContract.Description.Should().Contain("data-bindings",
 			because: "remove-data-binding-row-db should route callers to the canonical binding guide");
-		removeContract.Description.Should().Contain("remaining bound rows",
+		removeContract.Description.Should().Contain("re-saved with every column it stores",
 			because: "remove-data-binding-row-db should explain how projected binding metadata is rebuilt after deletion");
 		removeContract.Description.Should().Contain("package schema data record",
 			because: "remove-data-binding-row-db should document the last-row lifecycle cleanup");
@@ -3421,6 +3460,97 @@ public sealed class ToolContractGetToolTests {
 			because: "an agent that reads only the contract must not ship a value encrypted by the source environment");
 		contract.PreferredFlow.Notes.Should().Contain("re-run create-data-binding-db for SysSettingsValue_<Code>",
 			because: "the value binding is a snapshot, so a changed value ships only after it is bound again");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Returns the update-sys-setting-definition contract: required environment-name and code, the four properties and dry-run, the result envelope fields and the get-then-update flow.")]
+	public void ToolContractGet_Should_Return_UpdateSysSettingDefinition_Contract() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
+		]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the long-tail tool is reachable only through its contract");
+		ToolContractDefinition contract = result.Tools!.Single();
+		contract.InputSchema.Required.Should().BeEquivalentTo(["environment-name", "code"],
+			because: "every other argument is optional");
+		contract.InputSchema.Properties.Select(property => property.Name).Should().BeEquivalentTo(
+			["environment-name", "code", "name", "description", "is-cacheable", "is-personal", "dry-run"],
+			because: "the contract lists exactly the arguments the tool accepts");
+		contract.OutputContract.Fields.Select(field => field.Name).Should().Contain(
+			["status", "changed", "before", "after", "value-unchanged", "user-or-role-value-count",
+				"duplicate-name-codes", "package-bindings", "warnings", "correlation-id"],
+			because: "an agent reads the facts and warnings from these fields");
+		contract.Description.Should().Contain("Never changes the value",
+			because: "the contract must keep the value boundary visible");
+		contract.PreferredFlow!.Tools.Should().Equal(
+			[SysSettingGetTool.GetSysSettingToolName, SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName],
+			because: "the setting is read before it is changed");
+		contract.PreferredFlow.Notes.Should().Contain("read-data-binding-db",
+			because: "an unverified binding is checked before its package is changed");
+		contract.Examples.Should().ContainSingle(because: "the contract shows one rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Every status and warning kind update-sys-setting-definition can return is named in its contract, so the hand-written lists cannot fall behind the constants.")]
+	public void ToolContractGet_ShouldNameEveryDefinitionStatusAndWarningKind_WhenNewOnesAreAdded() {
+		// Arrange
+		ToolContractGetTool tool = new();
+		string[] statuses = ConstantValues(typeof(SysSettingDefinitionStatuses));
+		string[] warningKinds = ConstantValues(typeof(SysSettingDefinitionWarningKinds));
+
+		// Act
+		ToolContractDefinition contract = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingDefinitionUpdateTool.UpdateSysSettingDefinitionToolName
+		])).Tools!.Single();
+
+		// Assert
+		string[] statusTokens = KebabTokens(contract.OutputContract.Fields.Single(field => field.Name == "status").Description);
+		string[] warningTokens = KebabTokens(contract.OutputContract.Fields.Single(field => field.Name == "warnings").Description);
+		statuses.Should().NotBeEmpty(because: "the reflection must find the status constants");
+		statusTokens.Should().Contain(statuses,
+			because: "an agent branches on the status, and a status missing from the contract has no documented meaning");
+		warningKinds.Should().NotBeEmpty(because: "the reflection must find the warning-kind constants");
+		warningTokens.Should().Contain(warningKinds,
+			because: "an agent reports each warning kind, and an unlisted kind reads as an unknown one");
+	}
+
+	// Whole kebab-case words, so a kind that is the prefix of another (duplicate-name, duplicate-name-not-checked)
+	// is not found inside the longer one.
+	private static string[] KebabTokens(string text) =>
+		Regex.Matches(text, "[a-z]+(?:-[a-z]+)*", RegexOptions.None, RegexTimeout)
+			.Select(match => match.Value)
+			.ToArray();
+
+	private static string[] ConstantValues(Type holder) =>
+		holder.GetFields(BindingFlags.Public | BindingFlags.Static)
+			.Where(field => field.IsLiteral && field.FieldType == typeof(string))
+			.Select(field => (string)field.GetRawConstantValue()!)
+			.ToArray();
+
+	[Test]
+	[Category("Unit")]
+	[Description("The get-sys-setting contract lists the definition fields the tool now returns with the value.")]
+	public void ToolContractGet_Should_List_Definition_Fields_In_GetSysSetting_Contract() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([
+			SysSettingGetTool.GetSysSettingToolName
+		]));
+
+		// Assert
+		result.Tools!.Single().OutputContract.Fields.Select(field => field.Name).Should().Contain(
+			["id", "name", "description", "value-type-name", "reference-schema-name", "is-cacheable", "is-personal",
+				"is-ssp-available"],
+			because: "an agent reads the stored properties before it changes them");
 	}
 
 	[Test]
@@ -5037,4 +5167,41 @@ public sealed class ToolContractGetToolTests {
 
 	private static long McpResultBytes(ToolContractGetResponse response) =>
 		Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response, Clio.BindingsModule.CreateMcpSerializerOptions()));
+
+	[TestCase("create-data-binding-db", new[] { "error-code", "binding-name", "package-name", "rows-created", "rows-skipped", "created-row-ids",
+		"schema-name", "binding-uid", "columns", "resolve-only", "binding-exists", "names-incomplete", "rows-already-bound", "rows-resolved" })]
+	[TestCase("upsert-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
+	[TestCase("remove-data-binding-row-db", new[] { "error-code", "binding-name", "package-name" })]
+	[TestCase("delete-data-binding-db", new[] { "error-code", "binding-name", "package-name", "bound-row-count" })]
+	[Category("Unit")]
+	[Description("Each data-binding contract lists error-code and its own result fields under their wire names and types, read from DataBindingDbExecutionResult (PR #2084 review).")]
+	public void ToolContractGet_Should_List_Each_DataBinding_Tools_Own_Result_Fields(string toolName, string[] expectedFields) {
+		// Arrange
+		ToolContractGetTool tool = new();
+		Dictionary<string, string> wireTypes = typeof(DataBindingDbExecutionResult).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+			.Select(property => (Property: property,
+				Name: property.GetCustomAttribute<System.Text.Json.Serialization.JsonPropertyNameAttribute>()?.Name))
+			.Where(entry => entry.Name is not null)
+			.ToDictionary(entry => entry.Name!, entry => {
+				Type type = Nullable.GetUnderlyingType(entry.Property.PropertyType) ?? entry.Property.PropertyType;
+				return type switch {
+					_ when type == typeof(string) || type == typeof(Guid) => "string",
+					_ when type == typeof(int) => "number",
+					_ when type == typeof(bool) => "boolean",
+					_ => "array"
+				};
+			});
+
+		// Act
+		ToolContractGetResponse result = tool.GetToolContracts(new ToolContractGetArgs([toolName]));
+
+		// Assert
+		IReadOnlyList<ToolContractField> fields = result.Tools!.Single().OutputContract.Fields;
+		string[] dataBindingFields = fields.Select(field => field.Name).Where(wireTypes.ContainsKey).ToArray();
+		dataBindingFields.Should().BeEquivalentTo(expectedFields,
+			because: "each tool lists error-code and only the result fields it answers");
+		foreach (ToolContractField field in fields.Where(field => wireTypes.ContainsKey(field.Name))) {
+			field.Type.Should().Be(wireTypes[field.Name], because: $"'{field.Name}' is advertised with its wire type");
+		}
+	}
 }

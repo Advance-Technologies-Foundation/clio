@@ -212,6 +212,37 @@ public sealed class AppTargetPackageResolverTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("A Maintainer system setting with trailing spaces still matches the package maintainer, because app creation trims both values, unlike the exact rule of the package-data commands.")]
+	public void Predict_ShouldReturnCurrentPackage_WhenSystemMaintainerHasTrailingSpaces() {
+		// Arrange
+		_sysSettingsManager.GetSysSettingValueByCode("Maintainer").Returns($"{Maintainer}  ");
+		RespondToSelects(links: Links(Link("current-uid", "UsrCurrent", current: true)));
+
+		// Act
+		AppTargetPackagePrediction prediction = Predict();
+
+		// Assert
+		prediction.Kind.Should().Be(AppTargetPackageKind.Current,
+			because: "the setting is trimmed before it is compared, so the package stays editable");
+		prediction.PackageName.Should().Be("UsrCurrent", because: "that is the editable package linked as Current");
+	}
+
+	[Test]
+	[Description("A package maintainer with surrounding spaces still matches the Maintainer system setting, because app creation trims both values.")]
+	public void Predict_ShouldReturnCurrentPackage_WhenPackageMaintainerHasSurroundingSpaces() {
+		// Arrange
+		RespondToSelects(links: Links(Link("current-uid", "UsrCurrent", current: true, maintainer: $" {Maintainer} ")));
+
+		// Act
+		AppTargetPackagePrediction prediction = Predict();
+
+		// Assert
+		prediction.Kind.Should().Be(AppTargetPackageKind.Current,
+			because: "the package maintainer is trimmed before it is compared, so the package stays editable");
+		prediction.PackageName.Should().Be("UsrCurrent", because: "that is the editable package linked as Current");
+	}
+
+	[Test]
 	[Description("A blank Maintainer system setting makes nothing editable instead of matching every package with a blank maintainer.")]
 	public void Predict_ShouldReturnNewPackage_WhenSystemMaintainerIsBlank() {
 		// Arrange
@@ -460,6 +491,43 @@ public sealed class AppTargetPackageResolverTests : BaseClioModuleTests {
 		// Assert
 		package.Should().Be(new AppPackageReference("custom-uid", "Custom"),
 			because: "the predicted package is where the platform puts the section even without an app link");
+	}
+
+	[Test]
+	[Description("ReadApplicationPackages groups links whose package names differ only in case into one package and asks SysPackageInInstalledApp by the application id.")]
+	public void ReadApplicationPackages_ShouldGroupNamesThatDifferOnlyInCase() {
+		// Arrange
+		RespondToSelects(links: Links(
+			Link("hr-uid", "UsrHrDocument", primary: true),
+			Link("hr-uid-2", "usrhrdocument"),
+			Link("other-uid", "UsrOther")));
+
+		// Act
+		IReadOnlyList<AppPackageReference> packages =
+			_sut.ReadApplicationPackages(_client, _serviceUrlBuilder, ApplicationId);
+
+		// Assert
+		packages.Should().Equal(new AppPackageReference("hr-uid", "UsrHrDocument"),
+			new AppPackageReference("other-uid", "UsrOther"));
+		_requestBodies.Should().ContainSingle(body => body.Contains("\"rootSchemaName\":\"SysPackageInInstalledApp\"", StringComparison.Ordinal)
+			&& body.Contains("\"columnPath\":\"SysInstalledApp\"", StringComparison.Ordinal)
+			&& body.Contains(ApplicationId, StringComparison.Ordinal));
+	}
+
+	[Test]
+	[Description("ReadApplicationPackages drops links without a package name, editable or not.")]
+	public void ReadApplicationPackages_ShouldDropBlankPackageNames() {
+		// Arrange
+		RespondToSelects(links: Links(
+			Link("blank-uid", " "),
+			Link("foreign-uid", "CrtBase", maintainer: "Creatio", installType: 1)));
+
+		// Act
+		IReadOnlyList<AppPackageReference> packages =
+			_sut.ReadApplicationPackages(_client, _serviceUrlBuilder, ApplicationId);
+
+		// Assert
+		packages.Should().Equal(new AppPackageReference("foreign-uid", "CrtBase"));
 	}
 
 	private AppTargetPackagePrediction Predict() =>

@@ -6,6 +6,7 @@ using Clio.Mcp.E2E.Support.Creatio;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
+using System.Text.Json;
 using FluentAssertions;
 using ModelContextProtocol.Protocol;
 
@@ -1265,6 +1266,213 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 			}
 		};
 
+	[Category("McpE2E.NoEnvironment")]
+	[Test]
+	[Description("Binds a Set values payload that clears a lookup through the real MCP server, with an explicit JSON null and an omitted value, and reports an invalid environment failure from command execution.")]
+	[AllureTag(ToolName)]
+	[AllureName("Entity business-rule MCP tool binds cleared-lookup Set values payloads")]
+	[AllureDescription("Starts the real clio MCP server, calls create-entity-business-rule with one set-values item whose value is an explicit JSON null and a sibling whose value key is omitted entirely, then verifies both reach command execution instead of failing MCP payload binding.")]
+	public async Task BusinessRuleCreate_Should_Bind_Cleared_Lookup_SetValues_Payload() {
+		// Arrange
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+		string invalidEnvironmentName = $"missing-business-rule-env-{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = invalidEnvironmentName,
+					["package-name"] = "UsrPkg",
+					["entity-schema-name"] = "UsrOrder",
+					["rules"] = new object[] { CreateClearLookupRule("Clear the lookup") }
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "an explicit JSON null and an omitted value should both bind and return the standard command execution envelope");
+		execution.ExitCode.Should().NotBe(0,
+			because: "the intentionally missing environment should fail during command execution");
+		execution.Output.Should().Contain(message =>
+				ContainsText(message.Value, invalidEnvironmentName),
+			because: "the failure should come from resolving the requested environment, not from deserializing a null set-values constant");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Creates the paired set-then-clear entity business rules for a Contact lookup through the real MCP server, verifies the persisted empty-value expression, and deletes both rules.")]
+	[AllureTag(ToolName)]
+	[AllureName("Entity business-rule MCP tool creates paired set and clear lookup rules")]
+	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Calls create-entity-business-rule with both halves of the set-then-clear pattern, verifies the cleared items persist as BusinessRuleEmptyValueExpression, then deletes both rules.")]
+	public async Task BusinessRuleCreate_Should_Create_Paired_Set_And_Clear_Lookup_Rules_In_Creatio() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping destructive create-entity-business-rule test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		string packageName = ResolvePackageName(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		// Intentional destructive fixture: Contact in Custom is the canonical sandbox target. Object business
+		// rules run inside OData and DataService saves, so both rules are deleted in finally - a rule left on
+		// Contact makes every later Contact write on the shared stand fail.
+		string captionPrefix = $"MCP E2E paired lookup {Guid.NewGuid():N}";
+		string clearCaption = $"{captionPrefix} clear";
+
+		// Act
+		CallToolResult callResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = packageName,
+					["entity-schema-name"] = "Contact",
+					["rules"] = new object[] {
+						CreateSetLookupRule($"{captionPrefix} set"),
+						CreateClearLookupRule(clearCaption)
+					}
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		BusinessRuleBatchResponse? batchResponse = null;
+
+		try {
+			batchResponse = McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(callResult);
+
+			// Assert
+			callResult.IsError.Should().NotBeTrue(
+				because: "clearing a lookup is a valid set-values payload and should return the structured batch-create response");
+			batchResponse.Succeeded.Should().Be(2,
+				because: "both halves of the set-then-clear pattern should be created in one call - the half this ticket was opened for is the clear");
+			batchResponse.Failed.Should().Be(0,
+				because: "an empty lookup constant should no longer be refused by validation");
+			batchResponse.Results.Should().OnlyContain(result => result.Success && !string.IsNullOrWhiteSpace(result.RuleName),
+				because: "each per-rule result should report success and the generated internal rule name the readback and cleanup need");
+			// The clear rule is the second entry of the batch; a reordering would surface as a readback miss, not silence.
+			string clearRuleName = batchResponse.Results[1].RuleName!;
+			await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				clearRuleName,
+				["Account", "Owner"],
+				arrangeContext.CancellationTokenSource.Token);
+
+			// Act - read the clear rule back and feed the returned payload straight into update
+			BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
+				arrangeContext.Session, environmentName, packageName, "Contact",
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRule clearModel = readResponse.Rules.Single(rule =>
+				string.Equals(rule.Name, clearRuleName, StringComparison.OrdinalIgnoreCase));
+			BusinessRuleSetValueItem clearedItem = clearModel.Actions.OfType<SetValuesBusinessRuleAction>().Single()
+				.Items.Single(item => string.Equals(item.Expression.Path, "Account", StringComparison.Ordinal));
+
+			// Assert - the read form is the one create accepts, not the all-zeros GUID it is stored as
+			clearedItem.Value.Type.Should().Be("Const",
+				because: "the empty value keeps the Const discriminator on the way out, as it does on the way in");
+			clearedItem.Value.Value.Should().BeNull(
+				because: "returning the stored all-zeros GUID would hand the caller a record Id to re-send for a cleared field");
+
+			// Act - re-submit unchanged
+			CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+				UpdateEntityBusinessRuleTool.ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["environment-name"] = environmentName,
+						["package-name"] = packageName,
+						["entity-schema-name"] = "Contact",
+						["rules"] = new object?[] { JsonSerializer.SerializeToNode(clearModel) }
+					}
+				},
+				arrangeContext.CancellationTokenSource.Token);
+			BusinessRuleBatchResponse updateResponse =
+				McpCommandExecutionParser.ExtractBusinessRuleBatchResponse(updateResult);
+
+			// Assert - the round trip changed nothing on the platform
+			updateResponse.Succeeded.Should().Be(1,
+				because: "an unchanged read payload must be accepted by update, or reading before editing is not safe");
+			await BusinessRuleAddonReadback.AssertEntityClearedSetValueExistsAsync(
+				settings,
+				environmentName,
+				packageName,
+				"Contact",
+				clearRuleName,
+				["Account", "Owner"],
+				arrangeContext.CancellationTokenSource.Token);
+		} finally {
+			await DeleteContactRulesAsync(arrangeContext, environmentName, packageName, captionPrefix, batchResponse);
+		}
+	}
+
+	private static IReadOnlyDictionary<string, object?> CreateSetLookupRule(string caption) =>
+		new Dictionary<string, object?> {
+			["caption"] = caption,
+			["condition"] = new Dictionary<string, object?> {
+				["logicalOperation"] = "AND",
+				["conditions"] = new object[] {
+					new Dictionary<string, object?> {
+						["leftExpression"] = CreateAttributeExpression("Name"),
+						["comparisonType"] = "is-filled-in"
+					}
+				}
+			},
+			["actions"] = new object[] {
+				new Dictionary<string, object?> {
+					["type"] = "set-values",
+					["items"] = new object[] {
+						// Sourced from another Contact lookup rather than a literal Id: the set half needs no
+						// record that happens to exist on the stand, so the fixture stays self-contained.
+						CreateAttributeSetValuesItem("Owner", "CreatedBy")
+					}
+				}
+			}
+		};
+
+	private static IReadOnlyDictionary<string, object?> CreateClearLookupRule(string caption) =>
+		new Dictionary<string, object?> {
+			["caption"] = caption,
+			["condition"] = new Dictionary<string, object?> {
+				["logicalOperation"] = "AND",
+				["conditions"] = new object[] {
+					new Dictionary<string, object?> {
+						["leftExpression"] = CreateAttributeExpression("Name"),
+						["comparisonType"] = "is-not-filled-in"
+					}
+				}
+			},
+			["actions"] = new object[] {
+				new Dictionary<string, object?> {
+					["type"] = "set-values",
+					["items"] = new object[] {
+						CreateClearedSetValuesItem("Account"),
+						CreateOmittedValueSetValuesItem("Owner")
+					}
+				}
+			}
+		};
+
+	private static IReadOnlyDictionary<string, object?> CreateClearedSetValuesItem(string path) =>
+		new Dictionary<string, object?> {
+			["expression"] = CreateAttributeExpression(path),
+			["value"] = new Dictionary<string, object?> {
+				["type"] = "Const",
+				["value"] = null
+			}
+		};
+
+	private static IReadOnlyDictionary<string, object?> CreateOmittedValueSetValuesItem(string path) =>
+		new Dictionary<string, object?> {
+			["expression"] = CreateAttributeExpression(path),
+			["value"] = new Dictionary<string, object?> {
+				["type"] = "Const"
+			}
+		};
+
 	private static IReadOnlyDictionary<string, object?> CreateSetValuesRule() =>
 		new Dictionary<string, object?> {
 			["caption"] = "Populate defaults",
@@ -1492,7 +1700,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 	/// caption, which every test makes unique with a GUID.
 	/// </remarks>
 	private static async Task DeleteContactRulesAsync(ArrangeContext arrangeContext, string environmentName,
-			string packageName, string caption, BusinessRuleBatchResponse? createResponse,
+			string packageName, string captionPrefix, BusinessRuleBatchResponse? createResponse,
 			params string?[] knownRuleNames) {
 		// Own budget: the test's token may already be cancelled by its timeout, which is exactly when
 		// the rule most needs deleting.
@@ -1509,8 +1717,13 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 			if (ruleNames.Length == 0) {
 				BusinessRulesReadResponse readResponse = await ReadEntityRulesAsync(
 					arrangeContext.Session, environmentName, packageName, "Contact", cleanupTimeout.Token);
+				// Prefix, not equality: a fixture that creates several rules under one run's prefix would
+				// otherwise leave the others behind when the batch response could not be parsed, and an
+				// object business rule left on Contact breaks every later Contact save on the shared stand.
+				// Each caller's prefix carries a fresh GUID, so it still matches only that run's rules.
 				ruleNames = readResponse.Rules
-					.Where(rule => string.Equals(rule.Caption, caption, StringComparison.Ordinal)
+					.Where(rule => rule.Caption is not null
+						&& rule.Caption.StartsWith(captionPrefix, StringComparison.Ordinal)
 						&& !string.IsNullOrWhiteSpace(rule.Name))
 					.Select(rule => rule.Name!)
 					.ToArray();

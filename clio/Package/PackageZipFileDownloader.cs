@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using Clio.Command.McpServer;
 using Clio.Common;
 using IAbstractionsFileSystem = System.IO.Abstractions.IFileSystem;
@@ -31,8 +32,8 @@ public static class PackageZipDownloadErrorCodes {
 	public const string DestinationExists = "destination-exists";
 
 	/// <summary>
-	/// The environment could not be resolved or opened: it is not registered, or its settings or clio's rules for it
-	/// stopped the call. Nothing was sent to the site.
+	/// The environment is not registered, or clio's rules for it (such as a Safe environment's confirmation) stopped
+	/// the call. GetZipPackages was not called.
 	/// </summary>
 	public const string EnvironmentNotFound = "environment-not-found";
 
@@ -40,7 +41,9 @@ public static class PackageZipDownloadErrorCodes {
 	public const string PackageNotFound = "package-not-found";
 
 	/// <summary>
-	/// The site's package list could not be read, or the download failed or passed its deadline. file-name was not created.
+	/// The environment's client could not be opened (an external-access token exchange may have reached the site), the
+	/// site's package list could not be read, or the download failed, passed its deadline or was cancelled. file-name
+	/// was not created.
 	/// </summary>
 	public const string DownloadFailed = "download-failed";
 
@@ -154,12 +157,38 @@ public sealed record PackageZipDownloadRequest(
 		if (fileName.IndexOfAny(fileSystem.Path.GetInvalidFileNameChars()) >= 0) {
 			throw Invalid("file-name holds a character a file name cannot have.");
 		}
+		// Refused on every platform, so one name means the same file on Windows and Unix: Windows drops a trailing dot
+		// (pkg.zip. would be written as pkg.zip) and opens a device for a reserved name (NUL, COM1.zip), which would
+		// fail only at the publish, after the whole download.
+		if (fileName.EndsWith('.')) {
+			throw Invalid("file-name must not end with a dot.");
+		}
+		if (IsReservedDeviceName(fileName)) {
+			throw Invalid($"file-name '{fileName}' is a device name Windows reserves; choose another name.");
+		}
 		string filePath = fileSystem.Path.GetFullPath(fileSystem.Path.Combine(folder, fileName));
 		string parent = fileSystem.Path.GetDirectoryName(filePath);
 		if (!string.Equals(parent, folder, StringComparison.Ordinal)) {
 			throw OutsideFolder();
 		}
+		if (!string.Equals(fileSystem.Path.GetFileName(filePath), fileName, StringComparison.Ordinal)) {
+			throw Invalid("file-name would be stored under a different name on this file system; choose another name.");
+		}
 		return filePath;
+	}
+
+	private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase) {
+		"CON", "PRN", "AUX", "NUL",
+		"COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+		"LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+		"CONIN$", "CONOUT$"
+	};
+
+	// Windows reads the part before the first dot, without trailing spaces, as the device: NUL, nul.zip and COM1 .txt.
+	private static bool IsReservedDeviceName(string fileName) {
+		int dot = fileName.IndexOf('.');
+		string stem = (dot < 0 ? fileName : fileName[..dot]).TrimEnd(' ');
+		return ReservedDeviceNames.Contains(stem);
 	}
 
 	private static PackageZipDownloadException Invalid(string message) =>
@@ -192,9 +221,14 @@ public interface IPackageZipFileDownloader {
 	/// It only reads the site; the file is the one thing it writes.
 	/// </summary>
 	/// <param name="request">The validated request.</param>
+	/// <param name="cancellationToken">
+	/// Checked after the package list is read and before the file is published. A download in progress runs to its own
+	/// deadline; a call cancelled during it leaves no file under the caller's name.
+	/// </param>
 	/// <returns>The written file's path, size and SHA-256.</returns>
 	/// <exception cref="PackageZipDownloadException">The download was refused or failed; no file is left behind.</exception>
-	PackageZipDownloadReceipt Download(PackageZipDownloadRequest request);
+	/// <exception cref="OperationCanceledException">The call was cancelled; no file is left behind.</exception>
+	PackageZipDownloadReceipt Download(PackageZipDownloadRequest request, CancellationToken cancellationToken = default);
 }
 
 
@@ -230,22 +264,30 @@ public sealed class PackageZipFileDownloader(
 		fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
 
 	/// <inheritdoc />
-	public PackageZipDownloadReceipt Download(PackageZipDownloadRequest request) {
+	public PackageZipDownloadReceipt Download(PackageZipDownloadRequest request,
+		CancellationToken cancellationToken = default) {
 		ArgumentNullException.ThrowIfNull(request);
 		EnsureDestinationIsFree(request.FilePath);
 		// The site's answer lands in a private name first, so a failed or refused answer never appears under the
 		// caller's name and an existing file is never replaced. Creating it before the site is asked proves the folder
 		// can be written, so a read-only folder costs no request.
-		string partialPath = CreatePartialFile(request.DestinationFolder);
+		string partialFolder = _fileSystem.Path.Combine(request.DestinationFolder, $".clio-download-{Guid.NewGuid():N}");
+		string partialPath = _fileSystem.Path.Combine(partialFolder, $"{Guid.NewGuid():N}.part");
 		try {
+			// Inside the try, so a folder whose mode cannot be narrowed is removed again rather than left behind.
+			CreatePartialFolder(partialFolder);
+			CreatePartialFile(partialPath);
+			cancellationToken.ThrowIfCancellationRequested();
 			EnsurePackagesExist(request.PackageNames);
+			cancellationToken.ThrowIfCancellationRequested();
 			DownloadTo(partialPath, request.PackageNames);
 			(long byteCount, string sha256) = DescribeArchive(partialPath, request.PackageNames);
+			cancellationToken.ThrowIfCancellationRequested();
 			Publish(partialPath, request.FilePath);
 			return new PackageZipDownloadReceipt(request.FilePath, byteCount, sha256, request.PackageNames);
 		}
 		finally {
-			DeleteQuietly(partialPath);
+			DeleteQuietly(partialPath, partialFolder);
 		}
 	}
 
@@ -255,27 +297,61 @@ public sealed class PackageZipFileDownloader(
 		}
 	}
 
-	private string CreatePartialFile(string folder) {
-		string partialPath = _fileSystem.Path.Combine(folder, $".clio-download-{Guid.NewGuid():N}.part");
+	// The answer is written in a fresh folder only clio's user can enter (0700 on Unix). The client opens the .part by
+	// path again when the answer arrives, and that open follows a link. In a shared folder without the sticky bit,
+	// another user could otherwise swap the .part for a link in that gap and have the site's bytes written over a file
+	// clio's user owns. Inside a 0700 folder with a random name, nobody else can list it, so nobody can name that link.
+	private void CreatePartialFolder(string partialFolder) {
+		try {
+			_fileSystem.Directory.CreateDirectory(partialFolder);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+			throw CannotWrite(ex);
+		}
+		if (OperatingSystem.IsWindows()) {
+			return;
+		}
+		// Narrowed right after it is created: under any usual umask nobody else could write into it even in that gap,
+		// and from here on nobody else can list it.
+		try {
+			_fileSystem.File.SetUnixFileMode(partialFolder,
+				UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+			// A file system without Unix permissions (vfat, exFAT, some SMB mounts) cannot keep the answer private.
+			throw new PackageZipDownloadException(PackageZipDownloadErrorCodes.InvalidArguments,
+				"destination-folder does not support owner-only permissions, so the download could not be kept private "
+				+ $"and nothing was asked of the site: {ex.Message}", ex);
+		}
+	}
+
+	private void CreatePartialFile(string partialPath) {
 		try {
 			using Stream created = _fileSystem.File.Open(partialPath, FileMode.CreateNew, FileAccess.Write);
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-			throw new PackageZipDownloadException(PackageZipDownloadErrorCodes.InvalidArguments,
-				$"destination-folder cannot be written, so nothing was asked of the site: {ex.Message}", ex);
+			throw CannotWrite(ex);
 		}
-		return partialPath;
 	}
 
+	private static PackageZipDownloadException CannotWrite(Exception ex) =>
+		new(PackageZipDownloadErrorCodes.InvalidArguments,
+			$"destination-folder cannot be written, so nothing was asked of the site: {ex.Message}", ex);
+
 	// A file that cannot be deleted (Windows antivirus holding it, for one) must not replace the error the caller needs.
-	private void DeleteQuietly(string partialPath) {
+	private void DeleteQuietly(string partialPath, string partialFolder) {
 		try {
 			if (_fileSystem.File.Exists(partialPath)) {
 				_fileSystem.File.Delete(partialPath);
 			}
+			// Not recursive: the folder holds the .part only, and a recursive delete is never run on a path that
+			// another user might have replaced.
+			if (_fileSystem.Directory.Exists(partialFolder)) {
+				_fileSystem.Directory.Delete(partialFolder, recursive: false);
+			}
 		}
 		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-			// The private .part name is all that can remain; file-name was never created.
+			// The private .clio-download-* folder is all that can remain; file-name was never created.
 		}
 	}
 
@@ -351,17 +427,13 @@ public sealed class PackageZipFileDownloader(
 			using StreamReader reader = new(body);
 			char[] buffer = new char[MaxAnswerExcerptLength + 1];
 			int read = reader.ReadBlock(buffer, 0, buffer.Length);
-			int length = Math.Min(read, MaxAnswerExcerptLength);
-			if (read > MaxAnswerExcerptLength && char.IsHighSurrogate(buffer[length - 1])) {
-				// The cut would split a surrogate pair and leave half a character.
-				length--;
-			}
-			string text = string.Join(' ', new string(buffer, 0, length)
-				.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
-			if (text.Length == 0) {
-				return string.Empty;
-			}
-			return read > MaxAnswerExcerptLength ? $" The site answered: {text}…" : $" The site answered: {text}";
+			string excerpt = TextUtilities.TruncateWithoutSplittingSurrogatePair(
+				new string(buffer, 0, read), MaxAnswerExcerptLength);
+			// The site wrote this text and a model reads it, so it is fenced as data, with control and bidi
+			// characters collapsed, as the repository quotes every site-authored text.
+			string quoted = SensitiveErrorTextRedactor.RedactUntrustedOrNull(
+				read > MaxAnswerExcerptLength ? excerpt + "…" : excerpt);
+			return quoted is null ? string.Empty : $" The site answered: {quoted}";
 		}
 		catch (Exception ex) when (ex is IOException or NotSupportedException or ObjectDisposedException) {
 			return string.Empty;

@@ -54,6 +54,90 @@ internal sealed class EntitySchemaDesignerSupportTests {
 		}
 	}
 
+	// Every column type text the write tools accept, and the name resolve-column-types and the schema reads answer
+	// with. Written out by hand on purpose: hosts outside this repository compare these names.
+	private static readonly IReadOnlyDictionary<string, string> PublishedTypeNames = new Dictionary<string, string> {
+		// Tokens
+		["guid"] = "Guid",
+		["text"] = "Text",
+		["text50"] = "ShortText",
+		["text250"] = "MediumText",
+		["text500"] = "LongText",
+		["textUnlimited"] = "MaxSizeText",
+		["phoneNumber"] = "PhoneNumber",
+		["webLink"] = "WebLink",
+		["email"] = "Email",
+		["richText"] = "RichText",
+		["binary"] = "Binary",
+		["image"] = "Image",
+		["imageLookup"] = "ImageLookup",
+		["file"] = "File",
+		["secureText"] = "SecureText",
+		["integer"] = "Integer",
+		["datetime"] = "DateTime",
+		["lookup"] = "Lookup",
+		["boolean"] = "Boolean",
+		["color"] = "Color",
+		["decimal0"] = "Decimal0",
+		["decimal1"] = "Decimal1",
+		["decimal2"] = "Float",
+		["decimal3"] = "Decimal3",
+		["decimal4"] = "Decimal4",
+		["decimal8"] = "Decimal8",
+		["currency0"] = "Currency0",
+		["currency1"] = "Currency1",
+		["currency2"] = "Currency2",
+		["currency3"] = "Currency3",
+		// Aliases ("securetext" is the token secureText in another case)
+		["shorttext"] = "ShortText",
+		["mediumtext"] = "MediumText",
+		["longtext"] = "LongText",
+		["maxsizetext"] = "MaxSizeText",
+		["emailaddress"] = "Email",
+		["imagelink"] = "ImageLookup",
+		["blob"] = "Binary",
+		["float"] = "Float",
+		["decimal"] = "Float",
+		["money"] = "Currency2",
+		["date"] = "DateTime",
+		["time"] = "DateTime",
+		["encrypted"] = "SecureText",
+		["password"] = "SecureText",
+		["float0"] = "Decimal0",
+		["float1"] = "Decimal1",
+		["float2"] = "Float",
+		["float3"] = "Decimal3",
+		["float4"] = "Decimal4",
+		["float8"] = "Decimal8",
+		["money0"] = "Currency0",
+		["money1"] = "Currency1",
+		["money3"] = "Currency3",
+		["phonetext"] = "PhoneNumber",
+		["webtext"] = "WebLink",
+		["emailtext"] = "Email"
+	};
+
+	[Test]
+	[Description("Pins the complete list of writable column type texts to the published type name, so a rename, removal or addition is a visible decision.")]
+	public void GetFriendlyTypeName_ShouldKeepThePublishedNames_ForEveryWritableToken() {
+		// Arrange
+		IEnumerable<string> writableTexts = EntitySchemaDesignerSupport.SupportedDataValueTypes.Keys
+			.Concat(EntitySchemaDesignerSupport.SupportedDataValueTypeAliases.Keys)
+			.Distinct(StringComparer.OrdinalIgnoreCase);
+
+		// Act
+		IEnumerable<string> actual = writableTexts.Select(text =>
+			EntitySchemaDesignerSupport.TryResolveDataValueType(text, out int dataValueType)
+				? $"{text} -> {EntitySchemaDesignerSupport.GetFriendlyTypeName(dataValueType)}"
+				: $"{text} -> unsupported");
+
+		// Assert
+		actual.Should().BeEquivalentTo(PublishedTypeNames.Select(pair => $"{pair.Key} -> {pair.Value}"),
+			because: "these names are a contract: hosts compare the answer of resolve-column-types with later schema "
+				+ "reads. If this change is intended, update PublishedTypeNames AND name the renamed, removed or added "
+				+ "type in the release notes");
+	}
+
 	[TestCase(6, "Currency2")]
 	[TestCase(48, "Currency0")]
 	[TestCase(49, "Currency1")]
@@ -693,6 +777,20 @@ internal sealed class EntitySchemaDesignerSupportTests {
 			because: "unresolved tokens that are equal after trim/case-normalization must compare equal via the string fallback");
 	}
 
+	[TestCase("Date", "8")]
+	[TestCase("time", "9")]
+	[TestCase("Float", "5")]
+	[Description("AreColumnTypesEquivalent accepts the platform's own name of a type clio doesn't write: a column made as Date in the designer reads back as \"8\", while clio writes Date as DateTime.")]
+	public void AreColumnTypesEquivalent_Should_Accept_Platform_Name_Of_Type_Clio_Does_Not_Write(string requestedType, string existingType) {
+		// Act
+		bool equivalent = EntitySchemaDesignerSupport.AreColumnTypesEquivalent(requestedType, existingType);
+
+		// Assert
+		equivalent.Should().BeTrue(because: "the column already has exactly the type that was asked for");
+	}
+
+	[TestCase("DateTime", "8")]
+	[TestCase("Time", "8")]
 	[TestCase("Text", "Integer")]
 	[TestCase("UsrCustomTypeA", "UsrCustomTypeB")]
 	[Description("AreColumnTypesEquivalent returns false for two genuinely different types (resolved or via the string fallback), so a real type divergence is NOT masked as satisfied (ENG-93807 review — guards the blank short-circuit does not over-reach).")]

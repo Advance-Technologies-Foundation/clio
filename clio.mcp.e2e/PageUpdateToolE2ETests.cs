@@ -343,7 +343,9 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			ToolContractGetTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
-					["tool-names"] = new[] { ToolName }
+					["tool-names"] = new[] { ToolName },
+					// Named contracts are short by default (ENG-100154); this test pins the full field text.
+					["detail"] = "full"
 				}
 			},
 			arrangeContext.CancellationTokenSource.Token);
@@ -364,7 +366,7 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 		ToolContractField warningsField = pageUpdate.OutputContract.Fields.Single(field => field.Name == "warnings");
 		warningsField.Description.Should().Contain("never retry on a warning",
 			because: "the save already succeeded; an agent that reads an advisory finding as a failure will re-save and can trip conflict detection");
-		warningsField.Description.Should().Contain("`merge` whose `path` does not exist",
+		warningsField.Description.Should().Contain("a config `merge` whose `path` the parent schemas and earlier merges do not produce",
 			because: "GH-1753: a config merge into a missing path is saved but skipped by the differ, and the contract must name that warning so the agent acts on it");
 		warningsField.Description.Should().Contain("breaks the page",
 			because: "GH-1753: on a dry run a merge the runtime throws on is a warning, and the contract must say the real save is rejected");
@@ -2118,6 +2120,470 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 			TryDeleteDirectory(readDir);
 			TryDeleteDirectory(emptyAnchorDir);
 		}
+	}
+
+	[Test]
+	[Description("ENG-109662: the served update-page and get-page contracts expose the guarded create (parent-*) and the exact layer read (schema-uid / package-name), over the real MCP surface.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page / get-page contracts expose the guarded replacing create and the exact layer read")]
+	[AllureDescription("Fetches the update-page and get-page contracts via get-tool-contract over the real clio MCP server and asserts the parent-* and schema-uid / package-name arguments, the fail-closed reason and the not-atomic caveat.")]
+	public async Task PageTools_Contract_Should_Expose_Guarded_Replacing_Create_And_Exact_Layer_Read() {
+		// Arrange
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(3));
+
+		// Act
+		CallToolResult contractResult = await arrangeContext.Session.CallToolAsync(
+			ToolContractGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["tool-names"] = new[] { ToolName, PageGetTool.ToolName },
+					// Named contracts are short by default (ENG-100154); this test pins the full field text.
+					["detail"] = "full"
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		ToolContractGetResponse contracts =
+			EntitySchemaStructuredResultParser.Extract<ToolContractGetResponse>(contractResult);
+
+		// Assert
+		ToolContractDefinition update = contracts.Tools!.Single(definition => definition.Name == ToolName);
+		update.InputSchema.Properties.Select(field => field.Name).Should().Contain(
+			["parent-schema-uid", "parent-package-name", "parent-checksum"],
+			because: "the guarded create of a replacing schema is reachable only through these arguments");
+		string parentDescription = update.InputSchema.Properties.Single(field => field.Name == "parent-schema-uid").Description;
+		parentDescription.Should().Contain("parent-checksum-unavailable",
+			because: "the contract must say that an unverifiable parent checksum refuses the create");
+		parentDescription.Should().ContainEquivalentOf("not atomic",
+			because: "the contract must not promise more than the platform allows");
+		ToolContractDefinition get = contracts.Tools!.Single(definition => definition.Name == PageGetTool.ToolName);
+		get.InputSchema.Properties.Select(field => field.Name).Should().Contain(["schema-uid", "package-name"],
+			because: "the exact layer read is reachable only through these arguments");
+	}
+
+	[Test]
+	[Description("ENG-109662 AC3: live, get-page by schema-uid / package-name for a layer that does not exist is an error, not a generated body, and writes no files. Read-only, so it runs without AllowDestructiveMcpTests.")]
+	[AllureTag(PageGetTool.ToolName)]
+	[AllureName("get-page refuses an exact read of a missing layer")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: a default get-page names the page's package; an exact read of a random UId in that package fails, returns no body and writes no files into its anchor. Non-destructive.")]
+	public async Task PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = SeededBlankPage.SchemaName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-missing-read-").FullName;
+		string exactDir = Directory.CreateTempSubdirectory("clio-e2e-missing-anchor-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
+
+			// Act
+			PageGetResponse missing = await GetExactLayerAsync(arrangeContext, page, Guid.NewGuid().ToString(),
+				byName.Page.PackageName, environmentName, exactDir);
+
+			// Assert
+			missing.Success.Should().BeFalse(because: "AC3: a layer that does not exist is an error");
+			missing.Raw.Should().BeNull(because: "AC3: no empty body is generated for a missing layer");
+			Directory.EnumerateFileSystemEntries(exactDir, "*", SearchOption.AllDirectories).Should().BeEmpty(
+				because: "a refused exact read must not write the name-keyed .clio-pages baseline");
+		} finally {
+			TryDeleteDirectory(readDir);
+			TryDeleteDirectory(exactDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662 AC3/AC4: live, get-page by schema-uid / package-name returns exactly the layer get-page resolved by name - its own stored body, which equals the blank body the arrange step saved, and its checksum - inline and without touching .clio-pages, and a layer that does not exist is an error, not a generated body.")]
+	[AllureTag(PageGetTool.ToolName)]
+	[AllureName("get-page reads an exact layer and refuses a missing one")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave, held by a SeededBlankPage lease; the arrange step saves the known blank body into its editable layer: a default get-page names the page's layer; an exact read of that layer from a separate anchor returns the blank body and the same checksum inline and writes no files there; an exact read of a random UId fails. Writes the stand: the arrange save and the lease reset. The missing-layer refusal also runs read-only in PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer.")]
+	public async Task PageGetTool_Should_Read_Exact_Layer_And_Refuse_Missing_Layer() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - the seeded-page lease of the exact layer read may reset the page. "
+				+ "The read-only missing-layer refusal runs in PageGetTool_Should_Refuse_Exact_Read_Of_Missing_Layer.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		_seededPageLease = await SeededBlankPage.LeaseAsync(arrangeContext.Session, environmentName);
+		string blankBody = SeededBlankPage.BuildBlankBody();
+		const string page = SeededBlankPage.SchemaName;
+		string seedDir = Directory.CreateTempSubdirectory("clio-e2e-exact-seed-").FullName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-exact-read-").FullName;
+		string exactDir = Directory.CreateTempSubdirectory("clio-e2e-exact-anchor-").FullName;
+		try {
+			// The arrange step saves the blank body into the page's editable layer: the independent witness of the body
+			// the exact read must return (tetiana-moshon's review of #2132). The lease does not do it: the first lease
+			// of a test process leaves a page without an editable layer as it is (TeamCity build 16439874).
+			PageGetResponse beforeSeed = await GetPageAsync(arrangeContext, page, environmentName, seedDir);
+			beforeSeed.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {beforeSeed.Error}");
+			PageUpdateResponse seeded = await UpdatePageAsync(arrangeContext, page, blankBody, environmentName, seedDir,
+				force: true);
+			seeded.Success.Should().BeTrue(because: $"the arrange step must save the blank body. Error: {seeded.Error}");
+			seeded.NewChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the seeded layer's checksum is how the reads below are tied to the arrange save");
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
+			string nameBody = await File.ReadAllTextAsync(byName.Files.BodyFile);
+
+			// Act
+			PageGetResponse exact = await GetExactLayerAsync(arrangeContext, page, byName.Page.SchemaUId,
+				byName.Page.PackageName, environmentName, exactDir);
+			PageGetResponse missing = await GetExactLayerAsync(arrangeContext, page, Guid.NewGuid().ToString(),
+				byName.Page.PackageName, environmentName, exactDir);
+
+			// Assert
+			exact.Success.Should().BeTrue(because: $"the layer exists. Error: {exact.Error}");
+			exact.Page.SchemaUId.Should().Be(byName.Page.SchemaUId, because: "the exact read names the layer it read");
+			// get-page by name returns the editable layer - the page's layer stored in the design package - as raw.body
+			// (and body.js), while page.schemaUId is the top layer of the hierarchy. The arrange step wrote the blank body
+			// into the editable layer, so that layer's exact read must return exactly it.
+			// Bodies are compared without line endings: on TeamCity the by-name read returned a layer with LF and the
+			// exact read with CRLF (build 16438753).
+			byName.Editable.EditableSchemaExists.Should().BeTrue(
+				because: "the arrange step saved the blank body, so the page has an editable layer");
+			byName.Editable.Checksum.Should().Be(seeded.NewChecksum,
+				because: "get-page by name must resolve the layer the arrange step saved");
+			string expectedBody = blankBody.ReplaceLineEndings("\n");
+			bool editableIsTopLayer =
+				string.Equals(byName.Editable.EditableSchemaUId, byName.Page.SchemaUId, StringComparison.OrdinalIgnoreCase);
+			PageGetResponse exactEditable = editableIsTopLayer
+				? exact
+				// The editable layer is not the top one: read the editable layer exactly as well. Then only the editable
+				// layer's body and checksum are verified below; the top layer's exact read is checked for Success and
+				// SchemaUId only, because the test has no independent witness of a body it did not write.
+				: await GetExactLayerAsync(arrangeContext, page, byName.Editable.EditableSchemaUId,
+					byName.Page.DesignPackageName, environmentName, exactDir);
+			exactEditable.Success.Should().BeTrue(because: $"the editable layer exists. Error: {exactEditable.Error}");
+			exactEditable.Raw.Body.ReplaceLineEndings("\n").Should().Be(expectedBody,
+				because: "the exact read of the editable layer returns its own stored body, which the arrange step wrote");
+			nameBody.ReplaceLineEndings("\n").Should().Be(expectedBody,
+				because: "get-page by name returns the editable (design-package) layer's body, which the arrange step wrote");
+			exactEditable.Editable.Checksum.Should().Be(seeded.NewChecksum,
+				because: "the exact read names the SysSchema row the arrange step saved");
+			exact.Files.Should().BeNull(because: "an exact read writes no files");
+			Directory.EnumerateFileSystemEntries(exactDir, "*", SearchOption.AllDirectories).Should().BeEmpty(
+				because: "an exact read must not write the name-keyed .clio-pages baseline");
+			missing.Success.Should().BeFalse(because: "AC3: a layer that does not exist is an error");
+			missing.Raw.Should().BeNull(because: "AC3: no empty body is generated for a missing layer");
+		} finally {
+			TryDeleteDirectory(seedDir);
+			TryDeleteDirectory(readDir);
+			TryDeleteDirectory(exactDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662: live, a guarded create into a package that already holds the page's layer is refused as schema-created-externally; a dry run, nothing is written.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create refuses a target package that already holds the layer")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: a dry-run update-page with parent-* and target-package-uid = the page's own package must fail with conflict / schema-created-externally. Non-destructive.")]
+	public async Task PageUpdateTool_Should_Refuse_Guarded_Create_When_Target_Package_Holds_Layer() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = SeededBlankPage.SchemaName;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-create-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must succeed for '{page}'. Error: {byName.Error}");
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			// get-page by name reports editable.checksum only for a layer in the design package, which the seeded page
+			// may not have; a blank parent-checksum is an argument error, not the conflict asserted here. The top
+			// layer's own checksum comes from the exact read.
+			PageGetResponse topLayer = await GetExactLayerAsync(arrangeContext, page, byName.Page.SchemaUId,
+				byName.Page.PackageName, environmentName, readDir);
+			topLayer.Success.Should().BeTrue(because: $"the top layer exists. Error: {topLayer.Error}");
+			string parentChecksum = topLayer.Editable.Checksum;
+			parentChecksum.Should().NotBeNullOrWhiteSpace(because: "the guarded create needs the replaced layer's checksum");
+
+			// Act
+			PageUpdateResponse intoOwnPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, byName.Page.PackageUId, byName.Page.SchemaUId, byName.Page.PackageName, parentChecksum);
+
+			// Assert
+			intoOwnPackage.Success.Should().BeFalse(because: "the page's own package already holds its layer");
+			intoOwnPackage.Conflict.Should().BeTrue(
+				because: $"the refusal travels as a machine-readable conflict. Error: {intoOwnPackage.Error}");
+			intoOwnPackage.ConflictDetails.Reason.Should().Be("schema-created-externally",
+				because: "a guarded create never writes into an existing schema");
+			intoOwnPackage.Error.Should().Contain("Nothing was written", because: "the caller must know nothing was created");
+		} finally {
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662 AC1/AC2: live, against the OOTB BlankPageTemplate (one layer in a platform package, no layer in its design package), a guarded create dry run is refused as parent-checksum-mismatch for a wrong checksum and as parent-changed for a wrong parent package, and passes with the parent identity and checksum an exact get-page read returned. Dry runs only, nothing is written.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create checks the replaced layer")]
+	[AllureDescription("get-page BlankPageTemplate names the top layer and the design package; get-page schema-uid/package-name of that layer gives its checksum; three dry-run update-page calls with target-package-uid = the design package and parent-* = (layer, wrong checksum), (wrong package, checksum), (layer, checksum) must give conflict parent-checksum-mismatch, conflict parent-changed, and success with conflictCheck applied. Non-destructive.")]
+	public async Task PageUpdateTool_Should_Check_The_Replaced_Layer_In_A_Guarded_Create_DryRun() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = "BlankPageTemplate";
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-parent-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			if (!byName.Success || byName.Page.WillCreateReplacingInDesignPackage != true) {
+				Assert.Ignore($"'{page}' has no read-only top layer below its design package on this stand. Error: {byName.Error}");
+			}
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			string designPackageUId = byName.Page.DesignPackageUId;
+			PageGetResponse parent = await GetExactLayerAsync(arrangeContext, page, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the top layer exists. Error: {parent.Error}");
+			string parentChecksum = parent.Editable.Checksum;
+
+			// Act
+			PageUpdateResponse wrongChecksum = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, designPackageUId, parentUId, parentPackage, "0000");
+			PageUpdateResponse wrongPackage = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, designPackageUId, parentUId, "UsrNoSuchPackage", parentChecksum);
+			PageUpdateResponse matching = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, designPackageUId, parentUId, parentPackage, parentChecksum);
+
+			// Assert
+			wrongChecksum.Conflict.Should().BeTrue(because: "AC2: a changed parent checksum refuses the create");
+			wrongChecksum.ConflictDetails.Reason.Should().Be("parent-checksum-mismatch", because: "only the checksum differs");
+			wrongChecksum.Error.Should().Contain("Nothing was written", because: "AC2: nothing is created");
+			wrongPackage.Conflict.Should().BeTrue(because: "AC2: a changed parent identity refuses the create");
+			wrongPackage.ConflictDetails.Reason.Should().Be("parent-changed", because: "the parent is identified by UId and package");
+			matching.Success.Should().BeTrue(because: $"AC1: the parent still matches. Error: {matching.Error}");
+			matching.ConflictCheck.Should().Be("applied", because: "the dry run checked the replaced layer");
+		} finally {
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	[Test]
+	[Description("ENG-109662 AC1/AC5: live, on the configured disposable sandbox, a guarded create writes the replacing schema of a disposable page into a fixture package that depends on Custom, and the exact read of that layer returns the checksum the save reported. Destructive; the replacing layer, the fixture package and the page are removed afterwards.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create writes the replacing schema into a fixture package")]
+	[AllureDescription("On the configured sandbox: (1) create-package makes a disposable package that depends on Custom; (2) page-create makes a disposable blank page in Custom; (3) get-page captures its body, and get-page schema-uid/package-name gives the Custom layer checksum; (4) a real guarded update-page with target-package-uid = the fixture package and the matching parent-* writes the replacing schema and reports parent-checked and newChecksum; (5) get-page schema-uid/package-name of the created layer returns that newChecksum. Cleanup deletes the replacing layer, the package and the page.")]
+	public async Task PageUpdateTool_Should_Create_The_Replacing_Schema_In_A_Fixture_Package_When_The_Parent_Still_Matches() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false - skipping the guarded create test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var context = Arrange(TimeSpan.FromMinutes(8));
+		string suffix = Guid.NewGuid().ToString("N")[..10];
+		string schemaName = "UsrGrdPage" + suffix;
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-create-").FullName;
+		string? fixturePackageName = null;
+		try {
+			CallToolResult packageCall = await context.Session.CallDestructiveAsync(CreatePackageTool.CreatePackageToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["package-name"] = "ClioE2EGrd" + suffix,
+					["dependencies"] = new[] { "Custom" }
+				},
+				context.CancellationTokenSource.Token);
+			packageCall.IsError.Should().NotBeTrue(because: "create-package returns a structured result");
+			CreatePackageResponse fixturePackage = EntitySchemaStructuredResultParser.Extract<CreatePackageResponse>(packageCall);
+			fixturePackage.Success.Should().BeTrue(because: $"the fixture package depends on Custom. Error: {fixturePackage.Error}");
+			fixturePackageName = fixturePackage.PackageName;
+
+			CallToolResult created = await context.Session.CallToolAsync(PageCreateTool.ToolName,
+				new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName, ["template"] = "BlankPageTemplate",
+					["package-name"] = "Custom", ["environment-name"] = environmentName
+				} }, context.CancellationTokenSource.Token);
+			EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(created).Success.Should().BeTrue(
+				because: "a disposable page in Custom is the parent of the replacing schema");
+
+			// Act
+			PageGetResponse byName = await GetPageAsync(context, schemaName, environmentName, readDir);
+			byName.Success.Should().BeTrue(because: $"get-page must read the disposable page. Error: {byName.Error}");
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			PageGetResponse parent = await GetExactLayerAsync(context, schemaName, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the parent layer exists. Error: {parent.Error}");
+			PageUpdateResponse guarded = await GuardedCreateAsync(context, schemaName, body, environmentName,
+				readDir, fixturePackage.PackageUId, parentUId, parentPackage, parent.Editable.Checksum, dryRun: false);
+
+			// Assert
+			guarded.Success.Should().BeTrue(because: $"AC1: the parent still matches. Error: {guarded.Error}");
+			guarded.Conflict.Should().BeFalse(because: "the create was not refused");
+			guarded.SavedPackageUId.Should().Be(fixturePackage.PackageUId,
+				because: "the replacing schema is created in the target package");
+			Guid.TryParse(guarded.SavedSchemaUId, out _).Should().BeTrue(
+				because: "the response names the UId of the created layer");
+			guarded.ConflictGuarantee.Should().Be(PageUpdateResponse.ConflictGuaranteeParentChecked,
+				because: "the parent was re-checked right before the save");
+			guarded.ConflictCheck.Should().Be(PageUpdateResponse.ConflictCheckApplied, because: "the create was checked");
+			guarded.NewChecksum.Should().NotBeNullOrWhiteSpace(
+				because: "the caller needs the new layer's checksum for its next guarded write");
+			PageGetResponse createdLayer = await GetExactLayerAsync(context, schemaName, guarded.SavedSchemaUId,
+				fixturePackage.PackageName, environmentName, readDir);
+			createdLayer.Success.Should().BeTrue(because: $"the created layer is readable. Error: {createdLayer.Error}");
+			createdLayer.Editable.Checksum.Should().Be(guarded.NewChecksum,
+				because: "newChecksum is read from the row the save wrote");
+		} finally {
+			if (fixturePackageName is not null) {
+				await TryRunCleanupAsync(settings, ["delete-schema", schemaName, "--remote", "--package-name",
+					fixturePackageName, "-e", environmentName], "replacing layer");
+				await TryRunCleanupAsync(settings, ["delete-pkg-remote", fixturePackageName, "-e", environmentName],
+					"fixture package");
+			}
+			await TryDeleteDisposablePageAsync(settings, schemaName, environmentName);
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	private static async Task TryRunCleanupAsync(McpE2ESettings settings, string[] arguments, string what) {
+		// Best effort: a failed cleanup must not hide the test's own outcome; the output says what was left behind.
+		try {
+			using CancellationTokenSource cleanupCts = new(TimeSpan.FromMinutes(2));
+			ClioCliCommandResult result = await ClioCliCommandRunner.RunAsync(settings, arguments,
+				cancellationToken: cleanupCts.Token);
+			if (result.ExitCode != 0) {
+				TestContext.Progress.WriteLine(
+					$"Cleanup of the {what} failed (exit {result.ExitCode}): {result.StandardOutput} {result.StandardError}");
+			}
+		} catch (Exception exception) when (exception is OperationCanceledException or InvalidOperationException
+			or System.ComponentModel.Win32Exception or IOException) {
+			TestContext.Progress.WriteLine($"Cleanup of the {what} failed: {exception.Message}");
+		}
+	}
+
+	private static async Task<PageGetResponse> GetExactLayerAsync(ArrangeContext arrangeContext, string schemaName,
+		string schemaUId, string packageName, string environmentName, string outputDirectory) {
+		CallToolResult result = await arrangeContext.Session.CallToolAsync(
+			PageGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["schema-uid"] = schemaUId,
+					["package-name"] = packageName,
+					["environment-name"] = environmentName,
+					["output-directory"] = outputDirectory
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		result.IsError.Should().NotBeTrue(because: "get-page must return a structured payload, not an MCP transport error");
+		return EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
+	}
+
+	[Test]
+	[Description("ENG-109662 reopen: live, against the OOTB BlankPageTemplate, a guarded create dry run whose target package is one the parent's package depends on (so the target cannot depend on the parent's package) is refused as parent-changed and names the target package, even though the parent identity and checksum match. Dry run only, nothing is written.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page guarded create refuses a target package that does not depend on the parent's package")]
+	[AllureDescription("get-page BlankPageTemplate names the top layer; get-page schema-uid/package-name gives its checksum; a SysPackageDependency read picks a package the parent's package depends on; a dry-run update-page with that package as target-package-uid and the matching parent-* must give conflict parent-changed with targetPackageName set. Non-destructive.")]
+	public async Task PageUpdateTool_Should_Refuse_Guarded_Create_When_Target_Package_Does_Not_Depend_On_Parent_Package() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string page = "BlankPageTemplate";
+		string readDir = Directory.CreateTempSubdirectory("clio-e2e-guarded-dependency-").FullName;
+		try {
+			PageGetResponse byName = await GetPageAsync(arrangeContext, page, environmentName, readDir);
+			if (!byName.Success || byName.Page.WillCreateReplacingInDesignPackage != true) {
+				Assert.Ignore($"'{page}' has no read-only top layer below its design package on this stand. Error: {byName.Error}");
+			}
+			string body = await File.ReadAllTextAsync(byName.Files.BodyFile);
+			string parentUId = byName.Page.SchemaUId;
+			string parentPackage = byName.Page.PackageName;
+			PageGetResponse parent = await GetExactLayerAsync(arrangeContext, page, parentUId, parentPackage,
+				environmentName, readDir);
+			parent.Success.Should().BeTrue(because: $"the top layer exists. Error: {parent.Error}");
+			(string lowerPackageUId, string lowerPackageName) =
+				await ResolveADependencyOfPackageAsync(settings, environmentName, parentPackage, arrangeContext);
+
+			// Act
+			PageUpdateResponse refused = await GuardedCreateAsync(arrangeContext, page, body, environmentName,
+				readDir, lowerPackageUId, parentUId, parentPackage, parent.Editable.Checksum);
+
+			// Assert
+			if (refused.ConflictDetails?.Reason == "schema-created-externally") {
+				Assert.Ignore($"'{lowerPackageName}' holds a layer of '{page}' on this stand, so it cannot test the dependency check.");
+			}
+			refused.Conflict.Should().BeTrue(
+				because: $"a layer in '{lowerPackageName}' would rank below '{parentPackage}' instead of replacing it. Error: {refused.Error}");
+			refused.ConflictDetails.Reason.Should().Be("parent-changed",
+				because: "the docs promise parent-changed for a target that does not depend on the parent's package");
+			refused.ConflictDetails.TargetPackageName.Should().BeEquivalentTo(lowerPackageName,
+				because: "the refusal names the package that lacks the dependency");
+			refused.Error.Should().Contain("Nothing was written", because: "the refused create writes nothing");
+		} finally {
+			TryDeleteDirectory(readDir);
+		}
+	}
+
+	private static async Task<(string UId, string Name)> ResolveADependencyOfPackageAsync(McpE2ESettings settings,
+		string environmentName, string packageName, ArrangeContext arrangeContext) {
+		string query = JsonSerializer.Serialize(new {
+			rootSchemaName = "SysPackageDependency",
+			operationType = 0,
+			rowCount = 1,
+			columns = new {
+				items = new Dictionary<string, object> {
+					["UId"] = new { expression = new { expressionType = 0, columnPath = "DependOnPackage.UId" } },
+					["Name"] = new { expression = new { expressionType = 0, columnPath = "DependOnPackage.Name" } }
+				}
+			},
+			filters = new {
+				rootSchemaName = "SysPackageDependency", filterType = 6, logicalOperation = 0, isEnabled = true,
+				items = new Dictionary<string, object> {
+					["byPackage"] = new {
+						filterType = 1, comparisonType = 3, isEnabled = true, dataValueType = 1,
+						leftExpression = new { expressionType = 0, columnPath = "SysPackage.Name" },
+						rightExpression = new { expressionType = 2, parameter = new { dataValueType = 1, value = packageName } }
+					}
+				}
+			}
+		});
+		ClioCliCommandResult queried = await ClioCliCommandRunner.RunAsync(settings, [
+			"call-service", "-e", environmentName, "--service-path", "DataService/json/SyncReply/SelectQuery", "-b", query
+		], cancellationToken: arrangeContext.CancellationTokenSource.Token);
+		queried.ExitCode.Should().Be(0,
+			because: $"the test needs a package below '{packageName}'; output: {queried.StandardOutput} {queried.StandardError}");
+		using JsonDocument answer = JsonDocument.Parse(queried.StandardOutput[queried.StandardOutput.IndexOf('{')..]);
+		JsonElement rows = answer.RootElement.GetProperty("rows");
+		if (rows.GetArrayLength() == 0) {
+			Assert.Ignore($"Package '{packageName}' depends on no package on this stand.");
+		}
+		return (rows[0].GetProperty("UId").GetString()!, rows[0].GetProperty("Name").GetString()!);
+	}
+
+	private static async Task<PageUpdateResponse> GuardedCreateAsync(ArrangeContext arrangeContext,
+		string schemaName, string body, string environmentName, string outputDirectory, string targetPackageUId,
+		string parentSchemaUId, string parentPackageName, string parentChecksum, bool dryRun = true) {
+		CallToolResult result = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["body"] = body,
+					["dry-run"] = dryRun,
+					["environment-name"] = environmentName,
+					["output-directory"] = outputDirectory,
+					["target-package-uid"] = targetPackageUId,
+					["parent-schema-uid"] = parentSchemaUId,
+					["parent-package-name"] = parentPackageName,
+					["parent-checksum"] = parentChecksum
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		result.IsError.Should().NotBeTrue(because: "update-page must return a structured payload, not an MCP transport error");
+		return EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(result);
 	}
 
 	[Test]

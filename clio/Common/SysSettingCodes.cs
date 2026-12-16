@@ -42,6 +42,13 @@ internal static class SysSettingCodes {
 
 	internal const string SchemaNamePrefix = "SchemaNamePrefix";
 
+	/// <summary>
+	/// Whether <paramref name="code"/> follows the sys-setting code rule (a letter, then letters, digits or
+	/// underscores), which is also what makes it safe to echo into an error or log line.
+	/// </summary>
+	internal static bool IsValid(string code) =>
+		!string.IsNullOrWhiteSpace(code) && SysSettingsManager.SysSettingCodeRegex.IsMatch(code);
+
 	internal static string ReadSchemaNamePrefix(ISysSettingsManager sysSettingsManager) {
 		string value = sysSettingsManager.GetSysSettingValueByCode(SchemaNamePrefix);
 		// Trimmed on both sides of the quote strip: a legacy shape that arrives as "\" Usr \"" would

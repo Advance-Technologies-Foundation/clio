@@ -5,6 +5,8 @@ using System.Text.Json;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using Clio.Project.NuGet;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -195,11 +197,62 @@ public sealed class ToolContractPayloadBudgetTests {
 	// "Deletes a package." (its name already says pkg and remote). The resident sentence the toolkit mirrors
 	// and the (D) sentence are unchanged. Both payments together: measured 18650, 38 under; the object index
 	// grows by the one new entry, still under its ceiling without a re-pin.
+	// upload-printable-template, download-printable-template and generate-printable (ENG-109311), three more lines,
+	// measured 18860 (172 over) with the list-printables description change. Paid by purpose lines, not the ceiling:
+	// the three new purposes are short ("Uploads a printable template.", "Saves a printable template.", "Generates a
+	// printable document."; an apostrophe costs 6 bytes, because the encoder escapes it), and first sentences that the
+	// 48-character cut truncated were shortened to fit it, the rest of each old first sentence moved to the next one:
+	// the data-binding family the same ticket changes (create-data-binding, create-data-binding-db,
+	// add-data-binding-row, remove-data-binding-row, remove-data-binding-row-db, upsert-data-binding-row-db,
+	// read-data-binding-db), list-printables, and the file-transfer siblings of the new tools
+	// (download-sys-setting-file, upload-file, upload-image, odata-read-to-file, execute-esq-to-file,
+	// get-component-info-to-file, get-request-info-to-file, list-entity-client-schemas-to-file). Measured 18686,
+	// 2 under; the object index above measured 49357, under its ceiling without a re-pin.
+	// bind-printable (ENG-109311 story 5), one more long-tail tool and line with the purpose "Binds printables to a
+	// package.": measured 18739, 51 over. Paid by first sentences that said the environment or the product twice, the
+	// tool name and the environment-name argument already saying it, with nothing else changed: restart-by-environment-name
+	// and restart-by-credentials ("Restarts a Creatio instance by ..." -> "Restarts Creatio by ..."), list-printables
+	// (" of an environment" dropped; its second sentence names the environment), create-package ("a new, empty,
+	// editable Creatio package" -> "an empty, editable package"), delete-schema ("a Creatio environment" -> "an
+	// environment"), generate-process-model ("a C# process model file" -> "a C# model file") and
+	// remove-package-dependency ("package dependencies" -> "dependencies"). Measured 18664, 24 under.
 	// download-package, one more long-tail tool and line with the purpose "Downloads packages as one zip.": measured
 	// 18703, 15 over. Paid by siblings whose first sentences the cut truncated; the rest of each old first sentence is
 	// now its second: download-configuration-by-environment -> "Downloads configuration from an environment.",
 	// download-configuration-by-build -> "Downloads configuration from a build.", download-sys-setting-file -> "Saves a
 	// Binary system setting to a file." Measured 18680, 8 under.
+	// Both lines meeting in one tree (ENG-109311 merged with download-package) measured 18704, 16 over. Paid by three
+	// ENG-109311 first sentences, nothing else changed: list-printables ("Lists the MS Word printables." -> "Lists Word
+	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
+	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
+	// "a local binding", as its siblings say). Measured 18683, 5 under.
+	// resolve-column-types, one more long-tail tool and line with the purpose "Resolves column type texts.": measured
+	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
+	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
+	// Measured 18686, 2 under.
+	// check-operation-rights, one more long-tail tool and line with the purpose "Checks own system operation rights."
+	// (own: the caller's rights, not a record's): measured 18748, 60 over. Paid by rights siblings whose first
+	// sentences the cut truncated; the rest of each old first sentence is now its second: get-record-rights ->
+	// "Reads record permissions.", set-record-rights -> "Changes record permissions.", check-theming-access ->
+	// "Checks theme rights and license." Measured 18686, 2 under.
+	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
+	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
+	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
+	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
+	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
+	// delete-sys-setting (ENG-108501), one more line with the purpose "Deletes a setting.": measured 18738, 50 over.
+	// Paid by the same family, whose leads said "system setting" next to a tool name that already says sys-setting:
+	// "system " dropped from get-, list-, create-, update-sys-setting and update-sys-setting-definition, and
+	// download-sys-setting-file -> "Saves a Binary setting to disk.". Measured 18687, 1 under.
+	// create-sub-agent and modify-sub-agent, two more lines with the purposes "Creates a Workflows Sub-agent." and
+	// "Changes a Workflows Sub-agent.": measured 18796, 108 over. Paid by first sentences the cut truncated, the rest
+	// of each old first sentence now its second: link-from-repository-by-environment ("Links repository packages by
+	// environment."), link-from-repository-by-env-package-path ("... by path."), link-from-repository-unlocked ("Links
+	// unlocked repository packages.") and the update/delete entity/page business rules ("Updates entity business
+	// rules." and the like). Measured 18657, 31 under.
+	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
+	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
+	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
@@ -487,6 +540,19 @@ public sealed class ToolContractPayloadBudgetTests {
 	// only - get-guidance name=process-timer-start owns the block)', +82 bytes, leaving 74; modify's the same, leaving
 	// 286. Describe's pointer (about 35 bytes, 'name=process-timer-start owns it' in its read-back clause) does NOT fit
 	// its 22 bytes: it needs a swap of its own when it lands.
+	//
+	// ENG-108506 (2026-12-11, the Call Creatio.ai element) named, as ENG-96034 did, only the type, the block and the
+	// guide pointer: create's type list ('|callCreatioAi'), its creatioAi? clause with the process-call-creatio-ai
+	// pointer, 'creatioAi, ' in its floor clause and 'callCreatioAi' in its activity-result sentence; modify's
+	// addElement and setElement lists, ExecuteIntentUserTask among the generic-route refusals, the floor clause, the
+	// setElement pointer and 'callCreatioAi' in setFlowResults; describe's read-back clause with its pointer. Measured
+	// before paying: describe 35311, create 35251 - 239 and 179 bytes over. Paid by SWAP, no ceiling raise: describe's
+	// description lost all its backticks (44 pairs, twelve bytes a pair on this encoder - it now names members bare,
+	// as the rest of it already did); create's creatioAi? clause lost its 'the Sub-agent called and the files handed to
+	// it' gloss, its seven arrows became '->', and it lost the backticks of its eight label examples, the quotes of
+	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
+	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
+	// 230 and 289 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -544,6 +610,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// wire) - except the one in set-active's FIRST sentence, the compact-index purpose ClioRing reads. Re-measured by
 	// lowering this guard: 18996 bytes - 4 under it. The later process-timer-start pointer sits in
 	// field text no short form keeps, so it does not move this figure.
+	//
+	// ENG-108506 (2026-12-11) re-measured by lowering this guard: "creatioAi (callCreatioAi)" in the create call
+	// shape's block list, which is never cut, is in; its description text carries no safety marker, so no short form
+	// keeps it. 18765 bytes on the wire - 235 under this guard.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]
@@ -790,6 +860,23 @@ public sealed class ToolContractPayloadBudgetTests {
 			typeof(SchemaSyncTool).Assembly,
 			featureToggle,
 			JsonSerializerOptions.Default);
-		return new ToolContractGetTool(registry);
+		return new ToolContractGetTool(registry, bundledPackageCatalog: UnreadableBundledPackageCatalog());
+	}
+
+	// The install tools' contracts carry an `installs` field at serve time (ToolContractInstalls). It is measured
+	// at its largest: an unreadable archive, whose diagnosis names the full path clio expected it at.
+	private static IBundledPackageCatalog UnreadableBundledPackageCatalog() {
+		IBundledPackageCatalog catalog = Substitute.For<IBundledPackageCatalog>();
+		catalog.IsBundled(Arg.Any<string>()).Returns(true);
+		catalog.TryGetVersion(Arg.Any<string>(), out Arg.Any<PackageVersion>(), out Arg.Any<string>())
+			.Returns(call => {
+				string packageName = call.Arg<string>();
+				call[1] = null;
+				call[2] = $"This clio installation does not carry the bundled {packageName} archive - it was expected "
+					+ $"at '/home/a-fairly-long-user-name/.dotnet/tools/.store/clio/8.1.0.173/clio/8.1.0.173/tools/net10.0/any/{packageName}/{packageName}.gz'. "
+					+ "Reinstall or update clio itself.";
+				return false;
+			});
+		return catalog;
 	}
 }

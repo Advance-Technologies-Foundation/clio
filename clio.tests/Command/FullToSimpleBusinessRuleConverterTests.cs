@@ -899,6 +899,264 @@ public sealed class FullToSimpleBusinessRuleConverterTests {
 			because: "the setting code must survive the metadata round-trip so update preserves it");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Reads a persisted empty-value set-values item back as a Const with no value, keeping the item's block identity.")]
+	public void Read_Should_Convert_Empty_Value_Expression_To_Const_Without_Value() {
+		// Arrange
+		JsonArray rules = ParseRules(ClearLookupRuleJson(
+			BusinessRuleConstants.BusinessRuleEmptyValueExpressionTypeName,
+			"00000000-0000-0000-0000-000000000000"));
+
+		// Act
+		IReadOnlyList<BusinessRule> models = FullToSimpleBusinessRuleConverter.Convert(rules, []);
+
+		// Assert
+		BusinessRuleSetValueItem item = models.Single().Actions.Single()
+			.Should().BeOfType<SetValuesBusinessRuleAction>(
+				because: "a persisted set-values action maps back to the friendly action").Subject.Items.Single();
+		item.Value.Type.Should().Be("Const",
+			because: "the platform keeps the Const discriminator on an empty value; only the typeName marks it empty");
+		item.Value.Value.Should().BeNull(
+			because: "the stored all-zeros GUID must not come back as a record Id the caller would re-send for a cleared field");
+		item.Value.UId.Should().Be("cdcdcdcd-0000-0000-0000-000000000007",
+			because: "block identity has to survive the read or an update would renumber the expression");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps returning the stored GUID for an ordinary value expression, including the all-zeros one.")]
+	[TestCase("11111111-1111-1111-1111-111111111111")]
+	[TestCase("00000000-0000-0000-0000-000000000000")]
+	public void Read_Should_Keep_Guid_Of_Ordinary_Value_Expression(string storedValue) {
+		// Arrange
+		JsonArray rules = ParseRules(ClearLookupRuleJson(
+			BusinessRuleConstants.BusinessRuleValueExpressionTypeName,
+			storedValue));
+
+		// Act
+		IReadOnlyList<BusinessRule> models = FullToSimpleBusinessRuleConverter.Convert(rules, []);
+
+		// Assert
+		BusinessRuleSetValueItem item = models.Single().Actions.Single()
+			.Should().BeOfType<SetValuesBusinessRuleAction>(
+				because: "a persisted set-values action maps back to the friendly action").Subject.Items.Single();
+		item.Value.Value.Should().NotBeNull(
+			because: "the empty branch is keyed on typeName, so an ordinary value expression keeps its payload whatever the value is");
+		item.Value.Value!.Value.GetString().Should().Be(storedValue,
+			because: "an all-zeros GUID stored as an ordinary value expression is data, not a marker - only the empty expression class means cleared");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Round-trips a cleared lookup through read and write, leaving the persisted expression byte-identical.")]
+	public void Read_Then_Write_Should_Leave_Cleared_Lookup_Expression_Unchanged() {
+		// Arrange
+		JsonArray rules = ParseRules(ClearLookupRuleJson(
+			BusinessRuleConstants.BusinessRuleEmptyValueExpressionTypeName,
+			"00000000-0000-0000-0000-000000000000"));
+		JsonNode storedValue = rules[0]!["cases"]![0]!["actions"]![0]!["items"]![0]!["value"]!.DeepClone();
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+
+		// Act
+		BusinessRule model = FullToSimpleBusinessRuleConverter.Convert(rules, []).Single();
+		BusinessRuleMetadataDto rewritten = SimpleToFullBusinessRuleConverter.ToMetadata(columnMap, model, "UsrOrder");
+
+		// Assert
+		BusinessRuleExpressionMetadataDto value = ((List<BusinessRuleSetValueItemMetadataDto>)rewritten.Cases.Single()
+			.Actions.Single().Should().BeOfType<FieldSelectionBusinessRuleActionMetadataDto>(
+				because: "a set-values action is written back as field-selection metadata").Subject.Items!).Single().Value;
+		JsonSerializer.SerializeToNode(value, BusinessRuleConstants.JsonOptions)!.ToJsonString()
+			.Should().Be(storedValue.ToJsonString(),
+				because: "re-submitting an unchanged read payload must leave the stored expression exactly as story 1 wrote it, block uId included");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Leaves a page rule's Const condition operand untouched, because entity and page rules share this read path.")]
+	public void Read_Should_Keep_Const_Condition_Operand_Of_A_Page_Rule() {
+		// Arrange
+		JsonArray rules = ParseRules($$"""
+			[
+			  {
+			    "typeName": "{{BusinessRuleConstants.BusinessRuleTypeName}}",
+			    "uId": "cdcdcdcd-0000-0000-0000-000000000011",
+			    "name": "BusinessRule_page",
+			    "enabled": true,
+			    "caption": "Page rule",
+			    "cases": [
+			      {
+			        "typeName": "{{BusinessRuleConstants.BusinessRuleCaseTypeName}}",
+			        "uId": "cdcdcdcd-0000-0000-0000-000000000012",
+			        "condition": {
+			          "typeName": "{{BusinessRuleConstants.BusinessRuleGroupConditionTypeName}}",
+			          "uId": "cdcdcdcd-0000-0000-0000-000000000013",
+			          "logicalOperation": 1,
+			          "conditions": [
+			            {
+			              "typeName": "{{BusinessRuleConstants.BusinessRuleConditionTypeName}}",
+			              "uId": "cdcdcdcd-0000-0000-0000-000000000014",
+			              "comparisonType": 2,
+			              "leftExpression": {
+			                "typeName": "{{BusinessRuleConstants.BusinessRuleAttributeExpressionTypeName}}",
+			                "uId": "cdcdcdcd-0000-0000-0000-000000000015",
+			                "type": "AttributeValue",
+			                "path": "PDS_Status"
+			              },
+			              "rightExpression": {
+			                "typeName": "{{BusinessRuleConstants.BusinessRuleValueExpressionTypeName}}",
+			                "uId": "cdcdcdcd-0000-0000-0000-000000000016",
+			                "type": "Const",
+			                "value": "Draft"
+			              }
+			            }
+			          ]
+			        },
+			        "actions": [
+			          {
+			            "typeName": "{{BusinessRuleConstants.BusinessRuleHideElementTypeName}}",
+			            "uId": "cdcdcdcd-0000-0000-0000-000000000017",
+			            "enabled": true,
+			            "items": ["SomeElement"]
+			          }
+			        ]
+			      }
+			    ],
+			    "triggers": []
+			  }
+			]
+			""");
+
+		// Act
+		IReadOnlyList<BusinessRule> models = FullToSimpleBusinessRuleConverter.Convert(rules, []);
+
+		// Assert
+		BusinessRuleExpression right = models.Single().Condition.Conditions.Single().RightExpression!;
+		right.Type.Should().Be("Const",
+			because: "page rules share FullToSimpleBusinessRuleConverter with entity rules, so splitting the Const branch must not touch them");
+		right.Value.Should().NotBeNull(
+			because: "a condition operand is never cleared - dropping its value would be the entity-side change leaking into page reads");
+		right.Value!.Value.GetString().Should().Be("Draft",
+			because: "the persisted condition constant is returned unchanged");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps a condition operand's payload even when it is stored as an empty-value expression.")]
+	public void Read_Should_Keep_Condition_Operand_Stored_As_Empty_Value_Expression() {
+		// Arrange
+		JsonArray rules = ParseRules($$"""
+			[
+			  {
+			    "typeName": "{{BusinessRuleConstants.BusinessRuleTypeName}}",
+			    "uId": "cdcdcdcd-0000-0000-0000-000000000021",
+			    "name": "BusinessRule_condition",
+			    "enabled": true,
+			    "caption": "Condition operand",
+			    "cases": [
+			      {
+			        "typeName": "{{BusinessRuleConstants.BusinessRuleCaseTypeName}}",
+			        "uId": "cdcdcdcd-0000-0000-0000-000000000022",
+			        "condition": {
+			          "typeName": "{{BusinessRuleConstants.BusinessRuleGroupConditionTypeName}}",
+			          "uId": "cdcdcdcd-0000-0000-0000-000000000023",
+			          "logicalOperation": 1,
+			          "conditions": [
+			            {
+			              "typeName": "{{BusinessRuleConstants.BusinessRuleConditionTypeName}}",
+			              "uId": "cdcdcdcd-0000-0000-0000-000000000024",
+			              "comparisonType": 2,
+			              "leftExpression": {
+			                "typeName": "{{BusinessRuleConstants.BusinessRuleAttributeExpressionTypeName}}",
+			                "uId": "cdcdcdcd-0000-0000-0000-000000000025",
+			                "type": "AttributeValue",
+			                "path": "Owner"
+			              },
+			              "rightExpression": {
+			                "typeName": "{{BusinessRuleConstants.BusinessRuleEmptyValueExpressionTypeName}}",
+			                "uId": "cdcdcdcd-0000-0000-0000-000000000026",
+			                "type": "Const",
+			                "dataValueTypeName": "Lookup",
+			                "value": "00000000-0000-0000-0000-000000000000"
+			              }
+			            }
+			          ]
+			        },
+			        "actions": []
+			      }
+			    ],
+			    "triggers": []
+			  }
+			]
+			""");
+
+		// Act
+		IReadOnlyList<BusinessRule> models = FullToSimpleBusinessRuleConverter.Convert(rules, []);
+
+		// Assert
+		BusinessRuleExpression right = models.Single().Condition.Conditions.Single().RightExpression!;
+		right.Value.Should().NotBeNull(
+			because: "normalising an empty value to no value is scoped to a set-values item; a condition operand that stores one keeps it and stays re-submittable");
+		right.Value!.Value.GetString().Should().Be("00000000-0000-0000-0000-000000000000",
+			because: "the read must hand back exactly what the condition stores, or an unchanged update would be rejected for a missing constant");
+	}
+
+	private static string ClearLookupRuleJson(string valueTypeName, string storedValue) => $$"""
+		[
+		  {
+		    "typeName": "{{BusinessRuleConstants.BusinessRuleTypeName}}",
+		    "uId": "cdcdcdcd-0000-0000-0000-000000000001",
+		    "name": "BusinessRule_clear",
+		    "enabled": true,
+		    "caption": "Clear the lookup",
+		    "cases": [
+		      {
+		        "typeName": "{{BusinessRuleConstants.BusinessRuleCaseTypeName}}",
+		        "uId": "cdcdcdcd-0000-0000-0000-000000000002",
+		        "condition": {
+		          "typeName": "{{BusinessRuleConstants.BusinessRuleGroupConditionTypeName}}",
+		          "uId": "cdcdcdcd-0000-0000-0000-000000000003",
+		          "logicalOperation": 1,
+		          "conditions": []
+		        },
+		        "actions": [
+		          {
+		            "typeName": "{{BusinessRuleConstants.BusinessRuleSetValuesElementTypeName}}",
+		            "uId": "cdcdcdcd-0000-0000-0000-000000000004",
+		            "enabled": true,
+		            "items": [
+		              {
+		                "typeName": "{{BusinessRuleConstants.BusinessRuleSetValueItemTypeName}}",
+		                "uId": "cdcdcdcd-0000-0000-0000-000000000005",
+		                "enabled": true,
+		                "expression": {
+		                  "typeName": "{{BusinessRuleConstants.BusinessRuleAttributeExpressionTypeName}}",
+		                  "uId": "cdcdcdcd-0000-0000-0000-000000000006",
+		                  "type": "AttributeValue",
+		                  "dataValueTypeName": "Lookup",
+		                  "referenceSchemaName": "Contact",
+		                  "path": "Owner"
+		                },
+		                "value": {
+		                  "typeName": "{{valueTypeName}}",
+		                  "uId": "cdcdcdcd-0000-0000-0000-000000000007",
+		                  "type": "Const",
+		                  "dataValueTypeName": "Lookup",
+		                  "value": "{{storedValue}}"
+		                }
+		              }
+		            ]
+		          }
+		        ]
+		      }
+		    ],
+		    "triggers": []
+		  }
+		]
+		""";
+
 	private static JsonArray ParseRules(string json) => (JsonArray)JsonNode.Parse(json)!;
 
 	private static IReadOnlyDictionary<string, EntitySchemaColumnDto> CreateColumnMap(params EntitySchemaColumnDto[] columns) {

@@ -860,7 +860,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				effectiveCultureName),
 			RequirementType = MapRequirementType(options.Required),
 			Indexed = options.Indexed ?? false,
-			IsValueCloneable = options.Cloneable ?? false,
 			IsTrackChangesInDB = options.TrackChanges ?? false,
 			MultiLineText = options.MultilineText ?? false,
 			LocalizableText = options.LocalizableText ?? false,
@@ -891,6 +890,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 
 		ApplyDefaultValue(column, options, preserveWhenUnspecified: false, options);
+		column.IsValueCloneable = EntitySchemaDesignerSupport.ResolveNewColumnCloneable(options.Cloneable, column.DefValue);
 		ApplyUsageType(column, options);
 
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
@@ -1102,9 +1102,15 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
 		ownColumns.RemoveAll(item => item.UId == column.UId);
 		schema.Columns = ownColumns;
+		bool wasPrimaryColumn = schema.PrimaryColumn?.UId == column.UId;
 		List<EntitySchemaColumnDto> remainingColumns = GetAllColumns(schema);
 		schema.PrimaryColumn = ReplaceReferencedColumn(schema.PrimaryColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsGuidType()), requiredReferenceName: "Primary column");
+		EntitySchemaColumnDto newKey = ownColumns.Find(item => item.UId == schema.PrimaryColumn?.UId);
+		if (wasPrimaryColumn && newKey != null) {
+			// An ordinary column that becomes the key stops being copied, as in an object created with that key.
+			newKey.IsValueCloneable = false;
+		}
 		schema.PrimaryDisplayColumn = ReplaceReferencedColumn(schema.PrimaryDisplayColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsTextType()));
 		schema.PrimaryImageColumn = ReplaceReferencedColumn(schema.PrimaryImageColumn, column, null);
@@ -1512,7 +1518,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				throw new NonJsonServiceResponseException(
 					BuildSchemaUnavailableMessage(schemaName, packageName, resolution,
 						SummariseTransportFailure(nonJsonException), diagnosis),
-					nonJsonException);
+					nonJsonException) {
+					LeavesOutcomeUnknown = nonJsonException.LeavesOutcomeUnknown
+				};
 			}
 		}
 		// The same enriched text on the OTHER "unavailable" shape: a well-formed envelope whose schema is null.

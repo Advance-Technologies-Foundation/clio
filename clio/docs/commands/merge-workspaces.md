@@ -20,6 +20,13 @@ clio merge-workspaces [OPTIONS]
 
 ```bash
 Supports the canonical merge-workspaces command options.
+
+--allow-packages-only-backup <true|false>
+When Creatio refuses the app-aware backup of the merged archive with
+ValidateException, as it does when its packages carry more than one app's
+descriptor, back up the packages only and install; only when explicitly set to
+true. restore-configuration cannot put those apps' installed-app records back
+from that backup
 ```
 
 ## Examples

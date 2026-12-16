@@ -469,8 +469,9 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 				+ "came from another schema, the save is refused. " + PinnedChecksumMergeAdvice);
 			return (null, false, JoinWarnings(selectorWarnings));
 		}
-		// A forced save skips the check by request, so it gets no did-not-run warning.
-		if (options.Force) {
+		// A forced save skips the check by request, so it gets no did-not-run warning. A guarded create
+		// (ENG-109662) is checked against the replaced layer instead, so it is not unchecked either.
+		if (options.Force || options.HasParentGuard) {
 			return (metaFilePath, false, JoinWarnings(selectorWarnings));
 		}
 		// The arming advice depends on the cause. A recorded design package reaches this point only on the
@@ -532,6 +533,11 @@ public sealed class PageBaselineGuard : IPageBaselineGuard {
 	private static string DescribeConditionalBaselineOutcome(PageUpdateOptions options) {
 		if (options.ConflictCheckApplied is null) {
 			return options.ConditionalBaselineWarning;
+		}
+		// A guarded create was checked against the layer it replaces (conflictGuarantee parent-checked); a
+		// baseline describing another target says nothing about that save, so no outcome is stated for it.
+		if (options.HasParentGuard && options.ConflictCheckApplied == true && !options.ConditionalBaselineApplied) {
+			return null;
 		}
 		string baselineTarget = !string.IsNullOrWhiteSpace(options.ConditionalBaselineSchemaUId)
 			? $"schema {options.ConditionalBaselineSchemaUId}"

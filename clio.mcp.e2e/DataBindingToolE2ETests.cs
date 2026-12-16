@@ -2,6 +2,7 @@ using System.Text.Json;
 using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command.McpServer.Tools;
+using Clio.Command.ProcessModel;
 using Clio.Common;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
@@ -121,6 +122,51 @@ public sealed class DataBindingToolE2ETests : McpContractFixtureBase {
 			Directory.Exists(Path.Combine(Path.GetDirectoryName(bindingPath)!, "InvalidNewBinding")).Should().BeFalse(
 				because: "validation must precede any new binding files");
 		});
+	}
+
+	[Test]
+	[Description("Creates a local SysModuleReport binding with force-update-columns and a File value given as a workspace file: descriptor.json holds the marks and the File data type, and data.json holds the file as base64.")]
+	[AllureTag(CreateToolName)]
+	[AllureName("create-data-binding writes force marks and a binary value from a workspace file")]
+	public async Task CreateDataBinding_Should_Write_Force_Marks_And_A_Binary_File_Value() {
+		// Arrange
+		await using DataBindingArrangeContext context = await ArrangeWorkspaceAsync(requireEnvironment: true);
+		string source = Path.Combine(TestContext.CurrentContext.TestDirectory, PrintableProbeClient.TemplateAssetPath);
+		string templateFolder = Path.Combine(context.WorkspacePath, "templates");
+		Directory.CreateDirectory(templateFolder);
+		string template = Path.Combine(templateFolder, "PrintableProbeTemplate.docx");
+		File.Copy(source, template);
+		Guid rowId = Guid.NewGuid();
+
+		// Act
+		CommandExecutionActResult result = await ActCommandAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["package-name"] = context.PackageName,
+			["schema-name"] = "SysModuleReport",
+			["workspace-path"] = context.WorkspacePath,
+			["environment-name"] = context.EnvironmentName,
+			["values"] = JsonSerializer.Serialize(new Dictionary<string, object?> {
+				["Id"] = rowId, ["Caption"] = $"{PrintableProbeClient.Prefix}Local", ["File"] = template
+			}),
+			["force-update-columns"] = new[] { "Caption", "File" }
+		});
+
+		// Assert
+		AssertToolCallSucceeded(result);
+		AssertCommandExitCode(result, 0, "a File value given as a workspace file is encoded into the binding");
+		string binding = Path.Combine(context.WorkspacePath, "packages", context.PackageName, "Data", "SysModuleReport");
+		using JsonDocument descriptor = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(binding, "descriptor.json")));
+		JsonElement file = PrintableProbeClient.DescriptorColumn(descriptor.RootElement, "File");
+		file.GetProperty("DataTypeValueUId").GetGuid().Should().Be(DataValueTypeMap.FileDataValueTypeUIdValue,
+			because: "SysModuleReport.File is a File column in the designer schema");
+		file.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(because: "File was named in force-update-columns");
+		PrintableProbeClient.DescriptorColumn(descriptor.RootElement, "Caption").GetProperty("IsForceUpdate").GetBoolean()
+			.Should().BeTrue(because: "Caption was named in force-update-columns");
+		PrintableProbeClient.DescriptorColumn(descriptor.RootElement, "Id").GetProperty("IsForceUpdate").GetBoolean()
+			.Should().BeFalse(because: "the key column is never marked");
+		using JsonDocument data = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(binding, "data.json")));
+		PrintableProbeClient.ExportedValue(data.RootElement, rowId, file.GetProperty("ColumnUId").GetGuid()).Should()
+			.Be(Convert.ToBase64String(await File.ReadAllBytesAsync(template)),
+				because: "the workspace file is stored as base64 in data.json");
 	}
 
 	[Test]

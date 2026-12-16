@@ -27,11 +27,12 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 internal static class TimerStartE2ESupport {
 
 	/// <summary>
-	/// The CrtProcessBuilder the timer cases are written against: the first cut that ships the <c>timerStart</c>
-	/// element, its <c>timer</c> block and <c>setTimer</c> - also the create and modify floor. Below it every case is
-	/// Ignored.
+	/// The CrtProcessBuilder the timer cases run against: the create and modify floor this clio enforces, which has
+	/// moved past the first cut that shipped the <c>timerStart</c> element, its <c>timer</c> block and <c>setTimer</c>
+	/// (1.6.6.187) and moves with that floor. Below it every case is Ignored, because clio refuses create and modify
+	/// there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.187";
+	internal const string MinimumPackageVersion = "1.6.6.268";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Timer start element";

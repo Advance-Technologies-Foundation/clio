@@ -436,6 +436,8 @@ public class BindingsModule {
 		services.AddTransient<Clio.Command.ObjectRights.IRecordRightsActualization, Clio.Command.ObjectRights.RecordRightsActualizationClient>();
 		services.AddTransient<Clio.Command.ObjectRights.IConnectedObjectsResolver, Clio.Command.ObjectRights.ConnectedObjectsResolver>();
 		services.AddTransient<Clio.Command.ObjectRights.IObjectRightsPackageBinder, Clio.Command.ObjectRights.ObjectRightsPackageBinder>();
+		services.AddTransient<Clio.Command.ObjectRights.IUnboundRoleFinder, Clio.Command.ObjectRights.UnboundRoleFinder>();
+		services.AddTransient<Clio.Command.ObjectRights.IOperationPermissionsSwitchStore, Clio.Command.ObjectRights.OperationPermissionsSwitchStore>();
 		services.AddTransient<Clio.Command.Administration.ManageUserCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageRoleCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageAccessCommand>();
@@ -492,6 +494,24 @@ public class BindingsModule {
 		services.AddTransient<SysSettingsCommand>();
 		services.AddTransient<IDownloadSysSettingFileService, DownloadSysSettingFileService>();
 		services.AddTransient<DownloadSysSettingFileCommand>();
+		services.AddTransient<UpdateSysSettingDefinitionCommand>();
+		services.AddTransient<DeleteSysSettingCommand>();
+		services.AddTransient<CreateSubAgentCommand>();
+		services.AddTransient<ModifySubAgentCommand>();
+		services.AddTransient<GetSubAgentCommand>();
+		services.AddTransient<IPrintableFiles, PrintableFiles>();
+		services.AddTransient<IPrintableTemplateUploader, PrintableTemplateUploader>();
+		services.AddTransient<IPrintableTemplateDownloader, PrintableTemplateDownloader>();
+		services.AddTransient<IPrintableReportGenerator, PrintableReportGenerator>();
+		services.AddTransient<UploadPrintableTemplateCommand>();
+		services.AddTransient<DownloadPrintableTemplateCommand>();
+		services.AddTransient<GeneratePrintableCommand>();
+		services.AddTransient<IPackageEditabilityCheck, PackageEditabilityCheck>();
+		services.AddTransient<IPrintableColumnReferenceReader, PrintableColumnReferenceReader>();
+		services.AddTransient<IPrintableBindingReader, PrintableBindingReader>();
+		services.AddTransient<IPrintableColumnCheck, PrintableColumnCheck>();
+		services.AddTransient<IPrintableBinder, PrintableBinder>();
+		services.AddTransient<BindPrintableCommand>();
 		services.AddTransient<BuildInfoCommand>();
 		services.AddTransient<BuildDockerImageCommand>();
 		services.AddTransient<InstallSkillsCommand>();
@@ -589,10 +609,12 @@ public class BindingsModule {
 		services.AddTransient<ILocalizePageService, LocalizePageCommand>();
 		services.AddTransient<LintPageCommand>();
 		services.AddTransient<Clio.Command.Localization.ICreatioCultureCatalog, Clio.Command.Localization.CreatioCultureCatalog>();
+		services.AddTransient<Clio.Command.Localization.IPrimaryCultureReader, Clio.Command.Localization.PrimaryCultureReader>();
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
 		services.AddTransient<IPageBaselineGuard, PageBaselineGuard>();
 		services.AddTransient<IPageLayerInspector, PageLayerInspector>();
+		services.AddTransient<IPageReplacingParentGuard, PageReplacingParentGuard>();
 		// Owns the persisted-resource-key read for one logical page write. Transient is deliberate: the
 		// caching scope is flow-local and STATIC inside the implementation, so the page tools (resolved
 		// from this container) and PageUpdateCommand (resolved from a SEPARATE per-tenant container built
@@ -874,6 +896,7 @@ public class BindingsModule {
 		services.AddTransient<RequestInfoToFileTool>();
 		services.AddTransient<BuildThemeTool>();
 		services.AddTransient<AdviseThemePaletteTool>();
+		services.AddTransient<ResolveColumnTypesTool>();
 		services.AddTransient<ClearThemesCacheTool>();
 		services.AddTransient<ListThemesTool>();
 		services.AddTransient<GetThemeTool>();
@@ -886,6 +909,7 @@ public class BindingsModule {
 		services.AddTransient<SetBackgroundImageTool>();
 		services.AddTransient<SetLogoTool>();
 		services.AddTransient<CheckThemingAccessTool>();
+		services.AddTransient<CheckOperationRightsTool>();
 		services.AddTransient<GetUserCultureTool>();
 		services.AddTransient<GetRecordRightsTool>();
 		services.AddTransient<SetRecordRightsTool>();
@@ -922,6 +946,7 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeEnrichmentBuilder, DataForgeEnrichmentBuilder>();
 		services.AddTransient<IApplicationCreateEnrichmentService, ApplicationCreateEnrichmentService>();
 		services.AddTransient<ISchemaEnrichmentService, SchemaEnrichmentService>();
+		services.AddSingleton<ISchemaSyncBatchJournal, SchemaSyncBatchJournal>();
 		services.AddTransient<ISchemaConvergenceService, SchemaConvergenceService>();
 		// Synchronous backoff for the sync-schemas per-operation transient-retry loop (ENG-93374). The
 		// loop runs inside the per-tenant McpToolExecutionLock where await is illegal, so the delay must
@@ -974,6 +999,7 @@ public class BindingsModule {
 		services.AddTransient<IDataForgeMaintenanceClient, DataForgeMaintenanceClient>();
 		services.AddTransient<IRuntimeEntitySchemaReader, RuntimeEntitySchemaReader>();
 		services.AddTransient<IODataBuildGate, ODataBuildGate>();
+		services.AddTransient<IODataModelFreshnessCheck, ODataModelFreshnessCheck>();
 		services.AddTransient<IEntitySchemaPublisher, EntitySchemaPublisher>();
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
@@ -1024,6 +1050,7 @@ public class BindingsModule {
 		services.AddTransient<CreatioArtifactMergeCommand>();
 		services.AddTransient<DeletePackageCommand>();
 		services.AddTransient<IPackageDeletionPreflight, PackageDeletionPreflight>();
+		services.AddTransient<IApplicationDeletionVerifier, ApplicationDeletionVerifier>();
 		services.AddTransient<GetPkgListCommand>();
 		services.AddTransient<RestoreWorkspaceCommand>();
 		services.AddTransient<CreateWorkspaceCommand>();
@@ -1037,6 +1064,7 @@ public class BindingsModule {
 		services.AddTransient<IDataBindingValueConverter, DataBindingValueConverter>();
 		services.AddTransient<IDataBindingDisplayValueResolver, DataBindingDisplayValueResolver>();
 		services.AddTransient<IDataBindingSnapshotReader, DataBindingSnapshotReader>();
+		services.AddTransient<IBindingBinaryColumnTypeResolver, BindingBinaryColumnTypeResolver>();
 		services.AddTransient<IDataBindingService, DataBindingService>();
 		services.AddTransient<ILookupRegistrationService, LookupRegistrationService>();
 		services.AddTransient<CreateDataBindingCommand>();
@@ -1122,10 +1150,19 @@ public class BindingsModule {
 		services.AddTransient<SetBackgroundImageCommand>();
 		services.AddTransient<SetLogoCommand>();
 		services.AddTransient<CheckThemingAccessCommand>();
+		services.AddTransient<Clio.Command.Rights.CheckOperationRightsCommand>();
 		services.AddTransient<ICreatioRightsClient, CreatioRightsClient>();
+		services.AddTransient<IDataServiceRowReader, DataServiceRowReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesignerClient, Clio.Command.WebServiceDesigner.WebServiceDesignerClient>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesigner, Clio.Command.WebServiceDesigner.WebServiceDesigner>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServicePrefixReader, Clio.Command.WebServiceDesigner.WebServicePrefixReader>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesignerClient, Clio.Command.SubAgentDesigner.SubAgentDesignerClient>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerCache, Clio.Command.SubAgentDesigner.SubAgentCallerCache>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerFinder, Clio.Command.SubAgentDesigner.SubAgentCallerFinder>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCultureResolver, Clio.Command.SubAgentDesigner.SubAgentCultureResolver>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentSaveFollowUp, Clio.Command.SubAgentDesigner.SubAgentSaveFollowUp>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesigner, Clio.Command.SubAgentDesigner.SubAgentDesigner>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentReader, Clio.Command.SubAgentDesigner.SubAgentReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlParser, Clio.Command.WebServiceDesigner.WsdlParser>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlReader, Clio.Command.WebServiceDesigner.WsdlReader>();
 		services.AddTransient<Clio.Common.ObjectRights.IObjectRightsReader, Clio.Common.ObjectRights.RightManagementServiceClient>();
@@ -1291,6 +1328,7 @@ public class BindingsModule {
 		services.AddTransient<IRecordDeletionService, RecordDeletionService>();
 		services.AddTransient<ITriggerSmokeRunner, TriggerSmokeRunner>();
 		services.AddTransient<IPageSmokeRunner, PageSmokeRunner>();
+		services.AddTransient<IPageSmokeModeResolver, PageSmokeModeResolver>();
 		services.AddTransient<RunProcessCommand>();
 		services.AddTransient<ListPrintablesCommand>();
 		services.AddTransient<AddItemCommand>();

@@ -19,8 +19,12 @@ internal interface IEntitySchemaPublisher
 	/// <param name="schemaName">Schema whose changes are being published, used in progress messages.</param>
 	/// <param name="savedContext">What was saved, phrased for the failure message.</param>
 	/// <param name="impact">Whether the saved change alters the published OData contract.</param>
+	/// <param name="deadline">The caller's own time limit, or <see langword="null"/> for none. When given, the
+	/// publish request gets what is left of it after the OData gate, less <paramref name="reserve"/>, and is not sent
+	/// when nothing is left.</param>
+	/// <param name="reserve">The time the caller still needs after the publish (its read-backs).</param>
 	void PublishSavedChanges(RemoteCommandOptions options, string schemaName, string savedContext,
-		ODataContractImpact impact);
+		ODataContractImpact impact, RequestDeadline deadline = null, TimeSpan reserve = default);
 }
 
 /// <inheritdoc />
@@ -41,13 +45,21 @@ internal sealed class EntitySchemaPublisher : IEntitySchemaPublisher
 
 	/// <inheritdoc />
 	public void PublishSavedChanges(RemoteCommandOptions options, string schemaName, string savedContext,
-		ODataContractImpact impact) {
+		ODataContractImpact impact, RequestDeadline deadline = null, TimeSpan reserve = default) {
 		// A rebuild left running by an earlier mutation holds the configuration metadata file open, and a
 		// publish that starts inside that window fails on a sharing violation. Wait it out first.
+		// A caller whose limit is already used up does not start the gate's probes either.
+		ThrowWhenNoTimeLeft(deadline, reserve, schemaName, savedContext);
 		_oDataBuildGate.WaitUntilIdle(options, schemaName);
+		int? timeoutMilliseconds = null;
+		if (deadline is not null) {
+			TimeSpan left = ThrowWhenNoTimeLeft(deadline, reserve, schemaName, savedContext);
+			timeoutMilliseconds = (int)Math.Min(left.TotalMilliseconds,
+				RemoteEntitySchemaDesignerClient.PublishConfigurationTimeoutMs);
+		}
 		Stopwatch stopwatch = Stopwatch.StartNew();
 		try {
-			_client.PublishConfigurationChanges(options);
+			_client.PublishConfigurationChanges(options, timeoutMilliseconds);
 		} catch (Exception exception) {
 			throw new InvalidOperationException(
 				$"Schema '{schemaName}' {savedContext}, but publishing the configuration failed: {exception.Message} " +
@@ -72,5 +84,21 @@ internal sealed class EntitySchemaPublisher : IEntitySchemaPublisher
 				$"Schema '{schemaName}' was published, but {ODataBuildRequestFailedWarningFragment}: " +
 				$"{odataException.Message} It is usable; it may not be reachable over OData until an OData build runs.");
 		}
+	}
+
+	// What is left of the caller's limit for the publish; throws when nothing is.
+	private static TimeSpan ThrowWhenNoTimeLeft(RequestDeadline deadline, TimeSpan reserve, string schemaName,
+		string savedContext) {
+		if (deadline is null) {
+			return TimeSpan.MaxValue;
+		}
+		TimeSpan left = deadline.Remaining - reserve;
+		if (left <= TimeSpan.Zero) {
+			throw new InvalidOperationException(
+				$"Schema '{schemaName}' {savedContext}, but the call's time limit of "
+				+ $"{deadline.Budget.TotalSeconds.ToString("0", CultureInfo.InvariantCulture)} s ran out before the "
+				+ "publish could be sent; the publish was not sent.");
+		}
+		return left;
 	}
 }

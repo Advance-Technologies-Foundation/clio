@@ -45,6 +45,13 @@ internal static class McpToolRegistrySchemaContract {
 	// all carry custom `uri` wording and are genuine fallbacks (issue #965, PR #1396 review).
 	private static readonly string[] EnvironmentRegistrationPropertyNames =
 		["active-environment", "add-from-iis"];
+	// Tools whose call needs at least one of several optional arguments, a rule the SDK-emitted schema cannot
+	// express. The registry-derived contract states it as an any-of with one group per argument, so a caller
+	// reading get-tool-contract learns the rule before the tool refuses the call.
+	private static readonly Dictionary<string, IReadOnlyList<string>> AtLeastOneOfByTool = new(System.StringComparer.Ordinal) {
+		[SetEntitySchemaPropertiesTool.SetEntitySchemaPropertiesToolName] = SetEntitySchemaPropertiesTool.SettablePropertyNames
+	};
+
 	private const string Note =
 		"Auto-generated from the registered MCP tool input schema (the same schema clio-run dispatches against); no curated contract is available for this tool yet.";
 
@@ -66,7 +73,7 @@ internal static class McpToolRegistrySchemaContract {
 
 		string description = tool.ProtocolTool.Description ?? string.Empty;
 		string fullDescription = string.IsNullOrWhiteSpace(description) ? Note : $"{description}\n\n{Note}";
-		ToolInputSchemaContract inputSchema = BuildInputSchema(tool.ProtocolTool.InputSchema);
+		ToolInputSchemaContract inputSchema = WithAtLeastOneOf(toolName, BuildInputSchema(tool.ProtocolTool.InputSchema));
 
 		contract = new ToolContractDefinition(
 			toolName,
@@ -169,6 +176,30 @@ internal static class McpToolRegistrySchemaContract {
 				? ToolContractCatalog.EnvironmentOrExplicitConnectionRequirements()
 				: null;
 		return new ToolInputSchemaContract(required, properties, anyOf);
+	}
+
+	private static ToolInputSchemaContract WithAtLeastOneOf(string toolName, ToolInputSchemaContract inputSchema) =>
+		WithAtLeastOneOf(toolName, inputSchema, AtLeastOneOfByTool);
+
+	/// <summary>
+	/// Adds the at-least-one-of rule <paramref name="rules"/> holds for <paramref name="toolName"/> as an any-of with one
+	/// group per argument; returns <paramref name="inputSchema"/> unchanged for a tool without a rule.
+	/// </summary>
+	/// <exception cref="System.InvalidOperationException">The schema already carries an any-of.</exception>
+	internal static ToolInputSchemaContract WithAtLeastOneOf(
+		string toolName,
+		ToolInputSchemaContract inputSchema,
+		IReadOnlyDictionary<string, IReadOnlyList<string>> rules) {
+		if (!rules.TryGetValue(toolName, out IReadOnlyList<string> names)) {
+			return inputSchema;
+		}
+		// One any-of list is one disjunction; a second rule on the same tool (the connection alternative)
+		// cannot be added to it without changing what both mean.
+		if (inputSchema.AnyOf is not null) {
+			throw new System.InvalidOperationException(
+				$"'{toolName}' already has an any-of, so its at-least-one-of rule cannot be stated in the same list.");
+		}
+		return inputSchema with { AnyOf = [.. names.Select(name => (IReadOnlyList<string>)[name])] };
 	}
 
 	// clio tools that take a single complex args record are emitted by the SDK as a single top-level

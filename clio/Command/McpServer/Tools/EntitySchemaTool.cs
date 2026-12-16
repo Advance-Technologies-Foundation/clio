@@ -270,6 +270,7 @@ public sealed class CreateEntitySchemaTool(
 		spec["default-value"] = column.DefaultValue;
 		spec["default-value-config"] = column.DefaultValueConfig;
 		spec["masked"] = column.Masked;
+		spec["cloneable"] = column.Cloneable;
 		return JsonSerializer.Serialize(spec);
 	}
 }
@@ -522,14 +523,15 @@ public sealed class UpdateEntitySchemaTool(
 		// Checked before the localization contract, which uses the column name as its caption fallback and
 		// would otherwise fail first and blame the caption. `column-name` is optional in the emitted schema on
 		// purpose so its `name` alias stays usable, so this is where "at least one of the two" is enforced.
-		ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
+		string columnName =
+			ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
 		IReadOnlyDictionary<string, string>? titleLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationTitleLocalizations(
 				operation.Action,
 				operation.TitleLocalizations,
 				operation.LegacyTitle,
 				operation.LegacyCaption,
-				operation.ResolveColumnName(),
+				columnName,
 				context);
 		IReadOnlyDictionary<string, string>? descriptionLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationDescriptionLocalizations(
@@ -539,7 +541,7 @@ public sealed class UpdateEntitySchemaTool(
 				context);
 		return new Dictionary<string, object?> {
 			["action"] = operation.Action,
-			["column-name"] = operation.ResolveColumnName(),
+			["column-name"] = columnName,
 			["new-name"] = operation.NewName,
 			["type"] = operation.ResolveType(),
 			[CreateEntitySchemaTool.TitleLocalizationsArgument] = titleLocalizations,
@@ -631,6 +633,15 @@ public sealed class SetEntitySchemaPropertiesTool(
 	internal const string SetEntitySchemaPropertiesToolName = "set-entity-schema-properties";
 
 	/// <summary>
+	/// The MCP arguments that count as a property to set, at least one of which a call must supply
+	/// (<see cref="SetEntitySchemaPropertiesOptions.HasAnyPropertyToSet"/>; a non-empty title-localizations map).
+	/// get-tool-contract advertises them as the tool's any-of, so the contract states the rule the command enforces.
+	/// </summary>
+	internal static readonly IReadOnlyList<string> SettablePropertyNames = [
+		"primary-display-column", "primary-color-column", "title-localizations", "is-db-view", "use-live-editing"
+	];
+
+	/// <summary>
 	/// Sets schema-level properties on a remote entity schema.
 	/// </summary>
 	[McpServerTool(Name = SetEntitySchemaPropertiesToolName, ReadOnly = false, Destructive = true,
@@ -665,8 +676,8 @@ public sealed class SetEntitySchemaPropertiesTool(
 			// properties are saved and published - a success report on a write that ignored part of the request.
 			string? argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(
 				args.ExtensionData,
-				"Valid: environment-name, package-name, schema-name, primary-display-column, "
-				+ "primary-color-column, title-localizations, is-db-view, use-live-editing. Nothing was saved.");
+				$"Valid: environment-name, package-name, schema-name, {string.Join(", ", SettablePropertyNames)}. "
+				+ "Nothing was saved.");
 			if (argumentError is not null) {
 				throw new ArgumentException(argumentError);
 			}
@@ -920,7 +931,9 @@ public abstract record EntitySchemaCreateArgsBase(
 	IEnumerable<CreateEntitySchemaColumnArgs>? Columns = null
 ) {
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption-culture")]
@@ -1067,11 +1080,15 @@ public sealed record CreateEntitySchemaColumnArgs(
 	string? ReferenceSchemaName = null
 ) {
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption")]
-	[property: Description("Legacy scalar caption alias. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar caption, read as the en-US title when neither title-localizations nor title gives one. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when neither title-localizations nor title gives one.")]
 	public string? LegacyCaption { get; init; }
 
 	[property: JsonPropertyName("required")]
@@ -1097,6 +1114,10 @@ public sealed record CreateEntitySchemaColumnArgs(
 	[property: Description("Optional masked flag. Allowed for Text and SecureText columns.")]
 	public bool? Masked { get; init; }
 
+	[property: JsonPropertyName("cloneable")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). A primary key is never copied.")]
+	public bool? Cloneable { get; init; }
+
 	/// <summary>
 	/// Gets whether this entry overrides a lookup column inherited from the parent schema instead of adding a
 	/// new column.
@@ -1106,7 +1127,7 @@ public sealed record CreateEntitySchemaColumnArgs(
 						  Set to true to redirect a Lookup column inherited from the parent schema to another reference
 						  schema instead of adding a new column (e.g. Folder of a BaseItemInFolder child -> ContactFolder).
 						  Send only name, override, reference-schema-name and optionally title-localizations; type,
-						  required, defaults and masked are refused. The parent must be virtual, the schema must not
+						  required, defaults, masked and cloneable are refused. The parent must be virtual, the schema must not
 						  replace its parent, and the target must be a non-virtual schema that inherits from the column's
 						  reference in the parent schema. Omitted or false: a name that matches an inherited column is refused.
 						  """)]
@@ -1118,6 +1139,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("data-value-type")]
 	[property: Description("Alias for type. Accepts the get-app-info read shape (which reports the column type as 'data-value-type').")]
+	[property: McpArgumentAlias("type", McpArgumentAliasAttribute.Accepted,
+		"Read as type; type wins when both are sent.")]
 	public string? DataValueTypeAlias { get; init; }
 
 	/// <summary>
@@ -1126,6 +1149,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("reference-schema")]
 	[property: Description("Alias for reference-schema-name. Accepts the get-app-info read shape (which reports the lookup reference as 'reference-schema').")]
+	[property: McpArgumentAlias("reference-schema-name", McpArgumentAliasAttribute.Accepted,
+		"Read as reference-schema-name; reference-schema-name wins when both are sent.")]
 	public string? ReferenceSchemaAlias { get; init; }
 
 	/// <summary>
@@ -1150,6 +1175,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("is-required")]
 	[property: Description("Alias for required. Accepts the 'is-required' spelling agents commonly send.")]
+	[property: McpArgumentAlias("required", McpArgumentAliasAttribute.Accepted,
+		"Read as required; required wins when both are sent.")]
 	public bool? IsRequiredAlias { get; init; }
 
 	/// <summary>
@@ -1167,6 +1194,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("column-name")]
 	[property: Description("Alias for name. Accepts the get-tool-contract column identity field 'column-name'.")]
+	[property: McpArgumentAlias("name", McpArgumentAliasAttribute.Accepted,
+		"Read as name; name wins when both are sent.")]
 	public string? ColumnNameAlias { get; init; }
 
 	/// <summary>
@@ -1261,7 +1290,7 @@ public abstract record ColumnModificationArgsBase(
 	bool? Indexed = null,
 
 	[property: JsonPropertyName("cloneable")]
-	[property: Description("Set the cloneable flag")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). Omitted on modify: unchanged, so send false when you make a column auto-numbered.")]
 	bool? Cloneable = null,
 
 	[property: JsonPropertyName("track-changes")]
@@ -1314,14 +1343,20 @@ public abstract record ColumnModificationArgsBase(
 ) {
 	[property: JsonPropertyName("title")]
 	[property: Description("Legacy scalar title. For add it is used only as an en-US fallback when title-localizations is omitted; prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read only for action add, as the en-US title when title-localizations has no en-US value; refused for modify and remove.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption")]
 	[property: Description("Legacy scalar caption alias. For add it is used only as an en-US fallback when title-localizations is omitted; prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read only for action add, as the en-US title when neither title-localizations nor title gives one; refused for modify and remove.")]
 	public string? LegacyCaption { get; init; }
 
 	[property: JsonPropertyName("description")]
 	[property: Description("Legacy scalar description. Not accepted by MCP. Use description-localizations instead.")]
+	[property: McpArgumentAlias("description-localizations", McpArgumentAliasAttribute.Rejected,
+		"Refused; send description-localizations.")]
 	public string? LegacyDescription { get; init; }
 
 	/// <summary>
@@ -1337,6 +1372,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("name")]
 	[property: Description("Alias for column-name. Accepts the get-app-info read shape (which reports the column identity as 'name').")]
+	[property: McpArgumentAlias("column-name", McpArgumentAliasAttribute.Accepted,
+		"Read as column-name; column-name wins when both are sent.")]
 	public string? NameAlias { get; init; }
 
 	/// <summary>
@@ -1345,6 +1382,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("data-value-type")]
 	[property: Description("Alias for type. Accepts the get-app-info read shape (which reports the column type as 'data-value-type').")]
+	[property: McpArgumentAlias("type", McpArgumentAliasAttribute.Accepted,
+		"Read as type; type wins when both are sent.")]
 	public string? DataValueTypeAlias { get; init; }
 
 	/// <summary>
@@ -1353,6 +1392,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("reference-schema")]
 	[property: Description("Alias for reference-schema-name. Accepts the get-app-info read shape (which reports the lookup reference as 'reference-schema').")]
+	[property: McpArgumentAlias("reference-schema-name", McpArgumentAliasAttribute.Accepted,
+		"Read as reference-schema-name; reference-schema-name wins when both are sent.")]
 	public string? ReferenceSchemaAlias { get; init; }
 
 	/// <summary>
@@ -1385,6 +1426,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("is-required")]
 	[property: Description("Alias for required. Accepts the 'is-required' spelling agents commonly send.")]
+	[property: McpArgumentAlias("required", McpArgumentAliasAttribute.Accepted,
+		"Read as required; required wins when both are sent.")]
 	public bool? IsRequiredAlias { get; init; }
 
 	/// <summary>

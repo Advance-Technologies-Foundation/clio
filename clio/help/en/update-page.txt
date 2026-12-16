@@ -242,6 +242,11 @@ DESCRIPTION
 	--force, the write proceeds unchecked and the response warns that detection
 	did not run and why.
 
+	A meta.json, or a folder of its .clio-pages tree, that is a symbolic link,
+	junction or other reparse point is not read or rewritten, and neither is a
+	meta.json that is a directory, device, FIFO or empty file; the response warns
+	that detection did not run and names the path.
+
 	With --target-package-uid or --target-schema-uid, the on-disk baseline applies
 	only when the target resolves to the page it was captured for: the same editable
 	schema, or, when get-page recorded no editable schema yet, the same design
@@ -274,6 +279,26 @@ DESCRIPTION
 	schema the baseline recorded as absent (that absence is queried again right
 	before the save, too). --require-checksum cannot be combined with --force.
 	Without it the behaviour above is unchanged.
+
+	GUARDED CREATE OF A REPLACING SCHEMA: --parent-schema-uid,
+	--parent-package-name and --parent-checksum, together with
+	--target-package-uid, create the replacing schema of the page in that package
+	only while the layer it replaces - the top layer of the page - is still that
+	UId in that package with that checksum (take it from get-page --schema-uid
+	--package-name), and the target package depends on that package, directly or
+	through other packages. Otherwise the write is refused
+	with a conflict and nothing is written: "parent-changed" (another layer, or
+	the target package does not depend on the parent's package or its
+	dependencies cannot be read; then targetPackageName names it),
+	"parent-checksum-mismatch", "parent-checksum-unavailable" (a blank or
+	unreadable checksum refuses: the check fails closed), or
+	"schema-created-externally" (the target package already holds a layer; a
+	guarded create never writes into an existing schema). The parent and the
+	absence of a layer in the target package are read again right before the
+	save (conflictGuarantee "parent-checked"); this is NOT atomic. The response
+	names the created layer: savedSchemaUId, savedPackageUId, savedPackageName and
+	newChecksum. The three arguments go together and cannot be combined with
+	--target-schema-uid, --expected-checksum or --force.
 
 	WRITE MODES:
     --mode replace (default) saves the body verbatim. --mode append loads the
@@ -480,6 +505,18 @@ OPTIONS
     --remove-resources                 JSON array of resource keys to remove
                                        from the page's own localizableStrings;
                                        requires --expected-checksum
+
+    --parent-schema-uid                Guarded create: UId of the layer the new
+                                       replacing schema replaces. Needs
+                                       --parent-package-name, --parent-checksum
+                                       and --target-package-uid
+
+    --parent-package-name              Guarded create: package that stores the
+                                       replaced layer
+
+    --parent-checksum                  Guarded create: SysSchema checksum the
+                                       replaced layer must still have; a blank
+                                       or unreadable checksum refuses the create
 
     --uri                    -u       Application uri
 

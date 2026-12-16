@@ -197,6 +197,87 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("An ordinary Guid column that becomes the key, because the old key is removed, stops being copied.")]
+	public void ModifyColumn_TurnsTheCopyFlagOff_WhenAColumnBecomesTheKey() {
+		// Arrange
+		EntitySchemaColumnDto newKey = CreateGuidColumn("UsrKey", NameColumnUId);
+		newKey.IsValueCloneable = true;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), newKey]);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "remove", ColumnName = "Id"
+		});
+
+		// Assert
+		_savedSchema.PrimaryColumn.Name.Should().Be("UsrKey", because: "the remaining Guid column becomes the key");
+		_savedSchema.Columns.Single().IsValueCloneable.Should().BeFalse(
+			because: "a copied primary key would collide with the original record");
+	}
+
+	[TestCase(false, null, false, false)]
+	[TestCase(true, null, true, true)]
+	[TestCase(true, false, false, false)]
+	[TestCase(false, true, false, true)]
+	[Description("A modify keeps the stored copy flag unless the call names it, also when the new default would make a new column uncopied.")]
+	public void ModifyColumn_KeepsTheStoredCopyFlag_UnlessRequested(bool stored, bool? requested, bool autoNumbered,
+		bool expected) {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrField", NameColumnUId);
+		column.IsValueCloneable = stored;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "modify",
+			ColumnName = "UsrField",
+			Title = "Renamed",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(saved => saved.UId == NameColumnUId).IsValueCloneable.Should().Be(expected,
+			because: "the default for a new column must not touch one that already exists");
+	}
+
+	[TestCase(null, false, true)]
+	[TestCase(false, false, false)]
+	[TestCase(null, true, false)]
+	[TestCase(true, true, true)]
+	[Description("An added column keeps Creatio's default, a value that is copied with the record, unless the call says otherwise; an auto-numbered one is not copied unless asked.")]
+	public void ModifyColumn_SetsTheCopyFlagOfAnAddedColumn(bool? requested, bool autoNumbered, bool expected) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "add",
+			ColumnName = "UsrField",
+			Type = "Text",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(column => column.Name == "UsrField").IsValueCloneable.Should().Be(expected,
+			because: "the designer service stores the flag as it is sent, so it must be right here");
+	}
+
+	[Test]
 	[Description("REFUSES an add whose column name already exists on the COMPILED schema but not in this package's layer of it: another package contributes it, and a duplicate member breaks code generation for that schema across the whole environment rather than only for this package.")]
 	public void ModifyColumn_RefusesAdd_WhenAnotherPackageAlreadyContributesTheName() {
 		// Arrange — this package's design layer knows only Id; the merged runtime schema carries UsrColumn40

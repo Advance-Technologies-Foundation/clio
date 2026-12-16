@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Common;
 using Clio.Package;
@@ -219,8 +220,8 @@ public sealed class PackageDataBindingWriterReSaveTests {
 			new StoredBindingColumn(Guid.Empty, "Name", false, true)]);
 
 		// Act
-		_sut.ResaveBinding(Package, "UsrStatus", "UsrStatus", BuildSchema("Id", "Name"), [RowId], BindingUId,
-			shape);
+		_sut.ResaveBinding(Package, "UsrStatus", new DataBindingContent("UsrStatus", BuildSchema("Id", "Name"), [RowId]),
+			BindingUId, shape);
 
 		// Assert
 		SelectBodies().Should().BeEmpty(because: "the caller already read the stored shape");
@@ -276,6 +277,71 @@ public sealed class PackageDataBindingWriterReSaveTests {
 		ColumnFlags(SavedBody(), "Name").Should().Be((false, false), because: "a new binding marks nothing");
 	}
 
+	[Test]
+	[Description("Reads the data-value type each stored binding column carries, so a re-save can send a stored File column back with its own type.")]
+	public void ReadStoredShape_Should_Read_The_Stored_Data_Value_Type() {
+		// Arrange
+		Guid fileTypeUId = Guid.Parse("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e");
+		StoreBinding(installType: 0, Column("Id", isKey: true),
+			JsonSerializer.Serialize(new Dictionary<string, object> {
+				["ColumnUId"] = Guid.Parse("00000000-0000-0000-0000-0000000000b1"),
+				["ColumnName"] = "File",
+				["IsKey"] = false,
+				["IsForceUpdate"] = false,
+				["DataValueTypeUId"] = fileTypeUId
+			}));
+
+		// Act
+		StoredBindingShape shape = _sut.ReadStoredShape(Package, BindingUId);
+
+		// Assert
+		SelectBodies().Should().Contain(body => body.Contains("\"SysPackageSchemaDataColumn\"") && body.Contains("DataValueTypeUId"),
+			because: "the column read selects the stored data-value type");
+		shape.Columns.Single(column => column.Name == "File").DataValueTypeUId.Should().Be(fileTypeUId,
+			because: "the stored type is carried with the stored column");
+	}
+
+	[TestCase("ba40cfc5-f554-4c26-8f57-1bb29cf43c4e", "ba40cfc5-f554-4c26-8f57-1bb29cf43c4e", TestName = "Decided File type is sent")]
+	[TestCase(null, "b7342b7a-5dde-40de-aa7c-24d2a57b3202", TestName = "Undecided binary column is sent as Binary")]
+	[Description("Sends the type identifier the caller decided for a binary column, and Binary, the map default, when none was decided.")]
+	public void SaveBinding_Should_Send_The_Decided_Type_Of_A_Binary_Column(string? decidedTypeUId, string expectedTypeUId) {
+		// Arrange
+		DataBindingSchemaColumn idColumn = new(Guid.Parse("00000000-0000-0000-0000-0000000000a0"), "Id", 0, null);
+		DataBindingSchemaColumn fileColumn = new(Guid.Parse("00000000-0000-0000-0000-0000000000a1"), "File", 13, null,
+			decidedTypeUId is null ? null : Guid.Parse(decidedTypeUId));
+		DataBindingDbSchema schema = new(Guid.Parse("2d07fd0e-2ca4-4d20-93b4-eb5a795ea03f"), "SysReportTemplate",
+			["Id", "File"], [idColumn, fileColumn]);
+
+		// Act
+		_sut.SaveBinding(Package, "SysReportTemplate_Contract", "SysReportTemplate", schema, [RowId]);
+
+		// Assert
+		using JsonDocument document = JsonDocument.Parse(SavedBody());
+		document.RootElement.GetProperty("columns").EnumerateArray()
+			.Single(column => column.GetProperty("name").GetString() == "File")
+			.GetProperty("dataValueTypeUId").GetGuid().Should().Be(Guid.Parse(expectedTypeUId),
+				because: "runtime 13 cannot tell File from Binary, so the caller's decision wins");
+	}
+
+	[Test]
+	[Description("Surfaces the message of a successful save that carries an ErrorInfo as a warning, and returns the identifier of the saved binding.")]
+	public void SaveBinding_Should_Warn_With_The_Platform_Message_Of_A_Successful_Save() {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true,"errorInfo":{"message":"The record is already bound in package Other."}}""");
+
+		// Act
+		Guid savedUId = _sut.SaveBinding(Package, "UsrStatus", "UsrStatus", BuildSchema("Id", "Name"), [RowId]);
+
+		// Assert
+		_logger.Received(1).WriteWarning(Arg.Is<string>(message =>
+			message.Contains("already bound in package Other") && message.Contains("UsrStatus")));
+		using JsonDocument document = JsonDocument.Parse(SavedBody());
+		document.RootElement.GetProperty("uId").GetGuid().Should().Be(savedUId,
+			because: "the caller reads the saved binding back by the identifier the save used");
+	}
+
 	private string RouteSelect(string body) =>
 		body.Contains("\"SysPackageSchemaDataColumn\"") ? _columnResponse : _registrationResponse;
 
@@ -299,6 +365,57 @@ public sealed class PackageDataBindingWriterReSaveTests {
 		PostBodies(SaveSchemaUrl)
 			.Should().ContainSingle(because: "one SaveBinding call posts one SaveSchema request")
 			.Subject;
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A read the site refuses throws, with a call's options and without: taken for a binding without rows, it would let a re-save drop every row the binding holds.")]
+	public void FetchBoundRows_ShouldThrow_WhenTheSiteRefusesTheRead(bool bounded) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":false,"errorInfo":{"message":"Access denied"}}""");
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(Guid.NewGuid(), bounded ? new CreatioRequestOptions() : null);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "nothing is known about the rows")
+			.WithMessage("*Access denied*", because: "the reason reaches the caller");
+	}
+
+	[TestCase("""{"Message":"An error has occurred."}""")]
+	[TestCase("")]
+	[Description("An answer that neither confirms the read nor carries rows throws and names the binding: it proves nothing about the rows the binding holds.")]
+	public void FetchBoundRows_ShouldThrow_WhenTheAnswerDoesNotConfirmTheRead(string answer) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "an unread binding is not an empty one")
+			.WithMessage($"*{BindingUId}*", because: "the user has to know which binding can't be read");
+	}
+
+	[TestCase("""{"success":true}""")]
+	[TestCase("""{"success":true,"items":"[]"}""")]
+	[TestCase("""{"items":[]}""")]
+	[Description("An answer that confirms the read without rows is an empty binding.")]
+	public void FetchBoundRows_ShouldReturnNoRows_WhenTheBindingIsEmpty(string answer) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		List<Dictionary<string, JsonNode>> rows = _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		rows.Should().BeEmpty(because: "the site answered and the binding stores nothing");
+	}
 
 	private string[] PostBodies(string url) =>
 		_applicationClient.ReceivedCalls()

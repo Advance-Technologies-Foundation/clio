@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 
 namespace Clio.Common;
@@ -29,16 +30,18 @@ internal static class DataServiceResponse {
 	/// any other write.
 	/// </param>
 	/// <exception cref="InvalidOperationException">Thrown as by the body check, or for a non-2xx status.</exception>
+	/// <exception cref="NoServiceVerdictException">Thrown when the answer does not say whether the service carried the
+	/// request out; every other failure is a refusal.</exception>
 	internal static void ThrowIfUnsuccessful(SiteHttpResponse answer, string operationName,
 		int? soleWriteAttempts = null) {
 		ArgumentNullException.ThrowIfNull(answer);
 		try {
 			if (answer.IsKnownFailureStatus && !IsServiceEnvelope(answer.Body)) {
-				throw new InvalidOperationException(DescribeFailureStatus(answer, operationName));
+				throw FailureStatusException(answer, operationName);
 			}
 			ThrowIfUnsuccessful(answer.Body, operationName);
 			if (answer.IsKnownFailureStatus) {
-				throw new InvalidOperationException(DescribeFailureStatus(answer, operationName));
+				throw FailureStatusException(answer, operationName);
 			}
 		}
 		catch (InvalidOperationException) {
@@ -56,7 +59,7 @@ internal static class DataServiceResponse {
 	/// Throws when the response envelope reports failure, naming <paramref name="operationName"/> and the
 	/// server's message. An absent body is accepted, as is an envelope carrying no <c>success</c> flag at all.
 	/// Everything that leaves the outcome undetermined is a failure: a non-empty body that is not JSON (an
-	/// authentication redirect, an error page) means the request never reached the service, and a
+	/// authentication redirect, an error page) proves nothing about the request, and a
 	/// <c>success</c> flag that is present but not a true/false value means the envelope cannot be read.
 	/// Accepting either would report a write that did not happen as done.
 	/// </summary>
@@ -66,6 +69,7 @@ internal static class DataServiceResponse {
 	/// Thrown when the envelope reports failure, when the body is not an envelope at all, or when its
 	/// <c>success</c> flag cannot be read as a true/false value.
 	/// </exception>
+	/// <exception cref="NoServiceVerdictException">The last two of these: they carry no verdict of the service.</exception>
 	internal static void ThrowIfUnsuccessful(string response, string operationName) {
 		if (string.IsNullOrWhiteSpace(response)) {
 			return;
@@ -76,17 +80,17 @@ internal static class DataServiceResponse {
 			document = JsonDocument.Parse(response);
 		}
 		catch (JsonException exception) {
-			throw new InvalidOperationException(
+			throw new NoServiceVerdictException(
 				$"{operationName} failed: the environment answered with a body that is not a service response " +
-				"(an authentication redirect or an error page), so the request never reached the service.",
+				"(an authentication redirect or an error page), so whether the request reached the service is unknown.",
 				exception);
 		}
 
 		using (document) {
 			if (document.RootElement.ValueKind is not JsonValueKind.Object) {
-				throw new InvalidOperationException(
+				throw new NoServiceVerdictException(
 					$"{operationName} failed: the environment answered with a bare JSON value rather than a service " +
-					"response envelope, so the request never reached the service.");
+					"response envelope, so whether the request reached the service is unknown.");
 			}
 			if (!document.RootElement.TryGetProperty("success", out JsonElement successElement)) {
 				return;
@@ -95,7 +99,7 @@ internal static class DataServiceResponse {
 				return;
 			}
 			if (successElement.ValueKind is not JsonValueKind.False) {
-				throw new InvalidOperationException(
+				throw new NoServiceVerdictException(
 					$"{operationName} failed: the environment answered with a 'success' flag that is not a " +
 					"true/false value, so whether the write reached the service cannot be determined.");
 			}
@@ -116,6 +120,55 @@ internal static class DataServiceResponse {
 		}
 	}
 
+	/// <summary>
+	/// Reads the warning a service puts in a successful envelope: <c>success</c> true with a non-empty
+	/// <c>errorInfo.message</c>. The binding save answers this way when it accepts a row that another package also binds.
+	/// </summary>
+	/// <param name="response">The raw response body of a call that <see cref="ThrowIfUnsuccessful(string,string)"/>
+	/// already accepted.</param>
+	/// <returns>The warning text, or <see langword="null"/> when the envelope carries none or is not an envelope.</returns>
+	internal static string? ReadSuccessWarning(string? response) {
+		if (string.IsNullOrWhiteSpace(response)) {
+			return null;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(response);
+			JsonElement root = document.RootElement;
+			if (root.ValueKind is not JsonValueKind.Object
+				|| !root.TryGetProperty("success", out JsonElement success) || success.ValueKind is not JsonValueKind.True
+				|| !root.TryGetProperty("errorInfo", out JsonElement errorInfo) || errorInfo.ValueKind is not JsonValueKind.Object
+				|| !errorInfo.TryGetProperty("message", out JsonElement message) || message.ValueKind is not JsonValueKind.String) {
+				return null;
+			}
+			string? text = message.GetString();
+			return string.IsNullOrWhiteSpace(text) ? null : text;
+		}
+		catch (JsonException) {
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// Whether <paramref name="response"/> says if the request succeeded: a JSON object with a true/false
+	/// <c>success</c>, in any letter case. An answer without one is not the service's verdict.
+	/// </summary>
+	/// <param name="response">The raw response body.</param>
+	internal static bool StatesSuccess(string? response) {
+		if (string.IsNullOrWhiteSpace(response)) {
+			return false;
+		}
+		try {
+			using JsonDocument document = JsonDocument.Parse(response.TrimStart('\uFEFF'));
+			return document.RootElement.ValueKind is JsonValueKind.Object
+				&& document.RootElement.EnumerateObject().Any(property =>
+					property.Name.Equals("success", StringComparison.OrdinalIgnoreCase)
+					&& property.Value.ValueKind is JsonValueKind.True or JsonValueKind.False);
+		}
+		catch (JsonException) {
+			return false;
+		}
+	}
+
 	private static string BuildProtectedObjectGuidance(string errorMessage) {
 		if (errorMessage is null
 			|| !errorMessage.Contains("does not have permissions for the", StringComparison.OrdinalIgnoreCase)) {
@@ -128,6 +181,13 @@ internal static class DataServiceResponse {
 			+ "unaffected. For record-level access rights use the set-record-rights tool (it goes through the "
 			+ "native RightsService instead). For object operation rights (SysEntitySchemaOperationRight) use the "
 			+ "set-object-rights tool, which goes through the native Object permissions service instead.";
+	}
+
+	private static InvalidOperationException FailureStatusException(SiteHttpResponse answer, string operationName) {
+		string message = DescribeFailureStatus(answer, operationName);
+		return answer.IsRefusedWithoutProcessing
+			? new InvalidOperationException(message)
+			: new NoServiceVerdictException(message);
 	}
 
 	private static string DescribeFailureStatus(SiteHttpResponse answer, string operationName) {

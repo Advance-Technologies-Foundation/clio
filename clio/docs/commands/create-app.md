@@ -51,7 +51,7 @@ clio create-app [options]
 ## Options
 
 ```bash
---name                           Application display name. Required.
+--name                           Application display name, 3 to 100 characters. Required.
 
 --code                           Application code. clio reads SchemaNamePrefix
                                  from the environment and applies it
@@ -113,6 +113,7 @@ clio create-app --name "Orders" --code OrdersApp --template-code AppFreedomUI --
 ## Notes
 
 - --name, --code, and --template-code are required.
+- --name must be 3 to 100 characters after trimming, the range Creatio accepts. Any other length is refused before clio contacts the environment.
 - The active `SchemaNamePrefix` system setting is read from the target environment and prepended to the code automatically. The default prefix is `Usr`. Passing the full prefixed code (e.g. `UsrOrdersApp`) also works — the prefix is not duplicated.
 - --icon-background must be one of the Freedom UI palette colors when provided; a random palette color is assigned when omitted.
 - When --icon-id is omitted the command does not assign an icon automatically.
@@ -120,6 +121,7 @@ clio create-app --name "Orders" --code OrdersApp --template-code AppFreedomUI --
 - --entity-schema-name maps to the CreateApp `optionalTemplateData` payload: clio always sends `useExistingEntitySchema: true` alongside `entitySchemaName`, so the "both fields or neither" rule of the underlying service cannot be violated from the CLI. The entity must already exist in the environment before the call — create-app does not create it, and a missing entity fails server-side.
 - --app-section-description maps to `optionalTemplateData.appSectionDescription` and is independent of --entity-schema-name. When neither option is passed clio sends an empty `optionalTemplateData`, exactly as before these options existed.
 - `useAIContentGeneration` is deliberately not exposed: it is rejected by the MCP `create-app` tool as well.
+- The MCP `create-app` tool also accepts `resolve-only: true`. It runs the same checks and code rules as a real create (name length, icon background, the name's script against the profile culture), reads only the `SchemaNamePrefix` system setting and the profile culture, and returns the code and name it would create as `resolved-code` and `resolved-name`. Nothing is created; a refusal is the one a real create would give.
 - The two application commands use different endpoints, which explains their different timing and options: create-app posts to `ServiceModel/AppInstallerService.svc/CreateApp` (the platform's application generator), while create-app-section posts to `DataService/json/SyncReply/InsertQuery` (a direct insert into the section tables) and therefore accepts no template arguments.
 - --name and --description must be in the connected user's profile language. The application name is localized server-side under the profile, so a value whose script does not match a Latin-script profile (for example Cyrillic under an `en-US` profile) is rejected with an actionable error.
 - After the application is created, clio calls `ConfigurationDataService/GetData` with `forceGet = true` in the same Creatio session. That clears the session's cached module structure and its workplace and section caches, so the new section appears in the menu that session reads without clearing Redis or logging anyone out. Other sessions keep the old menu: an open browser tab clears its own cache only when it receives the `ConfigurationStructureChanged` websocket message, so a tab that was not connected at that moment keeps the old menu across reloads, and other API sessions keep it until they clear it or their session ends. On success the command prints, and the MCP response carries as `next-step`, the call that fixes such a tab: run `fetch('<GetData URL>', {method:'POST', headers:{'Content-Type':'application/json', BPMCSRF:document.cookie.match(/BPMCSRF=([^;]+)/)[1]}, body:'true'})` in the developer console of that tab, then reload it; the URL is the environment's own `ConfigurationDataService/GetData` URL. Never clear Redis for this: it logs out every user. A failed clear does not fail the command: it is reported as a warning (printed after the package name; `warnings` in the MCP `create-app` response).

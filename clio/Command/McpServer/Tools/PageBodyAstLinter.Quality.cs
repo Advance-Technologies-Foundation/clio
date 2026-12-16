@@ -210,17 +210,18 @@ internal static partial class PageBodyAstLinter {
 		IReadOnlyDictionary<string, NumericBinding> NumericNames);
 
 	// A name bound to a number (`const EQUAL = 3`) holds `Value`; one bound to a table of numbers
-	// (`const WIRE = { Equal: 3 }`, also through `Object.freeze(...)`) holds `Table`.
-	private sealed record NumericBinding(double? Value, IReadOnlyDictionary<string, double> Table);
+	// (`const WIRE = { Equal: 3 }`, also through `Object.freeze(...)`) holds `Table`, whose entries are numbers or
+	// tables of numbers themselves.
+	private sealed record NumericBinding(double? Value, IReadOnlyDictionary<string, NumericBinding> Table);
 
 	// The number a comparison code stands for when the source binds it to one: a name, or `table.member` /
-	// `table["member"]` of a local table. `Text` is how the code reads it.
+	// `table["member"]` of a local table, nested to any depth. `Text` is how the code reads it.
 	private readonly record struct HeldNumber(string Text, double Value, bool FromTable);
 
 	// The names a source binds to a number or to a table holding numbers, collected by one walk. Scope is not
-	// tracked, so only a name with ONE binding in the source counts: a `const` declared once and never assigned.
-	// A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured name),
-	// declared with `let`/`var`, or assigned (also a table's member, `WIRE.Equal = …`) is not read as a number.
+	// tracked, so only a name with ONE binding in the source counts: a `const`, `let` or `var` declared once and never
+	// written. A name bound anywhere else too (a second declaration, a parameter, a function name, a destructured
+	// name), assigned or incremented (also a table's member, `WIRE.Equal = …`, `WIRE.Equal++`) is not read as a number.
 	private static Dictionary<string, NumericBinding> NumericBindings(Node root) {
 		NumericBindingScan scan = new();
 		CollectNumericBindings(root, scan, depth: 0);
@@ -236,17 +237,24 @@ internal static partial class PageBodyAstLinter {
 	}
 
 	// Every binding counts toward `Declared`: a declarator (also destructured), a function's name and parameters, and a
-	// catch parameter. An assignment marks its target names as reassigned, and `table.key = …` marks the table.
+	// catch parameter. An assignment, `++`/`--` or a for-in/for-of head without a declaration marks its target names as
+	// reassigned (see MarkWritten).
 	private static void CollectNumericBindings(Node node, NumericBindingScan scan, int depth) {
 		if (node is null || depth > MaxAstDepth) {
 			return;
 		}
 		switch (node) {
-			case AssignmentExpression {Left: MemberExpression {Object: Identifier {Name: var table}}}:
-				scan.Reassigned.Add(table);
-				break;
 			case AssignmentExpression assignment:
-				VisitBindingNames(assignment.Left, name => scan.Reassigned.Add(name), depth: 0);
+				MarkWritten(assignment.Left, scan);
+				break;
+			case UpdateExpression update:
+				MarkWritten(update.Argument, scan);
+				break;
+			case ForInStatement {Left: not VariableDeclaration} forIn:
+				MarkWritten(forIn.Left, scan);
+				break;
+			case ForOfStatement {Left: not VariableDeclaration} forOf:
+				MarkWritten(forOf.Left, scan);
 				break;
 			case CatchClause {Param: not null} catchClause:
 				CountBindings(catchClause.Param, scan);
@@ -268,23 +276,62 @@ internal static partial class PageBodyAstLinter {
 		}
 	}
 
+	// The names a write target changes: a name, and for a member write (`WIRE.Equal`, `WIRE[key]`, `WIRE.A.B`) the name
+	// at the root of the chain, also where it sits inside a destructuring target (`[WIRE.Equal] = …`).
+	private static void MarkWritten(Node target, NumericBindingScan scan, int depth = 0) {
+		if (target is null || depth > MaxAstDepth) {
+			return;
+		}
+		switch (target) {
+			case Identifier {Name: var name}:
+				scan.Reassigned.Add(name);
+				break;
+			case MemberExpression member:
+				Node root = member;
+				while (root is MemberExpression chain) {
+					root = chain.Object;
+				}
+				if (root is Identifier {Name: var rootName}) {
+					scan.Reassigned.Add(rootName);
+				}
+				break;
+			case ObjectPattern objectPattern:
+				foreach (Node property in objectPattern.Properties) {
+					MarkWritten(property is Property {Value: not null} keyed ? keyed.Value : property, scan, depth + 1);
+				}
+				break;
+			case ArrayPattern arrayPattern:
+				foreach (Node element in arrayPattern.Elements) {
+					MarkWritten(element, scan, depth + 1);
+				}
+				break;
+			case AssignmentPattern assignmentPattern:
+				MarkWritten(assignmentPattern.Left, scan, depth + 1);
+				break;
+			case RestElement restElement:
+				MarkWritten(restElement.Argument, scan, depth + 1);
+				break;
+		}
+	}
+
 	private static void CountBindings(Node pattern, NumericBindingScan scan) =>
 		VisitBindingNames(pattern, name => scan.Declared[name] = scan.Declared.GetValueOrDefault(name) + 1, depth: 0);
 
 	private static void CountDeclaration(VariableDeclaration declaration, NumericBindingScan scan) {
 		foreach (VariableDeclarator declarator in declaration.Declarations) {
 			CountBindings(declarator.Id, scan);
-			if (declaration.Kind == VariableDeclarationKind.Const && declarator.Id is Identifier {Name: var name}
-				&& declarator.Init is { } init && NumericBindingOf(FrozenArgument(init)) is { } binding) {
+			if (declarator.Id is Identifier {Name: var name}
+				&& declarator.Init is { } init && NumericBindingOf(init, depth: 0) is { } binding) {
 				scan.Names[name] = binding;
 			}
 		}
 	}
 
-	private static NumericBinding NumericBindingOf(Node value) =>
-		value switch {
+	private static NumericBinding NumericBindingOf(Node value, int depth) =>
+		FrozenArgument(value) switch {
 			Literal {Value: double number} => new NumericBinding(number, null),
-			ObjectExpression table when NumericTable(table) is { Count: > 0 } codes => new NumericBinding(null, codes),
+			ObjectExpression table when depth <= MaxAstDepth && NumericTable(table, depth) is { Count: > 0 } codes =>
+				new NumericBinding(null, codes),
 			_ => null
 		};
 
@@ -295,11 +342,17 @@ internal static partial class PageBodyAstLinter {
 			Arguments: [var frozen]
 		} ? frozen : init;
 
-	private static Dictionary<string, double> NumericTable(ObjectExpression table) {
-		Dictionary<string, double> codes = new(StringComparer.Ordinal);
-		foreach (Property property in table.Properties.OfType<Property>()) {
-			if (property.Value is Literal {Value: double code} && TableKeyOf(property) is { } key) {
+	// The entries are read in source order, as JavaScript builds the object: a later entry replaces an earlier one of the
+	// same key, and a spread or a computed key can replace any entry before it.
+	private static Dictionary<string, NumericBinding> NumericTable(ObjectExpression table, int depth) {
+		Dictionary<string, NumericBinding> codes = new(StringComparer.Ordinal);
+		foreach (Node entry in table.Properties) {
+			if (entry is not Property property || TableKeyOf(property) is not { } key) {
+				codes.Clear();
+			} else if (NumericBindingOf(property.Value, depth + 1) is { } code) {
 				codes[key] = code;
+			} else {
+				codes.Remove(key);
 			}
 		}
 		return codes;
@@ -316,18 +369,26 @@ internal static partial class PageBodyAstLinter {
 		if (names is null) {
 			return null;
 		}
-		if (value is Identifier {Name: var name}) {
-			return names.TryGetValue(name, out NumericBinding binding) && binding.Value is { } number
-				? new HeldNumber(name, number, FromTable: false)
-				: null;
+		Stack<string> keys = new();
+		Node root = value;
+		while (root is MemberExpression member) {
+			if (MemberKey(member) is not { } key) {
+				return null;
+			}
+			keys.Push(key);
+			root = member.Object;
 		}
-		if (value is MemberExpression {Object: Identifier {Name: var tableName}} member
-			&& MemberKey(member) is { } key
-			&& names.TryGetValue(tableName, out NumericBinding table)
-			&& table.Table is not null && table.Table.TryGetValue(key, out double code)) {
-			return new HeldNumber(tableName + "." + key, code, FromTable: true);
+		if (root is not Identifier {Name: var name} || !names.TryGetValue(name, out NumericBinding binding)) {
+			return null;
 		}
-		return null;
+		foreach (string key in keys) {
+			if (binding.Table is null || !binding.Table.TryGetValue(key, out binding)) {
+				return null;
+			}
+		}
+		return binding.Value is { } number
+			? new HeldNumber(string.Join('.', keys.Prepend(name)), number, FromTable: keys.Count > 0)
+			: null;
 	}
 
 	// `a.b` -> `b`, `a["b"]` -> `b`; null for a computed key that is not a string or number literal.

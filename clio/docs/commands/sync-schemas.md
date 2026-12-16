@@ -11,8 +11,102 @@ compared to calling each operation individually.
 `sync-schemas` is long-running and streams `notifications/progress` while it works: a per-operation
 stage marker (`"<i>/<n>: <op> <schema>"`) is pushed before each operation (and before its seed step),
 plus a fixed-cadence keep-alive beat (default 15 s, overridable via
-`CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS`). A progress notification is **not** a timeout — await
-completion and do not retry or fall back on a perceived client timeout.
+`CLIO_MCP_HEARTBEAT_INTERVAL_SECONDS`). A progress notification is **not** a timeout — do not retry
+or fall back on a perceived client timeout.
+
+Each publish takes 25-45 s, and the batch ends with the OData model check (below), so a batch often
+runs past the 60 s some MCP clients wait for one call. When the MCP response deadline passes (45 s by
+default, `CLIO_MCP_RESPONSE_DEADLINE_SECONDS`), the call answers **in progress** and the batch goes on
+in clio under the environment's lock:
+
+```json
+{"success": false, "results": [], "in-progress": "IN PROGRESS — sync-schemas on 'dev' is still running: ..."}
+```
+
+Until it finishes, every clio call to that environment waits. Wait the time the note names, then
+submit the same batch once more, unchanged. It is not applied again: the call waits for the first run
+(up to the response deadline, then it answers `in-progress` again) and answers that run's result, with
+every operation's result, `odata-model` and any OData warning, and an `earlier-run` note saying so.
+Seed rows without a `Name` or an `Id` are therefore inserted once.
+
+```json
+{"success": true, "results": [...], "earlier-run": "ALREADY RAN — this same batch already ran (started ... UTC, finished ... UTC); this is its stored result, and this call applied nothing. To apply the same batch again on purpose, send it with run-again: true."}
+```
+
+The same batch means the same site and user the environment resolves to, and the same environment name,
+package and operations, as clio read them. A changed batch is a new run. clio keeps a run's result for
+24 hours, in a file under the clio home folder that only your user can read, so a clio process started
+after the one that ran the batch still answers it. The file holds the run's state and result, never
+credentials.
+
+clio cannot tell an answer that reached the caller from one that was lost on the way, so the same batch
+sent again within those 24 hours answers the stored result, a failure included, even after a caller got
+it, and applies nothing. To apply the same batch again on purpose, for example after a failure the
+`resume-plan` describes, send it with `"run-again": true`. While the same batch still runs, `run-again`
+waits for that run instead of starting a second one.
+
+When the clio process that ran the batch stopped before it recorded a result (for example, the MCP
+server was restarted), the repeated call applies nothing and answers:
+
+```json
+{"success": false, "results": [], "outcome-unknown": "OUTCOME UNKNOWN — the same sync-schemas batch on 'dev' started at ..."}
+```
+
+Which operations that run applied is unknown. Read what the batch names, then send what is still
+missing, or the same batch with `"run-again": true`; the same batch without it answers this note again.
+
+## OData model check
+
+Publishing a schema change only **queues** the OData rebuild (`RunODataBuild`); OData keeps serving
+the old model until that background build finishes, so an `odata-read` or `odata-create` that names a
+new column fails meanwhile. So before it answers, `sync-schemas` reads OData for what the batch's
+successful operations name — a new schema with its columns, an added or a renamed column:
+
+```
+GET odata/<Entity>?$select=Id,<new columns>&$top=0
+```
+
+A lookup column is selected as `<Name>Id`; binary columns, virtual entities and DB-view entities are
+not probed; a later rename or remove in the same batch replaces or drops the earlier name. The probes
+come from the batch itself, so a re-submitted batch checks the same columns.
+
+- **A call whose operations changed the OData model** (created, reconciled, or an applied add, remove,
+  rename or retype) repeats the read every 5 s for at most 90 s, every request included. Where the
+  platform has `IsODataBuildRunning`, the read is skipped while a build is reported running; platforms
+  without it (8.3.4 answers 404) rely on the read alone. Once 45 s have passed with the model still
+  stale, one more `RunODataBuild` is requested, also between the reads of one long round.
+- **A call that changed nothing OData sees** — a re-submit whose operations replay as
+  `already-satisfied` — reads OData once, requests one more `RunODataBuild` when the model is still
+  stale, and answers at once: the read and the request together take at most 20 s.
+
+A read the site refuses (401/403), answers at once with no body or answers with something that is not
+OData is reported in `unreachable` at once: that is an access or connection problem, not a stale
+model. A read that used its whole timeout counts as stale (a slow site during the build). A
+same-name type or reference change cannot be confirmed by a read (the old model selects the column
+too), so it is listed in `unverified` and keeps `confirmed` false. A caption, description, default or
+required-flag change does not alter the OData model and is not checked.
+
+The reply reports the check in `odata-model`:
+
+```json
+"odata-model": {
+  "confirmed": false,
+  "checked": ["UsrVehicle"],
+  "not-confirmed": [{"entity": "UsrVehicle", "columns": ["UsrRating", "UsrOwnerId"]}],
+  "build-status": "unavailable",
+  "rebuild-re-requested": true,
+  "waited-seconds": 91
+}
+```
+
+`build-status` is `read`, `unavailable` (no usable status method) or `not-read` (a single read).
+When an entity is not confirmed, the reply also carries a top-level `warnings` entry for it, starting
+with "the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it
+is rebuilt"; an unreachable entity gets a warning starting "the OData model of UsrVehicle could not be
+checked". `success` still describes the schema operations: they are saved and published, and
+replaying them cannot rebuild OData faster. Do not edit the schema again. To rebuild, submit the same
+batch again in a minute (its operations replay as `already-satisfied`; it reads OData once and
+requests one more rebuild while the model is stale), or, with the user's OK, run `compile-creatio`.
 
 ## When to Use
 
@@ -254,6 +348,13 @@ add the `action` verb (`modify` or `remove`). To add columns, drop the read/crea
 and when no caption is present the `en-US` value is derived from the column name — or send explicit
 `update-operations` with `action: "add"`, which follows the same auto-derivation.
 
+## Copying Behavior
+
+- A column that `create-entity`, `create-lookup` or `update-entity` adds is copied when a user copies a record, as in Creatio. `cloneable: false` switches that off.
+- A column added with auto-numbering (default source `Sequence`) is not copied unless `cloneable: true` is sent. When you make an existing column auto-numbered, send `cloneable: false` with it: a modify keeps the stored value.
+- An existing column keeps its stored value: a different `cloneable` in `columns` doesn't make `create-entity` change the column. To change it, send a `modify` entry in `update-operations`.
+- `get-app-info` doesn't report `cloneable`. Read it with [get-entity-schema-column-properties](get-entity-schema-column-properties.md).
+
 ## Masking Behavior
 
 - `update-operations` can include `masked` for `Text` and `SecureText` columns.
@@ -270,9 +371,10 @@ operation type names are unchanged.
 - **`create-lookup` (and the shared `create-entity` create path)** — if the schema is absent it is
   created and its `Lookups` registration is ensured; if it already exists in the target package only
   the missing columns are added (never recreated) and the `Lookups` registration is still ensured
-  (idempotent by name).
+  (idempotent by name). An existing column keeps its type: naming it with another type is a
+  [column collision](#collision-failure). An `override` of an inherited lookup is still redirected.
 - **`update-entity`** — per-column reconcile: a requested column that is absent is added, one that is
-  present but different is modified, one that is present and identical is a no-op, and a `remove` for
+  present but different is modified by an explicit `modify` only, one that is present and identical is a no-op, and a `remove` for
   an already-absent column succeeds as "ensure absent". **Columns you do not name are left
   untouched** — there is no delete-unlisted full reconcile. Type comparison is by canonical
   `DataValueType` ordinal (with a case-insensitive string fallback), so a replay whose read-back
@@ -295,17 +397,17 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 | `outcome` | Meaning |
 |---|---|
 | `created` | The schema (or column set) did not exist and was created. |
-| `reconciled` | The schema already existed; only the missing/different columns were applied. |
+| `reconciled` | The schema already existed; only the missing columns and the explicit changes were applied. |
 | `already-satisfied` | The requested shape was already present; no mutation was issued. |
-| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
+| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
 ### Collision failure
 
 A durable collision is detected pre-emptively (before any mutation) and fails that operation with
-`success: false`, `outcome: "collision"`, a user-friendly `error` string, and a `collision-info`
-object naming the owning package. A collision is raised when:
+`success: false`, `outcome: "collision"` and a user-friendly `error` string. A **schema collision** also
+carries a `collision-info` object naming the owning package. It is raised when:
 
 - the requested schema name already exists in a **different** package — **except** a `create-entity`
   op with `extend-parent: true`, where a same-name schema in another package is the intended
@@ -313,10 +415,11 @@ object naming the owning package. A collision is raised when:
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
 
-`update-entity` also raises a **column collision** when an `add` names a column that is already
-present with a **different** type. The add is never rewritten into a type-changing `modify`: a
-genuine replay of your own add carries the same type and is a no-op, so a type divergence means a
-*different*, pre-existing column already owns that name. This applies to an explicit
+`create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
+they name a column that is already present with a **different** type. They are never turned into a
+type-changing `modify`, because a changed type can lose what people entered. A genuine replay of your
+own request carries the same type and is a no-op, so a type divergence means a *different*,
+pre-existing column already owns that name. For `update-entity` this applies to an explicit
 `action: "add"` and to every item of a `columns` add-batch alike. The operation fails with
 `success: false` and `outcome: "collision"`, its `error` names **every** colliding column with its
 existing and requested type, and no mutation is issued (columns that would have been added in the
@@ -328,11 +431,18 @@ predecessors leave behind. So an ordered `remove` + `add` of the same column rec
 re-add correctly sees the column as absent), and a remove-then-re-add at a *different* type is a
 legitimate recreate rather than a collision.
 
-To change a present column's type in place, send an explicit `modify`:
+A `File` column is compared by the type stored in the target package, because the read of the whole
+object reports `File` and `Binary` alike. If the package doesn't show the column, clio can't tell its
+type and leaves the column alone.
+
+To change a present column's type in place, send an `update-entity` operation with an explicit `modify`:
 
 ```json
 {"action": "modify", "column-name": "UsrCode", "type": "Text"}
 ```
+
+A batch that creates a column and then changes its type with a `modify` collides when you submit it
+again: the create names the old type. Send the column with its new type instead.
 
 This means a `get-app-info` → edit → `columns` round-trip can add columns and leave matching ones
 untouched, but **cannot** change a type — switch that item to an explicit `modify`.
@@ -340,9 +450,6 @@ untouched, but **cannot** change a type — switch that item to an explicit `mod
 A per-column type/shape mismatch that the backend rejects on an explicit `modify` is a
 **modify-conflict**, NOT a collision: it fails with `success: false` + `error`, and carries neither
 `collision-info` nor the `collision` outcome.
-
-> Note: the `create-entity` reconcile path still converges a type divergence through its
-> `ColumnsToModify` delta — the collision rule above is scoped to `update-entity` adds.
 
 ## Seed Data Replay Contract
 
@@ -383,6 +490,11 @@ Each result carries:
 - `operation-index` — the zero-based index of the originating operation in the request `operations` array.
 - `outcome` — additive convergence discriminator (`created` | `reconciled` | `already-satisfied` | `collision`), omitted when null and for `seed-data` — see [Convergent Semantics](#convergent-ensure-semantics).
 - `attempts` — present only when the operation was retried for a transient network fault; the number of attempts made.
+
+Next to `results`, the reply carries `odata-model` and `warnings` after a change OData sees (see
+[OData model check](#odata-model-check)), and `in-progress` when the call answered at its response
+deadline (see [Progress](#progress)). `earlier-run` marks the stored result of the same batch that already
+ran, and `outcome-unknown` a run that stopped without a result (see [Progress](#progress)).
 
 Operations that never ran are **not** included in `results` — they are enumerated in the `resume-plan` (see below).
 
@@ -500,7 +612,7 @@ never seeded, so the plan is the recovery affordance. Never resubmit the create 
 satisfied.
 
 A failed operation carries `success: false` and a user-friendly `error`. A durable collision
-additionally carries `outcome: "collision"` and `collision-info` (owning package). The safe recovery
+additionally carries `outcome: "collision"`, and a schema collision also `collision-info` (owning package). The safe recovery
 after an ambiguous failure is to fix the real cause (if any) and **re-submit the identical batch** when
 it is schema-only — the convergent ops replay already-applied work as `already-satisfied`/`reconciled`.
 If the batch seeds data, resubmit `resume-plan.operations` instead unless every seed row is

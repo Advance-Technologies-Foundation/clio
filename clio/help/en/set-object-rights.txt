@@ -5,7 +5,7 @@ NAME
     set-object-rights - Grant or revoke object operation permissions (read/create/edit/delete) for one role on one object, move or remove that role's row, or turn an object's operation permissions on or off
 
 SYNOPSIS
-    set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> --operations <read,create,edit,delete> [--revoke] [--enable-operation-permissions] [--package <name>] [--confirm | --preview] [OPTIONS]
+    set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> --operations <read,create,edit,delete> [--revoke | --exclusive] [--enable-operation-permissions] [--package <name>] [--confirm | --preview] [OPTIONS]
     set-object-rights --entity-schema-name <EntitySchemaName> --grantee <SysAdminUnitId> (--position <n> | --above <SysAdminUnitId> | --remove-row) [--package <name>] [--confirm | --preview] [OPTIONS]
     set-object-rights --entity-schema-name <EntitySchemaName> (--enable-operation-permissions | --disable-operation-permissions) [--package <name>] [--confirm | --preview] [OPTIONS]
 
@@ -30,7 +30,9 @@ DESCRIPTION
     A role's row is moved or removed only by a call of its own, with --grantee and exactly one of
     --position, --above or --remove-row (no --operations, --revoke or switch flag). A row
     placed below All employees is shadowed for every internal user, so a grant to a narrower internal
-    role takes effect only once its row is moved above All employees (--above <All employees id>). A
+    role takes effect only once its row is moved above All employees (--above <All employees id>), or
+    is made with --exclusive: the grantee's row goes to position 0 and every other row, All employees
+    included, has the named operations cleared (kept as a deny), so they are the grantee's alone. A
     removal lets the role's members fall through to the next matching row, which can WIDEN their access
     - unlike a revoke, which keeps the row as a deny. Like the designer, the rows left keep their
     relative order and are renumbered 0..n-1. The preview and the result list the rows before and after
@@ -87,9 +89,18 @@ DESCRIPTION
     permissions" switch is part of the object's schema and travels with it; the result says whether
     the schema is in the binding's package. Package install adds and updates rows but never deletes
     them, so a site that already installed a removed row keeps it; and a row names its role by id, so
-    it applies only where that role exists with the same id (ship a role created on this site too).
+    it applies only where that role exists with the same id.
     In file system development mode the binding reaches the database only: run pkg-to-file-system
     before committing the package.
+
+    ROLES NO PACKAGE CARRIES. Creatio refuses the binding while a role the rows name is in no package
+    of the site. --preview and the error name each such role with its id and type. Bind a functional
+    role (type 6) first: create-data-binding-db on SysAdminUnit with Id, Name, SysAdminUnitTypeValue,
+    ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. A row
+    is matched by Name before Id, and users are in the same table: check the match first with the MCP
+    tool's resolve-only. Do not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
+    the rights to a functional role instead. All employees, All external users, System administrators
+    and a role another package carries need nothing.
 
     DESTRUCTIVE: this command changes access. In a non-interactive run it refuses to apply unless
     --confirm is passed; in an interactive run it shows the planned change and asks for a y/n
@@ -126,6 +137,11 @@ OPTIONS
         Move the grantee's row directly above the row of this role (SysAdminUnit id). That role must
         have exactly one row on the object. A call of its own, with --grantee.
 
+    --exclusive
+        With a grant: make the named operations the grantee's ALONE. Its row moves to position 0 and
+        every other row, All employees included, has them cleared (kept as a deny). Its row then
+        decides every operation for its members: they get exactly that row's operations. Not valid with --revoke, a row move or --disable-operation-permissions.
+
     --remove-row
         Remove the grantee's row. Its members are then decided by the next matching row; the result
         names that row and the operations it gives. A call of its own, with --grantee.
@@ -134,12 +150,16 @@ OPTIONS
         Turn the object's operation permissions ON. With --grantee and --operations it lets the grant
         turn them on; without it, a grant on an object that does not use operation permissions changes
         nothing and exits 1, and the refusal names the rows that would start to decide. Alone it turns
-        them on with the stored rows as they are. Not valid with --revoke.
+        them on with the stored rows as they are. The switch is also stored in the object's schema
+        layer in the package the rows are bound to (it must hold that schema and be unlocked, else the
+        call is refused before any write), and the configuration is published, which can take minutes;
+        no compile or restart is needed beyond that. Not valid with --revoke.
 
     --disable-operation-permissions
         Turn the object's operation permissions OFF, keeping every row as it is, operations included:
         the object becomes available to ALL internal users, and the rows apply again if operation
-        permissions are turned back on. A call of its own: not valid with --grantee, --operations,
+        permissions are turned back on. Stored in the schema like --enable-operation-permissions. A
+        call of its own: not valid with --grantee, --operations,
         --revoke or --enable-operation-permissions.
 
     --package
@@ -166,7 +186,8 @@ EXIT CODES
     1   An input was invalid (a missing entity-schema-name, or one that is an object's title rather than
         its code - the refusal names the code - or neither, grantee not a GUID, missing
         --operations on a grant or revoke, unknown operation, an --operations value that names no
-        operation, --preview with --confirm, --enable-operation-permissions with --revoke,
+        operation, --preview with --confirm, --enable-operation-permissions with --revoke, --exclusive
+        with --revoke, a row move, --disable-operation-permissions or without a grant,
         --disable-operation-permissions with --grantee, --operations, --revoke or
         --enable-operation-permissions, a call that names no change, more than one of --position,
         --above and --remove-row, one of them with --operations, --revoke or a switch flag, a
@@ -179,7 +200,7 @@ EXIT CODES
         grantee with more than one row, a move or a removal for a grantee with no row, a move above a
         role with no row or several, a position past the last row, a removal that would leave no
         granting row), the binding package does not exist, is locked or could not be read, the rights
-        were saved but could not be bound (run the same call again), the external roles among the rows could not be looked up, the save failed and the read-back does not show the plan, a successful save could not be read back (reported as saved but NOT verified),
+        were saved but could not be bound (the error names the roles to bind first, or the call to repeat), the external roles among the rows could not be looked up, the save failed and the read-back does not show the plan, a successful save could not be read back (reported as saved but NOT verified),
         or the object read back does not show a row this call writes (the grantee's row, or the All
         employees row an enable stores) where it was planned, or the planned switch state, or - after a
         move or a removal - any row that differs from the plan.
@@ -196,6 +217,9 @@ EXAMPLES
 
     Cover a lookup of the object in its own call, after reading the lookups with get-object-rights --include-connected:
         clio set-object-rights --entity-schema-name UsrOrderStatus --grantee <role-id> --operations read --enable-operation-permissions --confirm -e production
+
+    Make an object readable and editable by one role only (preview first):
+        clio set-object-rights --entity-schema-name UsrHrDocument --grantee <role-id> --operations read,create,edit,delete --enable-operation-permissions --exclusive --confirm -e production
 
     Revoke delete from a role (its row stays, now without delete):
         clio set-object-rights --entity-schema-name UsrOrder --grantee <role-id> --operations delete --revoke --confirm -e production
@@ -241,8 +265,8 @@ NOTES
     A disable of an administered object with no stored rows writes no row; the object read back, now
     off, shows the All employees row the service synthesizes for it, which is not a difference.
 
-    A save that got no answer (it did not answer in time, or the connection broke after the request
-    went out) may land after the read-back, so its failure says the change may still be applied:
+    A save that got no usable answer (it did not answer in time, the connection broke after the request
+    went out, or an empty body or an error page came back) may land after the read-back, so its failure says the change may still be applied:
     re-read the object with get-object-rights before retrying or reporting a failure. The save is sent exactly once, whatever the retry settings: a transport retry of a
     committed save could add a new row a second time (it is sent without an id).
 

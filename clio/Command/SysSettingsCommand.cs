@@ -42,7 +42,7 @@ namespace Clio.Command
 
 	}
 
-	public class SysSettingsCommand : Command<SysSettingsOptions> {
+	public partial class SysSettingsCommand : Command<SysSettingsOptions> {
 
 		private const string LookupTypeName = "Lookup";
 		private const string BinaryTypeName = "Binary";
@@ -66,14 +66,17 @@ namespace Clio.Command
 		private readonly IFileSystem _fileSystem;
 		private readonly IOperationCorrelationIdProvider _correlationIds;
 		private readonly ISysSettingFailureClassifier _failures;
+		private readonly IPackageEditabilityCheck _packageEditability;
 
 		public SysSettingsCommand(ISysSettingsManager sysSettingsManager, ILogger logger, IFileSystem fileSystem,
-			IOperationCorrelationIdProvider correlationIds, ISysSettingFailureClassifier failures){
+			IOperationCorrelationIdProvider correlationIds, ISysSettingFailureClassifier failures,
+			IPackageEditabilityCheck packageEditability){
 			_sysSettingsManager = sysSettingsManager;
 			_logger = logger;
 			_fileSystem = fileSystem;
 			_correlationIds = correlationIds;
 			_failures = failures;
+			_packageEditability = packageEditability;
 		}
 
 		/// <summary>
@@ -437,7 +440,8 @@ namespace Clio.Command
 		/// Categorizes network, authentication, and validation failures into a non-throwing error
 		/// envelope for MCP callers.
 		/// </summary>
-		public SysSettingGetResult TryGetSysSetting(GetSysSettingArgs args) => ReadSysSetting(args, report: true);
+		public SysSettingGetResult TryGetSysSetting(GetSysSettingArgs args) =>
+			ReadSysSetting(args, report: true, includeDefinition: true);
 
 		/// <summary>
 		/// The same read, classified but NOT logged - for a caller that treats a failed read as a normal,
@@ -455,16 +459,26 @@ namespace Clio.Command
 		/// read to an agent as evidence of failure.
 		/// </remarks>
 		public SysSettingGetResult TryGetSysSettingQuietly(GetSysSettingArgs args) =>
-			ReadSysSetting(args, report: false);
+			ReadSysSetting(args, report: false, includeDefinition: false);
 
-		private SysSettingGetResult ReadSysSetting(GetSysSettingArgs args, bool report) {
+		//includeDefinition is off for a probe: it needs only the value, and the definition costs one or two queries.
+		private SysSettingGetResult ReadSysSetting(GetSysSettingArgs args, bool report, bool includeDefinition) {
 			try {
 				if (string.IsNullOrWhiteSpace(args.Code)) {
 					throw new ArgumentException("code is required.");
 				}
 				(string value, string typeName) = _sysSettingsManager.GetAllUsersDefaultWithType(args.Code);
+				if (typeName is null) {
+					return ReadNotFound(args.Code, report);
+				}
 				string maskedValue = ApplySecureTextMask(typeName, value ?? string.Empty);
-				return new SysSettingGetResult(true, args.Code, maskedValue);
+				SysSettingDefinitionSnapshot definition = includeDefinition ? TryReadDefinitionForGet(args.Code) : null;
+				return definition is null
+					? new SysSettingGetResult(true, args.Code, maskedValue)
+					: new SysSettingGetResult(true, args.Code, maskedValue, Id: definition.Id, Name: definition.Name,
+						Description: definition.Description, ValueTypeName: definition.ValueTypeName,
+						ReferenceSchemaName: definition.ReferenceSchemaName, IsCacheable: definition.IsCacheable,
+						IsPersonal: definition.IsPersonal, IsSSPAvailable: definition.IsSSPAvailable);
 			} catch (Exception ex) {
 				//Classification is unconditional; only the LOG LINE is the caller's choice. A probe still gets
 				//the category and cause on its envelope if it wants them - it just does not put a red line and
@@ -474,6 +488,33 @@ namespace Clio.Command
 					: _failures.Categorize(ex, ReadOperationLabel, _correlationIds.New());
 				return new SysSettingGetResult(false, args.Code, string.Empty, failure.Error,
 					failure.Category, failure.Cause, failure.RecoveryAction, failure.CorrelationId);
+			}
+		}
+
+		//ValueTypeName is required on SysSettings, so a missing type means the definition row itself is missing; a
+		//setting that exists without an All employees row still answers success with an empty value.
+		private SysSettingGetResult ReadNotFound(string code, bool report) {
+			SysSettingFailure failure = new(
+				SysSettingCodes.IsValid(code)
+					? $"Sys-setting '{code}' was not found on this environment."
+					: "The sys-setting was not found on this environment.",
+				SysSettingErrorCategories.NotFound, SysSettingFailureTexts.DefinitionNotFoundCause,
+				SysSettingFailureTexts.DefinitionNotFoundRecovery, _correlationIds.New());
+			if (report) {
+				_failures.LogFailureLine(failure);
+			}
+			return new SysSettingGetResult(false, code, string.Empty, failure.Error, failure.Category, failure.Cause,
+				failure.RecoveryAction, failure.CorrelationId);
+		}
+
+		//The value is already read; a definition read the environment failed must not take it away, so only the
+		//definition fields are left out. A defect in clio still fails the get, so it is seen rather than hidden.
+		private SysSettingDefinitionSnapshot TryReadDefinitionForGet(string code) {
+			try {
+				return _sysSettingsManager.GetSysSettingDefinitionWithoutValueRows(code);
+			} catch (Exception ex) when (IsEnvironmentReadFailure(ex)) {
+				_logger.WriteDebug($"The definition of sys-setting '{Shown(code)}' could not be read ({ex.GetType().Name}).");
+				return null;
 			}
 		}
 
@@ -533,9 +574,16 @@ namespace Clio.Command
 		}
 
 		private static string FormatListValue(SysSettings setting) =>
-			string.Equals(setting.ValueTypeName, BinaryTypeName, StringComparison.Ordinal)
+			MaskValueForDisplay(setting.ValueTypeName, setting.DefValue);
+
+		/// <summary>
+		/// Masks a stored value the way list-sys-settings shows it: a Binary value as a placeholder, because the blob
+		/// is not readable here, and a SecureText value as <c>***</c>, so no read surface can harvest secrets.
+		/// </summary>
+		internal static string MaskValueForDisplay(string valueTypeName, string rawValue) =>
+			string.Equals(valueTypeName, BinaryTypeName, StringComparison.Ordinal)
 				? BinaryValuePlaceholder
-				: ApplySecureTextMask(setting.ValueTypeName, setting.DefValue);
+				: ApplySecureTextMask(valueTypeName, rawValue);
 
 		/// <summary>
 		/// Creates a new sys-setting with the supplied metadata. For <c>Lookup</c> settings resolves the

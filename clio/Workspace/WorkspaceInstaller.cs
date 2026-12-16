@@ -24,6 +24,9 @@ namespace Clio.Workspaces
 		/// <param name="creatioPackagesZipName">Name of the zip that carries the packages; a default when <c>null</c>.</param>
 		/// <param name="useApplicationInstaller">Whether the application installer is used instead of the package installer.</param>
 		/// <param name="createBackup">Whether the environment backs the packages up before installing.</param>
+		/// <param name="allowPackagesOnlyBackup">Whether a backup of the packages only may replace the app-aware backup
+		/// Creatio refuses with ValidateException, as it does for an archive whose packages carry more than one app's
+		/// descriptor.</param>
 		/// <exception cref="PackageItemDescriptorMissingException">
 		/// A package holds a <c>Schemas/</c> or <c>Data/</c> folder without <c>descriptor.json</c>. Every package is
 		/// packed before the first call to the environment, so nothing was reset or installed, and the exception
@@ -34,7 +37,7 @@ namespace Clio.Workspaces
 		/// installation failed: &lt;reason&gt;"); the exception names the packages that were not installed.
 		/// </exception>
 		void Install(IEnumerable<string> packages, string creatioPackagesZipName = null,
-			bool useApplicationInstaller = false, bool createBackup = true);
+			bool useApplicationInstaller = false, bool createBackup = true, bool allowPackagesOnlyBackup = false);
 
 		/// <summary>
 		/// Packs the workspace packages into a zip and copies it to a folder.
@@ -203,14 +206,17 @@ namespace Clio.Workspaces
 		}
 
 		private void InstallApplication(string applicationZip, IReadOnlyList<string> packageNames,
-			bool useApplicationInstaller = false, bool createBackup = true){
+			bool useApplicationInstaller = false, bool createBackup = true,
+			bool allowPackagesOnlyBackup = false) {
 			bool installed;
 			if (useApplicationInstaller && _applicationInstaller != null) {
 				_logger.WriteInfo($"Installing workspace packages using ApplicationInstaller...");
-				installed = _applicationInstaller.Install(applicationZip, _environmentSettings, createBackup: createBackup);
+				installed = _applicationInstaller.Install(applicationZip, _environmentSettings, createBackup: createBackup,
+					allowPackagesOnlyBackup: allowPackagesOnlyBackup);
 			} else {
 				_logger.WriteInfo($"Installing workspace packages using PackageInstaller...");
-				installed = _packageInstaller.Install(applicationZip, _environmentSettings, createBackup: createBackup);
+				installed = _packageInstaller.Install(applicationZip, _environmentSettings, createBackup: createBackup,
+					allowPackagesOnlyBackup: allowPackagesOnlyBackup);
 			}
 			// Both installers answer false after logging "Package installation failed: <reason>". The answer used
 			// to be dropped, so push-workspace logged Done and exited 0 for a failed installation - and the
@@ -240,7 +246,8 @@ namespace Clio.Workspaces
 		#region Methods: Public
 
 		public void Install(IEnumerable<string> packages, string creatioPackagesZipName = null,
-			bool useApplicationInstaller = false, bool createBackup = true){
+			bool useApplicationInstaller = false, bool createBackup = true,
+			bool allowPackagesOnlyBackup = false) {
 			creatioPackagesZipName ??= CreatioPackagesZipName;
 			
 			if (useApplicationInstaller && _applicationInstaller == null) {
@@ -259,7 +266,8 @@ namespace Clio.Workspaces
 					ResetSchemaChangeStateServiceUrlByPackage(packageName);
 				}
 				var applicationZip = ZipPackages(creatioPackagesZipName, tempDirectory, rootPackedPackagePath);
-				InstallApplication(applicationZip, packageNames, useApplicationInstaller, createBackup);
+				InstallApplication(applicationZip, packageNames, useApplicationInstaller, createBackup,
+					allowPackagesOnlyBackup);
 				BuildStandalonePackagesIfNeeded();
 			});
 		}

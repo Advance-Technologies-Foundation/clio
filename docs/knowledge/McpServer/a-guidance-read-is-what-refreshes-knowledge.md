@@ -33,7 +33,7 @@ ordinary `autoupdate.knowledge` policy. Four facts that are easy to get wrong:
 - **The refresh does not download the bundle to find out whether it needs to.**
   `KnowledgeGitHubReleaseTransport.RetrieveCore` returns `NoCandidate` on a `304`, and again when the
   published revision equals the active one — both before `DownloadAsset`. That outcome is also what
-  writes the publisher-check stamp. So the ordinary case is one conditional metadata request.
+  writes the publisher-check stamp. So the ordinary case is one metadata request.
 
 A newer generation activates on the next `get-guidance` call, with no restart, because
 `KnowledgeMultiSourceActivator.EnsureActivated` re-reads the activation marker on every uncontended

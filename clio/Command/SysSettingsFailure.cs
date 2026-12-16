@@ -41,6 +41,15 @@ public static class SysSettingErrorCategories {
 	/// <summary>The request was refused by clio before it reached the environment.</summary>
 	public const string Validation = "Validation";
 
+	/// <summary>The environment was read and has no such item; nothing was changed.</summary>
+	public const string NotFound = "NotFound";
+
+	/// <summary>
+	/// The environment was read and clio refused the write because of what it found, or the environment refused it as
+	/// a rights failure; nothing was changed.
+	/// </summary>
+	public const string Refused = "Refused";
+
 	/// <summary>
 	/// The environment could not be resolved from local clio configuration - it is not registered, or the
 	/// settings file is unusable. Nothing was sent anywhere.
@@ -140,4 +149,192 @@ internal static class SysSettingFailureTexts {
 
 	internal const string UnknownRecovery =
 		"Retry the operation; if it fails again, rerun clio with --debug and quote the correlation ID.";
+
+	internal const string DefinitionNotFoundCause = "No system setting has this code.";
+
+	internal const string DefinitionNotFoundRecovery = "Check the code with list-sys-settings.";
+
+	internal const string DeletePreviewCause = "confirm was not true.";
+
+	internal const string DeletePreviewRecovery =
+		"Ask the user in chat; on an explicit yes, repeat the call with confirm: true and the plan-checksum.";
+
+	internal const string DeleteChecksumMissingCause = "confirm was true but plan-checksum is missing.";
+
+	internal const string DeleteChecksumMissingRecovery =
+		"Call delete-sys-setting without confirm, show the preview to the user, and on an explicit yes repeat it with "
+		+ "confirm: true and its plan-checksum.";
+
+	internal const string DeletePlanChangedCause =
+		"The setting, its values or its package bindings changed since the preview the plan-checksum belongs to.";
+
+	internal const string DeletePlanChangedRecovery =
+		"Show the new preview in this response to the user and ask again; on an explicit yes, repeat the call with "
+		+ "its plan-checksum.";
+
+	internal const string DeleteBoundInPackageCause = "The setting is shipped by a package data binding.";
+
+	internal const string DeleteBoundInPackageRecovery =
+		"Tell the user which packages ship it. Either the user removes the setting from those packages first (where "
+		+ "the package is developed, or in the Configuration section), then you preview the delete again; or, only if "
+		+ "the user explicitly agrees to delete it here while the packages keep shipping it, preview again with "
+		+ "keep-package-bindings: true.";
+
+	internal const string DeleteForeignPackageCause =
+		"The package was created by a third-party publisher or installed from the file archive (its maintainer differs "
+		+ "from this environment's Maintainer setting, or it was installed from a file or a repository). Deleting the "
+		+ "setting here would not remove it from that package, and the package's next install or update would create "
+		+ "it again.";
+
+	internal const string DeleteForeignPackageRecovery =
+		"Do not delete it here. If the package is your own, remove the setting from the package where the package is "
+		+ "developed and install the new version, or make the package editable here as the data-bindings guide "
+		+ "describes; then preview the delete again.";
+
+	internal const string DeleteCodeWithoutPrefixCause =
+		"No package ships the setting and its code lacks this environment's schema name prefix, so it is treated as a "
+		+ "product setting created by product code or an install script.";
+
+	internal const string DeleteCodeWithoutPrefixRecovery =
+		"Do not delete it through clio. If the user is sure it is their own setting, they can delete it in the System "
+		+ "settings section.";
+
+	internal const string DeleteForbiddenCause =
+		"The connected user lacks the CanManageSysSettings operation (needed to delete a setting) or "
+		+ "CanManageSolution (needed to read its values and package bindings), or the environment restricts system "
+		+ "operations.";
+
+	internal const string DeleteForbiddenRecovery =
+		"Ask an administrator to grant the operations to the user, or connect as a user who has them; then preview the "
+		+ "delete again.";
+
+	internal const string DeleteUnavailableCause =
+		"A read the pre-flight needs failed, so clio cannot prove the setting is safe to delete.";
+
+	internal const string DeleteUnavailableRecovery =
+		"Retry the preview; if it fails again, rerun clio with --debug and quote the correlation ID.";
+
+	internal const string DeleteTooManyValuesCause =
+		"The setting has 10,000 or more value rows. clio does not read them all, so the preview would leave some out.";
+
+	internal const string DeleteTooManyValuesRecovery =
+		"A retry gives the same answer. Tell the user; they can delete the setting in the System settings section.";
+
+	internal const string DeleteUnverifiedCause =
+		"The delete call completed, but clio could not read back whether the setting is gone.";
+
+	internal const string DeleteUnverifiedAfterFailedCallCause =
+		"The delete call failed, and clio could not read back whether the setting is gone; the environment may have "
+		+ "applied the delete before the failure.";
+
+	internal const string DeleteUnverifiedRecovery =
+		"Check with get-sys-setting whether the setting still exists before you retry; never repeat the delete blind.";
+
+	internal const string DeleteFailedCause =
+		"The environment still has the setting, or values of it, after the delete call.";
+
+	internal const string DeleteFailedRecovery =
+		"Read the setting with get-sys-setting and check the environment's log; preview the delete again before any "
+		+ "retry.";
+
+	internal const string DefinitionDeletedCause =
+		"The setting was deleted after clio read it and before the change was written.";
+
+	internal const string DefinitionDeletedRecovery =
+		"Check with list-sys-settings whether the setting still exists, and create it again only if the user "
+		+ "asks for it.";
+
+	internal const string InvalidCodeCause =
+		"The code is missing or is not a Creatio identifier (a letter, then letters, digits or underscores).";
+
+	internal const string InvalidNameCause = "The name is blank.";
+
+	internal const string InvalidNameRecovery = "Pass a non-blank name, or omit name to keep the current one.";
+
+	internal const string NothingToChangeCause = "None of name, description, is-cacheable and is-personal was given.";
+
+	internal const string NothingToChangeRecovery =
+		"Pass at least one of name, description, is-cacheable or is-personal.";
+
+	internal const string ValueNotAcceptedCause = "This tool changes a setting's properties, never its value.";
+
+	internal const string ValueNotAcceptedRecovery =
+		"Set the value with update-sys-setting, and call this tool without value or value-file-path.";
+
+	internal const string CodeChangeCause =
+		"Access rights to a setting are stored against its code and stay on the old code; cached reads by the new "
+		+ "code fail until the cache reloads; processes, column defaults and code refer to the setting by its code.";
+
+	internal const string CodeChangeRecovery =
+		"Create a new setting with the new code (create-sys-setting) and move every reader to it; the old setting "
+		+ "can stay until it is deleted with the user's confirmation.";
+
+	internal const string ValueTypeChangeCause =
+		"Creatio stores a setting's values in one column per type. After a type change the stored values stay in "
+		+ "the old column, reads return an empty value, and cached reads keep returning the old one.";
+
+	internal const string ValueTypeChangeRecovery =
+		"Create a new setting with the new type (create-sys-setting) and move every reader to its code; the old "
+		+ "setting can stay until it is deleted with the user's confirmation.";
+
+	internal const string ReferenceSchemaChangeCause =
+		"A Lookup setting's stored values are records of its current entity schema; another schema would leave "
+		+ "them pointing at records it does not have.";
+
+	internal const string ReferenceSchemaChangeRecovery =
+		"Create a new Lookup setting on the other schema (create-sys-setting) and move every reader to its code.";
+
+	internal const string SspFlagCause =
+		"Whether portal users may read a setting is outside what this tool changes.";
+
+	internal const string SspFlagRecovery =
+		"Leave is-ssp-available out; change the flag on the setting's card in Creatio if the user asks for it.";
+
+	internal const string CacheableNotAllowedCause =
+		"Creatio does not preload Binary, LongText, MaxSizeText, SecureText, Date, Time or DateTime settings into "
+		+ "pages, and its system settings card does not allow caching them.";
+
+	internal const string CacheableNotAllowedRecovery = "Leave is-cacheable false for this type.";
+
+	internal const string DefinitionNotSavedCause =
+		"Creatio answered that no row was saved although the setting exists; a save handler on the environment "
+		+ "may have cancelled the save.";
+
+	internal const string DefinitionUnexpectedRowsCause =
+		"Creatio answered with a saved-row count other than one for a single setting.";
+
+	internal const string DefinitionNotSavedRecovery =
+		"Read the setting with get-sys-setting; if it is unchanged, check the environment's log for the cancelled "
+		+ "save, then retry.";
+
+	internal const string ReadBackMismatchCause =
+		"Creatio acknowledged the write, but a requested property reads back differently - a save handler may have "
+		+ "changed it, or the text was stored in another culture.";
+
+	internal const string ReadBackMissingCause =
+		"Creatio acknowledged the write, but the setting could not be read back by its code.";
+
+	internal const string ReadBackMismatchRecovery =
+		"Compare before and after, read the setting with get-sys-setting, and retry only if the difference is "
+		+ "not explained.";
+
+	internal const string ReadBackFailedRecovery =
+		"Read the setting with get-sys-setting to confirm the change; repeating the same change answers no-change.";
+
+	internal const string DefinitionWriteUnconfirmedRecovery =
+		"The environment may have saved the change before the failure: read the setting with get-sys-setting "
+		+ "before you repeat it.";
+
+	internal const string DefinitionChangedConcurrentlyCause =
+		"Another user or process changed the setting's definition after clio read it; writing now would undo that "
+		+ "change, because every property is sent back.";
+
+	internal const string DefinitionChangedConcurrentlyRecovery =
+		"Read the setting again with get-sys-setting (after shows the current definition) and repeat the change "
+		+ "if it is still wanted.";
+
+	internal const string StoredNameBlankCause =
+		"The setting has no name in the connected user's culture, and every write sends the name back.";
+
+	internal const string StoredNameBlankRecovery = "Pass a non-blank name with the change.";
 }

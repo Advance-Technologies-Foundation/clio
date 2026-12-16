@@ -27,7 +27,7 @@ namespace Clio.Workspaces
 		void ValidateCanCreate(bool force = false);
 		void Restore(WorkspaceOptions restoreWorkspaceOptions);
 		void Install(string creatioPackagesZipName = null, bool useApplicationInstaller = false,
-			bool createBackup = true);
+			bool createBackup = true, bool allowPackagesOnlyBackup = false);
 		void InstallUsingApplicationInstaller(string creatioPackagesZipName = null);
 		void AddPackageIfNeeded(string packageName);
 		void SaveWorkspaceEnvironment(string environmentName);

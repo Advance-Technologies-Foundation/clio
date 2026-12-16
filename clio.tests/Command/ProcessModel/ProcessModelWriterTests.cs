@@ -115,6 +115,45 @@ public sealed class ProcessModelWriterTests {
 				!content.Contains("public Color Shade")));
 	}
 
+	[Test]
+	[Description("Emits Float0, Money0, Money1 and Money3 parameters as decimal and keeps a Binary parameter as object, so only the precision variants change in a generated process model.")]
+	public void WriteFileFromModel_Should_Emit_Precision_Variants_As_Decimal_And_Keep_Binary_As_Object() {
+		// Arrange
+		IFileSystem fileSystem = Substitute.For<IFileSystem>();
+		ProcessModelWriter writer = new(fileSystem);
+		Clio.Command.ProcessModel.ProcessModel processModel = CreateProcessModel("UsrPrecisionProcess");
+		processModel.Parameters = [
+			new ProcessParameter { Name = "Rate", Direction = ProcessParameterDirection.Input, DataValueType = Float0DataValueTypeUId },
+			new ProcessParameter { Name = "Fee", Direction = ProcessParameterDirection.Input, DataValueType = Money0DataValueTypeUId },
+			new ProcessParameter { Name = "Tax", Direction = ProcessParameterDirection.Input, DataValueType = Money1DataValueTypeUId },
+			new ProcessParameter { Name = "Price", Direction = ProcessParameterDirection.Input, DataValueType = Money3DataValueTypeUId },
+			new ProcessParameter { Name = "Payload", Direction = ProcessParameterDirection.Input, DataValueType = BinaryDataValueTypeUId }
+		];
+		string explicitFilePath = Path.Combine("generated", "precision-model.cs");
+		fileSystem.ExistsFile(explicitFilePath).Returns(true);
+		string? content = null;
+		fileSystem.When(fs => fs.WriteAllTextToFile(explicitFilePath, Arg.Any<string>()))
+			.Do(call => content = call.ArgAt<string>(1));
+
+		// Act
+		writer.WriteFileFromModel(processModel, "Contoso.ProcessModels", explicitFilePath, "en-US");
+
+		// Assert
+		content.Should().NotBeNull(because: "the model is written");
+		foreach (string name in new[] { "Rate", "Fee", "Tax", "Price" }) {
+			content.Should().Contain($"public System.Decimal {name}",
+				because: "a precision variant of Float or Money is a decimal parameter, not an object");
+		}
+		content.Should().Contain("public System.Object Payload",
+			because: "the binding work does not change how a binary process parameter is typed");
+	}
+
+	private static readonly Guid Float0DataValueTypeUId = new("60532CFD-8645-4A54-BE81-BEF507AA2339");
+	private static readonly Guid Money0DataValueTypeUId = new("6CC9CBE3-A486-4ED3-BEA6-5C96F36D77FF");
+	private static readonly Guid Money1DataValueTypeUId = new("8842ED44-069A-4FAE-B1A2-EE17384689EB");
+	private static readonly Guid Money3DataValueTypeUId = new("85FF33CE-D57D-4197-9E9B-C2DCB1CFC35E");
+	private static readonly Guid BinaryDataValueTypeUId = DataValueTypeMap.BinaryDataValueTypeUIdValue;
+
 	private static readonly Guid CompositeObjectListDataValueTypeUId =
 		DataValueTypeMap.CompositeObjectListDataValueTypeUId;
 

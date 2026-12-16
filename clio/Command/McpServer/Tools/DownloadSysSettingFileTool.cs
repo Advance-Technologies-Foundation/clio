@@ -19,7 +19,7 @@ public sealed class DownloadSysSettingFileTool(ILogger logger, IToolCommandResol
 		Lifetime = McpToolExecutionLifetime.PerCall, OperationFamily = McpToolOperationFamily.None,
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Saves a Binary system setting to a file. " +
+	[Description("Saves a Binary setting to disk. " +
 		"It reads the effective current-user value (with default fallback) and writes it to a required absolute file-name. " +
 		"Copies decoded bytes exactly; does not guess MIME type, extension, or text encoding. JSON, XML, images and other content stored as Binary are copied unchanged. " +
 		"Rejects Text settings, empty/invalid values, values above 10 MB, and existing destinations. Requires ClioGate and an existing destination directory. " +

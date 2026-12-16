@@ -40,6 +40,23 @@ public class PushWorkspaceCommandTests : BaseCommandTests<PushWorkspaceCommandOp
 		base.TearDown();
 	}
 
+	[TestCase(null, false)]
+	[TestCase(false, false)]
+	[TestCase(true, true)]
+	[Description("Allows the workspace installer a packages-only backup, when Creatio refuses the app-aware one, only when allow-packages-only-backup is explicitly true.")]
+	public void Execute_ShouldAllowAPackagesOnlyBackup_WhenTheOptionIsExplicitlyTrue(bool? allow,
+		bool expectedAllow) {
+		// Arrange
+		_inspector.Inspect(Arg.Any<System.Collections.Generic.IEnumerable<string>>()).Returns([]);
+
+		// Act
+		int exitCode = _command.Execute(new PushWorkspaceCommandOptions { AllowPackagesOnlyBackup = allow });
+
+		// Assert
+		exitCode.Should().Be(0, because: "the workspace installed");
+		_workspace.Received(1).Install(Arg.Any<string>(), Arg.Any<bool>(), true, expectedAllow);
+	}
+
 	[Test]
 	[Description("Warns with the schema and element names for a page with inline literals and still installs the workspace.")]
 	public void Execute_ShouldWarnAndStillInstall_WhenPageHasInlineLiterals() {

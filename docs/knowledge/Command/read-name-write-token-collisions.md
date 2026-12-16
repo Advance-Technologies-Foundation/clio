@@ -4,6 +4,8 @@ applies-to:
   - clio/Command/EntitySchemaDesigner/EntitySchemaDesignerSupport.cs
   - clio/Command/McpServer/Tools/ToolContractGetTool.cs
   - clio/Command/McpServer/Tools/EntitySchemaTool.cs
+  - clio/Command/McpServer/Tools/ResolveColumnTypesTool.cs
+  - clio.tests/Command/EntitySchemaDesignerSupportTests.cs
 ticket: ENG-93202
 date: 2026-09-09
 ---
@@ -42,9 +44,15 @@ contract. Fixing it needs a deliberate contract decision, not a drive-by rename.
 read names are accepted back, sends `Float` to `create-entity-schema`: it gets a Decimal(0.01) column, no
 error, no warning. The sharper path is `schema-sync`: `AreColumnTypesEquivalent("Float", "Float")` resolves
 BOTH sides to 32, so a genuine code-5-versus-32 divergence is reported as equivalent and no modify is
-issued — while a desired state that echoes clio's own read output of an existing code-5 column compares
-requested 32 against existing 5, decides "not equivalent", and **mutates a live column's type** on what was
-meant to be an idempotent replay. This is why the `data-type` and `type` tool descriptions must keep naming
+issued. Echoing clio's own read output of an existing code-5 column used to compare requested 32 against
+existing 5 and **mutate the live column's type**; since issue #2119 the platform's own name of the existing
+type counts as equal, and a create never changes a type. The exceptions still hold for a column that is
+created. This is why the `data-type` and `type` tool descriptions must keep naming
 the three exceptions instead of promising that read output is writable.
+
+The read names are also consumed outside this repository: `resolve-column-types` publishes them, and a host compares
+its answer with a later schema read. A rename in `GetFriendlyTypeName`, or a token or alias added or removed, has to be
+named in the release notes;
+`GetFriendlyTypeName_ShouldKeepThePublishedNames_ForEveryWritableToken` pins the whole list.
 
 Related: [[data-value-type-vocabularies]].

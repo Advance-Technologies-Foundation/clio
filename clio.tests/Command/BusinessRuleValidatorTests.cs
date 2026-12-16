@@ -1944,6 +1944,130 @@ public sealed class BusinessRuleValidatorTests {
 				because: "malformed MCP set-values arrays should return stable validation errors instead of null reference failures");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("Accepts every spelling of an empty set-values constant against a Lookup target.")]
+	[TestCase((string?)null)]
+	[TestCase("null")]
+	[TestCase("\"00000000-0000-0000-0000-000000000000\"")]
+	public void Validate_Should_Accept_Empty_SetValue_Constant_When_Target_Is_Lookup(string? rawValue) {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		BusinessRule rule = CreateRule(
+			actions: [
+				CreateSetValuesAction(
+					"Owner",
+					new BusinessRuleExpression("Const", null, rawValue is null ? null : Json(rawValue)))
+			]);
+
+		// Act
+		Action act = () => CreateValidator().Validate(rule, columnMap);
+
+		// Assert
+		act.Should().NotThrow(
+			because: "an omitted value, an explicit JSON null and the all-zeros GUID each ask for the Lookup to be cleared");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps refusing a non-GUID set-values constant against a Lookup target with the unchanged message.")]
+	[TestCase("\"not-a-guid\"")]
+	[TestCase("\"\"")]
+	[TestCase("\"   \"")]
+	public void Validate_Should_Reject_Non_Guid_SetValue_Constant_When_Target_Is_Lookup(string rawValue) {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("Owner", 10, "Contact"));
+		BusinessRule rule = CreateRule(
+			actions: [
+				CreateSetValuesAction("Owner", new BusinessRuleExpression("Const", null, Json(rawValue)))
+			]);
+
+		// Act
+		Action act = () => CreateValidator().Validate(rule, columnMap);
+
+		// Assert
+		act.Should().Throw<ArgumentException>()
+			.WithMessage("rule.actions[*].items[*].value.value must be a GUID string when the target attribute is a Lookup.",
+				because: "admitting the empty form must not relax the GUID check that guards every other lookup constant");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses an empty set-values constant against a target type that cannot be cleared and names the types that can.")]
+	[TestCase(1, "TextResult")]
+	[TestCase(4, "Score")]
+	[TestCase(5, "Ratio")]
+	[TestCase(12, "Completed")]
+	[TestCase(8, "StartDate")]
+	[TestCase(7, "PlannedOn")]
+	[TestCase(9, "ReminderTime")]
+	public void Validate_Should_Reject_Empty_SetValue_Constant_When_Target_Is_Not_Clearable(
+		int dataValueType,
+		string columnName) {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn(columnName, dataValueType));
+		BusinessRule omittedValueRule = CreateRule(
+			actions: [CreateSetValuesAction(columnName, new BusinessRuleExpression("Const", null, null))]);
+		BusinessRule explicitNullRule = CreateRule(
+			actions: [CreateSetValuesAction(columnName, new BusinessRuleExpression("Const", null, Json("null")))]);
+
+		// Act
+		Action omitted = () => CreateValidator().Validate(omittedValueRule, columnMap);
+		Action explicitNull = () => CreateValidator().Validate(explicitNullRule, columnMap);
+
+		// Assert
+		omitted.Should().Throw<ArgumentException>()
+			.WithMessage("*An empty value (null, omitted, or the all-zeros GUID) clears the target and is currently supported for Lookup targets only.",
+				because: "the refusal must name the empty form and the clearable types instead of only demanding a value");
+		explicitNull.Should().Throw<ArgumentException>()
+			.WithMessage("*An empty value (null, omitted, or the all-zeros GUID) clears the target and is currently supported for Lookup targets only.",
+				because: "an explicit JSON null is the same input as an omitted value and must be refused identically");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Treats the all-zeros GUID as an ordinary constant when the set-values target is a text attribute.")]
+	public void Validate_Should_Accept_All_Zeros_Guid_As_Constant_When_Target_Is_Text() {
+		// Arrange
+		IReadOnlyDictionary<string, EntitySchemaColumnDto> columnMap = CreateColumnMap(
+			CreateColumn("Status", 1),
+			CreateColumn("TextResult", 1));
+		BusinessRule rule = CreateRule(
+			actions: [
+				CreateSetValuesAction(
+					"TextResult",
+					new BusinessRuleExpression("Const", null, Json("\"00000000-0000-0000-0000-000000000000\"")))
+			]);
+
+		// Act
+		Action act = () => CreateValidator().Validate(rule, columnMap);
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the all-zeros GUID means empty only where no record can carry it; against text it is just a string");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Pins the set of target data value types a set-values item is allowed to clear.")]
+	public void ClearableSetValueDataValueTypeNames_Should_Contain_Only_Lookup() {
+		// Arrange
+		string[] expected = ["Lookup"];
+
+		// Act
+		IReadOnlySet<string> clearableTypes = BusinessRuleConstants.ClearableSetValueDataValueTypeNames;
+
+		// Assert
+		clearableTypes.Should().BeEquivalentTo(expected,
+			because: "only Lookup has a recorded live-stand result (ENG-106293); a target the runtime declines to clear fails silently, so widening this set must be a deliberate edit made in the same commit that records the result");
+	}
+
 	private static BusinessRule CreateRule(
 		string caption = "Rule caption",
 		string logicalOperation = "AND",

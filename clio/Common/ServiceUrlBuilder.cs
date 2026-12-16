@@ -552,7 +552,87 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     Reads an entity schema by UId as the designer composes it (EntitySchemaDesignerService GetSchema);
 		///     with <c>useFullHierarchy</c> it is composed over every installed package, as the runtime sees it.
 		/// </summary>
-		GetEntitySchemaDesignSchema = 141
+		GetEntitySchemaDesignSchema = 141,
+
+		/// <summary>
+		///     Uploads the .docx template of an MS Word printable (WordReporting <c>WordReportingDesignService</c>
+		///     <c>UploadReportTemplate</c>). The raw body is the file; with a <c>Content-Range</c> header the service reads
+		///     <c>reportId</c> and the file-upload parameters from the query string. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildUploadTemplateUrl"/>.
+		/// </summary>
+		UploadPrintableTemplate = 142,
+
+		/// <summary>
+		///     Base path of the .docx template download of an MS Word printable (WordReporting
+		///     <c>WordReportingDesignService</c> <c>DownloadReportTemplate/{reportId}</c>, a GET). Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildDownloadTemplateUrl"/>.
+		/// </summary>
+		DownloadPrintableTemplate = 143,
+
+		/// <summary>
+		///     Generates a report into the session (CrtNUI <c>ReportService</c> <c>CreateReport</c>, wrapped JSON). The
+		///     answer is the report key <c>ReportCacheKey_&lt;guid&gt;</c>, valid only in the same session.
+		/// </summary>
+		CreatePrintableReport = 144,
+
+		/// <summary>
+		///     Base path of the report download (CrtNUI <c>ReportService</c> <c>GetReportFile/{key}</c>, a GET). The read
+		///     consumes the key, so it is never retried. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildGetReportFileUrl"/>.
+		/// </summary>
+		GetPrintableReportFile = 145,
+
+		/// <summary>
+		///     Rewrites the definition of an existing system setting (<c>UpdateSysSettingRequest</c>): name, code,
+		///     description, value type, reference schema and the three flags. Every column is written from the body,
+		///     so an omitted field is reset; the caller sends the full stored definition. Answers
+		///     <c>rowsAffected</c> 1 on success and 0 for an unknown id or a save that did not happen, with
+		///     <c>success: true</c> in both cases. Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		UpdateSysSettingDefinition = 146,
+
+		/// <summary>
+		///     Deletes system settings by id (<c>DeleteSysSettingRequest</c>, body <c>primaryColumnValues</c>). The
+		///     platform removes the definition, every value row and the access rights, and answers
+		///     <c>rowsAffected</c> with <c>success: true</c> whatever it deleted; a caller without
+		///     <c>CanManageSysSettings</c> gets 403 with <c>responseStatus.ErrorCode</c> <c>SecurityException</c>.
+		///     Never replayed: a second send of a delete that was committed answers <c>rowsAffected</c> 0.
+		/// </summary>
+		DeleteSysSetting = 147,
+
+		/// <summary>
+		///     Expires the system setting caches (definitions, values, admin units, rights) without changing data
+		///     (<c>ClearSysSettingsCacheRequest</c>, empty body). Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		ClearSysSettingsCache = 148,
+
+		/// <summary>
+		///     Starts a new Creatio.ai Sub-agent in a package (<c>CopilotIntentSchemaDesignerService.CreateNewSchema</c>):
+		///     answers an unsaved design schema with defaults and writes the schema's default operation rights at once,
+		///     before anything is saved. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentCreateNewSchema = 149,
+
+		/// <summary>
+		///     Reads a Creatio.ai Sub-agent as the designer edits it (<c>CopilotIntentSchemaDesignerService.GetSchema</c>).
+		///     For a Sub-agent in a foreign package it answers a new, unsaved replacement in the current package and
+		///     writes default rights for its UId. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentGetSchema = 150,
+
+		/// <summary>
+		///     Saves a whole Creatio.ai Sub-agent (<c>CopilotIntentSchemaDesignerService.SaveSchema</c>). Every member is
+		///     written from the body, so an omitted one is reset (mode to Chat, parameters removed). Requires
+		///     <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentSaveSchema = 151,
+
+		/// <summary>
+		///     The Call Creatio.ai element's Sub-agent list
+		///     (<c>CopilotIntentSchemaDesignerService.GetActiveApiCopilotIntentSchemas</c>): Workflows-mode Sub-agents the
+		///     user can select, keyed by caption. Fails for every user while two of them share a caption.
+		/// </summary>
+		CopilotIntentGetActiveApiSchemas = 152
 
 	}
 
@@ -707,6 +787,17 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.DesignReady, "api/Probes/DesignReady"},
 		{KnownRoute.CancelProcessExecution, "ServiceModel/ProcessEngineService.svc/CancelExecution"},
 		{KnownRoute.GetEntityConnections, "/rest/EntityConnectionsService/GetConnections"},
+		{KnownRoute.UploadPrintableTemplate, "/rest/WordReportingDesignService/UploadReportTemplate"},
+		{KnownRoute.DownloadPrintableTemplate, "/rest/WordReportingDesignService/DownloadReportTemplate"},
+		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
+		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
+		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
+		{KnownRoute.DeleteSysSetting, "DataService/json/SyncReply/DeleteSysSettingRequest"},
+		{KnownRoute.ClearSysSettingsCache, "DataService/json/SyncReply/ClearSysSettingsCacheRequest"},
+		{KnownRoute.CopilotIntentCreateNewSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema"},
+		{KnownRoute.CopilotIntentGetSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema"},
+		{KnownRoute.CopilotIntentSaveSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema"},
+		{KnownRoute.CopilotIntentGetActiveApiSchemas, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

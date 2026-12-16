@@ -23,6 +23,12 @@ namespace Clio.Command
 		HelpText = "Clone one environment to another")]
 	internal class CloneEnvironmentOptions : ShowDiffEnvironmentsOptions
 	{
+		[Option("allow-packages-only-backup", Required = false,
+			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup of the combined archive "
+				+ "with ValidateException, as it does when its packages carry more than one app's descriptor, back up "
+				+ "the packages only and install. restore-configuration cannot put those apps' installed-app records "
+				+ "back from that backup")]
+		public bool? AllowPackagesOnlyBackup { get; set; }
 	}
 
 	internal class CloneEnvironmentCommand : BaseDataContextCommand<CloneEnvironmentOptions>
@@ -151,7 +157,8 @@ namespace Clio.Command
 		private void PushPackages(CloneEnvironmentOptions options, string packagesZipPath) {
 			PushPkgOptions pushPackageOptions = new() {
 				Environment = options.Target,
-				Name = packagesZipPath
+				Name = packagesZipPath,
+				AllowPackagesOnlyBackup = options.AllowPackagesOnlyBackup
 			};
 			// push-pkg reports a failed installation on the target through its exit code and its own [ERR] lines,
 			// like pull-pkg; ignoring it reported a clone that installed nothing as a success.

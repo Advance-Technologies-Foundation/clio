@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
+using Clio.Common;
 using Clio.Package;
 using Terrasoft.Core.Entities;
 
@@ -504,13 +505,13 @@ internal static class EntitySchemaDesignerSupport
 	/// <summary>
 	/// Determines whether a requested column-type token (request/input vocabulary, e.g. <c>phoneNumber</c>,
 	/// <c>text50</c>) denotes the same underlying <see cref="DataValueType"/> as a type read back from the
-	/// server (read vocabulary, e.g. <c>"42"</c>, <c>ShortText</c>). Both sides are normalized to the
+	/// server (read vocabulary, e.g. <c>PhoneNumber</c>, <c>ShortText</c>). Both sides are normalized to the
 	/// canonical ordinal before comparison: the read-back friendly-name vocabulary
-	/// (<see cref="GetFriendlyTypeName"/>) diverges from the request vocabulary for several types — raw
-	/// ordinals such as <c>"42"</c>/<c>"44"</c> (phoneNumber/webLink), the text-size names
-	/// <c>ShortText</c>/<c>MediumText</c>/<c>LongText</c>/<c>MaxSizeText</c>, and <c>Float</c> — so a plain
-	/// string compare would wrongly treat an identical column as changed and re-issue a mutation on replay
-	/// (violating idempotency). Falls back to a case-insensitive string compare when either token cannot be
+	/// (<see cref="GetFriendlyTypeName"/>) diverges from the request vocabulary for several types, such as
+	/// the text-size names <c>ShortText</c>/<c>MediumText</c>/<c>LongText</c>/<c>MaxSizeText</c>, so a plain
+	/// string compare would make a repeated create or add collide with its own columns. A request that names the
+	/// platform's own type is equivalent too: a real <c>Date</c> column reads back as <c>"8"</c>, while clio
+	/// writes <c>Date</c> as <c>DateTime</c>. Falls back to a case-insensitive string compare when either token cannot be
 	/// resolved to an ordinal, so unknown/forward-compatible types never regress into a failure. A blank on
 	/// either side is treated as equivalent (no type is asserted, so no type-driven mutation is forced).
 	/// </summary>
@@ -523,7 +524,10 @@ internal static class EntitySchemaDesignerSupport
 		}
 		if (TryResolveDataValueTypeOrdinal(requestedType, out int requestedOrdinal)
 			&& TryResolveDataValueTypeOrdinal(existingType, out int existingOrdinal)) {
-			return requestedOrdinal == existingOrdinal;
+			// Date, Time and Float are written as another type (DateTime, Decimal2), so the request resolves to that one.
+			// A column made elsewhere can still have exactly the platform type the request names.
+			return requestedOrdinal == existingOrdinal
+				|| CreatioDataValueType.GetCode(requestedType.Trim()) == existingOrdinal;
 		}
 		return string.Equals(requestedType.Trim(), existingType.Trim(), StringComparison.OrdinalIgnoreCase);
 	}
@@ -544,6 +548,12 @@ internal static class EntitySchemaDesignerSupport
 			.ToArray());
 	}
 
+	internal static bool IsFileOrBinaryTypeName(string? typeName) {
+		return TryResolveDataValueType(typeName, out int dataValueType)
+			&& (dataValueType == SupportedDataValueTypes[FileTypeName]
+				|| dataValueType == SupportedDataValueTypes[BinaryTypeName]);
+	}
+
 	internal static bool IsLookupTypeName(string? typeName) {
 		return TryResolveDataValueType(typeName, out int dataValueType) &&
 			dataValueType == SupportedDataValueTypes["lookup"];
@@ -555,6 +565,18 @@ internal static class EntitySchemaDesignerSupport
 
 	internal static bool IsDateTimeLikeDataValueType(int dataValueType) {
 		return dataValueType == SupportedDataValueTypes[DateTimeTypeName];
+	}
+
+	/// <summary>
+	/// Resolves whether a new column's value is copied together with the record. Creatio's own default for a new
+	/// column is on, and the designer service stores a missing flag as off, so the default has to be sent.
+	/// </summary>
+	/// <param name="requested">The value the call names, or <see langword="null"/> when it names none.</param>
+	/// <param name="defaultValue">The default value of the new column, already applied.</param>
+	/// <returns>The requested value; otherwise on, except for an auto-numbered column, whose copy would repeat the
+	/// number of the original record.</returns>
+	internal static bool ResolveNewColumnCloneable(bool? requested, EntitySchemaColumnDefValueDto? defaultValue) {
+		return requested ?? defaultValue?.ValueSourceType != EntitySchemaColumnDefSource.Sequence;
 	}
 
 	internal static bool IsBinaryLikeDataValueType(int dataValueType) {
@@ -663,6 +685,8 @@ internal static class EntitySchemaDesignerSupport
 			.FirstOrDefault(group => group.Count() > 1)?.Key;
 	}
 
+	// These names are a contract: resolve-column-types publishes them, and hosts compare its answer with a later schema
+	// read. Name a rename, removal or addition (of a write token or alias too) in the release notes.
 	internal static string GetFriendlyTypeName(int? dataValueType) {
 		if (dataValueType == null) {
 			return "<none>";

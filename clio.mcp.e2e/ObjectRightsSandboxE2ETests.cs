@@ -392,6 +392,8 @@ public sealed class ObjectRightsSandboxE2ETests : DataBindingDbFixtureBase {
 		second.Output.Should().Contain($"Bound to package '{arrangeContext.PackageName}'",
 			because: "without a package argument the rows go to the package of the object's schema");
 		second.Output.Should().Contain("holds the 2 stored row(s)", because: "the binding holds every stored row");
+		second.SiteChange.Should().Be("applied", because: "the external row was added");
+		second.PackageBinding.Should().Be("bound", because: "the rows were bound");
 		second.Output.Should().Contain("travels with the binding",
 			because: "the object's schema is in the same package, so the switch travels with it");
 		bound.Should().Contain(ExternalUsers, because: "the external row is bound");

@@ -147,6 +147,18 @@ public interface IAppTargetPackageResolver {
     /// <returns>The package holding the binding, or <see langword="null"/> when no binding exists yet.</returns>
     AppPackageReference? FindSectionPackage(IApplicationClient client, IServiceUrlBuilder serviceUrlBuilder,
         string sectionCode, string applicationId, string? preferredPackageUId, int requestTimeout = Timeout.Infinite);
+
+    /// <summary>
+    /// Lists every package linked to the application through <c>SysPackageInInstalledApp</c>, editable or not.
+    /// <c>delete-app</c> records them before the uninstall, so its read-back can tell which rows survived.
+    /// </summary>
+    /// <param name="client">Environment-scoped application client.</param>
+    /// <param name="serviceUrlBuilder">URL builder of the same environment.</param>
+    /// <param name="applicationId">Installed application identifier.</param>
+    /// <returns>The linked packages, each once.</returns>
+    /// <exception cref="InvalidOperationException">The read failed.</exception>
+    IReadOnlyList<AppPackageReference> ReadApplicationPackages(IApplicationClient client,
+        IServiceUrlBuilder serviceUrlBuilder, string applicationId);
 }
 
 /// <inheritdoc />
@@ -155,7 +167,6 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
     internal const string CurrentPackageSettingCode = "CurrentPackageId";
     internal const string MaintainerSettingCode = "Maintainer";
     internal const string SectionEntityBindingPrefix = "SysModuleEntity_";
-    private const int EditableInstallType = 0;
 
     /// <inheritdoc />
     public AppTargetPackagePrediction Predict(IApplicationClient client, IServiceUrlBuilder serviceUrlBuilder,
@@ -266,6 +277,18 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
         return new AppPackageReference(chosen.PackageUId, chosen.PackageName);
     }
 
+    /// <inheritdoc />
+    public IReadOnlyList<AppPackageReference> ReadApplicationPackages(IApplicationClient client,
+        IServiceUrlBuilder serviceUrlBuilder, string applicationId) {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(serviceUrlBuilder);
+        return ReadAppPackageLinks(client, serviceUrlBuilder, applicationId)
+            .Where(row => !string.IsNullOrWhiteSpace(row.PackageName))
+            .GroupBy(row => row.PackageName, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new AppPackageReference(group.First().PackageUId ?? string.Empty, group.Key))
+            .ToList();
+    }
+
     private static bool IsBaseApplication(ISysSettingsManager sysSettingsManager, string applicationId) {
         string baseApplication = sysSettingsManager.GetSysSettingValueByCode(BaseApplicationSettingCode);
         return Guid.TryParse(baseApplication, out Guid baseApplicationId)
@@ -313,10 +336,12 @@ public sealed class AppTargetPackageResolver : IAppTargetPackageResolver {
 
     // Editable = not foreign: SysPackage.Maintainer equals the Maintainer system setting AND InstallType is 0.
     // A blank system Maintainer makes nothing editable rather than matching every blank-maintainer package.
+    // Both values are trimmed, unlike the exact rule of PackageEditabilityCheck: app creation has always matched a
+    // setting with stray spaces, and the stricter rule is kept to the commands that write package data.
     private static bool IsEditable(AppPackageLinkRow row, string systemMaintainer) =>
         !string.IsNullOrWhiteSpace(systemMaintainer)
         && string.Equals(row.PackageMaintainer?.Trim(), systemMaintainer, StringComparison.Ordinal)
-        && row.InstallType == EditableInstallType
+        && row.InstallType == PackageEditabilityCheck.EditableInstallType
         && !string.IsNullOrWhiteSpace(row.PackageUId)
         && !string.IsNullOrWhiteSpace(row.PackageName);
 

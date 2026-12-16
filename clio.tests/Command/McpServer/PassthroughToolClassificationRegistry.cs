@@ -228,6 +228,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["list-db-templates"] = PassthroughClassification.NotEnvironmentSensitive,
 			["prune-db-templates"] = PassthroughClassification.NotEnvironmentSensitive,
 			["advise-theme-palette"] = PassthroughClassification.NotEnvironmentSensitive,
+			[ResolveColumnTypesTool.ToolName] = PassthroughClassification.NotEnvironmentSensitive,
 			["reg-web-app"] = PassthroughClassification.NotEnvironmentSensitive,
 			["deploy-creatio"] = PassthroughClassification.NotEnvironmentSensitive, // PRD prose: "install-creatio" (InstallerCommandTool); actual tool name is deploy-creatio
 			["uninstall-creatio"] = PassthroughClassification.NotEnvironmentSensitive,
@@ -255,6 +256,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["add-package"] = PassthroughClassification.NotApplicable,
 			["add-package-dependency"] = PassthroughClassification.NotApplicable,
 			["check-auth-code-flow"] = PassthroughClassification.NotApplicable,
+			["check-operation-rights"] = PassthroughClassification.NotApplicable,
 			["check-theming-access"] = PassthroughClassification.NotApplicable,
 			["clear-browser-session"] = PassthroughClassification.NotApplicable,
 			["clear-redis-db-by-credentials"] = PassthroughClassification.NotApplicable,
@@ -298,6 +300,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["delete-page-business-rules"] = PassthroughClassification.NotApplicable,
 			["delete-pkg-remote"] = PassthroughClassification.NotApplicable,
 			["delete-schema"] = PassthroughClassification.NotApplicable,
+			["delete-sys-setting"] = PassthroughClassification.NotApplicable,
 			["delete-theme"] = PassthroughClassification.NotApplicable,
 			["deploy-identity"] = PassthroughClassification.NotApplicable,
 			["uninstall-identity"] = PassthroughClassification.NotApplicable, // BaseTool with per-environment command resolver.
@@ -313,6 +316,14 @@ internal static class PassthroughToolClassificationRegistry {
 			["download-configuration-by-environment"] = PassthroughClassification.NotApplicable,
 			// Environment-scoped BaseTool path; outside the original resident-tool passthrough audit.
 			[DownloadSysSettingFileTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Environment-scoped BaseTool path (ExecuteResolved), like download-sys-setting-file.
+			[UploadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
+			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
+			// Refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it writes on clio's machine with stored
+			// credentials); otherwise the BaseTool path (ResolveFromCallContainer). Added after the ENG-93347 audit.
+			[DownloadPackageTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
 			["export-schema"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), not part of the ENG-93347 passthrough audit
@@ -363,6 +374,7 @@ internal static class PassthroughToolClassificationRegistry {
 			["get-schema"] = PassthroughClassification.NotApplicable,
 			["get-schema-name-prefix"] = PassthroughClassification.NotApplicable,
 			["get-sql-schema"] = PassthroughClassification.NotApplicable,
+			["get-sub-agent"] = PassthroughClassification.NotApplicable,
 			["get-sys-setting"] = PassthroughClassification.NotApplicable,
 			["get-target-package"] = PassthroughClassification.NotApplicable,
 			["place-section-in-workplace"] = PassthroughClassification.NotApplicable,
@@ -449,6 +461,9 @@ internal static class PassthroughToolClassificationRegistry {
 			["update-schema"] = PassthroughClassification.NotApplicable,
 			["update-sql-schema"] = PassthroughClassification.NotApplicable,
 			["update-sys-setting"] = PassthroughClassification.NotApplicable,
+			["update-sys-setting-definition"] = PassthroughClassification.NotApplicable,
+			["create-sub-agent"] = PassthroughClassification.NotApplicable,
+			["modify-sub-agent"] = PassthroughClassification.NotApplicable,
 			["update-theme"] = PassthroughClassification.NotApplicable,
 			["upsert-data-binding-row-db"] = PassthroughClassification.NotApplicable,
 			["validate-page"] = PassthroughClassification.NotApplicable,

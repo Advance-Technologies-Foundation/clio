@@ -34,15 +34,12 @@ public class BaseAppCommand<T>: RemoteCommand<T> where T : BaseAppCommandOptions
 		_applicationManager = applicationManager;
 	}
 
-	protected List<SysInstalledApp> GetApplicationList() =>
-		AppDataContextFactory.GetAppDataContext(_dataProvider)
-			.Models<SysInstalledApp>()
-			.ToList();
+	protected List<SysInstalledApp> GetApplicationList() => InstalledAppLookup.ReadAll(_dataProvider);
 
 		
 	protected SysInstalledApp GetAppFromAppName(string name){
 		var app = GetApplicationList()
-			.FirstOrDefault(a=> a.Name.ToUpper() == name.ToUpper() || a.Code.ToUpper() == name.ToUpper());
+			.FirstOrDefault(a => InstalledAppLookup.Matches(a, name));
 		if (app == null) {
 			throw new ItemNotFoundException($"Application with name '{name}' not found.");
 		}
@@ -59,4 +56,23 @@ public class BaseAppCommand<T>: RemoteCommand<T> where T : BaseAppCommandOptions
 		}
 	}
 
+}
+
+/// <summary>
+/// How the application commands find an installed application by its name or code. <c>delete-app</c>'s snapshot
+/// uses the same source and match, so it records the application the uninstall removes.
+/// </summary>
+internal static class InstalledAppLookup
+{
+
+	/// <summary>Reads every installed application through the data provider.</summary>
+	internal static List<SysInstalledApp> ReadAll(IDataProvider dataProvider) =>
+		AppDataContextFactory.GetAppDataContext(dataProvider)
+			.Models<SysInstalledApp>()
+			.ToList();
+
+	/// <summary>Whether the application's name or code equals <paramref name="name"/>, ignoring case.</summary>
+	internal static bool Matches(SysInstalledApp app, string name) =>
+		string.Equals(app.Name?.ToUpper(), name.ToUpper(), StringComparison.Ordinal)
+		|| string.Equals(app.Code?.ToUpper(), name.ToUpper(), StringComparison.Ordinal);
 }

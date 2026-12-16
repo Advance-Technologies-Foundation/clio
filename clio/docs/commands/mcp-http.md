@@ -31,7 +31,9 @@ budget before HTTP startup completes, so mandatory first-request guidance is ava
 bounded bootstrap succeeds. A cached activation marker whose installation or
 last clean successful publisher check is more than **3 days** old is logged as a warning naming that
 marker's `libraryVersion` and the `update-knowledge --source creatio-curated` call that checks for a
-newer release. A warm start never contacts the publisher, so startup itself never waits on it.
+newer release. A warm start never contacts the publisher, so startup itself never waits on it. A host can
+pin the source to a published bundle it serves on loopback with `CLIO_KNOWLEDGE_CURATED_API_BASE_URL`;
+see [mcp-server](mcp-server.md).
 
 The cache is refreshed by a **guidance read**, not by startup and not by a timer: when the cached
 generation is due for verification, a `get-guidance` lookup answers from the active generation and
@@ -39,7 +41,7 @@ starts the publisher check beside the answer (stale-while-revalidate, the same s
 `get-component-info` uses for the component registry). The operator's `autoupdate.knowledge` policy
 decides whether it may run — `"knowledge": { "enabled": false }` stops it, `frequency-minutes` (60 by
 default) sets the cadence, and `next-run` is shared with the CLI path. In the ordinary case it costs
-one conditional metadata request: the release transport compares the published tag against the active
+one metadata request: the release transport compares the published tag against the active
 revision and stops, with no download. This host commonly runs for weeks as a service task, which is
 the case the read-triggered refresh exists for — its agents are exactly the ones asking for guidance.
 The source cannot be removed;

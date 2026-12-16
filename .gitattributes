@@ -5,6 +5,8 @@
 # than relying on git's content auto-detection, which is a heuristic we should not be depending on for
 # artifacts whose integrity is pinned by a hash.
 *.gz binary
+# The e2e printable template is pinned by its SHA-256 in clio.mcp.e2e/Assets/README.md.
+*.docx binary
 
 # Pin test fixtures that are compared byte-for-byte against serialized output to LF,
 # so the working-tree line endings do not depend on each machine's core.autocrlf.

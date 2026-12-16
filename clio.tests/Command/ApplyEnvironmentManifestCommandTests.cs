@@ -42,7 +42,8 @@ public sealed class ApplyEnvironmentManifestCommandTests {
 		ILogger sink = logger ?? Substitute.For<ILogger>();
 		return new SysSettingsCommand(manager, sink, fileSystem ?? Substitute.For<IFileSystem>(),
 			new OperationCorrelationIdProvider(),
-			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()));
+			new SysSettingFailureClassifier(sink, new OperationCorrelationIdProvider()),
+			Substitute.For<IPackageEditabilityCheck>());
 	}
 
 	private const string ManifestPath = "manifest.yaml";
@@ -157,7 +158,7 @@ public sealed class ApplyEnvironmentManifestCommandTests {
 		exitCode.Should().Be(1,
 			because: "the run did not deliver what the manifest asked for, and only a non-zero code tells a script that apart from a clean apply");
 		_logger.Received().WriteError(Arg.Is<string>(message =>
-			message.Contains("First.zip") && message.Contains("refused the installation")));
+			message.Contains("First.zip") && message.Contains("the installation failed or was not confirmed")));
 	}
 
 	[Test]

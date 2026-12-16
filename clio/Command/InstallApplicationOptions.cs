@@ -44,6 +44,27 @@ namespace Clio.Command {
 		/// </summary>
 		[Option("check-compilation-errors", Required = false, HelpText = "Check compilation errors", Hidden = false)]
 		public bool? CheckCompilationErrors { get; set; } = null;
+
+		/// <summary>
+		/// Gets or sets whether the backup Creatio makes before the installation is skipped. Without a backup,
+		/// <c>restore-configuration</c> restores the latest backup there is, from before an earlier installation.
+		/// </summary>
+		[Option("skip-backup", Required = false,
+			HelpText = "Skip package backup before install when explicitly set to true")]
+		public bool? SkipBackup { get; set; }
+
+		/// <summary>
+		/// Gets or sets whether a backup of the packages only may replace the app-aware backup Creatio refuses with
+		/// ValidateException, as it does for an archive whose packages carry more than one app's descriptor. Without it
+		/// that refusal stops the installation. <c>restore-configuration</c> cannot put those apps' installed-app
+		/// records back from that backup.
+		/// </summary>
+		[Option("allow-packages-only-backup", Required = false,
+			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup with ValidateException, "
+				+ "as it does for an archive whose packages carry more than one app's descriptor, back up the "
+				+ "packages only and install. restore-configuration cannot put those apps' installed-app records back "
+				+ "from that backup")]
+		public bool? AllowPackagesOnlyBackup { get; set; }
 	}
 
 	#endregion
@@ -99,7 +120,9 @@ namespace Clio.Command {
 					options.Name,
 					_environmentSettings,
 					options.ReportPath,
-					options.CheckCompilationErrors);
+					options.CheckCompilationErrors,
+					createBackup: options.SkipBackup != true,
+					allowPackagesOnlyBackup: options.AllowPackagesOnlyBackup == true);
 
 				if (success) {
 					_logger.WriteInfo("Done");

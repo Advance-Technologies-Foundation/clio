@@ -16,11 +16,28 @@ BEHAVIOR:
   Looks up the entity schema name from the remote SysPackageSchemaData table.
   Fetches bound rows via GetBoundSchemaData to locate the target row.
   Deletes the entity record via DeleteQuery.
-  When rows remain, rebuilds SaveSchema metadata from the primary key plus the columns
-  present in the remaining bound rows.
+  When rows remain, the binding is saved again.
+  Columns of every save: the columns the binding already stores (matched to the runtime
+  schema by column UId, then by name, and sent with their stored type, so a stored column
+  clio could not add itself, for example a File template column, is kept), plus the
+  primary key and the columns the remaining bound rows reference, plus the columns the platform
+  requires (SysSettings and TextValue of a SysSettingsValue binding). Unrelated
+  runtime-only columns do not block Account-like schemas. A stored column the schema no
+  longer has is dropped with a warning naming it. A requested column of an unsupported
+  runtime type still fails.
   A re-save of an existing binding keeps what it already stores: its install type and, for
   the columns it still delivers, its key columns and "update on install" marks (for example
   the mark on Name that the case designer or the case tools set on a stage value binding).
+  Binary and File columns: a row may name one only with null. The column is bound (the
+  platform snapshots its live value into the package) and never written to the record; a
+  non-null value is refused before anything is written. To change the .docx template of an
+  MS Word printable, use upload-printable-template, then bind the column with null. A new
+  binary column takes the File type when the designer schema says File, otherwise Binary
+  (with a warning when the designer schema could not be read).
+  After the save clio reads the stored columns back; when a projected column is missing, the
+  call fails with "Binding '<binding>' of package '<package>' was saved, but column(s)
+  '<columns>' are not stored." The save is not repeated. A warning the platform returns with
+  a successful save is printed as a warning.
   On a SysSettingsValue binding, a remaining row of a SecureText setting refuses the
   removal before anything is deleted, so its secret never ships.
   When no rows remain, deletes the binding schema data record via DeletePackageSchemaDataRequest.

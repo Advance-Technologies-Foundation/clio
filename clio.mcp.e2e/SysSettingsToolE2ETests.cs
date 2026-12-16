@@ -5,6 +5,7 @@ using Allure.NUnit;
 using Allure.NUnit.Attributes;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
+using Clio.Mcp.E2E.Support;
 using Clio.Mcp.E2E.Support.Configuration;
 using Clio.Mcp.E2E.Support.Mcp;
 using Clio.Mcp.E2E.Support.Results;
@@ -27,6 +28,9 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 	private const string KnownPlatformSetting = "Maintainer";
 	// The OOTB Supervisor contact, present on every product.
 	private const string SupervisorContactId = "410006e1-ca4e-4502-a9ec-e54d922d2c00";
+
+	private readonly List<string> _trackedCodes = [];
+	private string? _environmentName;
 
 	#region Read-only tests
 
@@ -119,6 +123,37 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			because: "the error message should help the caller correct the argument shape");
 	}
 
+	[Test]
+	[AllureTag(GetToolName)]
+	[AllureName("get-sys-setting answers NotFound for a code no setting has")]
+	[AllureDescription("Invokes get-sys-setting with a random code that does not exist and verifies a structured NotFound failure with a correlation ID instead of an empty success.")]
+	[Description("Invokes get-sys-setting with a random code that does not exist and verifies a structured NotFound failure with a correlation ID instead of an empty success.")]
+	public async Task GetSysSetting_Should_Report_NotFound_For_Unknown_Code() {
+		// Arrange
+		await using ArrangeContext arrangeContext = await ArrangeAsync(requireReachableEnvironment: true);
+		string code = $"UsrMcpE2ENone{Guid.NewGuid():N}"[..32];
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(
+			arrangeContext,
+			GetToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["code"] = code
+			});
+		SysSettingGetResult response = EntitySchemaStructuredResultParser.Extract<SysSettingGetResult>(callResult);
+
+		// Assert
+		callResult.IsError.Should().NotBeTrue(
+			because: "a missing code is a structured result, not a transport error");
+		response.Success.Should().BeFalse(
+			because: "an empty success would read as an existing setting without a value");
+		response.ErrorCategory.Should().Be(SysSettingErrorCategories.NotFound,
+			because: "the category tells the agent the code does not exist");
+		response.CorrelationId.Should().NotBeNullOrWhiteSpace(
+			because: "the failure carries the ID of its log line");
+	}
+
 	#endregion
 
 	#region Destructive tests (opt-in)
@@ -134,6 +169,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			requireReachableEnvironment: true,
 			requireDestructiveOptIn: true);
 		string code = $"UsrMcpE2EText{Guid.NewGuid():N}"[..32];
+		_trackedCodes.Add(code);
 		string initial = "e2e-initial-value";
 
 		// Act
@@ -176,6 +212,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			requireReachableEnvironment: true,
 			requireDestructiveOptIn: true);
 		string code = $"UsrMcpE2ELkp{Guid.NewGuid():N}"[..32];
+		_trackedCodes.Add(code);
 
 		// Act
 		CallToolResult callResult = await CallToolAsync(
@@ -211,6 +248,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			requireReachableEnvironment: true,
 			requireDestructiveOptIn: true);
 		string code = $"UsrMcpE2ELkb{Guid.NewGuid():N}"[..32];
+		_trackedCodes.Add(code);
 		CallToolResult createResult = await CallToolAsync(
 			arrangeContext,
 			CreateToolName,
@@ -298,6 +336,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			requireReachableEnvironment: true,
 			requireDestructiveOptIn: true);
 		string code = $"UsrMcpE2EUpd{Guid.NewGuid():N}"[..32];
+		_trackedCodes.Add(code);
 		CallToolResult createResult = await CallToolAsync(
 			arrangeContext,
 			CreateToolName,
@@ -346,6 +385,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 			requireReachableEnvironment: true,
 			requireDestructiveOptIn: true);
 		string code = $"UsrMcpE2EBin{Guid.NewGuid():N}"[..32];
+		_trackedCodes.Add(code);
 		CallToolResult createResult = await CallToolAsync(
 			arrangeContext,
 			CreateToolName,
@@ -402,6 +442,29 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 				File.Delete(filePath);
 			}
 		}
+	}
+
+	#endregion
+
+	#region Teardown
+
+	// A failed cleanup is written to the test output, not thrown: thrown from teardown, it would replace the test's
+	// own verdict. The codes all start with UsrMcpE2E; the cleanup refuses any other.
+	[TearDown]
+	public async Task RemoveScratchSettingsAsync() {
+		if (_environmentName is null || _trackedCodes.Count == 0) {
+			_trackedCodes.Clear();
+			return;
+		}
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		foreach (string code in _trackedCodes) {
+			string? leftover = await SysSettingScratchCleanup.DeleteAsync(settings, _environmentName, code);
+			if (leftover is not null) {
+				await TestContext.Progress.WriteLineAsync(leftover);
+			}
+		}
+		_trackedCodes.Clear();
 	}
 
 	#endregion
@@ -479,6 +542,7 @@ public sealed class SysSettingsToolE2ETests : McpContractFixtureBase {
 		string? environmentName = requireReachableEnvironment
 			? await ResolveReachableEnvironmentAsync(settings)
 			: settings.Sandbox.EnvironmentName;
+		_environmentName = environmentName;
 		McpServerSession session = Session;
 		return new ArrangeContext(session, cancellationTokenSource, environmentName, settings);
 	}

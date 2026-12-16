@@ -53,7 +53,26 @@ public interface IApplicationCreateService
 	/// <exception cref="ArgumentNullException"><paramref name="environmentSettings"/> is <c>null</c>.</exception>
 	ApplicationInfoResult CreateApplication(EnvironmentSettings environmentSettings, ApplicationCreateRequest request,
 		Action<string>? reportStage = null);
+
+	/// <summary>
+	/// Resolves the name and code <see cref="CreateApplication(EnvironmentSettings, ApplicationCreateRequest, Action{string})"/>
+	/// would send for <paramref name="request"/>, without creating anything. Runs the same request validation and the
+	/// same checks and name/code resolution as the real call, and reads only the <c>SchemaNamePrefix</c> system setting and the profile culture.
+	/// </summary>
+	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
+	/// <param name="request">Application creation request payload.</param>
+	/// <returns>The resolved application name and code, and the prefix they were resolved with.</returns>
+	/// <exception cref="ArgumentException">The request is refused for the same reason the real call would refuse it.</exception>
+	ResolvedCreationIdentity ResolveIdentity(EnvironmentSettings environmentSettings, ApplicationCreateRequest request);
 }
+
+/// <summary>
+/// The identity a create call would give a new application or section, resolved without creating it.
+/// </summary>
+/// <param name="Code">The full code, SchemaNamePrefix included, exactly as the create call would send it.</param>
+/// <param name="SchemaNamePrefix">The environment's SchemaNamePrefix the code was resolved with; empty when none is set.</param>
+/// <param name="Name">The resolved application name, or <c>null</c> for a section.</param>
+public sealed record ResolvedCreationIdentity(string Code, string SchemaNamePrefix, string? Name = null);
 
 /// <summary>
 /// Default CreateApp-backed implementation for the application MCP tool family.
@@ -154,9 +173,7 @@ public sealed class ApplicationCreateService(
 		// ENG-91044: the application name/description are localized server-side under the connected
 		// user's profile culture (create-app is scalar-only with no caption-culture knob), so reject
 		// text whose script does not match the profile culture (e.g. Cyrillic under an en-US profile).
-		string profileCultureForCaption = resolveProfileCulture();
-		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCultureForCaption, request.Name, "name");
-		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCultureForCaption, request.Description, "description");
+		EnsureTextMatchesProfileCulture(resolveProfileCulture(), request);
 
 		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
 		ISysSettingsManager sysSettingsManager = sysSettingsManagerFactory(environmentSettings);
@@ -226,6 +243,37 @@ public sealed class ApplicationCreateService(
 			: result with { Warnings = [.. result.Warnings ?? [], warning], NextStep = nextStep };
 	}
 
+	/// <summary>Shortest application name Creatio's CreateApp accepts.</summary>
+	internal const int MinNameLength = 3;
+
+	/// <summary>Longest application name Creatio's CreateApp accepts.</summary>
+	internal const int MaxNameLength = 100;
+
+	/// <summary>
+	/// Refuses a supplied application name outside the 3-100 character range Creatio accepts, before any site
+	/// call. Creatio states the range ("The app name can contain between 3 and 100 characters", Academy:
+	/// Set up app metadata) and its CreateApp refuses any other length; without this check clio learned it only
+	/// from that refusal, after reading the profile culture and SchemaNamePrefix. The name is measured as clio
+	/// sends it: trimmed. A blank name is left to the required-field checks.
+	/// </summary>
+	/// <param name="name">The application name the caller supplied.</param>
+	/// <exception cref="ArgumentException">The trimmed name is shorter than 3 or longer than 100 characters.</exception>
+	internal static void EnsureNameLength(string? name)
+	{
+		if (string.IsNullOrWhiteSpace(name))
+		{
+			return;
+		}
+
+		int length = name.Trim().Length;
+		if (length is < MinNameLength or > MaxNameLength)
+		{
+			throw new ArgumentException(
+				$"Application name must be {MinNameLength} to {MaxNameLength} characters; the name given has {length}. "
+				+ "Creatio refuses any other length, so nothing was sent to the site.", nameof(name));
+		}
+	}
+
 	private static void ValidateRequest(ApplicationCreateRequest request)
 	{
 		EnsureRequired(request.TemplateCode, nameof(request.TemplateCode), "Template code is required.");
@@ -233,6 +281,8 @@ public sealed class ApplicationCreateService(
 		{
 			throw new ArgumentException("Either name or code is required.");
 		}
+
+		EnsureNameLength(request.Name);
 
 		if (!string.IsNullOrWhiteSpace(request.ClientTypeId) && !Guid.TryParse(request.ClientTypeId, out _))
 		{
@@ -269,6 +319,49 @@ public sealed class ApplicationCreateService(
 			?? throw new InvalidOperationException("CreateApp returned an empty response.");
 	}
 
+	/// <inheritdoc />
+	public ResolvedCreationIdentity ResolveIdentity(EnvironmentSettings environmentSettings, ApplicationCreateRequest request)
+	{
+		ArgumentNullException.ThrowIfNull(environmentSettings);
+		ArgumentNullException.ThrowIfNull(request);
+		ValidateRequest(request);
+		// The real call's checks, in the real call's order: profile culture, prefix, name/code, icon background.
+		EnsureTextMatchesProfileCulture(captionCultureResolver.Resolve(environmentSettings, null), request);
+		string schemaNamePrefix = ReadSchemaNamePrefix(sysSettingsManagerFactory(environmentSettings));
+		(string name, string code) = ResolveNameAndCode(request, schemaNamePrefix);
+		EnsureIconBackgroundInPalette(request);
+		return new ResolvedCreationIdentity(code, schemaNamePrefix, name);
+	}
+
+	// ENG-91044: the application name/description are localized server-side under the connected user's profile
+	// culture (create-app is scalar-only with no caption-culture knob), so text whose script does not match the
+	// profile culture (e.g. Cyrillic under an en-US profile) is refused. Shared by the create and resolve-only paths.
+	private static void EnsureTextMatchesProfileCulture(string profileCulture, ApplicationCreateRequest request)
+	{
+		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCulture, request.Name, "name");
+		CaptionCultureScriptGuard.EnsureCaptionMatchesCulture(profileCulture, request.Description, "description");
+	}
+
+	private static void EnsureIconBackgroundInPalette(ApplicationCreateRequest request)
+	{
+		if (!string.IsNullOrWhiteSpace(request.IconBackground)) {
+			ApplicationSectionColorPalette.ValidateOrThrow(request.IconBackground.Trim());
+		}
+	}
+
+	// The one name/code resolution: the real create call (ResolveRequest) and ResolveIdentity both run it, so a
+	// resolve-only answer is the code the create call sends.
+	private static (string Name, string Code) ResolveNameAndCode(ApplicationCreateRequest request, string schemaNamePrefix)
+	{
+		string? resolvedCode = string.IsNullOrWhiteSpace(request.Code)
+			? null
+			: SanitizeCode(request.Code, schemaNamePrefix);
+		string resolvedName = string.IsNullOrWhiteSpace(request.Name)
+			? DeriveNameFromCode(resolvedCode!, schemaNamePrefix)
+			: request.Name.Trim();
+		return (resolvedName, resolvedCode ?? GenerateCodeFromName(resolvedName, schemaNamePrefix));
+	}
+
 	private static ResolvedApplicationCreateRequest ResolveRequest(
 		ApplicationCreateRequest request,
 		IApplicationClient client,
@@ -277,17 +370,8 @@ public sealed class ApplicationCreateService(
 		ILogger logger,
 		string schemaNamePrefix)
 	{
-		string? resolvedCode = string.IsNullOrWhiteSpace(request.Code)
-			? null
-			: SanitizeCode(request.Code, schemaNamePrefix);
-		string resolvedName = string.IsNullOrWhiteSpace(request.Name)
-			? DeriveNameFromCode(resolvedCode!, schemaNamePrefix)
-			: request.Name.Trim();
-
-		resolvedCode ??= GenerateCodeFromName(resolvedName, schemaNamePrefix);
-		if (!string.IsNullOrWhiteSpace(request.IconBackground)) {
-			ApplicationSectionColorPalette.ValidateOrThrow(request.IconBackground.Trim());
-		}
+		(string resolvedName, string resolvedCode) = ResolveNameAndCode(request, schemaNamePrefix);
+		EnsureIconBackgroundInPalette(request);
 		string resolvedIconBackground = string.IsNullOrWhiteSpace(request.IconBackground)
 			? ApplicationSectionColorPalette.PickRandom()
 			: request.IconBackground.Trim();

@@ -43,7 +43,7 @@ public class DeleteSchemaTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Deletes a schema from a Creatio environment.
+				 Deletes a schema from an environment.
 
 				 Two modes:
 				 - workspace (default): schema must belong to a package listed in the supplied workspace path.

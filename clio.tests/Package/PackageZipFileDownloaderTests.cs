@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Clio.Common;
 using Clio.Package;
@@ -64,7 +65,7 @@ public sealed class PackageZipFileDownloaderTests {
 		receipt.Sha256.Should().Be(Convert.ToHexString(SHA256.HashData(ZipBytes)).ToLowerInvariant(),
 			because: "the hash is the lowercase hex SHA-256 of the written bytes");
 		receipt.PackageNames.Should().Equal(["UsrFirst", "UsrSecond"], because: "the receipt names what was asked");
-		_fileSystem.Directory.GetFiles(Folder).Should().Equal([expectedPath],
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().Equal([expectedPath],
 			because: "the partial file is renamed, not left beside the result");
 	}
 
@@ -98,7 +99,7 @@ public sealed class PackageZipFileDownloaderTests {
 		error.Message.Should().Contain("usrsecond, UsrMissing", because: "every missing name is listed")
 			.And.Contain("UsrSecond", because: "the installed name that differs only in case is suggested");
 		_client.DidNotReceiveWithAnyArgs().DownloadFile(default, default, default, default);
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "nothing was downloaded");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "nothing was downloaded");
 	}
 
 	[TestCase("<!DOCTYPE html><html><form action=\"/Login/NuiLogin.aspx\">", "HTML")]
@@ -117,7 +118,7 @@ public sealed class PackageZipFileDownloaderTests {
 			because: "the answer lacks the zip signature").Which;
 		error.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.NotAZip, because: "the code names the cause");
 		error.Message.Should().Contain(described, because: "the message says what the site answered with");
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
 	}
 
 	[Test]
@@ -159,7 +160,7 @@ public sealed class PackageZipFileDownloaderTests {
 				because: "the code names the cause");
 		_fileSystem.File.ReadAllText(destination).Should().Be("written by someone else",
 			because: "the other file is kept");
-		_fileSystem.Directory.GetFiles(Folder).Should().Equal([destination],
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().Equal([destination],
 			because: "the downloaded answer is deleted");
 	}
 
@@ -182,7 +183,7 @@ public sealed class PackageZipFileDownloaderTests {
 			because: "the site call failed").Which;
 		error.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DownloadFailed, because: "the code names the cause");
 		error.Message.Should().Contain("refused the download").And.Contain("(500)", because: "the site's refusal is reported");
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "a partial answer is deleted");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "a partial answer is deleted");
 	}
 
 	[Test]
@@ -282,7 +283,7 @@ public sealed class PackageZipFileDownloaderTests {
 			because: "one requested package is not in the zip").Which;
 		error.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.NotAZip, because: "the answer is not the packages asked for");
 		error.Message.Should().Contain("UsrSecond.gz", because: "the message names the missing entry");
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
 	}
 
 	[Test]
@@ -297,7 +298,7 @@ public sealed class PackageZipFileDownloaderTests {
 		// Assert
 		act.Should().Throw<PackageZipDownloadException>(because: "an empty archive is not the package")
 			.Which.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.NotAZip, because: "the code names the cause");
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "the discarded answer leaves no file");
 	}
 
 	[Test]
@@ -331,7 +332,7 @@ public sealed class PackageZipFileDownloaderTests {
 			because: "the deadline passed").Which;
 		error.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DownloadFailed, because: "the download did not finish");
 		error.Message.Should().Contain("within 600 seconds", because: "\"A task was canceled\" never says it was a timeout");
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "a timed-out download leaves no file");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "a timed-out download leaves no file");
 	}
 
 	[Test]
@@ -348,7 +349,7 @@ public sealed class PackageZipFileDownloaderTests {
 		act.Should().Throw<PackageZipDownloadException>(because: "the list did not answer")
 			.Which.Message.Should().Contain("within 60 seconds", because: "the message names the deadline");
 		_client.DidNotReceiveWithAnyArgs().DownloadFile(default, default, default, default);
-		_fileSystem.Directory.GetFiles(Folder).Should().BeEmpty(because: "nothing was downloaded");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "nothing was downloaded");
 	}
 
 	[Test]
@@ -362,8 +363,9 @@ public sealed class PackageZipFileDownloaderTests {
 
 		// Assert
 		act.Should().Throw<PackageZipDownloadException>(because: "the site refused")
-			.Which.Message.Should().Contain("The site answered: {\"Message\":\"Package UsrFirst is locked.\"}",
-				because: "the reason is in the body, not in the status line");
+			.Which.Message.Should().Contain(
+				"The site answered: [untrusted-source-text begin] {\"Message\":\"Package UsrFirst is locked.\"} [untrusted-source-text end]",
+				because: "the reason is in the body, not in the status line, and it is fenced as the site's text");
 	}
 
 	[Test]
@@ -393,7 +395,7 @@ public sealed class PackageZipFileDownloaderTests {
 
 		// Assert
 		string message = act.Should().Throw<PackageZipDownloadException>(because: "the site refused").Which.Message;
-		message.Should().EndWith($"The site answered: {new string('x', 300)}…",
+		message.Should().EndWith($"The site answered: [untrusted-source-text begin] {new string('x', 300)}… [untrusted-source-text end]",
 			because: "the excerpt is bounded so a large body cannot flood the caller");
 	}
 
@@ -408,7 +410,7 @@ public sealed class PackageZipFileDownloaderTests {
 
 		// Assert
 		string message = act.Should().Throw<PackageZipDownloadException>(because: "the site refused").Which.Message;
-		message.Should().EndWith($"The site answered: {new string('x', 299)}…",
+		message.Should().EndWith($"The site answered: [untrusted-source-text begin] {new string('x', 299)}… [untrusted-source-text end]",
 			because: "the 300th UTF-16 unit is the first half of the emoji, so the emoji is dropped whole");
 	}
 
@@ -473,6 +475,75 @@ public sealed class PackageZipFileDownloaderTests {
 			.Which.ErrorCode.Should().Be(PackageZipDownloadErrorCodes.DownloadFailed, because: "the site refused");
 	}
 
+	[Test]
+	[Description("The answer is written in a fresh .clio-download-* folder inside the destination, not beside the caller's file, and that folder is removed.")]
+	public void Download_ShouldWriteTheAnswerInAPrivateFolder_WhenItDownloads() {
+		// Arrange
+		string partialPath = null;
+		UnixFileMode? folderMode = null;
+		_client.When(client => client.DownloadFile(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>()))
+			.Do(call => {
+				partialPath = call.ArgAt<string>(1);
+				if (!OperatingSystem.IsWindows()) {
+					folderMode = _fileSystem.File.GetUnixFileMode(Path.GetDirectoryName(partialPath));
+				}
+				_fileSystem.File.WriteAllBytes(partialPath, ZipBytes);
+			});
+
+		// Act
+		_downloader.Download(Request(["UsrFirst", "UsrSecond"], "bundle.zip"));
+
+		// Assert
+		string partialFolder = Path.GetDirectoryName(partialPath);
+		Path.GetDirectoryName(partialFolder).Should().Be(Folder, because: "the private folder sits in the destination");
+		Path.GetFileName(partialFolder).Should().StartWith(".clio-download-",
+			because: "the answer is never written directly beside the caller's file");
+		if (!OperatingSystem.IsWindows()) {
+			folderMode.Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+				because: "only clio's user can list or enter the folder the answer is written in");
+		}
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().Equal([Path.Combine(Folder, "bundle.zip")],
+			because: "the private folder is removed once the file is published");
+	}
+
+	[Test]
+	[Description("A call cancelled before it starts asks nothing of the site and leaves nothing behind.")]
+	public void Download_ShouldStopBeforeTheDownload_WhenTheCallIsCancelled() {
+		// Arrange
+		SiteAnswers(ZipBytes);
+		using CancellationTokenSource cancellation = new();
+		cancellation.Cancel();
+
+		// Act
+		Action act = () => _downloader.Download(Request(["UsrFirst"], "UsrFirst.zip"), cancellation.Token);
+
+		// Assert
+		act.Should().Throw<OperationCanceledException>(because: "the call was cancelled");
+		_packageList.DidNotReceiveWithAnyArgs().GetPackages(default, default);
+		_client.DidNotReceiveWithAnyArgs().DownloadFile(default, default, default, default);
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(because: "nothing is left behind");
+	}
+
+	[Test]
+	[Description("A call cancelled while the answer downloads does not publish file-name, and the answer is deleted.")]
+	public void Download_ShouldNotPublish_WhenTheCallIsCancelledDuringTheDownload() {
+		// Arrange
+		using CancellationTokenSource cancellation = new();
+		_client.When(client => client.DownloadFile(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>()))
+			.Do(call => {
+				_fileSystem.File.WriteAllBytes(call.ArgAt<string>(1), PackedZip("UsrFirst"));
+				cancellation.Cancel();
+			});
+
+		// Act
+		Action act = () => _downloader.Download(Request(["UsrFirst"], "UsrFirst.zip"), cancellation.Token);
+
+		// Assert
+		act.Should().Throw<OperationCanceledException>(because: "the call was cancelled before the file was published");
+		_fileSystem.Directory.GetFileSystemEntries(Folder).Should().BeEmpty(
+			because: "file-name is not published and the answer is deleted");
+	}
+
 	private static IEnumerable<TestCaseData> InvalidArguments() {
 		string missingFolder = Path.Combine(Folder, "missing");
 		yield return new TestCaseData(null, Folder, "a.zip", "at least one").SetName("{m}(no names)");
@@ -489,6 +560,10 @@ public sealed class PackageZipFileDownloaderTests {
 		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, "a.zip ", "white space").SetName("{m}(padded file name)");
 		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, new string('a', 256), "longer than").SetName("{m}(long file name)");
 		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, new string('\u00e9', 128), "bytes in UTF-8").SetName("{m}(long multibyte file name)");
+		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, "pkg.zip.", "end with a dot").SetName("{m}(trailing dot)");
+		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, "NUL", "device name").SetName("{m}(device name)");
+		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, "com1.zip", "device name").SetName("{m}(device name with extension)");
+		yield return new TestCaseData(new[] { "UsrFirst" }, Folder, "LPT\u00b9 .zip", "device name").SetName("{m}(superscript device name with a space)");
 	}
 
 	private PackageZipDownloadRequest Request(string[] packageNames, string fileName) =>

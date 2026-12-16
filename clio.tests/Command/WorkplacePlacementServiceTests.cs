@@ -1107,6 +1107,9 @@ public sealed class WorkplacePlacementServiceTests {
 		public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) =>
 			Bindings.Where(b => b.Value.Schema == entitySchemaName).Select(b => b.Key).ToList();
 
+		public DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options) =>
+			throw new NotSupportedException();
+
 		public DataBindingResult CreateBinding(CreateDataBindingDbOptions options) {
 			options.Environment.Should().Be(Environment, because: "every binding call targets the caller's environment");
 			options.RowsJson.Should().BeNull(because: "rows go in through the Id-matched upsert, never the Name-matched create");
@@ -1169,7 +1172,7 @@ public sealed class WorkplacePlacementServiceTests {
 		public void RemoveRow(RemoveDataBindingRowDbOptions options) =>
 			throw new AssertionException("The placement tool must never delete a row.");
 
-		public int DeleteBinding(DeleteDataBindingDbOptions options) =>
+		public int? DeleteBinding(DeleteDataBindingDbOptions options) =>
 			throw new AssertionException("The placement tool must never delete a binding.");
 
 		public BoundBindingProjection ReadBinding(ReadDataBindingDbOptions options) {

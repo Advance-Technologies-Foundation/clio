@@ -89,7 +89,23 @@ public sealed class WorkspaceSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("Forwards skip-backup to push-workspace only when the caller explicitly sets it in MCP arguments.")]
+	[Description("The skip-backup argument tells agents to use it only when Creatio refuses the backup, because MCP push-workspace now stops on a backup Creatio does not confirm.")]
+	public void PushWorkspaceArgs_SkipBackup_ShouldSayWhenToUseIt() {
+		// Arrange
+		System.Reflection.PropertyInfo property = typeof(PushWorkspaceArgs).GetProperty(nameof(PushWorkspaceArgs.SkipBackup))!;
+
+		// Act
+		string description = property.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+			.Cast<System.ComponentModel.DescriptionAttribute>().Single().Description;
+
+		// Assert
+		description.Should().Contain("only when Creatio refuses the backup",
+			because: "an agent should not skip the backup by default");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Forwards skip-backup and allow-packages-only-backup to push-workspace when the caller explicitly sets them in MCP arguments.")]
 	public void PushWorkspace_Should_Forward_SkipBackup_When_Requested() {
 		// Arrange
 		ConsoleLogger.Instance.ClearMessages();
@@ -108,7 +124,7 @@ public sealed class WorkspaceSyncToolTests {
 
 		try {
 			// Act
-			CommandExecutionResult result = tool.PushWorkspace(new PushWorkspaceArgs("dev", workspacePath, true));
+			CommandExecutionResult result = tool.PushWorkspace(new PushWorkspaceArgs("dev", workspacePath, true, true));
 
 			// Assert
 			result.ExitCode.Should().Be(0,
@@ -117,6 +133,8 @@ public sealed class WorkspaceSyncToolTests {
 				because: "the resolved push-workspace command should receive the forwarded MCP options");
 			resolvedCommand.CapturedOptions!.SkipBackup.Should().BeTrue(
 				because: "the MCP wrapper should preserve an explicitly requested backup skip flag");
+			resolvedCommand.CapturedOptions!.AllowPackagesOnlyBackup.Should().BeTrue(
+				because: "the MCP wrapper should preserve an explicit opt-in to a packages-only backup");
 		}
 		finally {
 			ConsoleLogger.Instance.ClearMessages();

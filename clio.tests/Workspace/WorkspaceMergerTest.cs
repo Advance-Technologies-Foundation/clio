@@ -49,7 +49,7 @@ internal class WorkspaceMergerTest {
 		_packageArchiver = Substitute.For<IPackageArchiver>();
 		_packageInstaller = Substitute.For<IPackageInstaller>();
 		_packageInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(), Arg.Any<PackageInstallOptions>(),
-			Arg.Any<string>(), Arg.Any<bool>()).Returns(true);
+			Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>()).Returns(true);
 		_workingDirectoriesProvider = Substitute.For<IWorkingDirectoriesProvider>();
 		_fileSystem = new MockFileSystem();
 		_clioFileSystemMock = new FileSystem(_fileSystem);
@@ -97,7 +97,7 @@ internal class WorkspaceMergerTest {
 		_fileSystem.Directory.CreateDirectory(Path.Combine(packagesPath, "UsrB"));
 		_fileSystem.Directory.CreateDirectory(Path.Combine(packagesPath, "UsrA"));
 		_packageInstaller.Install(Arg.Any<string>(), Arg.Any<EnvironmentSettings>(), Arg.Any<PackageInstallOptions>(),
-			Arg.Any<string>(), Arg.Any<bool>()).Returns(false);
+			Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<bool>()).Returns(false);
 
 		// Act
 		Action act = () => _workspaceMerger.MergeAndInstall([workspacePath]);
@@ -107,6 +107,27 @@ internal class WorkspaceMergerTest {
 			.WithMessage("Merged workspace packages may not have been installed: UsrA, UsrB.",
 				because: "the closing error names what was not installed; the installer has already logged why");
 		_logger.DidNotReceive().WriteInfo("Installation completed successfully.");
+	}
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("MergeAndInstall hands the caller's allow-packages-only-backup choice to the installer of the merged archive.")]
+	public void MergeAndInstall_ShouldPassAllowPackagesOnlyBackupToTheInstaller_WhenGiven(bool allow) {
+		// Arrange
+		string workspacePath = Path.Combine("/", "ws-merge-allow");
+		string packagesPath = Path.Combine(workspacePath, "packages");
+		_workspacePathBuilder.RootPath.Returns(workspacePath);
+		_workspacePathBuilder.PackagesFolderPath.Returns(packagesPath);
+		_fileSystem.Directory.CreateDirectory(Path.Combine(packagesPath, "UsrA"));
+
+		// Act
+		_workspaceMerger.MergeAndInstall([workspacePath], allowPackagesOnlyBackup: allow);
+
+		// Assert
+		_packageInstaller.Received(1).Install(Arg.Any<string>(), _testEnvironmentSettings,
+			allowPackagesOnlyBackup: allow);
+		_packageInstaller.ReceivedCalls().Should().ContainSingle(
+			because: "the merged archive is installed once, with the caller's choice about a packages-only backup");
 	}
 
 	[Test]

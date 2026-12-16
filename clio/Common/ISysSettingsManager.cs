@@ -191,9 +191,111 @@ public interface ISysSettingsManager
 	/// </summary>
 	FileSecurityPolicy GetFileSecurityPolicy();
 
+	/// <summary>
+	/// Reads the stored definition of the system setting <paramref name="code"/> and every one of its value rows.
+	/// </summary>
+	/// <param name="code">The setting code. Matched by the data provider, so the match may ignore case on
+	/// MSSQL; the snapshot carries the code as stored.</param>
+	/// <returns>The definition, or <see langword="null"/> when no setting has the code.</returns>
+	SysSettingDefinitionSnapshot GetSysSettingDefinition(string code);
+
+	/// <summary>
+	/// Reads the stored definition of the system setting <paramref name="code"/> without its value rows, for a read
+	/// that reports the definition only: a personal setting can hold a value row per user.
+	/// </summary>
+	/// <param name="code">The setting code, matched as in <see cref="GetSysSettingDefinition"/>.</param>
+	/// <returns>The definition with no <see cref="SysSettingDefinitionSnapshot.ValueRows"/>, or
+	/// <see langword="null"/> when no setting has the code.</returns>
+	SysSettingDefinitionSnapshot GetSysSettingDefinitionWithoutValueRows(string code);
+
+	/// <summary>
+	/// Codes of the other system settings whose name equals <paramref name="name"/>, ignoring case.
+	/// </summary>
+	/// <remarks>
+	/// Compared in memory with the same rule <c>create-data-binding-db</c> uses when it adopts a row by name, so
+	/// the answer does not depend on the database collation.
+	/// </remarks>
+	/// <param name="name">The name to look for, in the connected user's culture.</param>
+	/// <param name="exceptId">The setting whose own name does not count.</param>
+	/// <returns>The codes, ordered; empty when no other setting has the name.</returns>
+	IReadOnlyList<string> FindOtherCodesWithName(string name, Guid exceptId);
+
+	/// <summary>
+	/// Writes the full definition of an existing system setting through <c>UpdateSysSettingRequest</c>. The value
+	/// rows are not touched.
+	/// </summary>
+	/// <remarks>
+	/// The platform writes every definition column from the body, so <paramref name="definition"/> must carry the
+	/// stored value of every property the caller does not mean to change.
+	/// </remarks>
+	/// <param name="definition">The complete definition to store.</param>
+	/// <returns>The platform's answer. <c>Success</c> is <see langword="true"/> even when nothing was saved; only
+	/// <c>RowsAffected == 1</c> means the row was written.</returns>
+	/// <exception cref="SessionRejectedException">Creatio rejected the session.</exception>
+	/// <exception cref="NonJsonWriteResponseException">The answer is not the expected DataService response.</exception>
+	SysSettingsManager.UpdateSysSettingDefinitionResponse UpdateSysSettingDefinition(
+		SysSettingDefinitionWrite definition);
+
+	/// <summary>
+	/// Lists the package data bindings of <c>SysSettings</c> that ship the definition row of a setting, matched by
+	/// the row's <c>Id</c> or by its <c>Code</c>.
+	/// </summary>
+	/// <remarks>
+	/// Code matters as well as Id: a binding made on another environment carries that environment's Id, and the
+	/// platform installs <c>SysSettings</c> rows by code.
+	/// </remarks>
+	/// <param name="id">The setting's Id on this environment.</param>
+	/// <param name="code">The setting's stored code.</param>
+	/// <returns>The bindings; a binding whose data cannot be parsed is listed as unverified, never dropped.</returns>
+	IReadOnlyList<SysSettingDefinitionBinding> FindDefinitionBindings(Guid id, string code);
+
+	/// <summary>
+	/// Finds a stored code that equals <paramref name="code"/> when case is ignored but not exactly.
+	/// </summary>
+	/// <remarks>
+	/// Compared in memory over every code, so the answer is the same on a case-insensitive MSSQL collation and on
+	/// case-sensitive PostgreSQL.
+	/// </remarks>
+	/// <param name="code">The code that has no exact match.</param>
+	/// <returns>The stored code, or <see langword="null"/> when none differs from it only in case.</returns>
+	string FindCodeDifferingInCase(string code);
+
+	/// <summary>
+	/// Reads every value row of a system setting with the administration unit it belongs to.
+	/// </summary>
+	/// <param name="settingId">The setting's Id.</param>
+	/// <returns>The value rows, empty when the setting has none, and whether the read hit its row cap.</returns>
+	SysSettingValueRows ReadSysSettingValueUnits(Guid settingId);
+
+	/// <summary>Whether the database has the definition row of a system setting.</summary>
+	/// <param name="id">The setting's Id.</param>
+	bool SysSettingExists(Guid id);
+
+	/// <summary>
+	/// Reads the package data bindings of an entity schema with the columns of their packages.
+	/// </summary>
+	/// <param name="schemaName">The bound entity schema, for example <c>SysSettings</c>.</param>
+	/// <returns>The bindings, and whether the read hit its row cap.</returns>
+	PackageBindingRows ReadPackageBindingRows(string schemaName);
+
+	/// <summary>
+	/// Sends <c>DeleteSysSettingRequest</c> for one setting, once and never replayed.
+	/// </summary>
+	/// <param name="id">The setting's Id.</param>
+	/// <returns>The classified answer; it does not prove the setting is gone.</returns>
+	/// <exception cref="SessionRejectedException">Creatio rejected the session.</exception>
+	/// <exception cref="NonJsonWriteResponseException">The answer is not the expected DataService response.</exception>
+	SysSettingDeleteCall DeleteSysSettingById(Guid id);
+
+	/// <summary>
+	/// Sends <c>ClearSysSettingsCacheRequest</c> once.
+	/// </summary>
+	/// <returns><see langword="true"/> only when the environment answered <c>success: true</c>; never throws.</returns>
+	bool ClearSysSettingsCache();
+
 }
 
-public class SysSettingsManager : ISysSettingsManager
+public partial class SysSettingsManager : ISysSettingsManager
 {
 	/// <summary>
 	/// Cap on the neutralized response excerpt any write-path failure carries on its
@@ -404,9 +506,11 @@ public class SysSettingsManager : ISysSettingsManager
 	/// blocks malformed codes from reaching the DataService endpoint. The pattern is linear
 	/// (no backtracking); the explicit 1-second timeout matches the convention used by other
 	/// helpers in this assembly and protects against engine-side regressions and pathological inputs.
+	/// It ends with <c>\z</c>, not <c>$</c>: <c>$</c> also matches before a final newline, and the code is echoed into
+	/// error and log lines.
 	/// </summary>
-	private static readonly System.Text.RegularExpressions.Regex SysSettingCodeRegex
-		= new("^[A-Za-z][A-Za-z0-9_]*$",
+	internal static readonly System.Text.RegularExpressions.Regex SysSettingCodeRegex
+		= new(@"^[A-Za-z][A-Za-z0-9_]*\z",
 			System.Text.RegularExpressions.RegexOptions.Compiled,
 			SysSettingCodeRegexTimeout);
 

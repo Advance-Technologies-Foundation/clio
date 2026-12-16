@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Net.Http;
 using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
@@ -667,5 +667,41 @@ internal class RemoteEntitySchemaDesignerClientTests
 		// Assert
 		result.Should().Be(LookupRecordExistence.NotFound,
 			because: "a null rows array must be treated as no record found, not throw a NullReferenceException");
+	}
+
+	[TestCase("<html><body>502 Bad Gateway</body></html>", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithAPage")]
+	[TestCase("", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithAnEmptyBody")]
+	[TestCase("{\"message\":\"Endpoint request timed out\"}", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithTheJsonOfAGateway")]
+	[Description("GH-2121 review: an answer without a verdict leaves only a write's outcome unknown; a read changed nothing, whatever came back.")]
+	public void Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithoutAVerdict(string answer) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns(answer);
+		_serviceUrlBuilder.Build(Arg.Any<string>()).Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc");
+
+		// Act
+		Exception read = Catch(() => _client.GetSchemaDesignItem(new GetSchemaDesignItemRequestDto { Name = "UsrFoo" },
+			new RemoteCommandOptions()));
+		Exception write = Catch(() => _client.SaveSchema(new EntityDesignSchemaDto { Name = "UsrFoo" },
+			new RemoteCommandOptions()));
+
+		// Assert
+		read.Should().NotBeNull(because: "the read did not succeed");
+		Clio.Common.ObjectRights.ObjectRightsSupport.LeavesOutcomeUnknown(read).Should().BeFalse(
+			because: "a read changes nothing on the site");
+		write.Should().NotBeNull(because: "the save did not succeed");
+		Clio.Common.ObjectRights.ObjectRightsSupport.LeavesOutcomeUnknown(write).Should().BeTrue(
+			because: "a gateway can answer after the service received the save");
+	}
+
+	private static Exception Catch(Action act) {
+		try {
+			act();
+			return null;
+		}
+		catch (Exception exception) {
+			return exception;
+		}
 	}
 }

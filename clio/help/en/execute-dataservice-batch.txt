@@ -1,4 +1,4 @@
-execute-dataservice-batch - Write explicit records in one native DataService batch
+execute-dataservice-batch - Write explicit records through native DataService batches
 
 Usage: clio execute-dataservice-batch -e <environment> --input <operations.json>
 
@@ -12,6 +12,25 @@ Usage: clio execute-dataservice-batch -e <environment> --input <operations.json>
          DataService's, and only a full timestamp under type 7 is confirmed
          on a site. A number, object, boolean or empty string there is
          refused before any request.
+
+Sends the rows in parts of 20, in input order, within one budget: the MCP
+response deadline (CLIO_MCP_RESPONSE_DEADLINE_SECONDS, 45 s by default) less
+5 s, at most 100 s; 40 s by default and in an MCP worker. A part that would
+start with too little of the budget left (for the first part, only after a
+wait for another call on the environment), or after the caller cancelled, is
+not sent; a cancel does not abort the part in flight. A part
+with no answer is unknown (the site may still be writing it); the rows after
+it are not sent and are reported failed with "not sent: part K ...". clio
+reads back the inserts of that part once; a row found is completed, a row not
+found stays unknown. Read back until two reads agree before resending only
+the missing rows, with the same record-id.
+
+Example: 42 inserts; the site answers 19 of the first 20 rows. The answer
+reads completed-count 19, unknown-count 1, failed-count 22:
+  rows 0-18   completed  saved; do not resend
+  row 19      unknown    sent, outcome unknown; read it back before resending
+  rows 20-41  failed     "not sent: part 1 ..."; nothing was sent, resend them
+                         (diagnostic write-attempted false)
 
 Continues after item errors. No atomicity guarantee or automatic retry.
 Inspect completed/failed/unknown item outcomes; verify records before retrying.
