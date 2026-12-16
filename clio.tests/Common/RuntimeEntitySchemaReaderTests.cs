@@ -427,6 +427,54 @@ public sealed class RuntimeEntitySchemaReaderTests {
 		result.Columns[0].Description.Should().BeNull(because: "empty localized description objects should map to null");
 	}
 
+	[TestCase("uk-UA", "Контакт", "Ім'я")]
+	[TestCase("UK-ua", "Контакт", "Ім'я")]
+	[TestCase("de-DE", "Contact", "Nombre")]
+	[TestCase("pl-PL", "Contact", "Nombre")]
+	[TestCase(null, "Contact", "Nombre")]
+	[Category("Unit")]
+	[Description("Takes each title in the requested culture, then in en-US, then in any culture that has one.")]
+	public void GetByName_ShouldPreferRequestedCulture_WhenCultureIsGiven(
+		string cultureName, string expectedTitle, string expectedColumnTitle) {
+		// Arrange
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest)
+			.Returns("https://sandbox/runtime");
+		applicationClient.ExecutePostRequest("https://sandbox/runtime",
+				Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""
+				{
+				  "success": true,
+				  "schema": {
+				    "uId": "11111111-1111-1111-1111-111111111111",
+				    "name": "Contact",
+				    "caption": { "en-US": "Contact", "uk-UA": "Контакт", "pl-PL": "" },
+				    "columns": {
+				      "Items": {
+				        "1": {
+				          "uId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+				          "name": "Name",
+				          "caption": { "es-ES": "Nombre", "uk-UA": "Ім'я" },
+				          "dataValueType": 1
+				        }
+				      }
+				    }
+				  }
+				}
+				""");
+		RuntimeEntitySchemaReader reader = new(applicationClient, serviceUrlBuilder);
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("Contact", 10000, cultureName);
+
+		// Assert
+		result.Caption.Should().Be(expectedTitle,
+			because: "the requested culture wins and en-US is the fallback");
+		result.Columns.Single().Caption.Should().Be(expectedColumnTitle,
+			because: "a title in some language is more useful than none when en-US is missing too");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Fails clearly when Creatio does not return a successful runtime schema payload for the requested schema name.")]

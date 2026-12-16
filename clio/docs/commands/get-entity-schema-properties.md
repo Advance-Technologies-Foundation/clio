@@ -90,6 +90,8 @@ clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehic
   with a list of valid fields. Use `get-tool-contract` for the current input schema.
 
 - output is human-readable text, not JSON
+- titles and descriptions are in the connected user's profile culture, then `en-US`, then any
+  culture that has a value; when the profile culture cannot be read, `en-US` is used
 - the report includes own and inherited column counts plus grouped column lists
 - structured and MCP consumers should read the nested data.columns collection
 from the schema summary object

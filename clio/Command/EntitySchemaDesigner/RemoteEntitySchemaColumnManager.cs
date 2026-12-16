@@ -383,6 +383,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 	}
 
+	private string ResolveProfileCulture(EnvironmentOptions options) =>
+		_captionCultureResolver.ResolveEffectiveCulture(options, captionCultureOverride: null);
+
 	public EntitySchemaColumnPropertiesInfo GetColumnProperties(GetEntitySchemaColumnPropertiesOptions options) {
 		ArgumentNullException.ThrowIfNull(options);
 		if (string.IsNullOrWhiteSpace(options.Package)) {
@@ -391,7 +394,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		PackageInfo package = ResolvePackage(options.Package);
 		EntityDesignSchemaDto schema = LoadSchema(options.SchemaName, package.Descriptor.UId, package.Descriptor.Name, options, DependencyDiagnosis.Report);
 		(EntitySchemaColumnDto column, string source) = FindColumnForRead(schema, options.ColumnName);
-		string cultureName = EntitySchemaDesignerSupport.GetCurrentCultureName();
+		string cultureName = ResolveProfileCulture(options);
 		EntitySchemaDefaultValueConfig? defaultValueConfig = EntitySchemaDesignerSupport.CreateDefaultValueConfig(
 			column.DefValue);
 		defaultValueConfig = EnrichLookupConstDefaultValue(defaultValueConfig, column, options);
@@ -437,7 +440,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			throw new EntitySchemaDesignerException("Column name is required.");
 		}
 
-		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim());
+		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
+			cultureName: ResolveProfileCulture(options));
 		RuntimeEntitySchemaColumnResult? runtimeColumn = schema.Columns.FirstOrDefault(column =>
 			string.Equals(column.Name, options.ColumnName.Trim(), StringComparison.OrdinalIgnoreCase));
 		if (runtimeColumn is null) {
@@ -607,7 +611,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 		PackageInfo package = ResolvePackage(options.Package);
 		EntityDesignSchemaDto schema = LoadSchema(options.SchemaName, package.Descriptor.UId, package.Descriptor.Name, options, DependencyDiagnosis.Report);
-		string cultureName = EntitySchemaDesignerSupport.GetCurrentCultureName();
+		string cultureName = options.UseProfileCulture
+			? ResolveProfileCulture(options)
+			: EntitySchemaDesignerSupport.GetCurrentCultureName();
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
 		List<EntitySchemaColumnDto> inheritedColumns = schema.InheritedColumns?.ToList() ?? [];
 		List<EntitySchemaPropertyColumnInfo> columns = ownColumns
@@ -665,7 +671,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (string.IsNullOrWhiteSpace(options.SchemaName)) {
 			throw new EntitySchemaDesignerException("Schema name is required.");
 		}
-		RuntimeEntitySchemaResult runtimeSchema = ReadMergedRuntimeSchema(options.SchemaName.Trim(), options.RuntimeReadTimeoutMilliseconds);
+		RuntimeEntitySchemaResult runtimeSchema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
+			options.RuntimeReadTimeoutMilliseconds, options.UseProfileCulture ? ResolveProfileCulture(options) : null);
 		List<EntitySchemaPropertyColumnInfo> columns = runtimeSchema.Columns
 			.Select(MapRuntimePropertyColumn)
 			.ToList();
@@ -758,8 +765,13 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// <see cref="JsonException"/>). The MCP <c>get-entity-schema-properties</c> tool calls this path directly
 	/// without the <c>BaseTool</c> catch-all, so all realistic failure types are normalized here.
 	/// </remarks>
-	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null) {
+	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null,
+		string? cultureName = null) {
 		try {
+			if (cultureName is not null) {
+				return _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds ?? System.Threading.Timeout.Infinite,
+					cultureName);
+			}
 			return timeoutMilliseconds.HasValue
 				? _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds.Value)
 				: _runtimeEntitySchemaReader.GetByName(schemaName);

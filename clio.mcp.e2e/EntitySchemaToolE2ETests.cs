@@ -1633,10 +1633,10 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Returns structured schema search results that already include package-name for follow-up MCP calls.")]
+	[Description("Returns structured schema search results that already include package-name and title for follow-up MCP calls.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema returns structured package ownership")]
-	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, and schema-name fields so agents do not need a follow-up list-packages call.")]
+	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, schema-name, and title fields so agents do not need a follow-up list-packages call.")]
 	public async Task FindEntitySchema_Should_Return_Structured_Package_Ownership() {
 		// Arrange
 		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
@@ -1659,6 +1659,10 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& !string.IsNullOrWhiteSpace(result.PackageName)
 				&& result.PackageMaintainer != null,
 			because: "find-entity-schema should return package-name and package-maintainer directly so callers can chain follow-up MCP requests without list-packages");
+		results.Should().Contain(result =>
+				string.Equals(result.SchemaName, "Contact", StringComparison.OrdinalIgnoreCase)
+				&& !string.IsNullOrWhiteSpace(result.Title),
+			because: "the search must return the object's title, so callers do not need get-entity-schema-properties for it");
 	}
 
 	[Category("McpE2E.Sandbox")]

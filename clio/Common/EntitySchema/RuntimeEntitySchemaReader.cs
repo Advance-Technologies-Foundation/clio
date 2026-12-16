@@ -19,6 +19,16 @@ public interface IRuntimeEntitySchemaReader {
 
 	/// <summary>Loads the effective schema with an explicit HTTP timeout in milliseconds and no retries.</summary>
 	RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds);
+
+	/// <summary>
+	/// Loads the effective schema with its captions and descriptions in <paramref name="cultureName"/>, falling back
+	/// to <c>en-US</c> and then to any culture that has a value. The other overloads start at <c>en-US</c>.
+	/// </summary>
+	/// <param name="schemaName">Creatio entity schema name.</param>
+	/// <param name="requestTimeoutMilliseconds">HTTP timeout in milliseconds.</param>
+	/// <param name="cultureName">Preferred culture, for example <c>uk-UA</c>.</param>
+	/// <returns>A rich runtime schema result with schema-level and column-level metadata.</returns>
+	RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName);
 }
 
 /// <summary>
@@ -130,12 +140,17 @@ internal sealed class RuntimeEntitySchemaReader(
 	IServiceUrlBuilder serviceUrlBuilder)
 	: IRuntimeEntitySchemaReader {
 
+	private const string DefaultCultureName = "en-US";
+
 	// This reader intentionally supports only Name-based RuntimeEntitySchemaRequest reads.
 	// It does not replace the by-UId designer path used by RemoteEntitySchemaDesignerClient.
 	public RuntimeEntitySchemaResult GetByName(string schemaName) => GetByName(schemaName, System.Threading.Timeout.Infinite);
 
 	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) =>
 		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds);
+
+	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName) =>
+		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds, cultureName);
 
 	/// <summary>
 	/// The by-name read itself, for a caller that already holds the client and URL builder of its target per call
@@ -144,7 +159,8 @@ internal sealed class RuntimeEntitySchemaReader(
 	/// </summary>
 	/// <exception cref="InvalidOperationException">The name is empty or Creatio did not return the schema.</exception>
 	internal static RuntimeEntitySchemaResult Read(IApplicationClient applicationClient,
-		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds) {
+		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds,
+		string cultureName = DefaultCultureName) {
 		if (string.IsNullOrWhiteSpace(schemaName)) {
 			throw new InvalidOperationException("Schema name is required.");
 		}
@@ -167,8 +183,8 @@ internal sealed class RuntimeEntitySchemaReader(
 			.Select(column => new RuntimeEntitySchemaColumnResult(
 				column.UId,
 				column.Name,
-				GetLocalizedValue(column.Caption),
-				GetLocalizedValue(column.Description),
+				GetLocalizedValue(column.Caption, cultureName),
+				GetLocalizedValue(column.Description, cultureName),
 				column.DataValueType,
 				column.IsRequired,
 				column.IsInherited,
@@ -194,8 +210,8 @@ internal sealed class RuntimeEntitySchemaReader(
 			ResolvePrimaryDisplayColumnName(schema, columns),
 			schema.PrimaryDisplayColumnUId,
 			columns,
-			Caption: GetLocalizedValue(schema.Caption),
-			Description: GetLocalizedValue(schema.Description),
+			Caption: GetLocalizedValue(schema.Caption, cultureName),
+			Description: GetLocalizedValue(schema.Description, cultureName),
 			ParentUId: schema.ParentUId == Guid.Empty ? null : schema.ParentUId,
 			ExtendParent: schema.ExtendParent,
 			IsDBView: schema.IsDBView,
@@ -245,7 +261,7 @@ internal sealed class RuntimeEntitySchemaReader(
 		return columns.FirstOrDefault(column => column.UId == uId)?.Name;
 	}
 
-	private static string? GetLocalizedValue(JsonElement localizedValue) {
+	private static string? GetLocalizedValue(JsonElement localizedValue, string cultureName) {
 		if (localizedValue.ValueKind == JsonValueKind.String) {
 			return localizedValue.GetString();
 		}
@@ -254,7 +270,13 @@ internal sealed class RuntimeEntitySchemaReader(
 			return null;
 		}
 
-		if (TryGetPropertyIgnoreCase(localizedValue, "en-US", out JsonElement englishValue)
+		if (TryGetPropertyIgnoreCase(localizedValue, cultureName, out JsonElement cultureValue)
+			&& cultureValue.ValueKind == JsonValueKind.String
+			&& !string.IsNullOrWhiteSpace(cultureValue.GetString())) {
+			return cultureValue.GetString();
+		}
+
+		if (TryGetPropertyIgnoreCase(localizedValue, DefaultCultureName, out JsonElement englishValue)
 			&& englishValue.ValueKind == JsonValueKind.String) {
 			return englishValue.GetString();
 		}

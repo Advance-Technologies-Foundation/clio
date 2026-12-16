@@ -299,6 +299,8 @@ internal static class SelectQueryHelper
 	/// distinct values rather than every row that carries them.</param>
 	/// <param name="rowsOffset">Rows to skip for a paged read, with <paramref name="rowCount"/> as the page size; the
 	/// default <c>-1</c> reads one unpaged window. A paged read needs an ordered column, or pages can overlap.</param>
+	/// <param name="useLocalization">Read localizable columns in the connected user's culture, falling back to the
+	/// site default culture; the default reads the site default culture only.</param>
 	/// <returns>The query, ready for JSON serialization.</returns>
 	internal static object BuildSelectQuery(
 		string rootSchemaName,
@@ -306,7 +308,8 @@ internal static class SelectQueryHelper
 		IReadOnlyList<SelectQueryFilterDefinition> filters,
 		int rowCount = 10000,
 		bool isDistinct = false,
-		int rowsOffset = -1)
+		int rowsOffset = -1,
+		bool useLocalization = false)
 	{
 		Dictionary<string, object> filterItems = filters
 			.Select((filter, index) => new { filter, index })
@@ -335,7 +338,8 @@ internal static class SelectQueryHelper
 				},
 				StringComparer.Ordinal);
 
-		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount, isDistinct, rowsOffset);
+		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount, isDistinct, rowsOffset,
+			useLocalization);
 	}
 
 	/// <summary>
@@ -463,7 +467,8 @@ internal static class SelectQueryHelper
 		Dictionary<string, object> filterItems,
 		int rowCount,
 		bool isDistinct = false,
-		int rowsOffset = -1)
+		int rowsOffset = -1,
+		bool useLocalization = false)
 	{
 		return new
 		{
@@ -475,6 +480,7 @@ internal static class SelectQueryHelper
 			rowCount,
 			rowsOffset,
 			isPageable = rowsOffset >= 0,
+			useLocalization,
 			columns = new
 			{
 				items = BuildColumnItems(columns)

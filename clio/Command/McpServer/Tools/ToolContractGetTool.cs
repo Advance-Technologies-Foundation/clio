@@ -6074,6 +6074,9 @@ internal static class ToolContractCatalog {
 			[]);
 	}
 
+	private const string EntityTitleCultureDescription =
+		"Title in the connected user's culture, else en-US, else any culture that has one.";
+
 	private static ToolContractDefinition BuildGetEntitySchemaProperties() {
 		return new ToolContractDefinition(
 			GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
@@ -6105,9 +6108,9 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("name", StringType, "Schema name."),
-				Field("title", StringType, "Schema title."),
+				Field("title", StringType, EntityTitleCultureDescription),
 				Field("virtual", BooleanType, "Whether the entity schema is virtual and has no physical database table."),
-				Field(ColumnsFieldName, ArrayType, "Column metadata.")),
+				Field(ColumnsFieldName, ArrayType, "Column metadata; titles and descriptions follow the same culture rule as title.")),
 			CommonErrorContract,
 			EnvironmentPackageSchemaAliases(),
 			[],
@@ -6156,6 +6159,7 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("column-name", StringType, "Column name."),
+				Field("title", StringType, EntityTitleCultureDescription),
 				Field("type", StringType, "Column type."),
 				Field("source", StringType, "Column source."),
 				Field("usage-type", StringType, "Column usage type as a friendly name (General/Advanced/None), re-usable verbatim as a usage-type write input.")),
@@ -7259,7 +7263,9 @@ internal static class ToolContractCatalog {
 				Field("schema-name", StringType, "Entity schema name."),
 				Field("package-name", StringType, "Package that owns the schema."),
 				Field("package-maintainer", StringType, "Package maintainer."),
-				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any.")),
+				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
+				Field("title", StringType,
+					"Title people see on the site, in the connected user's culture, or the site default culture when not translated. An object returns one entry per package layer, each with that layer's own title. Absent when the site stores none; never filled from schema-name. The platform can itself store the name as the title, so a title equal to schema-name does not prove that someone set it.")),
 			CommonErrorContract,
 			[],
 			[],

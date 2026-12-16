@@ -14,8 +14,9 @@ entity table itself, which holds the site's default culture: the `PrimaryCulture
 value; the platform falls back to `en-US` when it is empty, `AppConnection.SetPrimaryCultureInResourceStorage`).
 With `useLocalization: true` the column answers in the connected user's culture. Seen live on 10.2.871 (ru-RU
 profile, en-US default): `AccountType` read `Клиент` with it and `Customer` without it. `Entity.SaveLocalizationEntity` skips the default culture, so it never has a
-`<Table>Lcz` row and `SelectLocalizationQuery` never returns it. `SelectQueryHelper` does not send
-`useLocalization`, so every clio select reads the default culture. `UpdateLocalizationQuery` keeps the stored value
+`<Table>Lcz` row and `SelectLocalizationQuery` never returns it. `SelectQueryHelper.BuildSelectQuery` sends
+`useLocalization: false` unless the caller passes `useLocalization: true`, so a clio select reads the default culture
+by default (`FindEntitySchemaCommand` opts in for the object title). `UpdateLocalizationQuery` keeps the stored value
 of a culture left out of its map, the default one included, but rejects a required column with
 `RequiredColumnsEmptyValuesException` when the map lacks the connected user's culture, even a non-default one
 (seen live, same stand).
