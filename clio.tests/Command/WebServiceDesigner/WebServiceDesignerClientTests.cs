@@ -27,7 +27,8 @@ public sealed class WebServiceDesignerClientTests {
 		string body = null;
 		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Do<string>(sent => body = sent), Arg.Any<int>(),
 			Arg.Any<int>(), Arg.Any<int>()).Returns(reply);
-		var client = new WebServiceDesignerClient(applicationClient, urlBuilder);
+		var client = new WebServiceDesignerClient(applicationClient, urlBuilder,
+			new DataServiceRowReader(applicationClient, urlBuilder));
 		ServiceMethodCallResult result = client.CallMethod("UsrSvc", "UsrOp", parameters);
 		posted = body;
 		return result;
@@ -77,7 +78,8 @@ public sealed class WebServiceDesignerClientTests {
 			.Returns("http://stand/0/rest/DownloadWsdlEndpoint/GetXmlSchemaFilesContent");
 		applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
 			Arg.Any<int>()).Returns(reply);
-		return (new WebServiceDesignerClient(applicationClient, urlBuilder), applicationClient);
+		return (new WebServiceDesignerClient(applicationClient, urlBuilder,
+			new DataServiceRowReader(applicationClient, urlBuilder)), applicationClient);
 	}
 
 	[Test]

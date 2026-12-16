@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+using Clio.Command;
+using Clio.Command.SubAgentDesigner;
+using Clio.Common;
+using FluentAssertions;
+using NSubstitute;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.SubAgentDesigner;
+
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "Command")]
+public sealed class SubAgentReaderTests {
+
+	private static readonly Guid ChatModeId = Guid.Parse("326bba59-302a-4a5e-857c-2576e1a38ab0");
+	private static readonly Guid OwnUId = Guid.Parse("c2222222-0000-4000-8000-000000000002");
+	private static readonly Guid ProductUId = Guid.Parse("c2222222-0000-4000-8000-000000000003");
+	private static readonly Guid ChatUId = Guid.Parse("e4444444-0000-4000-8000-000000000004");
+	private static readonly Guid ReplacementUId = Guid.Parse("d3333333-0000-4000-8000-000000000003");
+	private const string MaxSizeText = "c0f04627-4620-4bc0-84e5-9419dc8516b1";
+	private const string LongText = "5ca35f10-a101-4c67-a96a-383da6afacfc";
+
+	private IDataServiceRowReader _reader;
+	private IPackageEditabilityCheck _editability;
+	private SubAgentReader _sut;
+	private List<JsonObject> _schemas;
+	private List<JsonObject> _intents;
+	private List<JsonObject> _parameters;
+	private List<JsonObject> _captions;
+	private bool _intentIdFilterDropped;
+
+	[SetUp]
+	public void SetUp() {
+		_reader = Substitute.For<IDataServiceRowReader>();
+		_editability = Substitute.For<IPackageEditabilityCheck>();
+		_editability.ReadSystemMaintainer().Returns("Customer");
+		_editability.Evaluate(default, default, default, default).ReturnsForAnyArgs(call =>
+			new PackageEditability(call.ArgAt<string>(1) == "Customer", "it is foreign"));
+		_schemas = [
+			Schema(OwnUId, "UsrAddressSplitter", SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"),
+			Schema(ProductUId, "SkillAddressSplitter", SubAgentSchemaRows.IntentManagerName, false, "CrtProduct", "Creatio"),
+			Schema(ReplacementUId, "SkillAddressSplitter", SubAgentSchemaRows.IntentManagerName, true, "Custom", "Customer"),
+			Schema(ChatUId, "UsrChat", SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"),
+			Schema(Guid.NewGuid(), "Account", "EntitySchemaManager", false, "CrtBase", "Creatio")
+		];
+		_intents = [
+			Intent(OwnUId, "UsrAddressSplitter", "Address splitter", SubAgentStatus.Active.LookupId, prompt: "Split it."),
+			Intent(ProductUId, "SkillAddressSplitter", "Product splitter", SubAgentStatus.Deactivated.LookupId,
+				prompt: "Replaced prompt."),
+			Intent(ChatUId, "UsrChat", "Chat helper", SubAgentStatus.Active.LookupId, mode: ChatModeId)
+		];
+		_parameters = [
+			Parameter(OwnUId, "FullAddress", "Full address", MaxSizeText, "InputParameters", "The address."),
+			Parameter(OwnUId, "Zip", "Zip", LongText, "OutputParameters", "")
+		];
+		_captions = [CaptionRow("UsrAddressSplitter", "ru-RU", "Разделитель адреса")];
+		_reader.Select(default, default, default, default, default, default, default).ReturnsForAnyArgs(call => {
+			IReadOnlyDictionary<string, string> filter = call.ArgAt<IReadOnlyDictionary<string, string>>(2)
+				?? new Dictionary<string, string>();
+			return call.ArgAt<string>(0) switch {
+				"SysSchema" when filter.TryGetValue("Name", out string name) => _schemas
+					.Where(row => row["Name"]!.ToString().Contains(name, StringComparison.OrdinalIgnoreCase)).ToList(),
+				"SysSchema" => _schemas
+					.Where(row => row["ManagerName"]!.ToString() == filter["ManagerName"]).ToList(),
+				"CopilotIntent" when !_intentIdFilterDropped && filter.TryGetValue("Id", out string id) => _intents
+					.Where(row => row["Id"]!.ToString() == id).ToList(),
+				"CopilotIntent" => _intents,
+				"CopilotIntentParameter" => _parameters
+					.Where(row => row["Intent"]!.ToString() == filter["[CopilotIntent:Id:Intent].Id"]).ToList(),
+				"SysLocalizableValue" => _captions,
+				_ => (IReadOnlyList<JsonObject>)[]
+			};
+		});
+		_sut = new SubAgentReader(_reader, _editability);
+	}
+
+	private static JsonObject Schema(Guid uId, string name, string manager, bool extendParent, string package,
+		string maintainer) => new() {
+		["UId"] = uId.ToString(), ["Name"] = name, ["ManagerName"] = manager,
+		["ExtendParent"] = extendParent ? "true" : "false", ["SysPackageName"] = package,
+		["SysPackageUId"] = Guid.NewGuid().ToString(), ["SysPackageMaintainer"] = maintainer,
+		["SysPackageInstallType"] = "0"
+	};
+
+	private static JsonObject Lookup(Guid id) => new() { ["value"] = id.ToString(), ["displayValue"] = "" };
+
+	private static JsonObject Intent(Guid id, string code, string caption, Guid status, Guid? mode = null,
+		string prompt = null) => new() {
+		["Id"] = id.ToString(), ["Code"] = code, ["Name"] = caption, ["Description"] = $"{caption} description",
+		["Prompt"] = prompt, ["Type"] = Lookup(SubAgentSchemaRows.SkillTypeId), ["Mode"] = Lookup(mode ?? SubAgentSchemaRows.WorkflowsModeId),
+		["Status"] = Lookup(status)
+	};
+
+	private static JsonObject Parameter(Guid intent, string code, string caption, string type, string collection,
+		string description) => new() {
+		["Intent"] = intent.ToString(), ["Code"] = code, ["Name"] = caption, ["DataValueTypeUId"] = type,
+		["SourceCollection"] = collection, ["Description"] = description
+	};
+
+	private static JsonObject CaptionRow(string code, string culture, string value) => new() {
+		["SysSchemaName"] = code, ["SysCultureName"] = culture, ["Value"] = value
+	};
+
+	[Test]
+	[Description("A code reads the Sub-agent whole: prompt, description, writable package and typed parameters split into inputs and outputs.")]
+	public void Get_Should_Read_One_SubAgent_With_Prompt_And_Parameters() {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", " UsrAddressSplitter ");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent exists");
+		SubAgentDetails subAgent = result.SubAgent;
+		subAgent.Should().NotBeNull(because: "a code returns one Sub-agent");
+		subAgent.Prompt.Should().Be("Split it.", because: "an agent reads the prompt before replacing it");
+		subAgent.Description.Should().Be("Address splitter description", because: "the description is replaced whole too");
+		subAgent.Package.Should().Be("Custom", because: "the package is the root schema's");
+		subAgent.Writable.Should().BeTrue(because: "Custom is writable, so modify needs no package-name");
+		subAgent.Status.Should().Be("Active", because: "the status is named as the tools take it");
+		subAgent.Inputs.Should().ContainSingle(because: "the stored inputs are listed")
+			.Which.Should().Be(new SubAgentParameterView("FullAddress", "MaxSizeText", "Full address", "The address."),
+				because: "an input carries its type, caption and description");
+		subAgent.Outputs.Should().ContainSingle(because: "the stored outputs are listed")
+			.Which.Should().Be(new SubAgentParameterView("Zip", "LongText", "Zip"),
+				because: "an empty description is left out");
+		subAgent.Replacements.Should().BeNull(because: "the Sub-agent has no replacement");
+		result.Notices.Should().BeNull(because: "nothing needs the user's attention");
+		_reader.DidNotReceive().Select("SysLocalizableValue", Arg.Any<IReadOnlyList<string>>(),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+			Arg.Any<RowFilterComparison>());
+	}
+
+	[Test]
+	[Description("A product Sub-agent reads as not writable, with its replacements listed and the values in effect explained.")]
+	public void Get_Should_Report_A_Product_SubAgent_And_Its_Replacements() {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", "SkillAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the product Sub-agent exists");
+		result.SubAgent.Writable.Should().BeFalse(because: "a Creatio-maintained package is changed through a replacement");
+		result.SubAgent.UId.Should().Be(ProductUId.ToString(), because: "the UId is the product Sub-agent's, not the replacement's");
+		result.SubAgent.Prompt.Should().Be("Replaced prompt.", because: "the values are those in effect");
+		result.SubAgent.Status.Should().Be("Deactivated", because: "the status lookup is read");
+		result.SubAgent.Replacements.Should().ContainSingle(because: "the replacement in Custom is listed")
+			.Which.Should().Be(new SubAgentPackageRef(ReplacementUId.ToString(), "Custom"),
+				because: "a replacement is named by UId and package");
+		result.Notices.Should().HaveCount(2, because: "both the product package and the replacement need explaining");
+		result.Notices.Should().Contain(notice => notice.Contains("package-name"),
+			because: "the agent learns that modify-sub-agent needs a writable package-name");
+	}
+
+	[TestCase("Account", "the object 'Account'")]
+	[TestCase("UsrNothing", "No Sub-agent has the code 'UsrNothing'")]
+	[TestCase("UsrChat", "Workflows Sub-agents only")]
+	[Description("A code that is another schema, no schema or a Prompt agents Sub-agent is refused with what it is.")]
+	public void Get_Should_Refuse_A_Code_That_Is_Not_A_Workflows_SubAgent(string code, string expected) {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", code);
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "only a Workflows Sub-agent is read");
+		result.Error.Should().Contain(expected, because: "the refusal says what the code is");
+		result.SubAgent.Should().BeNull(because: "nothing was read");
+	}
+
+	[Test]
+	[Description("A code with a list filter is refused before anything is read.")]
+	public void Get_Should_Refuse_A_Code_With_A_Filter() {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter", Status: "Active");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a filter would be ignored silently");
+		result.Error.Should().Contain("leave them out when code is given", because: "the refusal says how to call");
+		_reader.DidNotReceiveWithAnyArgs().Select(default, default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Description("Without a code the list holds the Workflows Sub-agents only, sorted by code, without prompt, with the packages that replace one.")]
+	public void Get_Should_List_Workflows_SubAgents() {
+		// Arrange
+		var args = new GetSubAgentArgs("dev");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the list was read");
+		result.SubAgents.Select(item => item.Code).Should().Equal(["SkillAddressSplitter", "UsrAddressSplitter"],
+			because: "a Prompt agents Sub-agent is left out and the list is sorted by code");
+		SubAgentSummary product = result.SubAgents[0];
+		product.Package.Should().Be("CrtProduct", because: "the package is the root schema's");
+		product.Writable.Should().BeFalse(because: "the product package is not writable");
+		product.ReplacedIn.Should().Equal(["Custom"], because: "the replacement's package is named");
+		result.SubAgents[1].ReplacedIn.Should().BeNull(because: "a Sub-agent without replacements names none");
+		_reader.DidNotReceive().Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
+			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
+			Arg.Any<RowFilterComparison>());
+	}
+
+	[TestCase("адрес", null, null, new[] { "UsrAddressSplitter" })]
+	[TestCase("splitter", null, null, new[] { "SkillAddressSplitter", "UsrAddressSplitter" })]
+	[TestCase(null, "custom", null, new[] { "SkillAddressSplitter", "UsrAddressSplitter" })]
+	[TestCase(null, "CrtProduct", null, new[] { "SkillAddressSplitter" })]
+	[TestCase(null, null, "deactivated", new[] { "SkillAddressSplitter" })]
+	[TestCase("splitter", "Custom", "Active", new[] { "UsrAddressSplitter" })]
+	[Description("search matches the code or a caption in any culture, package-name matches the root or a replacement package, status the lookup; all ignore case and combine.")]
+	public void Get_Should_Filter_The_List(string search, string package, string status, string[] expected) {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", Search: search, PackageName: package, Status: status);
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the filters are valid");
+		result.SubAgents.Select(item => item.Code).Should().Equal(expected, because: "only matching Sub-agents are listed");
+	}
+
+	[Test]
+	[Description("An unknown status is refused before anything is read, naming the valid ones.")]
+	public void Get_Should_Refuse_An_Unknown_Status() {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", Status: "Published");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the status names no Sub-agent status");
+		result.Error.Should().Contain("Active, InDevelopment, Deactivated", because: "the refusal lists the valid statuses");
+		_reader.DidNotReceiveWithAnyArgs().Select(default, default, default, default, default, default, default);
+	}
+
+	[TestCase("%")]
+	[TestCase("Usr_%")]
+	[TestCase("UsrAVeryLongSubAgentCodeThatPassesTheLimitOf41")]
+	[Description("A code that is not a valid Sub-agent code is refused before it reaches the LIKE filter of the schema read.")]
+	public void Get_Should_Refuse_An_Invalid_Code_Before_Reading(string code) {
+		// Arrange
+		var args = new GetSubAgentArgs("dev", code);
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a wildcard or an over-long code names no Sub-agent");
+		result.Error.Should().Contain("code", because: "the refusal names the code rule");
+		_reader.DidNotReceiveWithAnyArgs().Select(default, default, default, default, default, default, default);
+	}
+
+	[Test]
+	[Description("When the CopilotIntent read ignores the Id filter and returns every row, the Sub-agent's own row is still the one shown.")]
+	public void Get_Should_Take_The_Row_Of_The_SubAgent_When_The_Id_Filter_Is_Dropped() {
+		// Arrange
+		_intentIdFilterDropped = true;
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent's row is among the rows returned");
+		result.SubAgent.Prompt.Should().Be("Split it.",
+			because: "another Sub-agent's prompt would be sent back whole to modify-sub-agent");
+		result.SubAgent.Caption.Should().Be("Address splitter", because: "the row is matched by Id");
+	}
+
+	[Test]
+	[Description("A Sub-agent schema whose CopilotIntent row cannot be found is refused rather than read as empty.")]
+	public void Get_Should_Refuse_When_The_Intent_Row_Is_Missing() {
+		// Arrange
+		_intents.RemoveAll(row => row["Id"]!.ToString() == OwnUId.ToString());
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "there is nothing to show");
+		result.Error.Should().Contain("could not be read", because: "the refusal says the read failed");
+	}
+
+	[Test]
+	[Description("Replacements without the Sub-agent they replace are named, not reported as no Sub-agent at all.")]
+	public void Get_Should_Name_Replacements_Without_A_Root() {
+		// Arrange
+		_schemas.RemoveAll(row => row["UId"]!.ToString() == ProductUId.ToString());
+		var args = new GetSubAgentArgs("dev", "SkillAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "there is no Sub-agent to read");
+		result.Error.Should().Contain("replacements in 'Custom'",
+			because: "the list shows the code, so the read must not send the agent back to the list");
+	}
+
+	[Test]
+	[Description("A listed Sub-agent with no root schema row has no package and is not writable.")]
+	public void Get_Should_List_A_SubAgent_Without_A_Root_As_Not_Writable() {
+		// Arrange
+		_schemas.RemoveAll(row => row["UId"]!.ToString() == OwnUId.ToString());
+		var args = new GetSubAgentArgs("dev", Search: "UsrAddress");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		SubAgentSummary item = result.SubAgents.Should().ContainSingle(because: "the CopilotIntent row is still listed").Subject;
+		item.Package.Should().BeNull(because: "no schema row names the package");
+		item.Writable.Should().BeFalse(because: "an unknown package is never reported writable");
+	}
+}

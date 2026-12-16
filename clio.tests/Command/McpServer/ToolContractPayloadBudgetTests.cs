@@ -244,6 +244,15 @@ public sealed class ToolContractPayloadBudgetTests {
 	// Paid by the same family, whose leads said "system setting" next to a tool name that already says sys-setting:
 	// "system " dropped from get-, list-, create-, update-sys-setting and update-sys-setting-definition, and
 	// download-sys-setting-file -> "Saves a Binary setting to disk.". Measured 18687, 1 under.
+	// create-sub-agent and modify-sub-agent, two more lines with the purposes "Creates a Workflows Sub-agent." and
+	// "Changes a Workflows Sub-agent.": measured 18796, 108 over. Paid by first sentences the cut truncated, the rest
+	// of each old first sentence now its second: link-from-repository-by-environment ("Links repository packages by
+	// environment."), link-from-repository-by-env-package-path ("... by path."), link-from-repository-unlocked ("Links
+	// unlocked repository packages.") and the update/delete entity/page business rules ("Updates entity business
+	// rules." and the like). Measured 18657, 31 under.
+	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
+	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
+	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
