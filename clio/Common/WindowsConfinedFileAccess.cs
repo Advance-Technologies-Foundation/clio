@@ -112,6 +112,10 @@ internal sealed class WindowsConfinedFileAccess : IConfinedFileAccess {
 	/// <summary>IO_REPARSE_TAG_MOUNT_POINT: a junction (or volume mount point), also followed by name.</summary>
 	internal const uint ReparseTagMountPoint = 0xA0000003;
 
+	/// <summary>Whether Windows redirects a pathname through a reparse point that carries <paramref name="tag"/>.</summary>
+	/// <param name="tag">Tag to judge; 0 for an entry that is no reparse point.</param>
+	internal static bool IsLinkTag(uint tag) => tag is ReparseTagSymlink or ReparseTagMountPoint;
+
 	/// <summary>
 	/// Reads the reparse TAG of <paramref name="path"/> without following it. The tag is what separates a
 	/// link Windows redirects a pathname through (a symbolic link or a junction) from every other reparse

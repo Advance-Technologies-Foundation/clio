@@ -281,9 +281,8 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// the very state the residue came from.
 	//
 	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory). The listing
-	// below runs on a path string, so an agent's shell, which never takes the gate, can make it name the subfolders
-	// of a link's target. Each name is then opened from the output directory down without following a link, so such
-	// a folder is refused, not emptied.
+	// below runs on a path string, so a link swapped in can make it name the subfolders of the link's target; the
+	// cleaner then refuses them.
 	private void PurgeStagingResidue(string anchor, string rootDir, string stagingRoot, string schemaName) {
 		PurgeMatching(anchor, stagingRoot, StagingResidueName);
 		PurgeMatching(anchor, rootDir, new Regex($@"^\.old-{Regex.Escape(schemaName)}-[0-9a-f]{{8}}\z",
@@ -321,9 +320,8 @@ public sealed class PageFileWriter : IPageFileWriter {
 	private const int FreeNameAttempts = 16;
 
 	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
-	// Never recursive, so a folder clio did not make is never entered. A link, a path outside the output directory
-	// or a file system without handle-based deletes leaves the folder as it is: deleting by path instead would
-	// follow a link swapped in. Anything clio does not name stays behind as inert residue (`.clio-pages` is
+	// When the cleaner refuses or fails, the folder stays: deleting by path instead would follow a link swapped in.
+	// Anything clio does not name stays behind as inert residue (`.clio-pages` is
 	// gitignored), and a folder that still holds it is left in place.
 	private void TryDeleteDirectory(string anchor, string directory) {
 		try {

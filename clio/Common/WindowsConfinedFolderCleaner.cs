@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
+using PinnedPath = Clio.Common.WindowsConfinedFileAccess.PinnedPath;
 
 namespace Clio.Common;
 
@@ -14,6 +15,10 @@ namespace Clio.Common;
 /// Win32 has no relative open, which is why this goes to <c>ntdll</c>. <c>FILE_OPEN_REPARSE_POINT</c> opens a link
 /// itself instead of its target, so a folder handle is checked before anything is opened below it. Every share mode is
 /// allowed: the handles do not have to block a rename, because no later step resolves a path again.
+/// <para>
+/// That holds for a local disk only. An SMB request has no field for a parent handle, so the server resolves the whole
+/// path at every open and follows a link swapped in. A root on a remote volume is therefore refused.
+/// </para>
 /// </remarks>
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
@@ -24,11 +29,9 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 		using SafeFileHandle parent = OpenParent(root, components);
 		string name = components[^1];
 		using (SafeFileHandle target = OpenFolder(parent, name, ListDirectory)) {
-			foreach (string file in ConfinedFolderCleaner.FileNames(folder)) {
-				if (isOwnFile(file)) {
-					using SafeFileHandle entry = OpenRelative(target, file, Delete, NonDirectoryFile);
-					DeleteByHandle(entry, file);
-				}
+			foreach (string file in ConfinedFolderCleaner.OwnFileNames(folder, isOwnFile)) {
+				using SafeFileHandle entry = OpenRelative(target, file, Delete, NonDirectoryFile);
+				DeleteByHandle(entry, file);
 			}
 		}
 		using SafeFileHandle emptied = OpenFolder(parent, name, Delete);
@@ -36,14 +39,17 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 	}
 
 	private static SafeFileHandle OpenParent(string root, string[] components) {
-		SafeFileHandle current = WindowsConfinedFileAccess.PinnedPath.CreateFileW(
-			root, ListDirectory, WindowsConfinedFileAccess.PinnedPath.FileShareReadWriteDelete, IntPtr.Zero,
-			WindowsConfinedFileAccess.PinnedPath.OpenExisting, WindowsConfinedFileAccess.PinnedPath.BackupSemantics,
-			IntPtr.Zero);
+		SafeFileHandle current = PinnedPath.CreateFileW(
+			WithoutLengthLimit(root), ListDirectory, PinnedPath.FileShareReadWriteDelete, IntPtr.Zero, PinnedPath.OpenExisting,
+			PinnedPath.BackupSemantics, IntPtr.Zero);
 		if (current.IsInvalid) {
 			int error = Marshal.GetLastWin32Error();
 			current.Dispose();
 			throw new IOException($"could not open '{root}' (error {error}).");
+		}
+		if (!IsOnLocalVolume(current)) {
+			current.Dispose();
+			throw new IOException($"'{root}' is not on a local disk; refusing to delete below it.");
 		}
 		foreach (string component in components[..^1]) {
 			// Disposed whether the child opens or not; only the last handle is handed out.
@@ -53,10 +59,21 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 		return current;
 	}
 
+	private static string WithoutLengthLimit(string path) {
+		string full = Path.GetFullPath(path);
+		return full.StartsWith(@"\\", StringComparison.Ordinal) ? full : @"\\?\" + full;
+	}
+
+	// A volume that cannot be asked counts as remote.
+	private static bool IsOnLocalVolume(SafeFileHandle handle) =>
+		NtQueryVolumeInformationFile(handle, out _, out DeviceInformation device,
+			(uint)Marshal.SizeOf<DeviceInformation>(), FileFsDeviceInformation) >= 0
+		&& (device.Characteristics & RemoteDevice) == 0;
+
 	private static SafeFileHandle OpenFolder(SafeFileHandle parent, string name, uint access) {
 		SafeFileHandle handle = OpenRelative(parent, name, access, DirectoryFile);
 		if (WindowsConfinedFileAccess.TryGetReparseTag(handle, out uint tag)
-			&& tag is not (WindowsConfinedFileAccess.ReparseTagSymlink or WindowsConfinedFileAccess.ReparseTagMountPoint)) {
+			&& !WindowsConfinedFileAccess.IsLinkTag(tag)) {
 			return handle;
 		}
 		handle.Dispose();
@@ -79,7 +96,7 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 				Attributes = CaseInsensitive
 			};
 			int status = NtCreateFile(out SafeFileHandle handle, access | ReadAttributes | Synchronize, ref attributes,
-				out _, IntPtr.Zero, 0, WindowsConfinedFileAccess.PinnedPath.FileShareReadWriteDelete, OpenExistingOnly,
+				out _, IntPtr.Zero, 0, PinnedPath.FileShareReadWriteDelete, OpenExistingOnly,
 				kind | OpenReparsePoint | SynchronousIoNonAlert, IntPtr.Zero, 0);
 			if (status < 0) {
 				handle.Dispose();
@@ -104,7 +121,7 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 			return;
 		}
 		int error = Marshal.GetLastWin32Error();
-		// FAT and some network shares know only the original form, whose argument is a one-byte BOOLEAN.
+		// FAT knows only the original form, whose argument is a one-byte BOOLEAN.
 		if (error is ErrorInvalidFunction or ErrorNotSupported or ErrorInvalidParameter) {
 			uint delete = 1;
 			if (SetFileInformationByHandle(handle, FileDispositionInfo, ref delete, sizeof(byte))) {
@@ -133,6 +150,9 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 	private const int FileDispositionInfoEx = 21;
 	private const uint DispositionDelete = 0x00000001;
 	private const uint DispositionPosixSemantics = 0x00000002;
+
+	private const int FileFsDeviceInformation = 4;
+	private const uint RemoteDevice = 0x00000010;
 
 	private const int ErrorInvalidFunction = 1;
 	private const int ErrorNotSupported = 50;
@@ -166,6 +186,18 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 		public IntPtr Information;
 
 	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct DeviceInformation {
+
+		public uint DeviceType;
+		public uint Characteristics;
+
+	}
+
+	[DllImport("ntdll.dll")]
+	private static extern int NtQueryVolumeInformationFile(SafeFileHandle file, out IoStatusBlock ioStatusBlock,
+		out DeviceInformation information, uint length, int informationClass);
 
 	[DllImport("ntdll.dll")]
 	private static extern int NtCreateFile(out SafeFileHandle handle, uint desiredAccess,

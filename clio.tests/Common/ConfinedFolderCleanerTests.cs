@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Clio.Common;
@@ -108,7 +107,7 @@ public sealed class ConfinedFolderCleanerTests {
 		// Arrange
 		string folder = CreateLeftover(_root);
 		string linkedRoot = Path.Combine(_sandbox, "ws-link");
-		CreateDirectoryLink(linkedRoot, _root);
+		DirectoryLink.Create(linkedRoot, _root);
 
 		// Act
 		_cleaner.EmptyAndRemove(linkedRoot, Path.Combine(linkedRoot, Path.GetRelativePath(_root, folder)), IsOwnFile);
@@ -126,7 +125,7 @@ public sealed class ConfinedFolderCleanerTests {
 		string outsideFolder = CreateLeftover(_outside);
 		string link = Path.Combine(_root, relativeLink.Replace('/', Path.DirectorySeparatorChar));
 		Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-		CreateDirectoryLink(link, Path.Combine(_outside, relativeLink.Replace('/', Path.DirectorySeparatorChar)));
+		DirectoryLink.Create(link, Path.Combine(_outside, relativeLink.Replace('/', Path.DirectorySeparatorChar)));
 
 		// Act
 		Action act = () => _cleaner.EmptyAndRemove(_root, LeftoverUnder(_root), IsOwnFile);
@@ -155,7 +154,7 @@ public sealed class ConfinedFolderCleanerTests {
 		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
 			try {
 				Directory.Move(swapped, moved);
-				CreateDirectoryLink(swapped, target);
+				DirectoryLink.Create(swapped, target);
 			} catch (IOException exception) {
 				renameRefused = exception;
 			}
@@ -191,7 +190,7 @@ public sealed class ConfinedFolderCleanerTests {
 		// Act
 		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
 			Directory.Move(folder, Path.Combine(_sandbox, "moved"));
-			CreateDirectoryLink(folder, emptyOutside);
+			DirectoryLink.Create(folder, emptyOutside);
 			return IsOwnFile(name);
 		});
 
@@ -219,6 +218,49 @@ public sealed class ConfinedFolderCleanerTests {
 		act.Should().Throw<IOException>(because: "the folder no longer holds the file and is a link itself");
 		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
 			because: "the junction set on the open folder must not redirect the delete");
+	}
+
+	[Test]
+	[Platform("Win")]
+	[Description("A root on a network share is refused: the server resolves every name by path again, so there a folder handle protects nothing.")]
+	public void EmptyAndRemove_ShouldRefuseAndDeleteNothing_WhenTheRootIsOnANetworkShare() {
+		// Arrange
+		string outsideFolder = CreateLeftover(_outside);
+		string folder = CreateLeftover(_root);
+		string sharedRoot = @"\\localhost\" + _root.Replace(':', '$');
+		if (!Directory.Exists(sharedRoot)) {
+			Assert.Ignore("This account cannot reach the administrative share of the local disk.");
+		}
+
+		// Act
+		Action act = () => _cleaner.EmptyAndRemove(
+			sharedRoot, Path.Combine(sharedRoot, Path.GetRelativePath(_root, folder)), name => {
+				Directory.Move(folder, Path.Combine(_sandbox, "moved"));
+				DirectoryLink.Create(folder, outsideFolder);
+				return IsOwnFile(name);
+			});
+
+		// Assert
+		act.Should().Throw<IOException>(because: "a delete on a share cannot be tied to the folder that was opened");
+		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
+			because: "nothing may be deleted through the link");
+		File.Exists(Path.Combine(folder, OwnFile)).Should().BeTrue(because: "the leftover stays where it is");
+		Directory.Exists(Path.Combine(_sandbox, "moved")).Should().BeFalse(
+			because: "the root is refused before any folder below it is looked at");
+	}
+
+	[Test]
+	[Description("An output folder whose path is longer than the classic Windows limit is cleaned like any other.")]
+	public void EmptyAndRemove_ShouldRemoveTheFolder_WhenTheRootPathIsLong() {
+		// Arrange
+		string root = Path.Combine(_root, new string('a', 120), new string('b', 120));
+		string folder = CreateLeftover(root);
+
+		// Act
+		_cleaner.EmptyAndRemove(root, folder, IsOwnFile);
+
+		// Assert
+		Directory.Exists(folder).Should().BeFalse(because: "the length of the path must not leave residue behind");
 	}
 
 	[TestCase("")]
@@ -257,20 +299,5 @@ public sealed class ConfinedFolderCleanerTests {
 		Directory.CreateDirectory(folder);
 		File.WriteAllText(Path.Combine(folder, OwnFile), OutsideContent);
 		return folder;
-	}
-
-	private static void CreateDirectoryLink(string link, string target) {
-		if (!OperatingSystem.IsWindows()) {
-			Directory.CreateSymbolicLink(link, target);
-			return;
-		}
-		ProcessStartInfo start = new("cmd.exe") { RedirectStandardOutput = true, RedirectStandardError = true };
-		foreach (string argument in new[] { "/c", "mklink", "/J", link, target }) {
-			start.ArgumentList.Add(argument);
-		}
-		using Process process = Process.Start(start)!;
-		string error = process.StandardError.ReadToEnd();
-		process.WaitForExit();
-		process.ExitCode.Should().Be(0, because: $"the junction is the test's setup: {error}");
 	}
 }

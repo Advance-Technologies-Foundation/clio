@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Clio.Common;
 
@@ -27,7 +28,8 @@ public interface IConfinedFolderCleaner {
 	/// <param name="isOwnFile">Tells from a file name whether the file may be deleted.</param>
 	/// <exception cref="IOException">
 	/// A folder below the root is a link, <paramref name="folder"/> is not below the root, the folder still holds other
-	/// entries, or the file system refuses the operation. Files deleted before the failure stay deleted.
+	/// entries, the root is on a network share (Windows), or the file system refuses the operation. Files deleted
+	/// before the failure stay deleted.
 	/// </exception>
 	void EmptyAndRemove(string root, string folder, Func<string, bool> isOwnFile);
 }
@@ -60,15 +62,12 @@ public sealed class ConfinedFolderCleaner : IConfinedFolderCleaner {
 	}
 
 	/// <summary>
-	/// The names of the files in <paramref name="folder"/>. The listing goes by path, so a link swapped in can make it
-	/// name files of another folder; that is harmless, because a name is only ever deleted relative to the open handle.
+	/// The names of the files in <paramref name="folder"/> that <paramref name="isOwnFile"/> accepts. The listing goes
+	/// by path, so a link swapped in can make it name files of another folder; that is harmless, because a name is only
+	/// ever deleted relative to the open handle.
 	/// </summary>
 	/// <param name="folder">Folder to list.</param>
-	internal static List<string> FileNames(string folder) {
-		List<string> names = [];
-		foreach (string file in Directory.GetFiles(folder)) {
-			names.Add(Path.GetFileName(file));
-		}
-		return names;
-	}
+	/// <param name="isOwnFile">Tells from a file name whether the file may be deleted.</param>
+	internal static IEnumerable<string> OwnFileNames(string folder, Func<string, bool> isOwnFile) =>
+		Directory.GetFiles(folder).Select(file => Path.GetFileName(file)).Where(isOwnFile);
 }

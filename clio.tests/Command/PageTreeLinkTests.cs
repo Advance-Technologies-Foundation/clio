@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
+using Clio.Tests.Common;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -76,7 +77,7 @@ public sealed class PageTreeLinkTests {
 		// Arrange
 		string link = UnderAnchor(relativeLink);
 		Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-		CreateDirectoryLink(link, _outside);
+		DirectoryLink.Create(link, _outside);
 
 		// Act
 		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
@@ -137,7 +138,7 @@ public sealed class PageTreeLinkTests {
 			File.WriteAllText(Path.Combine(folder, "body.js"), "x");
 		}
 		string linkedLeftover = Path.Combine(stagingRoot, "fedcba98");
-		CreateDirectoryLink(linkedLeftover, _outside);
+		DirectoryLink.Create(linkedLeftover, _outside);
 
 		// Act
 		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, _anchor);
@@ -213,7 +214,7 @@ public sealed class PageTreeLinkTests {
 		bool swapped = false;
 		IFileSystem swapping = SwapOnFirstListing(stagingRoot, () => {
 			Directory.Move(stagingRoot, stagingRoot + "-moved");
-			CreateDirectoryLink(stagingRoot, _outside);
+			DirectoryLink.Create(stagingRoot, _outside);
 			swapped = true;
 		});
 
@@ -244,7 +245,7 @@ public sealed class PageTreeLinkTests {
 		bool swapped = false;
 		IFileSystem swapping = SwapOnFirstMove(() => {
 			Directory.Move(stagingRoot, stagingRoot + "-moved");
-			CreateDirectoryLink(stagingRoot, _outside);
+			DirectoryLink.Create(stagingRoot, _outside);
 			swapped = true;
 		});
 
@@ -285,7 +286,7 @@ public sealed class PageTreeLinkTests {
 	public void WritePageFiles_ShouldWrite_WhenTheOutputDirectoryIsReachedThroughALink() {
 		// Arrange
 		string linkedAnchor = Path.Combine(_sandbox, "ws-link");
-		CreateDirectoryLink(linkedAnchor, _anchor);
+		DirectoryLink.Create(linkedAnchor, _anchor);
 
 		// Act
 		PageGetResponse written = CreateWriter().WritePageFiles(CreateResponse(), SchemaName, "dev", null, linkedAnchor);
@@ -338,7 +339,7 @@ public sealed class PageTreeLinkTests {
 		// Arrange
 		Directory.CreateDirectory(UnderAnchor(".clio-pages"));
 		string link = UnderAnchor($".clio-pages/{SchemaName}");
-		CreateDirectoryLink(link, _outside);
+		DirectoryLink.Create(link, _outside);
 
 		// Act
 		Action write = () => PageBaselineStore.WriteMetaAtomically(_fileSystem, Path.Combine(link, "meta.json"),
@@ -408,7 +409,7 @@ public sealed class PageTreeLinkTests {
 		} else {
 			Directory.Delete(schemaDir, recursive: true);
 			link = schemaDir;
-			CreateDirectoryLink(link, _outside);
+			DirectoryLink.Create(link, _outside);
 		}
 		return metaFile;
 	}
@@ -493,15 +494,6 @@ public sealed class PageTreeLinkTests {
 				ModifiedOn = "2026-12-15T09:00:00"
 			}
 		};
-
-	// A junction on Windows, which any account may create; a symbolic link elsewhere.
-	private static void CreateDirectoryLink(string link, string target) {
-		if (OperatingSystem.IsWindows()) {
-			RunOrFail("cmd.exe", "/c", "mklink", "/J", link, target);
-			return;
-		}
-		Directory.CreateSymbolicLink(link, target);
-	}
 
 	private static void CreateFileLinkOrIgnore(string link, string target) {
 		try {

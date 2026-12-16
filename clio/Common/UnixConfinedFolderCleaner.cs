@@ -17,8 +17,8 @@ internal sealed class UnixConfinedFolderCleaner : IConfinedFolderCleaner {
 		using DirectoryDescriptor parent = OpenParent(root, components);
 		string name = components[^1];
 		using (DirectoryDescriptor target = OpenChild(parent, name)) {
-			foreach (string file in ConfinedFolderCleaner.FileNames(folder)) {
-				if (isOwnFile(file) && Interop.UnlinkAtNative(target.Value, file, 0) != 0) {
+			foreach (string file in ConfinedFolderCleaner.OwnFileNames(folder, isOwnFile)) {
+				if (Interop.UnlinkAtNative(target.Value, file, 0) != 0) {
 					throw UnixConfinedFileAccess.LastError(file, "delete");
 				}
 			}
