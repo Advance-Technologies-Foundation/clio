@@ -55,7 +55,11 @@ dependency. To return to the product Sub-agent, delete the replacement, then rem
 (`remove-package-dependency`).
 
 Reading a product Sub-agent through the designer writes one default rights row for a new UId each
-time; this is platform behaviour, so all checks run before that read. When that read does not open a
+time; this is platform behaviour, so every check of the request runs before that read. The checks that
+need the stored parameters run after it: a listed parameter without `type`, a type only a stored
+parameter may take (`Text`, or the UId of a type the page does not offer), and `outputs` for a Sub-agent
+that answers with a JSON structure. Such a refusal of a product Sub-agent therefore leaves that rights
+row behind. When that read does not open a
 new replacement (it answers the UId of the product Sub-agent or of one of its replacements), nothing
 is saved: saving another schema's UId under your package would move that schema.
 
