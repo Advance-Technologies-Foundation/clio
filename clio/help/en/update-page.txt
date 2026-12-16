@@ -283,11 +283,13 @@ DESCRIPTION
 	GUARDED CREATE OF A REPLACING SCHEMA: --parent-schema-uid,
 	--parent-package-name and --parent-checksum, together with
 	--target-package-uid, create the replacing schema of the page in that package
-	only while the layer it replaces - the top layer of the page as seen from the
-	target package - is still that UId in that package with that checksum (take
-	it from get-page --schema-uid --package-name). Otherwise the write is refused
+	only while the layer it replaces - the top layer of the page - is still that
+	UId in that package with that checksum (take it from get-page --schema-uid
+	--package-name), and the target package depends on that package, directly or
+	through other packages. Otherwise the write is refused
 	with a conflict and nothing is written: "parent-changed" (another layer, or
-	the target package does not depend on the parent's package),
+	the target package does not depend on the parent's package or its
+	dependencies cannot be read; then targetPackageName names it),
 	"parent-checksum-mismatch", "parent-checksum-unavailable" (a blank or
 	unreadable checksum refuses: the check fails closed), or
 	"schema-created-externally" (the target package already holds a layer; a
