@@ -25,10 +25,11 @@ public interface ISubAgentReader {
 public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabilityCheck editability)
 	: ISubAgentReader {
 
-	private static readonly string[] IntentColumns = ["Id", "Code", "Name", "Description", "Status", "Mode", "Type"];
+	private static readonly string[] IntentColumns =
+		["Id", "Code", "Name", DescriptionColumn, StatusColumn, "Mode", "Type"];
 
 	private static readonly string[] ParameterColumns =
-		["Code", "Name", "Description", "DataValueTypeUId", "SourceCollection"];
+		["Code", "Name", DescriptionColumn, "DataValueTypeUId", "SourceCollection"];
 
 	/// <inheritdoc />
 	public SubAgentReadResult Get(GetSubAgentArgs args) {
@@ -52,15 +53,7 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(reader, code);
 		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
 		if (root is null) {
-			SchemaRow other = rows.FirstOrDefault(row => !IsIntent(row));
-			List<string> orphans = rows.Where(row => IsIntent(row) && row.ExtendParent)
-				.Select(row => row.PackageName).ToList();
-			return Refused(other is not null
-				? $"'{code}' is {Describe(other)}, not a Sub-agent."
-				: orphans.Count > 0
-					? $"'{code}' has replacements in {string.Join(", ", orphans.Select(name => $"'{name}'"))} but no "
-						+ "Sub-agent they replace; it cannot be read."
-					: $"No Sub-agent has the code '{code}'. Call get-sub-agent without code, or with search, to find it.");
+			return Refused(NotFound(code, rows));
 		}
 		// The row is matched by Id as well: this virtual entity drops a filter it does not implement and returns every row.
 		JsonObject intent = reader.Select("CopilotIntent", [.. IntentColumns, "Prompt"],
@@ -92,10 +85,25 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		}
 		return new SubAgentReadResult(true, SubAgent: new SubAgentDetails(DataServiceRow.Text(intent, "Code") ?? root.Name,
 			root.UId.ToString(), root.PackageName, writable, DataServiceRow.Text(intent, "Name"),
-			StatusName(intent), "Workflows", DataServiceRow.Text(intent, "Description"),
+			StatusName(intent), "Workflows", DataServiceRow.Text(intent, DescriptionColumn),
 			DataServiceRow.Text(intent, "Prompt"), ParameterViews(parameters, isInput: true),
 			ParameterViews(parameters, isInput: false), replacements.Count > 0 ? replacements : null),
 			Notices: notices.Count > 0 ? notices : null);
+	}
+
+	/// <summary>Why no Sub-agent has the code: another kind of schema has it, only replacements have it, or nothing does.</summary>
+	private static string NotFound(string code, IReadOnlyList<SchemaRow> rows) {
+		SchemaRow other = rows.FirstOrDefault(row => !IsIntent(row));
+		if (other is not null) {
+			return $"'{code}' is {Describe(other)}, not a Sub-agent.";
+		}
+		List<string> orphans = rows.Where(row => IsIntent(row) && row.ExtendParent)
+			.Select(row => row.PackageName).ToList();
+		if (orphans.Count > 0) {
+			return $"'{code}' has replacements in {string.Join(", ", orphans.Select(name => $"'{name}'"))} but no "
+				+ "Sub-agent they replace; it cannot be read.";
+		}
+		return $"No Sub-agent has the code '{code}'. Call get-sub-agent without code, or with search, to find it.";
 	}
 
 	private SubAgentReadResult List(string search, string package, string statusText) {
@@ -121,28 +129,40 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		var found = new List<SubAgentSummary>();
 		foreach (JsonObject intent in reader.Select("CopilotIntent", IntentColumns, null).Where(IsWorkflows)) {
 			string code = DataServiceRow.Text(intent, "Code");
-			if (string.IsNullOrEmpty(code)
-				|| (status is not null && DataServiceRow.Id(intent, "Status") != status.LookupId)) {
+			if (string.IsNullOrEmpty(code) || !HasStatus(intent, status)) {
 				continue;
 			}
 			roots.TryGetValue(code, out SchemaRow root);
 			List<string> replaced = replacedIn[code].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 			string caption = DataServiceRow.Text(intent, "Name");
-			if ((package is not null && !string.Equals(root?.PackageName, package, StringComparison.OrdinalIgnoreCase)
-					&& !replaced.Contains(package, StringComparer.OrdinalIgnoreCase))
-				|| (search is not null && !Matches(search, code, caption, captions))) {
-				continue;
+			if (InPackage(package, root, replaced) && MatchesSearch(search, code, caption, captions)) {
+				found.Add(Summarize(intent, code, caption, root, replaced, systemMaintainer));
 			}
-			found.Add(new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName,
-				root is not null && IsWritable(root, systemMaintainer), DataServiceRow.Text(intent, "Description"),
-				replaced.Count > 0 ? replaced : null));
 		}
 		return new SubAgentReadResult(true,
 			SubAgents: found.OrderBy(item => item.Code, StringComparer.OrdinalIgnoreCase).ToList());
 	}
 
-	private static bool Matches(string search, string code, string caption,
+	private SubAgentSummary Summarize(JsonObject intent, string code, string caption, SchemaRow root,
+		List<string> replaced, string systemMaintainer) {
+		bool writable = root is not null && IsWritable(root, systemMaintainer);
+		return new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName, writable,
+			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null);
+	}
+
+	private static bool HasStatus(JsonObject intent, SubAgentStatus status) =>
+		status is null || DataServiceRow.Id(intent, StatusColumn) == status.LookupId;
+
+	/// <summary>Whether the Sub-agent is in the package, or replaced in it; true without a package filter.</summary>
+	private static bool InPackage(string package, SchemaRow root, List<string> replaced) =>
+		package is null || string.Equals(root?.PackageName, package, StringComparison.OrdinalIgnoreCase)
+		|| replaced.Contains(package, StringComparer.OrdinalIgnoreCase);
+
+	private static bool MatchesSearch(string search, string code, string caption,
 		IReadOnlyDictionary<string, Dictionary<string, List<string>>> captions) {
+		if (search is null) {
+			return true;
+		}
 		IEnumerable<string> texts = [code, caption];
 		if (captions.TryGetValue(code, out Dictionary<string, List<string>> byCulture)) {
 			texts = texts.Concat(byCulture.Values.SelectMany(values => values));
@@ -155,7 +175,7 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 			row.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType, systemMaintainer).IsEditable;
 
 	private static string StatusName(JsonObject intent) =>
-		SubAgentStatus.ById(DataServiceRow.Id(intent, "Status"))?.Name ?? DataServiceRow.Text(intent, "Status");
+		SubAgentStatus.ById(DataServiceRow.Id(intent, StatusColumn))?.Name ?? DataServiceRow.Text(intent, StatusColumn);
 
 	private static List<SubAgentParameterView> ParameterViews(IEnumerable<JsonObject> parameters, bool isInput) =>
 		parameters
@@ -164,7 +184,7 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 			.Select(row => new SubAgentParameterView(DataServiceRow.Text(row, "Code"),
 				SubAgentDataTypes.NameOf(DataServiceRow.Id(row, "DataValueTypeUId").ToString()),
 				DataServiceRow.Text(row, "Name"),
-				NullIfBlank(DataServiceRow.Text(row, "Description"))))
+				NullIfBlank(DataServiceRow.Text(row, DescriptionColumn))))
 			.ToList();
 
 	private static string NullIfBlank(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

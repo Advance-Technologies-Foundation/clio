@@ -237,7 +237,7 @@ public sealed class SubAgentCallerCache(EnvironmentSettings environment, IFileSy
 	public void Save(IReadOnlyDictionary<Guid, ProcessSubAgentReferences> entries) {
 		try {
 			string path = FilePath();
-			fileSystem.Directory.CreateDirectory(fileSystem.Path.GetDirectoryName(path)!);
+			fileSystem.Directory.CreateDirectory(fileSystem.Path.GetDirectoryName(path));
 			// Written aside and moved over the file, so a concurrent scan never reads half a file.
 			string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
 			fileSystem.File.WriteAllText(temporary, JsonSerializer.Serialize(new CacheFile {

@@ -2,6 +2,7 @@
 description: Two Active/In development Workflows Sub-agents with one caption break GetActiveApiCopilotIntentSchemas ("An entry with the same key already exists") for every Call Creatio.ai element
 applies-to:
   - clio/Command/SubAgentDesigner/SubAgentDesigner.cs
+  - clio/Command/SubAgentDesigner/SubAgentSaveFollowUp.cs
 ticket: ENG-110188
 date: 2026-12-15
 ---

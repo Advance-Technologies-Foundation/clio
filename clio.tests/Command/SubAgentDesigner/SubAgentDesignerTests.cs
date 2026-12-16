@@ -103,8 +103,9 @@ public sealed class SubAgentDesignerTests {
 			: _saved.LastOrDefault() is { } last ? (JsonObject)last.DeepClone() : (JsonObject)_stored!.DeepClone());
 		_client.GetActiveApiSchemas().Returns(call =>
 			new SubAgentListAnswer(true, null, _saved.Select(item => Guid.Parse(item["uId"]!.ToString())).ToList()));
-		_sut = new Clio.Command.SubAgentDesigner.SubAgentDesigner(_client, _reader, _prefix, _editability, _rights,
-			_callers, _cultures, _primaryCulture, _retryDelay);
+		_sut = new Clio.Command.SubAgentDesigner.SubAgentDesigner(_client, _reader, _prefix, _editability, _callers,
+			new SubAgentCultureResolver(_cultures, _primaryCulture),
+			new SubAgentSaveFollowUp(_client, _reader, _rights, _retryDelay));
 	}
 
 	private static JsonObject Row(params (string Key, string Value)[] values) {
@@ -401,7 +402,7 @@ public sealed class SubAgentDesignerTests {
 
 		// Assert
 		_client.ReceivedWithAnyArgs(3).GetSchema(default, default);
-		_retryDelay.Received(2).Wait(Clio.Command.SubAgentDesigner.SubAgentDesigner.ReadRetryDelay);
+		_retryDelay.Received(2).Wait(SubAgentSaveFollowUp.ReadRetryDelay);
 		result.Success.Should().BeTrue(because: "the save itself succeeded");
 		result.SubAgent.Code.Should().Be("UsrAddressSplitter", because: "the answer falls back to the saved schema");
 		result.Notices.Should().ContainSingle(notice => notice.Contains("reading the Sub-agent back failed"),

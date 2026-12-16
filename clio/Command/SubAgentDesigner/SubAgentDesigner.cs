@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 
-using Clio.Command.Localization;
 using Clio.Command.WebServiceDesigner;
 using Clio.Common;
 using Clio.Common.ObjectRights;
@@ -37,7 +36,7 @@ public interface ISubAgentDesigner {
 /// <param name="Name">The designer value, also the name the tools take.</param>
 /// <param name="LookupId">The lookup value of the <c>CopilotIntent</c> virtual entity.</param>
 /// <param name="IsListed">Whether the element lists a Sub-agent of the status.</param>
-internal sealed record SubAgentStatus(string Name, Guid LookupId, bool IsListed) {
+public sealed record SubAgentStatus(string Name, Guid LookupId, bool IsListed) {
 	internal static readonly SubAgentStatus Active =
 		new("Active", Guid.Parse("1d73b111-07a9-49e2-aa15-c9415cce7470"), true);
 
@@ -67,22 +66,22 @@ public sealed class SubAgentDesigner(
 	IDataServiceRowReader reader,
 	IWebServicePrefixReader prefixReader,
 	IPackageEditabilityCheck editability,
-	ICreatioRightsClient rights,
 	ISubAgentCallerFinder callerFinder,
-	ICreatioCultureCatalog cultureCatalog,
-	IPrimaryCultureReader primaryCultureReader,
-	IRetryDelay retryDelay) : ISubAgentDesigner {
-
-	internal const string DefaultCulture = "en-US";
-	internal const int ReadAttempts = 3;
+	ISubAgentCultureResolver cultureResolver,
+	ISubAgentSaveFollowUp followUp) : ISubAgentDesigner {
 
 	/// <summary>The designer's Where to use: <c>API</c> is Workflows; anything else is Prompt agents (Chat).</summary>
 	internal const string WorkflowsDesignerMode = "API";
 
-	internal const string DevelopOperation = "CanDevelopAISkills";
+	// Keys of the design schema, also the names the requests use for the same fields.
+	private const string CaptionKey = "caption";
+	private const string PromptKey = "prompt";
+	private const string DescriptionKey = "description";
+	private const string InputParametersKey = "inputParameters";
+	private const string OutputParametersKey = "outputParameters";
+	private const string CultureNameKey = "cultureName";
 
-	/// <summary>The wait between read-back attempts; a read right after a save can fail while another writer saves.</summary>
-	internal static readonly TimeSpan ReadRetryDelay = TimeSpan.FromSeconds(3);
+	private static readonly string[] IntentColumns = ["Id", "Code", "Type", "Mode", StatusColumn];
 
 	#region Create
 
@@ -91,9 +90,9 @@ public sealed class SubAgentDesigner(
 		var errors = new List<string>();
 		string code = args.Code?.Trim();
 		RequireText(args.PackageName, "package-name", errors);
-		RequireText(args.Caption, "caption", errors);
-		RequireText(args.Prompt, "prompt", errors);
-		RequireText(args.Description, "description", errors);
+		RequireText(args.Caption, CaptionKey, errors);
+		RequireText(args.Prompt, PromptKey, errors);
+		RequireText(args.Description, DescriptionKey, errors);
 		CheckCode(code, errors);
 		SubAgentStatus status = StatusOf(args.Status ?? SubAgentStatus.Active.Name, errors);
 		List<PlannedParameter> inputs = PlanParameters(args.Inputs, [], isInput: true, errors);
@@ -116,7 +115,7 @@ public sealed class SubAgentDesigner(
 			return Refused($"The code '{code}' is already used by {Describe(clash)}. A Sub-agent needs a code no "
 				+ "schema uses, in any package: the package archive keeps one folder per code. Choose another code.");
 		}
-		(CultureSet cultures, string culture, string cultureError) = ResolveCultures(args.Culture);
+		(SubAgentCultures cultures, string culture, string cultureError) = cultureResolver.Resolve(args.Culture);
 		if (cultureError is not null) {
 			return Refused(cultureError);
 		}
@@ -130,16 +129,16 @@ public sealed class SubAgentDesigner(
 		Guid uId = Guid.NewGuid();
 		JsonObject schema = client.CreateNewSchema(package.UId, uId, cultures.Active);
 		schema["name"] = code;
-		schema["caption"] = Localizable(culture, args.Caption.Trim());
-		schema["prompt"] = args.Prompt;
+		schema[CaptionKey] = Localizable(culture, args.Caption.Trim());
+		schema[PromptKey] = args.Prompt;
 		schema["intentDescription"] = args.Description;
 		schema["type"] = "Skill";
 		schema["status"] = status.Name;
 		schema["mode"] = WorkflowsDesignerMode;
 		schema["usePageContext"] = false;
 		schema["useChatHistory"] = false;
-		schema["inputParameters"] = ParametersOf(inputs, [], culture);
-		schema["outputParameters"] = ParametersOf(outputs, [], culture);
+		schema[InputParametersKey] = ParametersOf(inputs, [], culture);
+		schema[OutputParametersKey] = ParametersOf(outputs, [], culture);
 		var notices = new List<string>();
 		try {
 			client.SaveSchema(schema);
@@ -149,11 +148,9 @@ public sealed class SubAgentDesigner(
 				return Refused(unsaved);
 			}
 		}
-		Safely(notices, "the Call Creatio.ai element's Sub-agent list could not be checked",
-			() => AddListNotices(status, uId, notices));
-		Safely(notices, $"the {DevelopOperation} check could not run", () => AddDevelopNotice(status, notices));
-		SubAgentView view = ReadBack(uId, cultures.Active, culture, schema, notices);
-		return new SubAgentResult(true, SubAgent: view, Notices: NoticesOrNull(notices));
+		followUp.AddNotices(status, uId, notices);
+		SubAgentView view = followUp.ReadBack(uId, cultures.Active, culture, schema, notices);
+		return new SubAgentResult(true, SubAgent: view, Notices: notices.Count > 0 ? notices : null);
 	}
 
 	/// <summary>
@@ -166,13 +163,13 @@ public sealed class SubAgentDesigner(
 			rows = FindSchemasNamed(reader, code);
 		} catch (Exception) {
 			// These calls take no cancellation token: an OperationCanceledException is an HTTP timeout.
-			rows = null;
+			rows = [];
 		}
-		if (rows?.Any(row => row.UId == uId) == true) {
+		if (rows.Any(row => row.UId == uId)) {
 			notices.Add($"The platform's answer to the save was lost ({Message(exception)}), but the Sub-agent is stored.");
 			return null;
 		}
-		SchemaRow raced = rows?.FirstOrDefault(row => row.UId != uId);
+		SchemaRow raced = rows.FirstOrDefault(row => row.UId != uId);
 		if (raced is not null) {
 			return $"{Describe(raced)} was created with the code '{code}' while this call ran; nothing was overwritten.";
 		}
@@ -190,37 +187,16 @@ public sealed class SubAgentDesigner(
 	public SubAgentResult Modify(ModifySubAgentArgs args) {
 		var errors = new List<string>();
 		string code = args.Code?.Trim();
-		CheckCode(code, errors);
-		if (args.Caption is null && args.Prompt is null && args.Description is null && args.Status is null
-			&& args.Inputs is null && args.Outputs is null) {
-			errors.Add("nothing to change: send caption, prompt, description, status, inputs or outputs");
-		}
-		RejectBlank(args.Caption, "caption", errors);
-		RejectBlank(args.Prompt, "prompt", errors);
-		RejectBlank(args.Description, "description", errors);
-		SubAgentStatus requestedStatus = args.Status is null ? null : StatusOf(args.Status, errors);
+		SubAgentStatus requestedStatus = CheckModifyArgs(args, code, errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
 		}
 		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(reader, code);
-		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
-		if (root is null) {
-			SchemaRow other = rows.FirstOrDefault(row => !IsIntent(row));
-			return Refused(other is not null
-				? $"'{code}' is {Describe(other)}, not a Sub-agent."
-				: $"No Sub-agent has the code '{code}'. create-sub-agent creates one.");
+		(SchemaRow root, JsonObject intent, string rootError) = FindWorkflowsSubAgent(code, rows);
+		if (rootError is not null) {
+			return Refused(rootError);
 		}
-		JsonObject intent = reader.Select("CopilotIntent", ["Id", "Code", "Type", "Mode", "Status"],
-				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
-			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
-		if (intent is null) {
-			return Refused($"The Sub-agent '{code}' could not be read.");
-		}
-		if (!IsWorkflows(intent)) {
-			return Refused($"'{root.Name}' is a Prompt agents (chat) Sub-agent or not a Sub-agent at all; "
-				+ "modify-sub-agent changes Workflows Sub-agents only.");
-		}
-		SubAgentStatus storedStatus = SubAgentStatus.ById(DataServiceRow.Id(intent, "Status"));
+		SubAgentStatus storedStatus = SubAgentStatus.ById(DataServiceRow.Id(intent, StatusColumn));
 		List<StoredParameter> stored = ReadStoredParameters(root.UId);
 		List<PlannedParameter> inputs = args.Inputs is null
 			? null
@@ -228,125 +204,215 @@ public sealed class SubAgentDesigner(
 		List<PlannedParameter> outputs = args.Outputs is null
 			? null
 			: PlanParameters(args.Outputs, stored.Where(item => !item.IsInput).ToList(), isInput: false, errors);
-		CheckUniqueNames(inputs ?? Keep(stored, true), outputs ?? Keep(stored, false), errors);
+		List<PlannedParameter> newInputs = Effective(inputs, stored, isInput: true);
+		List<PlannedParameter> newOutputs = Effective(outputs, stored, isInput: false);
+		CheckUniqueNames(newInputs, newOutputs, errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
 		}
-		string systemMaintainer = editability.ReadSystemMaintainer();
-		bool rootWritable = editability.Evaluate(root.PackageName, root.PackageMaintainer,
-			root.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType, systemMaintainer).IsEditable;
-		PackageRow target = null;
-		SchemaRow replacement = null;
-		if (rootWritable) {
-			if (!string.IsNullOrWhiteSpace(args.PackageName)
-				&& !string.Equals(args.PackageName.Trim(), root.PackageName, StringComparison.OrdinalIgnoreCase)) {
-				return Refused($"The Sub-agent '{root.Name}' is in package '{root.PackageName}' and is changed there; "
-					+ "package-name is only for a Sub-agent in a Creatio-maintained package. Leave it out.");
-			}
-		} else {
-			if (string.IsNullOrWhiteSpace(args.PackageName)) {
-				return Refused($"The Sub-agent '{root.Name}' is in the Creatio-maintained package "
-					+ $"'{root.PackageName}'. It is changed, as on the Sub-agent page, through a replacement in a "
-					+ "writable package: pass package-name. Every process that calls it then runs the replacement.");
-			}
-			string packageError;
-			(target, packageError) = WritablePackage(args.PackageName, "receive the replacement", systemMaintainer);
-			if (packageError is not null) {
-				return Refused(packageError);
-			}
-			replacement = rows.FirstOrDefault(row => IsIntent(row) && row.ExtendParent && row.PackageUId == target.UId);
+		(PackageRow target, SchemaRow replacement, string targetError) = ResolveTarget(args.PackageName, root, rows);
+		if (targetError is not null) {
+			return Refused(targetError);
 		}
-		List<SchemaRow> otherReplacements = rows.Where(row => IsIntent(row) && row.ExtendParent
-			&& row.UId != replacement?.UId).ToList();
 		SubAgentStatus finalStatus = requestedStatus ?? storedStatus;
-		(CultureSet cultures, string culture, string cultureError) = ResolveCultures(args.Culture);
+		(SubAgentCultures cultures, string culture, string cultureError) = cultureResolver.Resolve(args.Culture);
 		if (cultureError is not null) {
 			return Refused(cultureError);
 		}
-		// A status that cannot be read is treated as listed: the caption check then runs rather than being skipped.
-		if (finalStatus?.IsListed ?? true) {
-			Dictionary<string, Dictionary<string, List<string>>> captions = ReadCaptions(reader);
-			Dictionary<string, List<string>> own = OwnCaptions(captions, root.Name);
-			if (args.Caption is not null) {
-				own[culture] = [args.Caption.Trim()];
-			}
-			string conflict = CaptionConflict(root.Name, own, cultures, captions);
-			if (conflict is not null) {
-				return Refused(conflict);
-			}
+		string conflict = ModifyCaptionConflict(root.Name, args.Caption, finalStatus, culture, cultures);
+		if (conflict is not null) {
+			return Refused(conflict);
 		}
 		JsonObject schema = client.GetSchema(root.UId, cultures.Active);
-		if (target is not null) {
-			if (replacement is not null) {
-				schema["uId"] = replacement.UId.ToString();
-			} else if (!Guid.TryParse(schema["uId"]?.ToString(), out Guid offered) || offered == Guid.Empty
-				|| rows.Any(row => row.UId == offered)) {
-				// Saving another schema's UId under the target package would move or overwrite that schema.
-				return Refused($"The designer did not open a new replacement of '{root.Name}' (it answered "
-					+ $"{schema["uId"]?.ToString() ?? "no UId"}); nothing was saved. Open the Sub-agent on the Sub-agent "
-					+ "page to see which package it is designed in.");
-			}
-			schema["package"] = new JsonObject { ["uId"] = target.UId.ToString(), ["name"] = target.Name };
+		string redirectError = RedirectToTarget(schema, root, rows, target, replacement);
+		if (redirectError is not null) {
+			return Refused(redirectError);
 		}
 		Merge(schema, args, culture, requestedStatus, inputs, outputs);
+		string saveError = SaveChange(schema);
+		if (saveError is not null) {
+			return Refused(saveError);
+		}
+		var change = new SavedChange(root, target, replacement, SavedUId(schema, root.UId), storedStatus, finalStatus,
+			!Signature(Keep(stored, true), Keep(stored, false)).SetEquals(Signature(newInputs, newOutputs)),
+			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList());
+		return Answer(change, schema, cultures, culture);
+	}
+
+	/// <summary>Checks the request alone, before anything is read; answers the status it asks for, if any.</summary>
+	private static SubAgentStatus CheckModifyArgs(ModifySubAgentArgs args, string code, List<string> errors) {
+		CheckCode(code, errors);
+		if (args.Caption is null && args.Prompt is null && args.Description is null && args.Status is null
+			&& args.Inputs is null && args.Outputs is null) {
+			errors.Add("nothing to change: send caption, prompt, description, status, inputs or outputs");
+		}
+		RejectBlank(args.Caption, CaptionKey, errors);
+		RejectBlank(args.Prompt, PromptKey, errors);
+		RejectBlank(args.Description, DescriptionKey, errors);
+		return args.Status is null ? null : StatusOf(args.Status, errors);
+	}
+
+	/// <summary>The Sub-agent the code names and its <c>CopilotIntent</c> row, or why it is not a Workflows Sub-agent.</summary>
+	private (SchemaRow Root, JsonObject Intent, string Error) FindWorkflowsSubAgent(string code,
+		IReadOnlyList<SchemaRow> rows) {
+		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
+		if (root is null) {
+			SchemaRow other = rows.FirstOrDefault(row => !IsIntent(row));
+			return (null, null, other is not null
+				? $"'{code}' is {Describe(other)}, not a Sub-agent."
+				: $"No Sub-agent has the code '{code}'. create-sub-agent creates one.");
+		}
+		JsonObject intent = reader.Select("CopilotIntent", IntentColumns,
+				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
+			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
+		if (intent is null) {
+			return (null, null, $"The Sub-agent '{code}' could not be read.");
+		}
+		return IsWorkflows(intent)
+			? (root, intent, null)
+			: (null, null, $"'{root.Name}' is a Prompt agents (chat) Sub-agent or not a Sub-agent at all; "
+				+ "modify-sub-agent changes Workflows Sub-agents only.");
+	}
+
+	/// <summary>
+	/// Where the change is saved: in place for a Sub-agent in a writable package, where package-name must name no other
+	/// package; else a replacement in the writable package-name, the existing one there if there is one.
+	/// </summary>
+	private (PackageRow Target, SchemaRow Replacement, string Error) ResolveTarget(string packageName, SchemaRow root,
+		IReadOnlyList<SchemaRow> rows) {
+		string systemMaintainer = editability.ReadSystemMaintainer();
+		bool rootWritable = editability.Evaluate(root.PackageName, root.PackageMaintainer,
+			root.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType, systemMaintainer).IsEditable;
+		if (rootWritable) {
+			bool otherPackage = !string.IsNullOrWhiteSpace(packageName)
+				&& !string.Equals(packageName.Trim(), root.PackageName, StringComparison.OrdinalIgnoreCase);
+			return otherPackage
+				? (null, null, $"The Sub-agent '{root.Name}' is in package '{root.PackageName}' and is changed there; "
+					+ "package-name is only for a Sub-agent in a Creatio-maintained package. Leave it out.")
+				: (null, null, null);
+		}
+		if (string.IsNullOrWhiteSpace(packageName)) {
+			return (null, null, $"The Sub-agent '{root.Name}' is in the Creatio-maintained package "
+				+ $"'{root.PackageName}'. It is changed, as on the Sub-agent page, through a replacement in a "
+				+ "writable package: pass package-name. Every process that calls it then runs the replacement.");
+		}
+		(PackageRow target, string packageError) = WritablePackage(packageName, "receive the replacement",
+			systemMaintainer);
+		if (packageError is not null) {
+			return (null, null, packageError);
+		}
+		return (target, rows.FirstOrDefault(row => IsIntent(row) && row.ExtendParent && row.PackageUId == target.UId),
+			null);
+	}
+
+	/// <summary>
+	/// The caption clash the change would cause, when the Sub-agent stays in the element's list. A status that cannot
+	/// be read is treated as listed: the caption check then runs rather than being skipped.
+	/// </summary>
+	private string ModifyCaptionConflict(string code, string caption, SubAgentStatus finalStatus, string culture,
+		SubAgentCultures cultures) {
+		if (finalStatus is { IsListed: false }) {
+			return null;
+		}
+		Dictionary<string, Dictionary<string, List<string>>> captions = ReadCaptions(reader);
+		Dictionary<string, List<string>> own = OwnCaptions(captions, code);
+		if (caption is not null) {
+			own[culture] = [caption.Trim()];
+		}
+		return CaptionConflict(code, own, cultures, captions);
+	}
+
+	/// <summary>
+	/// Points the schema the designer opened at the target package of a replacement: the existing replacement's UId, or
+	/// the new UId the designer offered. Nothing changes for a change in place.
+	/// </summary>
+	private static string RedirectToTarget(JsonObject schema, SchemaRow root, IReadOnlyList<SchemaRow> rows,
+		PackageRow target, SchemaRow replacement) {
+		if (target is null) {
+			return null;
+		}
+		if (replacement is not null) {
+			schema["uId"] = replacement.UId.ToString();
+		} else if (!Guid.TryParse(schema["uId"]?.ToString(), out Guid offered) || offered == Guid.Empty
+			|| rows.Any(row => row.UId == offered)) {
+			// Saving another schema's UId under the target package would move or overwrite that schema.
+			return $"The designer did not open a new replacement of '{root.Name}' (it answered "
+				+ $"{schema["uId"]?.ToString() ?? "no UId"}); nothing was saved. Open the Sub-agent on the Sub-agent "
+				+ "page to see which package it is designed in.";
+		}
+		schema["package"] = new JsonObject { ["uId"] = target.UId.ToString(), ["name"] = target.Name };
+		return null;
+	}
+
+	private string SaveChange(JsonObject schema) {
 		try {
 			client.SaveSchema(schema);
+			return null;
 		} catch (Exception exception) when (IsSaveFailure(exception)) {
-			return Refused(ObjectRightsSupport.LeavesOutcomeUnknown(exception)
+			return ObjectRightsSupport.LeavesOutcomeUnknown(exception)
 				? $"The platform's answer to the save was lost ({Message(exception)}), so whether the change was "
 					+ "stored is unknown. Read the Sub-agent before sending the change again."
-				: Message(exception));
+				: Message(exception);
 		}
-		Guid savedUId = Guid.TryParse(schema["uId"]?.ToString(), out Guid uId) ? uId : root.UId;
+	}
+
+	private static Guid SavedUId(JsonObject schema, Guid fallback) =>
+		Guid.TryParse(schema["uId"]?.ToString(), out Guid uId) ? uId : fallback;
+
+	/// <summary>The answer to a saved change: the notices, the callers when they apply, and the Sub-agent.</summary>
+	private SubAgentResult Answer(SavedChange change, JsonObject schema, SubAgentCultures cultures, string culture) {
 		var notices = new List<string>();
-		Safely(notices, "the Call Creatio.ai element's Sub-agent list could not be checked",
-			() => AddListNotices(finalStatus, root.UId, notices));
-		Safely(notices, $"the {DevelopOperation} check could not run", () => AddDevelopNotice(finalStatus, notices));
-		bool signatureChanged = !Signature(Keep(stored, true), Keep(stored, false))
-			.SetEquals(Signature(inputs ?? Keep(stored, true), outputs ?? Keep(stored, false)));
-		bool deactivated = finalStatus == SubAgentStatus.Deactivated && storedStatus != SubAgentStatus.Deactivated;
+		followUp.AddNotices(change.FinalStatus, change.Root.UId, notices);
 		IReadOnlyList<SubAgentCaller> callers = null;
-		if (signatureChanged || deactivated || target is not null) {
-			var uIds = new HashSet<Guid> { root.UId, savedUId };
-			uIds.UnionWith(otherReplacements.Select(row => row.UId));
-			try {
-				callers = callerFinder.FindCallers(uIds);
-				notices.Add(CallersNotice(signatureChanged, deactivated, target is not null, callers.Count));
-			} catch (Exception exception) {
-				// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-				notices.Add($"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
-					+ "unknown, not none. Re-run the change, or list them later with describe-business-process.");
-			}
+		if (change.SignatureChanged || change.Deactivated || change.Target is not null) {
+			ListCallers(change, notices, out callers);
 		}
-		if (otherReplacements.Count > 0) {
-			notices.Add($"'{root.Name}' also has a replacement in "
-				+ string.Join(", ", otherReplacements.Select(row => $"'{row.PackageName}'"))
+		if (change.OtherReplacements.Count > 0) {
+			notices.Add($"'{change.Root.Name}' also has a replacement in "
+				+ string.Join(", ", change.OtherReplacements.Select(row => $"'{row.PackageName}'"))
 				+ "; a process may run that replacement rather than this change.");
 		}
-		SubAgentReplacement replacementView = null;
-		SubAgentView view;
-		if (target is not null) {
-			replacementView = new SubAgentReplacement(savedUId.ToString(), target.Name, replacement is not null,
-				root.PackageName);
-			notices.Add($"The replacement in '{target.Name}' makes that package depend on '{root.PackageName}', as "
-				+ "the Sub-agent page does. Delete the replacement to return to the product Sub-agent; the dependency "
-				+ "stays until it is removed.");
-			// A read of the product Sub-agent would write another rights row, so the answer is the saved schema.
-			view = ViewOf(schema, culture);
-		} else {
-			view = ReadBack(root.UId, cultures.Active, culture, schema, notices);
+		if (change.Target is null) {
+			SubAgentView view = followUp.ReadBack(change.Root.UId, cultures.Active, culture, schema, notices);
+			return new SubAgentResult(true, SubAgent: view, Callers: callers,
+				Notices: notices.Count > 0 ? notices : null);
 		}
-		return new SubAgentResult(true, SubAgent: view, Replacement: replacementView, Callers: callers,
-			Notices: NoticesOrNull(notices));
+		notices.Add($"The replacement in '{change.Target.Name}' makes that package depend on '{change.Root.PackageName}', "
+			+ "as the Sub-agent page does. Delete the replacement to return to the product Sub-agent; the dependency "
+			+ "stays until it is removed.");
+		var replacementView = new SubAgentReplacement(change.SavedUId.ToString(), change.Target.Name,
+			change.Replacement is not null, change.Root.PackageName);
+		// A read of the product Sub-agent would write another rights row, so the answer is the saved schema.
+		return new SubAgentResult(true, SubAgent: ViewOf(schema, culture), Replacement: replacementView,
+			Callers: callers, Notices: notices);
+	}
+
+	/// <summary>
+	/// Lists every process version that calls the Sub-agent, its replacements included, with a notice; when they cannot
+	/// be listed, says so: they are unknown, not none.
+	/// </summary>
+	private void ListCallers(SavedChange change, List<string> notices, out IReadOnlyList<SubAgentCaller> callers) {
+		var uIds = new HashSet<Guid> { change.Root.UId, change.SavedUId };
+		uIds.UnionWith(change.OtherReplacements.Select(row => row.UId));
+		try {
+			callers = callerFinder.FindCallers(uIds);
+			notices.Add(CallersNotice(change.SignatureChanged, change.Deactivated, change.Target is not null,
+				callers.Count));
+		} catch (Exception exception) {
+			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+			callers = null;
+			notices.Add($"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
+				+ "unknown, not none. Re-run the change, or list them later with describe-business-process.");
+		}
 	}
 
 	private static void Merge(JsonObject schema, ModifySubAgentArgs args, string culture, SubAgentStatus status,
 		List<PlannedParameter> inputs, List<PlannedParameter> outputs) {
 		if (args.Caption is not null) {
-			schema["caption"] = Overlay(schema["caption"] as JsonArray, culture, args.Caption.Trim());
+			schema[CaptionKey] = Overlay(schema[CaptionKey] as JsonArray, culture, args.Caption.Trim());
 		}
 		if (args.Prompt is not null) {
-			schema["prompt"] = args.Prompt;
+			schema[PromptKey] = args.Prompt;
 		}
 		if (args.Description is not null) {
 			schema["intentDescription"] = args.Description;
@@ -357,25 +423,29 @@ public sealed class SubAgentDesigner(
 		// A save without the mode turns the Sub-agent into a Prompt agents one; it is always sent.
 		schema["mode"] = WorkflowsDesignerMode;
 		if (inputs is not null) {
-			schema["inputParameters"] = ParametersOf(inputs, Items(schema["inputParameters"]), culture);
+			schema[InputParametersKey] = ParametersOf(inputs, Items(schema[InputParametersKey]), culture);
 		}
 		if (outputs is not null) {
-			schema["outputParameters"] = ParametersOf(outputs, Items(schema["outputParameters"]), culture);
+			schema[OutputParametersKey] = ParametersOf(outputs, Items(schema[OutputParametersKey]), culture);
 		}
 	}
 
 	private static string CallersNotice(bool signatureChanged, bool deactivated, bool replaced, int count) {
-		string why = replaced
-			? "every process that calls the product Sub-agent now runs the replacement"
-			: deactivated
-				? "a deactivated Sub-agent sends its callers down their failure branch"
-				: "its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync";
-		return count == 0
-			? "No process in any package calls this Sub-agent, so no Call Creatio.ai element needs a re-sync."
-			: $"{count} process version(s), in all packages, call this Sub-agent and are listed in callers: {why}."
-				+ (signatureChanged
-					? " describe-business-process shows the drift of each; re-sync the writable ones."
-					: string.Empty);
+		if (count == 0) {
+			return "No process in any package calls this Sub-agent, so no Call Creatio.ai element needs a re-sync.";
+		}
+		string why;
+		if (replaced) {
+			why = "every process that calls the product Sub-agent now runs the replacement";
+		} else if (deactivated) {
+			why = "a deactivated Sub-agent sends its callers down their failure branch";
+		} else {
+			why = "its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync";
+		}
+		string resync = signatureChanged
+			? " describe-business-process shows the drift of each; re-sync the writable ones."
+			: string.Empty;
+		return $"{count} process version(s), in all packages, call this Sub-agent and are listed in callers: {why}.{resync}";
 	}
 
 	#endregion
@@ -410,33 +480,6 @@ public sealed class SubAgentDesigner(
 		return status;
 	}
 
-	/// <summary>
-	/// The environment's active cultures with its default culture first, and the culture the request writes captions
-	/// in. A designer save keeps a caption in a culture the environment does not have, or has inactive, where no user
-	/// sees it, so such a culture is refused.
-	/// </summary>
-	private (CultureSet Cultures, string Culture, string Error) ResolveCultures(string requested) {
-		IReadOnlyList<CreatioCulture> all = cultureCatalog.GetCultures();
-		List<string> active = all.Where(item => item.Active).Select(item => item.Name).ToList();
-		string name = string.IsNullOrWhiteSpace(requested) ? DefaultCulture : requested.Trim();
-		CreatioCulture match = all.FirstOrDefault(item =>
-			string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
-		if (match is not { Active: true }) {
-			return (null, null, $"The culture '{name}' is not an active culture of this environment, so no user would "
-				+ $"see a caption in it. Active cultures: {string.Join(", ", active)}.");
-		}
-		// An unreadable default culture falls back to the platform's own fallback; it only decides which caption a user
-		// of a culture without one sees.
-		string primary = primaryCultureReader.Read().Culture ?? PrimaryCultureReader.PlatformFallbackCulture;
-		primary = all.FirstOrDefault(item => string.Equals(item.Name, primary, StringComparison.OrdinalIgnoreCase))
-			?.Name ?? primary;
-		// The default culture first, so a caption clash is named in the culture most users see.
-		if (active.RemoveAll(item => string.Equals(item, primary, StringComparison.OrdinalIgnoreCase)) > 0) {
-			active.Insert(0, primary);
-		}
-		return (new CultureSet(active, primary), match.Name, null);
-	}
-
 	private (PackageRow Package, string Error) WritablePackage(string name, string purpose, string systemMaintainer) {
 		string trimmed = name.Trim();
 		PackageRow package = reader.Select("SysPackage", ["UId", "Name", "Maintainer", "InstallType"],
@@ -468,47 +511,64 @@ public sealed class SubAgentDesigner(
 		string kind = isInput ? "input" : "output";
 		var planned = new List<PlannedParameter>();
 		foreach (SubAgentParameterArg item in items ?? []) {
-			if (item is null) {
-				errors.Add($"an {kind} is empty");
-				continue;
-			}
-			if (item.ExtensionData is { Count: > 0 }) {
-				errors.Add($"{kind} '{item.Name}' has unknown fields: {string.Join(", ", item.ExtensionData.Keys)}; "
-					+ "a parameter takes name, type, caption and description");
-			}
-			string name = item.Name?.Trim();
-			if (string.IsNullOrEmpty(name) || !NamePattern.IsMatch(name)) {
-				errors.Add($"{kind} name '{item.Name}' must start with a letter and hold only letters, digits and _");
+			string name = CheckedName(item, kind, errors);
+			if (name is null) {
 				continue;
 			}
 			StoredParameter existing = stored.FirstOrDefault(parameter =>
 				string.Equals(parameter.Name, name, StringComparison.OrdinalIgnoreCase));
-			Guid? type;
-			if (string.IsNullOrWhiteSpace(item.Type)) {
-				type = existing?.Type;
-				if (type is null) {
-					errors.Add($"{kind} '{name}' is new and needs a type. Allowed: "
-						+ (isInput ? SubAgentDataTypes.InputTypeNames : SubAgentDataTypes.OutputTypeNames) + ".");
-				} else if (type == Guid.Empty) {
-					// Keeping a type that could not be read would save an empty type over the stored one.
-					errors.Add($"the stored type of {kind} '{name}' could not be read; send its type");
-					type = null;
-				}
-			} else if (existing is not null && string.Equals(SubAgentDataTypes.NameOf(existing.Type.ToString()),
-				item.Type.Trim(), StringComparison.OrdinalIgnoreCase)) {
-				// The stored type, Text included, named as it is reported.
-				type = existing.Type;
-			} else {
-				type = SubAgentDataTypes.Resolve(item.Type, isInput, out string error);
-				if (type is null) {
-					errors.Add($"{kind} '{name}': {error}");
-				}
-			}
+			Guid? type = TypeOf(item, name, existing, kind, isInput, errors);
 			// A parameter whose type was refused is still planned, so the name check sees it too; the refusal
 			// recorded in errors stops the call before any planned type is used.
 			planned.Add(new PlannedParameter(name, type ?? Guid.Empty, item.Caption, item.Description));
 		}
 		return planned;
+	}
+
+	/// <summary>The parameter's trimmed name, or <see langword="null"/> when the parameter cannot be planned.</summary>
+	private static string CheckedName(SubAgentParameterArg item, string kind, List<string> errors) {
+		if (item is null) {
+			errors.Add($"an {kind} is empty");
+			return null;
+		}
+		if (item.ExtensionData is { Count: > 0 }) {
+			errors.Add($"{kind} '{item.Name}' has unknown fields: {string.Join(", ", item.ExtensionData.Keys)}; "
+				+ "a parameter takes name, type, caption and description");
+		}
+		string name = item.Name?.Trim();
+		if (string.IsNullOrEmpty(name) || !NamePattern.IsMatch(name)) {
+			errors.Add($"{kind} name '{item.Name}' must start with a letter and hold only letters, digits and _");
+			return null;
+		}
+		return name;
+	}
+
+	/// <summary>The parameter's type: the one named, or the stored one when none is named; null when it is refused.</summary>
+	private static Guid? TypeOf(SubAgentParameterArg item, string name, StoredParameter existing, string kind,
+		bool isInput, List<string> errors) {
+		if (string.IsNullOrWhiteSpace(item.Type)) {
+			if (existing is null) {
+				errors.Add($"{kind} '{name}' is new and needs a type. Allowed: "
+					+ (isInput ? SubAgentDataTypes.InputTypeNames : SubAgentDataTypes.OutputTypeNames) + ".");
+				return null;
+			}
+			if (existing.Type == Guid.Empty) {
+				// Keeping a type that could not be read would save an empty type over the stored one.
+				errors.Add($"the stored type of {kind} '{name}' could not be read; send its type");
+				return null;
+			}
+			return existing.Type;
+		}
+		if (existing is not null && string.Equals(SubAgentDataTypes.NameOf(existing.Type.ToString()),
+			item.Type.Trim(), StringComparison.OrdinalIgnoreCase)) {
+			// The stored type, Text included, named as it is reported.
+			return existing.Type;
+		}
+		Guid? type = SubAgentDataTypes.Resolve(item.Type, isInput, out string error);
+		if (type is null) {
+			errors.Add($"{kind} '{name}': {error}");
+		}
+		return type;
 	}
 
 	private static void CheckUniqueNames(IEnumerable<PlannedParameter> inputs, IEnumerable<PlannedParameter> outputs,
@@ -532,6 +592,11 @@ public sealed class SubAgentDesigner(
 					StringComparison.OrdinalIgnoreCase)))
 			.ToList();
 
+	/// <summary>The parameters after the change: the planned ones, or the stored ones when the request sent none.</summary>
+	private static List<PlannedParameter> Effective(List<PlannedParameter> planned, List<StoredParameter> stored,
+		bool isInput) =>
+		planned ?? Keep(stored, isInput);
+
 	private static List<PlannedParameter> Keep(IEnumerable<StoredParameter> stored, bool isInput) =>
 		stored.Where(parameter => parameter.IsInput == isInput)
 			.Select(parameter => new PlannedParameter(parameter.Name, parameter.Type, null, null))
@@ -554,30 +619,31 @@ public sealed class SubAgentDesigner(
 		foreach (PlannedParameter parameter in planned) {
 			JsonObject existing = stored.FirstOrDefault(item =>
 				string.Equals(item["name"]?.ToString(), parameter.Name, StringComparison.OrdinalIgnoreCase));
-			JsonObject item = existing is null
-				? new JsonObject {
-					["uId"] = Guid.NewGuid().ToString(),
-					["caption"] = Localizable(culture, parameter.Caption?.Trim() is { Length: > 0 } caption
-						? caption
-						: parameter.Name),
-					["description"] = parameter.Description ?? string.Empty
-				}
-				: (JsonObject)existing.DeepClone();
+			JsonObject item = existing is null ? NewParameter(parameter, culture) : (JsonObject)existing.DeepClone();
 			item["name"] = parameter.Name;
 			item["dataValueTypeUId"] = parameter.Type.ToString("D");
 			if (existing is not null && !string.IsNullOrWhiteSpace(parameter.Caption)) {
-				item["caption"] = Overlay(item["caption"] as JsonArray, culture, parameter.Caption.Trim());
+				item[CaptionKey] = Overlay(item[CaptionKey] as JsonArray, culture, parameter.Caption.Trim());
 			}
 			if (existing is not null && parameter.Description is not null) {
-				item["description"] = parameter.Description;
+				item[DescriptionKey] = parameter.Description;
 			}
-			if (item["caption"] is not JsonArray) {
+			if (item[CaptionKey] is not JsonArray) {
 				// The designer throws on a parameter without a caption array.
-				item["caption"] = Localizable(culture, parameter.Name);
+				item[CaptionKey] = Localizable(culture, parameter.Name);
 			}
 			result.Add(item);
 		}
 		return result;
+	}
+
+	private static JsonObject NewParameter(PlannedParameter parameter, string culture) {
+		string caption = parameter.Caption?.Trim();
+		return new JsonObject {
+			["uId"] = Guid.NewGuid().ToString(),
+			[CaptionKey] = Localizable(culture, string.IsNullOrEmpty(caption) ? parameter.Name : caption),
+			[DescriptionKey] = parameter.Description ?? string.Empty
+		};
 	}
 
 	private static List<JsonObject> Items(JsonNode node) => (node as JsonArray ?? []).OfType<JsonObject>().ToList();
@@ -594,11 +660,11 @@ public sealed class SubAgentDesigner(
 	/// <param name="own">Its captions by culture after the save.</param>
 	/// <param name="cultures">The active cultures and the default one.</param>
 	/// <param name="stored">Every Sub-agent's stored captions, by code and culture.</param>
-	private string CaptionConflict(string code, IReadOnlyDictionary<string, List<string>> own, CultureSet cultures,
+	private string CaptionConflict(string code, IReadOnlyDictionary<string, List<string>> own, SubAgentCultures cultures,
 		IReadOnlyDictionary<string, Dictionary<string, List<string>>> stored) {
-		var others = reader.Select("CopilotIntent", ["Id", "Code", "Type", "Mode", "Status"], null)
+		var others = reader.Select("CopilotIntent", IntentColumns, null)
 			.Where(row => IsWorkflows(row)
-				&& SubAgentStatus.ById(DataServiceRow.Id(row, "Status")) is { IsListed: true })
+				&& SubAgentStatus.ById(DataServiceRow.Id(row, StatusColumn)) is { IsListed: true })
 			.Select(row => DataServiceRow.Text(row, "Code"))
 			.Where(other => !string.IsNullOrEmpty(other)
 				&& !string.Equals(other, code, StringComparison.OrdinalIgnoreCase))
@@ -652,7 +718,7 @@ public sealed class SubAgentDesigner(
 			: new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
 
 	private static JsonArray Localizable(string culture, string value) =>
-		[new JsonObject { ["cultureName"] = culture, ["value"] = value }];
+		[new JsonObject { [CultureNameKey] = culture, ["value"] = value }];
 
 	/// <summary>The captions with the culture's value replaced or added, the other cultures kept.</summary>
 	private static JsonArray Overlay(JsonArray captions, string culture, string value) {
@@ -660,103 +726,39 @@ public sealed class SubAgentDesigner(
 		bool replaced = false;
 		foreach (JsonObject item in (captions ?? []).OfType<JsonObject>()) {
 			JsonObject copy = (JsonObject)item.DeepClone();
-			if (string.Equals(copy["cultureName"]?.ToString(), culture, StringComparison.OrdinalIgnoreCase)) {
+			if (string.Equals(copy[CultureNameKey]?.ToString(), culture, StringComparison.OrdinalIgnoreCase)) {
 				copy["value"] = value;
 				replaced = true;
 			}
 			result.Add(copy);
 		}
 		if (!replaced) {
-			result.Add(new JsonObject { ["cultureName"] = culture, ["value"] = value });
+			result.Add(new JsonObject { [CultureNameKey] = culture, ["value"] = value });
 		}
 		return result;
 	}
 
 	#endregion
 
-	#region After the save
-
-	/// <summary>Reads the element's Sub-agent list once and says when the save broke it or left the Sub-agent out.</summary>
-	private void AddListNotices(SubAgentStatus status, Guid uId, List<string> notices) {
-		if (status is not { IsListed: true }) {
-			return;
-		}
-		SubAgentListAnswer list = client.GetActiveApiSchemas();
-		if (!list.Success) {
-			notices.Add("The Call Creatio.ai element's Sub-agent list now fails for every user"
-				+ (list.Error is null ? "." : $": {list.Error}.")
-				+ " Two Active or In development Sub-agents probably share a caption; change one of them.");
-		} else if (status == SubAgentStatus.Active && !list.UIds.Contains(uId)) {
-			notices.Add("The Sub-agent is saved but the Call Creatio.ai element's Sub-agent list does not show it yet; "
-				+ "on a web farm another node can lag behind.");
-		}
-	}
-
-	private void AddDevelopNotice(SubAgentStatus status, List<string> notices) {
-		if (status != SubAgentStatus.InDevelopment) {
-			return;
-		}
-		IReadOnlyList<JsonObject> operation = reader.Select("SysAdminOperation", ["Id"],
-			new Dictionary<string, string> { ["Code"] = DevelopOperation });
-		if (operation.Count == 0) {
-			notices.Add($"Saved In development, but this environment has no {DevelopOperation} operation: nobody can "
-				+ $"select or run it until an administrator adds `{DevelopOperation}` and grants it, or the Sub-agent "
-				+ "is made Active.");
-			return;
-		}
-		bool granted;
-		try {
-			granted = rights.GetCanExecuteOperation(DevelopOperation, new CreatioRequestOptions());
-		} catch (InvalidOperationException) {
-			// The rights service answers a refusal with a non-JSON page.
-			granted = false;
-		}
-		if (!granted) {
-			notices.Add($"Saved In development, but you do not have {DevelopOperation}: only users who have it can "
-				+ "select or run an In development Sub-agent. An administrator can grant it, or make the Sub-agent Active.");
-		}
-	}
-
-	/// <summary>
-	/// Reads the saved Sub-agent back. A read right after a save can fail while another writer saves the same
-	/// Sub-agent, so it is retried; when it still fails the answer is the saved schema, with a notice.
-	/// </summary>
-	private SubAgentView ReadBack(Guid uId, IReadOnlyList<string> cultures, string culture, JsonObject saved,
-		List<string> notices) {
-		string lastError = null;
-		for (int attempt = 1; attempt <= ReadAttempts; attempt++) {
-			try {
-				return ViewOf(client.GetSchema(uId, cultures), culture);
-			} catch (Exception exception) {
-				// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-				lastError = Message(exception);
-				if (attempt < ReadAttempts) {
-					retryDelay.Wait(ReadRetryDelay);
-				}
-			}
-		}
-		notices.Add($"The save succeeded, but reading the Sub-agent back failed ({lastError}); the answer shows what "
-			+ "was sent.");
-		return ViewOf(saved, culture);
-	}
+	#region Views
 
 	internal static SubAgentView ViewOf(JsonObject schema, string culture) {
 		string mode = schema["mode"]?.ToString();
 		return new SubAgentView(schema["name"]?.ToString(), schema["uId"]?.ToString(),
-			schema["package"]?["name"]?.ToString(), CaptionIn(schema["caption"], culture), schema["status"]?.ToString(),
+			schema["package"]?["name"]?.ToString(), CaptionIn(schema[CaptionKey], culture), schema["status"]?.ToString(),
 			string.Equals(mode, WorkflowsDesignerMode, StringComparison.Ordinal) ? "Workflows" : $"Prompt agents ({mode})",
-			ParameterViews(schema["inputParameters"], culture), ParameterViews(schema["outputParameters"], culture));
+			ParameterViews(schema[InputParametersKey], culture), ParameterViews(schema[OutputParametersKey], culture));
 	}
 
 	private static List<SubAgentParameterView> ParameterViews(JsonNode parameters, string culture) =>
 		Items(parameters).Select(item => new SubAgentParameterView(item["name"]?.ToString(),
-			SubAgentDataTypes.NameOf(item["dataValueTypeUId"]?.ToString()), CaptionIn(item["caption"], culture)))
+			SubAgentDataTypes.NameOf(item["dataValueTypeUId"]?.ToString()), CaptionIn(item[CaptionKey], culture)))
 			.ToList();
 
 	private static string CaptionIn(JsonNode captions, string culture) {
 		List<JsonObject> items = Items(captions);
 		JsonObject match = items.FirstOrDefault(item =>
-			string.Equals(item["cultureName"]?.ToString(), culture, StringComparison.OrdinalIgnoreCase))
+			string.Equals(item[CultureNameKey]?.ToString(), culture, StringComparison.OrdinalIgnoreCase))
 			?? items.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item["value"]?.ToString()));
 		return match?["value"]?.ToString();
 	}
@@ -770,27 +772,12 @@ public sealed class SubAgentDesigner(
 
 	private static SubAgentResult Refused(string error) => new(false, Error: error);
 
-	private static IReadOnlyList<string> NoticesOrNull(List<string> notices) => notices.Count > 0 ? notices : null;
-
-	/// <summary>
-	/// Runs a step that follows a save: the save is done, so a failure of the step is a notice, never a failed answer
-	/// that would make the caller repeat the save.
-	/// </summary>
-	private static void Safely(List<string> notices, string what, Action step) {
-		try {
-			step();
-		} catch (Exception exception) {
-			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-			notices.Add($"The Sub-agent is saved, but {what}: {Message(exception)}");
-		}
-	}
-
 	/// <summary>A save the platform refused, or whose answer was lost.</summary>
 	private static bool IsSaveFailure(Exception exception) =>
 		exception is InvalidOperationException || ObjectRightsSupport.LeavesOutcomeUnknown(exception);
 
 	/// <summary>An exception's message, redacted: a transport error can carry the request URL.</summary>
-	private static string Message(Exception exception) =>
+	internal static string Message(Exception exception) =>
 		SensitiveErrorTextRedactor.Redact(exception.Message).TrimEnd('.');
 
 	#endregion
@@ -801,5 +788,11 @@ public sealed class SubAgentDesigner(
 
 	private sealed record StoredParameter(string Name, Guid Type, bool IsInput);
 
-	private sealed record CultureSet(List<string> Active, string Default);
+	/// <summary>A saved change: where it went, its statuses, whether its parameters changed, and the other replacements.</summary>
+	private sealed record SavedChange(SchemaRow Root, PackageRow Target, SchemaRow Replacement, Guid SavedUId,
+		SubAgentStatus StoredStatus, SubAgentStatus FinalStatus, bool SignatureChanged,
+		List<SchemaRow> OtherReplacements) {
+		public bool Deactivated =>
+			FinalStatus == SubAgentStatus.Deactivated && StoredStatus != SubAgentStatus.Deactivated;
+	}
 }

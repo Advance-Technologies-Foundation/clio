@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+
+using Clio.Common;
+
+namespace Clio.Command.SubAgentDesigner;
+
+/// <summary>
+/// The steps that follow a Sub-agent save. The save is done by then, so none of them fails the answer: a step that
+/// fails adds a notice, never an error that would make the caller repeat the save.
+/// </summary>
+public interface ISubAgentSaveFollowUp {
+	/// <summary>
+	/// Adds the notices the saved status calls for: the Call Creatio.ai element's Sub-agent list is read once, to say
+	/// when the save broke it or left an Active Sub-agent out; an In development one is checked against
+	/// <c>CanDevelopAISkills</c>: without that right the caller cannot select or run it, and where the environment lacks
+	/// the operation nobody can.
+	/// </summary>
+	/// <param name="status">The status the Sub-agent was saved with; a status that cannot be read adds nothing.</param>
+	/// <param name="uId">The saved Sub-agent.</param>
+	/// <param name="notices">Where the notices are added.</param>
+	void AddNotices(SubAgentStatus status, Guid uId, List<string> notices);
+
+	/// <summary>
+	/// Reads the saved Sub-agent back. A read right after a save can fail while another writer saves the same
+	/// Sub-agent, so it is retried; when it still fails the answer is the saved schema, with a notice.
+	/// </summary>
+	/// <param name="uId">The saved Sub-agent.</param>
+	/// <param name="cultures">The cultures to read the captions in.</param>
+	/// <param name="culture">The culture of the captions shown.</param>
+	/// <param name="saved">The schema that was sent.</param>
+	/// <param name="notices">Where a failed read-back is reported.</param>
+	/// <returns>The Sub-agent as it reads back, or as it was sent.</returns>
+	SubAgentView ReadBack(Guid uId, IReadOnlyList<string> cultures, string culture, JsonObject saved,
+		List<string> notices);
+}
+
+/// <inheritdoc cref="ISubAgentSaveFollowUp"/>
+public sealed class SubAgentSaveFollowUp(
+	ISubAgentDesignerClient client,
+	IDataServiceRowReader reader,
+	ICreatioRightsClient rights,
+	IRetryDelay retryDelay) : ISubAgentSaveFollowUp {
+
+	internal const int ReadAttempts = 3;
+
+	internal const string DevelopOperation = "CanDevelopAISkills";
+
+	/// <summary>The wait between read-back attempts; a read right after a save can fail while another writer saves.</summary>
+	internal static readonly TimeSpan ReadRetryDelay = TimeSpan.FromSeconds(3);
+
+	/// <inheritdoc />
+	public void AddNotices(SubAgentStatus status, Guid uId, List<string> notices) {
+		Safely(notices, "the Call Creatio.ai element's Sub-agent list could not be checked",
+			() => AddListNotices(status, uId, notices));
+		Safely(notices, $"the {DevelopOperation} check could not run", () => AddDevelopNotice(status, notices));
+	}
+
+	/// <inheritdoc />
+	public SubAgentView ReadBack(Guid uId, IReadOnlyList<string> cultures, string culture, JsonObject saved,
+		List<string> notices) {
+		string lastError = null;
+		for (int attempt = 1; attempt <= ReadAttempts; attempt++) {
+			try {
+				return SubAgentDesigner.ViewOf(client.GetSchema(uId, cultures), culture);
+			} catch (Exception exception) {
+				// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+				lastError = SubAgentDesigner.Message(exception);
+				if (attempt < ReadAttempts) {
+					retryDelay.Wait(ReadRetryDelay);
+				}
+			}
+		}
+		notices.Add($"The save succeeded, but reading the Sub-agent back failed ({lastError}); the answer shows what "
+			+ "was sent.");
+		return SubAgentDesigner.ViewOf(saved, culture);
+	}
+
+	/// <summary>Reads the element's Sub-agent list once and says when the save broke it or left the Sub-agent out.</summary>
+	private void AddListNotices(SubAgentStatus status, Guid uId, List<string> notices) {
+		if (status is not { IsListed: true }) {
+			return;
+		}
+		SubAgentListAnswer list = client.GetActiveApiSchemas();
+		if (!list.Success) {
+			notices.Add("The Call Creatio.ai element's Sub-agent list now fails for every user"
+				+ (list.Error is null ? "." : $": {list.Error}.")
+				+ " Two Active or In development Sub-agents probably share a caption; change one of them.");
+		} else if (status == SubAgentStatus.Active && !list.UIds.Contains(uId)) {
+			notices.Add("The Sub-agent is saved but the Call Creatio.ai element's Sub-agent list does not show it yet; "
+				+ "on a web farm another node can lag behind.");
+		}
+	}
+
+	private void AddDevelopNotice(SubAgentStatus status, List<string> notices) {
+		if (status != SubAgentStatus.InDevelopment) {
+			return;
+		}
+		IReadOnlyList<JsonObject> operation = reader.Select("SysAdminOperation", ["Id"],
+			new Dictionary<string, string> { ["Code"] = DevelopOperation });
+		if (operation.Count == 0) {
+			notices.Add($"Saved In development, but this environment has no {DevelopOperation} operation: nobody can "
+				+ $"select or run it until an administrator adds `{DevelopOperation}` and grants it, or the Sub-agent "
+				+ "is made Active.");
+			return;
+		}
+		bool granted;
+		try {
+			granted = rights.GetCanExecuteOperation(DevelopOperation, new CreatioRequestOptions());
+		} catch (InvalidOperationException) {
+			// The rights service answers a refusal with a non-JSON page.
+			granted = false;
+		}
+		if (!granted) {
+			notices.Add($"Saved In development, but you do not have {DevelopOperation}: only users who have it can "
+				+ "select or run an In development Sub-agent. An administrator can grant it, or make the Sub-agent Active.");
+		}
+	}
+
+	private static void Safely(List<string> notices, string what, Action step) {
+		try {
+			step();
+		} catch (Exception exception) {
+			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+			notices.Add($"The Sub-agent is saved, but {what}: {SubAgentDesigner.Message(exception)}");
+		}
+	}
+}

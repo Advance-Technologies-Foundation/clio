@@ -139,8 +139,9 @@ public sealed class CreateSubAgentCommand(ISubAgentDesigner designer, ILogger lo
 	public override int Execute(CreateSubAgentOptions options) =>
 		SubAgentCommandOutput.Print(logger, () => designer.Create(new CreateSubAgentArgs(options.Environment,
 			options.PackageName, options.Code, options.Caption, options.Prompt, options.Description, options.Status,
-			SubAgentCommandOutput.ParseParameters(options.Inputs, "inputs"),
-			SubAgentCommandOutput.ParseParameters(options.Outputs, "outputs"), options.Culture)));
+			options.Inputs is null ? null : SubAgentCommandOutput.ParseParameters(options.Inputs, "inputs"),
+			options.Outputs is null ? null : SubAgentCommandOutput.ParseParameters(options.Outputs, "outputs"),
+			options.Culture)));
 }
 
 /// <summary>CLI adapter of <see cref="ISubAgentDesigner.Modify"/>: the MCP tool's arguments and answer, printed as JSON.</summary>
@@ -152,8 +153,9 @@ public sealed class ModifySubAgentCommand(ISubAgentDesigner designer, ILogger lo
 	public override int Execute(ModifySubAgentOptions options) =>
 		SubAgentCommandOutput.Print(logger, () => designer.Modify(new ModifySubAgentArgs(options.Environment,
 			options.Code, options.PackageName, options.Caption, options.Prompt, options.Description, options.Status,
-			SubAgentCommandOutput.ParseParameters(options.Inputs, "inputs"),
-			SubAgentCommandOutput.ParseParameters(options.Outputs, "outputs"), options.Culture)));
+			options.Inputs is null ? null : SubAgentCommandOutput.ParseParameters(options.Inputs, "inputs"),
+			options.Outputs is null ? null : SubAgentCommandOutput.ParseParameters(options.Outputs, "outputs"),
+			options.Culture)));
 }
 
 /// <summary>The JSON parsing and printing the Sub-agent commands share.</summary>
@@ -188,12 +190,10 @@ internal static class SubAgentCommandOutput {
 		return succeeded(result) ? 0 : 1;
 	}
 
-	/// <summary>Reads a parameter list given as a JSON array; <see langword="null"/> when the option is absent.</summary>
+	/// <summary>Reads a parameter list given as a JSON array. An absent option is not parsed: the caller passes no
+	/// list, which keeps the stored parameters.</summary>
 	/// <exception cref="ArgumentException">The text is not a JSON array of parameters.</exception>
 	internal static IReadOnlyList<SubAgentParameterArg> ParseParameters(string json, string option) {
-		if (json is null) {
-			return null;
-		}
 		try {
 			return JsonSerializer.Deserialize<List<SubAgentParameterArg>>(json)
 				?? throw new ArgumentException($"--{option} must be a JSON array.");

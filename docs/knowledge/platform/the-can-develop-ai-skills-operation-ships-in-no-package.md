@@ -1,7 +1,7 @@
 ---
 description: CanDevelopAISkills is in no package, so fresh sites lack it; GetCanExecuteOperation answers non-JSON "Access is denied." for a missing operation
 applies-to:
-  - clio/Command/SubAgentDesigner/SubAgentDesigner.cs
+  - clio/Command/SubAgentDesigner/SubAgentSaveFollowUp.cs
 ticket: ENG-110188
 date: 2026-12-15
 ---

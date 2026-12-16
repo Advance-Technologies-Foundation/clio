@@ -41,13 +41,13 @@ public sealed class ProcessMetadataScanTests {
 
 	[TestCase("not json")]
 	[TestCase("{\"a\":{\"x\":1,\"x\":2}}")]
-	[Description("Metadata that is not JSON or holds a duplicate key reads as null, so the caller can fail closed.")]
-	public void FindNodes_Should_Return_Null_For_Unreadable_Metadata(string metadata) {
+	[Description("Metadata that is not JSON or holds a duplicate key yields no node, which every caller counts as a process it cannot rule out.")]
+	public void FindNodes_Should_Return_No_Node_For_Unreadable_Metadata(string metadata) {
 		// Act
 		IReadOnlyList<JsonObject> nodes = ProcessMetadataScan.FindNodes(metadata, _ => true);
 
 		// Assert
-		nodes.Should().BeNull(because: "unreadable metadata is not the same as metadata without a match");
+		nodes.Should().BeEmpty(because: "unreadable metadata must not throw, and an empty answer makes both callers fail closed");
 	}
 
 	[Test]

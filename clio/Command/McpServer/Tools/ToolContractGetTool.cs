@@ -768,6 +768,7 @@ internal static class ToolContractCatalog {
 	private const string OperationsFieldName = "operations";
 	private const string OffsetFieldName = "offset";
 	private const string PackageNameFieldName = "package-name";
+	private const string PromptFieldName = "prompt";
 	private const string CompileProcessNameFieldName = "process-name";
 	private const string PackagesFieldName = "packages";
 	private const string PasswordFieldName = "password";
@@ -844,6 +845,7 @@ internal static class ToolContractCatalog {
 	private const string SectionsFieldName = "sections";
 	private const string DeleteEntitySchemaFieldName = "delete-entity-schema";
 	private const string SearchPatternFieldName = "search-pattern";
+	private const string SearchFieldName = "search";
 	private const string EventNameFieldName = "event_name";
 	private const string TelemetryConsentFieldName = "telemetry_consent";
 	private const string ExampleOrderPageSchemaName = "UsrOrder_FormPage";
@@ -6359,7 +6361,7 @@ internal static class ToolContractCatalog {
 				[
 					Field(ComponentTypeFieldName, StringType, "Freedom UI component type, e.g. 'crt.TabContainer'. Omit or use 'list' to return the catalog (list mode); a known type returns that one component's full contract (detail mode); an unknown type returns a bounded suggestion shortlist. Mutually exclusive with 'composite'."),
 					Field(CompositeFieldName, StringType, "Composite Designer element caption, for example 'Expanded list' or 'Next steps'. Returns the composite's assembly docs — a composite is a pre-built combination of several components with NO componentType of its own. Discover available captions via list mode (composites section). Mutually exclusive with 'component-type'."),
-					Field("search", StringType, "Optional keyword filter applied in list mode and to not-found suggestions, e.g. 'tab'."),
+					Field(SearchFieldName, StringType, "Optional keyword filter applied in list mode and to not-found suggestions, e.g. 'tab'."),
 					Field("schema-type", StringType, "Component registry to query: 'web' (default) or 'mobile'. The mobile registry is separate (crt.Toggle, crt.BarcodeScanner, crt.Sort, ...) and excludes web-only types."),
 					Field(EnvironmentNameFieldName, StringType, "PREFERRED. Registered environment name; scopes the catalog to its real platform version. Mutually exclusive with 'version'."),
 					Field(VersionFieldName, StringType, "Explicit catalog version (3-part semver, e.g. '8.3.3'). Mutually exclusive with 'environment-name'."),
@@ -6445,7 +6447,7 @@ internal static class ToolContractCatalog {
 				[],
 				[
 					Field("request-type", StringType, "Freedom UI request type, e.g. 'crt.PrintablesRequest'. Omit or use 'list' to return the catalog (list mode); a known type returns that request's full contract (detail mode); an unknown type returns a bounded suggestion shortlist."),
-					Field("search", StringType, "Optional keyword filter applied in list mode and to not-found suggestions, e.g. 'print'."),
+					Field(SearchFieldName, StringType, "Optional keyword filter applied in list mode and to not-found suggestions, e.g. 'print'."),
 					Field("schema-type", StringType, "Request registry to query: 'web' (default) or 'mobile'. The mobile registry is separate and scoped to the requests available on Freedom UI mobile (parameters can differ from desktop). Use 'mobile' when wiring a request on a mobile page."),
 					Field(EnvironmentNameFieldName, StringType, "PREFERRED. Registered environment name; scopes the catalog to its real platform version. Mutually exclusive with 'version'."),
 					Field(VersionFieldName, StringType, "Explicit catalog version (3-part semver, e.g. '8.3.3'). Mutually exclusive with 'environment-name'."),
@@ -6502,7 +6504,7 @@ internal static class ToolContractCatalog {
 				}),
 				Example("List the full request catalog", new Dictionary<string, object?>()),
 				Example("Search the catalog by keyword", new Dictionary<string, object?> {
-					["search"] = "print"
+					[SearchFieldName] = "print"
 				}),
 				Example("List the mobile request catalog", new Dictionary<string, object?> {
 					["schema-type"] = "mobile"
@@ -8503,13 +8505,13 @@ internal static class ToolContractCatalog {
 			+ "or In development Workflows Sub-agent's, a type the page does not offer, duplicate parameter names. "
 			+ "In development is saved with a notice when CanDevelopAISkills is missing.",
 			new ToolInputSchemaContract(
-				[EnvironmentNameFieldName, PackageNameFieldName, "code", "caption", "prompt", DescriptionFieldName],
+				[EnvironmentNameFieldName, PackageNameFieldName, "code", "caption", PromptFieldName, DescriptionFieldName],
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Existing writable package, e.g. Custom."),
 					Field("code", StringType, "Code with the schema-name prefix, e.g. UsrAddressSplitter; at most 41 characters."),
 					Field("caption", StringType, "Title in the element's Sub-agent list."),
-					Field("prompt", StringType, "Instructions the model follows; an input is referenced as [#Name#]."),
+					Field(PromptFieldName, StringType, "Instructions the model follows; an input is referenced as [#Name#]."),
 					Field(DescriptionFieldName, StringType, "What the Sub-agent does; the model reads it."),
 					Field("status", StringType, "Active (default), InDevelopment or Deactivated."),
 					Field("inputs", ArrayType, SubAgentParametersDescription),
@@ -8526,7 +8528,7 @@ internal static class ToolContractCatalog {
 					[PackageNameFieldName] = "Custom",
 					["code"] = "UsrAddressSplitter",
 					["caption"] = "Address splitter",
-					["prompt"] = "Split [#FullAddress#] into zip code and city.",
+					[PromptFieldName] = "Split [#FullAddress#] into zip code and city.",
 					[DescriptionFieldName] = "Splits a postal address into its zip code and city.",
 					["inputs"] = new[] { new Dictionary<string, object?> { ["name"] = "FullAddress", ["type"] = "MaxSizeText" } },
 					["outputs"] = new[] {
@@ -8558,7 +8560,7 @@ internal static class ToolContractCatalog {
 					Field("code", StringType, "Code of an existing Workflows Sub-agent."),
 					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives the replacement; an existing replacement there is updated."),
 					Field("caption", StringType, "New title in the culture given."),
-					Field("prompt", StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
+					Field(PromptFieldName, StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
 					Field(DescriptionFieldName, StringType, "New description; empty is refused."),
 					Field("status", StringType, "Active, InDevelopment or Deactivated."),
 					Field("inputs", ArrayType, "The complete new list of inputs. " + SubAgentParametersDescription),
@@ -8596,24 +8598,23 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field("code", StringType, "Code of a Workflows Sub-agent; omit it to list. Not combined with the filters."),
-					Field("search", StringType, "List only: text the code or a caption, in any culture, contains; case ignored."),
+					Field(SearchFieldName, StringType, "List only: text the code or a caption, in any culture, contains; case ignored."),
 					Field(PackageNameFieldName, StringType, "List only: Sub-agents in this package or replaced in it."),
 					Field("status", StringType, "List only: Active, InDevelopment or Deactivated.")
 				]),
-			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal], [
-				Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
-				Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
-				Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in}], sorted by code; no prompt and no parameters."),
-				Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, or a list cut to the inline reply budget."),
-				Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, list filters sent with code, a bad status.")
-			]),
+			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal],
+			Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
+			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
+			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in}], sorted by code; no prompt and no parameters."),
+			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, or a list cut to the inline reply budget."),
+			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, list filters sent with code, a bad status.")),
 			CommonErrorContract,
 			[],
 			[],
 			[
 				Example("Find a Sub-agent by caption", new Dictionary<string, object?> {
 					[EnvironmentNameFieldName] = ExampleEnvironmentName,
-					["search"] = "address"
+					[SearchFieldName] = "address"
 				}),
 				Example("Read a Sub-agent before changing it", new Dictionary<string, object?> {
 					[EnvironmentNameFieldName] = ExampleEnvironmentName,

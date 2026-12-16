@@ -1159,6 +1159,8 @@ public class BindingsModule {
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesignerClient, Clio.Command.SubAgentDesigner.SubAgentDesignerClient>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerCache, Clio.Command.SubAgentDesigner.SubAgentCallerCache>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerFinder, Clio.Command.SubAgentDesigner.SubAgentCallerFinder>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCultureResolver, Clio.Command.SubAgentDesigner.SubAgentCultureResolver>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentSaveFollowUp, Clio.Command.SubAgentDesigner.SubAgentSaveFollowUp>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesigner, Clio.Command.SubAgentDesigner.SubAgentDesigner>();
 		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentReader, Clio.Command.SubAgentDesigner.SubAgentReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlParser, Clio.Command.WebServiceDesigner.WsdlParser>();

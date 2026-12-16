@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Clio.Common;
@@ -71,8 +72,8 @@ internal static class ProcessMetadataScan {
 	/// <param name="metadata">The process metadata text.</param>
 	/// <param name="isMatch">Whether a JSON object is one of the nodes sought.</param>
 	/// <returns>
-	/// The matching nodes (possibly none), or <see langword="null"/> when the metadata cannot be read: not JSON, or a
-	/// duplicate key.
+	/// The matching nodes; none when there are none and when the metadata cannot be read (not JSON, or a duplicate
+	/// key). Both callers count either case as a process they cannot rule out.
 	/// </returns>
 	internal static IReadOnlyList<JsonObject> FindNodes(string metadata, Func<JsonObject, bool> isMatch) {
 		ArgumentNullException.ThrowIfNull(isMatch);
@@ -80,7 +81,7 @@ internal static class ProcessMetadataScan {
 		try {
 			root = JsonNode.Parse((metadata ?? string.Empty).TrimStart('﻿'));
 		} catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) {
-			return null;
+			return [];
 		}
 		try {
 			var found = new List<JsonObject>();
@@ -94,7 +95,7 @@ internal static class ProcessMetadataScan {
 			return found;
 		} catch (Exception e) when (e is ArgumentException or InvalidOperationException) {
 			// A duplicate key surfaces only when an object is enumerated.
-			return null;
+			return [];
 		}
 	}
 
@@ -104,19 +105,8 @@ internal static class ProcessMetadataScan {
 		_ => []
 	};
 
-	private static IEnumerable<JsonNode> EnumerateValues(JsonObject obj) {
-		foreach (KeyValuePair<string, JsonNode> child in obj) {
-			if (child.Value is not null) {
-				yield return child.Value;
-			}
-		}
-	}
+	private static IEnumerable<JsonNode> EnumerateValues(JsonObject obj) =>
+		obj.Select(child => child.Value).Where(value => value is not null);
 
-	private static IEnumerable<JsonNode> EnumerateItems(JsonArray array) {
-		foreach (JsonNode item in array) {
-			if (item is not null) {
-				yield return item;
-			}
-		}
-	}
+	private static IEnumerable<JsonNode> EnumerateItems(JsonArray array) => array.Where(item => item is not null);
 }

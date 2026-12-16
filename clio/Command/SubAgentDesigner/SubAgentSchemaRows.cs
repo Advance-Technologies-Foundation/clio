@@ -17,6 +17,10 @@ internal static class SubAgentSchemaRows {
 	internal const string IntentManagerName = "CopilotIntentSchemaManager";
 	internal const int MaxCodeLength = 41;
 
+	// Columns of the CopilotIntent and CopilotIntentParameter virtual entities.
+	internal const string StatusColumn = "Status";
+	internal const string DescriptionColumn = "Description";
+
 	// Lookup values of the CopilotIntent virtual entity.
 	internal static readonly Guid SkillTypeId = Guid.Parse("6d940b75-21c8-4a90-89ab-9867e6e4a045");
 	internal static readonly Guid WorkflowsModeId = Guid.Parse("5f2dc095-4543-4972-b6bc-6599bf6bc3fd");
