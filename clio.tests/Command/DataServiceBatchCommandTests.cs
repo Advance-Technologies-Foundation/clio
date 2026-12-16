@@ -69,6 +69,95 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 		_client.ReceivedCalls().Should().BeEmpty(because: "parsing and validation precede submission");
 	}
 
+	// Five product inserts; the fourth carries three columns next to `values`, where nothing would write them.
+	private const string StrayColumns = """
+		"values": { "Name": { "data-value-type": 1, "value": "Sample 4" } },
+		"Currency": { "data-value-type": 10, "value": "22222222-2222-2222-2222-222222222222" },
+		"Price": { "data-value-type": 6, "value": 4711 },
+		"Type": { "data-value-type": 10, "value": "33333333-3333-3333-3333-333333333333" }
+		""";
+	private const string ColumnsInValues = """
+		"values": {
+			"Name": { "data-value-type": 1, "value": "Sample 4" },
+			"Currency": { "data-value-type": 10, "value": "22222222-2222-2222-2222-222222222222" },
+			"Price": { "data-value-type": 6, "value": 4711 },
+			"Type": { "data-value-type": 10, "value": "33333333-3333-3333-3333-333333333333" }
+		}
+		""";
+
+	private static string Inserts(int count, int special, string specialMembers) =>
+		"[" + string.Join(",", Enumerable.Range(0, count).Select(index =>
+			$$"""{ "operation": "insert", "schema-name": "Product", "record-id": "{{Guid.NewGuid()}}", """
+			+ (index == special ? specialMembers : $$""" "values": { "Name": { "data-value-type": 1, "value": "Sample {{index}}" } }""")
+			+ " }")) + "]";
+
+	[TestCase(5, 3)]
+	[TestCase(45, 43)]
+	[Description("A column put next to values refuses the whole batch before any request, also when it stands in a later part, and the message names the operation and the keys but no value.")]
+	public void ExecuteBatch_ShouldSendNothing_WhenAnOperationHasKeysItDoesNotTake(int count, int special) {
+		// Arrange
+		DataServiceBatchOperation[] operations =
+			JsonSerializer.Deserialize<DataServiceBatchOperation[]>(Inserts(count, special, StrayColumns));
+		// Act
+		Action act = () => _command.ExecuteBatch(operations);
+		// Assert
+		string message = act.Should().Throw<ArgumentException>(because: "a column outside values would be dropped without a word").Which.Message;
+		message.Should().Contain($"operations[{special}]", because: "the caller must find the operation in its own array");
+		message.Should().ContainAll(["'Currency'", "'Price'", "'Type'"], because: "every key to move is named");
+		message.Should().Contain("inside values", because: "the caller must learn where a column belongs");
+		message.Should().NotContainAny(["4711", "22222222"], because: "a message must not repeat the record data");
+		_client.ReceivedCalls().Should().BeEmpty(because: "no operation of a malformed batch may be written, not even an earlier part");
+	}
+
+	[Test]
+	[Description("A column put inside another column's value is refused as well: it would be dropped just the same.")]
+	public void ExecuteBatch_ShouldSendNothing_WhenAColumnStandsInsideAnotherColumnsValue() {
+		// Arrange
+		DataServiceBatchOperation[] operations = JsonSerializer.Deserialize<DataServiceBatchOperation[]>(Inserts(5, 3, """
+			"values": { "Name": { "data-value-type": 1, "value": "Sample 4", "Price": { "data-value-type": 6, "value": 4711 } } }
+			"""));
+		// Act
+		Action act = () => _command.ExecuteBatch(operations);
+		// Assert
+		act.Should().Throw<ArgumentException>(because: "the nested column would be lost without a word").Which.Message.Should()
+			.Contain("operations[3].values.Name has 'Price'", because: "the caller must find the key to move")
+			.And.NotContain("4711", because: "a message must not repeat the record data");
+		_client.ReceivedCalls().Should().BeEmpty(because: "nothing of a malformed batch is written");
+	}
+
+	[Test]
+	[Description("The same batch with the columns moved into values is sent, with every column in the request.")]
+	public void ExecuteBatch_ShouldSendEveryColumn_WhenTheColumnsAreInsideValues() {
+		// Arrange
+		// The empty answer is followed by a read-back, so only the first request is the batch.
+		string body = null;
+		_client.ExecuteNonReplayablePostRequest(Arg.Any<string>(), Arg.Do<string>(sent => body ??= sent), Arg.Any<int>(), 1, 1)
+			.Returns("{}");
+		DataServiceBatchOperation[] operations =
+			JsonSerializer.Deserialize<DataServiceBatchOperation[]>(Inserts(5, 3, ColumnsInValues));
+		// Act
+		_command.ExecuteBatch(operations);
+		// Assert
+		body.Should().NotBeNull(because: "a valid batch is sent");
+		body.Should().ContainAll(["Currency", "Price", "Type", "4711"], because: "the moved columns are part of the write");
+	}
+
+	[Test]
+	[Description("The CLI refuses an operations file with a key an operation does not take, names the key and exits non-zero without a request.")]
+	public void Execute_ShouldFailWithoutARequest_WhenTheFileHasAnUnknownOperationKey() {
+		// Arrange
+		_files.ReadAllText("input.json").Returns(Inserts(5, 3, StrayColumns));
+		ILogger logger = Substitute.For<ILogger>();
+		DataServiceBatchCommand command = new(Container.GetRequiredService<IDataServiceBatchService>(), _files, logger);
+		// Act
+		int result = command.Execute(new() { Input = "input.json" });
+		// Assert
+		logger.Received(1).WriteError(Arg.Is<string>(text => text.Contains("put column values inside values")
+			&& text.Contains("operations[3] has 'Currency'")));
+		result.Should().Be(1, because: "a batch that would lose columns is no success");
+		_client.ReceivedCalls().Should().BeEmpty(because: "the file is checked before anything is sent");
+	}
+
 	[TestCase(0)]
 	[TestCase(101)]
 	[Description("Reject unbounded or empty batches before any remote request.")]

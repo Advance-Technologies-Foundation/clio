@@ -35,6 +35,31 @@ public sealed class DataServiceBatchToolTests {
 	}
 
 	[Test]
+	[Description("A key an operation does not take is refused before the environment is resolved, so a malformed batch takes no lock and reaches no site.")]
+	public async Task Execute_ShouldRefuseAnUnknownOperationKey_BeforeResolvingTheEnvironment() {
+		// Arrange
+		IDataServiceBatchService service = Substitute.For<IDataServiceBatchService>();
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		DataServiceBatchTool tool = new(new DataServiceBatchCommand(service, Substitute.For<IFileSystem>(), Substitute.For<ILogger>()),
+			Substitute.For<ILogger>(), resolver, new ManualTimeProvider());
+		DataServiceBatchArgs args = JsonSerializer.Deserialize<DataServiceBatchArgs>("""
+			{ "environment-name": "dev", "operations": [
+				{ "operation": "delete", "schema-name": "Contact", "record-id": "11111111-1111-1111-1111-111111111111" },
+				{ "operation": "update", "schema-name": "Contact", "record-id": "22222222-2222-2222-2222-222222222222",
+				  "values": { "Name": { "data-value-type": 1, "value": "Sample" } }, "Age": { "data-value-type": 4, "value": 4711 } }
+			] }
+			""", BindingsModule.CreateMcpSerializerOptions());
+		// Act
+		Func<Task> act = () => tool.Execute(args);
+		// Assert
+		(await act.Should().ThrowAsync<ArgumentException>(because: "the column next to values would be dropped"))
+			.Which.Message.Should().Contain("operations[1] has 'Age'", because: "the caller must find the key to move")
+			.And.NotContain("4711", because: "a message must not repeat the record data");
+		resolver.ReceivedCalls().Should().BeEmpty(because: "a malformed batch needs no environment");
+		service.ReceivedCalls().Should().BeEmpty(because: "nothing of a malformed batch is written");
+	}
+
+	[Test]
 	[Description("The tenant-lock wait counts against the batch budget, and the caller's token and a progress reporter reach the service.")]
 	public async Task Execute_ShouldPassTheLockWaitTokenAndProgress_ToTheBatchService() {
 		// Arrange

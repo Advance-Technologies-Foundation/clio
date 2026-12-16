@@ -33,6 +33,8 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 		if (string.IsNullOrWhiteSpace(args.EnvironmentName)) {
 			throw new ArgumentException("environment-name is required.");
 		}
+		// Before the environment is resolved or its lock awaited: a malformed batch needs neither.
+		DataServiceBatchService.EnsureKnownKeys(args.Operations ?? []);
 		DataServiceBatchOptions options = new() { Environment = args.EnvironmentName };
 		// The rows go in parts inside a budget tied to the response deadline (DataServiceBatchService). A progress
 		// notification goes out after each part and on the heartbeat between them. A cancelled call sends no further part.
@@ -50,4 +52,4 @@ public sealed class DataServiceBatchTool(DataServiceBatchCommand command, ILogge
 /// <summary>Explicit environment and bounded record writes.</summary>
 public sealed record DataServiceBatchArgs(
 	[property: JsonPropertyName("environment-name"), Required, Description("Registered Creatio environment.")] string EnvironmentName,
-	[property: JsonPropertyName("operations"), Required, MinLength(1), MaxLength(100), Description("Each item: {operation: insert|update|delete, schema-name: object schema name, record-id: nonempty UUID, values: {columnName: {data-value-type: integer, value: scalar or null}}}. Insert/update require 1–50 values; delete omits values. Update/delete target record-id only; values cannot replace Id. Types: 0 UUID, 1 text (including rich text), 4 integer, 5 float, 6 money, 7 datetime, 8 date, 9 time (7–9: plain string, e.g. 2026-01-31T09:00:00; clio adds JSON quoting), 10 lookup UUID, 12 boolean. Read back affected records before retrying.")] DataServiceBatchOperation[] Operations);
+	[property: JsonPropertyName("operations"), Required, MinLength(1), MaxLength(100), Description("Each item: {operation: insert|update|delete, schema-name: object schema name, record-id: nonempty UUID, values: {columnName: {data-value-type: integer, value: scalar or null}}}. Any other key refuses the whole batch before any request. Insert/update require 1–50 values; delete omits values. Update/delete target record-id only; values cannot replace Id. Types: 0 UUID, 1 text (including rich text), 4 integer, 5 float, 6 money, 7 datetime, 8 date, 9 time (7–9: plain string, e.g. 2026-01-31T09:00:00; clio adds JSON quoting), 10 lookup UUID, 12 boolean. Read back affected records before retrying.")] DataServiceBatchOperation[] Operations);
