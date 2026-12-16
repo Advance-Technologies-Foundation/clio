@@ -73,8 +73,12 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8d3e358d</c>, tagged <c>crtprocessbuilder-1.6.6.269</c>, the
-	/// compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>d2c31672</c>, the compile-marker
+	/// restamp on <c>feature/ENG-92722-intermediate-events</c>: a SCRIPT cut, the descriptor stamp overlaid on that commit's
+	/// export and committed in the package repository after it). 1.6.6.272 was cut at <c>e29c12ff</c> (tagged, the
+	/// compile-marker restamp, whose child <c>753a1008</c> stamps the descriptor); it reached <c>main</c> as the squash
+	/// merge <c>e4c2b13e</c>, which this cut carries. 1.6.6.269 was cut at <c>8d3e358d</c> (tagged
+	/// <c>crtprocessbuilder-1.6.6.269</c>, the compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
 	/// the descriptor; the branch carries <c>main</c> at <c>476a997c</c>, the squash merge of 1.6.6.268). 1.6.6.268 was cut
 	/// at <c>fd516058</c> (tagged, the
 	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>9435c3fc</c>
@@ -152,6 +156,12 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.274 carries over 1.6.6.272 is five new element types and blocks on the existing operations: the
+	/// intermediate events <c>timerWait</c>, <c>signalWait</c>, <c>signalThrow</c>, <c>messageWait</c> and
+	/// <c>messageThrow</c>, reached through create, modify (<c>addElement</c> / <c>setElement</c>; <c>setFilter</c> on a record wait) and
+	/// describe as they were. The request and describe contracts gain the blocks; no operation is added and no guard
+	/// moves: 13 operations and 6 design-gate call sites, as before. The create, modify and modify-as-new-version floor
+	/// moves to 1.6.6.274 with it.</para>
 	/// <para>What 1.6.6.269 carries over 1.6.6.268 is the core-reuse refactor of the same element (crt-process-builder
 	/// #161): Sub-agent eligibility read from core's skill list, a warning when a kept Sub-agent can no longer be called,
 	/// the multi-instance refusal of <c>files</c>, and <c>drift.restamped</c>. No operation is added and no guard moves: 13
@@ -164,8 +174,8 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8435 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the producing commit <c>8d3e358d</c> itself (the script's first step).
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8527 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the producing commit <c>d2c31672</c> itself (the script's first step).
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -247,7 +257,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"BA461A7FACA200B12DD0EE46EAFD129BF519394FEDC08ACA0C4DE9E3640FB715";
+		"D53010BB98E4C9679A0EF11E447B86C0779AAF9D5DCEFBC1DB3CB68C590B962E";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -275,7 +285,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.272";
+	private const string ExpectedArchiveVersion = "1.6.6.274";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -299,7 +309,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "e29c12fff07bd6ed26c707ec7e754c8264bd9252";
+	private const string ExpectedProducingCommit = "d2c316722ba40447bc00f320de6ebc862534f53b";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -325,7 +335,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797367862000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797435274000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -340,7 +350,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797367733000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797434236000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

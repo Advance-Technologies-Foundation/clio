@@ -571,7 +571,9 @@ public sealed class ToolContractPayloadBudgetTests {
 	// (twice), approver (twice), role and manager, and 'user' <-> 'manager' became user/manager. Re-measured by
 	// lowering the ceiling: describe 34991, create 34970, modify 34947 - 81, 102 and 125 bytes of headroom. The
 	// process-timer-start pointer (+82 bytes, owner decision Q15) does not fit beside the floor clause that names the
-	// five tokens: it lands separately.
+	// five tokens: it lands separately. The floor rise to 1.6.6.274 then named the five tokens in the create and modify
+	// floor clauses; re-measured by lowering the ceiling: create 35033, modify 35010, describe 34991 - 39, 62 and 81
+	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
