@@ -29,4 +29,43 @@ public sealed class SchemaSyncContractShortFormTests {
 		contract.Description.Should().Contain(phrase,
 			because: "a caller recovering from a failed batch must learn which operations replay safely without asking for detail=full");
 	}
+
+	[TestCase("results", "`created` | `reconciled` | `already-satisfied` | `collision`")]
+	[TestCase("results", "`collision-info`")]
+	[TestCase("results", "`operation-index` `-1`")]
+	[TestCase("resume-plan", "`failed-operation`")]
+	[TestCase("resume-plan", "resubmit")]
+	[TestCase("resume-plan", "not replay-safe")]
+	[Description("The default sync-schemas contract keeps what a caller needs to read a failed batch and resume it: the outcomes, the collision shape, the index of a rejected call and what to resubmit.")]
+	public void Default_SchemaSync_Contract_Should_Keep_The_Recovery_Facts(string fieldName, string phrase) {
+		// Act
+		ToolContractDefinition contract = new ToolContractGetTool()
+			.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName])).Tools!.Single();
+
+		// Assert
+		contract.Detail.Should().Be(ToolContractShortForm.ShortDetail,
+			because: "the facts have to survive the short form, which is what a default lookup returns");
+		contract.OutputContract.Fields.Single(field => field.Name == fieldName).Description.Should().Contain(phrase,
+			because: "a caller recovering from a failed batch reads this without asking for detail=full");
+	}
+
+	[TestCase("results")]
+	[TestCase("resume-plan")]
+	[Description("The default sync-schemas contract returns the results and resume-plan descriptions whole, not cut to their first sentence.")]
+	public void Default_SchemaSync_Contract_Should_Return_The_Recovery_Fields_Whole(string fieldName) {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		string byDefault = DescriptionOf(tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName])), fieldName);
+		string full = DescriptionOf(tool.GetToolContracts(
+			new ToolContractGetArgs([SchemaSyncTool.ToolName], ToolContractShortForm.FullDetail)), fieldName);
+
+		// Assert
+		byDefault.Should().Be(full,
+			because: "the short form keeps a field whole only while its text carries a duty marker, and a rewording can drop it");
+	}
+
+	private static string DescriptionOf(ToolContractGetResponse response, string fieldName) =>
+		response.Tools!.Single().OutputContract.Fields.Single(field => field.Name == fieldName).Description;
 }
