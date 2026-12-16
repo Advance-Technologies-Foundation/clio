@@ -416,8 +416,8 @@ internal sealed class DataBindingDbLocalizer(
 		JsonObject query = JsonSerializer.SerializeToNode(SelectQueryHelper.BuildSelectQuery(
 			schemaName,
 			columns.Select(column => new SelectQueryHelper.SelectQueryColumnDefinition(column, column)).ToList(),
-			[new SelectQueryHelper.SelectQueryFilterDefinition("Id", rowId, SelectQueryHelper.GuidDataValueType)])).AsObject();
-		query["useLocalization"] = useLocalization;
+			[new SelectQueryHelper.SelectQueryFilterDefinition("Id", rowId, SelectQueryHelper.GuidDataValueType)],
+			useLocalization: useLocalization)).AsObject();
 		JsonArray rows = ReadRows(ServiceUrlBuilder.KnownRoute.Select, "SelectQuery", query);
 		JsonObject? row = rows.FirstOrDefault() as JsonObject
 			?? throw new InvalidOperationException($"Record '{rowId}' of '{schemaName}' was not found.");

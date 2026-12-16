@@ -7265,7 +7265,7 @@ internal static class ToolContractCatalog {
 				Field("package-maintainer", StringType, "Package maintainer."),
 				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
 				Field("title", StringType,
-					"Title from the site's schema index, in the connected user's culture, or the site default culture when the index holds no translation. An object returns one entry per package layer, each with that layer's own title. get-entity-schema-properties can return another title: one the index lacks, or the parent's title for an untranslated object. Absent when the site stores none; never filled from schema-name. The platform can itself store the name as the title, so a title equal to schema-name does not prove that someone set it.")),
+					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. For a culture the object is not translated to, get-entity-schema-properties can return its parent's title instead.")),
 			CommonErrorContract,
 			[],
 			[],

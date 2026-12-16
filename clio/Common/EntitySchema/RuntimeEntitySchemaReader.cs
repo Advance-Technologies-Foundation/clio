@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Clio.Command.EntitySchemaDesigner;
 
 namespace Clio.Common.EntitySchema;
 
@@ -140,8 +141,6 @@ internal sealed class RuntimeEntitySchemaReader(
 	IServiceUrlBuilder serviceUrlBuilder)
 	: IRuntimeEntitySchemaReader {
 
-	private const string DefaultCultureName = "en-US";
-
 	// This reader intentionally supports only Name-based RuntimeEntitySchemaRequest reads.
 	// It does not replace the by-UId designer path used by RemoteEntitySchemaDesignerClient.
 	public RuntimeEntitySchemaResult GetByName(string schemaName) => GetByName(schemaName, System.Threading.Timeout.Infinite);
@@ -160,7 +159,7 @@ internal sealed class RuntimeEntitySchemaReader(
 	/// <exception cref="InvalidOperationException">The name is empty or Creatio did not return the schema.</exception>
 	internal static RuntimeEntitySchemaResult Read(IApplicationClient applicationClient,
 		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds,
-		string cultureName = DefaultCultureName) {
+		string cultureName = EntitySchemaDesignerSupport.DefaultCultureName) {
 		if (string.IsNullOrWhiteSpace(schemaName)) {
 			throw new InvalidOperationException("Schema name is required.");
 		}
@@ -276,7 +275,7 @@ internal sealed class RuntimeEntitySchemaReader(
 			return cultureValue.GetString();
 		}
 
-		if (TryGetPropertyIgnoreCase(localizedValue, DefaultCultureName, out JsonElement englishValue)
+		if (TryGetPropertyIgnoreCase(localizedValue, EntitySchemaDesignerSupport.DefaultCultureName, out JsonElement englishValue)
 			&& englishValue.ValueKind == JsonValueKind.String) {
 			return englishValue.GetString();
 		}
