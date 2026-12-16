@@ -402,6 +402,8 @@ public sealed class PackageDataBindingWriterReSaveTests {
 
 	[TestCase("""{"success":true}""")]
 	[TestCase("""{"success":true,"items":"[]"}""")]
+	[TestCase("""{"success":true,"items":""}""")]
+	[TestCase("""{"success":true,"items":"  "}""")]
 	[TestCase("""{"items":[]}""")]
 	[Description("An answer that confirms the read without rows is an empty binding.")]
 	public void FetchBoundRows_ShouldReturnNoRows_WhenTheBindingIsEmpty(string answer) {
@@ -436,6 +438,23 @@ public sealed class PackageDataBindingWriterReSaveTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "rows of an unknown shape are unknown rows, not none")
 			.WithMessage($"*{BindingUId}*{kind}*", because: "the message names the binding and the shape it got");
+	}
+
+	[TestCase("""{"items":""}""")]
+	[TestCase("""{"items":"   "}""")]
+	[Description("Blank items text without a 'success' flag throws (APD-20804): nothing confirms the read, so it is not an empty binding.")]
+	public void FetchBoundRows_ShouldThrow_WhenItemsAreBlankWithoutSuccess(string answer) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "an unconfirmed blank read is an unknown one")
+			.WithMessage($"*{BindingUId}*blank*success*", because: "the message names the binding and why");
 	}
 
 	[Test]

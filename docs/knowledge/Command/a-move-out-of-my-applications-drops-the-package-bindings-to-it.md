@@ -36,6 +36,8 @@ gap keeps both bindings with the reason named:
 
 The shared reader fails closed too. A `GetBoundSchemaData` answer whose `items` is not a list of row objects, and
 a confirmed select without `rows`, throw instead of reading as "no rows". The confirmed empty shapes stay empty:
-no `items`, `[]`, `"[]"` and an empty string. Without the flag nothing is looked at. The drop runs
+no `items` beside a `success` flag, `[]`, `"[]"`, and blank text beside a `success` flag;
+blank text without one is refused. No server document defines these shapes: they are what clio's tests pin
+(ENG-105290, then 8570048a4). Without the flag nothing is looked at. The drop runs
 after the placement's read-back, so a placement that did not land never costs the package its bindings, and a
 failed drop is reported in `written` like any other write; a re-run finishes it.

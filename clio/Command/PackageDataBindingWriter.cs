@@ -613,7 +613,12 @@ internal sealed class PackageDataBindingWriter(
 		if (itemsElement.ValueKind == JsonValueKind.String) {
 			string itemsJson = itemsElement.GetString();
 			if (string.IsNullOrWhiteSpace(itemsJson)) {
-				return result;
+				// Blank text is no rows only beside a 'success' flag; without one it proves nothing (APD-20804).
+				return document.RootElement.TryGetProperty("success", out _)
+					? result
+					: throw new InvalidOperationException(
+						$"{operation} failed: 'items' is blank and the answer has no 'success' flag, so the rows it "
+						+ "holds are unknown.");
 			}
 
 			using JsonDocument itemsDocument = ParseItems(itemsJson, operation);

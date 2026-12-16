@@ -1205,6 +1205,29 @@ public sealed class WorkplacePlacementServiceTests {
 		}
 	}
 
+	[TestCase("""{"items":"   "}""")]
+	[TestCase("""{"items":""}""")]
+	[Description("Another placement binding of the package that the real reader cannot confirm keeps both bindings (APD-20804): read as empty, it would hide a section still placed in My applications while the moved row is confirmed.")]
+	public void Place_ShouldDropNothing_WhenAnotherPlacementBindingIsBlankWithoutSuccess(string siteAnswer) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SeedOtherSectionInMyApplications();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrInvoices"] = siteAnswer;
+		_env.OddReadsFrom = 2;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains("SysModuleInWorkplace_UsrInvoices could not be read"),
+			because: "the unconfirmed binding is named and both are kept");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
 	[TestCase("SysModuleInWorkplace")]
 	[TestCase("SysWorkplace")]
 	[TestCase("SysAdminUnitInWorkplace")]
