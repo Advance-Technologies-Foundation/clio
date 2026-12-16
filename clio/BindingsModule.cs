@@ -905,6 +905,7 @@ public class BindingsModule {
 		services.AddTransient<SetBackgroundImageTool>();
 		services.AddTransient<SetLogoTool>();
 		services.AddTransient<CheckThemingAccessTool>();
+		services.AddTransient<CheckOperationRightsTool>();
 		services.AddTransient<GetUserCultureTool>();
 		services.AddTransient<GetRecordRightsTool>();
 		services.AddTransient<SetRecordRightsTool>();
@@ -1145,6 +1146,7 @@ public class BindingsModule {
 		services.AddTransient<SetBackgroundImageCommand>();
 		services.AddTransient<SetLogoCommand>();
 		services.AddTransient<CheckThemingAccessCommand>();
+		services.AddTransient<Clio.Command.Rights.CheckOperationRightsCommand>();
 		services.AddTransient<ICreatioRightsClient, CreatioRightsClient>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesignerClient, Clio.Command.WebServiceDesigner.WebServiceDesignerClient>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesigner, Clio.Command.WebServiceDesigner.WebServiceDesigner>();
