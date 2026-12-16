@@ -197,6 +197,86 @@ public class RegisterSsoProviderCommandTests : BaseCommandTests<RegisterSsoProvi
 		bound.SspUseJit.Should().Be(expectSspUseJit, "because --ssp-use-jit is a switch that is off when omitted");
 	}
 
+	[Description("Verifies a value written after a JIT switch fails the command without calling the server, so that 'false' never turns provisioning on")]
+	[TestCase("--use-jit false", "false")]
+	[TestCase("--use-jit=false", "false")]
+	[TestCase("--use-jit FALSE", "FALSE")]
+	[TestCase("--use-jit 0", "0")]
+	[TestCase("--use-jit true", "true")]
+	[TestCase("--ssp-use-jit false", "false")]
+	[TestCase("--ssp-use-jit=false", "false")]
+	[TestCase("--use-jit false --ssp-use-jit", "false")]
+	[TestCase("--silent true", "true")]
+	public void Execute_ShouldReturnOneWithoutCallingServer_WhenJitSwitchIsFollowedByValue(string jitArgs,
+		string strayValue) {
+		// Arrange
+		string[] args = new[] {
+			"--code", "okta", "--name", "Okta", "--issuer-url", "https://my-org.okta.com",
+			"--oidc-client-id", "my-client-id"
+		}.Concat(jitArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+		RegisterSsoProviderOptions bound = null;
+		using Parser parser = new(settings => settings.HelpWriter = null);
+		parser.ParseArguments<RegisterSsoProviderOptions>(args).WithParsed(o => bound = o);
+		bound.Should().NotBeNull("because the parser accepts the line and leaves the stray token to the command");
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(bound);
+
+		// Assert
+		result.Should().Be(1, "because the JIT options are switches and a value after one must not be dropped silently");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_logger.Received().WriteError(Arg.Is<string>(message =>
+			message.Contains($"'{strayValue}'") && message.Contains("--use-jit") && message.Contains("--ssp-use-jit")));
+	}
+
+	[Test]
+	[Description("Verifies an argument that belongs to no option fails the command without calling the server and is not echoed, because it may be part of an unquoted secret")]
+	public void Execute_ShouldReturnOneWithoutEchoingArgument_WhenArgumentBelongsToNoOption() {
+		// Arrange
+		RegisterSsoProviderOptions options = RequiredOptions();
+		options.UnexpectedArguments = ["s3cr3t-tail", "false", "another-piece"];
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(options);
+
+		// Assert
+		result.Should().Be(1, "because the command has no positional arguments and must not ignore one");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		_logger.Received().WriteError(Arg.Is<string>(message =>
+			message.Contains("'false'") && message.Contains("2 not shown")));
+		_logger.DidNotReceive().WriteError(Arg.Is<string>(message =>
+			message.Contains("s3cr3t-tail") || message.Contains("another-piece")));
+	}
+
+	[Test]
+	[Description("Verifies bare JIT switches leave no unexpected arguments and still register the provider")]
+	public void Execute_ShouldReturnZero_WhenJitSwitchesHaveNoValue() {
+		// Arrange
+		string[] args = [
+			"--code", "okta", "--name", "Okta", "--issuer-url", "https://my-org.okta.com",
+			"--oidc-client-id", "my-client-id", "--use-jit", "--ssp-use-jit"
+		];
+		RegisterSsoProviderOptions bound = null;
+		using Parser parser = new(settings => settings.HelpWriter = null);
+		parser.ParseArguments<RegisterSsoProviderOptions>(args).WithParsed(o => bound = o);
+		bound.Should().NotBeNull("because the parser accepts the line and leaves the stray token to the command");
+		RegisterSsoProviderCommand command = CreateSut();
+
+		// Act
+		int result = command.Execute(bound);
+
+		// Assert
+		result.Should().Be(0, "because a switch without a value is the supported form");
+		bound.UnexpectedArguments.Should().BeEmpty("because every token belongs to an option");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(), Arg.Is<string>(body => body.Contains("\"useJit\":true") && body.Contains("\"sspUseJit\":true")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
 	[Test]
 	[Description("Verifies providing both secret sources fails without calling the server")]
 	public void Execute_ShouldReturnOne_WhenBothSecretSourcesProvided() {
