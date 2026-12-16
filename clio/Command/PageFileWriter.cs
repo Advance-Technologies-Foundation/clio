@@ -321,13 +321,13 @@ public sealed class PageFileWriter : IPageFileWriter {
 
 	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
 	// When the cleaner refuses or fails, the folder stays: deleting by path instead would follow a link swapped in.
-	// Anything clio does not name stays behind as inert residue (`.clio-pages` is
-	// gitignored), and a folder that still holds it is left in place.
+	// Anything clio does not name stays behind as inert residue (`.clio-pages` is gitignored), and so does the folder
+	// that holds it.
 	private void TryDeleteDirectory(string anchor, string directory) {
 		try {
 			_folderCleaner.EmptyAndRemove(anchor, directory, OwnPageFileName.IsMatch);
 		} catch {
-			// ignore — leftover staging is inert and is cleared by the next fetch of this schema.
+			// ignore — leftover staging is inert, and the next fetch of this schema tries again.
 		}
 	}
 
