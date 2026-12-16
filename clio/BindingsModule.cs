@@ -496,6 +496,9 @@ public class BindingsModule {
 		services.AddTransient<DownloadSysSettingFileCommand>();
 		services.AddTransient<UpdateSysSettingDefinitionCommand>();
 		services.AddTransient<DeleteSysSettingCommand>();
+		services.AddTransient<CreateSubAgentCommand>();
+		services.AddTransient<ModifySubAgentCommand>();
+		services.AddTransient<GetSubAgentCommand>();
 		services.AddTransient<IPrintableFiles, PrintableFiles>();
 		services.AddTransient<IPrintableTemplateUploader, PrintableTemplateUploader>();
 		services.AddTransient<IPrintableTemplateDownloader, PrintableTemplateDownloader>();
@@ -606,6 +609,7 @@ public class BindingsModule {
 		services.AddTransient<ILocalizePageService, LocalizePageCommand>();
 		services.AddTransient<LintPageCommand>();
 		services.AddTransient<Clio.Command.Localization.ICreatioCultureCatalog, Clio.Command.Localization.CreatioCultureCatalog>();
+		services.AddTransient<Clio.Command.Localization.IPrimaryCultureReader, Clio.Command.Localization.PrimaryCultureReader>();
 		// Shared page conflict-baseline + file-output services consumed by both the CLI verbs
 		// (get-page / update-page) and the MCP tools (get-page / update-page / sync-pages).
 		services.AddTransient<IPageBaselineGuard, PageBaselineGuard>();
@@ -1148,9 +1152,17 @@ public class BindingsModule {
 		services.AddTransient<CheckThemingAccessCommand>();
 		services.AddTransient<Clio.Command.Rights.CheckOperationRightsCommand>();
 		services.AddTransient<ICreatioRightsClient, CreatioRightsClient>();
+		services.AddTransient<IDataServiceRowReader, DataServiceRowReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesignerClient, Clio.Command.WebServiceDesigner.WebServiceDesignerClient>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServiceDesigner, Clio.Command.WebServiceDesigner.WebServiceDesigner>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWebServicePrefixReader, Clio.Command.WebServiceDesigner.WebServicePrefixReader>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesignerClient, Clio.Command.SubAgentDesigner.SubAgentDesignerClient>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerCache, Clio.Command.SubAgentDesigner.SubAgentCallerCache>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCallerFinder, Clio.Command.SubAgentDesigner.SubAgentCallerFinder>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentCultureResolver, Clio.Command.SubAgentDesigner.SubAgentCultureResolver>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentSaveFollowUp, Clio.Command.SubAgentDesigner.SubAgentSaveFollowUp>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentDesigner, Clio.Command.SubAgentDesigner.SubAgentDesigner>();
+		services.AddTransient<Clio.Command.SubAgentDesigner.ISubAgentReader, Clio.Command.SubAgentDesigner.SubAgentReader>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlParser, Clio.Command.WebServiceDesigner.WsdlParser>();
 		services.AddTransient<Clio.Command.WebServiceDesigner.IWsdlReader, Clio.Command.WebServiceDesigner.WsdlReader>();
 		services.AddTransient<Clio.Common.ObjectRights.IObjectRightsReader, Clio.Common.ObjectRights.RightManagementServiceClient>();

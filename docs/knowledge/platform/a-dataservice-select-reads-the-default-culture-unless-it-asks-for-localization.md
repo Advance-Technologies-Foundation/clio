@@ -2,6 +2,7 @@
 description: a DataService SelectQuery without useLocalization true reads the entity table, which holds the site default culture (PrimaryCulture), and that culture never gets a Lcz row
 applies-to:
   - clio/Command/DataBindingDbLocalizer.cs
+  - clio/Command/Localization/PrimaryCultureReader.cs
   - clio/Package/SelectQueryHelper.cs
 ticket: ENG-105291
 date: 2026-11-10
