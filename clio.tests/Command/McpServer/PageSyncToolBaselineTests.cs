@@ -267,6 +267,37 @@ public sealed class PageSyncToolBaselineTests
 	}
 
 	[Test]
+	[Description("sync-pages with verify=true and a page file that is a link: the save landed, so the page succeeds, the read-back is not written through the link, and a warning names it.")]
+	public async Task SyncPages_ShouldWarnAndNotWriteTheReadBack_WhenAPageFileIsALink() {
+		// Arrange
+		MockFileSystem fileSystem = CreateFileSystemWithBaseline("match");
+		fileSystem.AddFile("/outside/body.js", new MockFileData("outside"));
+		fileSystem.File.CreateSymbolicLink(BodyPath, "/outside/body.js");
+		PageUpdateCommand updateCommand = CreateUpdateCommand(ChecksumRow("match"));
+		PageGetCommand getCommand = CreateGetCommandWithChecksum("verify-checksum");
+		PageSyncTool tool = CreateTool(updateCommand, fileSystem, getCommand);
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput(SchemaName, ValidPageBody)],
+			Validate: false,
+			Verify: true,
+			OutputDirectory: "/ws");
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(
+			because: "the save already landed on the server; a failed page would invite a second save or a force");
+		response.Pages[0].VerifiedBodyFile.Should().BeNull(because: "nothing was written through the link");
+		response.Pages[0].Validation.Warnings.Should().Contain(
+			warning => warning.Contains("read-back was not written") && warning.Contains("symbolic link"),
+			because: "the agent must learn why the read-back and baseline were not refreshed");
+		fileSystem.GetFile("/outside/body.js").TextContents.Should().Be("outside",
+			because: "the file the link points at must not be rewritten");
+	}
+
+	[Test]
 	[Description("sync-pages with verify=true must write a fresh meta.json (with the verify-time baseline) next to the verified body.js.")]
 	public async Task SyncPages_ShouldRewriteMetaJsonBaseline_WhenVerifyTrue() {
 		// Arrange

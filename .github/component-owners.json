@@ -539,6 +539,7 @@
       "paths": [
         "clio/Command/Administration/",
         "clio/Command/RecordRights/",
+        "clio/Command/Rights/",
         "clio/Command/OAuthAppConfiguration/",
         "clio/Command/IdentityServiceDeployment/",
         "clio/Command/McpServer/Tools/ClearBrowserSessionTool.cs",
@@ -548,6 +549,7 @@
         "clio/Command/McpServer/Tools/GetBrowserSessionTool.cs",
         "clio/Command/McpServer/Tools/GetIdentityServiceConfigTool.cs",
         "clio/Command/McpServer/Tools/GetRecordRightsTool.cs",
+        "clio/Command/McpServer/Tools/CheckOperationRightsTool.cs",
         "clio/Command/McpServer/Tools/IdentityAssertionTool.cs",
         "clio/Command/McpServer/Tools/ManageAccessTool.cs",
         "clio/Command/McpServer/Tools/ManageLicenseTool.cs",
