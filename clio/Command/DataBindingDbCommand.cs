@@ -2112,26 +2112,37 @@ internal sealed class DataBindingDbService(
 
 		List<DataBindingDbRowInput> result = [];
 		foreach (JsonNode? item in array) {
-			if (item is not JsonObject rowObj ||
-				!rowObj.TryGetPropertyValue(RowValuesKey, out JsonNode? valuesNode) ||
-				valuesNode is not JsonObject valuesObj) {
-				//Refused rather than skipped: a skipped row leaves an empty binding behind and reports success, so a
-				//caller who passed the columns directly never learns that nothing was bound.
-				throw RefusedRows(
-					$"--rows item #{result.Count + 1} must be an object with a 'values' object that holds the column values, "
-					+ "for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.");
+			try {
+				result.Add(ParseRow(item, result.Count));
 			}
-
-			RefuseUnknownRowKeys(rowObj, result.Count);
-			Dictionary<string, JsonNode?> values = valuesObj.ToDictionary(kv => kv.Key, kv => kv.Value);
-			string rowLabel = DescribeRow(values, result.Count);
-			rowObj.TryGetPropertyValue(RowLocalizationsKey, out JsonNode? localizationsNode);
-			result.Add(new DataBindingDbRowInput(
-				values,
-				new DataBindingRowLocalization(rowLabel, ParseRowLocalizations(localizationsNode, rowLabel))));
+			catch (ArgumentException exception) {
+				// JsonNode parses a repeated key and reports it only when the object is first read.
+				throw RefusedRows(
+					$"--rows item #{result.Count + 1} repeats a key. {exception.Message} Nothing was written.");
+			}
 		}
 
 		return result;
+	}
+
+	private static DataBindingDbRowInput ParseRow(JsonNode? item, int index) {
+		if (item is not JsonObject rowObj ||
+			!rowObj.TryGetPropertyValue(RowValuesKey, out JsonNode? valuesNode) ||
+			valuesNode is not JsonObject valuesObj) {
+			//Refused rather than skipped: a skipped row leaves an empty binding behind and reports success, so a
+			//caller who passed the columns directly never learns that nothing was bound.
+			throw RefusedRows(
+				$"--rows item #{index + 1} must be an object with a 'values' object that holds the column values, "
+				+ "for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.");
+		}
+
+		RefuseUnknownRowKeys(rowObj, index);
+		Dictionary<string, JsonNode?> values = valuesObj.ToDictionary(kv => kv.Key, kv => kv.Value);
+		string rowLabel = DescribeRow(values, index);
+		rowObj.TryGetPropertyValue(RowLocalizationsKey, out JsonNode? localizationsNode);
+		return new DataBindingDbRowInput(
+			values,
+			new DataBindingRowLocalization(rowLabel, ParseRowLocalizations(localizationsNode, rowLabel)));
 	}
 
 	/// <summary>

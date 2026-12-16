@@ -542,6 +542,9 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 	[TestCase("""[{"values":{"Name":"New"}},{"values":{"Name":"Next"},"localisations":{"uk-UA":{"Name":"Нове"}},"Id":"x"}]""",
 		"item #2 has unknown keys 'localisations', 'Id'")]
 	[TestCase("""[{"Name":"New"}]""", "item #1 must be an object with a 'values' object")]
+	[TestCase("""[{"values":{"Name":"New"}},{"values":{"Name":"A","Name":"B"}}]""", "item #2 repeats a key")]
+	[TestCase("""[{"values":{"Name":"A"},"values":{"Name":"B"}}]""", "item #1 repeats a key")]
+	[TestCase("""[{"values":{"Name":"New"},"localizations":{"uk-UA":{"Name":"A","Name":"B"}}}]""", "item #1 repeats a key")]
 	[TestCase("not json", "--rows must contain valid JSON")]
 	[TestCase("""{"values":{"Name":"New"}}""", "--rows must be a JSON array")]
 	[TestCase("""[{"values":{"Name":"New"},"localizations":"uk-UA"}]""", "'localizations' must be a JSON object")]
