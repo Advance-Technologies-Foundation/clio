@@ -49,8 +49,11 @@ public sealed class IntermediateEventsToolE2ETests {
 	private const string CreateToolName = CreateBusinessProcessTool.CreateBusinessProcessToolName;
 	private const string ModifyToolName = ModifyBusinessProcessTool.ModifyBusinessProcessToolName;
 
-	/// <summary>The SysProcessStatus name of a finished run.</summary>
-	private const string CompletedStatusName = "Completed";
+	/// <summary>
+	/// The SysProcessStatus value of a finished run: the lookup's code, not its caption, which is translated on a stand
+	/// whose user culture is not English.
+	/// </summary>
+	private const string CompletedStatusValue = "2";
 
 	#region Methods: Tests - create and describe
 
@@ -220,14 +223,14 @@ public sealed class IntermediateEventsToolE2ETests {
 		new[] { "recordId" }, true, TestName = "Record mode without recordId")]
 	[TestCase("""{ "name": "Ev1", "type": "timerWait", "useBackgroundMode": false, "timerWait": { "value": 1, "unit": "hours" } }""",
 		new[] { "useBackgroundMode" }, true, TestName = "Foreground timer wait")]
-	[TestCase("""{ "name": "Ev1", "type": "signalThrow", "useBackgroundMode": true, "signalThrow": { "name": "UsrIevRefusedBackground" } }""",
+	[TestCase("""{ "name": "Ev1", "type": "signalThrow", "useBackgroundMode": true, "signalThrow": { "name": "{name}" } }""",
 		new[] { "useBackgroundMode" }, true, TestName = "Background signal throw")]
 	[TestCase("""{ "name": "Ev1", "type": "signalWait", "signalWait": { "entity": "Contact", "recordId": "c4ed336c-3e9b-40fe-8b82-5632650b9d14" } }""",
 		new[] { "recordId" }, true, TestName = "recordId as a string")]
 	[TestCase("""{ "name": "Ev1", "type": "messageStart" }""", new[] { "messageStart" }, true, TestName = "Message start token")]
-	[TestCase("""{ "name": "Ev1", "type": "messageWait", "messageWait": { "name": "UsrIevRefusedUnreached" } }""",
-		new[] { "no incoming flow" }, false, TestName = "Unreached message wait")]
-	[Description("TC-I-06: A missing block, a zero wait, a month unit, a blank or quoted name, a record wait without recordId, useBackgroundMode false on a timerWait or true on a signalThrow, a recordId sent as a string, a message start token and a messageWait nothing leads to are each refused, naming what to correct. Nothing is created in any case: describe of the process name answers that it was not found.")]
+	[TestCase("""{ "name": "Ev1", "type": "messageWait", "messageWait": { "name": "{name}" } }""",
+		new[] { "not reachable from a start event" }, false, TestName = "Unreached message wait")]
+	[Description("TC-I-06: A missing block, a zero wait, a month unit, a blank or quoted name, a record wait without recordId, useBackgroundMode false on a timerWait or true on a signalThrow, a recordId sent as a string, a message start token and a messageWait nothing leads to (on create, by the build's reachability check) are each refused, naming what to correct. Nothing is created in any case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses an unusable intermediate event and creates nothing")]
 	[AllureDescription("Sends one unusable intermediate event per case and checks the refusal and that nothing was saved.")]
@@ -238,6 +241,8 @@ public sealed class IntermediateEventsToolE2ETests {
 		List<string> created = [];
 		try {
 			string processName = NewProcessName("Refuse");
+			// A name the case sends is unique to the run, so even a throw the server wrongly saved reaches no one else.
+			elementJson = elementJson.Replace("{name}", NewSignalName("Refused"), StringComparison.Ordinal);
 			string descriptor = inTheChain
 				? LinearDescriptor(processName, ContactParameterJson, [("Ev1", elementJson)])
 				: $$"""
@@ -353,6 +358,38 @@ public sealed class IntermediateEventsToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-06: a modify that removes the only flow into a messageWait is refused with the wait named and 'no incoming flow' - the platform fails the whole instance at launch on such a wait - and nothing is saved: describe still reports the flow.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("modify-business-process refuses to leave a message wait with no incoming flow")]
+	[AllureDescription("Removes the only flow into a messageWait and checks the refusal and the unchanged process.")]
+	public async Task ModifyBusinessProcess_Should_RefuseToLeaveAMessageWaitUnreached() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Unreach");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Unreach")}}" }"""))]),
+				"the process whose message wait loses its flow");
+
+			// Act
+			CallToolResult callResult = await ModifyAsync(context, processName, """
+				[ { "op": "removeFlow", "source": "Start1", "target": "Wait1" },
+				  { "op": "addFlow", "source": "Start1", "target": "End1" } ]
+				""");
+
+			// Assert
+			ShouldBeRefused(callResult, "a message wait nothing leads to fails every run, so the edit is refused");
+			LogText(callResult).Should().Contain("Wait1", because: "the refusal names the wait");
+			LogText(callResult).Should().ContainEquivalentOf("no incoming flow", because: "the refusal says what is wrong");
+			Flows(await DescribeGraphAsync(context, processName)).Should().Contain(("Start1", "Wait1"),
+				because: "a refused edit saves nothing");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
 	#endregion
 
 	#region Methods: Tests - validation
@@ -450,12 +487,13 @@ public sealed class IntermediateEventsToolE2ETests {
 			// Act
 			RunProcessEnvelope thrown = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, throwerName,
 				() => RunAsync(context, throwerName, waitTimeout: 60));
-			string waiterStatus = await WaitForStatusAsync(context, waiting.ProcessId!, CompletedStatusName,
+			string waiterStatus = await WaitForStatusAsync(context, waiting.ProcessId!, CompletedStatusValue,
 				TimeSpan.FromSeconds(60));
 
 			// Assert
 			thrown.Status.Should().Be("completed", because: "throwing a signal completes the thrower (run error: {0})", thrown.Error);
-			waiterStatus.Should().Be(CompletedStatusName, because: "the thrown signal continues the instance waiting for it");
+			waiterStatus.Should().Be(CompletedStatusValue,
+				because: "the thrown signal continues the instance waiting for it (2 is Completed)");
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}
@@ -524,7 +562,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	/// <summary>
-	/// Reads a process instance's <c>SysProcessLog</c> status until it is <paramref name="expected"/> or
+	/// Reads a process instance's <c>SysProcessLog</c> status code until it is <paramref name="expected"/> or
 	/// <paramref name="timeout"/> passes, and returns the last status read.
 	/// </summary>
 	private static async Task<string> WaitForStatusAsync(ProcessDesignerArrangeContext context, string processId,
@@ -533,11 +571,11 @@ public sealed class IntermediateEventsToolE2ETests {
 		string status = string.Empty;
 		while (true) {
 			JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessLog",
-				[new SelectQueryHelper.SelectQueryColumnDefinition("Status", "Status")],
+				[new SelectQueryHelper.SelectQueryColumnDefinition("Status.Value", "StatusValue")],
 				[new SelectQueryHelper.SelectQueryFilterDefinition("Id", processId, SelectQueryHelper.GuidDataValueType)],
 				rowCount: 1), "the waiting instance's SysProcessLog row");
-			status = rows.GetArrayLength() == 0 ? string.Empty : TextOf(rows[0], "Status");
-			if (string.Equals(status, expected, StringComparison.OrdinalIgnoreCase) || elapsed.Elapsed >= timeout) {
+			status = rows.GetArrayLength() == 0 ? string.Empty : TextOf(rows[0], "StatusValue");
+			if (status == expected || elapsed.Elapsed >= timeout) {
 				return status;
 			}
 			await Task.Delay(TimeSpan.FromSeconds(3), context.CancellationTokenSource.Token);

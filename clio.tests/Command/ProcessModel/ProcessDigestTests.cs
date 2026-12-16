@@ -298,7 +298,7 @@ public sealed class ProcessDigestTests {
 		});
 		process.Elements.Add(new DescribedElement {
 			Name = "WaitForAccount", Type = "ProcessSchemaIntermediateCatchSignalEvent", BuildType = "signalwait",
-			SignalWait = new DescribedSignalWait { Entity = "Account", On = "updated" }
+			SignalWait = new DescribedSignalWait { Entity = "Account", On = "modified" }
 		});
 
 		// Act

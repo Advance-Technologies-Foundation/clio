@@ -143,7 +143,7 @@ public sealed class ManagerMapResolveDataIdTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ResolveDataId maps every intermediate event data-id and build token to its exact intermediate EventType: the five buildable kinds by an exact arm, in both spellings, and the remaining catch/throw ids (the throw signal's SDK palette id, the non-interrupting variants) by the coarse prefix arms.")]
+	[Description("ResolveDataId maps every intermediate event data-id and build token to its exact intermediate EventType: the five buildable kinds by an exact arm, in both spellings, and the remaining catch/throw ids (the throw signal's SDK palette id, any other catch id) by the coarse prefix arms.")]
 	[TestCase("intermediateCatchEventSignal", ManagerMap.EventType.IntermediateCatchSignalEvent)]
 	[TestCase("signalWait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
 	[TestCase("signalwait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
@@ -163,7 +163,7 @@ public sealed class ManagerMapResolveDataIdTests {
 	[TestCase("intermediateThrowEvent", ManagerMap.EventType.IntermediateThrowSignalEvent)]
 	// Any other id with the catch prefix (a variant the builder never builds) still falls to the prefix arm.
 	[TestCase("intermediateCatchEventOther", ManagerMap.EventType.IntermediateCatchSignalEvent)]
-	public void ResolveDataId_ShouldReturnIntermediateEventType_WhenIntermediatePrefix(string dataId, ManagerMap.EventType expected) {
+	public void ResolveDataId_ShouldReturnTheExactIntermediateEventType(string dataId, ManagerMap.EventType expected) {
 		// Act
 		ManagerMap.EventType actual = ManagerMap.ResolveDataId(dataId);
 

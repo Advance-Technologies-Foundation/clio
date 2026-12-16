@@ -54,7 +54,7 @@ the job state when they time out.
 | TC-I-03 | create start -> `signalThrow` (unique name) -> end; describe block; the environment-wide notice is present |
 | TC-I-04 | modify: insert a `timerWait` between two existing elements with the four-op recipe; describe order |
 | TC-I-05 | modify: `setElement` changes the wait and switches a signal mode; `setFilter` on the record wait; UId and name kept |
-| TC-I-06 | refusals, nothing saved: missing block, `0` seconds, `months`, blank or quoted name, record mode without `recordId`, `useBackgroundMode: false` on `timerWait`, `useBackgroundMode: true` on `signalThrow`, `recordId` sent as a string, a message start token, a `messageWait` with no incoming flow |
+| TC-I-06 | refusals, nothing saved: missing block, `0` seconds, `months`, blank or quoted name, record mode without `recordId`, `useBackgroundMode: false` on `timerWait`, `useBackgroundMode: true` on `signalThrow`, `recordId` sent as a string, a message start token, a `messageWait` with no incoming flow (on create the build's reachability check refuses it first; the V16 refusal itself is reached by a modify that removes the only flow into a wait) |
 | TC-I-07 | validate-process-graph classifies the tokens as intermediate; no UNKNOWN |
 | TC-I-08 | run, gated: a 20-second `timerWait` parks and completes after the wait plus scheduler lag |
 | TC-I-09 | run, gated: B waits on a custom signal, A throws it; B completes |

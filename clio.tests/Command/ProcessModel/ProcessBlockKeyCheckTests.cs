@@ -1194,8 +1194,8 @@ public sealed class ProcessBlockKeyCheckTests {
 			.And.Contain("signalWait.recordId.display", because: "the record source's display text is describe-only");
 	}
 
-	[TestCase("signal", "a signal wait's is 'signalWait' here")]
-	[TestCase("timer", "a timer wait's is 'timerWait' here")]
+	[TestCase("signal", "a signal WAIT is changed by sending its 'signalWait' block here")]
+	[TestCase("timer", "a timer WAIT is changed by sending its 'timerWait' block here")]
 	[Description("A start's signal or timer block sent in a setElement update is refused with a pointer that also names the intermediate event block, so an agent changing a wait is sent to signalWait or timerWait rather than to setSignal or setTimer.")]
 	public void Check_Should_PointASetElementSignalOrTimerAtTheWaitBlock(string key, string pointer) {
 		// Arrange

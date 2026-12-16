@@ -527,9 +527,9 @@ internal static class ProcessBlockKeyCheck {
 			(Filter, "a record filter is changed by its own operation: {\"op\":\"setFilter\",\"elementName\":...,"
 				+ "\"filter\":{...}}"),
 			(Signal, "a start signal is changed by its own operation: {\"op\":\"setSignal\",\"elementName\":...,"
-				+ "\"signal\":{...}}; a signal wait's is 'signalWait' here"),
+				+ "\"signal\":{...}}; a signal WAIT is changed by sending its 'signalWait' block here"),
 			(Timer, "a timer start's schedule is changed by its own operation: {\"op\":\"setTimer\",\"elementName\":...,"
-				+ "\"timer\":{...}}; a timer wait's is 'timerWait' here"))));
+				+ "\"timer\":{...}}; a timer WAIT is changed by sending its 'timerWait' block here"))));
 
 	private static KeySet WithBlocks(KeySet element) {
 		foreach (KeySet block in Blocks) {
@@ -778,7 +778,7 @@ internal static class ProcessBlockKeyCheck {
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);
 			}
-			if (Array.IndexOf(IntermediateEventObjects, child) >= 0) {
+			if (IntermediateEventObjects.Contains(child)) {
 				return RefusesIntermediateEventShape(child, value, where, path);
 			}
 			if (child == WebServiceBlock && value is JsonObject webService) {
@@ -942,14 +942,12 @@ internal static class ProcessBlockKeyCheck {
 					+ $"example {example}.");
 				return true;
 			}
-			List<KeyValuePair<string, JsonNode>> members;
-			try {
-				members = [.. node];
-			} catch (ArgumentException) {
+			if (!TryReadMembers(node, out List<KeyValuePair<string, JsonNode>> members)) {
 				return false; // a repeated key, which the walk refuses with its path
 			}
 			foreach ((string key, JsonNode member) in members) {
-				if (member is null || !block.Declares(key) || (block == SignalWaitBlock && key == RecordId)) {
+				// A member with a key set of its own (signalWait.recordId) is an object, checked when the walk reaches it.
+				if (member is null || !block.Declares(key) || block.Children.ContainsKey(key)) {
 					continue;
 				}
 				string memberPath = $"{path}.{key}";

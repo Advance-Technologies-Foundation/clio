@@ -66,8 +66,8 @@ internal static class IntermediateEventsE2ESupport {
 		$$"""{ "name": "{{name}}", "type": "{{type}}", "caption": "{{name}}", "{{type}}": {{blockJson}} }""";
 
 	/// <summary>
-	/// A linear process <c>Start1 -&gt; elements... -&gt; End1</c> with the given parameters; each element JSON must
-	/// name its element in the same order as <paramref name="elementNames"/>.
+	/// A linear process <c>Start1 -&gt; elements... -&gt; End1</c> with the given parameters; each entry pairs an
+	/// element's name with its JSON, in flow order.
 	/// </summary>
 	internal static string LinearDescriptor(string processName, string parametersJson,
 			IReadOnlyList<(string Name, string Json)> elements) {
@@ -85,7 +85,10 @@ internal static class IntermediateEventsE2ESupport {
 
 	/// <summary>
 	/// A process that splits into two parallel branches - one through <paramref name="throwJson"/>, one through
-	/// <paramref name="waitJson"/> - and joins them before the end: the shape of a hand-over between branches.
+	/// <paramref name="waitJson"/> - and joins them before the end: the shape of a hand-over between branches. The two
+	/// elements must be named <c>Throw1</c> and <c>Wait1</c>: the flows name them. The wait's branch is declared first, so
+	/// that if the platform starts parallel branches in flow order the wait is parked before the throw runs (not yet
+	/// confirmed on a stand; the run case would stay "running" if a throw passed before its wait was reached).
 	/// </summary>
 	internal static string ParallelPairDescriptor(string processName, string throwJson, string waitJson) =>
 		$$"""
@@ -99,8 +102,8 @@ internal static class IntermediateEventsE2ESupport {
 		    { "name": "End1", "type": "endEvent" } ],
 		  "flows": [
 		    { "source": "Start1", "target": "Split1" },
-		    { "source": "Split1", "target": "Throw1" },
 		    { "source": "Split1", "target": "Wait1" },
+		    { "source": "Split1", "target": "Throw1" },
 		    { "source": "Throw1", "target": "Join1" },
 		    { "source": "Wait1", "target": "Join1" },
 		    { "source": "Join1", "target": "End1" } ] }
