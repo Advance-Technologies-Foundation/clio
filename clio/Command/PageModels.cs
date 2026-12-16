@@ -1395,6 +1395,16 @@ public sealed class PageConflictDetails {
 	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string ActualPackageName { get; init; }
 
+	/// <summary>
+	/// Gets or sets the target package of a guarded create that does not depend, directly or through other
+	/// packages, on the parent layer's package (reason <c>parent-changed</c>). The new layer would then sit below
+	/// the parent instead of replacing it.
+	/// </summary>
+	[JsonProperty("targetPackageName", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("targetPackageName")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string TargetPackageName { get; init; }
+
 	/// <summary>Gets or sets the raw server-side <c>ModifiedOn</c> value. Informational only.</summary>
 	[JsonProperty("modifiedOn", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("modifiedOn")]
