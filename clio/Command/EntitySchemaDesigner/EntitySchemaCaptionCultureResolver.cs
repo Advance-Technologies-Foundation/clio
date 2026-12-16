@@ -6,7 +6,7 @@ using Clio.UserEnvironment;
 namespace Clio.Command.EntitySchemaDesigner;
 
 /// <summary>
-/// Resolves the effective culture used for entity-schema caption/description writes.
+/// Resolves the effective culture used for entity-schema caption/description reads and writes.
 /// </summary>
 internal interface IEntitySchemaCaptionCultureResolver
 {
