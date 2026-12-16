@@ -394,6 +394,45 @@ internal static class ProcessBlockKeyCheck {
 				(Attachments, "the files handed to the Sub-agent are 'files'")))
 		.With("files", CreatioAiFile);
 
+	// The five intermediate event blocks (ENG-92722), one per element kind, the same shape on create, addElement,
+	// setElement and describe. The catch timer's wait is ONE source in seconds: value + unit, processParameter,
+	// sourceElement + sourceElementParameter, or expression.
+	private static readonly KeySet TimerWaitBlock = new("TimerWaitDescriptor", "timerWait", "DescribeTimerWaitInfo",
+		"value unit processParameter sourceElement sourceElementParameter expression",
+		pointers: PointerMap(
+			("seconds", "a wait is 'value' with 'unit' (seconds|minutes|hours|days|weeks)"),
+			("duration", "a wait is 'value' with 'unit' (seconds|minutes|hours|days|weeks)"),
+			("startOffset", "a wait is 'value' with 'unit'; the element's StartOffset parameter is written from it")));
+
+	// The record waited on by a record-mode catch signal: the value-source vocabulary of fileProcessing's recordId.
+	// Its own instance (same server contract) so that only this path is refused in the wrong shape, not every
+	// fileProcessing value source.
+	private static readonly KeySet SignalWaitRecordId = new("FileProcessingValueSourceDescriptor", RecordId,
+		"DescribeFileProcessingValueSource",
+		"value processParameter sourceElement sourceElementParameter sourceColumn expression", "display");
+
+	// The catch signal, in ONE of two modes: custom ('name') or record ('entity', 'on', 'changedColumns' - the
+	// signalStart vocabulary - and the required 'recordId'). The record wait's filter is the element-level 'filter'
+	// (create) or setFilter (modify); describe reports the object's schema UId besides.
+	private static readonly KeySet SignalWaitBlock = new KeySet("SignalWaitDescriptor", "signalWait",
+			"DescribeSignalWaitInfo", "name entity on changedColumns recordId", "entitySchemaUId",
+			PointerMap(
+				("signal", "a custom signal's name is 'name'"),
+				("message", "a custom signal's name is 'name'"),
+				(Filter, "a record wait's filter is the element-level 'filter' (create) or setFilter (modify)")))
+		.With(SignalWaitRecordId);
+
+	// A throw signal, a catch message and a throw message carry a name only.
+	private static readonly KeySet SignalThrowBlock = NameOnlyBlock("signalThrow");
+	private static readonly KeySet MessageWaitBlock = NameOnlyBlock("messageWait");
+	private static readonly KeySet MessageThrowBlock = NameOnlyBlock("messageThrow");
+
+	private static KeySet NameOnlyBlock(string label) => new("IntermediateEventNameDescriptor", label,
+		"DescribeIntermediateEventNameInfo", "name",
+		pointers: PointerMap(
+			("signal", $"the {label} name is 'name'"),
+			("message", $"the {label} name is 'name'")));
+
 	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
 		+ "(mappings on a build, addMapping on a modify)";
 
@@ -455,7 +494,13 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet[] Blocks = [
 		ReadDataBlock, ChangeDataBlock, AddDataBlock, DeleteDataBlock, EmailBlock, TaskPerformer, AccessRightsBlock,
 		ApprovalBlock, FormulaBlock, OpenEditPageBlock, PreconfiguredPageBlock, SubProcessBlock, ScriptTaskBlock,
-		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock
+		FileProcessingBlock, WebServiceBlock, ChatMessageBlock, CreatioAiBlock, TimerWaitBlock, SignalWaitBlock,
+		SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
+	];
+
+	// The intermediate event blocks are each ONE object on the server's contract (Q21), and so is signalWait.recordId.
+	private static readonly KeySet[] IntermediateEventObjects = [
+		TimerWaitBlock, SignalWaitBlock, SignalWaitRecordId, SignalThrowBlock, MessageWaitBlock, MessageThrowBlock
 	];
 
 	private static readonly string BlockKeys = string.Join(" ", Blocks.Select(block => block.Label));
@@ -482,9 +527,9 @@ internal static class ProcessBlockKeyCheck {
 			(Filter, "a record filter is changed by its own operation: {\"op\":\"setFilter\",\"elementName\":...,"
 				+ "\"filter\":{...}}"),
 			(Signal, "a start signal is changed by its own operation: {\"op\":\"setSignal\",\"elementName\":...,"
-				+ "\"signal\":{...}}"),
+				+ "\"signal\":{...}}; a signal wait's is 'signalWait' here"),
 			(Timer, "a timer start's schedule is changed by its own operation: {\"op\":\"setTimer\",\"elementName\":...,"
-				+ "\"timer\":{...}}"))));
+				+ "\"timer\":{...}}; a timer wait's is 'timerWait' here"))));
 
 	private static KeySet WithBlocks(KeySet element) {
 		foreach (KeySet block in Blocks) {
@@ -733,6 +778,9 @@ internal static class ProcessBlockKeyCheck {
 			if (child == TimerBlock) {
 				return RefusesTimerShape(value, where, path);
 			}
+			if (Array.IndexOf(IntermediateEventObjects, child) >= 0) {
+				return RefusesIntermediateEventShape(child, value, where, path);
+			}
 			if (child == WebServiceBlock && value is JsonObject webService) {
 				RefuseFractionalTimeout(webService, where, path);
 			} else if (child == ChatMessageBlock && value is JsonObject chatMessage) {
@@ -863,6 +911,64 @@ internal static class ProcessBlockKeyCheck {
 						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}: it takes a day number (1..31) or \"last\", "
 							+ "and the server refuses anything else.");
 						break;
+				}
+			}
+			return false;
+		}
+
+		// The intermediate event blocks (ENG-92722) and signalWait.recordId are each ONE object on the server's contract,
+		// 'timerWait.value' an Int32? member, 'signalWait.changedColumns' a list of strings and every other member a
+		// string. A bare value there ("timerWait": 120, "recordId": "<guid>", "signalThrow": "Done") is not a key the
+		// contract drops: the serializer fails to read the WHOLE request, which reached the caller as an unreadable
+		// reply or an UNKNOWN create - so it is refused before sending, naming the path and the keys the object takes
+		// (decision Q21; ENG-106935's generic check keeps block-specific messages). A null reads as absent and is left
+		// alone. Returns whether the value is not an object at all, so there is nothing to walk.
+		private bool RefusesIntermediateEventShape(KeySet block, JsonNode value, string where, string path) {
+			if (value is null) {
+				return false;
+			}
+			if (value is not JsonObject node) {
+				string example = block == TimerWaitBlock
+						? "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}"
+					: block == SignalWaitBlock
+						? "\"signalWait\": {\"name\": \"UsrSyncFinished\"} (custom) or {\"entity\": ..., \"on\": "
+							+ "\"modified\", \"recordId\": {\"processParameter\": ...}} (record)"
+					: block == SignalWaitRecordId
+						? "\"recordId\": {\"processParameter\": \"AccountId\"}; a fixed record id is "
+							+ "{\"value\": \"<record id>\"}"
+					: $"\"{block.Label}\": {{\"name\": \"...\"}}";
+				RefuseShape($"{where}: '{path}' is {Echo(value)}, which the server cannot read: it takes ONE object "
+					+ $"with the keys {string.Join(", ", block.Keys.OrderBy(key => key, StringComparer.Ordinal))}, for "
+					+ $"example {example}.");
+				return true;
+			}
+			List<KeyValuePair<string, JsonNode>> members;
+			try {
+				members = [.. node];
+			} catch (ArgumentException) {
+				return false; // a repeated key, which the walk refuses with its path
+			}
+			foreach ((string key, JsonNode member) in members) {
+				if (member is null || !block.Declares(key) || (block == SignalWaitBlock && key == RecordId)) {
+					continue;
+				}
+				string memberPath = $"{path}.{key}";
+				if (block == TimerWaitBlock && key == "value") {
+					if (!ReadsAsInt32(member)) {
+						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+							+ "whole number, with the unit in 'unit', for example \"value\": 2, \"unit\": \"minutes\".");
+					}
+				} else if (block == SignalWaitBlock && key == "changedColumns") {
+					if (member is not JsonArray columns) {
+						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+							+ "LIST of column names, for example \"changedColumns\": [\"Name\"].");
+					} else if (columns.Any(column => column is JsonObject or JsonArray)) {
+						RefuseShape($"{where}: every entry of '{memberPath}' is one column name as a string; a nested "
+							+ "object or list there makes the server fail the whole request.");
+					}
+				} else if (member is JsonArray or JsonObject) {
+					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes ONE "
+						+ $"string, not {(member is JsonArray ? "a list" : "an object")}.");
 				}
 			}
 			return false;

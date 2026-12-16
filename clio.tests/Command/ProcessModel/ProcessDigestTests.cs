@@ -287,6 +287,31 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("A timer wait or a signal wait in the middle of a process is not a start: the summary lists neither in startTimers[] nor in startSignals[].")]
+	public void BuildSummary_ShouldNotListIntermediateWaits_AsStarts() {
+		// Arrange
+		DescribeProcessResult process = TimerProcess("scheduled", "2090-01-01T00:30:00Z");
+		process.Elements.RemoveAll(element => element.Timer is not null);
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitTwoMinutes", Type = "ProcessSchemaIntermediateCatchTimerEvent", BuildType = "timerwait",
+			TimerWait = new DescribedTimerWait { Value = 2, Unit = "minutes" }
+		});
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitForAccount", Type = "ProcessSchemaIntermediateCatchSignalEvent", BuildType = "signalwait",
+			SignalWait = new DescribedSignalWait { Entity = "Account", On = "updated" }
+		});
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary.ContainsKey("startTimers").Should().BeFalse(
+			because: "a timer wait pauses a running instance and is never scheduled as a start");
+		summary.ContainsKey("startSignals").Should().BeFalse(
+			because: "a signal wait resumes a running instance and never starts one");
+	}
+
+	[Test]
 	[Description("A timer start the budget cut drops from elements[] - addElement appends, so a timer just added sits last - is still listed in startTimers with its scheduler state.")]
 	public void BuildSummary_ShouldListEveryTimerStart_WhenTheBudgetCutDropsItsElement() {
 		// Arrange

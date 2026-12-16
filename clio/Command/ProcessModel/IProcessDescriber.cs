@@ -914,6 +914,46 @@ public sealed class DescribedElement {
 	public DescribedCreatioAi CreatioAi { get; set; }
 
 	/// <summary>
+	/// For a catch timer (<c>ProcessSchemaIntermediateCatchTimerEvent</c>, <c>buildType</c> <c>timerwait</c>): its
+	/// <c>timerWait</c> block, the wait read back in its write shape, so the block is sent back unchanged to
+	/// <c>addElement</c> or <c>setElement</c>. <c>null</c> for every other element and on a server that predates the
+	/// element. Kept out of <see cref="Timer"/>, which is the timer START's schedule. See <see cref="DescribedTimerWait"/>.
+	/// </summary>
+	[JsonPropertyName("timerWait")]
+	public DescribedTimerWait TimerWait { get; set; }
+
+	/// <summary>
+	/// For a catch signal (<c>ProcessSchemaIntermediateCatchSignalEvent</c>, <c>buildType</c> <c>signalwait</c>): its
+	/// <c>signalWait</c> block, in custom mode (<c>name</c>) or record mode (<c>entity</c>, <c>on</c>,
+	/// <c>changedColumns</c>, <c>recordId</c>); the record wait's filter is <see cref="Filter"/>. <c>null</c> for every
+	/// other element. Kept out of <see cref="Signal"/>, which is the signal START's trigger, so the digest's start
+	/// lists stay start-only. See <see cref="DescribedSignalWait"/>.
+	/// </summary>
+	[JsonPropertyName("signalWait")]
+	public DescribedSignalWait SignalWait { get; set; }
+
+	/// <summary>
+	/// For a throw signal (<c>buildType</c> <c>signalthrow</c>): its <c>signalThrow</c> block, the signal name, which
+	/// reaches every process on the environment. <c>null</c> for every other element.
+	/// </summary>
+	[JsonPropertyName("signalThrow")]
+	public DescribedIntermediateEventName SignalThrow { get; set; }
+
+	/// <summary>
+	/// For a catch message (<c>buildType</c> <c>messagewait</c>): its <c>messageWait</c> block, the message name a
+	/// same-name throw in the same process instance continues it on. <c>null</c> for every other element.
+	/// </summary>
+	[JsonPropertyName("messageWait")]
+	public DescribedIntermediateEventName MessageWait { get; set; }
+
+	/// <summary>
+	/// For a throw message (<c>buildType</c> <c>messagethrow</c>): its <c>messageThrow</c> block, the message name,
+	/// matched inside the same process instance only. <c>null</c> for every other element.
+	/// </summary>
+	[JsonPropertyName("messageThrow")]
+	public DescribedIntermediateEventName MessageThrow { get; set; }
+
+	/// <summary>
 	/// Captures every other field the server reports on an element so the description round-trips losslessly:
 	/// a newer <c>CrtProcessBuilder</c> reporting a block this build does not declare reaches the command output
 	/// verbatim instead of being discarded without a trace.
@@ -3145,6 +3185,102 @@ public sealed class DescribedCreatioAi {
 	/// </summary>
 	[JsonPropertyName("files")]
 	public List<DescribedEmailAttachment> Files { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// A catch timer's wait read back in the <c>timerWait</c> block vocabulary (ENG-92722). Mirrors the server's
+/// <c>DescribeTimerWaitInfo</c>: exactly one source is set. A constant is reported in seconds (<see cref="Value"/> with
+/// <see cref="Unit"/> <c>seconds</c>), a stored zero or less as it is; a bound source means seconds.
+/// </summary>
+public sealed class DescribedTimerWait {
+
+	/// <summary>A constant wait, in <see cref="Unit"/>.</summary>
+	[JsonPropertyName("value")]
+	public int? Value { get; set; }
+
+	/// <summary><c>seconds</c> beside <see cref="Value"/>; absent with any other source.</summary>
+	[JsonPropertyName("unit")]
+	public string Unit { get; set; }
+
+	/// <summary>The Integer process parameter the seconds come from.</summary>
+	[JsonPropertyName("processParameter")]
+	public string ProcessParameter { get; set; }
+
+	/// <summary>The element whose output the seconds come from.</summary>
+	[JsonPropertyName("sourceElement")]
+	public string SourceElement { get; set; }
+
+	/// <summary>The output parameter on <see cref="SourceElement"/>.</summary>
+	[JsonPropertyName("sourceElementParameter")]
+	public string SourceElementParameter { get; set; }
+
+	/// <summary>The stored formula, when it is none of the sources above.</summary>
+	[JsonPropertyName("expression")]
+	public string Expression { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// A catch signal read back in the <c>signalWait</c> block vocabulary (ENG-92722). Mirrors the server's
+/// <c>DescribeSignalWaitInfo</c>: <see cref="Name"/> in custom mode, or the record members in record mode.
+/// <see cref="EntitySchemaUId"/> and the record source's <c>display</c> are describe-only.
+/// </summary>
+public sealed class DescribedSignalWait {
+
+	/// <summary>Custom mode: the signal name.</summary>
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+
+	/// <summary>Record mode: the watched object's name.</summary>
+	[JsonPropertyName("entity")]
+	public string Entity { get; set; }
+
+	/// <summary>Record mode, describe-only: the watched object's schema UId.</summary>
+	[JsonPropertyName("entitySchemaUId")]
+	public string EntitySchemaUId { get; set; }
+
+	/// <summary>Record mode: <c>modified</c> or <c>deleted</c>.</summary>
+	[JsonPropertyName("on")]
+	public string On { get; set; }
+
+	/// <summary>Record mode, with <c>on: modified</c>: the tracked columns, when the wait is restricted to some.</summary>
+	[JsonPropertyName("changedColumns")]
+	public List<string> ChangedColumns { get; set; }
+
+	/// <summary>Record mode: where the Id of the record waited on comes from.</summary>
+	[JsonPropertyName("recordId")]
+	public DescribedFileProcessingValueSource RecordId { get; set; }
+
+	/// <summary>
+	/// Anything the server reports inside this block that this model does not declare, so a field a later
+	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// A throw signal, catch message or throw message read back in its block vocabulary (ENG-92722): the name. Mirrors the
+/// server's <c>DescribeIntermediateEventNameInfo</c>.
+/// </summary>
+public sealed class DescribedIntermediateEventName {
+
+	/// <summary>The signal or message name as stored.</summary>
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
 
 	/// <summary>
 	/// Anything the server reports inside this block that this model does not declare, so a field a later
