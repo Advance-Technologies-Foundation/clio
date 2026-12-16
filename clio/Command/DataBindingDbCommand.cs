@@ -333,7 +333,8 @@ public interface IDataBindingDbService {
 	/// </summary>
 	/// <param name="options">The options of the real call.</param>
 	/// <returns>The binding's identity and columns, and one entry per requested row.</returns>
-	/// <exception cref="DataBindingDbException"><c>Refresh</c> is set too; refused before any read of the site.</exception>
+	/// <exception cref="DataBindingDbException"><c>Refresh</c> is set too, or <c>RowsJson</c> has the wrong
+	/// shape; refused before any read of the site.</exception>
 	/// <exception cref="InvalidOperationException">The refusal <see cref="CreateBinding"/> gives before its first
 	/// write.</exception>
 	DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options);
