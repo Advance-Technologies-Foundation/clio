@@ -313,13 +313,19 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			return withHistory;
 		}
 		CompileStatusResponse terminal = ToResponse(latest);
-		return latest.OutcomeUnconfirmed ? terminal with {
-			Note = UnconfirmedHistoryNote + (withHistory.CompilationHistoryError is null ? string.Empty : TrackedHistoryUnavailableNote),
+		if (!latest.OutcomeUnconfirmed) {
+			return terminal;
+		}
+		string historyNote = withHistory.CompilationHistoryError is null
+			? string.Empty
+			: TrackedHistoryUnavailableNote;
+		return terminal with {
+			Note = UnconfirmedHistoryNote + historyNote,
 			CheckedUtc = withHistory.CheckedUtc,
 			CompilationHistory = withHistory.CompilationHistory,
 			CompilationHistoryError = withHistory.CompilationHistoryError,
 			OlderFailures = withHistory.OlderFailures
-		} : terminal;
+		};
 	}
 
 	private static CompileStatusResponse ToResponse(CompileOperationRecord record) =>
