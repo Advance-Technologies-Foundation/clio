@@ -224,7 +224,8 @@ public sealed class SubAgentDesigner(
 		if (saveError is not null) {
 			return Refused(saveError);
 		}
-		var change = new SavedChange(root, target, replacement, SavedUId(schema, root.UId), storedStatus, finalStatus,
+		var change = new SavedChange(root, target, replacement, SavedSchemaUId(schema, root.UId), storedStatus,
+			finalStatus,
 			!Signature(Keep(stored, true), Keep(stored, false)).SetEquals(Signature(newInputs, newOutputs)),
 			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList());
 		return Answer(change, schema, cultures, culture);
@@ -348,7 +349,7 @@ public sealed class SubAgentDesigner(
 		}
 	}
 
-	private static Guid SavedUId(JsonObject schema, Guid fallback) =>
+	private static Guid SavedSchemaUId(JsonObject schema, Guid fallback) =>
 		Guid.TryParse(schema["uId"]?.ToString(), out Guid uId) ? uId : fallback;
 
 	/// <summary>The answer to a saved change: the notices, the callers when they apply, and the Sub-agent.</summary>
