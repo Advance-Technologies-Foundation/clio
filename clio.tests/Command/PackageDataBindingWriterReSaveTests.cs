@@ -442,7 +442,7 @@ public sealed class PackageDataBindingWriterReSaveTests {
 
 	[TestCase("""{"items":""}""")]
 	[TestCase("""{"items":"   "}""")]
-	[Description("Blank items text without a 'success' flag throws (APD-20804): nothing confirms the read, so it is not an empty binding.")]
+	[Description("Blank items text without success:true throws (APD-20804): nothing confirms the read, so it is not an empty binding.")]
 	public void FetchBoundRows_ShouldThrow_WhenItemsAreBlankWithoutSuccess(string answer) {
 		// Arrange
 		_applicationClient
@@ -454,7 +454,7 @@ public sealed class PackageDataBindingWriterReSaveTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "an unconfirmed blank read is an unknown one")
-			.WithMessage($"*{BindingUId}*blank*success*", because: "the message names the binding and why");
+			.WithMessage($"*{BindingUId}*blank*success:true*", because: "the message names the binding and why");
 	}
 
 	[Test]

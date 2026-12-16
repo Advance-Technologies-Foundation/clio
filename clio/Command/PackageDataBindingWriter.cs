@@ -613,12 +613,13 @@ internal sealed class PackageDataBindingWriter(
 		if (itemsElement.ValueKind == JsonValueKind.String) {
 			string itemsJson = itemsElement.GetString();
 			if (string.IsNullOrWhiteSpace(itemsJson)) {
-				// Blank text is no rows only beside a 'success' flag; without one it proves nothing (APD-20804).
-				return document.RootElement.TryGetProperty("success", out _)
-					? result
-					: throw new InvalidOperationException(
-						$"{operation} failed: 'items' is blank and the answer has no 'success' flag, so the rows it "
-						+ "holds are unknown.");
+				// Blank text is no rows only beside success:true; without it it proves nothing (APD-20804).
+				return document.RootElement.TryGetProperty("success", out JsonElement success)
+					&& success.ValueKind == JsonValueKind.True
+						? result
+						: throw new InvalidOperationException(
+							$"{operation} failed: 'items' is blank and the answer does not say success:true, so the "
+							+ "rows it holds are unknown.");
 			}
 
 			using JsonDocument itemsDocument = ParseItems(itemsJson, operation);
