@@ -384,7 +384,9 @@ operation type names are unchanged.
 **Re-run safety.** Because the ops apply only the delta, **re-submitting the identical batch verbatim
 is the safe recovery path** after an ambiguous failure (the request may have reached the server but
 the response was lost) — **for a schema-only batch**. Already-applied schema operations replay as
-`already-satisfied`/`reconciled` with no duplicate mutation. Do **not** hand-compose a catch-up batch
+`already-satisfied`/`reconciled` with no duplicate mutation. Within 24 hours the identical batch first
+answers the stored result of its earlier run; `"run-again": true` applies it again (see
+[Progress](#progress)). Do **not** hand-compose a catch-up batch
 of only the operations that failed or did not run. When the batch also carries `seed-data` (inline
 `seed-rows` or a standalone `seed-data` op), a whole-batch replay is **only** safe when every seed row
 is `Name`-keyed (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise resubmit
@@ -558,7 +560,9 @@ resume from the point of failure without re-running the whole batch:
 
 `resume-plan.operations` contains the failed operation followed by every not-run operation, echoed in
 re-submittable input shape. Resubmit **only** `resume-plan.operations` as a new `sync-schemas` call;
-do not resend the operations already marked `completed`.
+do not resend the operations already marked `completed`. When the plan lists the whole batch you sent (a
+batch of one operation, or a failure of the first one), it is the same batch: add `"run-again": true`, or
+the call answers the stored failure and applies nothing (see [Progress](#progress)).
 
 **Exception — field-shape rejection.** When the operation failed the field-shape check (an unbindable
 field name, a missing `schema-name`, a `type` that binds to no operation, or a virtual `create-entity`

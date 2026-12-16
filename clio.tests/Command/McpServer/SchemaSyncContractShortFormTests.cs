@@ -37,6 +37,10 @@ public sealed class SchemaSyncContractShortFormTests {
 	[TestCase("resume-plan", "`failed-operation`")]
 	[TestCase("resume-plan", "resubmit")]
 	[TestCase("resume-plan", "not replay-safe")]
+	[TestCase("results", "absent on any other failure")]
+	[TestCase("resume-plan", "only if the rows are not on the site yet")]
+	[TestCase("resume-plan", "applies nothing and answers its stored result")]
+	[TestCase("resume-plan", "`run-again: true`")]
 	[Description("The default sync-schemas contract keeps what a caller needs to read a failed batch and resume it: the outcomes, the collision shape, the index of a rejected call and what to resubmit.")]
 	public void Default_SchemaSync_Contract_Should_Keep_The_Recovery_Facts(string fieldName, string phrase) {
 		// Act
