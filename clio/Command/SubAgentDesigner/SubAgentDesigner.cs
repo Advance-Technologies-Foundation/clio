@@ -87,6 +87,7 @@ public sealed class SubAgentDesigner(
 		SubAgentStatus status = StatusOf(args.Status ?? SubAgentStatus.Active.Name, errors);
 		List<PlannedParameter> inputs = PlanParameters(args.Inputs, [], isInput: true, errors);
 		List<PlannedParameter> outputs = PlanParameters(args.Outputs, [], isInput: false, errors);
+		ExplainReservedNames((args.Inputs ?? []).Concat(args.Outputs ?? []), errors);
 		CheckUniqueNames(inputs, outputs, errors);
 		if (errors.Count > 0) {
 			return Refused(errors);
@@ -199,6 +200,7 @@ public sealed class SubAgentDesigner(
 		List<PlannedParameter> outputs = args.Outputs is null
 			? null
 			: PlanParameters(args.Outputs, stored.Where(item => !item.IsInput).ToList(), isInput: false, errors);
+		ExplainReservedNames((args.Inputs ?? []).Concat(args.Outputs ?? []), errors);
 		List<PlannedParameter> newInputs = Effective(inputs, stored, isInput: true);
 		List<PlannedParameter> newOutputs = Effective(outputs, stored, isInput: false);
 		CheckUniqueNames(newInputs, newOutputs, errors);
@@ -543,11 +545,18 @@ public sealed class SubAgentDesigner(
 			return null;
 		}
 		if (IsReservedName(name)) {
-			errors.Add($"{kind} name '{name}' is reserved: the Call Creatio.ai element has its own parameters "
-				+ $"{string.Join(", ", ElementParameterNames)} and Files<N> slots, ignoring case, so a process could not "
-				+ "call the Sub-agent. Choose another name");
+			errors.Add($"{kind} name '{name}' is reserved");
 		}
 		return name;
+	}
+
+	/// <summary>Says once why a reserved parameter name was refused, when one of the parameters sent has one.</summary>
+	private static void ExplainReservedNames(IEnumerable<SubAgentParameterArg> parameters, List<string> errors) {
+		if (parameters.Any(item => item?.Name is { } name && IsReservedName(name.Trim()))) {
+			errors.Add($"the Call Creatio.ai element has its own parameters {string.Join(", ", ElementParameterNames)} "
+				+ "and Files<N> slots, and a process cannot call a Sub-agent with a parameter of one of these names, "
+				+ "ignoring case. Choose other names");
+		}
 	}
 
 	/// <summary>

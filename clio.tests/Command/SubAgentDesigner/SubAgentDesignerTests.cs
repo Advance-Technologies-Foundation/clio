@@ -497,6 +497,8 @@ public sealed class SubAgentDesignerTests {
 		result.Error.Should().Contain("input name 'files1' is reserved", because: "a files slot name is matched ignoring case")
 			.And.Contain("output name 'ExecutionStatus' is reserved", because: "the element has its own ExecutionStatus")
 			.And.Contain("output name 'errormessage' is reserved", because: "the element's names are matched ignoring case");
+		result.Error.Split("has its own parameters").Should().HaveCount(2,
+			because: "the reason is given once, however many names are reserved");
 		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
 	}
 
