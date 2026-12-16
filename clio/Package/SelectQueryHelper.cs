@@ -338,7 +338,7 @@ internal static class SelectQueryHelper
 				},
 				StringComparer.Ordinal);
 
-		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount, isDistinct, rowsOffset,
+		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(0, filterItems), rowCount, isDistinct, rowsOffset,
 			useLocalization);
 	}
 
@@ -384,7 +384,7 @@ internal static class SelectQueryHelper
 				},
 				StringComparer.Ordinal);
 
-		return BuildQueryEnvelope(rootSchemaName, columns, 1, filterItems, rowCount);
+		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(1, filterItems), rowCount);
 	}
 
 	/// <summary>
@@ -430,7 +430,7 @@ internal static class SelectQueryHelper
 			}
 		};
 
-		return BuildQueryEnvelope(rootSchemaName, columns, 0, filterItems, rowCount);
+		return BuildQueryEnvelope(rootSchemaName, columns, BuildFilterGroup(0, filterItems), rowCount);
 	}
 
 	/// <summary>
@@ -458,13 +458,12 @@ internal static class SelectQueryHelper
 
 	/// <summary>
 	/// Builds the DataService SelectQuery wire envelope shared by every builder in this class: the root
-	/// schema, the columns and one filter group (<c>filterType: 6</c>) with the given logical operation.
+	/// schema, the columns and one filter group.
 	/// </summary>
 	private static object BuildQueryEnvelope(
 		string rootSchemaName,
 		IReadOnlyList<SelectQueryColumnDefinition> columns,
-		int logicalOperation,
-		Dictionary<string, object> filterItems,
+		object filterGroup,
 		int rowCount,
 		bool isDistinct = false,
 		int rowsOffset = -1,
@@ -485,16 +484,22 @@ internal static class SelectQueryHelper
 			{
 				items = BuildColumnItems(columns)
 			},
-			filters = new
-			{
-				filterType = 6,
-				isEnabled = true,
-				trimDateTimeParameterToDate = false,
-				logicalOperation,
-				items = filterItems
-			}
+			filters = filterGroup
 		};
 	}
+
+	/// <summary>
+	/// Builds a filter group (<c>filterType: 6</c>) that joins <paramref name="items"/> with the given logical operation.
+	/// </summary>
+	private static object BuildFilterGroup(int logicalOperation, Dictionary<string, object> items) =>
+		new
+		{
+			filterType = 6,
+			isEnabled = true,
+			trimDateTimeParameterToDate = false,
+			logicalOperation,
+			items
+		};
 
 	/// <summary>
 	/// Builds a DataService parameter expression (<c>expressionType: 2</c>) that carries a literal value, as used

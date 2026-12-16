@@ -455,7 +455,7 @@ public sealed class RuntimeEntitySchemaReaderTests {
 				        "1": {
 				          "uId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
 				          "name": "Name",
-				          "caption": { "es-ES": "Nombre", "uk-UA": "Ім'я" },
+				          "caption": { "pl-PL": "", "en-US": " ", "es-ES": "Nombre", "uk-UA": "Ім'я" },
 				          "dataValueType": 1
 				        }
 				      }

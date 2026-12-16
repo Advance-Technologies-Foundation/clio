@@ -1179,13 +1179,17 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
-	[Description("A package-layer column read falls back to en-US when the stored translation is blank, as the merged read does.")]
-	public void GetColumnProperties_ShouldFallBackToEnglish_WhenProfileCultureTitleIsBlank() {
+	[Description("A package-layer column read skips blank translations at every fallback step, as the merged read does.")]
+	public void GetColumnProperties_ShouldSkipBlankTitles_WhenFallingBack(
+		[Values(false, true)] bool englishIsBlank) {
 		// Arrange
 		SetupProfileCulture("uk-UA");
 		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
 		nameColumn.Caption = CreateTranslations("Name");
 		nameColumn.Caption.Single(caption => caption.CultureName == "uk-UA").Value = " ";
+		if (englishIsBlank) {
+			nameColumn.Caption.Single(caption => caption.CultureName == "en-US").Value = "";
+		}
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
 		SetupLoadedSchema();
 
@@ -1195,7 +1199,8 @@ internal class RemoteEntitySchemaColumnManagerTests
 		});
 
 		// Assert
-		result.Title.Should().Be("Name en-US", because: "a blank translation tells the caller nothing");
+		result.Title.Should().Be(englishIsBlank ? "Name de-DE" : "Name en-US",
+			because: "a blank translation tells the caller nothing, so the next culture that has a title is used");
 	}
 
 	[Test]
@@ -1492,6 +1497,35 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "the effective-culture (uk-UA) caption override must be applied and pass readback verification");
 		EntitySchemaDesignerSupport.GetLocalizableValue(inheritedColumn.Caption, "en-US").Should().Be("Description",
 			because: "the en-US localization must also be persisted");
+	}
+
+	[Test]
+	[Description("An inherited-caption override fails when the written culture reads back blank, even if the en-US caption equals the requested one.")]
+	public void ModifyColumn_ShouldFail_WhenWrittenCultureReadsBackBlank() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [CreateTextColumn("Symptoms", NameColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.When(client => client.SaveSchema(Arg.Any<EntityDesignSchemaDto>(),
+				Arg.Any<Clio.Command.RemoteCommandOptions>()))
+			.Do(call => call.ArgAt<EntityDesignSchemaDto>(0).InheritedColumns
+				.Single(column => column.Name == "Symptoms").Caption
+				.Single(caption => caption.CultureName == "uk-UA").Value = "");
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg", SchemaName = "UsrTickets", Action = "modify", ColumnName = "Symptoms",
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+				["en-US"] = "Опис", ["uk-UA"] = "Опис"
+			}
+		};
+
+		// Act
+		Action act = () => _manager.ModifyColumn(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(
+				because: "the en-US caption must not stand in for a uk-UA caption that was not saved")
+			.WithMessage("*was not persisted*");
 	}
 
 	[Test]

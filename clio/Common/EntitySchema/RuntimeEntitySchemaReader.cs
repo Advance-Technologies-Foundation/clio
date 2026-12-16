@@ -269,25 +269,16 @@ internal sealed class RuntimeEntitySchemaReader(
 			return null;
 		}
 
-		if (TryGetPropertyIgnoreCase(localizedValue, cultureName, out JsonElement cultureValue)
-			&& cultureValue.ValueKind == JsonValueKind.String
-			&& !string.IsNullOrWhiteSpace(cultureValue.GetString())) {
-			return cultureValue.GetString();
-		}
-
-		if (TryGetPropertyIgnoreCase(localizedValue, EntitySchemaDesignerSupport.DefaultCultureName, out JsonElement englishValue)
-			&& englishValue.ValueKind == JsonValueKind.String) {
-			return englishValue.GetString();
-		}
-
-		foreach (JsonProperty property in localizedValue.EnumerateObject()) {
-			if (property.Value.ValueKind == JsonValueKind.String) {
-				return property.Value.GetString();
-			}
-		}
-
-		return null;
+		return GetCultureText(localizedValue, cultureName)
+			?? GetCultureText(localizedValue, EntitySchemaDesignerSupport.DefaultCultureName)
+			?? localizedValue.EnumerateObject().Select(property => GetText(property.Value)).FirstOrDefault(text => text is not null);
 	}
+
+	private static string? GetCultureText(JsonElement localizedValue, string cultureName) =>
+		TryGetPropertyIgnoreCase(localizedValue, cultureName, out JsonElement value) ? GetText(value) : null;
+
+	private static string? GetText(JsonElement value) =>
+		value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()) ? value.GetString() : null;
 
 	private static bool TryGetPropertyIgnoreCase(JsonElement element, string propertyName, out JsonElement property) {
 		if (element.ValueKind != JsonValueKind.Object) {

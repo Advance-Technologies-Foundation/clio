@@ -1947,8 +1947,12 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (expectedCaption == null) {
 			return;
 		}
-		string actualCaption = EntitySchemaDesignerSupport.GetLocalizableValue(
-			reloadedColumn.Caption, effectiveCultureName);
+		// A stored entry of the written culture is compared even when blank: falling back to en-US would hide a
+		// caption that was not saved.
+		LocalizableStringDto writtenEntry = EntitySchemaDesignerSupport.FindCulture(reloadedColumn.Caption, effectiveCultureName);
+		string actualCaption = writtenEntry is not null
+			? writtenEntry.Value
+			: EntitySchemaDesignerSupport.GetLocalizableValue(reloadedColumn.Caption, effectiveCultureName);
 		if (!string.Equals(actualCaption, expectedCaption, StringComparison.Ordinal)) {
 			throw new EntitySchemaDesignerException(
 				$"Caption override for inherited column '{options.ColumnName}' was not persisted " +

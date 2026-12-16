@@ -416,22 +416,15 @@ internal static class EntitySchemaDesignerSupport
 	}
 
 	internal static string GetLocalizableValue(IEnumerable<LocalizableStringDto> values, string cultureName = null) {
-		List<LocalizableStringDto> localizableValues = values?.ToList() ?? [];
-		if (localizableValues.Count == 0) {
-			return null;
-		}
-
+		List<LocalizableStringDto> filledValues = values?.Where(value => !string.IsNullOrWhiteSpace(value.Value)).ToList() ?? [];
 		string effectiveCultureName = string.IsNullOrWhiteSpace(cultureName) ? GetCurrentCultureName() : cultureName;
-		LocalizableStringDto exactMatch = localizableValues.FirstOrDefault(value =>
-			string.Equals(value.CultureName, effectiveCultureName, StringComparison.OrdinalIgnoreCase));
-		if (!string.IsNullOrWhiteSpace(exactMatch?.Value)) {
-			return exactMatch.Value;
-		}
-
-		LocalizableStringDto neutralMatch = localizableValues.FirstOrDefault(value =>
-			string.Equals(value.CultureName, DefaultCultureName, StringComparison.OrdinalIgnoreCase));
-		return neutralMatch?.Value ?? localizableValues.First().Value;
+		return (FindCulture(filledValues, effectiveCultureName)
+			?? FindCulture(filledValues, DefaultCultureName)
+			?? filledValues.FirstOrDefault())?.Value;
 	}
+
+	internal static LocalizableStringDto FindCulture(IEnumerable<LocalizableStringDto> values, string cultureName) =>
+		values?.FirstOrDefault(value => string.Equals(value.CultureName, cultureName, StringComparison.OrdinalIgnoreCase));
 
 	internal static void SetLocalizableValue(ICollection<LocalizableStringDto> values, string value,
 		string cultureName = null) {
