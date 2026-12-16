@@ -96,7 +96,6 @@ public sealed class WebServiceDesigner(
 	ICreatioRightsClient rights,
 	IWebServicePrefixReader prefixReader) : IWebServiceDesigner {
 
-	internal const int UsageScanPageSize = 50;
 	internal const int MaxResponseBodyLength = 20_000;
 	private const string ManageSolutionOperation = "CanManageSolution";
 	private const string CaptionColumn = "Caption";
@@ -535,22 +534,14 @@ public sealed class WebServiceDesigner(
 		+ "cannot be test-called and nothing was sent. A process calls it through the Call web service element's "
 		+ "RequestBody, which carries the whole XML body, and reads the raw Response.";
 
+	/// <summary>
+	/// The Call web service elements of every process, in every package, that call the service: the shared paged
+	/// process metadata scan with the web service matcher.
+	/// </summary>
 	internal IReadOnlyList<WebServiceUsage> FindUsages(Guid serviceUId) {
 		string uid = serviceUId.ToString();
-		var usages = new List<WebServiceUsage>();
-		string[] columns = ["Id", "Name", CaptionColumn, PackageNameColumn, "MetaData"];
-		var filter = new Dictionary<string, string> { ["ManagerName"] = ServiceSchemaCodes.ProcessManagerName };
-		int offset = 0;
-		int pageCount;
-		do {
-			IReadOnlyList<JsonObject> page = client.Select("SysSchema", columns, filter, UsageScanPageSize, offset, "Id");
-			foreach (JsonObject row in page) {
-				usages.AddRange(UsagesInRow(row, uid));
-			}
-			pageCount = page.Count;
-			offset += UsageScanPageSize;
-		} while (pageCount == UsageScanPageSize);
-		return usages;
+		return ProcessMetadataScan.Scan(client, ["Id", "Name", CaptionColumn, PackageNameColumn, MetaDataColumn],
+			row => UsagesInRow(row, uid));
 	}
 
 	private static IEnumerable<WebServiceUsage> UsagesInRow(JsonObject row, string uid) {
@@ -569,36 +560,14 @@ public sealed class WebServiceDesigner(
 	/// byte-order mark, which <c>JsonNode.Parse</c> rejects.
 	/// </remarks>
 	internal static IReadOnlyList<(string Element, string Method)> FindElements(string metadata, string uid) {
-		IReadOnlyList<(string Element, string Method)> unreadable = [(null, null)];
-		List<(string Element, string Method)> found;
-		try {
-			found = Walk(JsonNode.Parse(metadata.TrimStart('\uFEFF')), uid);
-		} catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) {
-			return unreadable;
-		}
-		return found.Count > 0 ? found : unreadable;
-	}
-
-	private static List<(string Element, string Method)> Walk(JsonNode root, string uid) {
-		var found = new List<(string Element, string Method)>();
-		var nodes = new List<JsonNode> { root };
-		for (int i = 0; i < nodes.Count; i++) {
-			if (nodes[i] is JsonObject node && IsElementOf(node, uid)) {
-				found.Add((node["A2"]?.ToString(), node["IX2"]?.ToString()));
-			}
-			nodes.AddRange(Children(nodes[i]));
-		}
-		return found;
+		IReadOnlyList<JsonObject> found = ProcessMetadataScan.FindNodes(metadata, node => IsElementOf(node, uid));
+		return found is { Count: > 0 }
+			? found.Select(node => (node["A2"]?.ToString(), node["IX2"]?.ToString())).ToList()
+			: [(null, null)];
 	}
 
 	private static bool IsElementOf(JsonObject node, string uid) =>
 		node["IX1"] is JsonValue ix1 && string.Equals(ix1.ToString(), uid, StringComparison.OrdinalIgnoreCase);
-
-	private static IEnumerable<JsonNode> Children(JsonNode node) => node switch {
-		JsonObject obj => obj.Select(child => child.Value).Where(child => child is not null),
-		JsonArray array => array.Where(item => item is not null),
-		_ => []
-	};
 
 	private void Apply(ServiceSchemaDto schema, WebServiceOperationArg operation, string prefix, bool methodsUseAuth,
 		string finalBaseUri, ISet<string> builtMethods, ISet<string> changedMethods,
@@ -1036,11 +1005,5 @@ public sealed class WebServiceDesigner(
 		return notices;
 	}
 
-	private static string Text(JsonObject row, string columnPath) =>
-		row[WebServiceDesignerClient.ColumnAlias(columnPath)] switch {
-			null => null,
-			JsonValue value => value.ToString(),
-			JsonObject lookup => lookup["displayValue"]?.ToString(),
-			var other => other.ToJsonString()
-		};
+	private static string Text(JsonObject row, string columnPath) => DataServiceRow.Text(row, columnPath);
 }
