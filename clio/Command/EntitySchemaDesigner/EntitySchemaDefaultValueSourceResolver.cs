@@ -32,12 +32,6 @@ internal interface IEntitySchemaDefaultValueSourceResolver
 
 internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefaultValueSourceResolver
 {
-	/// <summary>
-	/// Creatio stores a decimal setting as <c>Float</c> and a currency setting as <c>Money</c>
-	/// in <c>SysSettings.ValueTypeName</c>, whatever the precision of the column is.
-	/// </summary>
-	private static readonly string[] NumericSettingTypeNames = ["Float", "Money"];
-
 	private static readonly IReadOnlyDictionary<string, Guid> SystemValueAliasMap =
 		new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase) {
 			["AutoGuid"] = new Guid("{03FAC162-6A98-4F29-8D28-DC2F23AB48DA}"),
@@ -242,8 +236,8 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 			0 => ["Guid"],
 			1 => ["Text"],
 			4 => ["Integer"],
-			5 => NumericSettingTypeNames,
-			6 => NumericSettingTypeNames,
+			// Decimal and currency columns of any precision; SysSettings.ValueTypeName stores such settings as Float and Money.
+			5 or 6 or 31 or 32 or 33 or 34 or 40 or 47 or 48 or 49 or 50 => ["Float", "Money"],
 			7 => ["DateTime"],
 			8 => ["Date"],
 			9 => ["Time"],
@@ -254,19 +248,10 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 			28 => ["MediumText", "Text"],
 			29 => ["MaxSizeText", "Text"],
 			30 => ["LongText", "Text"],
-			31 => NumericSettingTypeNames,
-			32 => NumericSettingTypeNames,
-			33 => NumericSettingTypeNames,
-			34 => NumericSettingTypeNames,
-			40 => NumericSettingTypeNames,
 			42 => ["Text"],
 			43 => ["Text"],
 			44 => ["Text"],
 			45 => ["Text"],
-			47 => NumericSettingTypeNames,
-			48 => NumericSettingTypeNames,
-			49 => NumericSettingTypeNames,
-			50 => NumericSettingTypeNames,
 			_ => throw new EntitySchemaDesignerException(
 				$"Unsupported dataValueType '{dataValueType}' for default-value-config source Settings.")
 		};
