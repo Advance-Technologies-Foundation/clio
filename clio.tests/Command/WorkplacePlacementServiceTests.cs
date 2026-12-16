@@ -988,6 +988,136 @@ public sealed class WorkplacePlacementServiceTests {
 	/// In-memory stand-in for the three workplace tables and the package bindings. Its binding service writes the
 	/// live row the way the real one does (insert by new Id, update by existing Id) and records the bound rows.
 	/// </summary>
+	[Test]
+	[Description("A move that leaves nothing of the package in My applications drops the package's bindings to that workplace and to its role grant; the workplace and the grant stay on the site.")]
+	public void Place_ShouldDropMyApplicationsBindings_WhenThePackagePlacesNothingThereAfterTheMove() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		Guid grantId = _env.SeedMyApplicationsBindings();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move and the release both succeed");
+		result.SourceBindings.Should().BeEquivalentTo([
+			new { BindingName = WorkplacePlacementService.MyApplicationsBindingName, Schema = "SysWorkplace",
+				Action = WorkplacePlacementService.SourceBindingDropped },
+			new { BindingName = FakeEnvironment.MyApplicationsGrantBindingName, Schema = "SysAdminUnitInWorkplace",
+				Action = WorkplacePlacementService.SourceBindingDropped }
+		], because: "installing the package must no longer bring the shared My applications workplace and its grant");
+		result.SourceBindings.Should().OnlyContain(binding => !string.IsNullOrWhiteSpace(binding.Reason),
+			because: "every dropped or kept binding says why");
+		_env.DeletedBindings.Should().BeEquivalentTo(
+			[WorkplacePlacementService.MyApplicationsBindingName, FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "only the two bindings to My applications leave the package");
+		_env.GetWorkplace(FakeEnvironment.MyApplicationsId).Should().NotBeNull(
+			because: "the shared workplace itself is never deleted");
+		_env.Grants.Should().Contain(grant => grant.Id == grantId && grant.WorkplaceId == FakeEnvironment.MyApplicationsId
+			&& grant.TargetId == FakeEnvironment.SystemAdministratorsId, because: "the site's grant is never touched");
+		_env.BoundRow("SysModuleInWorkplace_UsrOrders", result.Section.PlacementId).Should().NotBeNull(
+			because: "the moved placement still ships with the package");
+	}
+
+	[Test]
+	[Description("When another section of the package stays in My applications, the bindings to that workplace are kept and named with the reason.")]
+	public void Place_ShouldKeepMyApplicationsBindings_WhenAnotherSectionOfThePackageStaysThere() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		Guid otherRow = _env.SeedOtherSectionInMyApplications();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().HaveCount(2, because: "both bindings to My applications are reported");
+		result.SourceBindings.Should().OnlyContain(binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "the package still places a section in My applications, so it still needs the workplace");
+		result.SourceBindings.Should().OnlyContain(binding => binding.Reason.Contains(otherRow.ToString()),
+			because: "the reason names the placement that keeps them");
+		_env.DeletedBindings.Should().BeEmpty(because: "nothing is dropped while the package still uses the workplace");
+	}
+
+	[Test]
+	[Description("Without remove-from-my-applications the call keeps today's behaviour: no binding is looked at or dropped.")]
+	public void Place_ShouldLeaveMyApplicationsBindings_WhenRemoveFromMyApplicationsIsFalse() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(remove: false));
+
+		// Assert
+		result.SourceBindings.Should().BeEmpty(because: "the section stays in My applications too");
+		_env.DeletedBindings.Should().BeEmpty(because: "the flag is off");
+	}
+
+	[Test]
+	[Description("A binding that ships rows other than My applications or its grants is kept and named: dropping it would drop those rows from the package too.")]
+	public void Place_ShouldKeepABindingThatAlsoShipsOtherRows() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		Guid otherWorkplace = _env.SeedWorkplace("Invoices");
+		_env.Bindings[WorkplacePlacementService.MyApplicationsBindingName].Rows[otherWorkplace] =
+			new() { ["Id"] = otherWorkplace.ToString() };
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		WorkplacePlacementSourceBinding workplaceBinding = result.SourceBindings
+			.Single(binding => binding.Schema == "SysWorkplace");
+		workplaceBinding.Action.Should().Be(WorkplacePlacementService.SourceBindingKept,
+			because: "the binding also ships another workplace");
+		workplaceBinding.Reason.Should().Contain(otherWorkplace.ToString(), because: "the reason names the other row");
+		_env.DeletedBindings.Should().Equal([FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "the grant binding ships only the My applications grant, so it still goes");
+	}
+
+	[Test]
+	[Description("A re-run after the release finds nothing left to drop and changes nothing.")]
+	public void Place_ShouldDropNothing_WhenRunAgainAfterTheRelease() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_sut.Place(Request());
+		_env.DeletedBindings.Clear();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().BeEmpty(because: "the package no longer ships any binding to My applications");
+		_env.DeletedBindings.Should().BeEmpty(because: "a re-run changes nothing");
+	}
+
+	[Test]
+	[Description("A failed binding drop is reported like any failed write: the drop is in 'written', and a re-run converges.")]
+	public void Place_ShouldReportTheFailedDrop_WhenDeletingABindingFails() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailDeleteBinding = true;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().Contain("Deleting SysWorkplace_MyApps failed", because: "the failing step is named");
+		result.Written.Should().ContainSingle(write => write.Action == WorkplacePlacementService.WriteBindingDropped
+			&& write.BindingName == WorkplacePlacementService.MyApplicationsBindingName,
+			because: "the started drop is listed with what is already on the environment");
+		_env.FailDeleteBinding = false;
+		WorkplacePlacementResult rerun = _sut.Place(Request());
+		rerun.Error.Should().BeNull(because: "the re-run converges");
+		_env.DeletedBindings.Should().BeEquivalentTo(
+			[WorkplacePlacementService.MyApplicationsBindingName, FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "the re-run finishes the release");
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
@@ -1010,6 +1140,9 @@ public sealed class WorkplacePlacementServiceTests {
 			= new(StringComparer.OrdinalIgnoreCase);
 		internal string FailUpsertOfSchema { get; set; }
 		internal bool FailCreateBinding { get; set; }
+		internal bool FailDeleteBinding { get; set; }
+		internal List<string> DeletedBindings { get; } = [];
+		internal static readonly Guid SystemAdministratorsId = Guid.NewGuid();
 		internal List<string> ReadBindingPackages { get; } = [];
 		internal Dictionary<string, int> FindWorkplacesCalls { get; } = [];
 		internal int SectionPlacementReads { get; private set; }
@@ -1040,6 +1173,39 @@ public sealed class WorkplacePlacementServiceTests {
 					[rowId] = new() { ["Id"] = rowId.ToString(), ["SysWorkplace"] = MyApplicationsId.ToString() }
 				});
 			}
+			return rowId;
+		}
+
+		/// <summary>
+		/// Seeds what the server's app creation ships for <c>My applications</c> in the target package: the workplace
+		/// binding and the System administrators grant on it, the grant's workplace read back as the display read
+		/// renders a lookup.
+		/// </summary>
+		internal Guid SeedMyApplicationsBindings() {
+			Guid grantId = Guid.NewGuid();
+			Grants.Add(new WorkplaceJunctionRecord(grantId, MyApplicationsId, SystemAdministratorsId));
+			Bindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
+				[MyApplicationsId] = new() { ["Id"] = MyApplicationsId.ToString(), ["Name"] = "My applications" }
+			});
+			Bindings[MyApplicationsGrantBindingName] = ("SysAdminUnitInWorkplace", new() {
+				[grantId] = new() {
+					["Id"] = grantId.ToString(),
+					["SysWorkplace"] = $"My applications ({MyApplicationsId})",
+					["SysAdminUnit"] = $"System administrators ({SystemAdministratorsId})"
+				}
+			});
+			return grantId;
+		}
+
+		internal const string MyApplicationsGrantBindingName = "SysAdminUnitInWorkplace_MyApps";
+
+		/// <summary>Seeds another section of the package placed in <c>My applications</c> and bound there.</summary>
+		internal Guid SeedOtherSectionInMyApplications() {
+			Guid rowId = Guid.NewGuid();
+			Placements.Add(new WorkplaceJunctionRecord(rowId, MyApplicationsId, Guid.NewGuid()));
+			Bindings["SysModuleInWorkplace_UsrInvoices"] = ("SysModuleInWorkplace", new() {
+				[rowId] = new() { ["Id"] = rowId.ToString(), ["SysWorkplace"] = $"My applications ({MyApplicationsId})" }
+			});
 			return rowId;
 		}
 
@@ -1172,8 +1338,18 @@ public sealed class WorkplacePlacementServiceTests {
 		public void RemoveRow(RemoveDataBindingRowDbOptions options) =>
 			throw new AssertionException("The placement tool must never delete a row.");
 
-		public int? DeleteBinding(DeleteDataBindingDbOptions options) =>
-			throw new AssertionException("The placement tool must never delete a binding.");
+		public int? DeleteBinding(DeleteDataBindingDbOptions options) {
+			options.Environment.Should().Be(Environment, because: "every binding call targets the caller's environment");
+			options.PackageName.Should().Be(Package, because: "only the target package's own bindings may be dropped");
+			if (FailDeleteBinding) {
+				throw new InvalidOperationException($"Deleting {options.BindingName} failed.");
+			}
+			// Like the real call: the binding goes, the rows it bound stay in their tables.
+			int rows = Bindings[options.BindingName].Rows.Count;
+			Bindings.Remove(options.BindingName);
+			DeletedBindings.Add(options.BindingName);
+			return rows;
+		}
 
 		public BoundBindingProjection ReadBinding(ReadDataBindingDbOptions options) {
 			ReadBindingPackages.Add(options.PackageName);

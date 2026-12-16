@@ -104,16 +104,38 @@ public sealed record WorkplacePlacementRole(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	string BindingName);
 
-/// <summary>A write the call started: a row upsert, or (with no <paramref name="Id"/>) the creation of an empty binding.</summary>
+/// <summary>
+/// A write the call started: a row upsert; with no <paramref name="Id"/>, the creation of an empty binding; or, with
+/// <paramref name="Action"/> <c>binding-dropped</c>, the removal of a binding from the package (its rows stay on the
+/// environment).
+/// </summary>
 /// <param name="Schema">Entity schema of the row or binding.</param>
-/// <param name="Id">The written row id; null for a created binding.</param>
-/// <param name="BindingName">The binding the row was upserted into, or that was created.</param>
+/// <param name="Id">The written row id; null for a created or dropped binding.</param>
+/// <param name="BindingName">The binding the row was upserted into, or that was created or dropped.</param>
+/// <param name="Action"><c>binding-dropped</c> for a dropped binding; null for an upsert or a created binding.</param>
 public sealed record WorkplacePlacementWrite(
 	[property: JsonPropertyName("schema")] string Schema,
 	[property: JsonPropertyName("id")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	Guid? Id,
-	[property: JsonPropertyName("binding-name")] string BindingName);
+	[property: JsonPropertyName("binding-name")] string BindingName,
+	[property: JsonPropertyName("action")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Action = null);
+
+/// <summary>
+/// A binding of the target package that ships the <c>My applications</c> workplace, or a role grant on it, looked at
+/// after a move out of <c>My applications</c>.
+/// </summary>
+/// <param name="BindingName">The binding.</param>
+/// <param name="Schema"><c>SysWorkplace</c> or <c>SysAdminUnitInWorkplace</c>.</param>
+/// <param name="Action"><c>dropped</c> (removed from the package; the rows stay on the environment) or <c>kept</c>.</param>
+/// <param name="Reason">Why it was dropped or kept.</param>
+public sealed record WorkplacePlacementSourceBinding(
+	[property: JsonPropertyName("binding-name")] string BindingName,
+	[property: JsonPropertyName("schema")] string Schema,
+	[property: JsonPropertyName("action")] string Action,
+	[property: JsonPropertyName("reason")] string Reason);
 
 /// <summary>The outcome of <see cref="IWorkplacePlacementService.Place"/>.</summary>
 /// <param name="PackageName">Package that ships every row.</param>
@@ -129,6 +151,11 @@ public sealed record WorkplacePlacementWrite(
 /// <paramref name="SectionWorkplaces"/> are null.
 /// </param>
 /// <param name="Written">Every write started before the failure, the failing one included; null on success.</param>
+/// <param name="SourceBindings">
+/// With <see cref="WorkplacePlacementRequest.RemoveFromMyApplications"/>: every binding of the target package that
+/// ships <c>My applications</c> or a role grant on it, dropped or kept, with the reason; empty when there is none or
+/// the flag is off.
+/// </param>
 /// <remarks>With mode <c>none</c>, <paramref name="PackageName"/>, <paramref name="Workplace"/> and
 /// <paramref name="Section"/> are null and nothing was written.</remarks>
 public sealed record WorkplacePlacementResult(
@@ -140,7 +167,8 @@ public sealed record WorkplacePlacementResult(
 	IReadOnlyList<WorkplaceLocation> SectionWorkplaces,
 	string NextStep = null,
 	string Error = null,
-	IReadOnlyList<WorkplacePlacementWrite> Written = null);
+	IReadOnlyList<WorkplacePlacementWrite> Written = null,
+	IReadOnlyList<WorkplacePlacementSourceBinding> SourceBindings = null);
 
 /// <summary>
 /// Places a section in a navigation workplace, grants roles access to it, and ships every row it touches as a
@@ -154,7 +182,10 @@ public interface IWorkplacePlacementService {
 	/// set — grants the roles, binds every row into the package, and reads the result back. Re-running with the
 	/// same request changes nothing. Nothing is deleted: a row the call does not own is left in place and reported
 	/// as a warning. A move out of <c>My applications</c> is refused before any write when no role would see the
-	/// target workplace, or when another package ships the moved row (installing it would undo the move). An
+	/// target workplace, or when another package ships the moved row (installing it would undo the move). With that
+	/// flag, once the target package places no section in <c>My applications</c> any more, the package's bindings to
+	/// that workplace and to its role grants are dropped from the package (the workplace and the grants stay on the
+	/// environment), so installing the package elsewhere no longer brings the shared workplace and its grants. An
 	/// existing workplace another package ships is used but never bound into the target package, so installing
 	/// either package cannot overwrite or remove the other's workplace; a position change for it is refused. A
 	/// requested <see cref="WorkplacePlacementRequest.WorkplaceType"/> is set on a created workplace; a reused one of
@@ -209,6 +240,13 @@ internal sealed class WorkplacePlacementService(
 	internal const string ActionAlreadyPresent = "already-present";
 	internal const string ActionGranted = "granted";
 	internal const string ActionAlreadyGranted = "already-granted";
+
+	internal const string SourceBindingDropped = "dropped";
+	internal const string SourceBindingKept = "kept";
+	internal const string WriteBindingDropped = "binding-dropped";
+
+	private const string IdColumn = "Id";
+	private const string WorkplaceColumn = "SysWorkplace";
 
 	internal const string ModeExisting = "existing";
 	internal const string ModeNew = "new";
@@ -301,6 +339,11 @@ internal sealed class WorkplacePlacementService(
 			if (readBack.GrantCount == 0) {
 				warnings.Add("The workplace has no role grant, so nobody sees it. Pass roles to grant access.");
 			}
+			// After the read-back, so a placement that did not land never costs the package its bindings.
+			IReadOnlyList<WorkplacePlacementSourceBinding> sourceBindings =
+				request.RemoveFromMyApplications && !myApplicationsIds.Contains(workplace.Record.Id)
+					? ReleaseMyApplicationsBindings(request, package, myApplicationsIds)
+					: [];
 			placed = new WorkplacePlacementResult(
 				package.PackageName,
 				new WorkplacePlacementWorkplace(workplace.Record.Id, workplace.Record.Name, clientTypeName,
@@ -309,7 +352,8 @@ internal sealed class WorkplacePlacementService(
 				placement,
 				grants,
 				warnings,
-				ToLocations(readBack.Placements));
+				ToLocations(readBack.Placements),
+				SourceBindings: sourceBindings);
 		}
 		catch (Exception ex) when (_written.Count > 0 && ex is not OperationCanceledException) {
 			// Writes had started: report what is already on the environment instead of an error that reads as
@@ -785,6 +829,138 @@ internal sealed class WorkplacePlacementService(
 		});
 		return new WorkplacePlacementRole(role.Id, role.Name, grantId,
 			existing is null ? ActionGranted : ActionAlreadyGranted, bindingName);
+	}
+
+	/// <summary>
+	/// Drops from the target package its bindings to the <c>My applications</c> workplace and to the role grants on it,
+	/// once the package places no section there (APD-20804): the server's app creation ships both, and installing
+	/// the package elsewhere would otherwise bring the shared workplace and its grants along. Only the bindings leave
+	/// the package: the workplace, the grants and every other row stay on the environment. A binding is kept, and
+	/// named with the reason, while any placement the package ships is still in <c>My applications</c> or cannot be
+	/// read, and when it also ships rows that are not <c>My applications</c> or a grant on it.
+	/// </summary>
+	private List<WorkplacePlacementSourceBinding> ReleaseMyApplicationsBindings(WorkplacePlacementRequest request,
+		PackageTargetResolution package, HashSet<Guid> myApplicationsIds) {
+		List<WorkplacePlacementSourceBinding> released = [];
+		if (myApplicationsIds.Count == 0) {
+			return released;
+		}
+		List<(string Binding, IReadOnlyDictionary<string, string> Row)> workplaceRows = [];
+		List<(string Binding, IReadOnlyDictionary<string, string> Row)> grantRows = [];
+		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, WorkplaceSchema)) {
+			workplaceRows.AddRange(ReadRows(request, package, bindingName).Select(row => (bindingName, row)));
+		}
+		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, RoleGrantSchema)) {
+			grantRows.AddRange(ReadRows(request, package, bindingName).Select(row => (bindingName, row)));
+		}
+		HashSet<string> workplaceBindings = workplaceRows
+			.Where(entry => BoundReference(entry.Row, IdColumn) is Guid id && myApplicationsIds.Contains(id))
+			.Select(entry => entry.Binding).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		HashSet<string> grantBindings = grantRows
+			.Where(entry => BoundReference(entry.Row, WorkplaceColumn) is Guid id && myApplicationsIds.Contains(id))
+			.Select(entry => entry.Binding).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		if (workplaceBindings.Count == 0 && grantBindings.Count == 0) {
+			return released;
+		}
+		string inUse = MyApplicationsStillInUse(request, package, myApplicationsIds);
+		foreach (string bindingName in workplaceBindings.Order(StringComparer.OrdinalIgnoreCase)) {
+			List<string> others = OtherRows(workplaceRows, bindingName, IdColumn, myApplicationsIds);
+			released.Add(Release(request, package, WorkplaceSchema, bindingName, inUse ?? (others.Count == 0
+				? null
+				: $"it also ships workplace rows that are not '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
+					"so dropping it would drop them from the package too")));
+		}
+		foreach (string bindingName in grantBindings.Order(StringComparer.OrdinalIgnoreCase)) {
+			List<string> others = OtherRows(grantRows, bindingName, WorkplaceColumn, myApplicationsIds);
+			released.Add(Release(request, package, RoleGrantSchema, bindingName, inUse ?? (others.Count == 0
+				? null
+				: $"it also ships grants that are not on '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
+					"so dropping it would drop them from the package too")));
+		}
+		return released;
+	}
+
+	/// <summary>
+	/// Why the package still needs <c>My applications</c>: the placements it ships that are still there, or whose
+	/// workplace cannot be read; null when it places nothing there.
+	/// </summary>
+	private string MyApplicationsStillInUse(WorkplacePlacementRequest request, PackageTargetResolution package,
+		HashSet<Guid> myApplicationsIds) {
+		List<string> stillThere = [];
+		List<string> unreadable = [];
+		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, SectionPlacementSchema)) {
+			foreach (IReadOnlyDictionary<string, string> row in ReadRows(request, package, bindingName)) {
+				string label = $"{bindingName} row {row.GetValueOrDefault(IdColumn)}";
+				Guid? workplaceId = BoundReference(row, WorkplaceColumn);
+				if (workplaceId is null) {
+					unreadable.Add(label);
+				}
+				else if (myApplicationsIds.Contains(workplaceId.Value)) {
+					stillThere.Add(label);
+				}
+			}
+		}
+		if (stillThere.Count > 0) {
+			return $"package '{package.PackageName}' still places a section in '{MyApplicationsWorkplaceName}' " +
+				$"({string.Join(", ", stillThere)}), so it still needs the workplace";
+		}
+		return unreadable.Count == 0
+			? null
+			: $"the workplace of placements the package ships could not be read ({string.Join(", ", unreadable)}), " +
+				$"so whether the package still uses '{MyApplicationsWorkplaceName}' is unknown";
+	}
+
+	private static List<string> OtherRows(List<(string Binding, IReadOnlyDictionary<string, string> Row)> rows,
+		string bindingName, string column, HashSet<Guid> myApplicationsIds) =>
+		rows.Where(entry => string.Equals(entry.Binding, bindingName, StringComparison.OrdinalIgnoreCase)
+				&& !(BoundReference(entry.Row, column) is Guid id && myApplicationsIds.Contains(id)))
+			.Select(entry => entry.Row.GetValueOrDefault(IdColumn) ?? "(no id)")
+			.ToList();
+
+	private WorkplacePlacementSourceBinding Release(WorkplacePlacementRequest request, PackageTargetResolution package,
+		string schemaName, string bindingName, string keepReason) {
+		if (keepReason is not null) {
+			return new WorkplacePlacementSourceBinding(bindingName, schemaName, SourceBindingKept, keepReason);
+		}
+		// Recorded before the call, like every other write.
+		_written.Add(new WorkplacePlacementWrite(schemaName, null, bindingName, WriteBindingDropped));
+		dataBindingDbService.DeleteBinding(new DeleteDataBindingDbOptions {
+			Environment = request.EnvironmentName,
+			PackageName = package.PackageName,
+			BindingName = bindingName
+		});
+		if (_boundIds.TryGetValue(schemaName, out Dictionary<string, HashSet<string>> cached)) {
+			cached.Remove(bindingName);
+		}
+		return new WorkplacePlacementSourceBinding(bindingName, schemaName, SourceBindingDropped,
+			$"package '{package.PackageName}' places no section in '{MyApplicationsWorkplaceName}' any more; only the " +
+			"binding left the package, the workplace and its grants stay on the environment");
+	}
+
+	private IReadOnlyList<IReadOnlyDictionary<string, string>> ReadRows(WorkplacePlacementRequest request,
+		PackageTargetResolution package, string bindingName) =>
+		dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
+			Environment = request.EnvironmentName,
+			PackageName = package.PackageName,
+			BindingName = bindingName
+		}).Rows;
+
+	/// <summary>
+	/// The id a bound column holds: the bare GUID, or the one the display read appends to a lookup's display value
+	/// (<c>My applications (id)</c>); null when there is none.
+	/// </summary>
+	internal static Guid? BoundReference(IReadOnlyDictionary<string, string> row, string column) {
+		if (!row.TryGetValue(column, out string value) || string.IsNullOrWhiteSpace(value)) {
+			return null;
+		}
+		string text = value.Trim();
+		if (Guid.TryParse(text, out Guid bare)) {
+			return bare;
+		}
+		int open = text.LastIndexOf('(');
+		return text.EndsWith(')') && open >= 0 && Guid.TryParse(text[(open + 1)..^1], out Guid appended)
+			? appended
+			: null;
 	}
 
 	private ReadBack VerifyReadBack(SectionModuleRecord section, WorkplaceRecord target,
