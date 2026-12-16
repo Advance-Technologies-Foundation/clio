@@ -342,7 +342,8 @@ internal sealed class WorkplacePlacementService(
 			// After the read-back, so a placement that did not land never costs the package its bindings.
 			IReadOnlyList<WorkplacePlacementSourceBinding> sourceBindings =
 				request.RemoveFromMyApplications && !myApplicationsIds.Contains(workplace.Record.Id)
-					? ReleaseMyApplicationsBindings(request, package, myApplicationsIds)
+					? ReleaseMyApplicationsBindings(request, package, myApplicationsIds,
+						new PlacedRow(placement, workplace.Record.Id), warnings)
 					: [];
 			placed = new WorkplacePlacementResult(
 				package.PackageName,
@@ -835,44 +836,49 @@ internal sealed class WorkplacePlacementService(
 	/// Drops from the target package its bindings to the <c>My applications</c> workplace and to the role grants on it,
 	/// once the package places no section there (APD-20804): app creation can leave both in the package, and installing
 	/// the package elsewhere would otherwise bring the shared workplace and its grants along. Only the bindings leave
-	/// the package: the workplace, the grants and every other row stay on the environment. A binding is kept, and
-	/// named with the reason, while any placement the package ships is still in <c>My applications</c> or cannot be
-	/// read, and when it also ships rows that are not <c>My applications</c> or a grant on it.
+	/// the package: the workplace, the grants and every other row stay on the environment.
 	/// </summary>
+	/// <remarks>
+	/// A drop needs a complete, confirmed read; anything less keeps every candidate binding and names why. The read
+	/// is unknown when a binding list is incomplete (a nameless row, or the row limit reached), when a binding cannot
+	/// be read or holds a row whose workplace cannot be read, or when the package's placements do not show the row
+	/// this call just placed in the target (the positive proof that the read reflects the move). A binding is also
+	/// kept while a placement the package ships is still in <c>My applications</c>, and when it ships other rows too.
+	/// Every read comes before the first drop.
+	/// </remarks>
 	private List<WorkplacePlacementSourceBinding> ReleaseMyApplicationsBindings(WorkplacePlacementRequest request,
-		PackageTargetResolution package, HashSet<Guid> myApplicationsIds) {
+		PackageTargetResolution package, HashSet<Guid> myApplicationsIds, PlacedRow placed, List<string> warnings) {
 		List<WorkplacePlacementSourceBinding> released = [];
 		if (myApplicationsIds.Count == 0) {
 			return released;
 		}
-		List<(string Binding, IReadOnlyDictionary<string, string> Row)> workplaceRows = [];
-		List<(string Binding, IReadOnlyDictionary<string, string> Row)> grantRows = [];
-		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, WorkplaceSchema)) {
-			workplaceRows.AddRange(ReadRows(request, package, bindingName).Select(row => (bindingName, row)));
-		}
-		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, RoleGrantSchema)) {
-			grantRows.AddRange(ReadRows(request, package, bindingName).Select(row => (bindingName, row)));
-		}
-		HashSet<string> workplaceBindings = workplaceRows
-			.Where(entry => BoundReference(entry.Row, IdColumn) is Guid id && myApplicationsIds.Contains(id))
-			.Select(entry => entry.Binding).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		HashSet<string> grantBindings = grantRows
-			.Where(entry => BoundReference(entry.Row, WorkplaceColumn) is Guid id && myApplicationsIds.Contains(id))
-			.Select(entry => entry.Binding).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		List<string> unknown = [];
+		List<BoundRow> workplaceRows = ReadPackageRows(request, package, WorkplaceSchema, unknown);
+		List<BoundRow> grantRows = ReadPackageRows(request, package, RoleGrantSchema, unknown);
+		List<BoundRow> placementRows = ReadPackageRows(request, package, SectionPlacementSchema, unknown);
+		// A row whose workplace cannot be read may be one to My applications: it makes the read unknown.
+		unknown.AddRange(UnreadableRows(workplaceRows, IdColumn, "workplace"));
+		unknown.AddRange(UnreadableRows(grantRows, WorkplaceColumn, "grant"));
+		List<string> workplaceBindings = BindingsReferencing(workplaceRows, IdColumn, myApplicationsIds);
+		List<string> grantBindings = BindingsReferencing(grantRows, WorkplaceColumn, myApplicationsIds);
 		if (workplaceBindings.Count == 0 && grantBindings.Count == 0) {
+			if (unknown.Count > 0) {
+				warnings.Add($"Whether package '{package.PackageName}' ships bindings to '{MyApplicationsWorkplaceName}' " +
+					$"could not be read ({string.Join("; ", unknown)}), so none was dropped.");
+			}
 			return released;
 		}
-		string inUse = MyApplicationsStillInUse(request, package, myApplicationsIds);
-		foreach (string bindingName in workplaceBindings.Order(StringComparer.OrdinalIgnoreCase)) {
+		string keepAll = WhyMyApplicationsMustStay(package, placementRows, myApplicationsIds, placed, unknown);
+		foreach (string bindingName in workplaceBindings) {
 			List<string> others = OtherRows(workplaceRows, bindingName, IdColumn, myApplicationsIds);
-			released.Add(Release(request, package, WorkplaceSchema, bindingName, inUse ?? (others.Count == 0
+			released.Add(Release(request, package, WorkplaceSchema, bindingName, keepAll ?? (others.Count == 0
 				? null
 				: $"it also ships workplace rows that are not '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
 					"so dropping it would drop them from the package too")));
 		}
-		foreach (string bindingName in grantBindings.Order(StringComparer.OrdinalIgnoreCase)) {
+		foreach (string bindingName in grantBindings) {
 			List<string> others = OtherRows(grantRows, bindingName, WorkplaceColumn, myApplicationsIds);
-			released.Add(Release(request, package, RoleGrantSchema, bindingName, inUse ?? (others.Count == 0
+			released.Add(Release(request, package, RoleGrantSchema, bindingName, keepAll ?? (others.Count == 0
 				? null
 				: $"it also ships grants that are not on '{MyApplicationsWorkplaceName}' ({string.Join(", ", others)}), " +
 					"so dropping it would drop them from the package too")));
@@ -881,37 +887,80 @@ internal sealed class WorkplacePlacementService(
 	}
 
 	/// <summary>
-	/// Why the package still needs <c>My applications</c>: the placements it ships that are still there, or whose
-	/// workplace cannot be read; null when it places nothing there.
+	/// Every row of every binding the package ships for <paramref name="schemaName"/>. A list that may be
+	/// incomplete, and a binding that cannot be read, are added to <paramref name="unknown"/>, never skipped silently.
 	/// </summary>
-	private string MyApplicationsStillInUse(WorkplacePlacementRequest request, PackageTargetResolution package,
-		HashSet<Guid> myApplicationsIds) {
+	private List<BoundRow> ReadPackageRows(WorkplacePlacementRequest request, PackageTargetResolution package,
+		string schemaName, List<string> unknown) {
+		List<BoundRow> rows = [];
+		BindingNameList names = repository.ListBindingNames(package.PackageUId, schemaName);
+		if (names.Incomplete is not null) {
+			unknown.Add(names.Incomplete);
+		}
+		foreach (string bindingName in names.Names) {
+			try {
+				rows.AddRange(ReadRows(request, package, bindingName).Select(row => new BoundRow(bindingName, row)));
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				unknown.Add($"binding {bindingName} could not be read: {ex.Message}");
+			}
+		}
+		return rows;
+	}
+
+	private static IEnumerable<string> UnreadableRows(List<BoundRow> rows, string column, string kind) =>
+		rows.Where(entry => BoundReference(entry.Row, column) is null)
+			.Select(entry => $"a {kind} row of binding {entry.Binding} has no readable {column}");
+
+	private static List<string> BindingsReferencing(List<BoundRow> rows, string column, HashSet<Guid> myApplicationsIds) =>
+		rows.Where(entry => BoundReference(entry.Row, column) is Guid id && myApplicationsIds.Contains(id))
+			.Select(entry => entry.Binding)
+			.Distinct(StringComparer.OrdinalIgnoreCase)
+			.Order(StringComparer.OrdinalIgnoreCase)
+			.ToList();
+
+	/// <summary>
+	/// Why the package's bindings to <c>My applications</c> must stay: the read is unknown, it does not show the row
+	/// this call placed in the target, or a placement the package ships is still in <c>My applications</c> or has a
+	/// workplace that cannot be read. Null only when the read is complete and confirms the package places nothing
+	/// there.
+	/// </summary>
+	private static string WhyMyApplicationsMustStay(PackageTargetResolution package, List<BoundRow> placementRows,
+		HashSet<Guid> myApplicationsIds, PlacedRow placed, List<string> unknown) {
+		List<string> reasons = [.. unknown];
+		bool confirmed = placed.Placement.BindingName is not null && placementRows.Exists(entry =>
+			string.Equals(entry.Binding, placed.Placement.BindingName, StringComparison.OrdinalIgnoreCase)
+			&& BoundReference(entry.Row, IdColumn) == placed.Placement.PlacementId
+			&& BoundReference(entry.Row, WorkplaceColumn) == placed.WorkplaceId);
+		if (!confirmed) {
+			reasons.Add($"the package's placements could not be confirmed: its bindings do not show placement " +
+				$"{placed.Placement.PlacementId} in the target workplace");
+		}
 		List<string> stillThere = [];
 		List<string> unreadable = [];
-		foreach (string bindingName in repository.FindBindingNames(package.PackageUId, SectionPlacementSchema)) {
-			foreach (IReadOnlyDictionary<string, string> row in ReadRows(request, package, bindingName)) {
-				string label = $"{bindingName} row {row.GetValueOrDefault(IdColumn)}";
-				Guid? workplaceId = BoundReference(row, WorkplaceColumn);
-				if (workplaceId is null) {
-					unreadable.Add(label);
-				}
-				else if (myApplicationsIds.Contains(workplaceId.Value)) {
-					stillThere.Add(label);
-				}
+		foreach (BoundRow entry in placementRows) {
+			string label = $"{entry.Binding} row {entry.Row.GetValueOrDefault(IdColumn)}";
+			Guid? workplaceId = BoundReference(entry.Row, WorkplaceColumn);
+			if (workplaceId is null) {
+				unreadable.Add(label);
+			}
+			else if (myApplicationsIds.Contains(workplaceId.Value)) {
+				stillThere.Add(label);
 			}
 		}
 		if (stillThere.Count > 0) {
-			return $"package '{package.PackageName}' still places a section in '{MyApplicationsWorkplaceName}' " +
-				$"({string.Join(", ", stillThere)}), so it still needs the workplace";
+			reasons.Add($"package '{package.PackageName}' still places a section in '{MyApplicationsWorkplaceName}' " +
+				$"({string.Join(", ", stillThere)}), so it still needs the workplace");
 		}
-		return unreadable.Count == 0
-			? null
-			: $"the workplace of placements the package ships could not be read ({string.Join(", ", unreadable)}), " +
-				$"so whether the package still uses '{MyApplicationsWorkplaceName}' is unknown";
+		if (unreadable.Count > 0) {
+			reasons.Add($"the workplace of placements the package ships could not be read ({string.Join(", ", unreadable)}), " +
+				$"so whether the package still uses '{MyApplicationsWorkplaceName}' is unknown");
+		}
+		return reasons.Count == 0 ? null : string.Join("; ", reasons);
 	}
 
-	private static List<string> OtherRows(List<(string Binding, IReadOnlyDictionary<string, string> Row)> rows,
-		string bindingName, string column, HashSet<Guid> myApplicationsIds) =>
+	private static List<string> OtherRows(List<BoundRow> rows, string bindingName, string column,
+		HashSet<Guid> myApplicationsIds) =>
 		rows.Where(entry => string.Equals(entry.Binding, bindingName, StringComparison.OrdinalIgnoreCase)
 				&& !(BoundReference(entry.Row, column) is Guid id && myApplicationsIds.Contains(id)))
 			.Select(entry => entry.Row.GetValueOrDefault(IdColumn) ?? "(no id)")
@@ -1075,6 +1124,12 @@ internal sealed class WorkplacePlacementService(
 
 	/// <summary>The client type a workplace is created with, and the requested type (null: platform default).</summary>
 	private sealed record WorkplaceKind(Guid ClientTypeId, Guid? TypeId);
+
+	/// <summary>One bound row and the binding that ships it.</summary>
+	private sealed record BoundRow(string Binding, IReadOnlyDictionary<string, string> Row);
+
+	/// <summary>The placement this call wrote and the workplace it is in: the positive proof a drop needs.</summary>
+	private sealed record PlacedRow(WorkplacePlacementSection Placement, Guid WorkplaceId);
 
 	private sealed record ReadBack(IReadOnlyList<WorkplaceJunctionRecord> Placements, int GrantCount);
 }

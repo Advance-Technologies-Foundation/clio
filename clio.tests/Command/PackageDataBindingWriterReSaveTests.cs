@@ -417,6 +417,43 @@ public sealed class PackageDataBindingWriterReSaveTests {
 		rows.Should().BeEmpty(because: "the site answered and the binding stores nothing");
 	}
 
+	[TestCase("""{"success":true,"items":{"Id":"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11"}}""", "an object")]
+	[TestCase("""{"success":true,"items":"{\"Id\":\"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11\"}"}""", "an object")]
+	[TestCase("""{"success":true,"items":7}""", "a number")]
+	[TestCase("""{"success":true,"items":true}""", "a boolean")]
+	[TestCase("""{"success":true,"items":null}""", "null")]
+	[TestCase("""{"success":true,"items":[7]}""", "a number")]
+	[Description("A confirmed read whose items are not a list of row objects throws and names the binding (APD-20804): read as no rows, it let a caller drop a binding the package still needs.")]
+	public void FetchBoundRows_ShouldThrow_WhenItemsHaveAnUnknownShape(string answer, string kind) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "rows of an unknown shape are unknown rows, not none")
+			.WithMessage($"*{BindingUId}*{kind}*", because: "the message names the binding and the shape it got");
+	}
+
+	[Test]
+	[Description("items holding text that is not JSON throws instead of a raw parser error.")]
+	public void FetchBoundRows_ShouldThrow_WhenItemsTextIsNotJson() {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true,"items":"not json"}""");
+
+		// Act
+		Action act = () => _sut.FetchBoundRows(BindingUId);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "unparsable rows are unknown rows")
+			.WithMessage($"*{BindingUId}*not JSON*", because: "the message names the binding and the problem");
+	}
+
 	private string[] PostBodies(string url) =>
 		_applicationClient.ReceivedCalls()
 			.Where(call => call.GetMethodInfo().Name == nameof(IApplicationClient.ExecutePostRequest)

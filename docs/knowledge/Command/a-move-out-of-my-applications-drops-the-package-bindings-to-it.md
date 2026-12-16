@@ -2,6 +2,8 @@
 description: with remove-from-my-applications, place-section-in-workplace drops the package's bindings to My applications and its role grants once the package places nothing there; the rows stay
 applies-to:
   - clio/Command/WorkplacePlacementService.cs
+  - clio/Command/WorkplaceRepository.cs
+  - clio/Command/PackageDataBindingWriter.cs
 ticket: APD-20804
 date: 2026-12-16
 ---
@@ -24,6 +26,16 @@ its administrator grant elsewhere. Removing only the binding is the narrowest ch
 **What breaks if you ignore it** — A binding is kept and named in `source-bindings` with its reason in
 three cases: the package still places a section in `My applications`; a placement's workplace cannot be read
 from its binding; the binding also ships rows that are not `My applications` or a grant on it. Dropping any of
-these would remove rows the package still needs from it. Without the flag nothing is looked at. The drop runs
+these would remove rows the package still needs from it. A drop also needs a complete, confirmed read, and every
+gap keeps both bindings with the reason named:
+- a binding list with a nameless row, or one that fills the select's row limit (`ListBindingNames`; the
+  write path's `FindBindingNames` still skips nameless rows);
+- a binding that cannot be read;
+- a row whose workplace cannot be read;
+- package placements that do not show the row this call just placed in the target (the positive proof).
+
+The shared reader fails closed too. A `GetBoundSchemaData` answer whose `items` is not a list of row objects, and
+a confirmed select without `rows`, throw instead of reading as "no rows". The confirmed empty shapes stay empty:
+no `items`, `[]`, `"[]"` and an empty string. Without the flag nothing is looked at. The drop runs
 after the placement's read-back, so a placement that did not land never costs the package its bindings, and a
 failed drop is reported in `written` like any other write; a re-run finishes it.

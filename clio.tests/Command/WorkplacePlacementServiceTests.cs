@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using Clio.Command;
 using Clio.Common;
+using Clio.Package;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -1134,6 +1135,114 @@ public sealed class WorkplacePlacementServiceTests {
 			because: "the re-run finishes the release");
 	}
 
+	[Test]
+	[Description("When one placement binding of the package cannot be read after others were, nothing is dropped: an unknown read never counts as 'nothing left in My applications' (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenAPlacementBindingCannotBeRead() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SeedOtherSectionInMyApplications();
+		_env.FailReadOfBinding = "SysModuleInWorkplace_UsrInvoices";
+		_env.OddReadsFrom = 2;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains("SysModuleInWorkplace_UsrInvoices could not be read"),
+			because: "both bindings are kept and the unreadable binding is named");
+		_env.DeletedBindings.Should().BeEmpty(because: "an unknown read must keep both bindings");
+		_env.Bindings.Should().ContainKeys([WorkplacePlacementService.MyApplicationsBindingName,
+			FakeEnvironment.MyApplicationsGrantBindingName], because: "both bindings stay in the package");
+	}
+
+	// The moved placement's binding answered by the real reader: odd shapes fail the read; a confirmed empty read
+	// parses but cannot show the moved row.
+	[TestCase("""{"success":true,"items":{"Id":"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11"}}""")]
+	[TestCase("""{"success":true,"items":"{\"Id\":\"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11\"}"}""")]
+	[TestCase("""{"success":true,"items":7}""")]
+	[TestCase("""{"success":true,"items":null}""")]
+	[TestCase("""{"success":true,"items":["x"]}""")]
+	[TestCase("""{"success":true,"items":"not json"}""")]
+	[TestCase("""{"success":true,"items":[]}""")]
+	[TestCase("""{"success":true}""")]
+	[Description("A placement read the real reader cannot confirm keeps both bindings with zero drops (APD-20804): an odd items shape fails the read, and an empty one does not show the moved row.")]
+	public void Place_ShouldDropNothing_WhenTheRealReaderCannotConfirmThePlacements(string siteAnswer) {
+		foreach (int oddReadsFrom in new[] { 2, 1 }) {
+			// Arrange
+			SetUp();
+			_env.ExpectBindingDrops = false;
+			_env.SeedMyApplicationsPlacement(bindInPackage: true);
+			_env.SeedMyApplicationsBindings();
+			_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+			_env.OddReadsFrom = oddReadsFrom;
+
+			// Act
+			WorkplacePlacementResult result = _sut.Place(Request());
+
+			// Assert
+			_env.DeletedBindings.Should().BeEmpty(because: $"zero DeleteBinding calls (answer from read {oddReadsFrom})");
+			if (oddReadsFrom == 2) {
+				// Only the release's read gets the answer: the move lands and both bindings are kept, named.
+				result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+				result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+					binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+					because: "nothing may be dropped on a read that is not confirmed");
+			}
+			else if (result.Error is null) {
+				// Every read gets it: a confirmed empty read lets the move rebind its row, then cannot confirm it.
+				result.SourceBindings.Should().OnlyContain(
+					binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+					because: "nothing may be dropped on a read that is not confirmed");
+			}
+			else {
+				// An odd shape fails the move's own read of its placement binding: the call stops, nothing is dropped.
+				result.Error.Should().Contain("GetBoundSchemaData", because: "the unreadable binding read is named");
+			}
+		}
+	}
+
+	[TestCase("SysModuleInWorkplace")]
+	[TestCase("SysWorkplace")]
+	[TestCase("SysAdminUnitInWorkplace")]
+	[Description("A binding list that may be incomplete (a nameless row, or the row limit reached) keeps both bindings and names why (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenABindingListIsIncomplete(string schema) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.IncompleteLists[schema] = $"1 of the package's {schema} bindings came back without a name";
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept && binding.Reason.Contains("without a name"),
+			because: "an incomplete list is an unknown read, and the reason says so");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("A grant row whose workplace cannot be read makes the read unknown, so both bindings are kept (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenAGrantRowHasNoReadableWorkplace() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.Bindings[FakeEnvironment.MyApplicationsGrantBindingName].Rows[Guid.NewGuid()] =
+			new() { ["Id"] = Guid.NewGuid().ToString(), ["SysWorkplace"] = "" };
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().OnlyContain(binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "a grant whose workplace is unknown may be one on My applications");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
@@ -1159,6 +1268,21 @@ public sealed class WorkplacePlacementServiceTests {
 		internal bool FailDeleteBinding { get; set; }
 		internal List<string> DeletedBindings { get; } = [];
 		internal bool ExpectBindingDrops { get; set; }
+		internal string FailReadOfBinding { get; set; }
+
+		/// <summary>
+		/// The read of a binding from which <see cref="FailReadOfBinding"/> and <see cref="SiteAnswers"/> apply: 1 for
+		/// every read, 2 to let the move's own read pass and hit only the release's read after it.
+		/// </summary>
+		internal int OddReadsFrom { get; set; } = 1;
+		private readonly Dictionary<string, int> _readCounts = new(StringComparer.OrdinalIgnoreCase);
+		internal Dictionary<string, string> IncompleteLists { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// Binding name -> the raw GetBoundSchemaData answer the site gives for it, parsed by the real
+		/// <see cref="PackageDataBindingWriter"/> instead of the fake's own rows.
+		/// </summary>
+		internal Dictionary<string, string> SiteAnswers { get; } = new(StringComparer.OrdinalIgnoreCase);
 		internal static readonly Guid SystemAdministratorsId = Guid.NewGuid();
 		internal List<string> ReadBindingPackages { get; } = [];
 		internal Dictionary<string, int> FindWorkplacesCalls { get; } = [];
@@ -1291,6 +1415,9 @@ public sealed class WorkplacePlacementServiceTests {
 		public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) =>
 			Bindings.Where(b => b.Value.Schema == entitySchemaName).Select(b => b.Key).ToList();
 
+		public BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName) =>
+			new(FindBindingNames(packageUId, entitySchemaName), IncompleteLists.GetValueOrDefault(entitySchemaName));
+
 		public DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options) =>
 			throw new NotSupportedException();
 
@@ -1369,8 +1496,33 @@ public sealed class WorkplacePlacementServiceTests {
 			return rows;
 		}
 
+		private static BoundBindingProjection ReadThroughTheRealReader(string bindingName, string answer) {
+			IApplicationClient client = Substitute.For<IApplicationClient>();
+			client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+				.Returns(answer);
+			IServiceUrlBuilder urls = Substitute.For<IServiceUrlBuilder>();
+			urls.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/GetBoundSchemaData");
+			PackageDataBindingWriter reader = new(client, urls, Substitute.For<IPackageTargetResolver>(),
+				Substitute.For<IDataBindingSchemaClient>(), Substitute.For<IFileDesignModeStateReader>(),
+				Substitute.For<ILogger>());
+			List<IReadOnlyDictionary<string, string>> rows = reader.FetchBoundRows(Guid.NewGuid())
+				.Select(row => (IReadOnlyDictionary<string, string>)row.ToDictionary(pair => pair.Key,
+					pair => pair.Value?.ToString() ?? string.Empty))
+				.ToList();
+			return new BoundBindingProjection(bindingName, "SysModuleInWorkplace", Guid.NewGuid(), rows);
+		}
+
 		public BoundBindingProjection ReadBinding(ReadDataBindingDbOptions options) {
 			ReadBindingPackages.Add(options.PackageName);
+			int read = _readCounts[options.BindingName] = _readCounts.GetValueOrDefault(options.BindingName) + 1;
+			bool odd = read >= OddReadsFrom;
+			if (odd && SiteAnswers.TryGetValue(options.BindingName, out string answer)) {
+				return ReadThroughTheRealReader(options.BindingName, answer);
+			}
+			if (odd && string.Equals(options.BindingName, FailReadOfBinding, StringComparison.OrdinalIgnoreCase)) {
+				throw new InvalidOperationException(
+					$"Reading the rows of data binding {options.BindingName} (GetBoundSchemaData) failed: 'items' is an object.");
+			}
 			var binding = options.PackageName == OtherPackage && OtherPackageBindings.ContainsKey(options.BindingName)
 				? OtherPackageBindings[options.BindingName]
 				: Bindings[options.BindingName];
