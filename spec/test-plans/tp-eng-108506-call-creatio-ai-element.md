@@ -35,8 +35,8 @@ Run: `dotnet test clio.tests/clio.tests.csproj -f net10.0 --filter "TestCategory
 
 Class `CallCreatioAiElementToolE2ETests`; TC-I-07 in `ListUserTasksToolE2ETests` (hermetic). Every stand case skips
 with an explicit reason on a stand without CrtCopilot (`ExecuteIntentUserTask`). The Sub-agents the cases call are
-their own fixtures, created through the Creatio.ai designer service on first use, reused afterwards, and re-saved
-when the stand holds one with another type, Where to use, status or parameters (`CallCreatioAiSubAgentFixtures`):
+their own fixtures, created through the Creatio.ai designer service on first use and reused afterwards
+(`CallCreatioAiSubAgentFixtures`):
 `UsrClioE2eSubAgentRecords` (Workflows, Active, a collection and a text input), `UsrClioE2eSubAgentAddress`
 (Workflows, Active, with outputs, for TC-I-04), `UsrClioE2eSubAgentChat` (Prompt agents, Deactivated so the chat never
 offers it, for TC-I-02), `UsrClioE2eSubAgentOff` (Workflows, Deactivated, for TC-I-02),
@@ -49,9 +49,9 @@ builds its own processes and removes them in `finally`; the fixture Sub-agents a
 | ID | What |
 |---|---|
 | TC-I-01 | Read data collection -> callCreatioAi with the collection and a text input mapped -> conditional flow on `ExecutedSuccessfully` to a Formula reading the element's `ResponseText`, and a default flow; describe reads the block and the Formula's reference to the output; replaying the described block changes nothing |
-| TC-I-02 | An unknown Sub-agent (candidates listed, the closest names first: `UsrClioE2eNoSuchRecordsAgent` lists the records fixture first), a Prompt-agents skill (Where to use is Prompt agents, chat only) (the wrong-mode reason among the failing conditions) and a deactivated Workflows-mode Sub-agent (inactive) are refused; nothing created |
+| TC-I-02 | An unknown Sub-agent (candidates listed, the closest names first: `UsrClioE2eNoSuchRecordsAgent` lists the records fixture first), a Prompt-agents skill (refused as "Where to use is Prompt agents (chat only)", among the failing conditions) and a deactivated Workflows-mode Sub-agent (inactive) are refused; nothing created |
 | TC-I-03 | Collection mapping refusals; nothing created |
-| TC-I-04 | Retarget guard (a reader of a removed parameter), same-agent no-op, `resync: true`; describe round trip |
+| TC-I-04 | Retarget guard (a reader of a removed parameter; the refusal names only the read output), same-agent no-op, `resync: true`; a retarget whose removed outputs nobody reads reports the switch notice (removed parameters, the lost FullAddress mapping, the new inputs to map); describe round trip |
 | TC-I-05 | validate-process-graph accepts the described graph, no UNKNOWN for `callcreatioai` |
 | TC-I-06 | `setFlowResults` by code and by en-US alias; describe returns codes; a code outside the 8 is refused |
 | TC-I-07 | list-user-tasks description refuses `ExecuteIntentUserTask` on the generic route (hermetic) |
@@ -59,7 +59,7 @@ builds its own processes and removes them in `finally`; the fixture Sub-agents a
 | TC-I-09 | Run case under `McpE2E:AllowDestructiveMcpTests`: the element completes on a success or a failure branch; skipped when it stays waiting (no AI service) |
 | TC-I-10 | `files` from a Process file output and a File process parameter; describe shows `Files1` and `Files2`; re-sync keeps them; a `value` entry is refused |
 | TC-I-11 | modify-business-process-as-new-version with a `setElement` that sends the described `creatioAi` block back: the version is saved in Custom and its element describes back with the same block |
-| TC-I-12 | A caption shared by the records fixture and its deactivated twin selects the one callable Sub-agent (CrtProcessBuilder 1.6.6.270+) |
+| TC-I-12 | A caption shared by the records fixture and its deactivated twin selects the one callable Sub-agent (CrtProcessBuilder 1.6.6.270+), with a notice naming its code (1.6.6.272+) |
 | TC-I-13 | The In-development fixture: where the site has no `CanDevelopAISkills` operation (no `SysAdminOperation` row) the build is refused saying so; where it has one, the build is refused saying the user lacks it, or lands with the In-development notice; nothing created on a refusal (1.6.6.270+) |
 
 ## Manual QA

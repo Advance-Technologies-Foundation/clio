@@ -64,7 +64,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 	/// cases instead of Ignoring them. Raise it with that floor or when a case starts asserting newer package
 	/// behaviour, not on every rebundle.
 	/// </summary>
-	private const string MinimumPackageVersion = "1.6.6.270";
+	private const string MinimumPackageVersion = "1.6.6.272";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	private const string Subject = "Call Creatio.ai element";
@@ -92,6 +92,15 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	/// <summary>A second Workflows-mode fixture Sub-agent, with a text input and text outputs.</summary>
 	private const string AddressAgent = CallCreatioAiSubAgentFixtures.AddressAgent;
+
+	/// <summary>The text input of <see cref="AddressAgent"/>.</summary>
+	private const string AddressInput = CallCreatioAiSubAgentFixtures.AddressInput;
+
+	/// <summary>The en-US caption <see cref="WorkflowsAgent"/> shares with its deactivated twin.</summary>
+	private const string SharedCaption = CallCreatioAiSubAgentFixtures.RecordsCaption;
+
+	/// <summary>An In-development Workflows-mode fixture Sub-agent.</summary>
+	private const string DevelopmentAgent = CallCreatioAiSubAgentFixtures.DevelopmentAgent;
 
 	/// <summary>The designer-built fixture of the parity case.</summary>
 	private const string DesignerFixtureName = "UsrCallCreatioAiDesignerFixture";
@@ -187,18 +196,17 @@ public sealed class CallCreatioAiElementToolE2ETests {
 
 	// The refusals are the package's own wording (CallCreatioAiAgentResolver); each case asserts only what the caller
 	// needs: the name sent and where to go instead.
-	// The list puts the closest names first: the fixtures share every word of the sent name but "No" and "Such".
 	// The sent name shares five words with the records fixture (code and caption) and four with the address fixture, so
 	// the records fixture is listed first; a list in code order would start with the address fixture.
 	[TestCase("UsrClioE2eNoSuchRecordsAgent", new[] { "no Sub-agent matches 'UsrClioE2eNoSuchRecordsAgent'",
-		"Sub-agents a process may call: " + CallCreatioAiSubAgentFixtures.RecordsAgent + " (" }, TestName = "Unknown Sub-agent")]
+		"Sub-agents a process may call: " + WorkflowsAgent + " (" }, TestName = "Unknown Sub-agent")]
 	// The Prompt-agents fixture is also deactivated (so the chat never routes to it), and the refusal names every
 	// failing condition: the case asserts the mode reason is among them, not that it is the only one.
 	[TestCase(PromptAgentsSkill, new[] { "'" + PromptAgentsSkill + "' cannot be called from a process",
 		"its Where to use is Prompt agents (chat only)", "set Where to use = Workflows" }, TestName = "Prompt-agents skill")]
 	[TestCase(InactiveAgent, new[] { "'" + InactiveAgent + "' cannot be called from a process", "it is deactivated - activate it" },
 		TestName = "Deactivated Sub-agent")]
-	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, the closest names first; the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused naming its Where to use (Chat, not Workflows) among the failing conditions; and the deactivated Workflows-mode fixture UsrClioE2eSubAgentOff is refused because it is deactivated. Nothing is created in any case: describe of the process name answers that it was not found.")]
+	[Description("TC-I-02: an unknown Sub-agent is refused listing the Sub-agents a process may call, the closest names first; the Prompt-agents fixture skill UsrClioE2eSubAgentChat is refused naming its Where to use (Prompt agents, not Workflows) among the failing conditions; and the deactivated Workflows-mode fixture UsrClioE2eSubAgentOff is refused because it is deactivated. Nothing is created in any case: describe of the process name answers that it was not found.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process refuses a Sub-agent a process cannot call and creates nothing")]
 	public async Task CreateBusinessProcess_Should_RefuseAnUncallableSubAgent_AndCreateNothing(string agent,
@@ -277,7 +285,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		try {
 			string processName = NewProcessName("Caption");
 			string descriptor = LinearDescriptor(processName, "[]",
-				AiElementJson("Ai1", $$"""{ "agent": "{{CallCreatioAiSubAgentFixtures.RecordsCaption}}" }"""), "[]");
+				AiElementJson("Ai1", $$"""{ "agent": "{{SharedCaption}}" }"""), "[]");
 
 			// Act
 			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
@@ -286,6 +294,9 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			ShouldHaveLanded(callResult, "one Sub-agent of the shared caption can be called, so the caption names it");
 			JsonObject block = AiBlock(Element(await DescribeGraphAsync(context, processName), "Ai1"));
 			Text(block, "agent").Should().Be(WorkflowsAgent, because: "the callable Sub-agent was selected, not its twin");
+			WarningText(callResult).Should().Contain(
+				$"the caption '{SharedCaption}' is shared by 2 Sub-agents; selected '{WorkflowsAgent}', the only one a process may call",
+				because: "the caption alone did not name the Sub-agent, so the build names the code it took");
 		} finally {
 			await TimerStartE2ESupport.DeleteProcessesAsync(context, created);
 		}
@@ -303,7 +314,7 @@ public sealed class CallCreatioAiElementToolE2ETests {
 		try {
 			string processName = NewProcessName("Dev");
 			string descriptor = LinearDescriptor(processName, "[]",
-				AiElementJson("Ai1", $$"""{ "agent": "{{CallCreatioAiSubAgentFixtures.DevelopmentAgent}}" }"""), "[]");
+				AiElementJson("Ai1", $$"""{ "agent": "{{DevelopmentAgent}}" }"""), "[]");
 
 			// Act
 			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
@@ -403,10 +414,12 @@ public sealed class CallCreatioAiElementToolE2ETests {
 			ShouldHaveLanded(retarget, "a retarget whose removed outputs nobody reads is an ordinary setElement");
 			WarningText(retarget).Should().Contain(
 					$"Call Creatio.ai element 'Ai2' was switched to the Sub-agent '{WorkflowsAgent}': removed the input(s) "
-					+ $"FullAddress and the output(s) ",
+					+ $"{AddressInput} and the output(s) ",
 					because: "a switch reports the parameters it removed")
-				.And.Contain("the value (mapping or constant) of FullAddress is gone with it",
-					because: "the input's mapping was removed with it");
+				.And.Contain($"the value (mapping or constant) of {AddressInput} is gone with it",
+					because: "the input's mapping was removed with it")
+				.And.Contain($"Map the new input(s) {CollectionInput}",
+					because: "the switch names the inputs the new Sub-agent adds, which need a mapping");
 			ShouldHaveLanded(remapped, "a mapping onto an input the retarget generated is an ordinary addMapping");
 			Text(second, "agent").Should().Be(WorkflowsAgent, because: "the retarget landed");
 			Strings(second, "outputs").Should().BeEquivalentTo(FixedOutputs,

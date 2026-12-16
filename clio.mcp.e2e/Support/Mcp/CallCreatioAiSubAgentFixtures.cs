@@ -149,8 +149,9 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Creates every fixture Sub-agent the stand does not carry yet, in the <c>Custom</c> package, and re-saves every
-	/// one whose type, Where to use, status or parameters (name or data value type) differ from the fixture's. Fails the test with the designer
-	/// method and its answer when a fixture can be neither created nor re-saved.
+	/// one whose type, Where to use, status, en-US caption or parameters (name or data value type) differ from the
+	/// fixture's. Fails the test with the designer method and its answer when a fixture can be neither created nor
+	/// re-saved.
 	/// </summary>
 	internal static async Task EnsureAsync(ProcessDesignerArrangeContext context) {
 		if (EnsuredEnvironments.Contains(context.EnvironmentName)) {
@@ -222,8 +223,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 
 	/// <summary>
 	/// Reads the stored fixture through the designer and re-saves it with the fixture's values when its type, Where to
-	/// use, status or parameters (name or data value type) differ; fails naming what is stored when it still differs
-	/// afterwards.
+	/// use, status, en-US caption or parameters (name or data value type) differ; fails naming what is stored when it
+	/// still differs afterwards.
 	/// </summary>
 	private static async Task AlignAsync(DesignerCaller designer, string schemaUId, SubAgentFixture fixture) {
 		JsonObject stored = await ReadSchemaAsync(designer, schemaUId, fixture);
@@ -236,7 +237,8 @@ internal static class CallCreatioAiSubAgentFixtures {
 		// A failed re-save is accepted when the fixture is aligned now: a concurrent run re-saved it first.
 		string? mismatch = Mismatch(await ReadSchemaAsync(designer, schemaUId, fixture), fixture);
 		mismatch.Should().BeNull(because: $"the fixture {fixture.Code} on the stand must be a {SkillType} with Where to "
-			+ $"use {fixture.Mode}, status {fixture.Status} and its own parameters, and re-saving it did not make it so; "
+			+ $"use {fixture.Mode}, status {fixture.Status}, its en-US caption and its own parameters, and re-saving it did "
+			+ "not make it so; "
 			+ saved.Describe());
 	}
 
