@@ -1889,6 +1889,61 @@ public sealed class PageUpdateToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Test]
+	[Description("An append saves the module import its handler uses through the real MCP server and Creatio save path.")]
+	[AllureTag(ToolName)]
+	[AllureName("update-page append saves the fragment's module import")]
+	[AllureDescription("Uses the real clio MCP server and a dedicated Creatio sandbox to append a handler that calls sdk together with its SCHEMA_DEPS and SCHEMA_ARGS import, then reads the page back and proves the import is stored. The original page body is restored in cleanup.")]
+	public async Task PageUpdateTool_Should_Persist_Module_Import_Through_Append() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive import append regression test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		const string savePage = "McpServer_FormPage";
+		string fragment = HandlersFragment(
+				"{ request: \"usr.ClioE2EImport\", handler: async (request, next) => { "
+				+ "await sdk.HandlerChainService.instance.process(request); return next?.handle(request); } }")
+			.Replace("/**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/", "/**SCHEMA_DEPS*/[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/")
+			.Replace("/**SCHEMA_ARGS*//**SCHEMA_ARGS*/", "/**SCHEMA_ARGS*/sdk/**SCHEMA_ARGS*/");
+		string outputDirectory = Directory.CreateTempSubdirectory("clio-e2e-import-append-").FullName;
+		string? originalBody = null;
+		try {
+			PageGetResponse original = await GetPageAsync(arrangeContext, savePage, environmentName, outputDirectory);
+			original.Success.Should().BeTrue(
+				because: $"get-page must load the seeded page before the append regression. Error: {original.Error}");
+			originalBody = await File.ReadAllTextAsync(original.Files.BodyFile);
+
+			// Act
+			PageUpdateResponse saveResponse = await UpdatePageAsync(
+				arrangeContext, savePage, fragment, environmentName, outputDirectory, mode: "append");
+			PageGetResponse readBack = await GetPageAsync(arrangeContext, savePage, environmentName, outputDirectory);
+
+			// Assert
+			saveResponse.Success.Should().BeTrue(
+				because: $"append must save the handler together with its import. Error: {saveResponse.Error}");
+			readBack.Success.Should().BeTrue(
+				because: $"get-page must read the saved page back from Creatio. Error: {readBack.Error}");
+			string readBackBody = await File.ReadAllTextAsync(readBack.Files.BodyFile);
+			readBackBody.Should().MatchRegex(
+				@"/\*\*SCHEMA_DEPS\*/[^/]*@creatio-devkit/common[\s\S]*?/\*\*SCHEMA_DEPS\*/",
+				because: "the stored page must load the module the appended handler uses");
+			readBackBody.Should().MatchRegex(@"/\*\*SCHEMA_ARGS\*/[^/]*\bsdk\b[^/]*/\*\*SCHEMA_ARGS\*/",
+				because: "the stored page must bind that module to the alias the handler calls");
+		} finally {
+			if (!string.IsNullOrWhiteSpace(originalBody)) {
+				PageUpdateResponse restore = await UpdatePageAsync(
+					arrangeContext, savePage, originalBody, environmentName, outputDirectory, force: true);
+				restore.Success.Should().BeTrue(
+					because: $"the E2E test must restore the seeded page body. Error: {restore.Error}");
+			}
+			TryDeleteDirectory(outputDirectory);
+		}
+	}
+
+	[Test]
 	[Description("ENG-104715 / GitHub #1827: an append that re-saves a handler keeps it at its position in SCHEMA_HANDLERS through the real MCP server and Creatio save path.")]
 	[AllureTag(ToolName)]
 	[AllureName("update-page append replaces a handler in place")]

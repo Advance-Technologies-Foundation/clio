@@ -209,11 +209,10 @@ internal static class PageBodyMerger {
 	/// </summary>
 	/// <remarks>
 	/// Each section is merged only when its marker pair already exists in <paramref name="currentBody"/>.
-	/// If <paramref name="currentBody"/> pre-dates a section (e.g. an older page schema without a
-	/// <c>SCHEMA_CONVERTERS</c> or <c>SCHEMA_VALIDATORS</c> block), the computed merge result for that
-	/// section is silently discarded and the body is returned unchanged for that section. To add a new
-	/// section to an older page, first manually insert the empty marker pair into the body, then call
-	/// <c>Merge</c> with the desired content.
+	/// Without the pair, content the fragment brings for that section fails the merge; for
+	/// <c>SCHEMA_VIEW_CONFIG_DIFF</c> it is discarded and reported by
+	/// <see cref="PageAppendProjection.ViewConfigDiffApplied"/>. The module imports (<c>SCHEMA_DEPS</c> and
+	/// <c>SCHEMA_ARGS</c>) merge by module name, see <see cref="PageModuleImportMerger"/>.
 	/// </remarks>
 	/// <param name="currentBody">The schema body currently stored on the server.</param>
 	/// <param name="incomingBody">The fragment the caller wants merged into it.</param>
@@ -333,34 +332,18 @@ internal static class PageBodyMerger {
 		result = ReplaceSectionOrThrow(result, "SCHEMA_HANDLERS", mergedHandlers, !IsEmptyRawSection(incomingHandlers));
 		result = ReplaceSectionOrThrow(result, "SCHEMA_CONVERTERS", mergedConverters, !IsEmptyRawSection(incomingConverters));
 		result = ReplaceSectionOrThrow(result, "SCHEMA_VALIDATORS", mergedValidators, !IsEmptyRawSection(incomingValidators));
-		return result;
+		return MergeModuleImports(result, incomingBody);
 	}
 
-	/// <summary>
-	/// Copies the incoming body's <c>SCHEMA_DEPS</c> and <c>SCHEMA_ARGS</c> pairs into an empty web scaffold.
-	/// </summary>
-	/// <remarks>
-	/// GH-1839: an append against an empty stored body merges into an empty scaffold whose deps and args are
-	/// empty, and the section merge never touches those two pairs. A complete body appended there would keep its
-	/// handlers but lose the <c>define()</c> dependencies and the <c>sdk</c> parameter they call, so the
-	/// handlers fail at runtime. Only non-empty incoming pairs are carried; a section-only fragment leaves the
-	/// scaffold as it is.
-	/// </remarks>
-	/// <param name="scaffoldBody">The empty web body the fragment is merged into.</param>
-	/// <param name="incomingBody">The append fragment.</param>
-	/// <returns>The scaffold with the fragment's deps and args, when it has them.</returns>
-	internal static string AdoptSchemaHeader(string scaffoldBody, string incomingBody) {
-		if (string.IsNullOrWhiteSpace(incomingBody)) {
-			return scaffoldBody;
+	private static string MergeModuleImports(string body, string incomingBody) {
+		if (!PageModuleImportMerger.TryMerge(
+				ReadRawSection(body, "SCHEMA_DEPS"), ReadRawSection(body, "SCHEMA_ARGS"),
+				ReadRawSection(incomingBody, "SCHEMA_DEPS"), ReadRawSection(incomingBody, "SCHEMA_ARGS"),
+				out string mergedDeps, out string mergedArgs)) {
+			return body;
 		}
-		string result = scaffoldBody;
-		foreach (string marker in new[] { "SCHEMA_DEPS", "SCHEMA_ARGS" }) {
-			string incomingSection = ReadRawSection(incomingBody, marker);
-			if (!string.IsNullOrWhiteSpace(incomingSection)) {
-				result = ReplaceSection(result, marker, incomingSection);
-			}
-		}
-		return result;
+		string result = ReplaceSectionOrThrow(body, "SCHEMA_DEPS", mergedDeps, true);
+		return ReplaceSectionOrThrow(result, "SCHEMA_ARGS", mergedArgs, true);
 	}
 
 	/// <summary>
@@ -906,9 +889,6 @@ internal static class PageBodyMerger {
 	private static string ReadRawSection(string body, string marker) {
 		return PageSchemaSectionReader.TryRead(body, out string content, marker) ? content.Trim() : null;
 	}
-
-	private static string ReplaceSection(string body, string marker, string newContent) =>
-		ReplaceSection(body, marker, newContent, out _);
 
 	/// <summary>
 	/// Replaces one marker-pair section, reporting whether the pair was actually there.

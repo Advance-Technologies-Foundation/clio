@@ -369,17 +369,20 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 			because: "the projection reports the modelConfigDiff operations the fragment appended");
 	}
 
-	[Test]
-	[Description("A complete body appended onto an empty stored body keeps its define() dependencies and arguments (GH-1839).")]
-	public void TryUpdatePage_ShouldKeepSchemaDepsAndArgs_WhenCompleteBodyIsAppendedToEmptyServerBody() {
-		// Arrange — handlers that call sdk.* need both the dependency and the sdk parameter; the empty scaffold
-		// has neither, and the section merge does not touch those two pairs.
-		StubCurrentBody(string.Empty);
-		string incomingBody = WebBody("[]")
+	private static string WebBodyWithImport(string alias) =>
+		WebBody("[]")
 			.Replace("/**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/", "/**SCHEMA_DEPS*/[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/")
-			.Replace("/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/", "/**SCHEMA_ARGS*/(sdk)/**SCHEMA_ARGS*/")
+			.Replace("/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/", "/**SCHEMA_ARGS*/(" + alias + ")/**SCHEMA_ARGS*/")
 			.Replace("/**SCHEMA_HANDLERS*/[]/**SCHEMA_HANDLERS*/",
-				"/**SCHEMA_HANDLERS*/[{request: \"crt.HandleViewModelInitRequest\", handler: async (request, next) => { await sdk.HandlerChainService.instance.process(request); return next?.handle(request); }}]/**SCHEMA_HANDLERS*/");
+				"/**SCHEMA_HANDLERS*/[{request: \"usr.ShowDialogRequest\", handler: async (request, next) => { await " + alias
+				+ ".HandlerChainService.instance.process(request); return next?.handle(request); }}]/**SCHEMA_HANDLERS*/");
+
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("An append onto a page without imports, stored with a blank or an empty body, saves the dependency and the argument the fragment's handlers call.")]
+	public void TryUpdatePage_ShouldSaveTheFragmentImports_WhenThePageHasNone(bool storedBodyIsEmpty) {
+		// Arrange
+		StubCurrentBody(storedBodyIsEmpty ? string.Empty : WebBody("[]"));
 		string savedPayload = null;
 		_applicationClient.ExecutePostRequest(
 				SaveSchemaUrl, Arg.Do<string>(payload => savedPayload = payload),
@@ -388,18 +391,40 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 
 		// Act
 		bool result = _command.TryUpdatePage(
-			new PageUpdateOptions { SchemaName = SchemaName, Body = incomingBody, Mode = "append" },
+			new PageUpdateOptions { SchemaName = SchemaName, Body = WebBodyWithImport("sdk"), Mode = "append" },
 			out PageUpdateResponse response);
 
 		// Assert
 		result.Should().BeTrue(because: response.Error);
 		string savedBody = Newtonsoft.Json.Linq.JObject.Parse(savedPayload)["body"]!.ToString();
 		savedBody.Should().Contain("/**SCHEMA_DEPS*/[\"@creatio-devkit/common\"]/**SCHEMA_DEPS*/",
-			because: "the handlers depend on the module the complete body declares");
+			because: "the saved handler uses the module the fragment declares");
 		savedBody.Should().Contain("/**SCHEMA_ARGS*/(sdk)/**SCHEMA_ARGS*/",
-			because: "without the sdk parameter the appended handler throws a ReferenceError at runtime");
-		savedBody.Should().Contain("crt.HandleViewModelInitRequest",
-			because: "the handler itself is merged into the empty page");
+			because: "without the argument the saved handler throws a ReferenceError at runtime");
+		savedBody.Should().Contain("usr.ShowDialogRequest", because: "the handler itself is merged into the page");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("An import that contradicts the page fails the append dry run and the save alike, and writes nothing.")]
+	public void TryUpdatePage_ShouldFailWithoutSaving_WhenTheFragmentImportContradictsThePage(bool dryRun) {
+		// Arrange
+		StubCurrentBody(WebBodyWithImport("sdk"));
+
+		// Act
+		bool result = _command.TryUpdatePage(
+			new PageUpdateOptions {
+				SchemaName = SchemaName, Body = WebBodyWithImport("devkit"), Mode = "append", DryRun = dryRun
+			},
+			out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the appended handler would call an alias the page does not declare");
+		response.Error.Should().Contain("@creatio-devkit/common").And.Contain("'sdk'").And.Contain("'devkit'",
+			because: "the caller must see which alias to use");
+		response.Error.Should().NotContain("marker pairs",
+			because: "the fragment's markers are valid, so a marker hint would point at the wrong correction");
+		AssertNothingWasSaved();
 	}
 
 	[Test]

@@ -331,6 +331,11 @@ DESCRIPTION
     incoming wins. The merged web body is rejected when a custom
     validator reference lacks a matching SCHEMA_VALIDATORS declaration;
     built-in crt.* validators need no local entry.
+    SCHEMA_DEPS and SCHEMA_ARGS merge as a union by module name: a module
+    the page does not import is added with its matching argument. The append
+    is rejected when one module gets two aliases, one alias names two modules,
+    or the imports cannot be read. A fragment with only imports is rejected
+    as empty.
     Preserved is not the same as applied, and this is not specific to append - it
     is how the platform differ resolves any final body, so a hand-authored
     --mode replace body produces it too. Operations run in whole GROUPS in a fixed
