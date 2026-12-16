@@ -5634,5 +5634,17 @@ stories:
     prd: spec/prd/spec-sys-setting-delete.md
     adr: spec/adr/adr-sys-setting-delete.md
     test_plan: spec/test-plans/tp-sys-setting-delete.md
+  # --- eng-110188-sub-agent-authoring (ENG-110188 AI Toolkit: create and configure a Creatio.ai Sub-agent) - added 2026-12-15 ---
+  - id: story-eng-110188-sub-agent-authoring-1
+    title: "Create and change a Workflows-mode Creatio.ai Sub-agent"
+    feature: "eng-110188-sub-agent-authoring"
+    repo: "clio + clio-knowledge"
+    size: L
+    status: review
+    jira: ENG-110188
+    file: spec/stories/story-eng-110188-sub-agent-authoring-1.md
+    prd: spec/prd/spec-eng-110188-sub-agent-authoring.md
+    adr: spec/adr/adr-eng-110188-sub-agent-authoring.md
+    test_plan: spec/test-plans/tp-eng-110188-sub-agent-authoring.md
     depends_on: []
     blocks: []

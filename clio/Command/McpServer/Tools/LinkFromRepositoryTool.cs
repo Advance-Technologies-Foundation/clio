@@ -41,7 +41,7 @@ public class LinkFromRepositoryTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Links repository package content into a Creatio environment package directory resolved by registered environment name. Not supported under credential passthrough.")]
+	[Description("Links repository packages by environment. The content goes into the Creatio environment package directory resolved by registered environment name. Not supported under credential passthrough.")]
 	public CommandExecutionResult LinkFromRepositoryByEnvironment(
 		[Description("Path to the package repository folder")] [Required] string repoPath,
 		[Description("Packages to link: `*` for all packages or a comma-separated package list")] [Required] string packages,
@@ -88,7 +88,7 @@ public class LinkFromRepositoryTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Links repository package content into a Creatio environment package directory resolved by explicit environment package path. Under credential passthrough only the local-only skip-preparation=true branch is supported.")]
+	[Description("Links repository packages by path. The content goes into the Creatio environment package directory resolved by explicit environment package path. Under credential passthrough only the local-only skip-preparation=true branch is supported.")]
 	public CommandExecutionResult LinkFromRepositoryByEnvPackagePath(
 		[Description("Path to the target Creatio environment package directory")] [Required] string envPkgPath,
 		[Description("Path to the package repository folder")] [Required] string repoPath,
@@ -131,7 +131,7 @@ public class LinkFromRepositoryTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Queries the Creatio site for unlocked packages and links only those from the repository. " +
+	[Description("Links unlocked repository packages. Queries the Creatio site for unlocked packages and links only those from the repository. " +
 		"Supports flat (repo/PackageName/) and versioned (repo/PackageName/branch/version/) repo structures. " +
 		"Not supported under credential passthrough.")]
 	public CommandExecutionResult LinkFromRepositoryUnlocked(
