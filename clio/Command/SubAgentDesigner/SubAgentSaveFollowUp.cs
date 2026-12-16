@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 
 using Clio.Common;
+using static Clio.Command.SubAgentDesigner.SubAgentDesignSchema;
 
 namespace Clio.Command.SubAgentDesigner;
 
@@ -64,10 +65,10 @@ public sealed class SubAgentSaveFollowUp(
 		string lastError = null;
 		for (int attempt = 1; attempt <= ReadAttempts; attempt++) {
 			try {
-				return SubAgentDesigner.ViewOf(client.GetSchema(uId, cultures), culture);
+				return ViewOf(client.GetSchema(uId, cultures), culture);
 			} catch (Exception exception) {
 				// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-				lastError = SubAgentDesigner.Message(exception);
+				lastError = Message(exception);
 				if (attempt < ReadAttempts) {
 					retryDelay.Wait(ReadRetryDelay);
 				}
@@ -75,7 +76,7 @@ public sealed class SubAgentSaveFollowUp(
 		}
 		notices.Add($"The save succeeded, but reading the Sub-agent back failed ({lastError}); the answer shows what "
 			+ "was sent.");
-		return SubAgentDesigner.ViewOf(saved, culture);
+		return ViewOf(saved, culture);
 	}
 
 	/// <summary>Reads the element's Sub-agent list once and says when the save broke it or left the Sub-agent out.</summary>
@@ -124,7 +125,7 @@ public sealed class SubAgentSaveFollowUp(
 			step();
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-			notices.Add($"The Sub-agent is saved, but {what}: {SubAgentDesigner.Message(exception)}");
+			notices.Add($"The Sub-agent is saved, but {what}: {Message(exception)}");
 		}
 	}
 }

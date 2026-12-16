@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Clio.Command.WebServiceDesigner;
 using Clio.Common;
 using Clio.Common.ObjectRights;
+using static Clio.Command.SubAgentDesigner.SubAgentDesignSchema;
 using static Clio.Command.SubAgentDesigner.SubAgentSchemaRows;
 
 namespace Clio.Command.SubAgentDesigner;
@@ -69,17 +70,6 @@ public sealed class SubAgentDesigner(
 	ISubAgentCallerFinder callerFinder,
 	ISubAgentCultureResolver cultureResolver,
 	ISubAgentSaveFollowUp followUp) : ISubAgentDesigner {
-
-	/// <summary>The designer's Where to use: <c>API</c> is Workflows; anything else is Prompt agents (Chat).</summary>
-	internal const string WorkflowsDesignerMode = "API";
-
-	// Keys of the design schema, also the names the requests use for the same fields.
-	private const string CaptionKey = "caption";
-	private const string PromptKey = "prompt";
-	private const string DescriptionKey = "description";
-	private const string InputParametersKey = "inputParameters";
-	private const string OutputParametersKey = "outputParameters";
-	private const string CultureNameKey = "cultureName";
 
 	private static readonly string[] IntentColumns = ["Id", "Code", "Type", "Mode", StatusColumn];
 
@@ -365,7 +355,8 @@ public sealed class SubAgentDesigner(
 		followUp.AddNotices(change.FinalStatus, change.Root.UId, notices);
 		IReadOnlyList<SubAgentCaller> callers = null;
 		if (change.SignatureChanged || change.Deactivated || change.Target is not null) {
-			ListCallers(change, notices, out callers);
+			(callers, string callersNotice) = ListCallers(change);
+			notices.Add(callersNotice);
 		}
 		if (change.OtherReplacements.Count > 0) {
 			notices.Add($"'{change.Root.Name}' also has a replacement in "
@@ -388,20 +379,19 @@ public sealed class SubAgentDesigner(
 	}
 
 	/// <summary>
-	/// Lists every process version that calls the Sub-agent, its replacements included, with a notice; when they cannot
-	/// be listed, says so: they are unknown, not none.
+	/// Every process version that calls the Sub-agent, its replacements included, and the notice that explains them.
+	/// When they cannot be listed the callers are <see langword="null"/>, unknown rather than none, and the notice says so.
 	/// </summary>
-	private void ListCallers(SavedChange change, List<string> notices, out IReadOnlyList<SubAgentCaller> callers) {
+	private (IReadOnlyList<SubAgentCaller> Callers, string Notice) ListCallers(SavedChange change) {
 		var uIds = new HashSet<Guid> { change.Root.UId, change.SavedUId };
 		uIds.UnionWith(change.OtherReplacements.Select(row => row.UId));
 		try {
-			callers = callerFinder.FindCallers(uIds);
-			notices.Add(CallersNotice(change.SignatureChanged, change.Deactivated, change.Target is not null,
+			IReadOnlyList<SubAgentCaller> callers = callerFinder.FindCallers(uIds);
+			return (callers, CallersNotice(change.SignatureChanged, change.Deactivated, change.Target is not null,
 				callers.Count));
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
-			callers = null;
-			notices.Add($"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
+			return (null, $"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
 				+ "unknown, not none. Re-run the change, or list them later with describe-business-process.");
 		}
 	}
@@ -646,8 +636,6 @@ public sealed class SubAgentDesigner(
 		};
 	}
 
-	private static List<JsonObject> Items(JsonNode node) => (node as JsonArray ?? []).OfType<JsonObject>().ToList();
-
 	#endregion
 
 	#region Captions
@@ -740,31 +728,6 @@ public sealed class SubAgentDesigner(
 
 	#endregion
 
-	#region Views
-
-	internal static SubAgentView ViewOf(JsonObject schema, string culture) {
-		string mode = schema["mode"]?.ToString();
-		return new SubAgentView(schema["name"]?.ToString(), schema["uId"]?.ToString(),
-			schema["package"]?["name"]?.ToString(), CaptionIn(schema[CaptionKey], culture), schema["status"]?.ToString(),
-			string.Equals(mode, WorkflowsDesignerMode, StringComparison.Ordinal) ? "Workflows" : $"Prompt agents ({mode})",
-			ParameterViews(schema[InputParametersKey], culture), ParameterViews(schema[OutputParametersKey], culture));
-	}
-
-	private static List<SubAgentParameterView> ParameterViews(JsonNode parameters, string culture) =>
-		Items(parameters).Select(item => new SubAgentParameterView(item["name"]?.ToString(),
-			SubAgentDataTypes.NameOf(item["dataValueTypeUId"]?.ToString()), CaptionIn(item[CaptionKey], culture)))
-			.ToList();
-
-	private static string CaptionIn(JsonNode captions, string culture) {
-		List<JsonObject> items = Items(captions);
-		JsonObject match = items.FirstOrDefault(item =>
-			string.Equals(item[CultureNameKey]?.ToString(), culture, StringComparison.OrdinalIgnoreCase))
-			?? items.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item["value"]?.ToString()));
-		return match?["value"]?.ToString();
-	}
-
-	#endregion
-
 	#region Helpers
 
 	private static SubAgentResult Refused(IReadOnlyList<string> errors) =>
@@ -775,10 +738,6 @@ public sealed class SubAgentDesigner(
 	/// <summary>A save the platform refused, or whose answer was lost.</summary>
 	private static bool IsSaveFailure(Exception exception) =>
 		exception is InvalidOperationException || ObjectRightsSupport.LeavesOutcomeUnknown(exception);
-
-	/// <summary>An exception's message, redacted: a transport error can carry the request URL.</summary>
-	internal static string Message(Exception exception) =>
-		SensitiveErrorTextRedactor.Redact(exception.Message).TrimEnd('.');
 
 	#endregion
 
