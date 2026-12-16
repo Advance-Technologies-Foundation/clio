@@ -69,10 +69,16 @@ lock states cost one SysPackage query.
 > absolute paths it cannot open; there is no API-native body-retrieval path today.
 >
 > **get-page REPLACES the schema directory on every call.** `.clio-pages/{schema-name}/` is
-> deleted recursively before the fresh `body.js` / `bundle.json` / `meta.json` are written,
-> so a second `get-page` of the same schema destroys an edit made in place (and anything
-> else kept in that directory). Send the edit through `update-page` / `sync-pages`, or copy
-> it out first.
+> moved aside and the fresh `body.js` / `bundle.json` / `meta.json` take its place, so a
+> second `get-page` of the same schema destroys an edit made in place to those three files.
+> Send the edit through `update-page` / `sync-pages`, or copy it out first. Any other file
+> kept in that directory is left in `.clio-pages/.old-{schema-name}-<id>/`.
+>
+> **No links below the output directory.** get-page, update-page and sync-pages refuse a
+> symbolic link, junction or other reparse point at `.clio-pages`, `.staging`, `.locks`, the
+> schema directory, `.gitignore` or a page file, and name it in the error: a write through it
+> would land wherever it points. A `meta.json` that is a directory, device, FIFO or empty file
+> is not read. The output directory itself may be reached through a link.
 >
 > **`warnings` is optional.** A schema chain that the Creatio differ rejects fails get-page with
 > an error naming the page. One shape is read anyway so the page can be repaired: a

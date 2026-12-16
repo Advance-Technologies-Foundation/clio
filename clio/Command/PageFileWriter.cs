@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Text.RegularExpressions;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -38,18 +39,30 @@ public interface IPageFileWriter {
 /// <inheritdoc />
 public sealed class PageFileWriter : IPageFileWriter {
 
-	private const string ClioPagesDirectoryName = ".clio-pages";
+	private const string ClioPagesDirectoryName = PageTreeFiles.ClioPagesDirectoryName;
 
 	// Sibling of `.locks` at the `.clio-pages` root: every transient copy of a page tree lives under
 	// `.staging/{schema}/`, so the pages root itself never carries litter and a purge of one schema's
 	// residue is a WHOLE-SEGMENT match that cannot reach another schema's in-flight publication. The
 	// `.gitignore` written at the root already excludes it, `.locks` included.
-	private const string StagingDirectoryName = ".staging";
+	private const string StagingDirectoryName = PageTreeFiles.StagingDirectoryName;
 
 	// Platform client-unit schema names are alphanumeric + underscore. Validating before building the
 	// target directory keeps the destructive swap below contained inside `.clio-pages/`: a name that
 	// matches this pattern cannot contain a path separator, `..`, or a drive/volume marker, so neither the
 	// published directory nor its `.staging/{schema}` counterpart can escape the workspace anchor.
+	// The names clio gives a folder under `.staging/{schema}/`: a staging folder (8 hex digits), and a retired
+	// generation (`old-` + 8 hex digits) as earlier clio versions left it there. The purge deletes no other
+	// folder there.
+	private static readonly Regex StagingResidueName =
+		new(@"^(old-)?[0-9a-f]{8}\z", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+	// The files clio writes into a schema or staging folder, and the temp name WriteFileAtomically gives one
+	// (`.<name>.<32 hex>.tmp`). A staging or retired folder is emptied of these and nothing else.
+	private static readonly Regex OwnPageFileName = new(
+		@"^(body\.js|bundle\.json|meta\.json|\.(body\.js|bundle\.json|meta\.json)\.[0-9a-f]{32}\.tmp)\z",
+		RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
 	private static readonly Regex SchemaNamePattern =
 		new("^[A-Za-z0-9_]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
@@ -107,11 +120,16 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string lockFilePath = _fileGate is null
 			? null
 			: PageBaselineStore.ResolveSchemaLockFilePath(_fileSystem, rootDir, schemaName);
+		// Before the gate, because taking it creates `.locks` and opens the lock file: a link at either would
+		// otherwise be followed before anything else is checked.
+		if (RefuseLinks(anchor, schemaName, schemaDir) is { } refused) {
+			return refused;
+		}
 		try {
 			return lockFilePath is null
-				? WritePageFilesUnderLock(response, schemaName, environmentName, uri, rootDir, schemaDir)
+				? WritePageFilesUnderLock(response, schemaName, environmentName, uri, anchor, schemaDir)
 				: _fileGate.Enter(lockFilePath,
-					() => WritePageFilesUnderLock(response, schemaName, environmentName, uri, rootDir, schemaDir));
+					() => WritePageFilesUnderLock(response, schemaName, environmentName, uri, anchor, schemaDir));
 		} catch (TimeoutException ex) {
 			return new PageGetResponse {
 				Success = false,
@@ -139,20 +157,31 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string schemaName,
 		string environmentName,
 		string uri,
-		string rootDir,
+		string anchor,
 		string schemaDir) {
+		// Again under the gate, right before the first write. The gate only holds back other clio processes; an
+		// agent's own shell never takes it and may still change the tree, so every delete below walks again.
+		if (RefuseLinks(anchor, schemaName, schemaDir) is { } refused) {
+			return refused;
+		}
+		string rootDir = _fileSystem.Path.Combine(anchor, ClioPagesDirectoryName);
 		string stagingRoot = _fileSystem.Path.Combine(rootDir, StagingDirectoryName, schemaName);
-		// A short discriminator, not a full GUID: this segment is pure added depth against the Windows
-		// MAX_PATH budget of a workspace tree, and it only has to be unique among the leftovers of THIS
-		// schema — which the purge below has just cleared, under a gate that excludes every other writer.
-		string stagingDir = _fileSystem.Path.Combine(stagingRoot, Guid.NewGuid().ToString("N")[..8]);
+		string stagingDir;
 		try {
 			EnsureGitIgnoreEntry(rootDir);
 			// Residue of THIS schema's own interrupted publication, cleared under the gate this call already
-			// holds. Scoped to `.staging/{schema}/` as a whole path segment: another schema's staging is
-			// guarded by another schema's gate and may be in flight right now.
-			PurgeStagingResidue(stagingRoot);
+			// holds. Scoped to `.staging/{schema}/` and `.old-{schema}-*` as whole names: another schema's
+			// staging is guarded by another schema's gate and may be in flight right now.
+			PurgeStagingResidue(anchor, rootDir, stagingRoot, schemaName);
+			// A short discriminator, not a full GUID: this segment is pure added depth against the Windows
+			// MAX_PATH budget of a workspace tree. A leftover the purge kept (it holds files clio did not
+			// write) may already have a name, so the name is drawn again until it is free.
+			stagingDir = FreeName(stagingRoot, string.Empty);
+			// Walked again right before the create: the purge's listing is the window in which an agent's shell
+			// could have swapped a folder on this path, and the create would make the new folder wherever it points.
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingRoot]);
 			_fileSystem.Directory.CreateDirectory(stagingDir);
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir]);
 		} catch (Exception ex) {
 			return new PageGetResponse {
 				Success = false,
@@ -165,8 +194,9 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string fetchedAt = DateTime.UtcNow.ToString("o");
 		PageBaselineInfo baseline = BuildBaseline(schemaName, environmentName, uri, response, fetchedAt);
 		try {
-			_fileSystem.File.WriteAllText(_fileSystem.Path.Combine(stagingDir, "body.js"), response.Raw.Body);
-			_fileSystem.File.WriteAllText(_fileSystem.Path.Combine(stagingDir, "bundle.json"),
+			// Created exclusively: the staging folder is new, so an entry already at either name is not ours.
+			PageTreeFiles.WriteNewFile(_fileSystem, _fileSystem.Path.Combine(stagingDir, "body.js"), response.Raw.Body);
+			PageTreeFiles.WriteNewFile(_fileSystem, _fileSystem.Path.Combine(stagingDir, "bundle.json"),
 				System.Text.Json.JsonSerializer.Serialize(response.Bundle));
 			// meta.json is the file every other page path reads, so it is written atomically even inside
 			// staging: a reader outside this gate (an older clio, a foreign tool) must never observe a
@@ -177,9 +207,9 @@ public sealed class PageFileWriter : IPageFileWriter {
 					Page = response.Page,
 					Baseline = baseline
 				});
-			PublishStagedDirectory(stagingRoot, stagingDir, schemaDir);
+			PublishStagedDirectory(anchor, rootDir, schemaName, stagingDir, schemaDir);
 		} catch (Exception ex) {
-			TryDeleteDirectory(stagingDir);
+			TryDeleteDirectory(anchor, stagingDir);
 			return new PageGetResponse {
 				Success = false,
 				Error = $"Failed to write page files: {ex.Message}"
@@ -206,59 +236,119 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// two renames wide, whereas a recursive delete would stretch that window across the whole delete.
 	// Nothing here is rollback for a kill (a kill runs no rollback) — the move-back only covers an
 	// ordinary publish failure, so a plain error does not cost the user the tree they already had.
-	private void PublishStagedDirectory(string stagingRoot, string stagingDir, string schemaDir) {
-		// The `old-` prefix keeps the retired tree from ever colliding with a staging directory name.
-		string retiredDir = _fileSystem.Path.Combine(stagingRoot, $"old-{Guid.NewGuid().ToString("N")[..8]}");
+	//
+	// The previous generation is retired INSIDE `.clio-pages` itself, as `.old-{schema}-{8 hex}`: its
+	// contents are the agent's, and a rename within one folder cannot leave that folder. A swapped ancestor
+	// moves both ends together, and a swapped leaf only renames the link. Retiring into another folder
+	// (`.staging/...`) could be redirected by a link swapped in on that path, and would carry the whole tree
+	// to wherever it points. The publish rename only brings the new staging folder in.
+	private void PublishStagedDirectory(string anchor, string rootDir, string schemaName, string stagingDir,
+		string schemaDir) {
+		string retiredDir = FreeName(rootDir, $".old-{schemaName}-");
 		bool retired = false;
+		// Walked right before each rename (defence in depth: the last walk ran before the three writes).
+		PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir, schemaDir]);
 		if (_fileSystem.Directory.Exists(schemaDir)) {
 			_fileSystem.Directory.Move(schemaDir, retiredDir);
 			retired = true;
 		}
 		try {
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [stagingDir, schemaDir]);
 			_fileSystem.Directory.Move(stagingDir, schemaDir);
-		} catch (Exception) {
-			if (retired) {
-				TryMoveDirectory(retiredDir, schemaDir);
+		} catch (Exception ex) {
+			// Not walked: this is a rename within `.clio-pages`, which cannot leave it, and refusing it would
+			// only leave the user's tree under its retired name.
+			if (retired && !TryMoveDirectory(retiredDir, schemaDir)) {
+				throw new IOException(
+					$"{ex.Message} The previous page files could not be put back in place; they are in "
+					+ $"'{_fileSystem.Path.Combine(ClioPagesDirectoryName, _fileSystem.Path.GetFileName(retiredDir))}'.",
+					ex);
 			}
 			throw;
 		}
 		if (retired) {
-			TryDeleteDirectory(retiredDir);
+			TryDeleteDirectory(anchor, retiredDir);
 		}
 	}
 
 	// Clears whatever an earlier interrupted publication of THIS schema left behind. Best-effort: residue
-	// is inert (nothing reads `.staging`), so failing to remove it must never fail the fetch that repairs
+	// is inert (nothing reads `.staging` or a `.old-{schema}-*` folder), so failing to remove it must never fail the fetch that repairs
 	// the very state the residue came from.
-	private void PurgeStagingResidue(string stagingRoot) {
+	//
+	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory), and each
+	// one only after a full walk from the output directory finds no link on its way: the listing below runs on a path string, and
+	// an agent's shell, which never takes the gate, can swap `.clio-pages`, `.staging` or the schema's
+	// staging folder for a link between the walk under the gate and this listing. Without the walk the
+	// listing would then name the link target's real subfolders, and the delete would empty them.
+	private void PurgeStagingResidue(string anchor, string rootDir, string stagingRoot, string schemaName) {
+		PurgeMatching(anchor, stagingRoot, StagingResidueName);
+		PurgeMatching(anchor, rootDir, new Regex($@"^\.old-{Regex.Escape(schemaName)}-[0-9a-f]{{8}}\z",
+			RegexOptions.None, TimeSpan.FromSeconds(1)));
+	}
+
+	private void PurgeMatching(string anchor, string folder, Regex name) {
 		try {
-			if (!_fileSystem.Directory.Exists(stagingRoot)) {
+			if (!_fileSystem.Directory.Exists(folder)) {
 				return;
 			}
-			foreach (string leftover in _fileSystem.Directory.GetDirectories(stagingRoot)) {
-				TryDeleteDirectory(leftover);
+			foreach (string leftover in _fileSystem.Directory.GetDirectories(folder)) {
+				if (name.IsMatch(_fileSystem.Path.GetFileName(leftover))) {
+					TryDeleteDirectory(anchor, leftover);
+				}
 			}
 		} catch {
-			// ignore — see above.
+			// ignore — see PurgeStagingResidue.
 		}
 	}
 
-	private void TryDeleteDirectory(string directory) {
-		try {
-			if (_fileSystem.Directory.Exists(directory)) {
-				_fileSystem.Directory.Delete(directory, recursive: true);
+	// A folder name under <paramref name="parent"/> made of <paramref name="prefix"/> and 8 hex digits that is
+	// not taken yet.
+	private string FreeName(string parent, string prefix) {
+		for (int attempt = 0; attempt < FreeNameAttempts; attempt++) {
+			string candidate = _fileSystem.Path.Combine(parent, prefix + Guid.NewGuid().ToString("N")[..8]);
+			if (!_fileSystem.Directory.Exists(candidate) && !_fileSystem.File.Exists(candidate)) {
+				return candidate;
 			}
+		}
+		throw new IOException($"No free folder name '{prefix}<8 hex digits>' was found in '{parent}' after "
+			+ $"{FreeNameAttempts} tries; clear the leftovers there and retry.");
+	}
+
+	private const int FreeNameAttempts = 16;
+
+	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
+	// Never recursive: a recursive delete walks a tree the agent controls and deletes each entry by path
+	// string, so a subfolder swapped for a link part-way through would be opened and emptied wherever it
+	// points, for as long as the agent makes the tree. Each file and the folder are walked from the output
+	// directory right before their own delete; a link, a path outside the output directory or a probe that
+	// fails skips the delete. Anything clio does not name stays behind as inert residue (`.clio-pages` is
+	// gitignored), and a folder that still holds it is left in place.
+	private void TryDeleteDirectory(string anchor, string directory) {
+		try {
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
+			if (!_fileSystem.Directory.Exists(directory)) {
+				return;
+			}
+			foreach (string file in _fileSystem.Directory.GetFiles(directory)) {
+				if (OwnPageFileName.IsMatch(_fileSystem.Path.GetFileName(file))) {
+					PageTreeFiles.RefuseLinks(_fileSystem, anchor, [file]);
+					_fileSystem.File.Delete(file);
+				}
+			}
+			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
+			_fileSystem.Directory.Delete(directory, recursive: false);
 		} catch {
 			// ignore — leftover staging is inert and is cleared by the next fetch of this schema.
 		}
 	}
 
-	private void TryMoveDirectory(string source, string destination) {
+	// Answers whether the previous generation is back; the caller reports where it is when it is not.
+	private bool TryMoveDirectory(string source, string destination) {
 		try {
 			_fileSystem.Directory.Move(source, destination);
+			return true;
 		} catch {
-			// ignore — the publish failure is already being reported; this only tries to give the previous
-			// generation back.
+			return false;
 		}
 	}
 
@@ -267,14 +357,24 @@ public sealed class PageFileWriter : IPageFileWriter {
 			if (!_fileSystem.Directory.Exists(rootDir)) {
 				_fileSystem.Directory.CreateDirectory(rootDir);
 			}
-			string gitignorePath = _fileSystem.Path.Combine(rootDir, ".gitignore");
+			string gitignorePath = _fileSystem.Path.Combine(rootDir, PageTreeFiles.GitIgnoreFileName);
 			if (!_fileSystem.File.Exists(gitignorePath)) {
-				_fileSystem.File.WriteAllText(gitignorePath, "*\n!.gitignore\n");
+				PageTreeFiles.WriteFileAtomically(_fileSystem, gitignorePath, "*\n!.gitignore\n", overwrite: false);
 			}
 		} catch {
 			// ignore — gitignore is best-effort hygiene; never block a successful get-page.
 		}
 	}
+
+	// Answers a failed response naming the link, or null when the schema's page tree has none. A probe that
+	// fails is answered the same way rather than thrown: the CLI must not lose a page it already fetched.
+	private PageGetResponse RefuseLinks(string anchor, string schemaName, string schemaDir) =>
+		PageTreeFiles.TryRefuseLinks(_fileSystem, anchor, schemaName, out string reason)
+			? null
+			: new PageGetResponse {
+				Success = false,
+				Error = $"Failed to write page files to '{schemaDir}': {reason}"
+			};
 
 	private static PageBaselineInfo BuildBaseline(
 		string schemaName,
