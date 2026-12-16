@@ -8552,7 +8552,9 @@ internal static class ToolContractCatalog {
 			+ "stay. inputs and outputs are complete lists (a stored one left out is removed, [] removes all, omitted "
 			+ "keeps them; a listed one without type keeps its stored type, Text included). A Sub-agent in a "
 			+ "Creatio-maintained package is changed through a replacement in package-name, as the Sub-agent page "
-			+ "does. Lists the callers when inputs or outputs change, on deactivation and on every replacement.",
+			+ "does. The caption rule of create-sub-agent is checked only when caption is sent or status is set to Active "
+			+ "or In development. Lists the callers when inputs or outputs change, on deactivation and on every "
+			+ "replacement.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, "code"],
 				[

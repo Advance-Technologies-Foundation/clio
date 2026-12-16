@@ -209,7 +209,8 @@ public sealed class SubAgentDesigner(
 		if (cultureError is not null) {
 			return Refused(cultureError);
 		}
-		string conflict = ModifyCaptionConflict(root.Name, args.Caption, finalStatus, culture, cultures);
+		string conflict = ModifyCaptionConflict(root.Name, args.Caption, requestedStatus, finalStatus, culture,
+			cultures);
 		if (conflict is not null) {
 			return Refused(conflict);
 		}
@@ -296,12 +297,13 @@ public sealed class SubAgentDesigner(
 	}
 
 	/// <summary>
-	/// The caption clash the change would cause, when the Sub-agent stays in the element's list. A status that cannot
-	/// be read is treated as listed: the caption check then runs rather than being skipped.
+	/// The caption clash the change would cause: checked only for a new caption or a status sent to Active or In
+	/// development, since a change of anything else does not create a clash, even where one already exists. A stored
+	/// status that cannot be read is treated as listed: the caption check then runs rather than being skipped.
 	/// </summary>
-	private string ModifyCaptionConflict(string code, string caption, SubAgentStatus finalStatus, string culture,
-		SubAgentCultures cultures) {
-		if (finalStatus is { IsListed: false }) {
+	private string ModifyCaptionConflict(string code, string caption, SubAgentStatus requestedStatus,
+		SubAgentStatus finalStatus, string culture, SubAgentCultures cultures) {
+		if (finalStatus is { IsListed: false } || (caption is null && requestedStatus is not { IsListed: true })) {
 			return null;
 		}
 		Dictionary<string, Dictionary<string, List<string>>> captions = ReadCaptions(reader);
@@ -392,7 +394,8 @@ public sealed class SubAgentDesigner(
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
 			return (null, $"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
-				+ "unknown, not none. Re-run the change, or list them later with describe-business-process.");
+				+ "unknown, not none, and repeating the change does not list them. Tell the user, and do not report the "
+				+ "change as safe for its callers.");
 		}
 	}
 

@@ -71,7 +71,9 @@ process schema's checksum: the first scan reads every process, later ones only t
 since.
 
 The caption rule, the In development notice and the list check are those of
-[`create-sub-agent`](create-sub-agent.md).
+[`create-sub-agent`](create-sub-agent.md). The caption rule is checked only when the call sends `--caption` or
+sets `--status` to `Active` or `In development`: another change does not create a clash, even where two listed
+Sub-agents already share a caption.
 
 Exit code 0 when the Sub-agent was changed; 1 otherwise. The connected user needs `CanManageSolution`.
 

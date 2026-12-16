@@ -23,7 +23,8 @@ Usage:
 Read the Sub-agent first with get-sub-agent: prompt, description, inputs and outputs replace the stored ones
 whole. The stored Sub-agent is read, only what you pass changes, and the whole Sub-agent is saved, so Where to use,
 the LLM model and the JSON response schema stay. Types and the caption rule are those of create-sub-agent; a
-stored Text parameter keeps its type.
+stored Text parameter keeps its type. The caption rule is checked only when --caption is sent or --status is set
+to Active or In development.
 
 A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a
 replacement in --package-name, which every process that calls the Sub-agent then runs and which makes that

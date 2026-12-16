@@ -606,6 +606,49 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
+	[Description("A change that sends neither a caption nor a listed status is saved even when another listed Sub-agent already shares the caption: the change does not create that clash.")]
+	public void Modify_Should_Skip_The_Caption_Check_When_No_Caption_Or_Status_Is_Sent() {
+		// Arrange
+		GivenSubAgentSharingItsCaption();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "New prompt"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a prompt change leaves the captions and the list as they were");
+		_saved.Should().ContainSingle(because: "the prompt change is saved");
+	}
+
+	[Test]
+	[Description("A caption or a status sent to Active is checked against the other listed Sub-agents, so a shared caption is refused.")]
+	public void Modify_Should_Check_The_Caption_When_A_Caption_Or_A_Listed_Status_Is_Sent() {
+		// Arrange
+		GivenSubAgentSharingItsCaption();
+
+		// Act
+		SubAgentResult byCaption = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Caption: "Address splitter"));
+		SubAgentResult byStatus = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Status: "Active"));
+
+		// Assert
+		byCaption.Success.Should().BeFalse(because: "the caption sent is shown by another listed Sub-agent");
+		byCaption.Error.Should().Contain("'UsrOther'", because: "the refusal names the Sub-agent that has the caption");
+		byStatus.Success.Should().BeFalse(because: "a status sent to Active puts the Sub-agent in the list with that caption");
+		_saved.Should().BeEmpty(because: "a refused change saves nothing");
+	}
+
+	private void GivenSubAgentSharingItsCaption() {
+		GivenStoredSubAgent();
+		_tables["CopilotIntent"] = _ => [
+			IntentRow("UsrAddressSplitter", SubAgentStatus.Active.LookupId, id: StoredUId),
+			IntentRow("UsrOther", SubAgentStatus.Active.LookupId)
+		];
+		_tables["SysLocalizableValue"] = _ => [
+			CaptionRow("UsrAddressSplitter", "en-US", "Address splitter"), CaptionRow("UsrOther", "en-US", "Address splitter")
+		];
+	}
+
+	[Test]
 	[Description("A listed parameter without type keeps its stored type, Text included; a new parameter without type is refused; a stored one left out is removed; callers are listed.")]
 	public void Modify_Should_Merge_Parameters_By_Name() {
 		// Arrange
@@ -746,7 +789,7 @@ public sealed class SubAgentDesignerTests {
 		// Assert
 		result.Success.Should().BeTrue(because: "the change is saved");
 		result.Callers.Should().BeNull(because: "no list was read");
-		result.Notices.Should().Contain(notice => notice.Contains("unknown, not none"),
+		result.Notices.Should().Contain(notice => notice.Contains("unknown, not none") && !notice.Contains("Re-run"),
 			because: "an empty list would read as no caller");
 	}
 
