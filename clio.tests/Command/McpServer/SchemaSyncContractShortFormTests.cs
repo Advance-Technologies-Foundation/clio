@@ -32,6 +32,7 @@ public sealed class SchemaSyncContractShortFormTests {
 
 	[TestCase("results", "`created` | `reconciled` | `already-satisfied` | `collision`")]
 	[TestCase("results", "`collision-info`")]
+	[TestCase("results", "A `modify` the backend rejects is NOT a collision")]
 	[TestCase("results", "`operation-index` `-1`")]
 	[TestCase("resume-plan", "`failed-operation`")]
 	[TestCase("resume-plan", "resubmit")]

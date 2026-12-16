@@ -488,7 +488,7 @@ Each result carries:
 - `type` — the result discriminator: `create-lookup`, `create-entity`, `update-entity`, or `seed-data` (either a standalone seed-data operation or the synthetic follow-up step after a create with inline `seed-rows`).
 - `status` — machine-readable `completed` or `failed`.
 - `operation-index` — the zero-based index of the originating operation in the request `operations` array.
-- `outcome` — additive convergence discriminator (`created` | `reconciled` | `already-satisfied` | `collision`), omitted when null and for `seed-data` — see [Convergent Semantics](#convergent-ensure-semantics).
+- `outcome` — additive convergence discriminator (`created` | `reconciled` | `already-satisfied` | `collision`), omitted when null and for `seed-data` — see [Convergent Semantics](#convergent-ensure-semantics). A `modify` the site rejects is not a collision: the result has `success: false` and `error`, without `outcome: collision` or `collision-info`.
 - `attempts` — present only when the operation was retried for a transient network fault; the number of attempts made.
 - `site-response` — present on a failed operation the site answered: the HTTP status, and the site's own message and code when the body carries them.
 - `diagnostic` — present beside `site-response`. Its side effect is always unknown, because an operation sends several writes and may be retried: read the schema back before you run the operation again.
