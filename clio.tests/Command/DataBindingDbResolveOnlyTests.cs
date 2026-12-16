@@ -828,6 +828,25 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		Columns(answer).Should().BeEquivalentTo(["Id", "Name"], because: "a refresh keeps the stored columns");
 	}
 
+	[TestCase("""[{"values":{"Name":"New"},"Description":"Outside"}]""")]
+	[TestCase("not json")]
+	[Description("A refresh given rows of a wrong shape says that it takes no rows, not how to correct them, and saves nothing.")]
+	public void Refresh_Should_Refuse_Rows_Without_Checking_Their_Shape(string rows) {
+		// Arrange
+		_bindingExists = true;
+		_boundRows = 1;
+		_records.Add(("dddddddd-0000-0000-0000-000000000000", "Bound 0"));
+
+		// Act
+		DataBindingDbExecutionResult result = Call(rows, resolveOnly: null, refresh: true);
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "a refresh saves the rows the binding already stores");
+		string.Join(" ", result.Output.Select(message => message.Value)).Should().Contain("cannot be combined with --rows",
+			because: "correcting the shape would only lead the caller to this refusal");
+		AssertNothingWritten();
+	}
+
 	private static IEnumerable<TestCaseData> ParityInputs() {
 		yield return new TestCaseData(RowsJson((null, "New"), (null, "Open"), (IdC, "Third"))).SetName("Parity_Mixed");
 		yield return new TestCaseData(RowsJson((null, "New"), (null, "NEW"), (IdC, "new"))).SetName("Parity_SameName");
