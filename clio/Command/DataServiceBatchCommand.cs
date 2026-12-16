@@ -23,6 +23,7 @@ public sealed class DataServiceBatchOptions : RemoteCommandOptions {
 }
 
 /// <summary>A typed DataService scalar value.</summary>
+[RefusesUnknownKeys]
 public sealed record DataServiceBatchValue(
 	[property: JsonPropertyName("data-value-type")] int DataValueType,
 	[property: JsonPropertyName("value")] JsonElement Value) {
@@ -32,11 +33,12 @@ public sealed record DataServiceBatchValue(
 }
 
 /// <summary>One insert, update or delete targeting an explicit record UUID.</summary>
+[RefusesUnknownKeys]
 public sealed record DataServiceBatchOperation(
 	[property: JsonPropertyName("operation")] string Operation,
 	[property: JsonPropertyName("schema-name")] string SchemaName,
 	[property: JsonPropertyName("record-id")] Guid RecordId,
-	[property: JsonPropertyName("values")] Dictionary<string, DataServiceBatchValue> Values) {
+	[property: JsonPropertyName("values")] Dictionary<string, DataServiceBatchValue> Values = null) {
 	/// <summary>
 	/// The keys of the input an operation does not take, such as a column put next to <c>values</c>. The serializer drops
 	/// them without a word when nothing collects them; a batch that has any is refused whole, before any request.

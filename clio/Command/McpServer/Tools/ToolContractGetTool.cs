@@ -487,10 +487,18 @@ public sealed record ToolInputSchemaContract(
 	[property: JsonPropertyName("validators")] IReadOnlyList<ToolContractValidator>? Validators = null
 );
 
+/// <summary>One input or output field of a tool contract.</summary>
+/// <param name="Name">The field's name.</param>
+/// <param name="Type">Its JSON type in one word.</param>
+/// <param name="Description">What the field holds.</param>
+/// <param name="Items">The JSON schema of one array item, with its exact key spelling, only where clio refuses an item's
+/// unknown keys (<see cref="RefusesUnknownKeysAttribute"/>); <see langword="null"/> for every other field.</param>
 public sealed record ToolContractField(
 	[property: JsonPropertyName("name")] string Name,
 	[property: JsonPropertyName("type")] string Type,
-	[property: JsonPropertyName("description")] string Description
+	[property: JsonPropertyName("description")] string Description,
+	[property: JsonPropertyName("items"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	JsonElement? Items = null
 );
 
 public sealed record ToolOutputContract(

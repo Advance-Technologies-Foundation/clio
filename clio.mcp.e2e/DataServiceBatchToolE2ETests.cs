@@ -32,6 +32,8 @@ public sealed class DataServiceBatchToolE2ETests : McpContractFixtureBase {
 		contract.PreferredFlow.Tools.Should().Contain(ClioRunTool.ToolName, because: "live discovery must prefer the canonical executor");
 		contract.InputSchema.Properties.Single(field => field.Name == "operations").Description.Should().Contain("data-value-type:",
 			because: "live discovery must explain typed nested values");
+		contract.InputSchema.Properties.Single(field => field.Name == "operations").Items!.Value.GetProperty("additionalProperties")
+			.GetBoolean().Should().BeFalse(because: "a caller checks an operation's keys against the live contract");
 		index.Should().ContainSingle(item => item.Name == DataServiceBatchTool.ToolName, because: "batch writes must be discoverable")
 			.Which.Destructive.Should().BeTrue(because: "the native request can change records");
 		result.IsError.Should().BeTrue(because: "malformed targeting must fail before a write");
