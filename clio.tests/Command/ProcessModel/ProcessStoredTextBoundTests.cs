@@ -143,8 +143,9 @@ public sealed class ProcessStoredTextBoundTests {
 		string error = Check(Descriptor(elements, flows));
 
 		// Assert
-		error.Should().Contain("'Formula1' is 3000").And.Contain("'Formula2' is 2500")
-			.And.Contain("from 'A' to 'B' is 2049", because: "every refused text is named");
+		error.Should().Contain("'Formula1' is 3000", because: "the first formula over the limit is named");
+		error.Should().Contain("'Formula2' is 2500", because: "the second formula over the limit is named too");
+		error.Should().Contain("from 'A' to 'B' is 2049", because: "a flow over the limit is named in the same refusal");
 	}
 
 	[TestCase("{\"name\":\"P\"}")]
@@ -168,6 +169,8 @@ public sealed class ProcessStoredTextBoundTests {
 			+ "expands element and parameter names, and clio cannot");
 		ProcessStoredTextBound.NotCheckedNote.Should().Contain("filter", because: "the other bounded texts are named "
 			+ "as not checked");
+		ProcessStoredTextBound.NotCheckedNote.Should().NotContain("2048", because: "the limit has one source, "
+			+ "MaxStoredTextLength; the note says 'the same limit'");
 	}
 
 	[Test]

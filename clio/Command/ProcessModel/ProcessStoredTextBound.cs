@@ -37,8 +37,8 @@ internal static class ProcessStoredTextBound {
 	/// What this check does not measure, for the resolve-only answer: the site still checks these when it builds.
 	/// </summary>
 	internal const string NotCheckedNote = "Not checked here, the site checks them when it builds: the "
-		+ "2048-character limit measured again after the site replaces element and parameter names with ids, and the "
-		+ "same limit on the expressions inside element blocks (change data, Send email, performer, connection, filter, "
+		+ "same limit measured again after the site replaces element and parameter names with ids, and on the "
+		+ "expressions inside element blocks (change data, Send email, performer, connection, filter, "
 		+ "open page, file processing).";
 
 	/// <summary>

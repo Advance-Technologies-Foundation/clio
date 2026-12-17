@@ -162,8 +162,9 @@ public sealed class CreateBusinessProcessResolveOnlyTests {
 
 		// Assert
 		string resolveError = resolve.Should().Throw<InvalidOperationException>().Which.Message;
-		resolveError.Should().Contain("formula element 'ComposeLeadName' is 2282 characters long")
-			.And.Contain("2048", because: "the refusal names the element, the length and the limit");
+		resolveError.Should().Contain("formula element 'ComposeLeadName' is 2282 characters long",
+			because: "the refusal names the element and the length");
+		resolveError.Should().Contain("2048", because: "the refusal names the limit");
 		build.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(resolveError,
 			because: "resolve-only and the real build give the same answer");
 		factory.ReceivedCalls().Should().BeEmpty(because: "a refused descriptor reaches no site client");
