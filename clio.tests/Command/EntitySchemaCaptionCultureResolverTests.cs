@@ -22,6 +22,7 @@ internal sealed class EntitySchemaCaptionCultureResolverTests
 		Justification = "The system under test owns and disposes the factory-returned substitute.")]
 	private IOwnedCurrentUserCultureResolver _cultureResolver = null!;
 	private ILogger _logger = null!;
+	private EnvironmentSettings _connectedEnvironment = null!;
 	private IEntitySchemaCaptionCultureResolver _resolver = null!;
 
 	[SetUp]
@@ -30,9 +31,11 @@ internal sealed class EntitySchemaCaptionCultureResolverTests
 		_settingsRepository = Substitute.For<ISettingsRepository>();
 		_cultureResolver = Substitute.For<IOwnedCurrentUserCultureResolver>();
 		_logger = Substitute.For<ILogger>();
+		_connectedEnvironment = new EnvironmentSettings { Uri = "http://connected.example" };
 		_settingsRepository.GetEnvironment(Arg.Any<EnvironmentOptions>()).Returns(new EnvironmentSettings());
 		_cultureResolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(_cultureResolver);
-		_resolver = new EntitySchemaCaptionCultureResolver(_cultureResolverFactory, _settingsRepository, _logger);
+		_resolver = new EntitySchemaCaptionCultureResolver(
+			_cultureResolverFactory, _settingsRepository, _connectedEnvironment, _logger);
 	}
 
 	[Test]
@@ -106,7 +109,7 @@ internal sealed class EntitySchemaCaptionCultureResolverTests
 			.Returns(Task.FromResult(CultureResolution.Failed(CurrentUserCultureResolver.ReasonUserCultureMissing)));
 
 		// Act
-		string result = _resolver.ResolveEffectiveCulture(new RemoteCommandOptions(), "   ");
+		string result = _resolver.ResolveEffectiveCulture(new RemoteCommandOptions { Environment = "dev" }, "   ");
 
 		// Assert
 		result.Should().Be("en-US",
@@ -137,11 +140,46 @@ internal sealed class EntitySchemaCaptionCultureResolverTests
 			.Returns(_ => throw new InvalidOperationException("environment lookup failed"));
 
 		// Act
-		string result = _resolver.ResolveEffectiveCulture(new RemoteCommandOptions(), null);
+		string result = _resolver.ResolveEffectiveCulture(new RemoteCommandOptions { Environment = "dev" }, null);
 
 		// Assert
 		result.Should().Be("en-US",
 			because: "an unexpected resolution failure must not abort the write; it degrades to en-US");
 		_logger.Received().WriteWarning(Arg.Is<string>(message => message.Contains("Could not resolve the user profile culture")));
+	}
+
+	[Test]
+	[Description("Reads the culture from the site the command is connected to when the options name no site, as under per-request credentials.")]
+	public void ResolveEffectiveCulture_ShouldUseConnectedEnvironment_WhenOptionsNameNoTarget() {
+		// Arrange
+		_cultureResolver.ResolveAsync(Arg.Any<CancellationToken>())
+			.Returns(Task.FromResult(CultureResolution.Resolved("uk-UA")));
+
+		// Act
+		string result = _resolver.ResolveEffectiveCulture(new RemoteCommandOptions(), null);
+
+		// Assert
+		result.Should().Be("uk-UA", because: "the connected user's culture applies");
+		_cultureResolverFactory.Received(1).Create(_connectedEnvironment);
+		_settingsRepository.DidNotReceive().GetEnvironment(Arg.Any<EnvironmentOptions>());
+	}
+
+	[TestCase("dev", null)]
+	[TestCase(null, "http://named.example")]
+	[Description("Reads the culture from the site the options name, by environment name or by URI.")]
+	public void ResolveEffectiveCulture_ShouldUseNamedEnvironment_WhenOptionsNameATarget(string? environment, string? uri) {
+		// Arrange
+		EnvironmentSettings named = new() { Uri = "http://named.example" };
+		_settingsRepository.GetEnvironment(Arg.Any<EnvironmentOptions>()).Returns(named);
+		_cultureResolver.ResolveAsync(Arg.Any<CancellationToken>())
+			.Returns(Task.FromResult(CultureResolution.Resolved("uk-UA")));
+
+		// Act
+		string result = _resolver.ResolveEffectiveCulture(
+			new RemoteCommandOptions { Environment = environment, Uri = uri }, null);
+
+		// Assert
+		result.Should().Be("uk-UA", because: "the named site's user culture applies");
+		_cultureResolverFactory.Received(1).Create(named);
 	}
 }

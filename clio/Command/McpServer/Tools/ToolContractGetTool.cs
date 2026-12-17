@@ -810,6 +810,7 @@ internal static class ToolContractCatalog {
 	private const string ResolveOnlyFieldName = "resolve-only";
 	private const string SchemaNamePrefixFieldName = "schema-name-prefix";
 	private const string ResolvedCodeFieldName = "resolved-code";
+	private const string TitleFieldName = "title";
 	private const string TitleLocalizationsFieldName = "title-localizations";
 	private const string ToolSucceededDescription = "Whether the tool succeeded.";
 	private const string ApplicationNameFieldName = "application-name";
@@ -5860,7 +5861,7 @@ internal static class ToolContractCatalog {
 				Field("ready", BooleanType, "Whether the page reached the ready state."),
 				Field("url", StringType, "The opened address, relative to the environment."),
 				Field("mode", StringType, "edit, add or list."),
-				Field("title", StringType, "The page title."),
+				Field(TitleFieldName, StringType, "The page title."),
 				Field("buttons", ArrayType, "Visible page buttons {name, caption, disabled}, at most 30; buttonsOmitted counts the rest."),
 				Field("fields", ArrayType, "Visible fields {name, type, caption, required, readonly, value, error}, at most 40; fieldsOmitted counts the rest; a password value is never reported."),
 				Field("consoleErrors", ArrayType, "Errors logged while the page loaded: {kind: exception|console|log, text, count, url (path of a failed request)}."),
@@ -6089,6 +6090,9 @@ internal static class ToolContractCatalog {
 			[]);
 	}
 
+	private const string EntityTitleCultureDescription =
+		"Title in the connected user's culture, else en-US, else any culture that has one.";
+
 	private static ToolContractDefinition BuildGetEntitySchemaProperties() {
 		return new ToolContractDefinition(
 			GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
@@ -6120,9 +6124,9 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("name", StringType, "Schema name."),
-				Field("title", StringType, "Schema title."),
+				Field(TitleFieldName, StringType, EntityTitleCultureDescription),
 				Field("virtual", BooleanType, "Whether the entity schema is virtual and has no physical database table."),
-				Field(ColumnsFieldName, ArrayType, "Column metadata.")),
+				Field(ColumnsFieldName, ArrayType, "Column metadata; titles and descriptions follow the same culture rule as title.")),
 			CommonErrorContract,
 			EnvironmentPackageSchemaAliases(),
 			[],
@@ -6171,6 +6175,7 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("column-name", StringType, "Column name."),
+				Field(TitleFieldName, StringType, EntityTitleCultureDescription),
 				Field("type", StringType, "Column type."),
 				Field("source", StringType, "Column source."),
 				Field("usage-type", StringType, "Column usage type as a friendly name (General/Advanced/None), re-usable verbatim as a usage-type write input.")),
@@ -7143,7 +7148,7 @@ internal static class ToolContractCatalog {
 	}
 
 	private static ToolContractAlias TitleParameterAlias() {
-		return Alias(ParameterScope, TitleLocalizationsFieldName, "title", RejectedStatus,
+		return Alias(ParameterScope, TitleLocalizationsFieldName, TitleFieldName, RejectedStatus,
 			$"Prefer '{TitleLocalizationsFieldName}'; legacy scalar 'title' is used only as an en-US fallback for an add.");
 	}
 
@@ -7274,7 +7279,9 @@ internal static class ToolContractCatalog {
 				Field("schema-name", StringType, "Entity schema name."),
 				Field("package-name", StringType, "Package that owns the schema."),
 				Field("package-maintainer", StringType, "Package maintainer."),
-				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any.")),
+				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
+				Field(TitleFieldName, StringType,
+					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. For a culture the object is not translated to, get-entity-schema-properties can return its parent's title instead.")),
 			CommonErrorContract,
 			[],
 			[],
