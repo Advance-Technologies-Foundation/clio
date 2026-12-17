@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Clio.Common;
 using CommandLine;
@@ -65,6 +66,14 @@ public class RegisterSsoProviderOptions : IdentityCommandOptions
 			+ "When omitted the flag is not sent and the server default applies")]
 	public bool SspUseJit { get; set; }
 
+	/// <summary>
+	///     Command-line tokens that belong to no option. The command has no positional arguments, so
+	///     any token here is a mistake, most often a value written after a switch such as
+	///     <c>--use-jit false</c>.
+	/// </summary>
+	[Value(0, Hidden = true, Required = false)]
+	public IEnumerable<string> UnexpectedArguments { get; set; }
+
 }
 
 #endregion
@@ -97,6 +106,7 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 
 	/// <inheritdoc />
 	protected override string GetRequestData(RegisterSsoProviderOptions options) {
+		RejectUnexpectedArguments(options);
 		if (!string.IsNullOrEmpty(options.OidcClientSecret) && !string.IsNullOrEmpty(options.OidcClientSecretFile)) {
 			throw new InvalidOperationException(
 				"--oidc-client-secret and --oidc-client-secret-file are mutually exclusive.");
@@ -129,6 +139,32 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 			payload["sspUseJit"] = true;
 		}
 		return JsonSerializer.Serialize(payload);
+	}
+
+	private static readonly HashSet<string> SwitchValueLiterals =
+		new(StringComparer.OrdinalIgnoreCase) { "true", "false", "0", "1", "yes", "no", "on", "off" };
+
+	// Without the catch-all the parser would drop a token after a switch, so "--use-jit false" would
+	// switch JIT on while the operator asked for off. Refusing the run is the only reading that cannot
+	// open provisioning by mistake.
+	private static void RejectUnexpectedArguments(RegisterSsoProviderOptions options) {
+		string[] unexpected = options.UnexpectedArguments?.ToArray() ?? [];
+		if (unexpected.Length == 0) {
+			return;
+		}
+		// Only on/off literals are echoed: any other stray token may be a piece of an unquoted secret,
+		// and the error goes to logs.
+		string[] shown = unexpected.Where(SwitchValueLiterals.Contains).Select(argument => $"'{argument}'").ToArray();
+		int hidden = unexpected.Length - shown.Length;
+		List<string> parts = [..shown];
+		if (hidden > 0) {
+			parts.Add($"{hidden} not shown");
+		}
+		throw new InvalidOperationException(
+			$"Unexpected argument(s) that belong to no option: {string.Join(", ", parts)}. "
+			+ "register-sso-provider takes no positional arguments, and its switches (such as --use-jit "
+			+ "and --ssp-use-jit) take no value: pass a switch to turn it on, omit it to keep the default. "
+			+ "The provider was NOT registered.");
 	}
 
 	/// <summary>

@@ -9,7 +9,7 @@ Usage:
 --package-name  Required. Existing writable package, e.g. Custom. A Creatio-maintained package is refused.
 --code          Required. Code with the schema-name prefix (case-sensitive), e.g. UsrAddressSplitter; a letter,
                 then letters, digits or _, at most 41 characters. No schema may use it, in any package.
---caption       Required. Title in the Call Creatio.ai element's Sub-agent list.
+--caption       Required. Title in the Call Creatio.ai element's Sub-agent list; at most 250 characters.
 --prompt        Required. Instructions the model follows; reference an input as [#Name#].
 --description   Required. What the Sub-agent does; the model reads it to decide when it applies.
 --status        Active (default), InDevelopment or Deactivated.
@@ -20,7 +20,8 @@ Usage:
 -e              Registered Creatio environment. Standard environment/authentication options apply.
 
 Types: Date, Time, DateTime, Guid, Boolean, LongText (up to 500 characters), MaxSizeText (unlimited),
-Integer, Float2, Money, and CompositeObjectList (inputs only). A bare "Text" is refused as ambiguous.
+Integer, Float2, Money, and CompositeObjectList (inputs only). The captions the Sub-agent page shows, such as
+"Text (500 characters)" and "Unlimited length text", are accepted too. A bare "Text" is refused as ambiguous.
 A parameter name the Call Creatio.ai element uses, ignoring case, is refused: ExecutionStatus,
 ExecutionStatusId, ErrorMessage, WarningMessage, ResponseText, IntentSchemaUId, CopilotSessionId,
 CopilotRootSessionId and Files1, Files2, ...
@@ -28,7 +29,9 @@ CopilotRootSessionId and Files1, Files2, ...
 Every check runs before anything is written. A caption equal (trimmed, ignoring case) in any active culture
 to another Active or In development Workflows Sub-agent's is refused: two such Sub-agents with one caption
 break the element's Sub-agent list for every user. InDevelopment is saved with a notice when the
-CanDevelopAISkills operation is missing. Nothing is compiled and the site does not restart.
+CanDevelopAISkills operation is missing: only users who have it can select the Sub-agent in the Call Creatio.ai
+element, while a process that already calls it still runs it, unless the process runs with the permissions of
+a user without it (that call ends InactiveIntent). Nothing is compiled and the site does not restart.
 The connected user needs CanManageSolution.
 
 Prints JSON: success, sub-agent (code, uid, package, caption, status, mode, inputs, outputs), notices, error.
