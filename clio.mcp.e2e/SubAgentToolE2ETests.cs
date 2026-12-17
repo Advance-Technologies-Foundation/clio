@@ -34,9 +34,9 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[AllureTag(CreateToolName)]
-	[AllureName("create-sub-agent refuses a bad code, an ambiguous type and a product package before writing")]
-	[AllureDescription("Sends three invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
-	[Description("Sends three invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
+	[AllureName("create-sub-agent refuses a bad code, an ambiguous type, a reserved name, a long caption and a product package before writing")]
+	[AllureDescription("Sends five invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
+	[Description("Sends five invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
 	public async Task CreateSubAgent_Should_Refuse_Before_Writing() {
 		// Arrange
 		await using ArrangeContext arrangeContext = await ArrangeAsync(requireDestructiveOptIn: false);
@@ -47,6 +47,10 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			() => CreateAsync(arrangeContext, code[3..], Package, []));
 		SubAgentResult bareText = await AllureApi.Step("Create with a bare Text input",
 			() => CreateAsync(arrangeContext, code, Package, [Parameter("Address", "Text")]));
+		SubAgentResult reserved = await AllureApi.Step("Create with an output the Call Creatio.ai element already has",
+			() => CreateAsync(arrangeContext, code, Package, [], [Parameter("ExecutionStatus", "LongText")]));
+		SubAgentResult longCaption = await AllureApi.Step("Create with a caption longer than 250 characters",
+			() => CreateAsync(arrangeContext, code, Package, [], caption: new string('a', 251)));
 		SubAgentResult product = await AllureApi.Step("Create in a Creatio-maintained package",
 			() => CreateAsync(arrangeContext, code, "CrtCopilot", []));
 		SubAgentResult modifyUnknown = await AllureApi.Step("Change a code nobody uses",
@@ -57,11 +61,15 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			noPrefix.Success.Should().BeFalse(because: "the code has no schema-name prefix");
 			noPrefix.Error.Should().Contain("prefix", because: "the refusal names the prefix rule");
 			bareText.Error.Should().Contain("ambiguous", because: "a bare Text has two meanings");
+			reserved.Error.Should().Contain("'ExecutionStatus' is reserved",
+				because: "a process could not call a Sub-agent with a parameter the element already has");
+			longCaption.Error.Should().Contain("251 characters long",
+				because: "the platform cannot store the caption and would leave its rights rows behind");
 			product.Error.Should().Contain("CrtCopilot", because: "the refusal names the package that is not writable");
 			modifyUnknown.Error.Should().Contain("create-sub-agent", because: "an unknown code points to create");
 		});
 		AllureApi.Step("Assert nothing was written", () =>
-			new[] { noPrefix, bareText, product }.Should().OnlyContain(result => result.SubAgent == null,
+			new[] { noPrefix, bareText, reserved, longCaption, product }.Should().OnlyContain(result => result.SubAgent == null,
 				because: "every check runs before the first designer call"));
 	}
 
@@ -107,8 +115,8 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 	[AllureTag(ModifyToolName)]
 	[AllureTag(GetToolName)]
 	[AllureName("create-sub-agent creates a Workflows Sub-agent that modify-sub-agent changes and deactivates")]
-	[AllureDescription("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, deactivates it and deletes it.")]
-	[Description("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, deactivates it and deletes it.")]
+	[AllureDescription("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, reads it with its callers, removes an input, deactivates it and deletes it.")]
+	[Description("Creates a Sub-agent in Custom, checks the read-back, refuses a second one with the same caption, changes the prompt, adds an input keeping the stored ones, reads it with its callers, removes an input, deactivates it and deletes it.")]
 	public async Task SubAgent_Should_Be_Created_Changed_And_Deactivated() {
 		// Arrange
 		await using ArrangeContext arrangeContext = await ArrangeAsync(requireDestructiveOptIn: true);
@@ -130,7 +138,7 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 					["inputs"] = new object[] {
 						new Dictionary<string, object?> { ["name"] = "FullAddress" },
 						new Dictionary<string, object?> { ["name"] = "Rows" },
-						new Dictionary<string, object?> { ["name"] = "Country", ["type"] = "LongText" }
+						new Dictionary<string, object?> { ["name"] = "Country", ["type"] = "Text (500 characters)" }
 					}
 				}));
 			SubAgentReadResult read = await AllureApi.Step("Read the changed Sub-agent",
@@ -138,6 +146,14 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			SubAgentReadResult found = await AllureApi.Step("Find it by its caption",
 				() => GetAsync(arrangeContext, new Dictionary<string, object?> {
 					["search"] = caption.ToUpperInvariant(), ["package-name"] = Package
+				}));
+			SubAgentResult reduced = await AllureApi.Step("Leave an input out of the list",
+				() => ModifyAsync(arrangeContext, new Dictionary<string, object?> {
+					["code"] = code,
+					["inputs"] = new object[] {
+						new Dictionary<string, object?> { ["name"] = "FullAddress" },
+						new Dictionary<string, object?> { ["name"] = "Country" }
+					}
 				}));
 			SubAgentResult deactivated = await AllureApi.Step("Deactivate the Sub-agent",
 				() => ModifyAsync(arrangeContext,
@@ -180,8 +196,18 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 					because: "the read shows every stored input with its type");
 				read.SubAgent.Outputs.Select(output => output.Name).Should().Equal(["Zip"],
 					because: "the outputs were not changed");
+				read.Callers.Should().NotBeNull(because: "a read by code lists the callers before a change");
+				read.Notices.Should().Contain(notice => notice.Contains("Freedom UI pages"),
+					because: "the read says what the callers scan does not cover");
 				found.SubAgents.Should().ContainSingle(item => item.Code == code,
 					because: "the search matches the caption, case ignored, in the package named");
+				found.SubAgents.Single(item => item.Code == code).Inputs.Select(input => input.Name)
+					.Should().Equal(["FullAddress", "Rows", "Country"], because: "the list shows each Sub-agent's inputs");
+			});
+			AllureApi.Step("Assert the input left out is named", () => {
+				reduced.Success.Should().BeTrue(because: $"the change is valid: {reduced.Error}");
+				reduced.Notices.Should().Contain(notice => notice.Contains("input 'Rows'"),
+					because: "the user learns which input the list removed");
 			});
 			AllureApi.Step("Assert the deactivation", () => {
 				deactivated.SubAgent!.Status.Should().Be("Deactivated", because: "the status was changed");

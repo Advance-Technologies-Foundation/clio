@@ -791,6 +791,30 @@ public sealed class ToolContractPayloadBudgetTests {
 				+ "is the largest) rather than lower this margin");
 	}
 
+	// sync-schemas does not fit the budget whole, so its short form is the smallest reply it has: once that
+	// outgrows InlineReplyBudgetBytes there is nothing left to cut and the single-lookup guard fails in an
+	// unrelated PR.
+	private const int SyncSchemasContractHeadroomBytes = 1024;
+
+	[Test]
+	[Category("Unit")]
+	[Description("A default sync-schemas lookup, already in its short form, leaves at least 1024 bytes under the inline reply budget, so a new field does not push it over in an unrelated change.")]
+	public void GetToolContracts_ShouldKeepHeadroomUnderTheInlineBudget_ForSyncSchemas() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolOverDefaultSurface();
+
+		// Act
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName]));
+		int bytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(reply));
+
+		// Assert
+		bytes.Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes - SyncSchemasContractHeadroomBytes,
+			because: $"the sync-schemas reply is {bytes} bytes; keep at least {SyncSchemasContractHeadroomBytes} bytes under "
+				+ $"the {ToolContractShortForm.InlineReplyBudgetBytes}-byte budget, and shorten a description (the results and "
+				+ "resume-plan output fields are kept whole) or move reference text to docs/commands/sync-schemas.md rather "
+				+ "than lower this margin");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("The request measured in the CAADT transcripts - the seven process-designer contracts in ONE call, 34 KB for one of them in full - fits one inline reply by default, measured as it goes on the wire (ENG-100154, ENG-102797).")]
