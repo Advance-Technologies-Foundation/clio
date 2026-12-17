@@ -28,9 +28,11 @@ The answer also lists, in `callers`, every process version whose Call Creatio.ai
 Sub-agent or one of its replacements, in all packages, as [`modify-sub-agent`](modify-sub-agent.md#callers)
 lists them after a change: read it before changing inputs, outputs or the status, so the user can weigh the
 change first. Freedom UI pages and code are not scanned. When the scan fails, `callers` is absent and a
-notice says the callers are unknown, not none. The read waits up to 60 seconds for the scan: the first scan
-on an environment reads every process and may take longer, and then `callers` is absent with a notice too;
-the scan goes on in the background and fills the local cache, so a later read is fast.
+notice says the callers are unknown, not none. The first scan on an environment reads every process; later
+scans read only the processes changed since, from a local cache. The command waits for the scan to finish.
+The MCP tool waits up to 60 seconds: past that, `callers` is absent with a notice, and the scan goes on in
+the MCP server and fills the cache, so a later read is fast. One scan of an environment runs at a time; a
+second one waits for it.
 
 `writable: false` means the Sub-agent is in a Creatio-maintained package:
 [`modify-sub-agent`](modify-sub-agent.md) changes it through a replacement in a writable `--package-name`.

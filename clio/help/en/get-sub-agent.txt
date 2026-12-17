@@ -30,8 +30,9 @@ The list shows Workflows Sub-agents only, sorted by code, with inputs and output
 prompt. The parameters are read once per Sub-agent, for the first 50 listed only; a Sub-agent whose
 parameters cannot be read is listed without them, with a notice.
 
-A read by code waits up to 60 seconds for the callers scan. The first scan on an environment reads every
-process and may take longer: callers are then unknown, with a notice, and a later read uses what it cached.
+A read by code waits for the callers scan to finish. The first scan on an environment reads every process;
+later scans read only the processes changed since, from a local cache. Through MCP the read waits up to 60
+seconds: callers are then unknown, with a notice, and the scan goes on in the MCP server to fill the cache.
 
 The command reads through DataService only and writes nothing to the environment (only the local callers
 cache); it never calls the Sub-agent designer, whose read of a product Sub-agent writes operation rights.

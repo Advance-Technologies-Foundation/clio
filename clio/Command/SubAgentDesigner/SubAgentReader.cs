@@ -18,8 +18,13 @@ public interface ISubAgentReader {
 	/// versions that call it, or, without a code, lists the Sub-agents that match the filters.
 	/// </summary>
 	/// <param name="args">The code, or the list filters.</param>
+	/// <param name="callerScanBudget">
+	/// How long a read by code waits for the callers scan; past it the callers are unknown, with a notice, and the scan
+	/// goes on in this process. <see langword="null"/> waits for the scan to finish, as the CLI does: its process ends with
+	/// the answer, so an abandoned scan would never fill the cache.
+	/// </param>
 	/// <returns>The Sub-agent, the list, or why nothing was read.</returns>
-	SubAgentReadResult Get(GetSubAgentArgs args);
+	SubAgentReadResult Get(GetSubAgentArgs args, TimeSpan? callerScanBudget = null);
 }
 
 /// <inheritdoc cref="ISubAgentReader"/>
@@ -34,14 +39,11 @@ public sealed class SubAgentReader(
 	/// <summary>How many listed Sub-agents get their inputs and outputs: each costs one read.</summary>
 	internal const int ParameterListLimit = 50;
 
-	/// <summary>How long a read by code waits for the callers scan, well inside the MCP read deadline.</summary>
-	internal TimeSpan CallerScanBudget { get; init; } = TimeSpan.FromSeconds(60);
-
 	private static readonly string[] ParameterColumns =
 		["Code", "Name", DescriptionColumn, "DataValueTypeUId", "SourceCollection"];
 
 	/// <inheritdoc />
-	public SubAgentReadResult Get(GetSubAgentArgs args) {
+	public SubAgentReadResult Get(GetSubAgentArgs args, TimeSpan? callerScanBudget = null) {
 		string code = NullIfBlank(args.Code);
 		string search = NullIfBlank(args.Search);
 		string package = NullIfBlank(args.PackageName);
@@ -55,10 +57,10 @@ public sealed class SubAgentReader(
 		// The code is checked before it reaches a LIKE filter: the platform does not escape '%' or '_'.
 		var errors = new List<string>();
 		CheckCode(code, errors);
-		return errors.Count > 0 ? Refused(string.Join("; ", errors) + ".") : Read(code);
+		return errors.Count > 0 ? Refused(string.Join("; ", errors) + ".") : Read(code, callerScanBudget);
 	}
 
-	private SubAgentReadResult Read(string code) {
+	private SubAgentReadResult Read(string code, TimeSpan? callerScanBudget) {
 		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(reader, code);
 		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
 		if (root is null) {
@@ -95,7 +97,7 @@ public sealed class SubAgentReader(
 				+ "replacement's, not the product package's; uid and package are the product Sub-agent's. Every process "
 				+ "that calls it runs the replacement.");
 		}
-		IReadOnlyList<SubAgentCaller> callers = ListCallers(root, replacements, notices);
+		IReadOnlyList<SubAgentCaller> callers = ListCallers(root, replacements, callerScanBudget, notices);
 		return new SubAgentReadResult(true, SubAgent: new SubAgentDetails(DataServiceRow.Text(intent, "Code") ?? root.Name,
 			root.UId.ToString(), root.PackageName, writable, DataServiceRow.Text(intent, "Name"),
 			StatusName(intent), "Workflows", DataServiceRow.Text(intent, DescriptionColumn),
@@ -109,20 +111,26 @@ public sealed class SubAgentReader(
 	/// saved; <see langword="null"/>, unknown rather than none, when they cannot be listed, and a notice says so.
 	/// </summary>
 	private IReadOnlyList<SubAgentCaller> ListCallers(SchemaRow root, IEnumerable<SubAgentPackageRef> replacements,
-		List<string> notices) {
+		TimeSpan? budget, List<string> notices) {
 		var uIds = new HashSet<Guid> { root.UId };
 		uIds.UnionWith(replacements.Select(item => Guid.Parse(item.UId)));
 		try {
-			// get-sub-agent answers under the MCP read deadline, and the first scan on an environment reads every process:
-			// past the budget the callers are reported as unknown, and the scan, left running, still fills the cache.
-			Task<IReadOnlyList<SubAgentCaller>> scan = Task.Run(() => callerFinder.FindCallers(uIds));
-			if (!scan.Wait(CallerScanBudget)) {
-				notices.Add($"The processes that call this Sub-agent were not listed within {CallerScanBudget.TotalSeconds:0} "
-					+ "seconds (the first scan on an environment reads every process): they are unknown, not none. Read "
-					+ "it again later, or see the callers modify-sub-agent lists after a change.");
-				return null;
+			IReadOnlyList<SubAgentCaller> callers;
+			if (budget is { } wait) {
+				// The MCP tool answers under its read deadline, and the first scan on an environment reads every process:
+				// past the budget the callers are reported as unknown, and the scan, left running in the MCP server
+				// process, still fills the cache for the next read.
+				Task<IReadOnlyList<SubAgentCaller>> scan = Task.Run(() => callerFinder.FindCallers(uIds));
+				if (!scan.Wait(wait)) {
+					notices.Add($"The processes that call this Sub-agent were not listed within {wait.TotalSeconds:0} "
+						+ "seconds (the first scan on an environment reads every process): they are unknown, not none. "
+						+ "Read it again later, or see the callers modify-sub-agent lists after a change.");
+					return null;
+				}
+				callers = scan.Result;
+			} else {
+				callers = callerFinder.FindCallers(uIds);
 			}
-			IReadOnlyList<SubAgentCaller> callers = scan.Result;
 			notices.Add(callers.Count == 0
 				? SubAgentCallerFinder.NoneFound
 				: $"{callers.Count} process version(s), in all packages, call this Sub-agent and are listed in callers: "

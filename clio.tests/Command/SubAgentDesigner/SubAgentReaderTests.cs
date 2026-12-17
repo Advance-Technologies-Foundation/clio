@@ -476,10 +476,9 @@ public sealed class SubAgentReaderTests {
 			release.Wait(TimeSpan.FromSeconds(5));
 			return [];
 		});
-		var sut = new SubAgentReader(_reader, _editability, _callers) { CallerScanBudget = TimeSpan.FromMilliseconds(50) };
 
 		// Act
-		SubAgentReadResult result = sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"), TimeSpan.FromMilliseconds(50));
 		release.Set();
 
 		// Assert
@@ -488,5 +487,25 @@ public sealed class SubAgentReaderTests {
 		result.Callers.Should().BeNull(because: "callers not listed in time are unknown, not none");
 		result.Notices.Should().Contain(notice => notice.Contains("were not listed within"),
 			because: "the notice says the scan ran out of time");
+	}
+
+	[Test]
+	[Description("A read with no callers budget, as the CLI's, waits for the whole scan: its process ends with the answer, so an abandoned scan would never fill the cache.")]
+	public void Get_Should_Wait_For_The_Whole_Scan_When_No_Budget_Is_Given() {
+		// Arrange
+		var caller = new SubAgentCaller("UsrAccountProcess", "Account process", "Custom", 1, true, true, ["Call Creatio.ai 1"]);
+		_callers.FindCallers(default).ReturnsForAnyArgs(_ => {
+			System.Threading.Thread.Sleep(200);
+			return [caller];
+		});
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));
+
+		// Assert
+		result.Callers.Should().ContainSingle(because: "the read waited for the scan however long it took")
+			.Which.Should().Be(caller, because: "the scan's answer is returned");
+		result.Notices.Should().NotContain(notice => notice != null && notice.Contains("were not listed within"),
+			because: "no budget was given, so none ran out");
 	}
 }

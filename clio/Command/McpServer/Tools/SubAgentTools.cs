@@ -83,6 +83,13 @@ public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
 
 	internal const string ValidHint = "Valid: environment-name, code, search, package-name, status.";
 
+	/// <summary>
+	/// How long a read by code waits for the callers scan, well inside the MCP read deadline. A scan past it goes on in
+	/// the MCP server and fills the cache for the next read; that holds while this tool runs in the server process, not
+	/// in a per-call worker (it is not in <c>McpWorkerCohort</c>).
+	/// </summary>
+	internal static readonly TimeSpan CallerScanBudget = TimeSpan.FromSeconds(60);
+
 	[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
@@ -104,7 +111,7 @@ public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
 		[Required]
 		GetSubAgentArgs args) =>
 		SubAgentToolRunner.Run<ISubAgentReader, SubAgentReadResult>(commandResolver, args?.EnvironmentName,
-			args?.ExtensionData, ValidHint, reader => SubAgentReplyBudget.Fit(reader.Get(args)),
+			args?.ExtensionData, ValidHint, reader => SubAgentReplyBudget.Fit(reader.Get(args, CallerScanBudget)),
 			error => new SubAgentReadResult(false, error));
 }
 

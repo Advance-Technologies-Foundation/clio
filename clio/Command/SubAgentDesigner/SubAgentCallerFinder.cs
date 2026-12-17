@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using IFileSystem = System.IO.Abstractions.IFileSystem;
 using System.Linq;
@@ -6,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Clio.Common;
 using Clio;
 
@@ -48,6 +50,14 @@ public interface ISubAgentCallerCache {
 	/// <summary>Replaces the cache of the current environment; a failed write is ignored.</summary>
 	/// <param name="entries">The entries keyed by <c>SysSchema.Id</c>.</param>
 	void Save(IReadOnlyDictionary<Guid, ProcessSubAgentReferences> entries);
+
+	/// <summary>
+	/// Holds the current environment's scan gate until the result is disposed, so one scan of an environment runs at a
+	/// time in this process: a second scan waits and then reads only what the first left unread, instead of reading every
+	/// process again alongside it (a get-sub-agent scan past its budget keeps running while the next call starts).
+	/// </summary>
+	/// <returns>The held gate; dispose it to let the next scan run.</returns>
+	IDisposable AcquireScan();
 }
 
 /// <inheritdoc cref="ISubAgentCallerFinder"/>
@@ -56,10 +66,10 @@ public sealed class SubAgentCallerFinder(
 	ISubAgentCallerCache cache,
 	IPackageEditabilityCheck editability) : ISubAgentCallerFinder {
 
-	/// <summary>What the scan does not cover, said with every list of callers.</summary>
 	/// <summary>The notice for a scan that found no caller: never "nothing calls it", since pages and code are not scanned.</summary>
 	internal const string NoneFound = "No Call Creatio.ai element in any process calls this Sub-agent. " + NotScanned;
 
+	/// <summary>What the scan does not cover, said with every list of callers.</summary>
 	internal const string NotScanned = "Only Call Creatio.ai elements of processes are checked: Freedom UI pages and "
 		+ "code (script tasks, user tasks, services) that call the Sub-agent are not listed.";
 
@@ -80,6 +90,7 @@ public sealed class SubAgentCallerFinder(
 
 	/// <inheritdoc />
 	public IReadOnlyList<SubAgentCaller> FindCallers(IReadOnlyCollection<Guid> subAgentUIds) {
+		using IDisposable gate = cache.AcquireScan();
 		IReadOnlyList<JsonObject> processes = reader.Select("SysSchema", ListColumns,
 			new Dictionary<string, string> { ["ManagerName"] = ProcessMetadataScan.ProcessManagerName });
 		Dictionary<Guid, ProcessSubAgentReferences> known = cache.Load();
@@ -225,6 +236,16 @@ public sealed class SubAgentCallerCache(EnvironmentSettings environment, IFileSy
 
 	private const int FormatVersion = 1;
 
+	// Keyed by the cache file, which is keyed by the environment: one gate per environment for the process's lifetime.
+	private static readonly ConcurrentDictionary<string, SemaphoreSlim> ScanGates = new(StringComparer.Ordinal);
+
+	/// <inheritdoc />
+	public IDisposable AcquireScan() {
+		SemaphoreSlim gate = ScanGates.GetOrAdd(FilePath(), _ => new SemaphoreSlim(1, 1));
+		gate.Wait();
+		return new HeldGate(gate);
+	}
+
 	/// <inheritdoc />
 	public Dictionary<Guid, ProcessSubAgentReferences> Load() {
 		try {
@@ -261,6 +282,16 @@ public sealed class SubAgentCallerCache(EnvironmentSettings environment, IFileSy
 		string key = (environment?.Uri ?? string.Empty).Trim().TrimEnd('/').ToLowerInvariant();
 		string name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
 		return fileSystem.Path.Combine(ClioRuntimePaths.CacheRoot, DirectoryName, $"{name}.json");
+	}
+
+	private sealed class HeldGate(SemaphoreSlim gate) : IDisposable {
+		private int _released;
+
+		public void Dispose() {
+			if (Interlocked.Exchange(ref _released, 1) == 0) {
+				gate.Release();
+			}
+		}
 	}
 
 	private sealed class CacheFile {
