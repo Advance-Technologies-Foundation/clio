@@ -5648,3 +5648,14 @@ stories:
     test_plan: spec/test-plans/tp-eng-110188-sub-agent-authoring.md
     depends_on: []
     blocks: []
+  - id: story-mcp-skills-1
+    title: "Publish settings triage over MCP (#2163)"
+    repo: clio
+    size: S
+    status: review
+    file: spec/stories/story-mcp-skills-1.md
+    prd: spec/prd/spec-mcp-skills.md
+    adr: spec/adr/adr-mcp-skills.md
+    test_plan: spec/test-plans/tp-mcp-skills.md
+    depends_on: []
+    blocks: []

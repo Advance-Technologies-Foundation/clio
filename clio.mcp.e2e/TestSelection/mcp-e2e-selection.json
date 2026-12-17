@@ -224,6 +224,7 @@
     "McpHttpRuntimeRoutingE2ETests",
     "McpServerIgnoredFailOnFlagsE2ETests",
     "McpServerShutdownE2ETests",
+    "McpSkillsE2ETests",
     "McpWorkerContainmentE2ETests",
     "McpWorkerWorkingDirectoryE2ETests",
     "MessageCollectingProgressWaitTests"

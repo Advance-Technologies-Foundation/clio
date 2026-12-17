@@ -1765,6 +1765,9 @@ public class BindingsModule {
 				});
 		McpFeatureToggleFilter.RegisterEnabledPrimitives(
 			mcpServerBuilder, mcpAssembly, mcpFeatureToggleService.IsEnabled, mcpSerializerOptions);
+		if (!McpWorkerEnvironment.IsWorkerProcess && mcpFeatureToggleService.IsFeatureEnabled(McpSkills.FeatureName)) {
+			McpSkills.Register(mcpServerBuilder);
+		}
 		// After the SDK fills the tool collection: each listed tool's _meta carries what it does (McpToolFacts).
 		services.PostConfigure<McpServerOptions>(McpToolFactsListing.Attach);
 		return mcpServerBuilder;
@@ -1800,6 +1803,8 @@ public class BindingsModule {
 	/// </remarks>
 	internal static JsonSerializerOptions CreateMcpSerializerOptions() {
 		JsonSerializerOptions options = new(McpJsonUtilities.DefaultOptions);
+		// SDK 2.4 includes null properties by default. Keep clio's existing compact tool response contract.
+		options.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
 		options.AllowOutOfOrderMetadataProperties = true;
 		options.Encoder = Clio.Command.McpServer.McpResultJsonEncoder.Instance;
 		return options;
