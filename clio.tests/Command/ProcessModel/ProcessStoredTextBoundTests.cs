@@ -235,6 +235,49 @@ public sealed class ProcessStoredTextBoundTests {
 	}
 
 	[Test]
+	[Description("A flow condition and a mapping expression are measured as sent, untrimmed, as the server measures them: surrounding whitespace counts.")]
+	public void Check_Should_Measure_Conditions_And_Mapping_Expressions_Untrimmed() {
+		// Arrange
+		JsonArray flows = new(new JsonObject { ["source"] = "A", ["target"] = "B", ["condition"] = " " + TextOf(2048) + " " });
+		JsonArray mappings = new(new JsonObject {
+			["targetProcessParameter"] = "Total", ["expression"] = "\n" + TextOf(2048) + "\t"
+		});
+
+		// Act
+		string error = Check(Descriptor(flows: flows, mappings: mappings));
+
+		// Assert
+		error.Should().Contain("from 'A' to 'B' is 2050 characters long",
+			because: "the server bounds the condition as sent, so the two spaces count");
+		error.Should().Contain("target 'Total' is 2050 characters long",
+			because: "the server bounds the mapping expression as sent, so the newline and the tab count");
+	}
+
+	[TestCase("formula")]
+	[TestCase("condition")]
+	[TestCase("expression")]
+	[Description("Whitespace-only text is not refused however long it is: the server stores no formula from blank text, so it does not bound it either.")]
+	public void Check_Should_Pass_Whitespace_Only_Text_Over_The_Limit(string where) {
+		// Arrange
+		string blank = new(' ', 3000);
+		string descriptor = where switch {
+			"formula" => Descriptor(FormulaElement("Formula1", blank)),
+			"condition" => Descriptor(flows: new JsonArray(new JsonObject {
+				["source"] = "A", ["target"] = "B", ["condition"] = blank
+			})),
+			_ => Descriptor(mappings: new JsonArray(new JsonObject {
+				["targetProcessParameter"] = "Total", ["expression"] = blank
+			}))
+		};
+
+		// Act
+		string error = Check(descriptor);
+
+		// Assert
+		error.Should().BeNull(because: "every server call site skips null or whitespace text before it bounds it");
+	}
+
+	[Test]
 	[Description("AC-5: the resolve-only note says the length after name expansion and the other stored texts were NOT checked.")]
 	public void NotCheckedNote_Should_Name_What_Resolve_Only_Did_Not_Measure() {
 		// Assert

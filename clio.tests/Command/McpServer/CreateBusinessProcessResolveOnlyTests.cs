@@ -170,6 +170,37 @@ public sealed class CreateBusinessProcessResolveOnlyTests {
 		factory.ReceivedCalls().Should().BeEmpty(because: "a refused descriptor reaches no site client");
 	}
 
+	[Test]
+	[Description("The key check answers before the length check: a descriptor with an undeclared key and an over-limit formula is refused for the key, in both modes.")]
+	public void ResolveProcess_Should_Report_The_Key_Error_Before_The_Length() {
+		// Arrange
+		CreateBusinessProcessService service = CreateService(out IApplicationClientFactory factory,
+			out IProcessPageFactsChecker _);
+		string descriptor = new JsonObject {
+			["name"] = "UsrP",
+			["packageName"] = "Custom",
+			["elements"] = new JsonArray(new JsonObject {
+				["name"] = "ComposeLeadName", ["type"] = "formulaTask",
+				["formula"] = new JsonObject { ["body"] = new string('x', 2282) }
+			}),
+			["flows"] = new JsonArray(new JsonObject { ["source"] = "a", ["to"] = "b" })
+		}.ToJsonString();
+
+		// Act
+		Action resolve = () => service.ResolveProcess(Env, new CreateBusinessProcessRequest(descriptor));
+		Action build = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(descriptor));
+
+		// Assert
+		string resolveError = resolve.Should().Throw<InvalidOperationException>().Which.Message;
+		resolveError.Should().Contain("'flows[0].to' is not a key",
+			because: "the key check runs first, so a misplaced key is named before any length");
+		resolveError.Should().NotContain("characters long",
+			because: "the length check does not run on a descriptor the key check refused");
+		build.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(resolveError,
+			because: "both modes run the checks in the same order");
+		factory.ReceivedCalls().Should().BeEmpty(because: "a refused descriptor reaches no site client");
+	}
+
 	#endregion
 
 	#region Tool: resolve-only reaches the command and the command does not build
