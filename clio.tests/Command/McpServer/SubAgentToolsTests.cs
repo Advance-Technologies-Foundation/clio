@@ -107,11 +107,11 @@ public sealed class SubAgentToolsTests {
 	}
 
 	[Test]
-	[Description("get-sub-agent resolves the reader for the environment named in the call and returns its answer.")]
+	[Description("get-sub-agent resolves the reader for the environment named in the call, bounds the callers scan at 60 seconds and returns its answer.")]
 	public void GetSubAgent_Should_Run_The_Reader_Of_The_Named_Environment() {
 		// Arrange
 		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
-		_reader.Get(args).Returns(new SubAgentReadResult(true));
+		_reader.Get(args, Arg.Any<TimeSpan?>()).Returns(new SubAgentReadResult(true));
 
 		// Act
 		SubAgentReadResult result = new GetSubAgentTool(_resolver).GetSubAgent(args);
@@ -119,6 +119,7 @@ public sealed class SubAgentToolsTests {
 		// Assert
 		result.Success.Should().BeTrue(because: "the reader's answer is returned as is");
 		_resolver.Received(1).Resolve<ISubAgentReader>(Arg.Is<EnvironmentOptions>(options => options.Environment == "dev"));
+		_reader.Received(1).Get(args, Arg.Is<TimeSpan?>(budget => budget == TimeSpan.FromSeconds(60)));
 		_resolver.DidNotReceiveWithAnyArgs().Resolve<ISubAgentDesigner>(default);
 	}
 
@@ -131,7 +132,7 @@ public sealed class SubAgentToolsTests {
 				new string('d', 200), null))
 			.ToList();
 		var args = new GetSubAgentArgs("dev");
-		_reader.Get(args).Returns(new SubAgentReadResult(true, SubAgents: all));
+		_reader.Get(args, Arg.Any<TimeSpan?>()).Returns(new SubAgentReadResult(true, SubAgents: all));
 
 		// Act
 		SubAgentReadResult result = new GetSubAgentTool(_resolver).GetSubAgent(args);
@@ -155,8 +156,8 @@ public sealed class SubAgentToolsTests {
 		var list = new SubAgentReadResult(true, SubAgents: [new SubAgentSummary("UsrA", "A", "Active", "Custom", true, "d", null)]);
 		var one = new SubAgentReadResult(true, SubAgent: new SubAgentDetails("UsrA", Guid.Empty.ToString(), "Custom", true,
 			"A", "Active", "Workflows", "d", new string('p', 30_000), [], [], null));
-		_reader.Get(Arg.Is<GetSubAgentArgs>(item => item.Code == null)).Returns(list);
-		_reader.Get(Arg.Is<GetSubAgentArgs>(item => item.Code == "UsrA")).Returns(one);
+		_reader.Get(Arg.Is<GetSubAgentArgs>(item => item.Code == null), Arg.Any<TimeSpan?>()).Returns(list);
+		_reader.Get(Arg.Is<GetSubAgentArgs>(item => item.Code == "UsrA"), Arg.Any<TimeSpan?>()).Returns(one);
 		var tool = new GetSubAgentTool(_resolver);
 
 		// Act
@@ -172,7 +173,7 @@ public sealed class SubAgentToolsTests {
 	[Description("get-sub-agent refuses a guessed argument name and answers a reader failure with the redacted message.")]
 	public void GetSubAgent_Should_Answer_Refusals_And_Failures() {
 		// Arrange
-		_reader.Get(Arg.Any<GetSubAgentArgs>()).Throws(new InvalidOperationException("The platform refused the read: boom"));
+		_reader.Get(Arg.Any<GetSubAgentArgs>(), Arg.Any<TimeSpan?>()).Throws(new InvalidOperationException("The platform refused the read: boom"));
 		var tool = new GetSubAgentTool(_resolver);
 		var guessed = new GetSubAgentArgs("dev") {
 			ExtensionData = new Dictionary<string, JsonElement> { ["subAgentCode"] = JsonSerializer.SerializeToElement("x") }
