@@ -28,9 +28,9 @@ clio create-sub-agent -e dev --package-name Custom --code UsrAddressSplitter --c
 
 Exactly the types the Sub-agent page offers: `Date`, `Time`, `DateTime`, `Guid`, `Boolean`,
 `LongText` (text up to 500 characters), `MaxSizeText` (unlimited text), `Integer`, `Float2`, `Money`,
-and `CompositeObjectList` (a collection, inputs only). The page's own names (`Text (500)`,
-`Unlimited text`, `Decimal`, `Currency`, `Unique identifier`, `Collection`) and the type UIds are
-accepted too. A bare `Text` is refused as ambiguous. Parameter names follow the code rule and must be
+and `CompositeObjectList` (a collection, inputs only). The page's own names (`Text (500 characters)`,
+`Unlimited length text`, `Text (500)`, `Unlimited text`, `Decimal`, `Currency`, `Unique identifier`,
+`Collection`) and the type UIds are accepted too. A bare `Text` is refused as ambiguous. Parameter names follow the code rule and must be
 distinct among all inputs and outputs, ignoring case. A name the Call Creatio.ai element already uses, ignoring
 case, is refused: `ExecutionStatus`, `ExecutionStatusId`, `ErrorMessage`, `WarningMessage`, `ResponseText`,
 `IntentSchemaUId`, `CopilotSessionId`, `CopilotRootSessionId` and the files slots `Files1`, `Files2`, ...; the
@@ -41,6 +41,8 @@ process tools cannot call a Sub-agent that has such a parameter.
 The designer's `CreateNewSchema` already writes the Sub-agent's default rights, and a failed save
 leaves them behind, so every check runs first:
 
+- the caption fits `SysSchema.Caption`, at most 250 characters: a longer one fails the save with a
+  database error after the rights are written;
 - the package exists and is writable (its maintainer is the `Maintainer` system setting and it was not
   installed from an archive);
 - the code carries the prefix and no schema uses it: the platform refuses only a duplicate among
@@ -67,9 +69,13 @@ into every culture anyway.
   the outcome is reported as unknown rather than refused.
 - The element's Sub-agent list is read once; a list that now fails is reported as a notice.
 - `InDevelopment` is saved with a notice when the connected user lacks `CanDevelopAISkills`, or when the
-  environment has no such operation: only users who have it can select or run an In development
-  Sub-agent.
+  environment has no such operation: only users who have it can select an In development Sub-agent in the
+  Call Creatio.ai element. A process that already calls it still runs it, unless the process runs with the
+  permissions of a user without the operation: that call ends `InactiveIntent`.
 - The Sub-agent is read back and returned: code, UId, package, caption, status, mode, inputs, outputs.
+
+A read of the Sub-agent tables (`CopilotIntent`) can be refused while another Sub-agent is being saved;
+the refusal says so, and the call can be repeated a few seconds later.
 
 Exit code 0 when the Sub-agent was created; 1 otherwise. The connected user needs `CanManageSolution`.
 

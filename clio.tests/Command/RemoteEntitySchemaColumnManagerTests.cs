@@ -1153,29 +1153,145 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
-	[Description("Reads/displays column captions using the host locale, not the resolved profile culture (Mi-3, READ path).")]
-	public void GetColumnProperties_ShouldUseHostLocale_WhenReadingColumns() {
-		// Arrange — column has both en-US and uk-UA captions; the host locale is uk-UA.
-		using CultureScope cultureScope = new("uk-UA");
+	[Description("A package-layer column read takes the title and description from the connected user's profile culture, not from the machine that runs clio.")]
+	public void GetColumnProperties_ShouldUseProfileCulture_WhenHostLocaleDiffers() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupProfileCulture("uk-UA");
 		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
-		nameColumn.Caption = [
-			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "en-US", Value = "Name EN" },
-			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "uk-UA", Value = "Імʼя" }
-		];
+		nameColumn.Caption = CreateTranslations("Name");
+		nameColumn.Description = CreateTranslations("Hint");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
+		SetupLoadedSchema();
+		GetEntitySchemaColumnPropertiesOptions options = new() {
+			Environment = "dev", Package = "UsrPkg", SchemaName = "UsrVehicle", ColumnName = "Name"
+		};
+
+		// Act
+		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(options);
+
+		// Assert
+		result.Title.Should().Be("Name uk-UA",
+			because: "the title must be the one the connected user sees on the site");
+		result.Description.Should().Be("Hint uk-UA",
+			because: "the description must not be in another language than the title");
+		_captionCultureResolver.Received(1).ResolveEffectiveCulture(options, null);
+	}
+
+	[Test]
+	[Description("A package-layer column read skips blank translations at every fallback step, as the merged read does.")]
+	public void GetColumnProperties_ShouldSkipBlankTitles_WhenFallingBack(
+		[Values(false, true)] bool englishIsBlank) {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
+		nameColumn.Caption = CreateTranslations("Name");
+		nameColumn.Caption.Single(caption => caption.CultureName == "uk-UA").Value = " ";
+		if (englishIsBlank) {
+			nameColumn.Caption.Single(caption => caption.CultureName == "en-US").Value = "";
+		}
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
 		SetupLoadedSchema();
 
 		// Act
 		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
-			Package = "UsrPkg",
-			SchemaName = "UsrVehicle",
-			ColumnName = "Name"
+			Package = "UsrPkg", SchemaName = "UsrVehicle", ColumnName = "Name"
 		});
 
 		// Assert
-		result.Title.Should().Be("Імʼя",
-			because: "READ/display paths format output for the operator's console using the host locale (Mi-3), not the profile culture");
+		result.Title.Should().Be(englishIsBlank ? "Name de-DE" : "Name en-US",
+			because: "a blank translation tells the caller nothing, so the next culture that has a title is used");
 	}
+
+	[Test]
+	[Description("A merged column read asks the runtime reader for the connected user's profile culture.")]
+	public void GetColumnProperties_ShouldReadProfileCulture_WhenPackageIsOmitted() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "uk-UA").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
+			SchemaName = "Account", ColumnName = "UsrColumn40"
+		});
+
+		// Assert
+		result.Title.Should().Be("Contract",
+			because: "the title must come from the read made in the profile culture");
+	}
+
+	[Test]
+	[Description("A package-layer schema read takes every title and description from the profile culture when the caller opts in.")]
+	public void GetSchemaProperties_ShouldUseProfileCulture_WhenPackageReadOptsIn() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupProfileCulture("uk-UA");
+		SetupTranslatedSchema();
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseProfileCulture = true
+		});
+
+		// Assert
+		result.Title.Should().Be("Vehicle uk-UA", because: "the object title must follow the profile culture");
+		result.Columns!.Single(column => column.Name == "Name").Title.Should().Be("Name uk-UA",
+			because: "column titles must be in the same language as the object title");
+	}
+
+	[Test]
+	[Description("A merged schema read passes the profile culture and the caller's timeout to the runtime reader when the caller opts in.")]
+	public void GetSchemaProperties_ShouldReadProfileCulture_WhenMergedReadOptsIn() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_runtimeEntitySchemaReader.GetByName("Account", 10000, "uk-UA").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", UseProfileCulture = true, RuntimeReadTimeoutMilliseconds = 10000
+		});
+
+		// Assert
+		result.Name.Should().Be("Account", because: "the result must come from the read made in the profile culture");
+	}
+
+	[Test]
+	[Description("A schema read that does not opt in never resolves the profile culture, because its options may name no environment.")]
+	public void GetSchemaProperties_ShouldNotResolveProfileCulture_WhenCallerDoesNotOptIn() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupTranslatedSchema();
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaPropertiesInfo layer = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle"
+		});
+		_manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions { SchemaName = "Account" });
+
+		// Assert
+		layer.Title.Should().Be("Vehicle de-DE", because: "internal callers keep reading the host culture");
+		_captionCultureResolver.DidNotReceiveWithAnyArgs().ResolveEffectiveCulture(default!, default);
+	}
+
+	private void SetupProfileCulture(string cultureName) =>
+		_captionCultureResolver.ResolveEffectiveCulture(Arg.Any<EnvironmentOptions>(), Arg.Any<string?>())
+			.Returns(cultureName);
+
+	private void SetupTranslatedSchema() {
+		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
+		nameColumn.Caption = CreateTranslations("Name");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
+		_loadedSchema.Caption = CreateTranslations("Vehicle");
+		SetupLoadedSchema();
+	}
+
+	private static List<Clio.Command.EntitySchemaDesigner.LocalizableStringDto> CreateTranslations(string text) =>
+		new[] { "en-US", "uk-UA", "de-DE" }
+			.Select(culture => new Clio.Command.EntitySchemaDesigner.LocalizableStringDto {
+				CultureName = culture, Value = $"{text} {culture}"
+			})
+			.ToList();
 
 	[Test]
 	[Description("GetColumnProperties throws the enriched error when the schema is unavailable — the read path surfaces the diagnostic without any side effects (ENG-91314).")]
@@ -1381,6 +1497,35 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "the effective-culture (uk-UA) caption override must be applied and pass readback verification");
 		EntitySchemaDesignerSupport.GetLocalizableValue(inheritedColumn.Caption, "en-US").Should().Be("Description",
 			because: "the en-US localization must also be persisted");
+	}
+
+	[Test]
+	[Description("An inherited-caption override fails when the written culture reads back blank, even if the en-US caption equals the requested one.")]
+	public void ModifyColumn_ShouldFail_WhenWrittenCultureReadsBackBlank() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [CreateTextColumn("Symptoms", NameColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.When(client => client.SaveSchema(Arg.Any<EntityDesignSchemaDto>(),
+				Arg.Any<Clio.Command.RemoteCommandOptions>()))
+			.Do(call => call.ArgAt<EntityDesignSchemaDto>(0).InheritedColumns
+				.Single(column => column.Name == "Symptoms").Caption
+				.Single(caption => caption.CultureName == "uk-UA").Value = "");
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg", SchemaName = "UsrTickets", Action = "modify", ColumnName = "Symptoms",
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+				["en-US"] = "Опис", ["uk-UA"] = "Опис"
+			}
+		};
+
+		// Act
+		Action act = () => _manager.ModifyColumn(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(
+				because: "the en-US caption must not stand in for a uk-UA caption that was not saved")
+			.WithMessage("*was not persisted*");
 	}
 
 	[Test]
@@ -2678,7 +2823,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Returns rich merged runtime column metadata and explicit unknowns when package is omitted.")]
 	public void GetColumnProperties_ReturnsMergedRuntimeColumn_WhenPackageIsOmitted() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
 		_lookupDefaultDisplayValueResolver
 			.Resolve("Contract", Arg.Any<Guid>(), Arg.Any<RemoteCommandOptions>())
 			.Returns(new LookupDefaultResolution("Annual contract", null));
@@ -2714,7 +2859,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Normalizes a merged runtime None default to null, matching package-scoped column read semantics.")]
 	public void GetColumnProperties_ReturnsNullDefaultSource_WhenMergedRuntimeDefaultIsNone() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
 			AccountSchemaUId, "Account", PrimaryColumnUId: MergedNameColumnUId,
 			PrimaryDisplayColumnName: null, PrimaryDisplayColumnUId: null, Columns: [
 				new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
@@ -2738,7 +2883,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Reports a clear merged-schema failure when an omitted-package read cannot find the requested column.")]
 	public void GetColumnProperties_Throws_WhenMergedColumnIsMissing() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
 
 		// Act
 		Action act = () => _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
@@ -2985,7 +3130,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 		};
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
 		SetupLoadedSchema();
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema() with {
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema() with {
 			Columns = [new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
 				NameColumnUId, "UsrDefault", "Default", null, dataValueType, false, false, null,
 				DefaultValue: new Clio.Common.EntitySchema.RuntimeEntitySchemaDefaultValueResult(
