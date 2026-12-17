@@ -102,16 +102,26 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 		Guid parentId = options.ParentId ?? Guid.Empty;
 		RolePackageTarget target = packageBinder.Prepare(options.Package.Trim(), options.Name, options.Id,
 			options.Type ?? -1, parentId);
+		if (target.Warning is not null) {
+			logger.WriteWarning(target.Warning);
+		}
 		JsonElement role = administration.CreateRole(options.Id, options.Name, options.Type ?? -1, parentId);
-		if (!packageBinder.Bind(target, options.Id)) {
+		RolePackageBindingStatus status = packageBinder.Bind(target, options.Id);
+		if (status != RolePackageBindingStatus.Bound) {
 			logger.WriteInfo(JsonSerializer.Serialize(role));
 			UnboundRole row = new(options.Id, options.Name, options.Type ?? -1, parentId,
 				role.TryGetProperty("ConnectionType", out JsonElement connection) ? connection.GetInt32() : 0, true);
-			logger.WriteError($"The role was created, but it is NOT bound to package '{target.PackageName}': the site "
-				+ "refused the binding. Do not create it again, its id exists now. Bind it with create-data-binding-db "
-				+ $"with package-name={target.PackageName}, schema-name={UnboundRoleFinder.AdminUnitSchema}, "
+			string binding = $"package-name={target.PackageName}, schema-name={UnboundRoleFinder.AdminUnitSchema}, "
 				+ $"binding-name={target.BindingName} and rows={UnboundRoleText.Rows([row])} (on the command line "
-				+ "--package, --schema, --binding-name and --rows), with resolve-only first.");
+				+ "--package, --schema, --binding-name and --rows), with resolve-only first";
+			logger.WriteError(status == RolePackageBindingStatus.Unconfirmed
+				? $"The role was created, but whether it is bound to package '{target.PackageName}' is NOT known: the "
+					+ "binding write got no verdict from the site. Do not create it again, its id exists now. Read binding "
+					+ $"'{target.BindingName}' with read-data-binding-db; if it does not hold the role, bind it with "
+					+ $"create-data-binding-db with {binding}."
+				: $"The role was created, but it is NOT bound to package '{target.PackageName}': the site refused the "
+					+ "binding. Do not create it again, its id exists now. Bind it with create-data-binding-db with "
+					+ $"{binding}.");
 			return 1;
 		}
 		JsonObject result = JsonNode.Parse(role.GetRawText()).AsObject();

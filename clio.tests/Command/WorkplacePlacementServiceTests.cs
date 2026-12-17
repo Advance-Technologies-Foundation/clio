@@ -218,20 +218,20 @@ public sealed class WorkplacePlacementServiceTests {
 	}
 
 	[Test]
-	[Description("A role check that cannot be read refuses the call before the first write: nothing then says the grants would bind.")]
-	public void Place_ShouldRefuseBeforeWriting_WhenTheRoleCheckCannotBeRead() {
+	[Description("A role check that cannot be read does not block the placement: it goes on and warns that the check was not made.")]
+	public void Place_ShouldWarn_WhenTheRoleCheckCannotBeRead() {
 		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
 
 		// Act
-		Action act = () => _sut.Place(Request());
+		WorkplacePlacementResult result = _sut.Place(Request());
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>()
-			.WithMessage("*could not be read (The request timed out.)*Nothing was changed.*",
-				because: "an unread check is not a passed one");
-		_env.Upserts.Should().BeEmpty(because: "nothing is written while the binding is in doubt");
-		_env.CreatedBindings.Should().BeEmpty(because: "nothing is written while the binding is in doubt");
+		result.Error.Should().BeNull(because: "the placement itself succeeded");
+		result.Warnings.Should().Contain(w => w.Contains("could not be read (The request timed out.)"),
+			because: "an unread check is not a passed one");
+		_env.Upserts.Should().NotBeEmpty(because: "the call went on");
 	}
 
 	[Test]

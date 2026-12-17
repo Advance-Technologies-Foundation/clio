@@ -2244,8 +2244,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		change.Report.UnboundRoles.Should().NotBeNull(because: "a saved binding is the proof").And.BeEmpty();
 		repeat.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "the row was already in place");
 		repeat.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Bound, because: "the repeat binds");
-		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().HaveCount(2,
-			because: "each call checks the roles once, before its first write, and a written binding needs no second check");
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().HaveCount(1,
+			because: "only the call that adds the grantee's row checks it, and a written binding needs no second check");
 	}
 
 	[Test]
@@ -2278,8 +2278,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	}
 
 	[Test]
-	[Description("The roles checked before the write are the ones of the rows the object will have, so the new grantee is among them.")]
-	public void Execute_ShouldCheckTheRowsTheObjectWillHave_BeforeWriting() {
+	[Description("Before the write only the roles the call adds are checked: a role the object already has a row for is left to the binding.")]
+	public void Execute_ShouldCheckOnlyTheRolesTheCallAdds_BeforeWriting() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 
@@ -2288,30 +2288,50 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).First()[0]).Should()
-			.BeEquivalentTo([AllEmployees, Grantee], because: "the binding will hold the new row too");
+			.Equal([Grantee], because: "All employees already has its row, and the new row is the grantee's");
 	}
 
 	[Test]
-	[Description("A confirmed call that changes no row still binds the rows, so it is refused before that write as well when a role is in no package.")]
-	public void Execute_ShouldRefuseTheBindingRepair_WhenARoleIsInNoPackage() {
+	[Description("Of two rows whose roles no package carries, either can be removed: a removal adds no role, so it is not checked before the write and another unbound row cannot block it.")]
+	public void Execute_ShouldRemoveARow_WhenAnotherRowIsInNoPackageToo() {
+		// Arrange
+		Guid other = Guid.NewGuid();
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R"), Row(other, 2, "R")));
+		_writer.SaveRowLayout(default, default, default).ReturnsForAnyArgs(call => {
+			_saved = (ObjectRightsState)call[1];
+			return ObjectRightsSaveResult.Saved;
+		});
+		RolesAreUnbound(Unbound(6), new UnboundRole(other, "Records", 6, AllEmployees, 0, true));
+
+		// Act
+		int exitCode = _command.Execute(Options(null, o => { o.RemoveRow = true; }));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the row was removed and the binding stub accepts the rest");
+		_writer.ReceivedWithAnyArgs(1).SaveRowLayout(default, default, default);
+		_errors.Should().BeEmpty(because: "the removal is the way out, so it is not refused");
+	}
+
+	[Test]
+	[Description("A confirmed call that changes no row adds no role, so it is not checked before it binds the rows.")]
+	public void Execute_ShouldNotCheckBeforeTheBindingRepair() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
 		RolesAreUnbound(Unbound(6));
-		SetObjectRightsOptions options = Options("read");
 
 		// Act
-		int exitCode = _command.Execute(options);
+		int exitCode = _command.Execute(Options("read"));
 
 		// Assert
-		exitCode.Should().Be(1, because: "the rows could not be bound");
-		ErrorContains("Nothing was changed.", because: "the repair stops before its write");
-		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
-		options.Report.UnboundRoles.Should().HaveCount(1, because: "the caller gets the cause as data");
+		exitCode.Should().Be(0, because: "the binding stub accepts the rows");
+		_binder.ReceivedWithAnyArgs(1).Bind(default, default, default);
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(
+			because: "the repair adds no role, and a written binding needs no check");
 	}
 
 	[Test]
-	[Description("A role check that cannot be read refuses the call before the first write: nothing then says the binding would hold.")]
-	public void Execute_ShouldRefuseBeforeWriting_WhenTheRoleCheckCannotBeRead() {
+	[Description("A role check that cannot be read does not block the grant: the rights are saved, and a warning says the check was not made.")]
+	public void Execute_ShouldSaveWithAWarning_WhenTheRoleCheckCannotBeRead() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
@@ -2321,11 +2341,10 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		int exitCode = _command.Execute(options);
 
 		// Assert
-		exitCode.Should().Be(1, because: "the call cannot tell whether the rows would bind");
-		ErrorContains("could not be read (The request timed out.)", because: "the reason is named");
-		ErrorContains("Nothing was changed.", because: "the call stops before its first write");
-		NothingSaved();
-		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
+		exitCode.Should().Be(0, because: "the role may well be in a package, and the binding then proves it");
+		_warnings.Should().ContainSingle(m => m.Contains("could not be read (The request timed out.)"),
+			because: "an unread check is not a passed one");
+		_saved.Should().NotBeNull(because: "the grant is saved");
 	}
 
 	[Test]

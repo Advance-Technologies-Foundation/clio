@@ -316,7 +316,7 @@ internal sealed class WorkplacePlacementService(
 		CheckWorkplaceType(reused, requestedTypeId, workplaceTypes);
 		PackageBindingRecord workplaceOwner = FindForeignWorkplaceOwner(request, package, reused);
 		CheckMoveBeforeWriting(request, package, roles, sectionPlacements, myApplicationsIds, reused);
-		RefuseUnboundRoles(roles, package);
+		RefuseUnboundRoles(roles, package, warnings);
 
 		WorkplacePlacementResult placed;
 		if (existing.Count > 1 && reused is not null) {
@@ -643,8 +643,9 @@ internal sealed class WorkplacePlacementService(
 
 	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
 	// fail the call after its first write and leave the grant on the site and out of the package. A check that cannot
-	// be read refuses too, since nothing then says the binding would hold.
-	private void RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package) {
+	// be read lets the call go on with a warning, as before the check.
+	private void RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package,
+		List<string> warnings) {
 		if (roles.Count == 0) {
 			return;
 		}
@@ -656,9 +657,8 @@ internal sealed class WorkplacePlacementService(
 				+ " Nothing was changed.");
 		}
 		if (found.Error is not null) {
-			throw new InvalidOperationException("Whether a package carries every role could not be read "
-				+ $"({found.Error}), and a role in no package would fail the call after its first write. Nothing was "
-				+ "changed. Make the call again.");
+			warnings.Add($"Whether a package carries every role could not be read ({found.Error}). If one is in no "
+				+ "package, binding its grant fails after the first write, and the error names it.");
 		}
 	}
 

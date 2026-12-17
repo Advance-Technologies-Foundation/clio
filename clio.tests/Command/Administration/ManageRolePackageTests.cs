@@ -50,7 +50,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(Target);
-		_binder.Bind(default, default).ReturnsForAnyArgs(true);
+		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Bound);
 		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(Role());
 	}
 
@@ -112,7 +112,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	[Description("A binding that fails after the role was created says so, warns against creating it again, and names the exact binding call with the role's row, without any text of the site.")]
 	public void Execute_ShouldNameTheBindingStep_WhenTheBindingFailsAfterTheRoleWasCreated() {
 		// Arrange
-		_binder.Bind(default, default).ReturnsForAnyArgs(false);
+		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Failed);
 
 		// Act
 		int exitCode = _command.Execute(Create());
@@ -127,6 +127,37 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 				because: "the binding call is exact")
 			.And.Contain("\"Id\":\"" + RoleId + "\",\"Name\":\"HR User\",\"SysAdminUnitTypeValue\":6,\"ParentRole\":\""
 				+ AllEmployees + "\",\"ConnectionType\":0,\"Active\":true", because: "the row names every column it needs");
+	}
+
+	[Test]
+	[Description("A binding write without a verdict says that the binding is not known, and to read it before binding again.")]
+	public void Execute_ShouldSayTheBindingIsNotKnown_WhenTheWriteGotNoVerdict() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Unconfirmed);
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role may not be in the package");
+		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
+		error.Should().Contain("is NOT known", because: "the site gave no verdict")
+			.And.Contain("read-data-binding-db", because: "the binding is read before it is written again");
+	}
+
+	[Test]
+	[Description("A check that could not be made before the role was created is reported as a warning, and the call goes on.")]
+	public void Execute_ShouldWarn_WhenACheckCouldNotBeMade() {
+		// Arrange
+		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(
+			Target with { Warning = "Whether a package carries the parent role could not be read." });
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role was created and bound");
+		_logger.Received(1).WriteWarning("Whether a package carries the parent role could not be read.");
 	}
 
 	[TestCase("update")]

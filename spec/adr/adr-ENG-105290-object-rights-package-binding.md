@@ -68,13 +68,14 @@ user (4, 5, 7) are not offered for binding. The platform's message is not parsed
 not bind a role itself: that would put a role into the app that nobody asked for. A role the app needs is created with
 `manage-role --action create --package`, which binds it in the same call (APD-20114).
 
-**D5c — A role in no package is refused before the first write (APD-20114).** The check runs before every write that
-ends in a binding, on the rows the object will have (so the call that removes such a row goes through), and the call
-is refused with nothing written when a role is in no package or the check cannot be read: writing first left the rights
-on the site and out of the package, and each repeat failed the same way. `place-section-in-workplace` checks the roles
-it grants the same way. The check costs one read per `SysAdminUnit` binding until every role is found, the editable
-packages first; the roles every site has are not looked up. After a failed binding it runs again, for a cause that
-arose after the check.
+**D5c — A role the call adds is refused before the first write when no package carries it (APD-20114).** Writing first
+left the rights on the site and out of the package, and each repeat failed the same way. Only the roles the call adds a
+row for are checked: a row the object already holds is left to the binding, which names it if it fails (D5a), so a move,
+a revoke or the removal of such a row is never blocked, and two such rows cannot block each other's removal. A check
+that cannot be read lets the call go on with a warning: under the MCP budget the scan gets 20 s, and a scan that runs
+out must not block a grant to a role that a product package carries. `place-section-in-workplace` checks the roles it
+grants the same way. The check costs one read per `SysAdminUnit` binding until every role is found, the editable
+packages first; the roles every site has are not looked up.
 
 **D5b — The result tells the site part and the package part apart.** `success` stays false when the binding fails, so a
 caller that reads only it never reports an unshipped change as done. The MCP answer adds `site-change`,

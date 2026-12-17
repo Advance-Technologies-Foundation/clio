@@ -125,32 +125,49 @@ public sealed class RolePackageBinderTests {
 	}
 
 	[Test]
-	[Description("A parent check that cannot be read refuses the call: nothing then says the role's row would bind.")]
-	public void Prepare_ShouldRefuse_WhenTheParentCheckCannotBeRead() {
+	[Description("A parent check that cannot be read does not refuse: the answer warns that it was not made, without the site's text.")]
+	public void Prepare_ShouldWarn_WhenTheParentCheckCannotBeRead() {
 		// Arrange
-		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "native-site-text"));
 
 		// Act
-		Action act = () => Prepare(parent: CustomParent);
+		RolePackageTarget target = Prepare(parent: CustomParent);
 
 		// Assert
-		act.Should().Throw<ArgumentException>().WithMessage("*could not be read (The request timed out.)*",
-			because: "an unread check is not a passed one");
+		target.Warning.Should().Contain("could not be read", because: "an unread check is not a passed one")
+			.And.NotContain("native-site-text", because: "a native error may echo request values");
 	}
 
 	[Test]
-	[Description("A site whose SysAdminUnit lacks a column the row needs is refused before the role is created.")]
+	[Description("A site whose SysAdminUnit cannot be read with the row's columns is refused before the role is created, without the site's text.")]
 	public void Prepare_ShouldRefuse_WhenAColumnIsMissing() {
 		// Arrange
-		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(
-			new InvalidOperationException("Column 'ConnectionType' is not in SysAdminUnit."));
+		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(new InvalidOperationException("native-site-text"));
 
 		// Act
 		Action act = () => Prepare();
 
 		// Assert
-		act.Should().Throw<ArgumentException>().WithMessage("*Column 'ConnectionType'*Nothing was changed.",
-			because: "a role that ships without a column arrives wrong");
+		act.Should().Throw<ArgumentException>()
+			.WithMessage("SysAdminUnit could not be read with the columns*Nothing was changed.",
+				because: "a role that ships without a column arrives wrong")
+			.Which.Message.Should().NotContain("native-site-text", because: "a native error may echo request values");
+	}
+
+	[Test]
+	[Description("A package that cannot be read from the site is refused with fixed words, not the site's error.")]
+	public void Prepare_ShouldRefuseWithoutSiteText_WhenThePackageCannotBeRead() {
+		// Arrange
+		_targets.Resolve(Arg.Any<string>(), true).Returns(PackageTargetResolution.Unavailable("native-site-text"));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>()
+			.WithMessage($"Package '{Package}' could not be read from the site. Nothing was changed.",
+				because: "only clio's own words are shown")
+			.Which.Message.Should().NotContain("native-site-text", because: "a native error may echo request values");
 	}
 
 	[TestCase("", "d5f9938c182b4b3687567d66d875418c")]
@@ -185,10 +202,10 @@ public sealed class RolePackageBinderTests {
 		Guid secondId = Guid.NewGuid();
 
 		// Act
-		bool bound = _sut.Bind(first, RoleId) && _sut.Bind(second, secondId);
+		RolePackageBindingStatus[] bound = [_sut.Bind(first, RoleId), _sut.Bind(second, secondId)];
 
 		// Assert
-		bound.Should().BeTrue(because: "both saves succeeded");
+		bound.Should().AllBeEquivalentTo(RolePackageBindingStatus.Bound, because: "both saves succeeded");
 		_writer.Received(1).SaveBinding(Arg.Is<PackageRef>(p => p.UId == PackageUId && p.Name == Package),
 			"SysAdminUnit_HRUser", "SysAdminUnit", Arg.Any<DataBindingDbSchema>(),
 			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { RoleId.ToString() })), null, null);
@@ -200,16 +217,22 @@ public sealed class RolePackageBinderTests {
 	}
 
 	[Test]
-	[Description("A binding the site refuses is answered as not bound, without throwing.")]
-	public void Bind_ShouldAnswerFalse_WhenTheSiteRefusesTheBinding() {
+	[Description("A binding the site refuses is answered as failed, and a write without a verdict as unconfirmed, without throwing.")]
+	public void Bind_ShouldTellARefusalFromAWriteWithoutVerdict() {
 		// Arrange
-		_writer.SaveBinding(default, default, default, default, default, default, default).ThrowsForAnyArgs(
-			new InvalidOperationException("SaveSchema failed"));
+		RolePackageTarget target = new(Package, PackageUId, "SysAdminUnit_HRUser");
+		Queue<Exception> failures = new([
+			new InvalidOperationException("SaveSchema failed"), new TimeoutException("The request timed out.")
+		]);
+		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
+			.Do(_ => throw failures.Dequeue());
 
 		// Act
-		bool bound = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+		RolePackageBindingStatus refused = _sut.Bind(target, RoleId);
+		RolePackageBindingStatus timedOut = _sut.Bind(target, RoleId);
 
 		// Assert
-		bound.Should().BeFalse(because: "the binding was not saved");
+		refused.Should().Be(RolePackageBindingStatus.Failed, because: "the site answered with a refusal");
+		timedOut.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
 	}
 }
