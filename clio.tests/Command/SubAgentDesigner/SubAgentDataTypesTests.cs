@@ -15,8 +15,10 @@ public sealed class SubAgentDataTypesTests {
 	[TestCase("Text (500)", false, "5ca35f10-a101-4c67-a96a-383da6afacfc")]
 	[TestCase("Currency", false, "969093e2-2b4e-463b-883a-3d3b8c61f0cd")]
 	[TestCase("Collection", true, "651ec16f-d140-46db-b9e2-825c985a8ac2")]
+	[TestCase("Text (500 characters)", false, "5ca35f10-a101-4c67-a96a-383da6afacfc")]
+	[TestCase("Unlimited length text", true, "c0f04627-4620-4bc0-84e5-9419dc8516b1")]
 	[TestCase("6b6b74e2-820d-490e-a017-2b73d4ccf2b0", false, "6b6b74e2-820d-490e-a017-2b73d4ccf2b0")]
-	[Description("A page type resolves by name, alias or UId, ignoring case.")]
+	[Description("A page type resolves by name, alias, the caption the page shows or UId, ignoring case.")]
 	public void Resolve_Should_Accept_Page_Types(string value, bool isInput, string expected) {
 		// Act
 		Guid? type = SubAgentDataTypes.Resolve(value, isInput, out string error);

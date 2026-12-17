@@ -384,7 +384,9 @@ operation type names are unchanged.
 **Re-run safety.** Because the ops apply only the delta, **re-submitting the identical batch verbatim
 is the safe recovery path** after an ambiguous failure (the request may have reached the server but
 the response was lost) — **for a schema-only batch**. Already-applied schema operations replay as
-`already-satisfied`/`reconciled` with no duplicate mutation. Do **not** hand-compose a catch-up batch
+`already-satisfied`/`reconciled` with no duplicate mutation. Within 24 hours the identical batch first
+answers the stored result of its earlier run; `"run-again": true` applies it again (see
+[Progress](#progress)). Do **not** hand-compose a catch-up batch
 of only the operations that failed or did not run. When the batch also carries `seed-data` (inline
 `seed-rows` or a standalone `seed-data` op), a whole-batch replay is **only** safe when every seed row
 is `Name`-keyed (see [Seed Data Replay Contract](#seed-data-replay-contract)); otherwise resubmit
@@ -490,6 +492,8 @@ Each result carries:
 - `operation-index` — the zero-based index of the originating operation in the request `operations` array.
 - `outcome` — additive convergence discriminator (`created` | `reconciled` | `already-satisfied` | `collision`), omitted when null and for `seed-data` — see [Convergent Semantics](#convergent-ensure-semantics).
 - `attempts` — present only when the operation was retried for a transient network fault; the number of attempts made.
+- `site-response` — present on a failed operation the site answered: the HTTP status, and the site's own message and code when the body carries them.
+- `diagnostic` — present beside `site-response`. Its side effect is always unknown, because an operation sends several writes and may be retried: read the schema back before you run the operation again.
 
 Next to `results`, the reply carries `odata-model` and `warnings` after a change OData sees (see
 [OData model check](#odata-model-check)), and `in-progress` when the call answered at its response
@@ -556,12 +560,14 @@ resume from the point of failure without re-running the whole batch:
 
 `resume-plan.operations` contains the failed operation followed by every not-run operation, echoed in
 re-submittable input shape. Resubmit **only** `resume-plan.operations` as a new `sync-schemas` call;
-do not resend the operations already marked `completed`.
+do not resend the operations already marked `completed`. When the plan lists the whole batch you sent (a
+batch of one operation, or a failure of the first one), it is the same batch: add `"run-again": true`, or
+the call answers the stored failure and applies nothing (see [Progress](#progress)).
 
 **Exception — field-shape rejection.** When the operation failed the field-shape check (an unbindable
-field name, a missing `schema-name`, or a `type` that binds to no operation), it is deliberately
-**omitted** from `resume-plan.operations`, and `instruction` says so: correct the field names reported
-in `failed-operation.error`, then resubmit that operation together with the operations the plan does
+field name, a missing `schema-name`, a `type` that binds to no operation, or a virtual `create-entity`
+that carries `seed-rows`), it is deliberately **omitted** from `resume-plan.operations`, and
+`instruction` says so: correct what `failed-operation.error` reports, then resubmit that operation together with the operations the plan does
 list. When that rejected operation was the last (or only) one and nothing was deferred,
 `resume-plan.operations` comes back as an **empty array** — the plan is still emitted, because
 `failed-operation` and `not-run-operation-indexes` are what a recovering caller reads. An empty
@@ -572,9 +578,10 @@ that deferred an inline seed (the deferred `seed-data` operations are carried in
 presence is therefore not a failure signal — read `success` and `results[*].status` for that.
 
 **`operation-index` on a whole-call rejection.** When the arguments are rejected before the
-`operations` array is even read (a mis-keyed or missing `operations`, an unbindable top-level field),
+`operations` array is even read (a mis-keyed, missing or empty `operations`, an unbindable top-level field),
 the single result in `results` describes the CALL, not an operation, and carries
-`"operation-index": -1`. A real operation index is zero-based, so `-1` cannot be mistaken for one.
+`"type": "sync-schemas"` and `"operation-index": -1`. A real operation index is zero-based, so `-1` cannot
+be mistaken for one. No `resume-plan` is sent: nothing ran, so fix the call and submit it whole.
 
 When a create succeeded but its inline seeding failed, the resume operation for that step is a standalone `seed-data` operation (not another
 create), so resuming never recreates the already-created schema.

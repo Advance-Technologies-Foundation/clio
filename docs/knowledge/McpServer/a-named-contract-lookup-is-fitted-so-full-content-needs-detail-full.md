@@ -124,3 +124,10 @@ a few more words in one of its fields make `get-tool-contract tool-names=[update
 and fields lose every sentence after the first.
 `ToolContractGet_Should_Declare_Warnings_In_UpdatePage_Output_Envelope` reports it. Keep new `update-page`
 contract text short, or cut text elsewhere in that contract to pay for it.
+
+`sync-schemas` is the other single lookup near the edge, and it is already short, so nothing is left for Fit to cut.
+Its `results` and `resume-plan` output fields come back whole only because their text matches `FieldDuty`
+("never ran", "retry", "instruction"): every word there is paid in the default reply, and a rewording that drops the
+last match cuts the field to its first sentence. `GetToolContracts_ShouldKeepHeadroomUnderTheInlineBudget_ForSyncSchemas`
+holds 1 KB free. Reference text goes to `clio/docs/commands/sync-schemas.md`; point to it by its GitHub address, because
+`docs://help/command/sync-schemas` has no article - that resource serves CLI verbs only.
