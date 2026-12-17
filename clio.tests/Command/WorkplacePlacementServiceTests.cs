@@ -196,22 +196,25 @@ public sealed class WorkplacePlacementServiceTests {
 		_resetter.DidNotReceiveWithAnyArgs().TryReset(default, default);
 	}
 
-	[TestCase(1)]
-	[TestCase(4)]
-	[Description("An organizational role or a user that no package carries is not refused: no package can carry it, so the call goes on as before the check.")]
-	public void Place_ShouldNotRefuse_WhenTheUnboundUnitCannotBeBound(int type) {
+	[TestCase(1, "Do not rely on a package for the role(s) 'Sales managers'")]
+	[TestCase(4, "Never bind the user(s) 'Sales managers'")]
+	[Description("An organizational role or a user that no package carries is refused too: its grant could never be bound, so the call would fail after its first write, before the section is placed, on every repeat. The refusal sends the caller to a functional role.")]
+	public void Place_ShouldSendToAFunctionalRole_WhenTheUnboundUnitIsNoFunctionalRole(int type, string expected) {
 		// Arrange
-		_env.SeedMyApplicationsPlacement(bindInPackage: true);
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
 			new UnboundRole(FakeEnvironment.SalesManagersId, "Sales managers", type, SysAdminUnitIds.AllEmployees, 0, true)
 		]));
 
 		// Act
-		WorkplacePlacementResult result = _sut.Place(Request());
+		Action act = () => _sut.Place(Request());
 
 		// Assert
-		result.Error.Should().BeNull(because: "the fake environment binds the grant");
-		_env.Upserts.Should().NotBeEmpty(because: "refusing would take the grant away from this site with no way to bind it");
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage($"*{expected}*", because: "the next step depends on what the unit is")
+			.WithMessage("*grant the workplace to a functional role instead*",
+				because: "the advice is about the workplace, not an object's rights")
+			.Which.Message.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
+		_env.Upserts.Should().BeEmpty(because: "nothing is written for a unit that cannot be bound");
 	}
 
 	[Test]

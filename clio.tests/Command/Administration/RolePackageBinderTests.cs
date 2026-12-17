@@ -137,20 +137,83 @@ public sealed class RolePackageBinderTests {
 			.Which.Message.Should().NotContain("native-site-text", because: "a native error may echo request values");
 	}
 
-	[TestCase(1)]
-	[TestCase(4)]
-	[Description("A parent that cannot be bound (organizational, or a user) is not refused here: role creation refuses such a parent with its own reason.")]
-	public void Prepare_ShouldLeaveAParentThatCannotBeBoundToRoleCreation(int type) {
+	[TestCase(1, "Do not rely on a package for the role(s) 'Sales'")]
+	[TestCase(4, "Never bind the user(s) 'Sales'")]
+	[Description("A parent that no package carries and that cannot be bound (organizational, or a user) is refused before the role is created: its binding could never succeed.")]
+	public void Prepare_ShouldRefuse_WhenTheParentCannotBeBound(int type, string expected) {
 		// Arrange
 		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
 			new UnboundRole(CustomParent, "Sales", type, SysAdminUnitIds.AllEmployees, 0, true)
 		]));
 
 		// Act
-		RolePackageTarget target = Prepare(parent: CustomParent);
+		Action act = () => Prepare(parent: CustomParent);
 
 		// Assert
-		target.Should().NotBeNull(because: "create refuses a parent of the wrong type before it writes");
+		act.Should().Throw<ArgumentException>().WithMessage($"*{expected}*", because: "the parent is named")
+			.WithMessage("*Until then the role is not created. Nothing was changed.",
+				because: "the role is not created");
+	}
+
+	[Test]
+	[Description("A functional parent under an organizational role that no package carries is refused: the new role could never be bound.")]
+	public void Prepare_ShouldRefuse_WhenTheParentIsUnderAnUnboundOrganizationalRole() {
+		// Arrange
+		Guid division = Guid.NewGuid();
+		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
+			new UnboundRole(division, "Sales division", 1, SysAdminUnitIds.AllEmployees, 0, true, ParentOnly: true),
+			new UnboundRole(CustomParent, "HR", 6, division, 0, true)
+		]));
+
+		// Act
+		Action act = () => Prepare(parent: CustomParent);
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*Do not rely on a package for the role(s) 'HR'*",
+			because: "a role under an organizational one does not travel")
+			.Which.Message.Should().NotContain("create-data-binding-db", because: "binding it would not help");
+	}
+
+	[Test]
+	[Description("The reason a parent check stopped is not shown: manage-role puts no text of the site into a message.")]
+	public void Refusal_ShouldLeaveTheReasonOut_ForARoleParent() {
+		// Act
+		string text = UnboundRoleText.Refusal(new UnboundRolesResult(
+			[new UnboundRole(CustomParent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true)], "native-site-text"),
+			Package, UnboundRoleSubject.RoleParent);
+
+		// Assert
+		text.Should().Contain("The check did not finish, so another role may be missing too.",
+			because: "an incomplete check is said")
+			.And.NotContain("native-site-text", because: "a native error may echo request values");
+	}
+
+	[Test]
+	[Description("A grant that adds a role the caller can bind and one that cannot be bound is refused for the first and told what happens to the second once the first is bound.")]
+	public void Refusal_ShouldSayWhatHappensNext_WhenAGrantMixesRoles() {
+		// Act
+		string text = UnboundRoleText.Refusal(new UnboundRolesResult([
+			new UnboundRole(CustomParent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true),
+			new UnboundRole(Guid.NewGuid(), "Sales", 1, SysAdminUnitIds.AllEmployees, 0, true)
+		]), Package, UnboundRoleSubject.ObjectRightsGrant);
+
+		// Assert
+		text.Should().Contain("create-data-binding-db", because: "the functional role is bound first")
+			.And.Contain("Then make this call: the rights are saved, and their binding fails while such a role is left.",
+				because: "the organizational role still keeps the rows out of the package");
+	}
+
+	[TestCase(1)]
+	[TestCase(4)]
+	[Description("A grant of object rights is not refused for an organizational role or a user alone: no package can carry it, and the rights saved on the site still work.")]
+	public void Refusal_ShouldNotRefuseAGrant_WhenNoRoleCanBeBound(int type) {
+		// Act
+		string text = UnboundRoleText.Refusal(new UnboundRolesResult([
+			new UnboundRole(CustomParent, "Sales", type, SysAdminUnitIds.AllEmployees, 0, true)
+		]), Package, UnboundRoleSubject.ObjectRightsGrant);
+
+		// Assert
+		text.Should().BeNull(because: "the grant goes on and its binding fails after the save, as before");
 	}
 
 	[Test]

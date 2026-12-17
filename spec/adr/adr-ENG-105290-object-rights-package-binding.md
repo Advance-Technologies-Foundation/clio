@@ -77,8 +77,9 @@ the unbound ones. An organizational role or a user is never carried by a package
 grant away from this site; such a call goes on as before and its binding fails. A check that cannot be read lets the
 call go on with a warning: a scan that runs out must not block a grant to a role that a product package carries. Under
 an MCP call budget the scan gets 20 s and one attempt (CLI calls have no budget and no limit). `place-section-in-workplace`
-checks the roles it grants by the same rule, and `manage-role --package` checks the new role's parent; both always
-limit the scan to 20 s and one attempt. The check costs one read per `SysAdminUnit` binding
+checks the roles it grants and `manage-role --package` the new role's parent, each with a 20 s, one-attempt scan; both
+refuse any role in no package, an organizational role or a user included: a workplace grant that cannot be bound fails
+the call before the section is placed, on every repeat, and a role under such a parent could never be bound. The check costs one read per `SysAdminUnit` binding
 until every role is found, the editable packages first; the roles every site has are not looked up.
 
 ## Consequences

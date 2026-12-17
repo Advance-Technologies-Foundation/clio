@@ -67,7 +67,7 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. After a move, once
 				 package-name places nothing in `My applications`, its bindings to that workplace and its role
 				 grants leave the package (the rows stay); source-bindings names each, dropped or kept, and why.
-				 A functional role that no package carries is refused before any write, named with the step that binds it:
+				 A role that no package carries is refused before any write, named with the step that binds it:
 				 create the app's roles with manage-role package.
 				 Returns ids, what changed (created/moved/granted/already-...), binding names, warnings and
 				 section-workplaces (where the section is now). mode: existing (must exist), new (create; refused if the name is taken by a
@@ -172,7 +172,7 @@ public sealed record PlaceSectionInWorkplaceArgs(
 	string ClientType = null,
 
 	[property: JsonPropertyName("roles")]
-	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role. A functional role that no package carries is refused before any write")]
+	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role. A role that no package carries is refused before any write")]
 	IReadOnlyList<string> Roles = null,
 
 	[property: JsonPropertyName("remove-from-my-applications")]

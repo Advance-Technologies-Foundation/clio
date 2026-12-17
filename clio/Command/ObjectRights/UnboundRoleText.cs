@@ -79,11 +79,15 @@ internal static class UnboundRoleText {
 	/// <param name="found">What the check found.</param>
 	/// <param name="packageName">The package the rows go to.</param>
 	/// <param name="subject">Where the rows that name the roles stand.</param>
-	/// <returns>The text, or <see langword="null"/> when the check found no role the caller can bind.</returns>
+	/// <returns>The text, or <see langword="null"/> when the check found nothing that refuses the call.</returns>
 	internal static string Refusal(UnboundRolesResult found, string packageName, UnboundRoleSubject subject) {
-		// Only a role the caller can bind refuses the call: an organizational role or a user never travels in a
-		// package, so a call that names one goes on and its binding fails after the write, as it always did.
-		if (!found.Roles.Any(role => !role.ParentOnly && CanBeBound(role, found.Roles))) {
+		// A grant of object rights is refused only for a role the caller can bind: an organizational role or a user
+		// never travels in a package, and the rights saved on the site still work. A workplace grant or a new role's
+		// parent is refused for any of them: the call's only point there is what the package carries.
+		bool refuses = subject == UnboundRoleSubject.ObjectRightsGrant
+			? found.Roles.Any(role => !role.ParentOnly && CanBeBound(role, found.Roles))
+			: found.Roles.Any(role => !role.ParentOnly);
+		if (!refuses) {
 			return null;
 		}
 		// manage-role shows no text of the site, so the reason the check stopped is left out there.
@@ -100,7 +104,7 @@ internal static class UnboundRoleText {
 			"For rights that must travel, give them to a functional role instead; otherwise set this object's rights on "
 				+ "the other site by hand.",
 			"give the rights to a functional role instead.",
-			"Until no such role is passed, the call is refused."),
+			"Then make this call: the rights are saved, and their binding fails while such a role is left."),
 		UnboundRoleSubject.Workplace => new Advice(
 			"For access that must travel, grant the workplace to a functional role instead; otherwise grant it on the "
 				+ "other site by hand.",

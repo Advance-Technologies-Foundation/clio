@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using Clio.Common.ObjectRights;
 using CommandLine;
 
 namespace Clio.Command.Administration;
@@ -100,13 +101,22 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 		}
 	}
 
+	private bool RoleExists(Guid id) {
+		try {
+			return administration.ListUnits(id, null, null, 0, 1).GetArrayLength() != 0;
+		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			throw new ArgumentException("The site could not be read to check whether the role exists. Nothing was "
+				+ "changed.", ex);
+		}
+	}
+
 	// Every check of the binding runs before the role is created; only the binding itself can fail after it.
 	private int CreateBound(ManageRoleOptions options) {
 		Guid parentId = options.ParentId ?? Guid.Empty;
 		int type = options.Type ?? -1;
 		// A repeat of a create that went through must not reach the binding checks: their refusal would read as
 		// "choose another name", and a new name with a new id makes a second role.
-		if (administration.ListUnits(options.Id, null, null, 0, 1).GetArrayLength() != 0) {
+		if (RoleExists(options.Id)) {
 			throw new AdministrationConflictException("The role ID already exists. Read it and use update explicitly; "
 				+ "to bind an existing role, use create-data-binding-db.");
 		}
@@ -115,7 +125,13 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 			logger.WriteWarning(target.Warning);
 		}
 		JsonElement role = administration.CreateRole(options.Id, options.Name, type, parentId);
-		RolePackageBindingStatus status = packageBinder.Bind(target, options.Id);
+		RolePackageBindingStatus status;
+		try {
+			status = packageBinder.Bind(target, options.Id);
+		} catch (Exception ex) when (ex is not OperationCanceledException) {
+			// The role exists now: whatever stopped the binding, the caller still needs the step that completes it.
+			status = RolePackageBindingStatus.Unconfirmed;
+		}
 		if (status != RolePackageBindingStatus.Bound) {
 			logger.WriteInfo(JsonSerializer.Serialize(role));
 			UnboundRole row = new(options.Id, options.Name, type, parentId,

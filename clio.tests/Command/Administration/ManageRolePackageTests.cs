@@ -182,6 +182,38 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
 	}
 
+	[Test]
+	[Description("An exception the binder does not classify still leaves the caller the step that completes the binding: the role exists by then.")]
+	public void Execute_ShouldNameTheBindingStep_WhenTheBinderThrows() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(_ => throw new ArgumentException("unexpected"));
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "whether the role is in the package is not known");
+		_errors.Should().ContainSingle(m => m.Contains("is NOT known") && m.Contains("Do not create it again"),
+			because: "the created role must not be created a second time");
+	}
+
+	[Test]
+	[Description("A failed read of the role id says that nothing was changed: no role was created.")]
+	public void Execute_ShouldSayNothingChanged_WhenTheRoleIdCannotBeRead() {
+		// Arrange
+		_administration.ListUnits(default, default, default, default, default).ReturnsForAnyArgs(
+			_ => throw new TimeoutException("native-site-text"));
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call could not check the id");
+		_errors.Should().ContainSingle(m => m.EndsWith("Nothing was changed.") && !m.Contains("native-site-text"),
+			because: "only clio's own words are shown");
+		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
+	}
+
 	[TestCase("update")]
 	[TestCase("delete")]
 	[TestCase("add-member")]
