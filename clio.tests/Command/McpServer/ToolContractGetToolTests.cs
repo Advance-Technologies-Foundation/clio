@@ -209,6 +209,29 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("No emitted tool schema refuses unknown keys that clio would accept, so a strict caller refuses nothing clio accepts elsewhere.")]
+	public void EmittedSchemas_ShouldCloseOnlyTheRecordsMarkedAsRefusingUnknownKeys() {
+		// Arrange
+		IMcpToolInvokerRegistry registry = BuildInvokerRegistry();
+		static int Closed(JsonElement node) => node.ValueKind switch {
+			JsonValueKind.Object => node.EnumerateObject().Sum(member =>
+				(member.Name == "additionalProperties" && member.Value.ValueKind == JsonValueKind.False ? 1 : 0) + Closed(member.Value)),
+			JsonValueKind.Array => node.EnumerateArray().Sum(Closed),
+			_ => 0
+		};
+		// Act
+		Dictionary<string, int> closed = registry.ToolNames
+			.Select(name => (Name: name, Count: registry.TryGetTool(name, out McpServerTool found) ? Closed(found.ProtocolTool.InputSchema) : 0))
+			.Where(item => item.Count > 0)
+			.ToDictionary(item => item.Name, item => item.Count);
+		// Assert
+		// merge-creatio-artifact binds with JsonUnmappedMemberHandling.Disallow, so the serializer refuses its unknown keys.
+		closed.Should().Equal(new Dictionary<string, int> { [DataServiceBatchTool.ToolName] = 2, ["merge-creatio-artifact"] = 1 },
+			because: "only a record whose unknown keys clio refuses is closed; every other object stays open as clio binds it");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("A record marked as refusing unknown keys collects them; without the bag they would be dropped while the schema says they are refused.")]
 	public void RefusesUnknownKeys_ShouldMarkOnlyRecordsThatCollectThem() {
 		// Arrange

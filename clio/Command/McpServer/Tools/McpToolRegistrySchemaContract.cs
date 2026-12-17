@@ -184,6 +184,8 @@ internal static class McpToolRegistrySchemaContract {
 		property.ValueKind == JsonValueKind.Object
 		&& property.TryGetProperty("items", out JsonElement items)
 		&& items.ValueKind == JsonValueKind.Object
+		&& items.TryGetProperty("properties", out _)
+		&& !items.TryGetProperty("$ref", out _)
 		&& items.TryGetProperty("additionalProperties", out JsonElement additional)
 		&& additional.ValueKind == JsonValueKind.False
 			? items.Clone()

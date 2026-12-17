@@ -126,6 +126,40 @@ public sealed class DataServiceBatchCommandTests : BaseCommandTests<DataServiceB
 	}
 
 	[Test]
+	[Description("More than ten unknown keys: the first ten are named and the rest are counted, so the caller learns that more must move.")]
+	public void ExecuteBatch_ShouldNameTenKeysAndCountTheRest_WhenThereAreMore() {
+		// Arrange
+		string values = string.Join(", ", Enumerable.Range(1, 11).Select(index =>
+			"\"Column" + index + "\": { \"data-value-type\": 1, \"value\": \"Sample\", \"Extra" + index + "\": 1 }"));
+		DataServiceBatchOperation operation =
+			JsonSerializer.Deserialize<DataServiceBatchOperation[]>(Inserts(1, 0, "\"values\": { " + values + " }"))[0];
+		// Act
+		Action act = () => _command.ExecuteBatch([operation]);
+		// Assert
+		string message = act.Should().Throw<ArgumentException>(because: "eleven keys would be dropped").Which.Message;
+		message.Should().Contain("operations[0].values.Column10 has 'Extra10'", because: "the tenth key is still named");
+		message.Should().NotContain("Extra11", because: "at most ten keys are named");
+		message.Should().EndWith("; and 1 more.", because: "the caller must learn that more keys are wrong");
+	}
+
+	[Test]
+	[Description("Over MCP a key in another letter case binds and is accepted, as the MCP serializer binds it; the CLI's file binds exactly and refuses it by name.")]
+	public void Keys_ShouldMatchTheWayEachSurfaceBindsThem() {
+		// Arrange
+		string batch = """[{ "operation": "update", "Schema-Name": "Contact", "record-id": "11111111-1111-1111-1111-111111111111", "VALUES": { "Name": { "data-value-type": 1, "value": "Sample" } } }]""";
+		DataServiceBatchOperation[] overMcp = JsonSerializer.Deserialize<DataServiceBatchOperation[]>(batch, BindingsModule.CreateMcpSerializerOptions());
+		DataServiceBatchOperation[] fromFile = JsonSerializer.Deserialize<DataServiceBatchOperation[]>(batch);
+		// Act
+		Action mcp = () => DataServiceBatchService.EnsureKnownKeys(overMcp);
+		Action cli = () => DataServiceBatchService.EnsureKnownKeys(fromFile);
+		// Assert
+		mcp.Should().NotThrow(because: "the MCP serializer binds names case-insensitively");
+		overMcp[0].SchemaName.Should().Be("Contact", because: "the key was bound, not dropped");
+		cli.Should().Throw<ArgumentException>(because: "the CLI binds names exactly").Which.Message
+			.Should().ContainAll(["'Schema-Name'", "'VALUES'"], because: "both keys are named");
+	}
+
+	[Test]
 	[Description("The same batch with the columns moved into values is sent, with every column in the request.")]
 	public void ExecuteBatch_ShouldSendEveryColumn_WhenTheColumnsAreInsideValues() {
 		// Arrange

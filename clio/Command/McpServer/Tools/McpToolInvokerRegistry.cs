@@ -214,8 +214,10 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 	}
 
 	// A record whose unknown keys clio refuses says so in its schema; every other object stays open, as clio binds it.
+	// Only a node that lists the properties itself is closed: next to a $ref, additionalProperties false would refuse
+	// every key, since the referenced properties do not count for it.
 	private static JsonNode CloseRefusingRecord(AIJsonSchemaCreateContext context, JsonNode schema) {
-		if (schema is JsonObject record
+		if (schema is JsonObject record && record.ContainsKey("properties") && !record.ContainsKey("$ref")
 			&& context.TypeInfo.Type.IsDefined(typeof(RefusesUnknownKeysAttribute), inherit: false)) {
 			record["additionalProperties"] = false;
 		}

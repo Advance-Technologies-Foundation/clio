@@ -410,17 +410,24 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	/// <param name="operations">The decoded operations.</param>
 	/// <exception cref="ArgumentException">An operation has an unknown key.</exception>
 	internal static void EnsureKnownKeys(IReadOnlyList<DataServiceBatchOperation> operations) {
-		// Rendered only as far as the message shows them: the MCP input is not bounded at this point.
-		string[] found = operations
+		// Every place is counted, but at most MaxEchoedKeys keys are rendered in all: the MCP input is not bounded here,
+		// and a caller told of only some of the keys would fix those, send again and be refused again.
+		(string Place, string Key)[] keys = operations
 			.SelectMany((operation, index) => UnknownKeysOf(operation)
-				.Select(item => $"operations[{index}]{item.Place} has {DescribeKeys(item.Keys)}"))
-			.Take(McpToolArgumentSupport.MaxEchoedKeys)
+				.SelectMany(item => item.Keys.Keys.Select(key => ($"operations[{index}]{item.Place}", key))))
 			.ToArray();
-		if (found.Length > 0) {
-			// The advice comes first: the CLI cuts a long message at its end.
-			throw new ArgumentException("Nothing was sent: an operation takes only operation, schema-name, record-id and "
-				+ "values, and a value only data-value-type and value; put column values inside values. Unknown keys: " + string.Join("; ", found) + ".");
+		if (keys.Length == 0) {
+			return;
 		}
+		string shown = string.Join("; ", keys.Take(McpToolArgumentSupport.MaxEchoedKeys)
+			.GroupBy(item => item.Place, StringComparer.Ordinal)
+			.Select(place => $"{place.Key} has " + string.Join(", ",
+				place.Select(item => $"'{McpToolArgumentSupport.DescribeCallerKey(item.Key)}'"))));
+		int hidden = keys.Length - McpToolArgumentSupport.MaxEchoedKeys;
+		// The advice comes first: the CLI cuts a long message at its end.
+		throw new ArgumentException("Nothing was sent: an operation takes only operation, schema-name, record-id and "
+			+ "values, and a value only data-value-type and value; put column values inside values. Unknown keys: " + shown
+			+ (hidden > 0 ? $"; and {hidden} more." : "."));
 	}
 
 	private static IEnumerable<(string Place, IDictionary<string, JsonElement> Keys)> UnknownKeysOf(DataServiceBatchOperation operation) {
@@ -434,12 +441,6 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		}
 	}
 
-	private static string DescribeKeys(IDictionary<string, JsonElement> keys) {
-		string shown = string.Join(", ", keys.Keys.Take(McpToolArgumentSupport.MaxEchoedKeys)
-			.Select(key => $"'{McpToolArgumentSupport.DescribeCallerKey(key)}'"));
-		int hidden = keys.Count - McpToolArgumentSupport.MaxEchoedKeys;
-		return hidden > 0 ? $"{shown} and {hidden} more" : shown;
-	}
 
 	private static void Validate(DataServiceBatchOperation operation) {
 		if (operation is null || operation.RecordId == Guid.Empty || !IsIdentifier(operation.SchemaName)
