@@ -1,7 +1,7 @@
 {
   "library": "com.creatio.clio",
-  "libraryVersion": "1.15.358",
-  "sequence": 1015358000,
+  "libraryVersion": "1.15.361",
+  "sequence": 1015361000,
   "availableNames": [
     "administration",
     "agent-execution",
