@@ -17,6 +17,9 @@ internal static class SubAgentSchemaRows {
 	internal const string IntentManagerName = "CopilotIntentSchemaManager";
 	internal const int MaxCodeLength = 41;
 
+	/// <summary>The length of <c>SysSchema.Caption</c>; the platform fails a longer Sub-agent caption with a database error.</summary>
+	internal const int MaxCaptionLength = 250;
+
 	// Columns of the CopilotIntent and CopilotIntentParameter virtual entities.
 	internal const string StatusColumn = "Status";
 	internal const string DescriptionColumn = "Description";
@@ -50,6 +53,45 @@ internal static class SubAgentSchemaRows {
 		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
 		"SysPackage.InstallType"
 	];
+
+	/// <summary>
+	/// Reads a <c>CopilotIntent</c> or <c>CopilotIntentParameter</c> virtual entity. They are served from the Sub-agent
+	/// schemas, and a read can be refused while another Sub-agent is being saved, so a refusal says to repeat the call.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The platform refused the read; the message says to repeat it.</exception>
+	internal static IReadOnlyList<JsonObject> SelectIntentRows(IDataServiceRowReader reader, string entity,
+		string[] columns, Dictionary<string, string> filters) {
+		try {
+			return reader.Select(entity, columns, filters);
+		} catch (InvalidOperationException exception) {
+			throw new InvalidOperationException($"{exception.Message.TrimEnd('.')}. Nothing was changed. The Sub-agent "
+				+ "tables are read from the Sub-agent schemas, and such a read can fail while another Sub-agent is being "
+				+ "saved: repeat the call once, a few seconds later; a failure that repeats has another cause.", exception);
+		}
+	}
+
+	/// <summary>
+	/// Why a schema of the Sub-agent manager has no <c>CopilotIntent</c> row: that entity lists Skills only, so an Agent
+	/// (served by <c>CopilotAgent</c>) or a system skill or tool is not among its rows.
+	/// </summary>
+	/// <param name="reader">The DataService reader.</param>
+	/// <param name="root">The schema the code names.</param>
+	/// <param name="scope">What the tool does, for the refusal, e.g. "modify-sub-agent changes".</param>
+	internal static string NotListedAsSubAgent(IDataServiceRowReader reader, SchemaRow root, string scope) {
+		// The row is matched by Id as well: a virtual entity can drop a filter it does not implement.
+		bool agent;
+		try {
+			agent = reader.Select("CopilotAgent", ["Id"], new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
+				.Any(row => DataServiceRow.Id(row, "Id") == root.UId);
+		} catch (Exception) {
+			// The read only words the refusal: without it the code is refused all the same, by the generic reason.
+			agent = false;
+		}
+		return agent
+			? $"'{root.Name}' is a Creatio.ai Agent, not a Sub-agent; {scope} Workflows Sub-agents only."
+			: $"Creatio.ai does not list '{root.Name}' as a Sub-agent: it is a system Creatio.ai skill or tool, or its "
+				+ $"record could not be read; {scope} Workflows Sub-agents only.";
+	}
 
 	/// <summary>Adds why <paramref name="code"/> cannot be a Sub-agent code, if it cannot.</summary>
 	internal static void CheckCode(string code, List<string> errors) {
