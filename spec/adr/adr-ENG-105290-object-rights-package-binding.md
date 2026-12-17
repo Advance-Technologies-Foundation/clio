@@ -75,9 +75,10 @@ the call adds a row for are checked: a row the object already holds is left to t
 removal. Only a role the caller can bind refuses the call: a functional role with no organizational role above it among
 the unbound ones. An organizational role or a user is never carried by a package (D5a), so refusing would only take the
 grant away from this site; such a call goes on as before and its binding fails. A check that cannot be read lets the
-call go on with a warning: the scan gets 20 s and one attempt, and a scan that runs out must not block a grant to a role
-that a product package carries. `place-section-in-workplace` checks the roles it grants by the same rule, under the same
-limit, and `manage-role --package` checks the new role's parent. The check costs one read per `SysAdminUnit` binding
+call go on with a warning: a scan that runs out must not block a grant to a role that a product package carries. Under
+an MCP call budget the scan gets 20 s and one attempt (CLI calls have no budget and no limit). `place-section-in-workplace`
+checks the roles it grants by the same rule, and `manage-role --package` checks the new role's parent; both always
+limit the scan to 20 s and one attempt. The check costs one read per `SysAdminUnit` binding
 until every role is found, the editable packages first; the roles every site has are not looked up.
 
 ## Consequences

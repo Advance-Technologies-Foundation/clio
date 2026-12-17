@@ -160,7 +160,8 @@ public sealed class RolePackageBinderTests {
 		string rows = UnboundRoleText.Rows([new UnboundRole(RoleId, "HR User", 6, SysAdminUnitIds.AllEmployees, 0, true)]);
 
 		// Assert
-		System.Text.Json.Nodes.JsonNode.Parse(rows)![0]!["values"]!.AsObject().Select(pair => pair.Key).Should()
+		using System.Text.Json.JsonDocument parsed = System.Text.Json.JsonDocument.Parse(rows);
+		parsed.RootElement[0].GetProperty("values").EnumerateObject().Select(column => column.Name).Should()
 			.Equal(UnboundRoleText.BoundColumns, because: "the advice and the binding must ship the same columns");
 	}
 
