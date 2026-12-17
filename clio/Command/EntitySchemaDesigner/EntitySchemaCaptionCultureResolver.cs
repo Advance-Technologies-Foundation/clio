@@ -6,7 +6,7 @@ using Clio.UserEnvironment;
 namespace Clio.Command.EntitySchemaDesigner;
 
 /// <summary>
-/// Resolves the effective culture used for entity-schema caption/description writes.
+/// Resolves the effective culture used for entity-schema caption/description reads and writes.
 /// </summary>
 internal interface IEntitySchemaCaptionCultureResolver
 {
@@ -31,14 +31,17 @@ internal sealed class EntitySchemaCaptionCultureResolver : IEntitySchemaCaptionC
 {
 	private readonly ICurrentUserCultureResolverFactory _cultureResolverFactory;
 	private readonly ISettingsRepository _settingsRepository;
+	private readonly EnvironmentSettings _connectedEnvironment;
 	private readonly ILogger _logger;
 
 	public EntitySchemaCaptionCultureResolver(
 		ICurrentUserCultureResolverFactory cultureResolverFactory,
 		ISettingsRepository settingsRepository,
+		EnvironmentSettings connectedEnvironment,
 		ILogger logger) {
 		_cultureResolverFactory = cultureResolverFactory;
 		_settingsRepository = settingsRepository;
+		_connectedEnvironment = connectedEnvironment;
 		_logger = logger;
 	}
 
@@ -57,7 +60,7 @@ internal sealed class EntitySchemaCaptionCultureResolver : IEntitySchemaCaptionC
 		}
 
 		try {
-			EnvironmentSettings settings = _settingsRepository.GetEnvironment(environmentOptions);
+			EnvironmentSettings settings = ResolveTargetSettings(environmentOptions);
 			using IOwnedCurrentUserCultureResolver resolver = _cultureResolverFactory.CreateOwned(settings);
 			CultureResolution resolution = resolver.ResolveAsync().GetAwaiter().GetResult();
 			return resolution.Success ? resolution.Culture : EntitySchemaDesignerSupport.DefaultCultureName;
@@ -72,4 +75,13 @@ internal sealed class EntitySchemaCaptionCultureResolver : IEntitySchemaCaptionC
 			return EntitySchemaDesignerSupport.DefaultCultureName;
 		}
 	}
+
+	/// <summary>
+	/// Options that name no site belong to a command already connected to one: under MCP per-request credentials the
+	/// site arrives in a header, and the settings repository would answer with the default registered site instead.
+	/// </summary>
+	private EnvironmentSettings ResolveTargetSettings(EnvironmentOptions environmentOptions) =>
+		string.IsNullOrWhiteSpace(environmentOptions.Environment) && string.IsNullOrWhiteSpace(environmentOptions.Uri)
+			? _connectedEnvironment
+			: _settingsRepository.GetEnvironment(environmentOptions);
 }

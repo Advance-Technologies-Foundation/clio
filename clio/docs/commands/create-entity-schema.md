@@ -198,7 +198,10 @@ value-source can be Guid, enum alias (for example CurrentDateTime), or caption
 (for example Current Time and Date); values are normalized to Guid before save
 - For default-value-config source=Settings:
 value-source can be setting code, setting name, or setting id; values are
-normalized to setting code before save
+normalized to setting code before save. Decimal and currency columns of any
+precision accept Float (decimal) and Money (currency) settings, text columns
+except SecureText also accept Text settings, and other columns need a setting
+of their own type
 - For default-value-config source=Sequence (text columns only):
 set the static prefix via sequence-prefix (e.g. LN-) or a value mask
 ending with {0} (e.g. LN-{0} produces LN-00001), not both; masks with
