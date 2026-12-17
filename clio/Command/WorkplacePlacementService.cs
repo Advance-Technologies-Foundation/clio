@@ -888,12 +888,21 @@ internal sealed class WorkplacePlacementService(
 
 	/// <summary>
 	/// Every row of every binding the package ships for <paramref name="schemaName"/>. A list that may be
-	/// incomplete, and a binding that cannot be read, are added to <paramref name="unknown"/>, never skipped silently.
+	/// incomplete, a list that cannot be read, and a binding that cannot be read, are added to
+	/// <paramref name="unknown"/>, never skipped silently.
 	/// </summary>
 	private List<BoundRow> ReadPackageRows(WorkplacePlacementRequest request, PackageTargetResolution package,
 		string schemaName, List<string> unknown) {
 		List<BoundRow> rows = [];
-		BindingNameList names = repository.ListBindingNames(package.PackageUId, schemaName);
+		BindingNameList names;
+		try {
+			names = repository.ListBindingNames(package.PackageUId, schemaName);
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException) {
+			// The move has landed by now: an unreadable list keeps the bindings, it never fails the move.
+			unknown.Add($"the package's {schemaName} bindings could not be listed: {ex.Message}");
+			return rows;
+		}
 		if (names.Incomplete is not null) {
 			unknown.Add(names.Incomplete);
 		}

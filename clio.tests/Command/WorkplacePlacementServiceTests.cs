@@ -1169,40 +1169,70 @@ public sealed class WorkplacePlacementServiceTests {
 	[TestCase("""{"success":true,"items":"not json"}""")]
 	[TestCase("""{"success":true,"items":[]}""")]
 	[TestCase("""{"success":true}""")]
-	[Description("A placement read the real reader cannot confirm keeps both bindings with zero drops (APD-20804): an odd items shape fails the read, and an empty one does not show the moved row.")]
-	public void Place_ShouldDropNothing_WhenTheRealReaderCannotConfirmThePlacements(string siteAnswer) {
-		foreach (int oddReadsFrom in new[] { 2, 1 }) {
-			// Arrange
-			SetUp();
-			_env.ExpectBindingDrops = false;
-			_env.SeedMyApplicationsPlacement(bindInPackage: true);
-			_env.SeedMyApplicationsBindings();
-			_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
-			_env.OddReadsFrom = oddReadsFrom;
+	[Description("When only the release's read of the moved placement's binding cannot be confirmed, the move lands and both bindings are kept, with zero drops (APD-20804).")]
+	public void Place_ShouldKeepBothBindings_WhenOnlyTheReleaseReadCannotConfirmThePlacement(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 2;
 
-			// Act
-			WorkplacePlacementResult result = _sut.Place(Request());
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
 
-			// Assert
-			_env.DeletedBindings.Should().BeEmpty(because: $"zero DeleteBinding calls (answer from read {oddReadsFrom})");
-			if (oddReadsFrom == 2) {
-				// Only the release's read gets the answer: the move lands and both bindings are kept, named.
-				result.Error.Should().BeNull(because: "the move landed; only the release is held back");
-				result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
-					binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
-					because: "nothing may be dropped on a read that is not confirmed");
-			}
-			else if (result.Error is null) {
-				// Every read gets it: a confirmed empty read lets the move rebind its row, then cannot confirm it.
-				result.SourceBindings.Should().OnlyContain(
-					binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
-					because: "nothing may be dropped on a read that is not confirmed");
-			}
-			else {
-				// An odd shape fails the move's own read of its placement binding: the call stops, nothing is dropped.
-				result.Error.Should().Contain("GetBoundSchemaData", because: "the unreadable binding read is named");
-			}
-		}
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "nothing may be dropped on a read that is not confirmed");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("""{"success":true,"items":{"Id":"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11"}}""")]
+	[TestCase("""{"success":true,"items":"{\"Id\":\"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11\"}"}""")]
+	[TestCase("""{"success":true,"items":7}""")]
+	[TestCase("""{"success":true,"items":null}""")]
+	[TestCase("""{"success":true,"items":["x"]}""")]
+	[TestCase("""{"success":true,"items":"not json"}""")]
+	[Description("When every read of the moved placement's binding gets an odd shape, the move's own read fails and names the read; nothing is dropped (APD-20804).")]
+	public void Place_ShouldStopAndDropNothing_WhenEveryPlacementReadHasAnOddShape(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 1;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().Contain("GetBoundSchemaData", because: "the unreadable binding read is named");
+		result.SourceBindings.Should().BeNullOrEmpty(because: "the call stopped before the release");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("""{"success":true,"items":[]}""")]
+	[TestCase("""{"success":true}""")]
+	[Description("When every read of the moved placement's binding is a confirmed empty one, the move rebinds its row but the release cannot confirm it, so both bindings are kept (APD-20804).")]
+	public void Place_ShouldKeepBothBindings_WhenEveryPlacementReadIsConfirmedEmpty(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 1;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "an empty read is a valid read; the move lands");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "the read does not show the moved row, so nothing may be dropped");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
 	}
 
 	[TestCase("""{"items":"   "}""")]
@@ -1245,6 +1275,73 @@ public sealed class WorkplacePlacementServiceTests {
 		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
 			binding.Action == WorkplacePlacementService.SourceBindingKept && binding.Reason.Contains("without a name"),
 			because: "an incomplete list is an unknown read, and the reason says so");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("SysModuleInWorkplace", 2)]
+	[TestCase("SysWorkplace", 1)]
+	[TestCase("SysAdminUnitInWorkplace", 1)]
+	[Description("A binding list that cannot be read after the move landed keeps every binding found, names why, and does not fail the move (APD-20804).")]
+	public void Place_ShouldKeepBindingsAndNotFail_WhenABindingListCannotBeRead(string schema, int found) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailListOfSchemas.Add(schema);
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; an unreadable list only holds the release back");
+		result.Workplace.Should().NotBeNull(because: "the answer reports the workplace the section moved to");
+		result.SourceBindings.Should().HaveCount(found).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains($"{schema} bindings could not be listed"),
+			because: "every binding found is kept and the unreadable list is named");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("A re-run that writes nothing still answers, without an error, when a binding list cannot be read: the failure never escapes the call (APD-20804).")]
+	public void Place_ShouldAnswerWithoutError_WhenABindingListCannotBeReadOnANoWriteRerun() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailListOfSchemas.Add("SysModuleInWorkplace");
+		_sut.Place(Request()).Error.Should().BeNull(because: "the first call moves the section");
+
+		// Act
+		WorkplacePlacementResult rerun = _sut.Place(Request());
+
+		// Assert
+		rerun.Error.Should().BeNull(because: "the re-run converges without an error");
+		rerun.Workplace.Should().NotBeNull(because: "the answer reports the workplace");
+		rerun.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "both bindings stay while the list cannot be read");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("When no binding to My applications can be found because the reads failed, the answer warns and names the unreadable reads; nothing is dropped (APD-20804).")]
+	public void Place_ShouldWarn_WhenNoCandidateBindingIsFoundBecauseTheReadsFailed() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailReadOfBinding = WorkplacePlacementService.MyApplicationsBindingName;
+		_env.OddReadsFrom = 2;
+		_env.FailListOfSchemas.Add("SysAdminUnitInWorkplace");
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed");
+		result.SourceBindings.Should().BeEmpty(because: "no binding to My applications could be read");
+		result.Warnings.Should().Contain(warning => warning.Contains("could not be read")
+			&& warning.Contains($"binding {WorkplacePlacementService.MyApplicationsBindingName} could not be read")
+			&& warning.Contains("SysAdminUnitInWorkplace bindings could not be listed"),
+			because: "the warning names every read that failed");
 		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
 	}
 
@@ -1300,6 +1397,9 @@ public sealed class WorkplacePlacementServiceTests {
 		internal int OddReadsFrom { get; set; } = 1;
 		private readonly Dictionary<string, int> _readCounts = new(StringComparer.OrdinalIgnoreCase);
 		internal Dictionary<string, string> IncompleteLists { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>The schemas whose binding list (<see cref="ListBindingNames"/>) throws, as a site error would.</summary>
+		internal HashSet<string> FailListOfSchemas { get; } = new(StringComparer.OrdinalIgnoreCase);
 
 		/// <summary>
 		/// Binding name -> the raw GetBoundSchemaData answer the site gives for it, parsed by the real
@@ -1439,7 +1539,10 @@ public sealed class WorkplacePlacementServiceTests {
 			Bindings.Where(b => b.Value.Schema == entitySchemaName).Select(b => b.Key).ToList();
 
 		public BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName) =>
-			new(FindBindingNames(packageUId, entitySchemaName), IncompleteLists.GetValueOrDefault(entitySchemaName));
+			FailListOfSchemas.Contains(entitySchemaName)
+				? throw new InvalidOperationException(
+					$"The read of the package's {entitySchemaName} bindings answered success without 'rows'.")
+				: new(FindBindingNames(packageUId, entitySchemaName), IncompleteLists.GetValueOrDefault(entitySchemaName));
 
 		public DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options) =>
 			throw new NotSupportedException();
