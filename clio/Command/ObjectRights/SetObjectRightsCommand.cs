@@ -287,6 +287,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
+			if (RefuseUnboundRoles(options.Report, change, target, before.State, requestOptions)) {
+				return 1;
+			}
 			if (!StartWriting(options, change.Label)) {
 				return 1;
 			}
@@ -304,6 +307,9 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteInfo($"  {DescribeBindingPreview(target)}");
 			PreviewUnboundRoles(options.Report, target, switchRefusal, plan.After, requestOptions);
 			return 0;
+		}
+		if (RefuseUnboundRoles(options.Report, change, target, plan.After, requestOptions)) {
+			return 1;
 		}
 		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
 					"set-object-rights", "object permissions", change.Summary, facts,
@@ -1315,6 +1321,34 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		row.CanRead ? "read" : null, row.CanCreate ? "create" : null, row.CanEdit ? "edit" : null,
 		row.CanDelete ? "delete" : null
 	}.Where(name => name is not null));
+
+	// Creatio refuses a binding whose row names a role that no package carries, so such a call would leave the rights on
+	// the site and out of the package: it is refused before the first write, naming the roles. The rows checked are the
+	// ones the object will have, so the call that removes the offending row still goes through. A check that cannot be
+	// read refuses too: nothing then says that the binding would hold.
+	private bool RefuseUnboundRoles(ObjectRightsCallReport report, Change change, ObjectRightsBindingTarget target,
+		ObjectRightsState state, CreatioRequestOptions requestOptions) {
+		if (target.Existing is not null) {
+			return false;
+		}
+		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
+		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
+		if (found.Roles.Count == 0 && found.Error is null) {
+			return false;
+		}
+		string package = $"package '{target.PackageName}'";
+		_logger.WriteError($"Error: {change.Label}: "
+			+ (found.Roles.Count > 0
+				? $"the rows could not be bound to {package}. "
+					+ UnboundRoleText.Describe(found.Roles, target.PackageName, "Then make this call.") + " "
+				: string.Empty)
+			+ (found.Error is null
+				? string.Empty
+				: $"Whether a package carries every role these rows name could not be read ({found.Error}), and a role "
+					+ $"in no package would leave the rights on the site and out of {package}. Make the call again. ")
+			+ "Nothing was changed.");
+		return true;
+	}
 
 	// Names the roles that would keep the rows out of the package, before anything is written.
 	private void PreviewUnboundRoles(ObjectRightsCallReport report, ObjectRightsBindingTarget target, string switchRefusal,

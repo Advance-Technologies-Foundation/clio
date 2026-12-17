@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Clio.Command;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 using Clio.Package;
+using Clio.Tests.Command.ObjectRights;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -29,6 +31,7 @@ public sealed class WorkplacePlacementServiceTests {
 	private FakeEnvironment _env;
 	private IPackageTargetResolver _packageResolver;
 	private INavigationCacheResetter _resetter;
+	private IUnboundRoleFinder _unboundRoles;
 	private WorkplacePlacementService _sut;
 
 	[SetUp]
@@ -39,8 +42,10 @@ public sealed class WorkplacePlacementServiceTests {
 			.Returns(PackageTargetResolution.Resolved(Package, FakeEnvironment.PackageUId));
 		_resetter = Substitute.For<INavigationCacheResetter>();
 		_resetter.BuildBrowserSessionNote(Arg.Any<EnvironmentSettings>()).Returns("browser note");
+		_unboundRoles = Substitute.For<IUnboundRoleFinder>();
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([]));
 		_sut = new WorkplacePlacementService(_env, _env, _packageResolver, _resetter,
-			Substitute.For<IApplicationClient>(), new EnvironmentSettings());
+			Substitute.For<IApplicationClient>(), new EnvironmentSettings(), _unboundRoles);
 	}
 
 	/// <summary>
@@ -163,6 +168,84 @@ public sealed class WorkplacePlacementServiceTests {
 			because: "a role name must identify exactly one SysAdminUnit");
 		_env.Upserts.Should().BeEmpty(because: "every input is resolved before the first write");
 		_env.CreatedBindings.Should().BeEmpty(because: "nothing is written on an input error");
+	}
+
+	[Test]
+	[Description("A role that no package carries is refused before the first write, naming the role and the binding that fixes it, instead of failing after the workplace was written.")]
+	public void Place_ShouldRefuseBeforeWriting_WhenARoleIsInNoPackage() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
+			new UnboundRole(FakeEnvironment.SalesManagersId, "Sales managers", 6, SysAdminUnitIds.AllEmployees, 0, true)
+		]));
+
+		// Act
+		Action act = () => _sut.Place(Request());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage($"*'Sales managers' ({FakeEnvironment.SalesManagersId}, functional role, type 6)*",
+				because: "the error names the role that keeps the grant out of the package")
+			.WithMessage($"*create-data-binding-db with package-name={Package}*",
+				because: "the error names the step that binds the role")
+			.WithMessage("*Nothing was changed.", because: "the call stops before its first write");
+		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single()[0])
+			.Should().Equal([FakeEnvironment.SalesManagersId], because: "the roles the grants name are checked");
+		_env.Upserts.Should().BeEmpty(because: "nothing is written for a role that cannot be bound");
+		_env.CreatedBindings.Should().BeEmpty(because: "no binding is created for a role that cannot be bound");
+		_resetter.DidNotReceiveWithAnyArgs().TryReset(default, default);
+	}
+
+	[TestCase(1, "Do not rely on a package for the role(s) 'Sales managers'")]
+	[TestCase(4, "Never bind the user(s) 'Sales managers'")]
+	[Description("An organizational role or a user is not offered for binding: the refusal sends the caller to a functional role.")]
+	public void Place_ShouldSendToAFunctionalRole_WhenTheUnboundUnitIsNoFunctionalRole(int type, string expected) {
+		// Arrange
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
+			new UnboundRole(FakeEnvironment.SalesManagersId, "Sales managers", type, SysAdminUnitIds.AllEmployees, 0, true)
+		]));
+
+		// Act
+		Action act = () => _sut.Place(Request());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage($"*{expected}*", because: "the next step depends on what the unit is")
+			.WithMessage("*grant the workplace to a functional role instead*",
+				because: "the advice is about the workplace, not an object's rights")
+			.Which.Message.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
+		_env.Upserts.Should().BeEmpty(because: "nothing is written for a unit that cannot be bound");
+	}
+
+	[Test]
+	[Description("A role check that cannot be read refuses the call before the first write: nothing then says the grants would bind.")]
+	public void Place_ShouldRefuseBeforeWriting_WhenTheRoleCheckCannotBeRead() {
+		// Arrange
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+
+		// Act
+		Action act = () => _sut.Place(Request());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage("*could not be read (The request timed out.)*Nothing was changed.*",
+				because: "an unread check is not a passed one");
+		_env.Upserts.Should().BeEmpty(because: "nothing is written while the binding is in doubt");
+		_env.CreatedBindings.Should().BeEmpty(because: "nothing is written while the binding is in doubt");
+	}
+
+	[Test]
+	[Description("A call that grants no role does not read the role bindings.")]
+	public void Place_ShouldNotCheckRoles_WhenNoRoleIsGranted() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+
+		// Act
+		_sut.Place(Request(roles: [], remove: false));
+
+		// Assert
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(
+			because: "there is no grant row to bind");
 	}
 
 	[Test]

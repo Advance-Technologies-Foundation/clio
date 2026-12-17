@@ -1919,13 +1919,18 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 	private void RolesAreUnbound(params UnboundRole[] roles) =>
 		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult(roles));
 
+	// The check before the write finds every role carried; the one after the failed binding does not: a role whose
+	// binding was removed in between, or a cause the check cannot see.
+	private void RolesAreUnboundOnlyAtTheBinding(UnboundRolesResult atTheBinding) =>
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([]), atTheBinding);
+
 	[Test]
 	[Description("A binding refused because a functional role is in no package names that role and how to bind it — every column it needs — and only then the repeat; the report says the site changed and the package part failed.")]
 	public void Execute_ShouldNameTheRoleToBindFirst_WhenAFunctionalRoleIsInNoPackage() {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		RolesAreUnbound(Unbound(6));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([Unbound(6)]));
 		SetObjectRightsOptions options = Options("read");
 
 		// Act
@@ -1956,7 +1961,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		RolesAreUnbound(Unbound(type));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([Unbound(type)]));
 
 		// Act
 		_command.Execute(Options("read"));
@@ -1990,7 +1995,7 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
-		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([], "The request timed out."));
 
 		SetObjectRightsOptions options = Options("read");
 
@@ -2054,8 +2059,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		BindingFails();
 		Guid division = Guid.NewGuid();
-		RolesAreUnbound(new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true, ParentOnly: true),
-			Unbound(6) with { ParentId = division });
+		RolesAreUnboundOnlyAtTheBinding(new UnboundRolesResult([new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true, ParentOnly: true),
+			Unbound(6) with { ParentId = division }]));
 
 		// Act
 		_command.Execute(Options("read"));
@@ -2239,8 +2244,109 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		change.Report.UnboundRoles.Should().NotBeNull(because: "a saved binding is the proof").And.BeEmpty();
 		repeat.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "the row was already in place");
 		repeat.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.Bound, because: "the repeat binds");
+		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().HaveCount(2,
+			because: "each call checks the roles once, before its first write, and a written binding needs no second check");
+	}
+
+	[Test]
+	[Description("A grant to a role that no package carries is refused before the first write: the rights are not saved, nothing is bound, the error names the role and how to bind it, and the report says that nothing changed.")]
+	public void Execute_ShouldRefuseBeforeWriting_WhenAGranteeIsInNoPackage() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RolesAreUnbound(Unbound(6));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows could not be bound");
+		string error = _errors.Should().ContainSingle(because: "one refusal is reported once").Which;
+		error.Should().Contain($"'HR advisers' ({Grantee}, functional role, type 6)", because: "the role is named")
+			.And.Contain("create-data-binding-db with package-name=UsrApp, schema-name=SysAdminUnit",
+				because: "the next step is to bind the role")
+			.And.Contain("Then make this call.", because: "the call goes through once the role is bound")
+			.And.EndWith("Nothing was changed.", because: "the call stops before its first write");
+		error.Should().NotContain("Run the same call again", because: "a repeat does not bind the role");
+		NothingSaved();
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+		_console.DidNotReceiveWithAnyArgs().Prompt(default);
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "nothing was written");
+		options.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.NotAttempted,
+			because: "the call ended before the package part");
+		options.Report.UnboundRoles.Should().Equal(new[] { Unbound(6) }, because: "the caller gets the cause as data");
+	}
+
+	[Test]
+	[Description("The roles checked before the write are the ones of the rows the object will have, so the new grantee is among them.")]
+	public void Execute_ShouldCheckTheRowsTheObjectWillHave_BeforeWriting() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+
+		// Act
+		_command.Execute(Options("read"));
+
+		// Assert
+		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).First()[0]).Should()
+			.BeEquivalentTo([AllEmployees, Grantee], because: "the binding will hold the new row too");
+	}
+
+	[Test]
+	[Description("A confirmed call that changes no row still binds the rows, so it is refused before that write as well when a role is in no package.")]
+	public void Execute_ShouldRefuseTheBindingRepair_WhenARoleIsInNoPackage() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		RolesAreUnbound(Unbound(6));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the rows could not be bound");
+		ErrorContains("Nothing was changed.", because: "the repair stops before its write");
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default, default);
+		options.Report.UnboundRoles.Should().HaveCount(1, because: "the caller gets the cause as data");
+	}
+
+	[Test]
+	[Description("A role check that cannot be read refuses the call before the first write: nothing then says the binding would hold.")]
+	public void Execute_ShouldRefuseBeforeWriting_WhenTheRoleCheckCannotBeRead() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call cannot tell whether the rows would bind");
+		ErrorContains("could not be read (The request timed out.)", because: "the reason is named");
+		ErrorContains("Nothing was changed.", because: "the call stops before its first write");
+		NothingSaved();
+		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
+	}
+
+	[Test]
+	[Description("When a binding made by hand holds the rows, no binding is written, so the roles are not checked before the write.")]
+	public void Execute_ShouldNotCheckTheRolesBeforeWriting_WhenAnotherBindingHoldsTheRows() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		_binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(new ObjectRightsBindingTarget(
+			"UsrApp", Guid.NewGuid(), "SysEntitySchemaOperationRight_UsrFoo", ["UsrApp"],
+			Existing: new ExistingObjectRightsBinding("Manual", "Custom")));
+		_binder.Bind(default, default, default).ReturnsForAnyArgs(
+			new ObjectRightsBindingResult(ObjectRightsBindingStatus.LeftToExisting));
+		RolesAreUnbound(Unbound(6));
+
+		// Act
+		int exitCode = _command.Execute(Options("read"));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the rows are saved and the hand-made binding is reported");
 		ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Should().BeEmpty(
-			because: "the check runs only for a preview and for a failed binding");
+			because: "no binding is written, so no role can block it");
 	}
 
 	[Test]

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 
 namespace Clio.Command;
@@ -199,7 +200,8 @@ public interface IWorkplacePlacementService {
 	/// </returns>
 	/// <exception cref="InvalidOperationException">
 	/// A precondition failed. Every input (package, client type, section, roles) is resolved before the first
-	/// write, so such a failure changes nothing.
+	/// write, so such a failure changes nothing. A role that no package carries is one: Creatio would refuse to bind
+	/// its grant row, so the call is refused, naming the role and how to bind it.
 	/// </exception>
 	WorkplacePlacementResult Place(WorkplacePlacementRequest request);
 }
@@ -211,7 +213,8 @@ internal sealed class WorkplacePlacementService(
 	IPackageTargetResolver packageTargetResolver,
 	INavigationCacheResetter navigationCacheResetter,
 	IApplicationClient applicationClient,
-	EnvironmentSettings environmentSettings) : IWorkplacePlacementService {
+	EnvironmentSettings environmentSettings,
+	IUnboundRoleFinder unboundRoleFinder) : IWorkplacePlacementService {
 
 	/// <summary>The binding <c>create-app</c> ships for <c>My applications</c>; culture-independent, unlike its name.</summary>
 	internal const string MyApplicationsBindingName = "SysWorkplace_MyApps";
@@ -313,6 +316,7 @@ internal sealed class WorkplacePlacementService(
 		CheckWorkplaceType(reused, requestedTypeId, workplaceTypes);
 		PackageBindingRecord workplaceOwner = FindForeignWorkplaceOwner(request, package, reused);
 		CheckMoveBeforeWriting(request, package, roles, sectionPlacements, myApplicationsIds, reused);
+		RefuseUnboundRoles(roles, package);
 
 		WorkplacePlacementResult placed;
 		if (existing.Count > 1 && reused is not null) {
@@ -635,6 +639,27 @@ internal sealed class WorkplacePlacementService(
 		throw new InvalidOperationException(
 			$"SysModule.Code '{code}' matches {candidates.Count} sections " +
 			$"({string.Join(", ", candidates.Select(candidate => candidate.Id))}) and they cannot be told apart.");
+	}
+
+	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
+	// fail the call after its first write and leave the grant on the site and out of the package. A check that cannot
+	// be read refuses too, since nothing then says the binding would hold.
+	private void RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package) {
+		if (roles.Count == 0) {
+			return;
+		}
+		UnboundRolesResult found = unboundRoleFinder.Find(roles.Select(role => role.Id), null);
+		if (found.Roles.Count > 0) {
+			throw new InvalidOperationException($"The role grants could not be bound to package '{package.PackageName}'. "
+				+ UnboundRoleText.Describe(found.Roles, package.PackageName, "Then make this call.",
+					UnboundRoleSubject.Workplace)
+				+ " Nothing was changed.");
+		}
+		if (found.Error is not null) {
+			throw new InvalidOperationException("Whether a package carries every role could not be read "
+				+ $"({found.Error}), and a role in no package would fail the call after its first write. Nothing was "
+				+ "changed. Make the call again.");
+		}
 	}
 
 	private IReadOnlyList<AdminUnitRecord> ResolveRoles(IReadOnlyList<string> roles) {

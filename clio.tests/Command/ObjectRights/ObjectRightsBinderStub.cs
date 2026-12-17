@@ -39,6 +39,16 @@ internal static class ObjectRightsBinderStub {
 		return finder;
 	}
 
+	/// <summary>
+	/// A finder that answers every role as carried on the check before the write and these roles as carried by no
+	/// package on the check after a failed binding.
+	/// </summary>
+	internal static IUnboundRoleFinder UnboundOnlyAtTheBinding(params UnboundRole[] roles) {
+		IUnboundRoleFinder finder = Substitute.For<IUnboundRoleFinder>();
+		finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([]), new UnboundRolesResult(roles));
+		return finder;
+	}
+
 	internal static IObjectRightsPackageBinder Binding() {
 		IObjectRightsPackageBinder binder = Substitute.For<IObjectRightsPackageBinder>();
 		binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(call => Target((string)call[0]));

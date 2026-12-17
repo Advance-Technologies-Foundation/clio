@@ -8,6 +8,14 @@ using Clio.Common.ObjectRights;
 
 namespace Clio.Command.ObjectRights;
 
+/// <summary>What the rows that name a role give it, which decides the advice for a role that cannot be bound.</summary>
+internal enum UnboundRoleSubject {
+	/// <summary>Operation permission rows of an object (<c>set-object-rights</c>).</summary>
+	ObjectRights,
+	/// <summary>Role grants of a workplace (<c>place-section-in-workplace</c>).</summary>
+	Workplace
+}
+
 /// <summary>The words about roles that no package carries: which they are and what to do about each kind.</summary>
 internal static class UnboundRoleText {
 
@@ -19,8 +27,10 @@ internal static class UnboundRoleText {
 	/// <param name="roles">The roles, a parent before its children; at least one.</param>
 	/// <param name="packageName">The package the rights go to.</param>
 	/// <param name="afterwards">The sentence that says what to run once the roles are bound.</param>
+	/// <param name="subject">What the rows give the roles.</param>
 	/// <returns>The text, without a line break.</returns>
-	internal static string Describe(IReadOnlyList<UnboundRole> roles, string packageName, string afterwards) {
+	internal static string Describe(IReadOnlyList<UnboundRole> roles, string packageName, string afterwards,
+		UnboundRoleSubject subject = UnboundRoleSubject.ObjectRights) {
 		List<string> sentences = [
 			"Creatio binds a row only when a package carries the role it names, and no package carries: "
 				+ string.Join("; ", roles.Select(Label)) + "."
@@ -41,17 +51,22 @@ internal static class UnboundRoleText {
 		if (blocked.Length > 0) {
 			sentences.Add($"Do not rely on a package for the role(s) {Names(blocked)}: each is an organizational role or is "
 				+ "under one. An install adds a role before it sets its parent, and the target's database can refuse an "
-				+ "organizational role without one. For rights that must travel, give them to a functional role and remove this row; otherwise set this "
-				+ "object's rights on the other site by hand.");
+				+ "organizational role without one. " + (subject == UnboundRoleSubject.Workplace
+					? "For access that must travel, grant the workplace to a functional role instead; otherwise grant it "
+						+ "on the other site by hand."
+					: "For rights that must travel, give them to a functional role and remove this row; otherwise set "
+						+ "this object's rights on the other site by hand."));
 		}
 		UnboundRole[] users = roles.Where(role => role.Kind == AdminUnitKind.User).ToArray();
 		if (users.Length > 0) {
-			sentences.Add($"Never bind the user(s) {Names(users)}: give the rights to a functional role instead and remove "
-				+ "this row.");
+			sentences.Add($"Never bind the user(s) {Names(users)}: " + (subject == UnboundRoleSubject.Workplace
+				? "grant the workplace to a functional role instead."
+				: "give the rights to a functional role instead and remove this row."));
 		}
-		sentences.Add(blocked.Length == 0 && users.Length == 0
-			? afterwards
-			: "Until no such row is left, repeating the call does not bind the rows.");
+		string untilUnbound = subject == UnboundRoleSubject.Workplace
+			? "Until no such role is passed, the call is refused."
+			: "Until no such row is left, repeating the call does not bind the rows.";
+		sentences.Add(blocked.Length == 0 && users.Length == 0 ? afterwards : untilUnbound);
 		return string.Join(" ", sentences);
 	}
 
