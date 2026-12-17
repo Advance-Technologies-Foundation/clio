@@ -172,7 +172,7 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 	// Static tool methods need no target; instance methods are constructed per call from the request's
 	// service provider (falling back to the registry's root provider), exactly as the SDK's WithTools
 	// registration does, so the tool runs against the correct per-call DI graph.
-	private static McpServerTool CreateTool(
+	internal static McpServerTool CreateTool(
 		MethodInfo method,
 		Type toolType,
 		IServiceProvider rootProvider,
@@ -223,7 +223,7 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 			|| parameter.IsDefined(typeof(FromKeyedServicesAttribute), inherit: false);
 	}
 
-	private static IEnumerable<MethodInfo> EnumerateToolMethods(Type toolType) {
+	internal static IEnumerable<MethodInfo> EnumerateToolMethods(Type toolType) {
 		// Sonar S3011: BindingFlags.NonPublic is a deliberate, required accessibility bypass — NOT a leak.
 		// This registry must enumerate EXACTLY the [McpServerTool] methods the SDK's own
 		// WithTools(IEnumerable<Type>) registers, otherwise a tool reachable via tools/call would be

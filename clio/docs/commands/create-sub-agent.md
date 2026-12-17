@@ -21,7 +21,7 @@ clio create-sub-agent -e dev --package-name Custom --code UsrAddressSplitter --c
 | `--status` | No | `Active` (default), `InDevelopment` or `Deactivated`. |
 | `--inputs` | No | JSON array `[{name, type, caption?, description?}]`. |
 | `--outputs` | No | JSON array of outputs, as inputs. |
-| `--culture` | No | Culture the captions are written in: an active culture of the environment; default `en-US`. |
+| `--culture` | No | Culture of the captions sent: an active culture of the environment; default `en-US`. The caption and the parameter captions are written in every active culture. |
 | `-e`, `--environment` | Standard environment selection | Registered environment; standard URI/login/OAuth options also apply. |
 
 ## Parameter types
@@ -31,7 +31,10 @@ Exactly the types the Sub-agent page offers: `Date`, `Time`, `DateTime`, `Guid`,
 and `CompositeObjectList` (a collection, inputs only). The page's own names (`Text (500)`,
 `Unlimited text`, `Decimal`, `Currency`, `Unique identifier`, `Collection`) and the type UIds are
 accepted too. A bare `Text` is refused as ambiguous. Parameter names follow the code rule and must be
-distinct among all inputs and outputs, ignoring case.
+distinct among all inputs and outputs, ignoring case. A name the Call Creatio.ai element already uses, ignoring
+case, is refused: `ExecutionStatus`, `ExecutionStatusId`, `ErrorMessage`, `WarningMessage`, `ResponseText`,
+`IntentSchemaUId`, `CopilotSessionId`, `CopilotRootSessionId` and the files slots `Files1`, `Files2`, ...; the
+process tools cannot call a Sub-agent that has such a parameter.
 
 ## What is checked before anything is written
 
@@ -47,6 +50,13 @@ leaves them behind, so every check runs first:
   culture sees it (the default culture's caption when the culture has none, the code when there is
   none). The platform saves a duplicate caption, and then the element's Sub-agent list fails for every
   user.
+
+## Captions
+
+The caption, and the caption of each parameter, is written in every active culture of the environment,
+the `--culture` one first. The platform checks a new Sub-agent's caption in the connected user's culture
+only, so a caption in a single other culture is refused as not filled in; the next save copies a caption
+into every culture anyway.
 
 ## After the save
 
