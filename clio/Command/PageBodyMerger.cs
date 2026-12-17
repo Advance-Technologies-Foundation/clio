@@ -44,6 +44,10 @@ internal static class PageBodyMerger {
 	private static readonly Regex HandlerRequestRegex = new(@"request\s*:\s*[""']([^""']+)[""']",
 		RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexTimeout);
 
+	private static readonly Regex FactoryParametersRegex = new(
+		@"/\*\*SCHEMA_DEPS\*/\s*,[^(]*\((?<parameters>(?>(?:/\*[\s\S]*?\*/|[^)])*))\)",
+		RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexTimeout);
+
 	/// <summary>
 	/// Which side of the append merge a body belongs to, so the full-config rejection message can name the
 	/// correct actor. The corrective advice differs by role: the caller can convert an <see cref="Incoming"/>
@@ -336,14 +340,34 @@ internal static class PageBodyMerger {
 	}
 
 	private static string MergeModuleImports(string body, string incomingBody) {
+		string incomingDeps = ReadFragmentImportSection(incomingBody, "SCHEMA_DEPS");
+		string incomingArgs = ReadFragmentImportSection(incomingBody, "SCHEMA_ARGS");
+		if (incomingArgs is null && !IsEmptyRawSection(incomingDeps)) {
+			incomingArgs = ReadFactoryParameters(incomingBody);
+		}
 		if (!PageModuleImportMerger.TryMerge(
 				ReadRawSection(body, "SCHEMA_DEPS"), ReadRawSection(body, "SCHEMA_ARGS"),
-				ReadRawSection(incomingBody, "SCHEMA_DEPS"), ReadRawSection(incomingBody, "SCHEMA_ARGS"),
+				incomingDeps, incomingArgs,
 				out string mergedDeps, out string mergedArgs)) {
 			return body;
 		}
 		string result = ReplaceImportSection(body, "SCHEMA_DEPS", mergedDeps);
 		return mergedArgs is null ? result : ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
+	}
+
+	private static string ReadFragmentImportSection(string fragment, string marker) {
+		string content = ReadRawSection(fragment, marker);
+		if (content is null && fragment.Contains($"/**{marker}*/", StringComparison.Ordinal)) {
+			throw new PageModuleImportException(
+				$"The append fragment has an incomplete {marker} marker pair, so its imports would be lost. "
+				+ $"Put /**{marker}*/ both before and after the {marker} content.");
+		}
+		return content;
+	}
+
+	private static string ReadFactoryParameters(string fragment) {
+		Match factory = FactoryParametersRegex.Match(fragment);
+		return factory.Success ? $"({factory.Groups["parameters"].Value})" : null;
 	}
 
 	private static string ReplaceImportSection(string body, string marker, string newContent) {

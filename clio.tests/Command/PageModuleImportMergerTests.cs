@@ -16,6 +16,9 @@ public sealed class PageModuleImportMergerTests {
 
 	private const string SdkDeps = "[\"@creatio-devkit/common\"]";
 
+	private const string NewHandler =
+		"[{ request: \"usr.New\", handler: async (request, next) => next?.handle(request) }]";
+
 	private static string Body(string deps, string argsSection, string handlers = "[]") =>
 		"define(\"Test\", /**SCHEMA_DEPS*/" + deps + "/**SCHEMA_DEPS*/, function" + argsSection + " { return { " +
 		"viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/, " +
@@ -28,7 +31,7 @@ public sealed class PageModuleImportMergerTests {
 	private static string Args(string args) => "/**SCHEMA_ARGS*/" + args + "/**SCHEMA_ARGS*/";
 
 	private static string Fragment(string deps, string args) =>
-		Body(deps, Args(args), "[{ request: \"usr.New\", handler: async (request, next) => next?.handle(request) }]");
+		Body(deps, Args(args), NewHandler);
 
 	private static (string Deps, string Args) MergeImports(string currentDeps, string currentArgs,
 		string incomingDeps, string incomingArgs) =>
@@ -184,6 +187,69 @@ public sealed class PageModuleImportMergerTests {
 
 		// Act
 		Action act = () => PageBodyMerger.Merge(current, Fragment(SdkDeps, "(sdk)"));
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(because: "the handler's argument has no place to go")
+			.WithMessage("*SCHEMA_ARGS*replace*", because: "the caller must switch to replace mode");
+	}
+
+	[TestCase("(/**SCHEMA_ARGS*/sdk)", TestName = "Merge_ShouldRefuse_WhenTheFragmentArgumentHasOnlyTheOpeningMarker")]
+	[TestCase("(sdk/**SCHEMA_ARGS*/)", TestName = "Merge_ShouldRefuse_WhenTheFragmentArgumentHasOnlyTheClosingMarker")]
+	[Description("A fragment with only one SCHEMA_ARGS marker is refused instead of losing the argument")]
+	public void Merge_ShouldRefuse_WhenTheFragmentArgumentMarkerHasNoPair(string argsSection) {
+		// Act
+		Action act = () => PageBodyMerger.Merge(Body("[]", Args("()")), Body(SdkDeps, argsSection, NewHandler));
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(
+				because: "the page would load the module while its handler calls an undeclared argument")
+			.WithMessage("*fragment*incomplete SCHEMA_ARGS*", because: "the caller needs to know which marker to correct");
+	}
+
+	[TestCase("(sdk)")]
+	[TestCase("(/* a ) in a comment */ sdk)")]
+	[Description("An argument the fragment declares without any SCHEMA_ARGS marker still reaches the page")]
+	public void Merge_ShouldAddTheArgument_WhenTheFragmentDeclaresItWithoutMarkers(string argsSection) {
+		// Act
+		(string deps, string args) = ReadImports(
+			PageBodyMerger.Merge(Body("[]", Args("()")), Body(SdkDeps, argsSection, NewHandler)));
+
+		// Assert
+		deps.Should().Be(SdkDeps, because: "the appended handler needs the module");
+		args.Should().Be("(sdk)", because: "the appended handler calls the argument the fragment's define() declares");
+	}
+
+	[Test]
+	[Description("A fragment with only one SCHEMA_DEPS marker is refused instead of losing the module")]
+	public void Merge_ShouldRefuse_WhenTheFragmentDependencyMarkerHasNoPair() {
+		// Arrange
+		string fragment = Body(SdkDeps, "()", NewHandler).Replace(SdkDeps + "/**SCHEMA_DEPS*/", SdkDeps);
+
+		// Act
+		Action act = () => PageBodyMerger.Merge(Body("[]", Args("()")), fragment);
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(because: "the module would not reach the page")
+			.WithMessage("*fragment*incomplete SCHEMA_DEPS*", because: "the caller needs to know which marker to correct");
+	}
+
+	[Test]
+	[Description("A fragment that declares no argument may leave the SCHEMA_ARGS pair out")]
+	public void Merge_ShouldAddAModuleWithoutAnArgument_WhenTheFragmentHasNoArgumentMarkers() {
+		// Act
+		(string deps, string args) = ReadImports(
+			PageBodyMerger.Merge(Body("[]", Args("()")), Body(SdkDeps, "( /* none */ )", NewHandler)));
+
+		// Assert
+		deps.Should().Be(SdkDeps, because: "the page only has to load the module");
+		args.Should().Be("()", because: "the fragment declares no argument, so nothing is lost");
+	}
+
+	[Test]
+	[Description("A stored body with only one SCHEMA_ARGS marker refuses a fragment whose import has an argument")]
+	public void Merge_ShouldRefuse_WhenThePageArgumentMarkerHasNoPair() {
+		// Act
+		Action act = () => PageBodyMerger.Merge(Body("[]", "(/**SCHEMA_ARGS*/)"), Fragment(SdkDeps, "(sdk)"));
 
 		// Assert
 		act.Should().Throw<PageModuleImportException>(because: "the handler's argument has no place to go")

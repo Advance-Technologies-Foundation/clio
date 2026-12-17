@@ -448,6 +448,29 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 		AssertNothingWasSaved();
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A fragment argument with only one SCHEMA_ARGS marker fails the append dry run and the save alike, and writes nothing.")]
+	public void TryUpdatePage_ShouldFailWithoutSaving_WhenTheFragmentArgumentMarkerHasNoPair(bool dryRun) {
+		// Arrange
+		StubCurrentBody(WebBody("[]"));
+		string fragment = WebBodyWithImport("sdk")
+			.Replace("/**SCHEMA_ARGS*/(sdk)/**SCHEMA_ARGS*/", "(/**SCHEMA_ARGS*/sdk)");
+
+		// Act
+		bool result = _command.TryUpdatePage(
+			new PageUpdateOptions {
+				SchemaName = SchemaName, Body = fragment, Mode = "append", DryRun = dryRun
+			},
+			out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the saved handler would call an argument the page does not declare");
+		response.Error.Should().Contain("SCHEMA_ARGS").And.Contain("incomplete",
+			because: "the caller must see which marker pair to complete");
+		AssertNothingWasSaved();
+	}
+
 	[Test]
 	[Description("An append dry run reports the SAVE's caption gate, on the same body, as a warning rather than a refusal.")]
 	public void TryUpdatePage_ShouldReportTheSaveCaptionGateAsAWarning_WhenAppendDryRun() {
