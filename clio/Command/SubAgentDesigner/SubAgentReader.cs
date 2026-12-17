@@ -97,7 +97,7 @@ public sealed class SubAgentReader(
 				+ "replacement's, not the product package's; uid and package are the product Sub-agent's. Every process "
 				+ "that calls it runs the replacement.");
 		}
-		TryListCallers(root, replacements, callerScanBudget, notices, out IReadOnlyList<SubAgentCaller> callers);
+		ListCallers(root, replacements, callerScanBudget, notices, out IReadOnlyList<SubAgentCaller> callers);
 		return new SubAgentReadResult(true, SubAgent: new SubAgentDetails(DataServiceRow.Text(intent, "Code") ?? root.Name,
 			root.UId.ToString(), root.PackageName, writable, DataServiceRow.Text(intent, "Name"),
 			StatusName(intent), "Workflows", DataServiceRow.Text(intent, DescriptionColumn),
@@ -108,10 +108,10 @@ public sealed class SubAgentReader(
 
 	/// <summary>
 	/// The process versions that call the Sub-agent or one of its replacements, so a change can be weighed before it is
-	/// saved. Returns <see langword="false"/>, with <paramref name="callers"/> <see langword="null"/>, unknown rather than
-	/// none, when they cannot be listed, and a notice says so.
+	/// saved; <paramref name="callers"/> is <see langword="null"/>, unknown rather than none, when they cannot be listed,
+	/// and a notice says so.
 	/// </summary>
-	private bool TryListCallers(SchemaRow root, IEnumerable<SubAgentPackageRef> replacements, TimeSpan? budget,
+	private void ListCallers(SchemaRow root, IEnumerable<SubAgentPackageRef> replacements, TimeSpan? budget,
 		List<string> notices, out IReadOnlyList<SubAgentCaller> callers) {
 		callers = null;
 		var uIds = new HashSet<Guid> { root.UId };
@@ -127,7 +127,7 @@ public sealed class SubAgentReader(
 					notices.Add($"The processes that call this Sub-agent were not listed within {wait.TotalSeconds:0} "
 						+ "seconds (the first scan on an environment reads every process): they are unknown, not none. "
 						+ "Read it again later, or see the callers modify-sub-agent lists after a change.");
-					return false;
+					return;
 				}
 				found = scan.Result;
 			} else {
@@ -138,13 +138,11 @@ public sealed class SubAgentReader(
 				: $"{found.Count} process version(s), in all packages, call this Sub-agent and are listed in callers: "
 					+ $"a change of its inputs, outputs or status, or a replacement, affects them. {SubAgentCallerFinder.NotScanned}");
 			callers = found;
-			return true;
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
 			exception = exception is AggregateException { InnerException: { } inner } ? inner : exception;
 			notices.Add($"The processes that call this Sub-agent could not be listed ({SubAgentDesignSchema.Message(exception)}): "
 				+ "they are unknown, not none.");
-			return false;
 		}
 	}
 
