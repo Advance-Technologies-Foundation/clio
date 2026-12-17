@@ -237,7 +237,10 @@ public sealed record SubAgentReadResult(
 	IReadOnlyList<SubAgentSummary> SubAgents = null,
 	[property: JsonPropertyName("notices")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> Notices = null);
+	IReadOnlyList<string> Notices = null,
+	[property: JsonPropertyName("callers")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<SubAgentCaller> Callers = null);
 
 /// <summary>One Sub-agent with the values in effect: what <c>modify-sub-agent</c> merges into.</summary>
 /// <param name="Code">The code.</param>

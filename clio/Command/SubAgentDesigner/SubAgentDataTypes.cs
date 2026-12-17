@@ -5,7 +5,7 @@ namespace Clio.Command.SubAgentDesigner;
 
 /// <summary>
 /// The data value types a Sub-agent parameter can take: exactly the lists the Sub-agent form page offers for a new
-/// parameter (a collection for inputs only), plus <c>Text</c>, which product Sub-agents use but the page does not
+/// parameter (a collection for inputs only), each also by the caption the page shows it with, plus <c>Text</c>, which product Sub-agents use but the page does not
 /// offer, so a change keeps it and a new parameter cannot take it.
 /// </summary>
 internal static class SubAgentDataTypes {
@@ -22,8 +22,8 @@ internal static class SubAgentDataTypes {
 		("DateTime", Guid.Parse("d21e9ef4-c064-4012-b286-fa1a8171da44"), ["Date/Time", "Date Time"]),
 		("Guid", Guid.Parse("23018567-a13c-4320-8687-fd6f9e3699bd"), ["UniqueIdentifier", "Unique identifier"]),
 		("Boolean", Guid.Parse("90b65bf8-0ffc-4141-8779-2420877af907"), ["Bool"]),
-		("LongText", Guid.Parse("5ca35f10-a101-4c67-a96a-383da6afacfc"), ["Text (500)", "Text(500)"]),
-		("MaxSizeText", Guid.Parse("c0f04627-4620-4bc0-84e5-9419dc8516b1"), ["Unlimited text", "UnlimitedText"]),
+		("LongText", Guid.Parse("5ca35f10-a101-4c67-a96a-383da6afacfc"), ["Text (500)", "Text(500)", "Text (500 characters)"]),
+		("MaxSizeText", Guid.Parse("c0f04627-4620-4bc0-84e5-9419dc8516b1"), ["Unlimited text", "UnlimitedText", "Unlimited length text"]),
 		("Integer", Guid.Parse("6b6b74e2-820d-490e-a017-2b73d4ccf2b0"), ["Int"]),
 		("Float2", Guid.Parse("5cc8060d-6d10-4773-89fc-8c12d6f659a6"), ["Decimal", "Decimal (0.01)"]),
 		("Money", Guid.Parse("969093e2-2b4e-463b-883a-3d3b8c61f0cd"), ["Currency"]),

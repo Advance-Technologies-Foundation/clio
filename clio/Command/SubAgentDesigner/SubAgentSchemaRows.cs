@@ -17,6 +17,9 @@ internal static class SubAgentSchemaRows {
 	internal const string IntentManagerName = "CopilotIntentSchemaManager";
 	internal const int MaxCodeLength = 41;
 
+	/// <summary>The length of <c>SysSchema.Caption</c>; the platform fails a longer Sub-agent caption with a database error.</summary>
+	internal const int MaxCaptionLength = 250;
+
 	// Columns of the CopilotIntent and CopilotIntentParameter virtual entities.
 	internal const string StatusColumn = "Status";
 	internal const string DescriptionColumn = "Description";
@@ -50,6 +53,22 @@ internal static class SubAgentSchemaRows {
 		"UId", "Name", "ManagerName", "ExtendParent", "SysPackage.Name", "SysPackage.UId", "SysPackage.Maintainer",
 		"SysPackage.InstallType"
 	];
+
+	/// <summary>
+	/// Reads a <c>CopilotIntent</c> or <c>CopilotIntentParameter</c> virtual entity. They are served from the Sub-agent
+	/// schemas, and a read can be refused while another Sub-agent is being saved, so a refusal says to repeat the call.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The platform refused the read; the message says to repeat it.</exception>
+	internal static IReadOnlyList<JsonObject> SelectIntentRows(IDataServiceRowReader reader, string entity,
+		string[] columns, Dictionary<string, string> filters) {
+		try {
+			return reader.Select(entity, columns, filters);
+		} catch (InvalidOperationException exception) {
+			throw new InvalidOperationException($"{exception.Message.TrimEnd('.')}. The Sub-agent tables are read from "
+				+ "the Sub-agent schemas, and such a read can fail while another Sub-agent is being saved: nothing was "
+				+ "changed, repeat the call in a few seconds.", exception);
+		}
+	}
 
 	/// <summary>Adds why <paramref name="code"/> cannot be a Sub-agent code, if it cannot.</summary>
 	internal static void CheckCode(string code, List<string> errors) {

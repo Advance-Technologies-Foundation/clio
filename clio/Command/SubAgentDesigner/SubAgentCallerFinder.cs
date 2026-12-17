@@ -56,6 +56,10 @@ public sealed class SubAgentCallerFinder(
 	ISubAgentCallerCache cache,
 	IPackageEditabilityCheck editability) : ISubAgentCallerFinder {
 
+	/// <summary>What the scan does not cover, said with every list of callers.</summary>
+	internal const string NotScanned = "Only Call Creatio.ai elements of processes are checked: Freedom UI pages and "
+		+ "code (script tasks, user tasks, services) that call the Sub-agent are not listed.";
+
 	/// <summary>The task schema of the Call Creatio.ai element, <c>ExecuteIntentUserTask</c>.</summary>
 	internal const string ExecuteIntentTaskUId = "d5dd65c4-238a-4541-81b2-0445a1fb3f91";
 

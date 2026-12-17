@@ -8489,15 +8489,16 @@ internal static class ToolContractCatalog {
 
 	private const string SubAgentParametersDescription =
 		"[{name, type, caption?, description?}]. type: Date, Time, DateTime, Guid, Boolean, LongText (up to 500 "
-		+ "characters), MaxSizeText (unlimited), Integer, Float2, Money, or CompositeObjectList (inputs only). A bare "
-		+ "'Text' is refused as ambiguous.";
+		+ "characters), MaxSizeText (unlimited), Integer, Float2, Money, or CompositeObjectList (inputs only); the "
+		+ "captions the Sub-agent page shows, such as 'Text (500 characters)' and 'Unlimited length text', are accepted "
+		+ "too. A bare 'Text' is refused as ambiguous.";
 
 	private static ToolContractField[] SubAgentResultFields() => [
 		Field(SuccessFieldName, BooleanType, "true when the Sub-agent was saved."),
 		Field("sub-agent", ObjectType, "As it reads back: code, uid, package, caption, status, mode (Workflows), inputs and outputs [{name, type, caption}]."),
 		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}."),
-		Field("callers", ArrayType, "modify, when inputs or outputs changed, the Sub-agent was deactivated or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too."),
-		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills, a broken element list, the replacement's package dependency, the callers to re-sync."),
+		Field("callers", ArrayType, "modify, when inputs or outputs changed, the status changed or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too. Only Call Creatio.ai elements are scanned: Freedom UI pages and code are not."),
+		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the product Sub-agent's code), the callers to re-sync."),
 		Field(ErrorFieldName, StringType, "Why nothing was saved; every check runs before the first write.")
 	];
 
@@ -8563,8 +8564,8 @@ internal static class ToolContractCatalog {
 			+ "Creatio-maintained package is changed through a replacement in package-name, as the Sub-agent page "
 			+ "does. The caption rule of create-sub-agent is checked only when caption is sent or status is set to Active "
 			+ "or In development. outputs are refused for a Sub-agent that answers with a JSON structure: every save "
-			+ "clears its outputs. Lists the callers when inputs or outputs change, on deactivation and on every "
-			+ "replacement.",
+			+ "clears its outputs. Lists the callers when inputs or outputs change, when the status changes and on every "
+			+ "replacement; get-sub-agent lists them before the change.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, "code"],
 				[
@@ -8603,8 +8604,9 @@ internal static class ToolContractCatalog {
 			GetSubAgentTool.ToolName,
 			"Reads Workflows Sub-agents. With code, one Creatio.ai Sub-agent with the values in effect, prompt and "
 			+ "parameters included: what modify-sub-agent merges into, so read it before replacing a prompt or a "
-			+ "parameter list. Without code, a list filtered by search, package-name and status. Reads through "
-			+ "DataService only and writes nothing.",
+			+ "parameter list. With code it also lists the process versions that call the Sub-agent, so the user can "
+			+ "weigh a change before it is saved. Without code, a list filtered by search, package-name and status. "
+			+ "Reads through DataService only and writes nothing.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[
@@ -8618,7 +8620,8 @@ internal static class ToolContractCatalog {
 			Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
 			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
 			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in}], sorted by code; no prompt and no parameters."),
-			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, or a list cut to the inline reply budget."),
+			Field("callers", ArrayType, "With code: every process version whose Call Creatio.ai elements call the Sub-agent or a replacement of it, in every package [{process, caption, package, version, active, writable, elements}]; absent when they could not be listed (unknown, not none). Freedom UI pages and code are not scanned."),
+			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
 			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, list filters sent with code, a bad status.")),
 			CommonErrorContract,
 			[],
@@ -8634,7 +8637,8 @@ internal static class ToolContractCatalog {
 				})
 			],
 			Flow([GetSubAgentTool.ToolName, ModifySubAgentTool.ToolName],
-				"List or search to find the code, read the Sub-agent, then change it with modify-sub-agent."),
+				"List or search to find the code, read the Sub-agent and show the user its callers, then change it "
+				+ "with modify-sub-agent."),
 			[],
 			[]);
 	}

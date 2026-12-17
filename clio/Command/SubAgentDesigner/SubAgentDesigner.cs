@@ -82,6 +82,7 @@ public sealed class SubAgentDesigner(
 		string code = args.Code?.Trim();
 		RequireText(args.PackageName, "package-name", errors);
 		RequireText(args.Caption, CaptionKey, errors);
+		CheckCaptionLength(args.Caption, errors);
 		RequireText(args.Prompt, PromptKey, errors);
 		RequireText(args.Description, DescriptionKey, errors);
 		CheckCode(code, errors);
@@ -236,6 +237,7 @@ public sealed class SubAgentDesigner(
 			return Refused(redirectError);
 		}
 		HashSet<string> signatureBefore = Signature(schema);
+		List<string> removed = [.. Removed(inputs, stored, isInput: true), .. Removed(outputs, stored, isInput: false)];
 		Merge(schema, args, cultures, culture, requestedStatus, inputs, outputs);
 		string saveError = SaveChange(schema);
 		if (saveError is not null) {
@@ -243,7 +245,7 @@ public sealed class SubAgentDesigner(
 		}
 		var change = new SavedChange(root, target, replacement, SavedSchemaUId(schema, root.UId), storedStatus,
 			finalStatus, !signatureBefore.SetEquals(Signature(schema)),
-			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList());
+			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList(), removed);
 		return Answer(change, schema, cultures, culture);
 	}
 
@@ -255,6 +257,7 @@ public sealed class SubAgentDesigner(
 			errors.Add("nothing to change: send caption, prompt, description, status, inputs or outputs");
 		}
 		RejectBlank(args.Caption, CaptionKey, errors);
+		CheckCaptionLength(args.Caption, errors);
 		RejectBlank(args.Prompt, PromptKey, errors);
 		RejectBlank(args.Description, DescriptionKey, errors);
 		return args.Status is null ? null : StatusOf(args.Status, errors);
@@ -270,7 +273,7 @@ public sealed class SubAgentDesigner(
 				? $"'{code}' is {Describe(other)}, not a Sub-agent."
 				: $"No Sub-agent has the code '{code}'. create-sub-agent creates one.");
 		}
-		JsonObject intent = reader.Select("CopilotIntent", IntentColumns,
+		JsonObject intent = SelectIntentRows(reader, "CopilotIntent", IntentColumns,
 				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
 			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
 		if (intent is null) {
@@ -371,9 +374,13 @@ public sealed class SubAgentDesigner(
 	/// <summary>The answer to a saved change: the notices, the callers when they apply, and the Sub-agent.</summary>
 	private SubAgentResult Answer(SavedChange change, JsonObject schema, SubAgentCultures cultures, string culture) {
 		var notices = new List<string>();
+		if (change.Removed.Count > 0) {
+			notices.Add($"Removed {string.Join(", ", change.Removed)}: the lists sent did not name them, and a list "
+				+ "replaces the stored one whole.");
+		}
 		followUp.AddNotices(change.FinalStatus, change.Root.UId, notices);
 		IReadOnlyList<SubAgentCaller> callers = null;
-		if (change.SignatureChanged || change.Deactivated || change.Target is not null) {
+		if (change.SignatureChanged || change.StatusChanged || change.Target is not null) {
 			(callers, string callersNotice) = ListCallers(change);
 			notices.Add(callersNotice);
 		}
@@ -388,8 +395,10 @@ public sealed class SubAgentDesigner(
 				Notices: notices.Count > 0 ? notices : null);
 		}
 		notices.Add($"The replacement in '{change.Target.Name}' makes that package depend on '{change.Root.PackageName}', "
-			+ "as the Sub-agent page does. Delete the replacement to return to the product Sub-agent; the dependency "
-			+ "stays until it is removed.");
+			+ "as the Sub-agent page does. To return to the product Sub-agent, delete the replacement by its UId and "
+			+ $"package, since it has the product Sub-agent's code: delete-schema {change.Root.Name} --remote --schema-uid "
+			+ $"{change.SavedUId:D} --package-name {change.Target.Name}. The dependency stays until it is removed with "
+			+ "remove-package-dependency.");
 		var replacementView = new SubAgentReplacement(change.SavedUId.ToString(), change.Target.Name,
 			change.Replacement is not null, change.Root.PackageName);
 		// A read of the product Sub-agent would write another rights row, so the answer is the saved schema.
@@ -406,8 +415,7 @@ public sealed class SubAgentDesigner(
 		uIds.UnionWith(change.OtherReplacements.Select(row => row.UId));
 		try {
 			IReadOnlyList<SubAgentCaller> callers = callerFinder.FindCallers(uIds);
-			return (callers, CallersNotice(change.SignatureChanged, change.Deactivated, change.Target is not null,
-				callers.Count));
+			return (callers, CallersNotice(change, callers.Count));
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
 			return (null, $"The change is saved, but its callers could not be listed ({Message(exception)}): they are "
@@ -440,22 +448,28 @@ public sealed class SubAgentDesigner(
 		}
 	}
 
-	private static string CallersNotice(bool signatureChanged, bool deactivated, bool replaced, int count) {
+	private static string CallersNotice(SavedChange change, int count) {
 		if (count == 0) {
-			return "No process in any package calls this Sub-agent, so no Call Creatio.ai element needs a re-sync.";
+			return $"No Call Creatio.ai element in any process calls this Sub-agent. {SubAgentCallerFinder.NotScanned}";
 		}
 		string why;
-		if (replaced) {
+		if (change.Target is not null) {
 			why = "every process that calls the product Sub-agent now runs the replacement";
-		} else if (deactivated) {
-			why = "a deactivated Sub-agent sends its callers down their failure branch";
-		} else {
+		} else if (change.SignatureChanged) {
 			why = "its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync";
+		} else if (change.Deactivated) {
+			why = "a deactivated Sub-agent sends its callers down their failure branch";
+		} else if (change.FinalStatus == SubAgentStatus.InDevelopment) {
+			why = "it is In development now, so a call from a process that runs with the permissions of a user without "
+				+ $"{SubAgentSaveFollowUp.DevelopOperation} ends InactiveIntent";
+		} else {
+			why = $"its status changed from {change.StoredStatus?.Name ?? "unknown"} to {change.FinalStatus.Name}";
 		}
-		string resync = signatureChanged
+		string resync = change.SignatureChanged
 			? " describe-business-process shows the drift of each; re-sync the writable ones."
 			: string.Empty;
-		return $"{count} process version(s), in all packages, call this Sub-agent and are listed in callers: {why}.{resync}";
+		return $"{count} process version(s), in all packages, call this Sub-agent and are listed in callers: {why}."
+			+ $"{resync} {SubAgentCallerFinder.NotScanned}";
 	}
 
 	#endregion
@@ -465,6 +479,17 @@ public sealed class SubAgentDesigner(
 	private static void RequireText(string value, string name, List<string> errors) {
 		if (string.IsNullOrWhiteSpace(value)) {
 			errors.Add($"{name} is required");
+		}
+	}
+
+	/// <summary>
+	/// Refuses a caption the platform cannot store: <c>SysSchema.Caption</c> holds 250 characters, and a longer one fails
+	/// the save with a database error after <c>CreateNewSchema</c> has already written the rights rows.
+	/// </summary>
+	private static void CheckCaptionLength(string caption, List<string> errors) {
+		if (caption is not null && caption.Trim().Length > MaxCaptionLength) {
+			errors.Add($"caption is {caption.Trim().Length} characters long; the platform stores at most "
+				+ $"{MaxCaptionLength}");
 		}
 	}
 
@@ -644,6 +669,15 @@ public sealed class SubAgentDesigner(
 		new(parameter["name"]?.ToString(),
 			Guid.TryParse(parameter["dataValueTypeUId"]?.ToString(), out Guid type) ? type : Guid.Empty, isInput);
 
+	/// <summary>The stored parameters a list sent leaves out, which the save removes, named with their kind.</summary>
+	private static IEnumerable<string> Removed(List<PlannedParameter> planned, List<StoredParameter> stored,
+		bool isInput) =>
+		planned is null
+			? []
+			: stored.Where(parameter => parameter.IsInput == isInput && !planned.Any(item =>
+					string.Equals(item.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)))
+				.Select(parameter => $"{(isInput ? "input" : "output")} '{parameter.Name}'");
+
 	/// <summary>The parameters after the change: the planned ones, or the stored ones when the request sent none.</summary>
 	private static List<PlannedParameter> Effective(List<PlannedParameter> planned, List<StoredParameter> stored,
 		bool isInput) =>
@@ -734,7 +768,7 @@ public sealed class SubAgentDesigner(
 	/// <param name="stored">Every Sub-agent's stored captions, by code and culture.</param>
 	private string CaptionConflict(string code, IReadOnlyDictionary<string, List<string>> own, SubAgentCultures cultures,
 		IReadOnlyDictionary<string, Dictionary<string, List<string>>> stored) {
-		var others = reader.Select("CopilotIntent", IntentColumns, null)
+		var others = SelectIntentRows(reader, "CopilotIntent", IntentColumns, null)
 			.Where(row => IsWorkflows(row)
 				&& SubAgentStatus.ById(DataServiceRow.Id(row, StatusColumn)) is { IsListed: true })
 			.Select(row => DataServiceRow.Text(row, "Code"))
@@ -844,11 +878,16 @@ public sealed class SubAgentDesigner(
 
 	private sealed record StoredParameter(string Name, Guid Type, bool IsInput);
 
-	/// <summary>A saved change: where it went, its statuses, whether its parameters changed, and the other replacements.</summary>
+	/// <summary>
+	/// A saved change: where it went, its statuses, whether its parameters changed, the other replacements, and the
+	/// stored parameters it removed.
+	/// </summary>
 	private sealed record SavedChange(SchemaRow Root, PackageRow Target, SchemaRow Replacement, Guid SavedUId,
 		SubAgentStatus StoredStatus, SubAgentStatus FinalStatus, bool SignatureChanged,
-		List<SchemaRow> OtherReplacements) {
+		List<SchemaRow> OtherReplacements, IReadOnlyList<string> Removed) {
 		public bool Deactivated =>
 			FinalStatus == SubAgentStatus.Deactivated && StoredStatus != SubAgentStatus.Deactivated;
+
+		public bool StatusChanged => FinalStatus != StoredStatus;
 	}
 }

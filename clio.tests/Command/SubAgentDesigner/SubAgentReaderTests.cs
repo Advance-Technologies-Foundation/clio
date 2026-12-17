@@ -26,6 +26,7 @@ public sealed class SubAgentReaderTests {
 
 	private IDataServiceRowReader _reader;
 	private IPackageEditabilityCheck _editability;
+	private ISubAgentCallerFinder _callers;
 	private SubAgentReader _sut;
 	private List<JsonObject> _schemas;
 	private List<JsonObject> _intents;
@@ -75,7 +76,9 @@ public sealed class SubAgentReaderTests {
 				_ => (IReadOnlyList<JsonObject>)[]
 			};
 		});
-		_sut = new SubAgentReader(_reader, _editability);
+		_callers = Substitute.For<ISubAgentCallerFinder>();
+		_callers.FindCallers(default).ReturnsForAnyArgs([]);
+		_sut = new SubAgentReader(_reader, _editability, _callers);
 	}
 
 	private static JsonObject Schema(Guid uId, string name, string manager, bool extendParent, string package,
@@ -130,7 +133,10 @@ public sealed class SubAgentReaderTests {
 			.Which.Should().Be(new SubAgentParameterView("Zip", "LongText", "Zip"),
 				because: "an empty description is left out");
 		subAgent.Replacements.Should().BeNull(because: "the Sub-agent has no replacement");
-		result.Notices.Should().BeNull(because: "nothing needs the user's attention");
+		result.Callers.Should().BeEmpty(because: "no process calls the Sub-agent");
+		result.Notices.Should().ContainSingle(because: "only the callers scan needs explaining")
+			.Which.Should().Contain("No Call Creatio.ai element", because: "the agent learns before a change that no process "
+				+ "calls it").And.Contain("Freedom UI pages", because: "the scan does not cover pages and code");
 		_reader.DidNotReceive().Select("SysLocalizableValue", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
 			Arg.Any<RowFilterComparison>());
@@ -154,7 +160,8 @@ public sealed class SubAgentReaderTests {
 		result.SubAgent.Replacements.Should().ContainSingle(because: "the replacement in Custom is listed")
 			.Which.Should().Be(new SubAgentPackageRef(ReplacementUId.ToString(), "Custom"),
 				because: "a replacement is named by UId and package");
-		result.Notices.Should().HaveCount(2, because: "both the product package and the replacement need explaining");
+		result.Notices.Should().HaveCount(3,
+			because: "the product package, the replacement and the callers scan need explaining");
 		result.Notices.Should().Contain(notice => notice.Contains("package-name"),
 			because: "the agent learns that modify-sub-agent needs a writable package-name");
 	}
@@ -327,5 +334,61 @@ public sealed class SubAgentReaderTests {
 		SubAgentSummary item = result.SubAgents.Should().ContainSingle(because: "the CopilotIntent row is still listed").Subject;
 		item.Package.Should().BeNull(because: "no schema row names the package");
 		item.Writable.Should().BeFalse(because: "an unknown package is never reported writable");
+	}
+
+	[Test]
+	[Description("A code read lists the processes that call the Sub-agent or its replacements, so a change can be weighed before it is saved.")]
+	public void Get_Should_List_The_Callers_Of_The_SubAgent_And_Its_Replacements() {
+		// Arrange
+		var caller = new SubAgentCaller("UsrFillZip", "Fill zip", "Custom", 1, true, true, ["CallSplitter"]);
+		_callers.FindCallers(default).ReturnsForAnyArgs([caller]);
+		var args = new GetSubAgentArgs("dev", "SkillAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Callers.Should().ContainSingle(because: "the calling process is listed")
+			.Which.Should().Be(caller, because: "the caller is returned as the scan found it");
+		_callers.Received(1).FindCallers(Arg.Is<IReadOnlyCollection<Guid>>(uIds =>
+			uIds.Count == 2 && uIds.Contains(ProductUId) && uIds.Contains(ReplacementUId)));
+		result.Notices.Should().Contain(notice => notice.Contains("1 process version(s)"),
+			because: "the notice counts the callers");
+	}
+
+	[Test]
+	[Description("A read whose caller scan fails still answers, with the callers unknown rather than none.")]
+	public void Get_Should_Report_Unknown_Callers_When_The_Scan_Fails() {
+		// Arrange
+		_callers.FindCallers(default).ReturnsForAnyArgs<IReadOnlyList<SubAgentCaller>>(
+			_ => throw new InvalidOperationException("The platform refused to read SysSchema."));
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent itself was read");
+		result.Callers.Should().BeNull(because: "callers that could not be listed are unknown, not none");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("unknown, not none"),
+			because: "the agent must not tell the user that nothing calls it");
+	}
+
+	[Test]
+	[Description("A refused read of the Sub-agent tables says to repeat the call, since it can fail while another Sub-agent is saved.")]
+	public void Get_Should_Advise_Repeating_A_Refused_Intent_Read() {
+		// Arrange
+		_reader.Select("CopilotIntent", default, default, default, default, default, default).ReturnsForAnyArgs(
+			call => call.ArgAt<string>(0) == "CopilotIntent"
+				? throw new InvalidOperationException("The platform refused to read CopilotIntent.")
+				: (IReadOnlyList<JsonObject>)_schemas);
+		var args = new GetSubAgentArgs("dev");
+
+		// Act
+		Action act = () => _sut.Get(args);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the read was refused")
+			.WithMessage("*repeat the call in a few seconds*", because: "the refusal says what to do");
 	}
 }

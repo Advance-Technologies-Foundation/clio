@@ -18,6 +18,10 @@ The values are those in effect: a product Sub-agent with a replacement shows the
 parameters, and its replacements are listed. writable false means modify-sub-agent changes the Sub-agent
 through a replacement in a writable --package-name.
 
+With --code the answer also lists callers: every process version whose Call Creatio.ai elements call the
+Sub-agent or a replacement of it, in all packages. Read it before changing inputs, outputs or the status.
+Freedom UI pages and code are not scanned.
+
 prompt, description, inputs and outputs of modify-sub-agent replace the stored ones whole, so read the
 Sub-agent first and send the complete text or list.
 
@@ -26,7 +30,7 @@ The list shows Workflows Sub-agents only, sorted by code, without prompt and par
 The command reads through DataService only and writes nothing; it never calls the Sub-agent designer, whose
 read of a product Sub-agent writes operation rights.
 
-Prints JSON: success, sub-agent or sub-agents, notices, error.
+Prints JSON: success, sub-agent or sub-agents, callers, notices, error.
 Exit code 0 when the Sub-agent or the list was read; 1 otherwise.
 
 Examples:

@@ -23,6 +23,12 @@ caption, status, mode, description, prompt, and inputs and outputs with type, ca
 A product Sub-agent with a replacement shows the replacement's values and lists its replacements
 (UId and package) with a notice.
 
+The answer also lists, in `callers`, every process version whose Call Creatio.ai elements call the
+Sub-agent or one of its replacements, in all packages, as [`modify-sub-agent`](modify-sub-agent.md#callers)
+lists them after a change: read it before changing inputs, outputs or the status, so the user can weigh the
+change first. Freedom UI pages and code are not scanned. When the scan fails, `callers` is absent and a
+notice says the callers are unknown, not none.
+
 `writable: false` means the Sub-agent is in a Creatio-maintained package:
 [`modify-sub-agent`](modify-sub-agent.md) changes it through a replacement in a writable `--package-name`.
 
@@ -45,7 +51,10 @@ Sub-agents were left out; narrow it with `search`, `package-name` or `status`. T
 
 The Sub-agent designer's read of a product Sub-agent writes a default rights row every time, so this
 command reads through DataService only (`CopilotIntent`, `CopilotIntentParameter`, `SysSchema`,
-`SysLocalizableValue`) and writes nothing.
+`SysLocalizableValue`, and the process schemas for the callers) and writes nothing to the environment.
+
+A read of `CopilotIntent` can be refused while another Sub-agent is being saved; the refusal says so,
+and the call can be repeated a few seconds later.
 
 Exit code 0 when the Sub-agent or the list was read; 1 otherwise.
 
