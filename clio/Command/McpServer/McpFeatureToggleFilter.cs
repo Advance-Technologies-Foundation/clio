@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using Clio.Command.McpServer.Tools;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 
@@ -142,8 +143,31 @@ public static class McpFeatureToggleFilter
 
 		return builder
 			.WithResources(enabledResourceTypes)
-			.WithTools(enabledToolTypes, serializerOptions)
+			.WithToolMethods(enabledToolTypes.SelectMany(McpToolInvokerRegistry.EnumerateToolMethods), serializerOptions)
 			.WithPrompts(enabledPromptTypes, serializerOptions);
+	}
+
+	/// <summary>
+	/// Registers one <c>tools/list</c> tool per method, as the SDK's <c>WithTools(IEnumerable&lt;Type&gt;)</c> does, but
+	/// with <see cref="McpToolInvokerRegistry.CreateToolOptions"/>: the SDK's own options keep host-supplied arguments
+	/// (<c>server</c>, <c>requestContext</c>) out of the schema only when reflection hands back the same
+	/// <see cref="ParameterInfo"/> objects twice, which two threads reading a method for the first time together can
+	/// break. Tools are built by the same factory as the <c>clio-run</c> registry, so both surfaces show one schema.
+	/// </summary>
+	/// <param name="builder">The MCP server builder.</param>
+	/// <param name="toolMethods">The <c>[McpServerTool]</c> methods to register, from the feature-filtered tool types.</param>
+	/// <param name="serializerOptions">Serializer options governing tool argument marshalling.</param>
+	/// <returns>The same <paramref name="builder"/>, for chaining.</returns>
+	internal static IMcpServerBuilder WithToolMethods(
+		this IMcpServerBuilder builder,
+		IEnumerable<MethodInfo> toolMethods,
+		JsonSerializerOptions serializerOptions) {
+		foreach (MethodInfo method in toolMethods) {
+			Type toolType = method.ReflectedType;
+			builder.Services.AddSingleton<McpServerTool>(services => McpToolInvokerRegistry.CreateTool(
+				method, toolType, services, McpToolInvokerRegistry.CreateToolOptions(services, serializerOptions)));
+		}
+		return builder;
 	}
 
 	/// <summary>

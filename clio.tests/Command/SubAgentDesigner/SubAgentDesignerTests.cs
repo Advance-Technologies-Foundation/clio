@@ -80,7 +80,9 @@ public sealed class SubAgentDesignerTests {
 			["CopilotIntent"] = _ => [],
 			["SysLocalizableValue"] = _ => [],
 			["SysAdminOperation"] = _ => [Row(("Id", Guid.NewGuid().ToString()))],
-			["CopilotIntentParameter"] = _ => []
+			["CopilotIntentParameter"] = _ => [],
+			// The save makes the replacement's package depend on the package of the schema it extends.
+			["SysPackageDependency"] = _ => _saved.Count == 0 ? [] : [Row(("DependOnPackage.Name", "CrtProduct"))]
 		};
 		_reader.Select(default, default, default, default, default, default, default).ReturnsForAnyArgs(call =>
 			_tables.TryGetValue(call.ArgAt<string>(0), out var table)
@@ -318,7 +320,7 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
-	[Description("A create saves a Workflows Skill with the code, the caption in the given culture only, the prompt, description, status and typed parameters, and answers the Sub-agent as it reads back.")]
+	[Description("A create saves a Workflows Skill with the code, the caption in every active culture, the prompt, description, status and typed parameters, and answers the Sub-agent as it reads back.")]
 	public void Create_Should_Save_A_Workflows_SubAgent_And_Answer_The_Read_Back() {
 		// Act
 		SubAgentResult result = _sut.Create(CreateArgs());
@@ -330,13 +332,16 @@ public sealed class SubAgentDesignerTests {
 		saved["mode"]!.ToString().Should().Be("API", because: "API is the designer's Workflows mode");
 		saved["type"]!.ToString().Should().Be("Skill", because: "a Sub-agent is a Skill");
 		saved["status"]!.ToString().Should().Be("Active", because: "Active is the default status");
-		saved["caption"]!.AsArray().Should().ContainSingle(because: "the designer's default captions are dropped")
-			.Which!["value"]!.ToString().Should().Be("Address splitter", because: "the caption is written in en-US");
+		saved["caption"]!.AsArray().Select(item => $"{item!["cultureName"]}={item["value"]}").Should().Equal(
+			["en-US=Address splitter", "ru-RU=Address splitter"],
+			because: "the designer's default captions are replaced by the caption in every active culture");
+		saved["responseFormatJsonSchema"].Should().BeNull(because: "a new Sub-agent answers with its outputs");
 		JsonObject input = saved["inputParameters"]!.AsArray().Single()!.AsObject();
 		input["dataValueTypeUId"]!.ToString().Should().Be(MaxSizeText, because: "the type name resolves to its UId");
 		Guid.TryParse(input["uId"]!.ToString(), out _).Should().BeTrue(because: "a parameter without a UId is refused");
-		input["caption"]!.AsArray().Single()!["value"]!.ToString().Should().Be("FullAddress",
-			because: "a parameter without a caption is captioned with its name");
+		input["caption"]!.AsArray().Select(item => item!["value"]!.ToString()).Should().Equal(
+			["FullAddress", "FullAddress"],
+			because: "a parameter without a caption is captioned with its name, in every active culture");
 		saved["outputParameters"]!.AsArray().Single()!["dataValueTypeUId"]!.ToString().Should().Be(LongText,
 			because: "the page's own type name is accepted");
 		result.SubAgent.Mode.Should().Be("Workflows", because: "the answer reads the mode back");
@@ -371,8 +376,9 @@ public sealed class SubAgentDesignerTests {
 		// Assert
 		result.Success.Should().BeTrue(because: "the save does not need the operation");
 		_saved.Single()["status"]!.ToString().Should().Be("InDevelopment", because: "'In development' is accepted");
-		result.Notices.Should().ContainSingle(notice => notice.Contains("nobody can select or run it")
-			&& notice.Contains("CanDevelopAISkills"), because: "the user learns why nobody can use it");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("nobody can select it")
+			&& notice.Contains("InactiveIntent") && notice.Contains("CanDevelopAISkills"),
+			because: "the user learns that nobody can select it, and that a process that calls it still runs it");
 	}
 
 	[Test]
@@ -459,6 +465,44 @@ public sealed class SubAgentDesignerTests {
 		result.Success.Should().BeTrue(because: "ru-RU is an active culture");
 		_saved.Single()["caption"]![0]!["cultureName"]!.ToString().Should().Be("ru-RU",
 			because: "the designer keeps a value only under the culture's own spelling");
+	}
+
+	[Test]
+	[Description("A create in a culture other than the connected user's still writes the caption in every active culture, the requested one first: the platform refuses a new schema whose caption lacks the user's culture.")]
+	public void Create_Should_Write_The_Caption_In_Every_Active_Culture() {
+		// Arrange
+		CreateSubAgentArgs args = CreateArgs(caption: "Разделитель адреса") with { Culture = "ru-RU" };
+
+		// Act
+		SubAgentResult result = _sut.Create(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "ru-RU is an active culture");
+		_saved.Single()["caption"]!.AsArray().Select(item => $"{item!["cultureName"]}={item["value"]}").Should().Equal(
+			["ru-RU=Разделитель адреса", "en-US=Разделитель адреса"],
+			because: "a caption only in ru-RU is refused as not filled in for an en-US user, and the inactive de-DE is skipped");
+	}
+
+	[Test]
+	[Description("A parameter named like a parameter of the Call Creatio.ai element or like its files slots, ignoring case, is refused before any designer call.")]
+	public void Create_Should_Refuse_Reserved_Parameter_Names() {
+		// Arrange
+		CreateSubAgentArgs args = CreateArgs(
+			inputs: [new SubAgentParameterArg("files1", "MaxSizeText")],
+			outputs: [new SubAgentParameterArg("ExecutionStatus", "LongText"),
+				new SubAgentParameterArg("errormessage", "LongText")]);
+
+		// Act
+		SubAgentResult result = _sut.Create(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "a process could not call a Sub-agent with such a parameter");
+		result.Error.Should().Contain("input name 'files1' is reserved", because: "a files slot name is matched ignoring case")
+			.And.Contain("output name 'ExecutionStatus' is reserved", because: "the element has its own ExecutionStatus")
+			.And.Contain("output name 'errormessage' is reserved", because: "the element's names are matched ignoring case");
+		result.Error.Split("has its own parameters").Should().HaveCount(2,
+			because: "the reason is given once, however many names are reserved");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
 	}
 
 	[Test]
@@ -563,6 +607,23 @@ public sealed class SubAgentDesignerTests {
 
 		// Assert
 		result.Error.Should().Contain("Workflows Sub-agents only", because: "chat Sub-agents are out of scope");
+		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
+	}
+
+	[Test]
+	[Description("A Creatio.ai Agent is refused as an Agent before any designer call, not as a Sub-agent that could not be read.")]
+	public void Modify_Should_Refuse_An_Agent() {
+		// Arrange
+		GivenStoredSubAgent();
+		_tables["CopilotIntent"] = _ => [];
+		_tables["CopilotAgent"] = _ => [Row(("Id", StoredUId.ToString()))];
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "x"));
+
+		// Assert
+		result.Error.Should().Contain("is a Creatio.ai Agent, not a Sub-agent",
+			because: "the user learns why the code is refused instead of retrying a read");
 		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
 	}
 
@@ -676,6 +737,48 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
+	[Description("The parameters before a change are taken from the schema the designer opened, not from CopilotIntentParameter rows that may still show an earlier save: removing an input those rows lack still lists the callers.")]
+	public void Modify_Should_List_Callers_When_The_Parameter_Rows_Lag_Behind() {
+		// Arrange
+		GivenStoredSubAgent();
+		_stored["inputParameters"]!.AsArray().Add(new JsonObject {
+			["uId"] = "e1111111-0000-4000-8000-000000000003", ["name"] = "Country", ["dataValueTypeUId"] = LongText,
+			["caption"] = new JsonArray(new JsonObject { ["cultureName"] = "en-US", ["value"] = "Country" })
+		});
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress")]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the input list is valid");
+		_saved.Single()["inputParameters"]!.AsArray().Should().ContainSingle(because: "Country was left out and is removed");
+		result.Callers.Should().NotBeNull(because: "the inputs changed although the stale rows show no Country");
+		_callers.ReceivedWithAnyArgs(1).FindCallers(default);
+	}
+
+	[Test]
+	[Description("Outputs sent to a Sub-agent that answers with a JSON structure are refused before the save, which would clear them and report success; one that answers with outputs takes them.")]
+	public void Modify_Should_Refuse_Outputs_For_A_SubAgent_That_Answers_With_A_Json_Structure() {
+		// Arrange
+		GivenStoredSubAgent();
+		var outputs = new List<SubAgentParameterArg> { new("City", "LongText") };
+
+		// Act
+		SubAgentResult refused = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Outputs: outputs));
+		_stored["responseFormatJsonSchema"] = null;
+		SubAgentResult saved = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Outputs: outputs));
+
+		// Assert
+		refused.Success.Should().BeFalse(because: "the platform drops outputs of a Sub-agent that answers with JSON");
+		refused.Error.Should().Contain("answers with a JSON structure", because: "the refusal says why the outputs are not kept");
+		saved.Success.Should().BeTrue(because: "a Sub-agent that answers with outputs keeps the outputs sent");
+		_saved.Should().ContainSingle(because: "only the second change is saved")
+			.Which!["outputParameters"]!.AsArray().Single()!["name"]!.ToString().Should().Be("City",
+				because: "the outputs sent replace the stored ones");
+	}
+
+	[Test]
 	[Description("Deactivating a Sub-agent lists its callers, which then take their failure branch.")]
 	public void Modify_Should_List_Callers_When_Deactivated() {
 		// Arrange
@@ -692,6 +795,110 @@ public sealed class SubAgentDesignerTests {
 		result.Notices.Should().Contain(notice => notice.Contains("failure branch"), because: "the notice says why");
 		result.Notices.Should().Contain(notice => notice.Contains("in all packages"),
 			because: "the caller scan covers every package, and an agent must not tell the user that other packages were skipped");
+	}
+
+	[Test]
+	[Description("A parameter list that leaves out a stored parameter names it in a notice, since the save removes it.")]
+	public void Modify_Should_Name_The_Parameters_A_List_Removes() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("Country", "LongText")], Outputs: []));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the lists are valid");
+		result.Notices.Should().ContainSingle(notice => notice.StartsWith("Removed "),
+				because: "the user learns which parameters the save removed")
+			.Which.Should().Contain("input 'FullAddress'", because: "the left-out input is named")
+			.And.Contain("output 'Zip'", because: "an empty output list removes every output");
+	}
+
+	[Test]
+	[Description("A list that keeps every stored parameter removes nothing, so no removal notice is given.")]
+	public void Modify_Should_Not_Report_Removals_When_Every_Parameter_Is_Kept() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("fullAddress"), new SubAgentParameterArg("Country", "LongText")]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the list is valid");
+		result.Notices.Should().NotContain(notice => notice.StartsWith("Removed "),
+			because: "a stored parameter named in another case is kept, not removed");
+	}
+
+	[TestCase("InDevelopment", "InactiveIntent")]
+	[TestCase("Deactivated", "failure branch")]
+	[Description("Any change of status lists the callers, with what the new status means for them.")]
+	public void Modify_Should_List_Callers_When_The_Status_Changes(string status, string expected) {
+		// Arrange
+		GivenStoredSubAgent();
+		_callers.FindCallers(default).ReturnsForAnyArgs([
+			new SubAgentCaller("UsrProcess", "Process", "Custom", 1, true, true, ["Call Creatio.ai 1"])
+		]);
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Status: status));
+
+		// Assert
+		result.Callers.Should().ContainSingle(because: "a change of status affects every caller");
+		result.Notices.Should().Contain(notice => notice.Contains(expected) && notice.Contains("Freedom UI pages"),
+			because: "the notice says what the status means for the callers and what the scan does not cover");
+	}
+
+	[Test]
+	[Description("A change that touches neither parameters nor status nor package lists no callers.")]
+	public void Modify_Should_Not_List_Callers_For_A_Prompt_Change() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "New prompt"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the prompt is saved");
+		result.Callers.Should().BeNull(because: "a new prompt does not put a caller out of sync");
+		_callers.DidNotReceiveWithAnyArgs().FindCallers(default);
+	}
+
+	[Test]
+	[Description("When no element calls the Sub-agent the notice says so, without claiming that pages or code do not call it.")]
+	public void Modify_Should_Not_Promise_That_Nothing_Calls_The_SubAgent() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Status: "Deactivated"));
+
+		// Assert
+		result.Callers.Should().BeEmpty(because: "the scan found no caller");
+		result.Notices.Should().Contain(notice => notice.Contains("No Call Creatio.ai element")
+				&& notice.Contains("Freedom UI pages and code"),
+			because: "only Call Creatio.ai elements are scanned");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A caption longer than SysSchema.Caption holds is refused before the first designer call.")]
+	public void CreateOrModify_Should_Refuse_A_Caption_Longer_Than_250_Characters(bool create) {
+		// Arrange
+		GivenStoredSubAgent();
+		string caption = new('a', 251);
+
+		// Act
+		SubAgentResult result = create
+			? _sut.Create(CreateArgs(code: "UsrNewSplitter", caption: caption))
+			: _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Caption: caption));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the platform cannot store the caption");
+		result.Error.Should().Contain("caption is 251 characters long", because: "the refusal says what is wrong");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
+		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
 	}
 
 	[Test]
@@ -739,8 +946,87 @@ public sealed class SubAgentDesignerTests {
 		result.Replacement.Dependency.Should().Be("CrtProduct", because: "the save makes Custom depend on the product package");
 		result.Replacement.UpdatedInPlace.Should().BeFalse(because: "there was no replacement in Custom yet");
 		result.Replacement.UId.Should().Be(ReplacementUId.ToString(), because: "the new replacement keeps the UId the designer opened");
+		result.Notices.Should().Contain(notice => notice.Contains($"--schema-uid {ReplacementUId:D} --package-name Custom"),
+			because: "the replacement has the product Sub-agent's code, so the undo names its UId and package");
 		_client.Received(1).GetSchema(StoredUId, Arg.Any<IReadOnlyList<string>>());
 		_callers.ReceivedWithAnyArgs(1).FindCallers(default);
+	}
+
+	[Test]
+	[Description("With a replacement already in another package, the dependency named is the one the save added, read from the package, not the product package.")]
+	public void Modify_Should_Name_The_Dependency_The_Save_Added() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId,
+			Schema(Guid.NewGuid(), "UsrAddressSplitter", "CopilotIntentSchemaManager", true, "UsrOther", Guid.NewGuid(),
+				"Customer", 0));
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => _saved.Count == 0
+			? [Row(("DependOnPackage.Name", "Base"))]
+			: [Row(("DependOnPackage.Name", "Base")), Row(("DependOnPackage.Name", "UsrOther"))];
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Replacement.Dependency.Should().Be("UsrOther",
+			because: "the platform made Custom depend on the package of the replacement it extended");
+		result.Notices.Should().Contain(notice => notice.Contains("made 'Custom' depend on 'UsrOther'"),
+			because: "the notice names the dependency the user has to remove on undo");
+	}
+
+	[Test]
+	[Description("A save that adds no dependency names none rather than guessing the product package.")]
+	public void Modify_Should_Name_No_Dependency_When_The_Save_Added_None() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId);
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => [Row(("DependOnPackage.Name", "CrtProduct"))];
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Replacement.Dependency.Should().BeNull(because: "Custom already depended on the product package");
+		result.Notices.Should().Contain(notice => notice.Contains("added no package dependency"),
+			because: "the user learns there is no new dependency to remove");
+	}
+
+	[Test]
+	[Description("A save whose package dependencies cannot be read stays a success and names no dependency.")]
+	public void Modify_Should_Report_An_Unread_Dependency_As_Unknown() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId);
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => throw new System.Text.Json.JsonException("not JSON");
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the replacement is saved even when its dependencies cannot be read");
+		result.Replacement.Dependency.Should().BeNull(because: "an unread dependency is not guessed");
+		result.Notices.Should().Contain(notice => notice.Contains("could not be read"),
+			because: "the user is told to check the dependencies");
+	}
+
+	[Test]
+	[Description("With a replacement in another package, the undo of this change says processes then run that replacement, not the product Sub-agent.")]
+	public void Modify_Should_Not_Promise_The_Product_SubAgent_Back_While_Another_Replacement_Stays() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId,
+			Schema(Guid.NewGuid(), "UsrAddressSplitter", "CopilotIntentSchemaManager", true, "UsrOther", Guid.NewGuid(),
+				"Customer", 0));
+		_stored["uId"] = ReplacementUId.ToString();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Notices.Should().Contain(notice => notice.Contains("To drop this change")
+				&& notice.Contains("run the replacement in 'UsrOther'") && notice.Contains("-e <environment>"),
+			because: "deleting this replacement leaves the other one in effect");
+		result.Notices.Should().NotContain(notice => notice.Contains("To return to the product Sub-agent"),
+			because: "the product Sub-agent does not come back while another replacement stays");
 	}
 
 	[Test]
@@ -798,9 +1084,7 @@ public sealed class SubAgentDesignerTests {
 	public void Modify_Should_Refuse_Keeping_A_Type_That_Cannot_Be_Read() {
 		// Arrange
 		GivenStoredSubAgent();
-		_tables["CopilotIntentParameter"] = _ => [
-			Row(("Code", "FullAddress"), ("SourceCollection", "InputParameters"), ("DataValueTypeUId", ""))
-		];
+		_stored["inputParameters"]![0]!["dataValueTypeUId"] = "";
 
 		// Act
 		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
@@ -810,6 +1094,47 @@ public sealed class SubAgentDesignerTests {
 		result.Success.Should().BeFalse(because: "an empty type would replace the stored one");
 		result.Error.Should().Contain("stored type of input 'FullAddress' could not be read",
 			because: "the refusal asks for the type");
+		_client.DidNotReceiveWithAnyArgs().SaveSchema(default);
+	}
+
+	[Test]
+	[Description("A parameter listed without a type keeps the type of the schema the designer opened, not the older type CopilotIntentParameter rows may still show; one those rows lack is not taken for a new parameter.")]
+	public void Modify_Should_Keep_The_Schema_Type_When_The_Parameter_Rows_Lag_Behind() {
+		// Arrange
+		GivenStoredSubAgent();
+		_stored["inputParameters"]![0]!["dataValueTypeUId"] = MaxSizeText;
+		_stored["inputParameters"]!.AsArray().Add(new JsonObject {
+			["uId"] = "e1111111-0000-4000-8000-000000000003", ["name"] = "Country", ["dataValueTypeUId"] = LongText,
+			["caption"] = new JsonArray(new JsonObject { ["cultureName"] = "en-US", ["value"] = "Country" })
+		});
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress"), new SubAgentParameterArg("Country")]));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "both inputs are stored in the schema, so neither needs a type");
+		JsonArray saved = _saved.Single()["inputParameters"]!.AsArray();
+		saved.Select(parameter => $"{parameter!["name"]}:{parameter["dataValueTypeUId"]}").Should().Equal(
+			[$"FullAddress:{MaxSizeText}", $"Country:{LongText}"],
+			because: "the types come from the schema the designer opened, not from the stale rows");
+		result.Callers.Should().BeNull(because: "the names and types are unchanged, so no caller goes out of sync");
+	}
+
+	[Test]
+	[Description("A type that is not on the Sub-agent page and cannot name a stored type is refused before the designer opens the Sub-agent.")]
+	public void Modify_Should_Refuse_An_Unknown_Type_Before_Opening_The_SubAgent() {
+		// Arrange
+		GivenStoredSubAgent();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter",
+			Inputs: [new SubAgentParameterArg("FullAddress", "Number")]));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "Number is no type the page offers");
+		result.Error.Should().Contain("type 'Number' is not one the Sub-agent page offers",
+			because: "the refusal names the type");
 		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
 	}
 
