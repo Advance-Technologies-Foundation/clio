@@ -96,8 +96,11 @@ the same id. In file system development mode the binding reaches the
 database only; `pkg-to-file-system` writes it into the package folder.
 
 **A role that no package carries.** Creatio refuses the binding while a role that the rows name is in no package of
-the site, so a role created on this site is bound first. `--preview` and the error name each such role with its id and
-`SysAdminUnitTypeValue`:
+the site, so a role created on this site is bound first: create it with `manage-role --action create --package <app>`,
+which binds it in the same call. Before its first write the call reads which roles the object's rows will name (the
+rows after the change, so the call that removes such a row goes through) and refuses, writing nothing, when a package
+carries none of them or when that cannot be read. `--preview` and the refusal name each such role with its id and
+`SysAdminUnitTypeValue`; the error of a binding that still fails after the write names it too:
 
 - A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,
   `SysAdminUnitTypeValue`, `ParentRole`, `ConnectionType` and `Active` (the message gives the rows; an unbound
@@ -128,7 +131,8 @@ package carries need nothing. A role that a package installed is removed when th
   not be read, the list holds the roles found and the error or output says that the check was incomplete.
 
 `success: false` with `site-change: applied` and `package-binding: failed` means that the rights work on this site and
-do not travel with the app. A repeat that fails the same way answers `none` with `failed`.
+do not travel with the app. A repeat that fails the same way answers `none` with `failed`. A call refused for a role in
+no package answers `none` with `not-attempted` and names the roles in `unbound-roles`.
 
 **Destructive.** In a non-interactive run it refuses to apply unless `--confirm` is passed; in an interactive run
 it shows the planned change and asks for a `y/n` confirmation. `--preview` writes nothing and shows the planned

@@ -62,11 +62,19 @@ rows that are left. A write that got no verdict from the site is reported as not
 
 **D5a — A role that no package carries is named, not bound.** Creatio refuses a binding whose row refers to a record
 that is in no package ("Data is not bound for connected object"), so re-running does not cure a role created on the
-site. After a failed binding, and in a preview, the call reads the `SysAdminUnit` bindings of every package and names the
-roles none of them holds, with the next step by type: a functional role (6) is bound first with `create-data-binding-db`,
-an organizational one (0 to 3) and a user (4, 5, 7) are not offered for binding. The platform's message is not parsed:
-it is localized text. The call does not bind a role itself: that would put a role into the app that nobody asked for.
-The check costs one read per binding until every role is found, so a successful call does not make it.
+site. The call reads the `SysAdminUnit` bindings of every package and names the roles none of them holds, with the next
+step by type: a functional role (6) is bound first with `create-data-binding-db`, an organizational one (0 to 3) and a
+user (4, 5, 7) are not offered for binding. The platform's message is not parsed: it is localized text. The call does
+not bind a role itself: that would put a role into the app that nobody asked for. A role the app needs is created with
+`manage-role --action create --package`, which binds it in the same call (APD-20114).
+
+**D5c — A role in no package is refused before the first write (APD-20114).** The check runs before every write that
+ends in a binding, on the rows the object will have (so the call that removes such a row goes through), and the call
+is refused with nothing written when a role is in no package or the check cannot be read: writing first left the rights
+on the site and out of the package, and each repeat failed the same way. `place-section-in-workplace` checks the roles
+it grants the same way. The check costs one read per `SysAdminUnit` binding until every role is found, the editable
+packages first; the roles every site has are not looked up. After a failed binding it runs again, for a cause that
+arose after the check.
 
 **D5b — The result tells the site part and the package part apart.** `success` stays false when the binding fails, so a
 caller that reads only it never reports an unshipped change as done. The MCP answer adds `site-change`,
