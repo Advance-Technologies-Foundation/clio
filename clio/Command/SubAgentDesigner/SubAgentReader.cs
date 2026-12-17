@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Clio.Common;
 using static Clio.Command.SubAgentDesigner.SubAgentSchemaRows;
 
@@ -13,26 +14,36 @@ namespace Clio.Command.SubAgentDesigner;
 /// </summary>
 public interface ISubAgentReader {
 	/// <summary>
-	/// Reads one Sub-agent by code, with the values in effect (its prompt and parameters included), or, without a code,
-	/// lists the Sub-agents that match the filters.
+	/// Reads one Sub-agent by code, with the values in effect (its prompt and parameters included) and the process
+	/// versions that call it, or, without a code, lists the Sub-agents that match the filters.
 	/// </summary>
 	/// <param name="args">The code, or the list filters.</param>
+	/// <param name="callerScanBudget">
+	/// How long a read by code waits for the callers scan; past it the callers are unknown, with a notice, and the scan
+	/// goes on in this process. <see langword="null"/> waits for the scan to finish, as the CLI does: its process ends with
+	/// the answer, so an abandoned scan would never fill the cache.
+	/// </param>
 	/// <returns>The Sub-agent, the list, or why nothing was read.</returns>
-	SubAgentReadResult Get(GetSubAgentArgs args);
+	SubAgentReadResult Get(GetSubAgentArgs args, TimeSpan? callerScanBudget = null);
 }
 
 /// <inheritdoc cref="ISubAgentReader"/>
-public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabilityCheck editability)
-	: ISubAgentReader {
+public sealed class SubAgentReader(
+	IDataServiceRowReader reader,
+	IPackageEditabilityCheck editability,
+	ISubAgentCallerFinder callerFinder) : ISubAgentReader {
 
 	private static readonly string[] IntentColumns =
 		["Id", "Code", "Name", DescriptionColumn, StatusColumn, "Mode", "Type"];
+
+	/// <summary>How many listed Sub-agents get their inputs and outputs: each costs one read.</summary>
+	internal const int ParameterListLimit = 50;
 
 	private static readonly string[] ParameterColumns =
 		["Code", "Name", DescriptionColumn, "DataValueTypeUId", "SourceCollection"];
 
 	/// <inheritdoc />
-	public SubAgentReadResult Get(GetSubAgentArgs args) {
+	public SubAgentReadResult Get(GetSubAgentArgs args, TimeSpan? callerScanBudget = null) {
 		string code = NullIfBlank(args.Code);
 		string search = NullIfBlank(args.Search);
 		string package = NullIfBlank(args.PackageName);
@@ -46,28 +57,28 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		// The code is checked before it reaches a LIKE filter: the platform does not escape '%' or '_'.
 		var errors = new List<string>();
 		CheckCode(code, errors);
-		return errors.Count > 0 ? Refused(string.Join("; ", errors) + ".") : Read(code);
+		return errors.Count > 0 ? Refused(string.Join("; ", errors) + ".") : Read(code, callerScanBudget);
 	}
 
-	private SubAgentReadResult Read(string code) {
+	private SubAgentReadResult Read(string code, TimeSpan? callerScanBudget) {
 		IReadOnlyList<SchemaRow> rows = FindSchemasNamed(reader, code);
 		SchemaRow root = rows.FirstOrDefault(row => IsIntent(row) && !row.ExtendParent);
 		if (root is null) {
 			return Refused(NotFound(code, rows));
 		}
 		// The row is matched by Id as well: this virtual entity drops a filter it does not implement and returns every row.
-		JsonObject intent = reader.Select("CopilotIntent", [.. IntentColumns, "Prompt"],
+		JsonObject intent = SelectIntentRows(reader, "CopilotIntent", [.. IntentColumns, "Prompt"],
 				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
 			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
 		if (intent is null) {
-			return Refused($"The Sub-agent '{root.Name}' could not be read.");
+			return Refused(NotListedAsSubAgent(reader, root, "get-sub-agent reads"));
 		}
 		if (!IsWorkflows(intent)) {
 			return Refused($"'{root.Name}' is a Prompt agents (chat) Sub-agent or not a Sub-agent at all; "
 				+ "get-sub-agent reads Workflows Sub-agents only.");
 		}
 		// The virtual entity returns no parameter rows unless the read filters by the Sub-agent.
-		List<JsonObject> parameters = reader.Select("CopilotIntentParameter", ParameterColumns,
+		List<JsonObject> parameters = SelectIntentRows(reader, "CopilotIntentParameter", ParameterColumns,
 			new Dictionary<string, string> { ["[CopilotIntent:Id:Intent].Id"] = root.UId.ToString() }).ToList();
 		bool writable = IsWritable(root, editability.ReadSystemMaintainer());
 		List<SubAgentPackageRef> replacements = rows
@@ -80,15 +91,59 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 				+ "changes it through a replacement in a writable package-name.");
 		}
 		if (replacements.Count > 0) {
-			notices.Add("The values shown are those in effect, with the replacement in "
-				+ string.Join(", ", replacements.Select(item => $"'{item.Package}'")) + " applied.");
+			notices.Add($"'{root.Name}' is replaced in "
+				+ string.Join(", ", replacements.Select(item => $"'{item.Package}'"))
+				+ ": the caption, status, description, prompt, inputs and outputs shown are those in effect, the "
+				+ "replacement's, not the product package's; uid and package are the product Sub-agent's. Every process "
+				+ "that calls it runs the replacement.");
 		}
+		ListCallers(root, replacements, callerScanBudget, notices, out IReadOnlyList<SubAgentCaller> callers);
 		return new SubAgentReadResult(true, SubAgent: new SubAgentDetails(DataServiceRow.Text(intent, "Code") ?? root.Name,
 			root.UId.ToString(), root.PackageName, writable, DataServiceRow.Text(intent, "Name"),
 			StatusName(intent), "Workflows", DataServiceRow.Text(intent, DescriptionColumn),
 			DataServiceRow.Text(intent, "Prompt"), ParameterViews(parameters, isInput: true),
 			ParameterViews(parameters, isInput: false), replacements.Count > 0 ? replacements : null),
-			Notices: notices.Count > 0 ? notices : null);
+			Notices: notices.Count > 0 ? notices : null, Callers: callers);
+	}
+
+	/// <summary>
+	/// The process versions that call the Sub-agent or one of its replacements, so a change can be weighed before it is
+	/// saved; <paramref name="callers"/> is <see langword="null"/>, unknown rather than none, when they cannot be listed,
+	/// and a notice says so.
+	/// </summary>
+	private void ListCallers(SchemaRow root, IEnumerable<SubAgentPackageRef> replacements, TimeSpan? budget,
+		List<string> notices, out IReadOnlyList<SubAgentCaller> callers) {
+		callers = null;
+		var uIds = new HashSet<Guid> { root.UId };
+		uIds.UnionWith(replacements.Select(item => Guid.Parse(item.UId)));
+		try {
+			IReadOnlyList<SubAgentCaller> found;
+			if (budget is { } wait) {
+				// The MCP tool answers under its read deadline, and the first scan on an environment reads every process:
+				// past the budget the callers are reported as unknown, and the scan, left running in the MCP server
+				// process, still fills the cache for the next read.
+				Task<IReadOnlyList<SubAgentCaller>> scan = Task.Run(() => callerFinder.FindCallers(uIds));
+				if (!scan.Wait(wait)) {
+					notices.Add($"The processes that call this Sub-agent were not listed within {wait.TotalSeconds:0} "
+						+ "seconds (the first scan on an environment reads every process): they are unknown, not none. "
+						+ "Read it again later, or see the callers modify-sub-agent lists after a change.");
+					return;
+				}
+				found = scan.Result;
+			} else {
+				found = callerFinder.FindCallers(uIds);
+			}
+			notices.Add(found.Count == 0
+				? SubAgentCallerFinder.NoneFound
+				: $"{found.Count} process version(s), in all packages, call this Sub-agent and are listed in callers: "
+					+ $"a change of its inputs, outputs or status, or a replacement, affects them. {SubAgentCallerFinder.NotScanned}");
+			callers = found;
+		} catch (Exception exception) {
+			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+			exception = exception is AggregateException { InnerException: { } inner } ? inner : exception;
+			notices.Add($"The processes that call this Sub-agent could not be listed ({SubAgentDesignSchema.Message(exception)}): "
+				+ "they are unknown, not none.");
+		}
 	}
 
 	/// <summary>Why no Sub-agent has the code: another kind of schema has it, only replacements have it, or nothing does.</summary>
@@ -126,8 +181,8 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		Dictionary<string, Dictionary<string, List<string>>> captions =
 			search is null ? null : ReadCaptions(reader);
 		string systemMaintainer = editability.ReadSystemMaintainer();
-		var found = new List<SubAgentSummary>();
-		foreach (JsonObject intent in reader.Select("CopilotIntent", IntentColumns, null).Where(IsWorkflows)) {
+		var found = new List<(JsonObject Intent, SubAgentSummary Summary)>();
+		foreach (JsonObject intent in SelectIntentRows(reader, "CopilotIntent", IntentColumns, null).Where(IsWorkflows)) {
 			string code = DataServiceRow.Text(intent, "Code");
 			if (string.IsNullOrEmpty(code) || !HasStatus(intent, status)) {
 				continue;
@@ -136,11 +191,52 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 			List<string> replaced = replacedIn[code].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 			string caption = DataServiceRow.Text(intent, "Name");
 			if (InPackage(package, root, replaced) && MatchesSearch(search, code, caption, captions)) {
-				found.Add(Summarize(intent, code, caption, root, replaced, systemMaintainer));
+				found.Add((intent, Summarize(intent, code, caption, root, replaced, systemMaintainer)));
 			}
 		}
-		return new SubAgentReadResult(true,
-			SubAgents: found.OrderBy(item => item.Code, StringComparer.OrdinalIgnoreCase).ToList());
+		var notices = new List<string>();
+		List<SubAgentSummary> listed = WithParameters(
+			[.. found.OrderBy(item => item.Summary.Code, StringComparer.OrdinalIgnoreCase)], notices);
+		return new SubAgentReadResult(true, SubAgents: listed, Notices: notices.Count > 0 ? notices : null);
+	}
+
+	/// <summary>
+	/// Adds the inputs and outputs, name and type only, to the first <see cref="ParameterListLimit"/> Sub-agents. The
+	/// virtual entity serves the parameters of one Sub-agent per read: an IN or OR filter returns those of the first
+	/// Sub-agent only, and no filter returns none. So each one costs a read, and a read that fails leaves that Sub-agent
+	/// without parameters rather than failing the list.
+	/// </summary>
+	private List<SubAgentSummary> WithParameters(List<(JsonObject Intent, SubAgentSummary Summary)> found,
+		List<string> notices) {
+		var unread = new List<string>();
+		var listed = new List<SubAgentSummary>(found.Count);
+		foreach ((JsonObject intent, SubAgentSummary summary) in found) {
+			if (listed.Count >= ParameterListLimit) {
+				listed.Add(summary);
+				continue;
+			}
+			try {
+				List<JsonObject> parameters = [.. reader.Select("CopilotIntentParameter", ParameterColumns,
+					new Dictionary<string, string> {
+						["[CopilotIntent:Id:Intent].Id"] = DataServiceRow.Id(intent, "Id").ToString()
+					})];
+				listed.Add(summary with {
+					Inputs = Signature(parameters, isInput: true), Outputs = Signature(parameters, isInput: false)
+				});
+			} catch (Exception) {
+				unread.Add(summary.Code);
+				listed.Add(summary);
+			}
+		}
+		if (found.Count > ParameterListLimit) {
+			notices.Add($"Inputs and outputs are shown for the first {ParameterListLimit} of {found.Count} Sub-agents "
+				+ "only: each costs one read. Narrow the list with search, package-name or status, or read one by code.");
+		}
+		if (unread.Count > 0) {
+			notices.Add($"The inputs and outputs of {string.Join(", ", unread.Select(code => $"'{code}'"))} could not be "
+				+ "read: read each by code.");
+		}
+		return listed;
 	}
 
 	private SubAgentSummary Summarize(JsonObject intent, string code, string caption, SchemaRow root,
@@ -149,6 +245,9 @@ public sealed class SubAgentReader(IDataServiceRowReader reader, IPackageEditabi
 		return new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName, writable,
 			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null);
 	}
+
+	private static List<SubAgentParameterView> Signature(IEnumerable<JsonObject> parameters, bool isInput) =>
+		[.. ParameterViews(parameters, isInput).Select(view => new SubAgentParameterView(view.Name, view.Type))];
 
 	private static bool HasStatus(JsonObject intent, SubAgentStatus status) =>
 		status is null || DataServiceRow.Id(intent, StatusColumn) == status.LookupId;
