@@ -956,7 +956,7 @@ public sealed class DescribedElement {
 	/// <summary>
 	/// For an event sub-process (<c>ProcessSchemaEventSubProcess</c>): what is drawn inside its frame - the nested
 	/// elements and the flows between them, by nested element name. <c>null</c> for every other element and on a server
-	/// that predates the member (CrtProcessBuilder 1.6.6.275); an older server lists the nested flows in the top-level
+	/// that predates the member (CrtProcessBuilder 1.6.6.275; inner flow kind, condition and label from 1.6.6.276); an older server lists the nested flows in the top-level
 	/// <see cref="DescribeProcessResult.Flows"/> with bare UIds as endpoints instead.
 	/// <para>Read-only: no build or modify operation writes the inside of an event sub-process, so the member draws a
 	/// warning when a described element is sent back. See <see cref="DescribedEventSubProcess"/>.</para>
@@ -3365,6 +3365,27 @@ public sealed class DescribedNestedFlow {
 	/// <summary>The nested element the flow enters.</summary>
 	[JsonPropertyName("target")]
 	public string Target { get; set; }
+
+	/// <summary>
+	/// Flow kind: <c>sequence</c>, <c>conditional</c>, or <c>default</c>, read as on a top-level
+	/// <see cref="DescribedFlow.Kind"/>. <c>null</c> on a server that predates it (CrtProcessBuilder 1.6.6.276).
+	/// </summary>
+	[JsonPropertyName("kind")]
+	public string Kind { get; set; }
+
+	/// <summary>
+	/// The stored condition text, read as on a top-level <see cref="DescribedFlow.Condition"/>; absent when the flow
+	/// carries none. Reported because the server's parameter-delete and element-retarget guards scan an inner
+	/// condition too, so a refusal over it must be visible in the read.
+	/// </summary>
+	[JsonPropertyName("condition")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string Condition { get; set; }
+
+	/// <summary>The flow's label on the diagram; absent when it carries none.</summary>
+	[JsonPropertyName("label")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string Label { get; set; }
 
 	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
 	[JsonExtensionData]

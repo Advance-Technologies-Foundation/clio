@@ -576,7 +576,7 @@ public sealed class ToolContractPayloadBudgetTests {
 	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
 	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
 	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
-	// the wire bundle still 18991.
+	// the wire bundle still 18991. The 1.6.6.276 cut moved only the floor literals, which keep their length.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

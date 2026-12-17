@@ -606,7 +606,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract and its prompt name the read-only eventSubProcess block of an event sub-process: its nested elements and the flows between them, kept out of the top-level flows; the prompt says the summary gives only their count and element=<name> gives the block.")]
+	[Description("The describe contract and its prompt name the read-only eventSubProcess block of an event sub-process: its nested elements and the flows between them, kept out of the top-level flows; the prompt says an inner flow carries kind, condition and label, and the summary gives only their count and element=<name> gives the block.")]
 	public void DescribeProcess_ShouldDocumentTheEventSubProcessBlock_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -621,6 +621,8 @@ public sealed class DescribeProcessToolTests {
 			because: "the prompt names the block and the members of a nested element");
 		prompt.Should().Contain("`buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`",
 			because: "the prompt says which nested elements carry a message or signal name");
+		prompt.Should().Contain("between them by nested name, each with its `kind` and, when set, its `condition` and `label`",
+			because: "an inner flow reads back kind, condition and label as a top-level flow does");
 		prompt.Should().Contain("The summary gives only their count (`nested`); `element=<name>` gives the block.",
 			because: "the summary does not list nested elements, so the prompt says how to read them");
 	}

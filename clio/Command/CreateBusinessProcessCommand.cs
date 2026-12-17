@@ -328,9 +328,11 @@ namespace Clio.Command;
 // Raised to 1.6.6.275 by ENG-92722 with modify, which advertises setElement's in-place caption: an older server refuses
 // elementUpdate.caption as an undeclared key, in a message that does not say an update cures it. Create advertises
 // nothing new at 1.6.6.275; it moves so the three process write commands keep one floor and one install hint.
+// Raised to 1.6.6.276 by ENG-92722 for the intermediate-event review fixes (a duplicate message name refused across every level, a dropped record-wait filter reported): an older server saves a second messageWait on a message name an
+// event sub-process already catches, and drops a record wait's filter without saying so.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.275",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.276",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

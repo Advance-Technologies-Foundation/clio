@@ -1466,7 +1466,7 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
-	[Description("Deserializes an event sub-process's read-only eventSubProcess member - its nested elements with the message or signal name and the flows between them by nested name - and forwards it verbatim, an undeclared member included.")]
+	[Description("Deserializes an event sub-process's read-only eventSubProcess member - its nested elements with the message or signal name and the flows between them by nested name, with their kind, condition and label - and forwards it verbatim, an undeclared member included and an absent condition or label still absent.")]
 	public void Describe_ShouldReadTheEventSubProcessMember_WhenServerReportsIt() {
 		// Arrange
 		const string block = "{\"elements\":[{\"name\":\"MsgStart\",\"type\":\"ProcessSchemaStartMessageEvent\","
@@ -1474,7 +1474,9 @@ public sealed class ServerProcessDescriberTests {
 			+ "\"type\":\"ProcessSchemaIntermediateThrowMessageEvent\",\"buildType\":\"messagethrow\","
 			+ "\"message\":\"Enriched\",\"futureNestedFact\":1},{\"name\":\"Ping\","
 			+ "\"type\":\"ProcessSchemaIntermediateThrowSignalEvent\",\"buildType\":\"signalthrow\",\"signal\":\"UsrPing\"}],"
-			+ "\"flows\":[{\"name\":\"SequenceFlow3\",\"source\":\"MsgStart\",\"target\":\"Reply\"}]}";
+			+ "\"flows\":[{\"name\":\"SequenceFlow3\",\"source\":\"MsgStart\",\"target\":\"Reply\",\"kind\":\"sequence\"},"
+			+ "{\"name\":\"ConditionalFlow1\",\"source\":\"Reply\",\"target\":\"Ping\",\"kind\":\"conditional\","
+			+ "\"condition\":\"[#[IsOwnerSchema:false].[IsSchema:false].[Parameter:{b1}]#] > 0\",\"label\":\"Has items\"}]}";
 		IApplicationClient client = ClientReturning("{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
 			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000021\",\"name\":\"EventSubProcess1\","
 			+ $"\"type\":\"ProcessSchemaEventSubProcess\",\"eventSubProcess\":{block},\"parameters\":[]}}],"
@@ -1498,9 +1500,16 @@ public sealed class ServerProcessDescriberTests {
 		inside.Elements[0].BuildType.Should().BeNull(because: "a message start has no build token");
 		inside.Elements[1].BuildType.Should().Be("messagethrow", because: "a nested throw reads back its build token");
 		inside.Elements[2].Signal.Should().Be("UsrPing", because: "a custom signal throw names its signal");
-		inside.Flows.Should().ContainSingle(because: "the sub-process has one nested flow")
-			.Which.Should().Match<DescribedNestedFlow>(flow => flow.Source == "MsgStart" && flow.Target == "Reply",
-				because: "nested flow endpoints are nested element names");
+		inside.Flows.Should().HaveCount(2, because: "the sub-process has two nested flows");
+		inside.Flows[0].Should().Match<DescribedNestedFlow>(flow => flow.Source == "MsgStart" && flow.Target == "Reply",
+			because: "nested flow endpoints are nested element names");
+		inside.Flows[0].Kind.Should().Be("sequence", because: "an inner flow reads back its kind as a top-level flow does");
+		inside.Flows[0].Condition.Should().BeNull(because: "the server omits the condition of a flow that carries none");
+		inside.Flows[0].Label.Should().BeNull(because: "the server omits the label of a flow that carries none");
+		inside.Flows[1].Kind.Should().Be("conditional", because: "an inner conditional flow reads back as conditional");
+		inside.Flows[1].Condition.Should().Be("[#[IsOwnerSchema:false].[IsSchema:false].[Parameter:{b1}]#] > 0",
+			because: "an inner condition reads back exactly as stored, since the server's guards scan it");
+		inside.Flows[1].Label.Should().Be("Has items", because: "an inner flow's diagram label reads back");
 		JsonNode.DeepEquals(forwarded, JsonNode.Parse(block)).Should().BeTrue(
 			because: "the block must reach the caller exactly as the server sent it, but came out as "
 				+ forwarded?.ToJsonString());

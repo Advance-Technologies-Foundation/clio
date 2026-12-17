@@ -40,6 +40,7 @@ modules).
 | TC-U-17 | `curated-knowledge-names.json` names `process-intermediate-events` at the knowledge generation that publishes it | `WorkspaceTemplateGuidanceDriftTests` |
 | TC-U-18 | Round 2 (CrtProcessBuilder 1.6.6.275): `caption` passes the key check under `elementUpdate`; another element-level key is still refused, its pointer naming `caption`; a described `eventSubProcess` is a read-back field, reported as ignored | `ProcessBlockKeyCheckTests` |
 | TC-U-19 | Round 2: describe reads `eventSubProcess` (nested elements with `message` / `signal`, flows by nested name) and forwards it verbatim; the summary gives an event sub-process a `nested` count | `ServerProcessDescriberTests`, `ProcessDigestTests` |
+| TC-U-20 | Round 3 (CrtProcessBuilder 1.6.6.276): a flow inside `eventSubProcess` reads `kind` and, when set, `condition` and `label`; absent ones stay absent on the forwarded block; the bundled archive's `DescribeNestedFlow` carries all three | `ServerProcessDescriberTests`, `BundledProcessBuilderPackageTests` |
 
 ## Integration (clio.mcp.e2e, category `McpE2E.ProcessDesigner`)
 
