@@ -607,32 +607,55 @@ internal sealed class PackageDataBindingWriter(
 					$"{operation} failed: the environment's answer has neither rows nor a 'success' flag.");
 		}
 
-		// items may be a JSON-encoded string (double-encoded) or an inline array/object
+		// items is an inline array or a JSON-encoded (double-encoded) one. Any other shape is refused, never read as
+		// "no rows": a caller would re-save the binding without the rows it holds, or drop a binding it still needs.
 		List<Dictionary<string, JsonNode>> result = [];
 		if (itemsElement.ValueKind == JsonValueKind.String) {
 			string itemsJson = itemsElement.GetString();
 			if (string.IsNullOrWhiteSpace(itemsJson)) {
-				return result;
+				// Blank text is no rows only beside success:true; without it it proves nothing (APD-20804).
+				return document.RootElement.TryGetProperty("success", out JsonElement success)
+					&& success.ValueKind == JsonValueKind.True
+						? result
+						: throw new InvalidOperationException(
+							$"{operation} failed: 'items' is blank and the answer does not say success:true, so the "
+							+ "rows it holds are unknown.");
 			}
 
-			using JsonDocument itemsDocument = JsonDocument.Parse(itemsJson);
-			ParseBoundRowsFromArray(itemsDocument.RootElement, result);
+			using JsonDocument itemsDocument = ParseItems(itemsJson, operation);
+			ParseBoundRowsFromArray(itemsDocument.RootElement, result, operation);
 		}
-		else if (itemsElement.ValueKind == JsonValueKind.Array) {
-			ParseBoundRowsFromArray(itemsElement, result);
+		else {
+			ParseBoundRowsFromArray(itemsElement, result, operation);
 		}
 
 		return result;
 	}
 
+	private static JsonDocument ParseItems(string itemsJson, string operation) {
+		try {
+			return JsonDocument.Parse(itemsJson);
+		}
+		catch (JsonException) {
+			throw new InvalidOperationException($"{operation} failed: its 'items' text is not JSON.");
+		}
+	}
+
 	private static void ParseBoundRowsFromArray(
 		JsonElement arrayElement,
-		List<Dictionary<string, JsonNode>> result) {
+		List<Dictionary<string, JsonNode>> result,
+		string operation) {
 		if (arrayElement.ValueKind != JsonValueKind.Array) {
-			return;
+			throw new InvalidOperationException(
+				$"{operation} failed: 'items' is {DescribeKind(arrayElement.ValueKind)}, not a list of rows, so the rows "
+				+ "it holds are unknown.");
 		}
 
 		foreach (JsonElement item in arrayElement.EnumerateArray()) {
+			if (item.ValueKind != JsonValueKind.Object) {
+				throw new InvalidOperationException(
+					$"{operation} failed: a row in 'items' is {DescribeKind(item.ValueKind)}, not an object.");
+			}
 			Dictionary<string, JsonNode> row = [];
 			foreach (JsonProperty property in item.EnumerateObject()) {
 				row[property.Name] = JsonNode.Parse(property.Value.GetRawText());
@@ -641,6 +664,16 @@ internal sealed class PackageDataBindingWriter(
 			result.Add(row);
 		}
 	}
+
+	private static string DescribeKind(JsonValueKind kind) => kind switch {
+		JsonValueKind.Object => "an object",
+		JsonValueKind.String => "a string",
+		JsonValueKind.Number => "a number",
+		JsonValueKind.True or JsonValueKind.False => "a boolean",
+		JsonValueKind.Null => "null",
+		JsonValueKind.Array => "a list",
+		_ => "missing"
+	};
 
 	/// <inheritdoc />
 	public bool RowExists(string schemaName, Guid rowId) {
