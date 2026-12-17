@@ -13,7 +13,7 @@ clio modify-sub-agent -e dev --code SkillAddressSplitter --package-name Custom -
 |---|---|---|
 | `--code` | Yes | Code of an existing Workflows Sub-agent. |
 | `--package-name` | No | Only for a Sub-agent in a Creatio-maintained package: the writable package that receives its replacement. |
-| `--caption` | No | New title in the culture given. |
+| `--caption` | No | New title in the culture given; at most 250 characters. |
 | `--prompt` | No | New prompt; empty is refused. |
 | `--description` | No | New description; empty is refused. |
 | `--status` | No | `Active`, `InDevelopment` or `Deactivated`. |
@@ -33,7 +33,8 @@ command reads the stored Sub-agent, changes only what you pass and saves it whol
 LLM model, the JSON response schema and the captions of other cultures stay.
 
 `--inputs` and `--outputs` are complete lists: a stored parameter you leave out is removed, `[]`
-removes all, and an omitted option keeps them. A listed parameter is matched by name, ignoring case;
+removes all, and an omitted option keeps them. A notice names every parameter a list removed. A listed
+parameter is matched by name, ignoring case;
 without `type` it keeps its stored type, including `Text`, which a new parameter cannot take. The stored
 parameters and their types are read from the Sub-agent as the designer opens it, not from the
 `CopilotIntentParameter` rows, which can still show an earlier save. A new
@@ -50,9 +51,15 @@ switch it to output parameters on the Sub-agent page first.
 A product Sub-agent is changed as the Sub-agent page changes it: through a **replacement** in the
 writable package `--package-name` names. An existing replacement in that package is updated in place.
 Every process that calls the product Sub-agent then runs the replacement, and the save makes the
-package depend on the product package. The answer names the replacement, its package and the
-dependency. To return to the product Sub-agent, delete the replacement, then remove the dependency
-(`remove-package-dependency`).
+package depend on the package of the schema the replacement extends: the product package, or, when the
+product Sub-agent already has a replacement in another package, that package. The command reads the
+package's dependencies before and after the save, and `dependency` names the ones the save added (absent
+when it added none or they could not be read, with a notice saying which). To return to the product
+Sub-agent, delete the replacement, then remove the dependency (`remove-package-dependency`); while a
+replacement in another package stays, deleting this one drops this change only, and the notice says so.
+The replacement has the product Sub-agent's code, so delete it by its UId and package; the notice gives
+the command:
+`clio delete-schema <code> --remote --schema-uid <replacement uid> --package-name <package> -e <environment>`.
 
 Reading a product Sub-agent through the designer writes one default rights row for a new UId each
 time; this is platform behaviour, so every check of the request runs before that read. The checks that
@@ -68,14 +75,18 @@ replacement's callers are listed too: a process may run it rather than your chan
 
 ## Callers
 
-When inputs or outputs change, the Sub-agent is deactivated or a replacement is saved, the answer
-lists every process version that calls the Sub-agent, in all packages: process, caption, package,
+When inputs or outputs change, the status changes or a replacement is saved, the answer lists every
+process version whose Call Creatio.ai elements call the Sub-agent, in all packages: process, caption, package,
 version, whether it is the active version and whether its package is writable. A process whose
 metadata cannot be read, or whose element takes the Sub-agent from a parameter rather than a constant,
 is listed too, and so is a process the scan could not read. When the scan itself fails, the answer
 is still a success (the change is saved) and a notice says the callers are unknown, not none. Check
 each caller with `describe-business-process` and re-sync the writable ones; a
-deactivated Sub-agent sends its callers down their failure branch.
+deactivated Sub-agent sends its callers down their failure branch, and an In development one ends
+`InactiveIntent` for a process that runs with the permissions of a user without `CanDevelopAISkills`.
+Only Call Creatio.ai elements are scanned: a Freedom UI page or code (a script task, a user task, a
+service) that calls the Sub-agent is not listed, and the notice says so. To see the callers before a
+change, read the Sub-agent with [`get-sub-agent`](get-sub-agent.md) `--code`.
 
 Whether inputs or outputs changed is judged against the Sub-agent as the designer opens it right before
 the save, not against the `CopilotIntentParameter` rows, which can still show an earlier save.
@@ -85,10 +96,16 @@ calls is cached per environment under the clio cache folder (`sub-agent-callers`
 process schema's checksum: the first scan reads every process, later ones only the processes changed
 since.
 
+A code of a Creatio.ai Agent is refused as an Agent; a system Creatio.ai skill or tool, which Creatio.ai
+does not list as a Sub-agent, is refused as such.
+
 The caption rule, the In development notice and the list check are those of
 [`create-sub-agent`](create-sub-agent.md). The caption rule is checked only when the call sends `--caption` or
 sets `--status` to `Active` or `In development`: another change does not create a clash, even where two listed
 Sub-agents already share a caption.
+
+A read of the Sub-agent tables (`CopilotIntent`) can be refused while another Sub-agent is being saved;
+nothing is changed then, the refusal says so, and the call can be repeated a few seconds later.
 
 Exit code 0 when the Sub-agent was changed; 1 otherwise. The connected user needs `CanManageSolution`.
 
