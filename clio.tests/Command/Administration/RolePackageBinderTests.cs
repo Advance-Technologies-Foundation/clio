@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Clio.Command;
+using Clio.Command.Administration;
+using Clio.Command.ObjectRights;
+using Clio.Common;
+using Clio.Tests.Command.ObjectRights;
+using FluentAssertions;
+using NSubstitute;
+using NSubstitute.ExceptionExtensions;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.Administration;
+
+/// <summary>
+/// Behaviour of <see cref="RolePackageBinder"/>: every reason a new role could not be bound is found before the role
+/// is created, and the binding holds the role's row by its id with the columns it needs.
+/// </summary>
+[TestFixture]
+[Category("Unit")]
+[Property("Module", "Command")]
+public sealed class RolePackageBinderTests {
+
+	private const string Package = "UsrBkHrDocument";
+	private static readonly Guid PackageUId = Guid.NewGuid();
+	private static readonly Guid RoleId = Guid.Parse("d5f9938c-182b-4b36-8756-7d66d875418c");
+	private static readonly Guid CustomParent = Guid.NewGuid();
+
+	private IPackageTargetResolver _targets;
+	private IPackageDataBindingWriter _writer;
+	private IUnboundRoleFinder _finder;
+	private RolePackageBinder _sut;
+
+	[SetUp]
+	public void SetUp() {
+		_targets = Substitute.For<IPackageTargetResolver>();
+		_targets.Resolve(Arg.Any<string>(), true).Returns(PackageTargetResolution.Resolved(Package, PackageUId));
+		_writer = Substitute.For<IPackageDataBindingWriter>();
+		_finder = ObjectRightsBinderStub.UnboundRoles();
+		_sut = new RolePackageBinder(_targets, _writer, _finder);
+	}
+
+	private RolePackageTarget Prepare(string name = "HR User", int type = 6, Guid? parent = null) =>
+		_sut.Prepare(Package, name, RoleId, type, parent ?? SysAdminUnitIds.AllEmployees);
+
+	[Test]
+	[Description("A functional role under a parent that a package carries gets its own binding, named after the role, in the named package.")]
+	public void Prepare_ShouldNameTheBindingAfterTheRole_WhenEveryCheckPasses() {
+		// Act
+		RolePackageTarget target = Prepare();
+
+		// Assert
+		target.Should().Be(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"),
+			because: "the role's row goes to a binding of its own in the app's package");
+		_targets.Received(1).Resolve(Package, true);
+		_writer.Received(1).ProjectSchema("SysAdminUnit",
+			Arg.Is<IReadOnlyCollection<string>>(columns => columns.SequenceEqual(UnboundRoleText.BoundColumns)));
+		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_finder, nameof(IUnboundRoleFinder.Find)).Single()[0]).Should()
+			.Equal([SysAdminUnitIds.AllEmployees], because: "the role's own row names its parent");
+		_writer.DidNotReceiveWithAnyArgs().SaveBinding(default, default, default, default, default, default, default);
+	}
+
+	[TestCase(0)]
+	[TestCase(1)]
+	[TestCase(3)]
+	[Description("An organizational role is refused before any read: it does not travel in a package.")]
+	public void Prepare_ShouldRefuse_WhenTheRoleIsNotFunctional(int type) {
+		// Act
+		Action act = () => Prepare(type: type);
+
+		// Assert
+		act.Should().Throw<ArgumentException>()
+			.WithMessage("package binds only a functional role (type 6)*Nothing was changed.",
+				because: "the caller is told to create a functional role");
+		_targets.ReceivedCalls().Should().BeEmpty(because: "the type alone decides it");
+	}
+
+	[Test]
+	[Description("A package that does not exist or is locked is refused with the resolver's reason.")]
+	public void Prepare_ShouldRefuse_WhenThePackageCannotReceiveTheRole() {
+		// Arrange
+		_targets.Resolve(Arg.Any<string>(), true).Returns(PackageTargetResolution.Locked(Package,
+			$"Package '{Package}' is locked."));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage($"Package '{Package}' is locked. Nothing was changed.",
+			because: "the resolver names the reason");
+		_writer.ReceivedCalls().Should().BeEmpty(because: "nothing else is read for a package that is refused");
+	}
+
+	[Test]
+	[Description("A binding of the same name in the package is never overwritten: the call is refused.")]
+	public void Prepare_ShouldRefuse_WhenTheBindingNameIsTaken() {
+		// Arrange
+		_writer.FindBinding(PackageUId, "SysAdminUnit_HRUser").Returns(new PackageDataBindingRef(Guid.NewGuid(), "SysAdminUnit"));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*already has a binding named 'SysAdminUnit_HRUser'*",
+			because: "the binding of another role must not be replaced");
+	}
+
+	[Test]
+	[Description("A parent that no package carries is refused, named, with the step that binds it: the new role's row could not be bound either.")]
+	public void Prepare_ShouldRefuse_WhenNoPackageCarriesTheParent() {
+		// Arrange
+		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
+			new UnboundRole(CustomParent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true)
+		]));
+
+		// Act
+		Action act = () => Prepare(parent: CustomParent);
+
+		// Assert
+		act.Should().Throw<ArgumentException>()
+			.WithMessage($"*'HR' ({CustomParent}, functional role, type 6)*", because: "the parent is named")
+			.WithMessage($"*create-data-binding-db with package-name={Package}*", because: "the parent is bound first")
+			.WithMessage("*Nothing was changed.", because: "the role is not created");
+	}
+
+	[Test]
+	[Description("A parent check that cannot be read refuses the call: nothing then says the role's row would bind.")]
+	public void Prepare_ShouldRefuse_WhenTheParentCheckCannotBeRead() {
+		// Arrange
+		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+
+		// Act
+		Action act = () => Prepare(parent: CustomParent);
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*could not be read (The request timed out.)*",
+			because: "an unread check is not a passed one");
+	}
+
+	[Test]
+	[Description("A site whose SysAdminUnit lacks a column the row needs is refused before the role is created.")]
+	public void Prepare_ShouldRefuse_WhenAColumnIsMissing() {
+		// Arrange
+		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(
+			new InvalidOperationException("Column 'ConnectionType' is not in SysAdminUnit."));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*Column 'ConnectionType'*Nothing was changed.",
+			because: "a role that ships without a column arrives wrong");
+	}
+
+	[TestCase("", "d5f9938c182b4b3687567d66d875418c")]
+	[TestCase("Відділ кадрів", "d5f9938c182b4b3687567d66d875418c")]
+	[TestCase("Records Manager", "RecordsManager")]
+	[Description("The binding is named after the role's letters and digits, or after its id when the name has none or too many.")]
+	public void Prepare_ShouldNameTheBinding_FromTheRoleNameOrId(string name, string expected) {
+		// Act
+		RolePackageTarget target = Prepare(name: name);
+
+		// Assert
+		target.BindingName.Should().Be($"SysAdminUnit_{expected}", because: "a binding name is a folder name");
+	}
+
+	[Test]
+	[Description("A name longer than a binding name should carry falls back to the role's id.")]
+	public void Prepare_ShouldNameTheBindingAfterTheId_WhenTheNameIsLong() {
+		// Act
+		RolePackageTarget target = Prepare(name: new string('A', 51));
+
+		// Assert
+		target.BindingName.Should().Be("SysAdminUnit_d5f9938c182b4b3687567d66d875418c",
+			because: "the id is unique and short");
+	}
+
+	[Test]
+	[Description("The binding is new, holds only the role's row by its id with the role's columns, and leaves every other binding alone, so a second role keeps the first one's binding.")]
+	public void Bind_ShouldSaveANewBindingOfTheRoleRow() {
+		// Arrange
+		RolePackageTarget first = new(Package, PackageUId, "SysAdminUnit_HRUser");
+		RolePackageTarget second = new(Package, PackageUId, "SysAdminUnit_RecordsManager");
+		Guid secondId = Guid.NewGuid();
+
+		// Act
+		bool bound = _sut.Bind(first, RoleId) && _sut.Bind(second, secondId);
+
+		// Assert
+		bound.Should().BeTrue(because: "both saves succeeded");
+		_writer.Received(1).SaveBinding(Arg.Is<PackageRef>(p => p.UId == PackageUId && p.Name == Package),
+			"SysAdminUnit_HRUser", "SysAdminUnit", Arg.Any<DataBindingDbSchema>(),
+			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { RoleId.ToString() })), null, null);
+		_writer.Received(1).SaveBinding(Arg.Any<PackageRef>(), "SysAdminUnit_RecordsManager", "SysAdminUnit",
+			Arg.Any<DataBindingDbSchema>(),
+			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { secondId.ToString() })), null, null);
+		_writer.DidNotReceiveWithAnyArgs().ResaveBinding(default, default, default, default, default, default);
+		_writer.DidNotReceiveWithAnyArgs().DeleteBinding(default, default);
+	}
+
+	[Test]
+	[Description("A binding the site refuses is answered as not bound, without throwing.")]
+	public void Bind_ShouldAnswerFalse_WhenTheSiteRefusesTheBinding() {
+		// Arrange
+		_writer.SaveBinding(default, default, default, default, default, default, default).ThrowsForAnyArgs(
+			new InvalidOperationException("SaveSchema failed"));
+
+		// Act
+		bool bound = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+
+		// Assert
+		bound.Should().BeFalse(because: "the binding was not saved");
+	}
+}

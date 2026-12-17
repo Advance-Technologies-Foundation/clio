@@ -23,6 +23,13 @@ internal static class UnboundRoleText {
 		Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
 	};
 
+	/// <summary>
+	/// The <c>SysAdminUnit</c> columns a role's row ships with. Only named columns ship, and without its type and parent
+	/// the role arrives wrong.
+	/// </summary>
+	internal static readonly IReadOnlyList<string> BoundColumns =
+		["Id", "Name", "SysAdminUnitTypeValue", "ParentRole", "ConnectionType", "Active"];
+
 	/// <summary>Names the roles and the next step for them.</summary>
 	/// <param name="roles">The roles, a parent before its children; at least one.</param>
 	/// <param name="packageName">The package the rights go to.</param>
@@ -93,7 +100,11 @@ internal static class UnboundRoleText {
 	private static string Names(IEnumerable<UnboundRole> roles) =>
 		string.Join(", ", roles.Select(role => $"'{ObjectRightsSupport.Display(role.Name)}'"));
 
-	private static string Rows(IEnumerable<UnboundRole> roles) => new JsonArray(roles.Select(role => (JsonNode)new JsonObject {
+	/// <summary>The <c>rows</c> argument of <c>create-data-binding-db</c> that binds these roles, every one of
+	/// <see cref="BoundColumns"/> named.</summary>
+	/// <param name="roles">The roles to bind.</param>
+	/// <returns>A JSON array of <c>{"values": {...}}</c> rows.</returns>
+	internal static string Rows(IEnumerable<UnboundRole> roles) => new JsonArray(roles.Select(role => (JsonNode)new JsonObject {
 		["values"] = new JsonObject {
 			["Id"] = role.Id.ToString(),
 			["Name"] = role.Name,

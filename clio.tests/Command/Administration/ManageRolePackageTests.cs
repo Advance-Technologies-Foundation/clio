@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using Clio.Command;
+using Clio.Command.Administration;
+using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using NUnit.Framework;
+
+namespace Clio.Tests.Command.Administration;
+
+/// <summary>
+/// <c>manage-role create</c> with a package: the binding is checked before the role is created and saved right after
+/// it, and a binding that fails after the role exists names the step that completes it.
+/// </summary>
+[TestFixture]
+public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions> {
+
+	private const string Package = "UsrBkHrDocument";
+	private static readonly Guid RoleId = Guid.Parse("d5f9938c-182b-4b36-8756-7d66d875418c");
+	private static readonly Guid AllEmployees = Guid.Parse("a29a3ba5-4b0d-de11-9a51-005056c00008");
+	private static readonly RolePackageTarget Target = new(Package, Guid.NewGuid(), "SysAdminUnit_HRUser");
+
+	private IAdministrationService _administration;
+	private IRolePackageBinder _binder;
+	private ILogger _logger;
+	private ManageRoleCommand _command;
+	private List<string> _infos;
+	private List<string> _errors;
+
+	protected override void AdditionalRegistrations(IServiceCollection services) {
+		base.AdditionalRegistrations(services);
+		_administration = Substitute.For<IAdministrationService>();
+		_binder = Substitute.For<IRolePackageBinder>();
+		_logger = Substitute.For<ILogger>();
+		services.AddSingleton(_administration);
+		services.AddSingleton(_binder);
+		services.AddSingleton(_logger);
+	}
+
+	[SetUp]
+	public void ResolveCommand() {
+		_command = Container.GetRequiredService<ManageRoleCommand>();
+		_infos = [];
+		_errors = [];
+		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
+		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
+		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(Target);
+		_binder.Bind(default, default).ReturnsForAnyArgs(true);
+		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(Role());
+	}
+
+	public override void TearDown() {
+		_administration.ClearReceivedCalls();
+		_binder.ClearReceivedCalls();
+		_logger.ClearReceivedCalls();
+		base.TearDown();
+	}
+
+	private static JsonElement Role() => JsonDocument.Parse(
+		$$"""{"Id":"{{RoleId}}","Name":"HR User","SysAdminUnitTypeValue":6,"ConnectionType":0,"Active":true}""").RootElement;
+
+	private static ManageRoleOptions Create(string package = Package) => new() {
+		Action = "create", Id = RoleId, Name = "HR User", Type = 6, ParentId = AllEmployees, Package = package,
+		Confirm = true
+	};
+
+	[Test]
+	[Description("The binding is checked before the role is created and saved after it; the answer is the role with the binding it went to.")]
+	public void Execute_ShouldCheckCreateAndBind_InThisOrder() {
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role exists and is bound");
+		Received.InOrder(() => {
+			_binder.Prepare(Package, "HR User", RoleId, 6, AllEmployees);
+			_administration.CreateRole(RoleId, "HR User", 6, AllEmployees);
+			_binder.Bind(Target, RoleId);
+		});
+		using JsonDocument answer = JsonDocument.Parse(_infos.Should().ContainSingle(because: "one answer").Which);
+		answer.RootElement.GetProperty("Id").GetGuid().Should().Be(RoleId, because: "the role is answered as before");
+		answer.RootElement.GetProperty("package-binding").GetProperty("binding-name").GetString().Should()
+			.Be("SysAdminUnit_HRUser", because: "the caller learns where the role is bound");
+		answer.RootElement.GetProperty("package-binding").GetProperty("package").GetString().Should().Be(Package,
+			because: "the caller learns which package carries the role");
+	}
+
+	[Test]
+	[Description("A role that could not be bound is not created: the refusal is reported and nothing is written.")]
+	public void Execute_ShouldNotCreateTheRole_WhenTheBindingIsRefused() {
+		// Arrange
+		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(
+			_ => throw new ArgumentException("package binds only a functional role (type 6). Nothing was changed."));
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role could not be bound");
+		_errors.Should().ContainSingle(message => message.StartsWith("package binds only a functional role"),
+			because: "the refusal is authored here and safe to show");
+		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
+		_binder.DidNotReceiveWithAnyArgs().Bind(default, default);
+	}
+
+	[Test]
+	[Description("A binding that fails after the role was created says so, warns against creating it again, and names the exact binding call with the role's row, without any text of the site.")]
+	public void Execute_ShouldNameTheBindingStep_WhenTheBindingFailsAfterTheRoleWasCreated() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(false);
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role is not in the package");
+		_infos.Should().ContainSingle(because: "the created role is still reported").Which.Should().Contain(RoleId.ToString());
+		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
+		error.Should().Contain($"NOT bound to package '{Package}'", because: "the package part failed")
+			.And.Contain("Do not create it again", because: "a repeat of create is refused for an existing id")
+			.And.Contain($"package-name={Package}, schema-name=SysAdminUnit, binding-name=SysAdminUnit_HRUser",
+				because: "the binding call is exact")
+			.And.Contain("\"Id\":\"" + RoleId + "\",\"Name\":\"HR User\",\"SysAdminUnitTypeValue\":6,\"ParentRole\":\""
+				+ AllEmployees + "\",\"ConnectionType\":0,\"Active\":true", because: "the row names every column it needs");
+	}
+
+	[TestCase("update")]
+	[TestCase("delete")]
+	[TestCase("add-member")]
+	[Description("package is refused on any action but create, before anything is read or written.")]
+	public void Execute_ShouldRefusePackage_OnAnotherAction(string action) {
+		// Act
+		int exitCode = _command.Execute(new ManageRoleOptions {
+			Action = action, Id = RoleId, Package = Package, Confirm = true
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "only a created role is bound");
+		_errors.Should().ContainSingle(message => message == "package applies only to create.",
+			because: "the caller is told which action takes it");
+		_administration.ReceivedCalls().Should().BeEmpty(because: "nothing is read or written");
+		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
+	}
+
+	[Test]
+	[Description("create without a package creates the role only, as before.")]
+	public void Execute_ShouldNotBind_WhenNoPackageIsNamed() {
+		// Act
+		int exitCode = _command.Execute(Create(package: null));
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role was created");
+		_binder.ReceivedCalls().Should().BeEmpty(because: "no package was asked for");
+		using JsonDocument answer = JsonDocument.Parse(_infos.Single());
+		answer.RootElement.TryGetProperty("package-binding", out _).Should().BeFalse(because: "nothing was bound");
+	}
+}
+
+/// <summary>The MCP <c>manage-role</c> tool passes <c>package</c> to the command.</summary>
+[TestFixture, Property("Module", "McpServer")]
+public sealed class ManageRoleToolPackageTests : BaseClioModuleTests {
+
+	private IToolCommandResolver _resolver;
+	private IRolePackageBinder _binder;
+	private IAdministrationService _administration;
+
+	protected override void AdditionalRegistrations(IServiceCollection services) {
+		_resolver = Substitute.For<IToolCommandResolver>();
+		_binder = Substitute.For<IRolePackageBinder>();
+		_administration = Substitute.For<IAdministrationService>();
+		services.AddSingleton(_resolver);
+		services.AddSingleton(_binder);
+		services.AddSingleton(_administration);
+	}
+
+	public override void TearDown() {
+		_resolver.ClearReceivedCalls();
+		_binder.ClearReceivedCalls();
+		_administration.ClearReceivedCalls();
+		base.TearDown();
+	}
+
+	[TestCase("UsrBkHrDocument")]
+	[TestCase(null)]
+	[Description("The package argument reaches the command options as given, and is absent when omitted.")]
+	public void Manage_ShouldMapPackage(string package) {
+		// Arrange
+		ManageRoleOptions captured = null;
+		_resolver.Resolve<ManageRoleCommand>(Arg.Do<EnvironmentOptions>(options => captured = (ManageRoleOptions)options))
+			.Returns(Container.GetRequiredService<ManageRoleCommand>());
+
+		// Act
+		Container.GetRequiredService<ManageRoleTool>().Manage(new ManageRoleArgs {
+			EnvironmentName = "dev", Action = "create", Id = Guid.NewGuid(), Name = "HR User", Type = 6,
+			ParentId = Guid.Parse("a29a3ba5-4b0d-de11-9a51-005056c00008"), Package = package
+		});
+
+		// Assert
+		captured.Should().NotBeNull(because: "the tool resolves the command for the environment");
+		captured.Package.Should().Be(package, because: "the argument must not be dropped on the way");
+		captured.Confirm.Should().BeTrue(because: "the destructive tool applies the mutation");
+	}
+}

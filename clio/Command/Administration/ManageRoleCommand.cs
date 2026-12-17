@@ -1,5 +1,7 @@
 using System;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 using CommandLine;
 
@@ -41,22 +43,31 @@ public sealed class ManageRoleOptions : EnvironmentOptions {
 	/// <summary>Read page size.</summary>
 	[Option("limit", Default = 100, HelpText = "List page size, from 1 to 200.")]
 	public int Limit { get; set; } = 100;
+	/// <summary>Package that receives a created functional role, so the role installs with the app.</summary>
+	[Option("package", HelpText = "create only: also bind the new functional role (type 6) into this package, so it installs with the app and the rows that name it can be bound. Checked before the role is created.")]
+	public string Package { get; set; }
 	/// <summary>Explicit CLI apply intent.</summary>
 	[Option("confirm", HelpText = "Apply a mutation.")]
 	public bool Confirm { get; set; }
 }
 
 /// <summary>Executes role operations through native administration services.</summary>
-public sealed class ManageRoleCommand(IAdministrationService administration, ILogger logger) : Command<ManageRoleOptions> {
+public sealed class ManageRoleCommand(IAdministrationService administration, IRolePackageBinder packageBinder,
+	ILogger logger) : Command<ManageRoleOptions> {
 	/// <inheritdoc />
 	public override int Execute(ManageRoleOptions options) {
 		try {
 			if (options.Action is not ("list" or "memberships" or "members" or "functional-roles") && !options.Confirm) {
 				throw new ArgumentException("Mutations require --confirm.");
 			}
+			bool bindsRole = !string.IsNullOrWhiteSpace(options.Package);
+			if (bindsRole && options.Action != "create") {
+				throw new ArgumentException("package applies only to create.");
+			}
 			object result;
 			switch (options.Action) {
 				case "list": result = administration.ListUnits(options.Id == Guid.Empty ? null : options.Id, options.Name, options.Type, options.Offset, options.Limit, rolesOnly: true); break;
+				case "create" when bindsRole: return CreateBound(options);
 				case "create": result = administration.CreateRole(options.Id, options.Name, options.Type ?? -1, options.ParentId ?? Guid.Empty); break;
 				case "update": result = administration.UpdateRole(options.Id, options.Name, options.ParentId); break;
 				case "delete": administration.DeleteRole(options.Id); result = new { id = options.Id, deleted = true }; break;
@@ -84,5 +95,31 @@ public sealed class ManageRoleCommand(IAdministrationService administration, ILo
 			logger.WriteError("The role operation failed. Check permissions and inspect the role before retrying; partial changes may exist.");
 			return 1;
 		}
+	}
+
+	// Every check of the binding runs before the role is created; only the binding itself can fail after it.
+	private int CreateBound(ManageRoleOptions options) {
+		Guid parentId = options.ParentId ?? Guid.Empty;
+		RolePackageTarget target = packageBinder.Prepare(options.Package.Trim(), options.Name, options.Id,
+			options.Type ?? -1, parentId);
+		JsonElement role = administration.CreateRole(options.Id, options.Name, options.Type ?? -1, parentId);
+		if (!packageBinder.Bind(target, options.Id)) {
+			logger.WriteInfo(JsonSerializer.Serialize(role));
+			UnboundRole row = new(options.Id, options.Name, options.Type ?? -1, parentId,
+				role.TryGetProperty("ConnectionType", out JsonElement connection) ? connection.GetInt32() : 0, true);
+			logger.WriteError($"The role was created, but it is NOT bound to package '{target.PackageName}': the site "
+				+ "refused the binding. Do not create it again, its id exists now. Bind it with create-data-binding-db "
+				+ $"with package-name={target.PackageName}, schema-name={UnboundRoleFinder.AdminUnitSchema}, "
+				+ $"binding-name={target.BindingName} and rows={UnboundRoleText.Rows([row])} (on the command line "
+				+ "--package, --schema, --binding-name and --rows), with resolve-only first.");
+			return 1;
+		}
+		JsonObject result = JsonNode.Parse(role.GetRawText()).AsObject();
+		result["package-binding"] = new JsonObject {
+			["package"] = target.PackageName,
+			["binding-name"] = target.BindingName
+		};
+		logger.WriteInfo(result.ToJsonString());
+		return 0;
 	}
 }
