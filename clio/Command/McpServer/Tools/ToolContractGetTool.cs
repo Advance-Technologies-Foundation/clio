@@ -8509,8 +8509,11 @@ internal static class ToolContractCatalog {
 			+ "element, created through the designer service the Sub-agent page uses. Refuses, before anything is written: a "
 			+ "package that is not writable, a code without the schema-name prefix (case-sensitive) or used by any "
 			+ "schema in any package, a caption equal (trimmed, ignoring case) in any culture to another Active "
-			+ "or In development Workflows Sub-agent's, a type the page does not offer, duplicate parameter names. "
-			+ "In development is saved with a notice when CanDevelopAISkills is missing.",
+			+ "or In development Workflows Sub-agent's, a type the page does not offer, duplicate parameter names, a "
+			+ "parameter name the Call Creatio.ai element uses (ExecutionStatus, ExecutionStatusId, ErrorMessage, "
+			+ "WarningMessage, ResponseText, IntentSchemaUId, CopilotSessionId, CopilotRootSessionId, Files<N>; ignoring "
+			+ "case). The caption and parameter captions are written in every active culture. In development is saved "
+			+ "with a notice when CanDevelopAISkills is missing.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, PackageNameFieldName, "code", "caption", PromptFieldName, DescriptionFieldName],
 				[
@@ -8560,7 +8563,8 @@ internal static class ToolContractCatalog {
 			+ "keeps them; a listed one without type keeps its stored type, Text included). A Sub-agent in a "
 			+ "Creatio-maintained package is changed through a replacement in package-name, as the Sub-agent page "
 			+ "does. The caption rule of create-sub-agent is checked only when caption is sent or status is set to Active "
-			+ "or In development. Lists the callers when inputs or outputs change, on deactivation and on every "
+			+ "or In development. outputs are refused for a Sub-agent that answers with a JSON structure: every save "
+			+ "clears its outputs. Lists the callers when inputs or outputs change, on deactivation and on every "
 			+ "replacement.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName, "code"],

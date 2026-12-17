@@ -205,10 +205,12 @@ public sealed class SchemaSyncODataModelTests {
 	[Description("APD-20112 review #1: under the response deadline, the first call answers IN PROGRESS while the stale-model poll runs; a re-submit after it finished reads once and carries the AC-3 warning within the deadline.")]
 	public async Task SchemaSync_ShouldDeliverTheWarning_OnAReSubmitWithinTheDeadline_WhenTheModelStaysStale() {
 		// Arrange
-		Answer(confirmed: false, reRequested: true, pollDuration: TimeSpan.FromMilliseconds(800));
+		using ManualResetEventSlim pollGate = new(false);
+		Answer(confirmed: false, reRequested: true, pollGate: pollGate);
 		SchemaSyncTool first = Tool(Convergence(SchemaConvergenceOutcome.Create));
 		first.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
 		SchemaSyncResponse firstReply = await first.SchemaSync(CreateVehicle());
+		pollGate.Set();
 		SpinWait.SpinUntil(() => _checked.Count == 1, TimeSpan.FromSeconds(10)).Should().BeTrue();
 		SchemaSyncTool replay = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
 		replay.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
@@ -231,10 +233,12 @@ public sealed class SchemaSyncODataModelTests {
 	[Description("APD-20112 review #1: when the background poll confirmed the model, the re-submit's reply carries odata-model.confirmed=true, not a bare success.")]
 	public async Task SchemaSync_ShouldReportTheConfirmation_OnAReSubmit_AfterTheBackgroundCheckConfirmed() {
 		// Arrange
-		Answer(confirmed: true, pollDuration: TimeSpan.FromMilliseconds(800));
+		using ManualResetEventSlim pollGate = new(false);
+		Answer(confirmed: true, pollGate: pollGate);
 		SchemaSyncTool first = Tool(Convergence(SchemaConvergenceOutcome.Create));
 		first.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
 		await first.SchemaSync(CreateVehicle());
+		pollGate.Set();
 		SpinWait.SpinUntil(() => _checked.Count == 1, TimeSpan.FromSeconds(10)).Should().BeTrue();
 		SchemaSyncTool replay = Tool(Convergence(SchemaConvergenceOutcome.AlreadySatisfied));
 		replay.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(300);
@@ -379,18 +383,20 @@ public sealed class SchemaSyncODataModelTests {
 	}
 
 	/// <summary>
-	/// Fakes the check. <paramref name="pollDuration"/> models the real poll, which outlives the response deadline
-	/// when the model stays stale; a single round answers at once.
+	/// Fakes the check. <paramref name="pollGate"/> models the real poll, which outlives the response deadline when the
+	/// model stays stale: the poll waits until the test opens the gate after the reply, so the deadline wins whatever
+	/// the load on the machine (a sleep raced the deadline timer and lost on a busy CI agent). A single round answers
+	/// at once.
 	/// </summary>
-	private void Answer(bool confirmed, bool reRequested = false, TimeSpan? pollDuration = null, bool probed = true,
-		bool unreachable = false) {
+	private void Answer(bool confirmed, bool reRequested = false, ManualResetEventSlim? pollGate = null,
+		bool probed = true, bool unreachable = false) {
 		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
 				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => {
 				IReadOnlyList<ODataModelExpectation> expectations = call.Arg<IReadOnlyList<ODataModelExpectation>>();
 				ODataModelCheckMode mode = call.Arg<ODataModelCheckMode>();
-				if (mode == ODataModelCheckMode.Poll && pollDuration is { } duration) {
-					Thread.Sleep(duration);
+				if (mode == ODataModelCheckMode.Poll && pollGate is not null) {
+					pollGate.Wait(TimeSpan.FromSeconds(10));
 				}
 				lock (_checked) {
 					_checked.Add(expectations);
