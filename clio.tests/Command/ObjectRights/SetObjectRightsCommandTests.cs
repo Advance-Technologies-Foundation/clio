@@ -2159,8 +2159,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 
 		// Assert
 		exitCode.Should().Be(0, because: "a preview only shows");
-		_warnings.Should().ContainSingle(m => m.Contains("the binding would FAIL") && m.Contains("'HR advisers'")
-			&& m.Contains("create-data-binding-db"), because: "the blocker is known before the first write");
+		_warnings.Should().ContainSingle(m => m.Contains("would be refused before any write") && m.Contains("'HR advisers'")
+			&& m.Contains("create-data-binding-db"), because: "the real call refuses a functional role it adds");
 		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single()[0]).Should()
 			.Contain(Grantee, because: "the roles of the planned rows are checked, the new one included");
 		options.Report.UnboundRoles.Should().HaveCount(1, because: "the caller gets the blocker as data");
@@ -2275,6 +2275,42 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		options.Report.PackageBinding.Should().Be(ObjectRightsPackageOutcome.NotAttempted,
 			because: "the call ended before the package part");
 		options.Report.UnboundRoles.Should().Equal(new[] { Unbound(6) }, because: "the caller gets the cause as data");
+	}
+
+	[TestCase(0)]
+	[TestCase(4)]
+	[Description("An organizational role or a user that no package carries is not refused before the write: no package can carry it, so the grant is saved and the binding fails after it, as before the check.")]
+	public void Execute_ShouldSaveTheGrant_WhenTheUnboundGranteeCannotBeBound(int type) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		BindingFails();
+		RolesAreUnbound(Unbound(type));
+		SetObjectRightsOptions options = Options("read");
+
+		// Act
+		int exitCode = _command.Execute(options);
+
+		// Assert
+		exitCode.Should().Be(1, because: "the binding still fails");
+		_saved.Should().NotBeNull(because: "refusing would take the grant away from this site with no way to bind it");
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.Applied, because: "the rights are in place");
+		_errors.Should().NotContain(m => m.Contains("Nothing was changed"), because: "the call was not refused");
+	}
+
+	[TestCase(0)]
+	[TestCase(4)]
+	[Description("The preview of a grant to an organizational role or a user in no package predicts a failed binding, not a refusal, as the real call does.")]
+	public void Execute_ShouldPredictAFailedBinding_WhenPreviewingAGrantThatCannotBeBound(int type) {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
+		RolesAreUnbound(Unbound(type));
+
+		// Act
+		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+
+		// Assert
+		_warnings.Should().ContainSingle(m => m.Contains("the binding would FAIL"),
+			because: "the real call saves the grant and fails to bind it");
 	}
 
 	[Test]

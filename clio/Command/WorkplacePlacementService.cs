@@ -642,23 +642,24 @@ internal sealed class WorkplacePlacementService(
 	}
 
 	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
-	// fail the call after its first write and leave the grant on the site and out of the package. A check that cannot
-	// be read lets the call go on with a warning, as before the check.
+	// fail the call after its first write and leave the grant on the site and out of the package. A functional role is
+	// refused; an organizational role or a user, which no package carries, goes on as before. A check that cannot be
+	// read lets the call go on with a warning.
 	private void RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package,
 		List<string> warnings) {
 		if (roles.Count == 0) {
 			return;
 		}
-		UnboundRolesResult found = unboundRoleFinder.Find(roles.Select(role => role.Id), null);
-		if (found.Roles.Count > 0) {
-			throw new InvalidOperationException($"The role grants could not be bound to package '{package.PackageName}'. "
-				+ UnboundRoleText.Describe(found.Roles, package.PackageName, "Then make this call.",
-					UnboundRoleSubject.Workplace)
-				+ " Nothing was changed.");
+		UnboundRolesResult found = unboundRoleFinder.Find(roles.Select(role => role.Id),
+			UnboundRoleFinder.BeforeWriteCheckOptions());
+		string refusal = UnboundRoleText.Refusal(found, package.PackageName, UnboundRoleSubject.Workplace);
+		if (refusal is not null) {
+			throw new InvalidOperationException(
+				$"The role grants could not be bound to package '{package.PackageName}'. {refusal}");
 		}
 		if (found.Error is not null) {
 			warnings.Add($"Whether a package carries every role could not be read ({found.Error}). If one is in no "
-				+ "package, binding its grant fails after the first write, and the error names it.");
+				+ "package, binding its grant fails after the first write.");
 		}
 	}
 

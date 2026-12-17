@@ -18,7 +18,7 @@ OPTIONS
     --effective  Read effective memberships or members; default is direct assignments.
     --offset  Read offset.
     --limit  Page size from 1 to 200. Default: 100.
-    --package  create only: also bind the new functional role into this package (the app's). Checked before the role is created.
+    --package  create only: also bind the new functional role (type 6) into this package (the app's), so it installs with the app and the rows that name it can be bound. Checked before the role is created.
     --confirm  Apply a mutation.
     -e, --environment  Registered target environment.
     -u, --uri; -l, --login; -p, --password  Caller connection overrides.

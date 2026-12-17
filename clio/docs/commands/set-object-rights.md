@@ -98,9 +98,10 @@ database only; `pkg-to-file-system` writes it into the package folder.
 **A role that no package carries.** Creatio refuses the binding while a role that the rows name is in no package of
 the site, so a role created on this site is bound first: create it with `manage-role --action create --package <app>`,
 which binds it in the same call. A call that adds a row for a role the object has no row for checks that role before
-its first write and refuses, writing nothing, when no package carries it. A row the object already holds is left to
-the binding, so a move, a revoke or the removal of such a row is never blocked by it. When the check cannot be read the
-call goes on with a warning. `--preview` and the refusal name each such role with its id and `SysAdminUnitTypeValue`;
+its first write and refuses, writing nothing, when it is a functional role that no package carries (one the caller can
+bind). An organizational role or a user is never carried by a package, so such a grant goes on as before: the rights are
+saved and the binding fails. A row the object already holds is left to the binding, so a move, a revoke or the removal
+of such a row is never blocked by it. When the check cannot be read the call goes on with a warning. `--preview` and the refusal name each such role with its id and `SysAdminUnitTypeValue`;
 the error of a binding that fails after the write names it too:
 
 - A functional role (6): bind it with `create-data-binding-db` on `SysAdminUnit`, naming `Id`, `Name`,

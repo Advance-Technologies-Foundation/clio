@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Clio.Command;
 using Clio.Command.Administration;
 using Clio.Command.ObjectRights;
@@ -71,7 +72,7 @@ public sealed class RolePackageBinderTests {
 
 		// Assert
 		act.Should().Throw<ArgumentException>()
-			.WithMessage("package binds only a functional role (type 6)*Nothing was changed.",
+			.WithMessage("--package binds only a functional role (type 6)*Nothing was changed.",
 				because: "the caller is told to create a functional role");
 		_targets.ReceivedCalls().Should().BeEmpty(because: "the type alone decides it");
 	}
@@ -93,17 +94,74 @@ public sealed class RolePackageBinderTests {
 	}
 
 	[Test]
-	[Description("A binding of the same name in the package is never overwritten: the call is refused.")]
-	public void Prepare_ShouldRefuse_WhenTheBindingNameIsTaken() {
+	[Description("A binding name another role's binding has taken is never overwritten: the role's id names the binding instead.")]
+	public void Prepare_ShouldNameTheBindingAfterTheId_WhenTheNameIsTaken() {
 		// Arrange
 		_writer.FindBinding(PackageUId, "SysAdminUnit_HRUser").Returns(new PackageDataBindingRef(Guid.NewGuid(), "SysAdminUnit"));
+
+		// Act
+		RolePackageTarget target = Prepare();
+
+		// Assert
+		target.BindingName.Should().Be("SysAdminUnit_d5f9938c182b4b3687567d66d875418c",
+			because: "two role names can share their letters, and the id is unique");
+	}
+
+	[Test]
+	[Description("When the binding named after the role's id is taken too, the call is refused: no binding is overwritten.")]
+	public void Prepare_ShouldRefuse_WhenBothBindingNamesAreTaken() {
+		// Arrange
+		_writer.FindBinding(default, default).ReturnsForAnyArgs(new PackageDataBindingRef(Guid.NewGuid(), "SysAdminUnit"));
 
 		// Act
 		Action act = () => Prepare();
 
 		// Assert
-		act.Should().Throw<ArgumentException>().WithMessage("*already has a binding named 'SysAdminUnit_HRUser'*",
-			because: "the binding of another role must not be replaced");
+		act.Should().Throw<ArgumentException>()
+			.WithMessage("*already has a binding named 'SysAdminUnit_d5f9938c182b4b3687567d66d875418c'*Nothing was changed.",
+				because: "a binding of another role must not be replaced");
+	}
+
+	[Test]
+	[Description("A read of the site that fails while checking is refused with clio's own words: nothing was written yet.")]
+	public void Prepare_ShouldSayNothingChanged_WhenTheSiteCannotBeRead() {
+		// Arrange
+		_writer.FindBinding(default, default).ThrowsForAnyArgs(new TimeoutException("native-site-text"));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("*could not be read*Nothing was changed.",
+				because: "the role was not created")
+			.Which.Message.Should().NotContain("native-site-text", because: "a native error may echo request values");
+	}
+
+	[TestCase(1)]
+	[TestCase(4)]
+	[Description("A parent that cannot be bound (organizational, or a user) is not refused here: role creation refuses such a parent with its own reason.")]
+	public void Prepare_ShouldLeaveAParentThatCannotBeBoundToRoleCreation(int type) {
+		// Arrange
+		_finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([
+			new UnboundRole(CustomParent, "Sales", type, SysAdminUnitIds.AllEmployees, 0, true)
+		]));
+
+		// Act
+		RolePackageTarget target = Prepare(parent: CustomParent);
+
+		// Assert
+		target.Should().NotBeNull(because: "create refuses a parent of the wrong type before it writes");
+	}
+
+	[Test]
+	[Description("The rows the binding advice gives name exactly the columns the role's binding ships.")]
+	public void Rows_ShouldNameTheBoundColumns() {
+		// Act
+		string rows = UnboundRoleText.Rows([new UnboundRole(RoleId, "HR User", 6, SysAdminUnitIds.AllEmployees, 0, true)]);
+
+		// Assert
+		System.Text.Json.Nodes.JsonNode.Parse(rows)![0]!["values"]!.AsObject().Select(pair => pair.Key).Should()
+			.Equal(UnboundRoleText.BoundColumns, because: "the advice and the binding must ship the same columns");
 	}
 
 	[Test]
@@ -214,6 +272,40 @@ public sealed class RolePackageBinderTests {
 			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { secondId.ToString() })), null, null);
 		_writer.DidNotReceiveWithAnyArgs().ResaveBinding(default, default, default, default, default, default);
 		_writer.DidNotReceiveWithAnyArgs().DeleteBinding(default, default);
+	}
+
+	[Test]
+	[Description("An HTTP timeout surfaces as a cancellation: it is answered as unconfirmed, not thrown past the command's own message.")]
+	public void Bind_ShouldAnswerUnconfirmed_WhenTheWriteIsCancelledByATimeout() {
+		// Arrange
+		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
+			.Do(_ => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
+
+		// Act
+		RolePackageBindingStatus status = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+
+		// Assert
+		status.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
+	}
+
+	[Test]
+	[Description("A refusal the writer records during the binding does not reach the capture of the call that runs the command.")]
+	public void Bind_ShouldKeepTheSiteResponseOutOfTheCallersCapture() {
+		// Arrange
+		using SiteResponseCapture.Scope call = SiteResponseCapture.Begin();
+		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
+			.Do(_ => {
+				SiteResponseCapture.RecordRefusal(new SiteHttpResponse(500,
+					"{\"success\":false,\"errorInfo\":{\"message\":\"native-site-text\"}}"));
+				throw new InvalidOperationException("SaveSchema failed");
+			});
+
+		// Act
+		RolePackageBindingStatus status = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+
+		// Assert
+		status.Should().Be(RolePackageBindingStatus.Failed, because: "the site refused the binding");
+		call.Last.Should().BeNull(because: "manage-role shows no text of the site");
 	}
 
 	[Test]

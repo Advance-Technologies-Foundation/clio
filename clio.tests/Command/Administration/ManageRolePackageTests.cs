@@ -18,6 +18,7 @@ namespace Clio.Tests.Command.Administration;
 /// it, and a binding that fails after the role exists names the step that completes it.
 /// </summary>
 [TestFixture]
+[Property("Module", "Command")]
 public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions> {
 
 	private const string Package = "UsrBkHrDocument";
@@ -52,6 +53,8 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(Target);
 		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Bound);
 		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(Role());
+		_administration.ListUnits(default, default, default, default, default).ReturnsForAnyArgs(
+			JsonDocument.Parse("[]").RootElement);
 	}
 
 	public override void TearDown() {
@@ -95,14 +98,14 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	public void Execute_ShouldNotCreateTheRole_WhenTheBindingIsRefused() {
 		// Arrange
 		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(
-			_ => throw new ArgumentException("package binds only a functional role (type 6). Nothing was changed."));
+			_ => throw new ArgumentException("--package binds only a functional role (type 6). Nothing was changed."));
 
 		// Act
 		int exitCode = _command.Execute(Create());
 
 		// Assert
 		exitCode.Should().Be(1, because: "the role could not be bound");
-		_errors.Should().ContainSingle(message => message.StartsWith("package binds only a functional role"),
+		_errors.Should().ContainSingle(message => message.StartsWith("--package binds only a functional role"),
 			because: "the refusal is authored here and safe to show");
 		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
 		_binder.DidNotReceiveWithAnyArgs().Bind(default, default);
@@ -119,7 +122,8 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 
 		// Assert
 		exitCode.Should().Be(1, because: "the role is not in the package");
-		_infos.Should().ContainSingle(because: "the created role is still reported").Which.Should().Contain(RoleId.ToString());
+		_infos.Should().ContainSingle(because: "the created role is still reported").Which.Should().Contain(RoleId.ToString(),
+			because: "the caller learns which role exists now");
 		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
 		error.Should().Contain($"NOT bound to package '{Package}'", because: "the package part failed")
 			.And.Contain("Do not create it again", because: "a repeat of create is refused for an existing id")
@@ -160,6 +164,24 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_logger.Received(1).WriteWarning("Whether a package carries the parent role could not be read.");
 	}
 
+	[Test]
+	[Description("A repeat of a create that went through is refused as an existing role before the binding is checked, so it is never sent to choose another name.")]
+	public void Execute_ShouldRefuseAnExistingId_BeforeTheBindingChecks() {
+		// Arrange
+		_administration.ListUnits(default, default, default, default, default).ReturnsForAnyArgs(
+			JsonDocument.Parse($$"""[{"Id":"{{RoleId}}"}]""").RootElement);
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role exists already");
+		_errors.Should().ContainSingle(message => message.StartsWith("The role ID already exists"),
+			because: "the caller reads the role instead of making a second one");
+		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is checked or bound for an existing role");
+		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
+	}
+
 	[TestCase("update")]
 	[TestCase("delete")]
 	[TestCase("add-member")]
@@ -172,7 +194,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 
 		// Assert
 		exitCode.Should().Be(1, because: "only a created role is bound");
-		_errors.Should().ContainSingle(message => message == "package applies only to create.",
+		_errors.Should().ContainSingle(message => message == "--package applies only to create.",
 			because: "the caller is told which action takes it");
 		_administration.ReceivedCalls().Should().BeEmpty(because: "nothing is read or written");
 		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
@@ -222,6 +244,8 @@ public sealed class ManageRoleToolPackageTests : BaseClioModuleTests {
 	public void Manage_ShouldMapPackage(string package) {
 		// Arrange
 		ManageRoleOptions captured = null;
+		_administration.ListUnits(default, default, default, default, default).ReturnsForAnyArgs(
+			JsonDocument.Parse("[]").RootElement);
 		_resolver.Resolve<ManageRoleCommand>(Arg.Do<EnvironmentOptions>(options => captured = (ManageRoleOptions)options))
 			.Returns(Container.GetRequiredService<ManageRoleCommand>());
 

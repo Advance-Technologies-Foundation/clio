@@ -86,7 +86,7 @@ public sealed record ManageRoleArgs {
 	[JsonPropertyName("functional-id"), Description("Functional role GUID to associate.")]
 	public Guid FunctionalId { get; init; }
 	/// <summary>Package that receives a created functional role.</summary>
-	[JsonPropertyName("package"), Description("create only: bind the new functional role (type 6) into this package (the app's), so it installs with the app and its rights and workplace grants can be bound. Checked before the role is created.")]
+	[JsonPropertyName("package"), Description("create only: also bind the new functional role (type 6) into this package (the app's), so it installs with the app and the rows that name it can be bound. Checked before the role is created.")]
 	public string Package { get; init; }
 	/// <summary>Read effective memberships.</summary>
 	[JsonPropertyName("effective"), Description("Read effective memberships.")]
