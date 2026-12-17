@@ -21,6 +21,8 @@ internal sealed class UnixConfinedFolderCleaner : IConfinedFolderCleaner {
 				Unlink(target, file, 0);
 			}
 		}
+		// No Unix call removes a folder through its own descriptor, and comparing identities first would leave a gap
+		// before the removal. The call takes an empty folder only and refuses a link, so no content can be lost.
 		Unlink(parent, name, Interop.RemoveDirectory);
 	}
 

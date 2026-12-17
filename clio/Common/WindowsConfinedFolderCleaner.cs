@@ -27,14 +27,13 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 	public void EmptyAndRemove(string root, string folder, Func<string, bool> isOwnFile) {
 		string[] components = ConfinedFolderCleaner.ComponentsBelow(root, folder);
 		using SafeFileHandle parent = OpenParent(root, components);
-		string name = components[^1];
-		using (SafeFileHandle target = OpenFolder(parent, name, ListDirectory)) {
-			foreach (string file in ConfinedFolderCleaner.OwnFileNames(folder, isOwnFile)) {
-				using SafeFileHandle entry = OpenRelative(target, file, Delete, NonDirectoryFile);
-				DeleteByHandle(entry, file);
-			}
+		using SafeFileHandle target = OpenFolder(parent, components[^1], ListDirectory);
+		foreach (string file in ConfinedFolderCleaner.OwnFileNames(folder, isOwnFile)) {
+			using SafeFileHandle entry = OpenRelative(target, file, Delete, NonDirectoryFile);
+			DeleteByHandle(entry, file);
 		}
-		using SafeFileHandle emptied = OpenFolder(parent, name, Delete);
+		// Delete access is asked for only here: a process working in the folder refuses it, and the files can go anyway.
+		using SafeFileHandle emptied = OpenFolder(target, SameFolder, Delete);
 		DeleteByHandle(emptied, folder);
 	}
 
@@ -77,7 +76,7 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 			return handle;
 		}
 		handle.Dispose();
-		throw new IOException($"'{name}' is a symbolic link or a junction, or could not be inspected; refusing to continue.");
+		throw new IOException($"'{(name == SameFolder ? "the emptied folder" : name)}' is a symbolic link or a junction, or could not be inspected; refusing to continue.");
 	}
 
 	private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint kind) {
@@ -126,6 +125,9 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 		}
 		throw new IOException($"could not delete '{name}' (error {error}).");
 	}
+
+	/// <summary>An empty name relative to a handle opens the very folder the handle belongs to.</summary>
+	private const string SameFolder = "";
 
 	private const uint ListDirectory = 0x00000001;
 	private const uint ReadAttributes = 0x00000080;

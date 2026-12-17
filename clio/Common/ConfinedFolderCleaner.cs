@@ -14,6 +14,11 @@ namespace Clio.Common;
 /// before it is opened is refused; swapped afterwards, the delete still reaches the folder that was opened. That is
 /// the folder clio filled, even if it was moved away meanwhile, and never the one a link points at.
 /// <para>
+/// One step is weaker on Unix: it can remove a folder only by its name in the folder above. An empty folder that took
+/// the name after the files were deleted is removed instead of the emptied one; one that holds anything stays, and so
+/// does a link.
+/// </para>
+/// <para>
 /// Unlike <see cref="IConfinedFileAccess"/>, the root itself may be, or be reached through, a link: it is where the
 /// caller pointed. Only what lies below it is checked.
 /// </para>

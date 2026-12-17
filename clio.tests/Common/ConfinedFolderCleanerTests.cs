@@ -166,9 +166,12 @@ public sealed class ConfinedFolderCleanerTests {
 			// A swapped ancestor leaves the open parent folder intact, so the removal still succeeds there.
 			Exception thrown = Record(act);
 			renameRefused.Should().BeNull(because: "the swap has to happen between the open and the delete");
-			(thrown is not null).Should().Be(swapped == folder,
-				because: $"only a link at the folder's own name stops its removal: {thrown}");
-			Directory.EnumerateFiles(moved, OwnFile, SearchOption.AllDirectories).Should().BeEmpty(
+			(thrown is not null).Should().Be(swapped == folder && !OperatingSystem.IsWindows(),
+				because: $"only Unix removes the folder by its name, and only a link at that name stops it: {thrown}");
+			string[] leftBehind = Directory.Exists(moved)
+				? Directory.GetFiles(moved, OwnFile, SearchOption.AllDirectories)
+				: [];
+			leftBehind.Should().BeEmpty(
 				because: "clio deletes its own file in the folder it opened, wherever that folder was moved");
 		} else {
 			act.Should().NotThrow(because: "the folder stayed where it was");
@@ -188,15 +191,81 @@ public sealed class ConfinedFolderCleanerTests {
 		Directory.CreateDirectory(emptyOutside);
 
 		// Act
-		Action act = () => _cleaner.EmptyAndRemove(_root, folder, name => {
+		Record(() => _cleaner.EmptyAndRemove(_root, folder, name => {
 			Directory.Move(folder, Path.Combine(_sandbox, "moved"));
 			DirectoryLink.Create(folder, emptyOutside);
+			return IsOwnFile(name);
+		}));
+
+		// Assert
+		new DirectoryInfo(folder).LinkTarget.Should().NotBeNull(because: "the link that took the name is not clio's");
+		Directory.Exists(emptyOutside).Should().BeTrue(because: "an empty folder behind the link is not clio's");
+	}
+
+	[Test]
+	[Description("The folder replaced by another folder that holds a file before the folder itself is removed: the replacement stays.")]
+	public void EmptyAndRemove_ShouldKeepTheReplacement_WhenAnotherFolderWithAFileTakesTheName() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		string replacementFile = Path.Combine(folder, OwnFile);
+
+		// Act
+		Record(() => _cleaner.EmptyAndRemove(_root, folder, name => {
+			Directory.Move(folder, Path.Combine(_sandbox, "moved"));
+			Directory.CreateDirectory(folder);
+			File.WriteAllText(replacementFile, "replacement");
+			return IsOwnFile(name);
+		}));
+
+		// Assert
+		File.ReadAllText(replacementFile).Should().Be("replacement",
+			because: "the delete reaches only the folder that was opened, even when a file has the same name");
+	}
+
+	[Test]
+	[Platform("Win")]
+	[Description("The folder replaced by an empty folder before the folder itself is removed: Windows removes the opened folder through its handle and the replacement stays. Unix removes a folder only by name, so there an empty replacement goes.")]
+	public void EmptyAndRemove_ShouldRemoveTheOpenedFolder_WhenAnEmptyFolderTakesItsName() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		string moved = Path.Combine(_sandbox, "moved");
+
+		// Act
+		_cleaner.EmptyAndRemove(_root, folder, name => {
+			Directory.Move(folder, moved);
+			Directory.CreateDirectory(folder);
 			return IsOwnFile(name);
 		});
 
 		// Assert
-		act.Should().Throw<IOException>(because: "the name leads to a link by the time the folder is removed");
-		Directory.Exists(emptyOutside).Should().BeTrue(because: "an empty folder behind the link is not clio's");
+		Directory.Exists(folder).Should().BeTrue(because: "clio never opened the folder that took the name");
+		Directory.Exists(moved).Should().BeFalse(because: "the folder clio opened and emptied is the one to remove");
+	}
+
+	[Test]
+	[Platform("Win")]
+	[Description("A process that works in the folder blocks its removal, but the files in it are still deleted.")]
+	public void EmptyAndRemove_ShouldStillDeleteTheFiles_WhenTheFolderIsHeldOpenWithoutDeleteSharing() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		using System.Diagnostics.Process holder = System.Diagnostics.Process.Start(
+			new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c echo ready& pause") {
+				WorkingDirectory = folder, RedirectStandardInput = true, RedirectStandardOutput = true,
+				UseShellExecute = false
+			});
+		holder!.StandardOutput.ReadLine();
+
+		try {
+			// Act
+			Action act = () => _cleaner.EmptyAndRemove(_root, folder, IsOwnFile);
+
+			// Assert
+			act.Should().Throw<IOException>(because: "the working directory of a process cannot be removed");
+			File.Exists(Path.Combine(folder, OwnFile)).Should().BeFalse(because: "only the folder itself is held");
+		} finally {
+			holder.StandardInput.Close();
+			holder.WaitForExit();
+		}
 	}
 
 	[Test]
