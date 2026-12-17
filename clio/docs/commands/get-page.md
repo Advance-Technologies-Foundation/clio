@@ -77,9 +77,10 @@ lock states cost one SysPackage query.
 > **Network shares keep the old directories (Windows).** When the output directory is on a
 > network share, get-page still writes the page files but does not delete the directories it
 > moved aside: a link swapped in on a share could redirect the delete. Each repeated call
-> leaves one more `.clio-pages/.old-{schema-name}-<id>/`, and an interrupted call may leave
-> `.clio-pages/.staging/{schema-name}/<id>/`. Delete them by hand when no clio command is
-> running.
+> leaves one more `.clio-pages/.old-{schema-name}-<id>/`, and a failed or interrupted call may
+> leave `.clio-pages/.staging/{schema-name}/<id>/`. Delete them by hand when no clio command is
+> running, after checking that they hold nothing you need: files you added to the page directory
+> end up there too.
 >
 > **No links below the output directory.** get-page, update-page and sync-pages refuse a
 > symbolic link, junction or other reparse point at `.clio-pages`, `.staging`, `.locks`, the

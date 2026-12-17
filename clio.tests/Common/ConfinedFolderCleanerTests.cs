@@ -148,6 +148,7 @@ public sealed class ConfinedFolderCleanerTests {
 		string target = Path.Combine(_outside, relativeSwapped.Replace('/', Path.DirectorySeparatorChar));
 		string moved = Path.Combine(_sandbox, "moved");
 		bool canSwap = !OperatingSystem.IsWindows() || swapped == folder;
+		bool didSwap = false;
 		Exception renameRefused = null;
 
 		// Act
@@ -155,6 +156,7 @@ public sealed class ConfinedFolderCleanerTests {
 			try {
 				Directory.Move(swapped, moved);
 				DirectoryLink.Create(swapped, target);
+				didSwap = true;
 			} catch (IOException exception) {
 				renameRefused = exception;
 			}
@@ -165,14 +167,15 @@ public sealed class ConfinedFolderCleanerTests {
 		if (canSwap) {
 			// A swapped ancestor leaves the open parent folder intact, so the removal still succeeds there.
 			Exception thrown = Record(act);
-			renameRefused.Should().BeNull(because: "the swap has to happen between the open and the delete");
+			didSwap.Should().BeTrue(because: $"the swap has to happen between the open and the delete: {renameRefused}");
 			(thrown is not null).Should().Be(swapped == folder && !OperatingSystem.IsWindows(),
 				because: $"only Unix removes the folder by its name, and only a link at that name stops it: {thrown}");
-			string[] leftBehind = Directory.Exists(moved)
-				? Directory.GetFiles(moved, OwnFile, SearchOption.AllDirectories)
-				: [];
-			leftBehind.Should().BeEmpty(
-				because: "clio deletes its own file in the folder it opened, wherever that folder was moved");
+			Directory.Exists(moved).Should().Be(!OperatingSystem.IsWindows(),
+				because: "Windows removes the opened folder itself, wherever it was moved; Unix only empties it");
+			if (Directory.Exists(moved)) {
+				Directory.EnumerateFiles(moved, OwnFile, SearchOption.AllDirectories).Should().BeEmpty(
+					because: "clio deletes its own file in the folder it opened, wherever that folder was moved");
+			}
 		} else {
 			act.Should().NotThrow(because: "the folder stayed where it was");
 			renameRefused.Should().NotBeNull(because: "the open handles below the folder block its rename");

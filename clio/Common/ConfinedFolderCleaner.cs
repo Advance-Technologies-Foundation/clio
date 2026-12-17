@@ -14,9 +14,9 @@ namespace Clio.Common;
 /// before it is opened is refused; swapped afterwards, the delete still reaches the folder that was opened. That is
 /// the folder clio filled, even if it was moved away meanwhile, and never the one a link points at.
 /// <para>
-/// One step is weaker on Unix: it can remove a folder only by its name in the folder above. An empty folder that took
-/// the name after the files were deleted is removed instead of the emptied one; one that holds anything stays, and so
-/// does a link.
+/// One step is weaker on Linux and macOS: they can remove a folder only by its name in the folder above. An empty
+/// folder that took the name after the folder was opened is removed instead of the emptied one. A folder that holds
+/// files stays, and so does a link.
 /// </para>
 /// <para>
 /// Unlike <see cref="IConfinedFileAccess"/>, the root itself may be, or be reached through, a link: it is where the
@@ -41,7 +41,7 @@ public interface IConfinedFolderCleaner {
 }
 
 /// <inheritdoc cref="IConfinedFolderCleaner"/>
-/// <remarks>Dispatches to the platform implementation; the two differ in mechanism, not in contract.</remarks>
+/// <remarks>Dispatches to the platform implementation; the two differ in mechanism and in the one step described there.</remarks>
 public sealed class ConfinedFolderCleaner : IConfinedFolderCleaner {
 
 	private readonly IConfinedFolderCleaner _platform = CreatePlatformCleaner();

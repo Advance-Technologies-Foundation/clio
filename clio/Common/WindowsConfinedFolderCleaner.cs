@@ -76,8 +76,10 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 			return handle;
 		}
 		handle.Dispose();
-		throw new IOException($"'{(name == SameFolder ? "the emptied folder" : name)}' is a symbolic link or a junction, or could not be inspected; refusing to continue.");
+		throw new IOException($"{DisplayName(name)} is a symbolic link or a junction, or could not be inspected; refusing to continue.");
 	}
+
+	private static string DisplayName(string name) => name == SameFolder ? "the emptied folder" : $"'{name}'";
 
 	private static SafeFileHandle OpenRelative(SafeFileHandle parent, string name, uint access, uint kind) {
 		IntPtr buffer = Marshal.StringToHGlobalUni(name);
@@ -97,7 +99,7 @@ internal sealed class WindowsConfinedFolderCleaner : IConfinedFolderCleaner {
 				kind | OpenReparsePoint | SynchronousIoNonAlert, IntPtr.Zero, 0);
 			if (status < 0) {
 				handle.Dispose();
-				throw new IOException($"could not open '{name}' relative to its folder (status 0x{status:X8}).");
+				throw new IOException($"could not open {DisplayName(name)} relative to its folder (status 0x{status:X8}).");
 			}
 			return handle;
 		}

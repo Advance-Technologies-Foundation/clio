@@ -15,6 +15,10 @@ the volume of the root handle (`FileFsDeviceInformation`, `FILE_REMOTE_DEVICE`) 
 The client rebuilds the full path and the server resolves it from the start. `FILE_OPEN_REPARSE_POINT` protects
 the last component only, so a junction higher up is followed.
 
+**Not covered** — `UnixConfinedFolderCleaner` has no such check. The protocol is the same for an SMB mount on Linux
+and macOS, so a folder swapped on the server, past the local mount, may redirect a delete there too. This follows
+from the protocol and was not reproduced.
+
 **What breaks if you ignore it** — a folder moved away and replaced by a junction after it was opened sends the
 delete outside the output directory, and every call reports success.
 `ConfinedFolderCleanerTests.EmptyAndRemove_ShouldRefuseAndDeleteNothing_WhenTheRootIsOnANetworkShare` does this
