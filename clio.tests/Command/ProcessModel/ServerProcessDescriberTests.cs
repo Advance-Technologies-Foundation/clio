@@ -1465,6 +1465,47 @@ public sealed class ServerProcessDescriberTests {
 			because: "a null block serializes away instead of appearing on every element of every other kind");
 	}
 
+	[Test]
+	[Description("Deserializes an event sub-process's read-only eventSubProcess member - its nested elements with the message or signal name and the flows between them by nested name - and forwards it verbatim, an undeclared member included.")]
+	public void Describe_ShouldReadTheEventSubProcessMember_WhenServerReportsIt() {
+		// Arrange
+		const string block = "{\"elements\":[{\"name\":\"MsgStart\",\"type\":\"ProcessSchemaStartMessageEvent\","
+			+ "\"caption\":\"Enrich request\",\"message\":\"Enrich\"},{\"name\":\"Reply\","
+			+ "\"type\":\"ProcessSchemaIntermediateThrowMessageEvent\",\"buildType\":\"messagethrow\","
+			+ "\"message\":\"Enriched\",\"futureNestedFact\":1},{\"name\":\"Ping\","
+			+ "\"type\":\"ProcessSchemaIntermediateThrowSignalEvent\",\"buildType\":\"signalthrow\",\"signal\":\"UsrPing\"}],"
+			+ "\"flows\":[{\"name\":\"SequenceFlow3\",\"source\":\"MsgStart\",\"target\":\"Reply\"}]}";
+		IApplicationClient client = ClientReturning("{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000021\",\"name\":\"EventSubProcess1\","
+			+ $"\"type\":\"ProcessSchemaEventSubProcess\",\"eventSubProcess\":{block},\"parameters\":[]}}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonNode forwarded = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!["eventSubProcess"];
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		DescribedElement element = result.Value.Elements[0];
+		element.AdditionalData.Should().BeNull(because: "eventSubProcess is a declared member, not element-level overflow");
+		DescribedEventSubProcess inside = element.EventSubProcess;
+		inside.Elements.Select(nested => nested.Name).Should().Equal(["MsgStart", "Reply", "Ping"],
+			because: "the nested elements read back in the order the server sent them");
+		inside.Elements[0].Message.Should().Be("Enrich", because: "the message start names its message");
+		inside.Elements[0].Caption.Should().Be("Enrich request", because: "the nested caption reads back");
+		inside.Elements[0].BuildType.Should().BeNull(because: "a message start has no build token");
+		inside.Elements[1].BuildType.Should().Be("messagethrow", because: "a nested throw reads back its build token");
+		inside.Elements[2].Signal.Should().Be("UsrPing", because: "a custom signal throw names its signal");
+		inside.Flows.Should().ContainSingle(because: "the sub-process has one nested flow")
+			.Which.Should().Match<DescribedNestedFlow>(flow => flow.Source == "MsgStart" && flow.Target == "Reply",
+				because: "nested flow endpoints are nested element names");
+		JsonNode.DeepEquals(forwarded, JsonNode.Parse(block)).Should().BeTrue(
+			because: "the block must reach the caller exactly as the server sent it, but came out as "
+				+ forwarded?.ToJsonString());
+	}
+
 	// A Timer start's block as the server describes it (ENG-91849): a third-Wednesday month schedule with a window, its
 	// stored cron and the scheduler state, with an undeclared key on the block, on the weekday and on the state.
 	private const string TimerBlock =

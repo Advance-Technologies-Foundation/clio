@@ -25,9 +25,10 @@ internal static class IntermediateEventsE2ESupport {
 
 	/// <summary>
 	/// The CrtProcessBuilder the cases run against: the create and modify floor this clio enforces, the first cut that
-	/// builds the five intermediate events. Below it every case is Ignored, because clio refuses create and modify there.
+	/// renames a caption in place and reports the inside of an event sub-process (1.6.6.274 built the five intermediate
+	/// events first). Below it every case is Ignored, because clio refuses create and modify there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.274";
+	internal const string MinimumPackageVersion = "1.6.6.275";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Intermediate events";

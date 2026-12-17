@@ -129,6 +129,9 @@ public static class ModifyBusinessProcessPrompt {
 		 `end`, `timeZone` and `repeatOnMisfire` change one by one, but a change of kind clears a `start`/`end` you
 		 do not resend; a timer runs the process unattended, so save one only after the user confirms its
 		 schedule), and `setElement` changes element-level fields in place —
+		 `caption` renames a top-level element in the caller's language and keeps its code name, UId and parked runs
+		 (the same caption sent back is no change; text empty once trimmed and stripped of the characters a caption
+		 cannot store is refused, because an element always has a caption),
 		 `useBackgroundMode` on an element kind that offers it (it takes effect only on a start event and an
 		 element that waits — `process-element-catalog`), a `sendEmail` element's `email` block, where the fields you
 		 pass (`mode`, `sender`, `subject`, `body`, `importance`, `ignoreErrors`, `performer`) replace the current

@@ -574,7 +574,7 @@ public sealed class ProcessBlockKeyCheckTests {
 		string operations = """
 			[
 			  { "op": "addElement", "element": { "name": "Mail", "type": "sendEmail", "email": { "to": [ { "value": "a@b.c", "name": "A" } ] } } },
-			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "caption": "New" } }
+			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "lane": "Lane2" } }
 			]
 			""";
 
@@ -584,8 +584,45 @@ public sealed class ProcessBlockKeyCheckTests {
 		// Assert
 		result.Error.Should().Contain("'element.email.to[0].name' is not a key of the 'recipient' block. Accepted",
 			because: "a recipient's name is not the element's name, so no element-level pointer is given");
-		result.Error.Should().Contain("'elementUpdate.caption' is not a key of the 'elementUpdate' block - 'caption' is set when the element is added",
+		result.Error.Should().Contain("'elementUpdate.lane' is not a key of the 'elementUpdate' block - 'lane' is set when the element is added",
 			because: "setElement cannot change an element-level key and says so");
+		result.Error.Should().Contain("elementUpdate carries caption, useBackgroundMode and the configuration blocks only",
+			because: "the pointer names what setElement does change, the caption among it");
+	}
+
+	[Test]
+	[Description("setElement takes a caption under elementUpdate: the element is renamed in place, so the key is not refused.")]
+	public void Check_Should_AcceptCaption_UnderElementUpdate() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "Wait for the reply" } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "caption is a key of elementUpdate");
+		result.IgnoredReadBacks.Should().BeEmpty(because: "caption is written, not a read-back field");
+	}
+
+	[Test]
+	[Description("A described event sub-process fed back into addElement reports its read-only eventSubProcess member as ignored instead of refusing it.")]
+	public void Check_Should_TolerateEventSubProcess_AsReadBack() {
+		// Arrange
+		string operations = """
+			[ { "op": "addElement", "element": { "name": "Sub1", "type": "ProcessSchemaEventSubProcess",
+			    "eventSubProcess": { "elements": [ { "name": "MsgStart", "type": "ProcessSchemaStartMessageEvent",
+			      "message": "Reply" } ], "flows": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "eventSubProcess is a describe-only member, ignored rather than refused");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("element.eventSubProcess", because: "the ignored member is named");
 	}
 
 	[Test]

@@ -390,6 +390,104 @@ public sealed class IntermediateEventsToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-11: setElement renames a timerWait's caption in place: describe reports the new caption, trimmed, with the element's name and UId unchanged. The same caption sent again beside a block change is no change to it. An empty caption, and one made only of characters a caption cannot store, are each refused naming the element, and the caption stays.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("modify-business-process renames an element's caption in place")]
+	[AllureDescription("Renames a timerWait's caption with setElement, sends it again beside a block change, and checks the two empty-caption refusals.")]
+	public async Task ModifyBusinessProcess_Should_RenameACaptionInPlace() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("Caption");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 1, "unit": "hours" }"""))]),
+				"the process whose wait is renamed");
+			string? waitUId = Text(Element(await DescribeGraphAsync(context, processName), "Wait1"), "uid");
+
+			// Act
+			CallToolResult renamed = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "  Wait for the reply  " } } ]
+				""");
+			JsonObject afterRename = Element(await DescribeGraphAsync(context, processName), "Wait1");
+			CallToolResult resent = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "Wait for the reply",
+				    "timerWait": { "value": 2, "unit": "hours" } } } ]
+				""");
+			CallToolResult empty = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "   " } } ]
+				""");
+			CallToolResult unstorable = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "\u0001\uFFFF" } } ]
+				""");
+
+			// Assert
+			ShouldHaveLanded(renamed, "setElement renames a caption in place");
+			Text(afterRename, "caption").Should().Be("Wait for the reply", because: "the caption is stored trimmed");
+			Text(afterRename, "uid").Should().Be(waitUId, because: "a rename in place keeps the element");
+			ShouldHaveLanded(resent, "the same caption beside a block change is an ordinary setElement");
+			JsonObject final = Element(await DescribeGraphAsync(context, processName), "Wait1");
+			Text(final, "caption").Should().Be("Wait for the reply", because: "the same caption sent again keeps it");
+			Block(final, "timerWait")["value"]!.GetValue<int>().Should().Be(7200, because: "the block change beside it landed");
+			ShouldBeRefused(empty, "an element always has a caption");
+			LogText(empty).Should().Contain("'setElement' on 'Wait1': 'caption' is empty. An element always has a caption",
+				because: "the refusal names the element and says what is wrong");
+			ShouldBeRefused(unstorable, "a caption made only of characters a caption cannot store is empty once stored");
+			LogText(unstorable).Should().Contain(
+				"'setElement' on 'Wait1': 'caption' is empty once the characters a caption cannot store are removed",
+				because: "the refusal says the text is empty after the filter, not that it was empty");
+			Text(final, "uid").Should().Be(waitUId, because: "nothing in the sequence replaced the element");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	#endregion
+
+	#region Methods: Tests - event sub-process read-back
+
+	[Test]
+	[Description("TC-I-12: describe of a process holding an event sub-process drawn in the designer reports its inside as the read-only eventSubProcess block: nested elements, a message start among them naming its message, and flows whose ends are nested element names. No top-level flow touches a nested element. Reads the process named by McpE2E:Sandbox:EventSubProcessProcessCode and changes nothing; Ignored while that setting is blank.")]
+	[AllureTag(DescribeProcessTool.ToolName)]
+	[AllureName("describe-business-process reports the inside of an event sub-process")]
+	[AllureDescription("Reads a designer-built process with an event sub-process and checks the nested elements and flows.")]
+	public async Task DescribeBusinessProcess_Should_ReportTheInsideOfAnEventSubProcess() {
+		// Arrange
+		string? processCode = TestConfiguration.Load().Sandbox.EventSubProcessProcessCode;
+		if (string.IsNullOrWhiteSpace(processCode)) {
+			Assert.Ignore("McpE2E:Sandbox:EventSubProcessProcessCode is blank; set it to a process holding an event "
+				+ "sub-process drawn in the designer (a message start inside it) to run this case.");
+			return;
+		}
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+
+		// Act
+		JsonObject graph = await DescribeGraphAsync(context, processCode);
+
+		// Assert
+		List<JsonObject> topLevel = [.. (graph["elements"] as JsonArray ?? []).OfType<JsonObject>()];
+		List<JsonObject> frames = [.. topLevel.Where(element => element["eventSubProcess"] is JsonObject)];
+		frames.Should().NotBeEmpty(because: "the fixture holds an event sub-process");
+		JsonObject frame = frames[0];
+		JsonObject inside = Block(frame, "eventSubProcess");
+		List<JsonObject> nested = [.. (inside["elements"] as JsonArray ?? []).OfType<JsonObject>()];
+		nested.Should().NotBeEmpty(because: "the frame holds the elements drawn inside it");
+		nested.Should().Contain(element => Text(element, "type") == "ProcessSchemaStartMessageEvent"
+			&& !string.IsNullOrWhiteSpace(Text(element, "message")),
+			because: "the fixture's message start names the message it starts on");
+		HashSet<string?> names = [.. nested.Select(element => Text(element, "name"))];
+		List<JsonObject> innerFlows = [.. (inside["flows"] as JsonArray ?? []).OfType<JsonObject>()];
+		innerFlows.Should().NotBeEmpty(because: "the fixture has at least one flow inside the frame");
+		innerFlows.Should().OnlyContain(flow => names.Contains(Text(flow, "source")) && names.Contains(Text(flow, "target")),
+			because: "a nested flow's ends are nested element names, not bare UIds");
+		Flows(graph).Should().NotContain(flow => names.Contains(flow.Source) || names.Contains(flow.Target),
+			because: "a flow inside the frame is reported under it, not in the top-level flows");
+		HashSet<string?> topLevelNames = [.. topLevel.Select(element => Text(element, "name"))];
+		Flows(graph).Should().OnlyContain(flow => topLevelNames.Contains(flow.Source) && topLevelNames.Contains(flow.Target),
+			because: "every top-level flow joins top-level elements; an inner flow once sat here with bare UIds as ends");
+	}
+
 	#endregion
 
 	#region Methods: Tests - validation

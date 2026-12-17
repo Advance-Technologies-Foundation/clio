@@ -325,9 +325,12 @@ namespace Clio.Command;
 // messageWait and messageThrow element types and their blocks. An older server refuses them as undeclared keys or
 // unsupported types, in a message that does not say an update cures it; the literal turns that into the install hint
 // before anything is sent. This cut includes 1.6.6.272 (master bundles it).
+// Raised to 1.6.6.275 by ENG-92722 with modify, which advertises setElement's in-place caption: an older server refuses
+// elementUpdate.caption as an undeclared key, in a message that does not say an update cures it. Create advertises
+// nothing new at 1.6.6.275; it moves so the three process write commands keep one floor and one install hint.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.274",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.275",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

@@ -104,7 +104,9 @@ namespace Clio.Command;
 // setElement; the rationale is on CreateBusinessProcessOptions.
 // Raised to 1.6.6.274 by ENG-92722 for the five intermediate event element types and their blocks on addElement /
 // setElement; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.274",
+// Raised to 1.6.6.275 by ENG-92722 for setElement's elementUpdate.caption; the rationale is on
+// CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.275",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>

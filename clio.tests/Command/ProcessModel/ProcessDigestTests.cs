@@ -272,6 +272,39 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("An event sub-process element in the summary carries the count of its nested elements, so its frame does not read as empty; an element with no nested block carries no count.")]
+	public void BuildSummary_ShouldCountNestedElements_OfAnEventSubProcess() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement {
+					Name = "EventSubProcess1", Type = "ProcessSchemaEventSubProcess",
+					EventSubProcess = new DescribedEventSubProcess {
+						Elements = [
+							new DescribedNestedElement { Name = "MsgStart", Type = "ProcessSchemaStartMessageEvent", Message = "Enrich" },
+							new DescribedNestedElement { Name = "Reply", BuildType = "messagethrow", Message = "Enriched" }
+						],
+						Flows = [ new DescribedNestedFlow { Name = "SequenceFlow3", Source = "MsgStart", Target = "Reply" } ]
+					}
+				}
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		JsonArray elements = summary["elements"]!.AsArray();
+		elements[1]!["nested"]!.GetValue<int>().Should().Be(2, because: "the sub-process holds two nested elements");
+		elements[0]!.AsObject().ContainsKey("nested").Should().BeFalse(
+			because: "an element without an event sub-process block carries no count");
+	}
+
+	[Test]
 	[Description("A process with no timer start carries no startTimers list in its summary (TC-U-10, negative case).")]
 	public void BuildSummary_ShouldOmitStartTimers_WhenTheProcessHasNoTimerStart() {
 		// Arrange

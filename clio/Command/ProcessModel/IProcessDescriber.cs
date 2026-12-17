@@ -954,6 +954,17 @@ public sealed class DescribedElement {
 	public DescribedIntermediateEventName MessageThrow { get; set; }
 
 	/// <summary>
+	/// For an event sub-process (<c>ProcessSchemaEventSubProcess</c>): what is drawn inside its frame - the nested
+	/// elements and the flows between them, by nested element name. <c>null</c> for every other element and on a server
+	/// that predates the member (CrtProcessBuilder 1.6.6.275); an older server lists the nested flows in the top-level
+	/// <see cref="DescribeProcessResult.Flows"/> with bare UIds as endpoints instead.
+	/// <para>Read-only: no build or modify operation writes the inside of an event sub-process, so the member draws a
+	/// warning when a described element is sent back. See <see cref="DescribedEventSubProcess"/>.</para>
+	/// </summary>
+	[JsonPropertyName("eventSubProcess")]
+	public DescribedEventSubProcess EventSubProcess { get; set; }
+
+	/// <summary>
 	/// Captures every other field the server reports on an element so the description round-trips losslessly:
 	/// a newer <c>CrtProcessBuilder</c> reporting a block this build does not declare reaches the command output
 	/// verbatim instead of being discarded without a trace.
@@ -3286,6 +3297,76 @@ public sealed class DescribedIntermediateEventName {
 	/// Anything the server reports inside this block that this model does not declare, so a field a later
 	/// CrtProcessBuilder adds reaches the caller instead of being dropped on re-serialization.
 	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>
+/// The inside of an event sub-process, read-only (ENG-92722). Mirrors the server's <c>DescribeEventSubProcessInfo</c>.
+/// </summary>
+public sealed class DescribedEventSubProcess {
+
+	/// <summary>The elements drawn inside the frame: its start event and what follows it.</summary>
+	[JsonPropertyName("elements")]
+	public List<DescribedNestedElement> Elements { get; set; }
+
+	/// <summary>The flows between nested elements; their endpoints are nested element names.</summary>
+	[JsonPropertyName("flows")]
+	public List<DescribedNestedFlow> Flows { get; set; }
+
+	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>One element inside an event sub-process, as describe reports it.</summary>
+public sealed class DescribedNestedElement {
+
+	/// <summary>The nested element's name, which the nested flows reference.</summary>
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+
+	/// <summary>Runtime class name (for example <c>ProcessSchemaStartMessageEvent</c>).</summary>
+	[JsonPropertyName("type")]
+	public string Type { get; set; }
+
+	/// <summary>The build token of the element kind when one exists; absent otherwise.</summary>
+	[JsonPropertyName("buildType")]
+	public string BuildType { get; set; }
+
+	/// <summary>Localized caption.</summary>
+	[JsonPropertyName("caption")]
+	public string Caption { get; set; }
+
+	/// <summary>For a message start, throw or catch: the message name. Absent for other elements.</summary>
+	[JsonPropertyName("message")]
+	public string Message { get; set; }
+
+	/// <summary>For a custom signal start, throw or catch: the signal name. Absent for other elements.</summary>
+	[JsonPropertyName("signal")]
+	public string Signal { get; set; }
+
+	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> AdditionalData { get; set; }
+}
+
+/// <summary>One flow inside an event sub-process.</summary>
+public sealed class DescribedNestedFlow {
+
+	/// <summary>The flow's name.</summary>
+	[JsonPropertyName("name")]
+	public string Name { get; set; }
+
+	/// <summary>The nested element the flow leaves.</summary>
+	[JsonPropertyName("source")]
+	public string Source { get; set; }
+
+	/// <summary>The nested element the flow enters.</summary>
+	[JsonPropertyName("target")]
+	public string Target { get; set; }
+
+	/// <summary>Members a later CrtProcessBuilder adds, kept verbatim.</summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement> AdditionalData { get; set; }
 }

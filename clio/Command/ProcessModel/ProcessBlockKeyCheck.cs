@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.274 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.275 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.274 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.275 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -509,7 +509,8 @@ internal static class ProcessBlockKeyCheck {
 	internal static readonly KeySet Element = WithBlocks(new KeySet("ProcessElementDescriptor", ElementKey,
 			"DescribeProcessElement",
 			$"name type userTaskName caption {Signal} {Timer} lane useBackgroundMode {Filter} {BlockKeys}",
-			"uid buildType managerItemUId position size filterDecodedCompletely deprecated writesConnectionsAtRuntime",
+			"uid buildType managerItemUId position size filterDecodedCompletely deprecated writesConnectionsAtRuntime "
+			+ "eventSubProcess",
 			PointerMap(
 				("parameters", "an element's inputs are bound through the descriptor's top-level 'mappings' "
 					+ "(modify-business-process: an addMapping operation)"),
@@ -522,7 +523,7 @@ internal static class ProcessBlockKeyCheck {
 
 	/// <summary>The <c>elementUpdate</c> of a <c>setElement</c> operation.</summary>
 	internal static readonly KeySet ElementUpdate = WithBlocks(new KeySet("ProcessElementUpdateDescriptor",
-		ElementUpdateKey, null, $"useBackgroundMode {BlockKeys}",
+		ElementUpdateKey, null, $"caption useBackgroundMode {BlockKeys}",
 		pointers: PointerMap(
 			(Filter, "a record filter is changed by its own operation: {\"op\":\"setFilter\",\"elementName\":...,"
 				+ "\"filter\":{...}}"),
@@ -1147,7 +1148,7 @@ internal static class ProcessBlockKeyCheck {
 			}
 			if (depth == 0 && set == ElementUpdate && Element.Declares(key)) {
 				return $" - '{key}' is set when the element is added; setElement does not change it (elementUpdate "
-					+ "carries useBackgroundMode and the configuration blocks only)";
+					+ "carries caption, useBackgroundMode and the configuration blocks only)";
 			}
 			// Only a configuration block's own level: the element's filter, signal and timer are not "a block" a key can
 			// be misplaced into (filter.filter must not be told to use the element-level filter it is already in).
