@@ -34,9 +34,9 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[AllureTag(CreateToolName)]
-	[AllureName("create-sub-agent refuses a bad code, an ambiguous type and a product package before writing")]
-	[AllureDescription("Sends three invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
-	[Description("Sends three invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
+	[AllureName("create-sub-agent refuses a bad code, an ambiguous type, a reserved name and a product package before writing")]
+	[AllureDescription("Sends four invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
+	[Description("Sends four invalid creates and verifies each is refused with its reason and that no schema of that code exists afterwards.")]
 	public async Task CreateSubAgent_Should_Refuse_Before_Writing() {
 		// Arrange
 		await using ArrangeContext arrangeContext = await ArrangeAsync(requireDestructiveOptIn: false);
@@ -47,6 +47,8 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			() => CreateAsync(arrangeContext, code[3..], Package, []));
 		SubAgentResult bareText = await AllureApi.Step("Create with a bare Text input",
 			() => CreateAsync(arrangeContext, code, Package, [Parameter("Address", "Text")]));
+		SubAgentResult reserved = await AllureApi.Step("Create with an output the Call Creatio.ai element already has",
+			() => CreateAsync(arrangeContext, code, Package, [], [Parameter("ExecutionStatus", "LongText")]));
 		SubAgentResult product = await AllureApi.Step("Create in a Creatio-maintained package",
 			() => CreateAsync(arrangeContext, code, "CrtCopilot", []));
 		SubAgentResult modifyUnknown = await AllureApi.Step("Change a code nobody uses",
@@ -57,11 +59,13 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 			noPrefix.Success.Should().BeFalse(because: "the code has no schema-name prefix");
 			noPrefix.Error.Should().Contain("prefix", because: "the refusal names the prefix rule");
 			bareText.Error.Should().Contain("ambiguous", because: "a bare Text has two meanings");
+			reserved.Error.Should().Contain("'ExecutionStatus' is reserved",
+				because: "a process could not call a Sub-agent with a parameter the element already has");
 			product.Error.Should().Contain("CrtCopilot", because: "the refusal names the package that is not writable");
 			modifyUnknown.Error.Should().Contain("create-sub-agent", because: "an unknown code points to create");
 		});
 		AllureApi.Step("Assert nothing was written", () =>
-			new[] { noPrefix, bareText, product }.Should().OnlyContain(result => result.SubAgent == null,
+			new[] { noPrefix, bareText, reserved, product }.Should().OnlyContain(result => result.SubAgent == null,
 				because: "every check runs before the first designer call"));
 	}
 
