@@ -25,6 +25,9 @@ internal static class SubAgentDesignSchema {
 	internal const string OutputParametersKey = "outputParameters";
 	internal const string CultureNameKey = "cultureName";
 
+	/// <summary>The JSON structure a Sub-agent answers with instead of outputs; empty when it answers with outputs.</summary>
+	internal const string ResponseFormatJsonSchemaKey = "responseFormatJsonSchema";
+
 	/// <summary>The Sub-agent a design schema describes, captions in the culture given.</summary>
 	internal static SubAgentView ViewOf(JsonObject schema, string culture) {
 		string mode = schema["mode"]?.ToString();
