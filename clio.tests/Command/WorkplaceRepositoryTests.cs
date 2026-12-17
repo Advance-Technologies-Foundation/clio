@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text;
 using Clio.Command;
 using Clio.Common;
@@ -40,6 +41,105 @@ public sealed class WorkplaceRepositoryTests {
 
 		// Assert
 		id.Should().Be(Guid.Parse(expected), because: "the seeded row exists even when its name is translated");
+	}
+
+	[Test]
+	[Description("A confirmed select without a rows list throws (APD-20804): read as no bindings, it let a move drop the package's My applications bindings while a placement still needed them.")]
+	public void FindBindingNames_ShouldThrow_WhenTheAnswerHasNoRows() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true}""");
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/DataService/Select");
+		WorkplaceRepository repository = new(client, urlBuilder);
+
+		// Act
+		Action act = () => repository.FindBindingNames(Guid.NewGuid(), WorkplacePlacementService.SectionPlacementSchema);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "an answer without rows says nothing about the bindings")
+			.WithMessage("*SysPackageSchemaData*rows*", because: "the message names what could not be read");
+	}
+
+	[TestCase("""{"success":true,"rows":[{"Name":"SysModuleInWorkplace_UsrOrders"},{}]}""")]
+	[TestCase("""{"success":true,"rows":[{"Name":"SysModuleInWorkplace_UsrOrders"},{"Name":null}]}""")]
+	[TestCase("""{"success":true,"rows":[{"Name":"SysModuleInWorkplace_UsrOrders"},{"Name":"  "}]}""")]
+	[Description("The strict list never drops a nameless row: it reports the list incomplete (APD-20804).")]
+	public void ListBindingNames_ShouldReportIncomplete_WhenARowHasNoName(string answer) {
+		// Arrange
+		WorkplaceRepository repository = RepositoryAnswering(answer);
+
+		// Act
+		BindingNameList list = repository.ListBindingNames(Guid.NewGuid(), "SysModuleInWorkplace");
+
+		// Assert
+		list.Names.Should().Equal(["SysModuleInWorkplace_UsrOrders"], because: "the named binding is still listed");
+		list.Incomplete.Should().Contain("without a name", because: "a nameless row may be a binding the caller needs");
+	}
+
+	[Test]
+	[Description("The strict list reports a read that fills the row limit as incomplete, and asks for that limit.")]
+	public void ListBindingNames_ShouldReportIncomplete_WhenTheRowLimitIsReached() {
+		// Arrange
+		string rows = string.Join(",", Enumerable.Range(0, WorkplaceRepository.BindingNameReadLimit)
+			.Select(index => $$"""{"Name":"B{{index}}"}"""));
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success":true,"rows":[{{rows}}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		BindingNameList list = repository.ListBindingNames(Guid.NewGuid(), "SysModuleInWorkplace");
+
+		// Assert
+		list.Incomplete.Should().Contain("limit", because: "a full page may have more rows");
+		client.Received().ExecutePostRequest(Arg.Any<string>(),
+			Arg.Is<string>(body => body.Contains($"\"rowCount\":{WorkplaceRepository.BindingNameReadLimit}")),
+			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A complete strict list has no reason.")]
+	public void ListBindingNames_ShouldBeComplete_WhenEveryRowHasAName() {
+		// Act
+		BindingNameList list = RepositoryAnswering("""{"success":true,"rows":[{"Name":"A"},{"Name":"B"}]}""")
+			.ListBindingNames(Guid.NewGuid(), "SysModuleInWorkplace");
+
+		// Assert
+		list.Incomplete.Should().BeNull(because: "every row was read");
+		list.Names.Should().Equal(["A", "B"], because: "both bindings are listed");
+	}
+
+	private static IServiceUrlBuilder SelectUrl() {
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/DataService/Select");
+		return urlBuilder;
+	}
+
+	private static WorkplaceRepository RepositoryAnswering(string answer) {
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(answer);
+		return new WorkplaceRepository(client, SelectUrl());
+	}
+
+	[Test]
+	[Description("A confirmed select with an empty rows list is no rows.")]
+	public void FindBindingNames_ShouldReturnNone_WhenRowsAreEmpty() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true,"rows":[]}""");
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/DataService/Select");
+		WorkplaceRepository repository = new(client, urlBuilder);
+
+		// Act
+		var names = repository.FindBindingNames(Guid.NewGuid(), WorkplacePlacementService.SectionPlacementSchema);
+
+		// Assert
+		names.Should().BeEmpty(because: "the site answered with no rows");
 	}
 
 	[Test]
