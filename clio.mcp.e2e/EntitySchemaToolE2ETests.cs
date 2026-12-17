@@ -1668,10 +1668,10 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Returns structured schema search results that already include package-name for follow-up MCP calls.")]
+	[Description("Returns structured schema search results that already include package-name and title for follow-up MCP calls.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema returns structured package ownership")]
-	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, and schema-name fields so agents do not need a follow-up list-packages call.")]
+	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, schema-name, and title fields so agents do not need a follow-up list-packages call.")]
 	public async Task FindEntitySchema_Should_Return_Structured_Package_Ownership() {
 		// Arrange
 		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
@@ -1694,6 +1694,44 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& !string.IsNullOrWhiteSpace(result.PackageName)
 				&& result.PackageMaintainer != null,
 			because: "find-entity-schema should return package-name and package-maintainer directly so callers can chain follow-up MCP requests without list-packages");
+		results.Should().Contain(result =>
+				string.Equals(result.SchemaName, "Contact", StringComparison.OrdinalIgnoreCase)
+				&& !string.IsNullOrWhiteSpace(result.Title),
+			because: "the search must return the object's title, so callers do not need get-entity-schema-properties for it");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("The search and both properties tools read titles in the same culture over the real MCP server.")]
+	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Entity schema tools agree on titles")]
+	[AllureDescription("Reads the Contact title with find-entity-schema and get-entity-schema-properties, and the Contact.Name column title with both properties tools, each for the CrtCoreBase layer, and verifies that the titles are equal.")]
+	public async Task EntitySchemaTools_ShouldReturnTheSameTitle_WhenReadingOneLayer() {
+		// Arrange
+		const string packageName = "CrtCoreBase";
+		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
+		CancellationToken cancellationToken = arrangeContext.CancellationTokenSource.Token;
+
+		// Act
+		EntitySchemaSearchResult[] layers = EntitySchemaStructuredResultParser.Extract<EntitySchemaSearchResult[]>(
+			await CallFindEntitySchemaAsync(arrangeContext.Session, arrangeContext.EnvironmentName,
+				schemaName: "Contact", cancellationToken: cancellationToken));
+		EntitySchemaPropertiesInfo schema = EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+			await CallGetSchemaPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+				"Contact", cancellationToken));
+		EntitySchemaColumnPropertiesInfo column =
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaColumnPropertiesInfo>(
+				await CallGetColumnPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+					"Contact", "Name", cancellationToken));
+
+		// Assert
+		schema.Title.Should().NotBeNullOrWhiteSpace(because: "Contact has a title on every Creatio site");
+		layers.Single(layer => layer.PackageName == packageName).Title.Should().Be(schema.Title,
+			because: "both tools must answer in the connected user's culture");
+		column.Title.Should().Be(schema.Columns!.Single(candidate => candidate.Name == "Name").Title,
+			because: "the column tool must use the same culture as the schema tool");
 	}
 
 	[Category("McpE2E.Sandbox")]

@@ -150,7 +150,7 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 		// Assert
 		result.Should().Be(0, because: "omitting the package must be a valid request that returns the merged schema");
 		_columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(received =>
-			received == options && received.ResolveEffectiveLiveEditing));
+			received == options && received.ResolveEffectiveLiveEditing && received.UseProfileCulture));
 		_logger.Received(1).WriteInfo($"Use live editing: {GetEntitySchemaPropertiesCommand.MergedLiveEditingHint}");
 	}
 
@@ -168,6 +168,8 @@ internal class GetEntitySchemaPropertiesCommandTests : BaseCommandTests<GetEntit
 		// Assert
 		options.ResolveEffectiveLiveEditing.Should().BeFalse(
 			because: "only the CLI entry point and the MCP tool pay for the extra full-hierarchy read");
+		options.UseProfileCulture.Should().BeFalse(
+			because: "an internal caller may name no environment to read the profile culture from");
 		_columnManager.Received(1).GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(received =>
 			!received.ResolveEffectiveLiveEditing));
 	}
