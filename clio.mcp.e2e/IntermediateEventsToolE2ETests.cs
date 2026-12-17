@@ -481,6 +481,9 @@ public sealed class IntermediateEventsToolE2ETests {
 		innerFlows.Should().NotBeEmpty(because: "the fixture has at least one flow inside the frame");
 		innerFlows.Should().OnlyContain(flow => names.Contains(Text(flow, "source")) && names.Contains(Text(flow, "target")),
 			because: "a nested flow's ends are nested element names, not bare UIds");
+		innerFlows.Should().OnlyContain(flow => Text(flow, "kind") == "sequence" || Text(flow, "kind") == "conditional"
+				|| Text(flow, "kind") == "default",
+			because: "an inner flow reports its kind as a top-level flow does");
 		Flows(graph).Should().NotContain(flow => names.Contains(flow.Source) || names.Contains(flow.Target),
 			because: "a flow inside the frame is reported under it, not in the top-level flows");
 		HashSet<string?> topLevelNames = [.. topLevel.Select(element => Text(element, "name"))];

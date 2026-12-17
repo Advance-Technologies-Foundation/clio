@@ -24,9 +24,11 @@ namespace Clio.Mcp.E2E.Support.Mcp;
 internal static class IntermediateEventsE2ESupport {
 
 	/// <summary>
-	/// The CrtProcessBuilder the cases run against: the create and modify floor this clio enforces, the first cut that
-	/// reports the kind, condition and label of a flow inside an event sub-process (1.6.6.274 built the five
-	/// intermediate events, 1.6.6.276 added the in-place caption rename and the eventSubProcess read-back). Below it every case is Ignored, because clio refuses create and modify there.
+	/// The CrtProcessBuilder the cases run against: the create and modify floor this clio enforces. 1.6.6.274 built the
+	/// five intermediate events, 1.6.6.275 added the in-place caption rename and the eventSubProcess read-back, and
+	/// 1.6.6.276 refuses a duplicate message name at every level, reports a dropped record-wait filter and gives each
+	/// flow inside an event sub-process its kind, condition and label. Below it every case is Ignored, because clio
+	/// refuses create and modify there.
 	/// </summary>
 	internal const string MinimumPackageVersion = "1.6.6.276";
 
