@@ -89,6 +89,25 @@ public sealed class ToolContractGetToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The find-entity-schema contract says that a missing title is absent and that a title equal to the schema name proves nothing.")]
+	public void FindEntitySchemaContract_ShouldExplainTitle_WhenRequested() {
+		// Arrange
+		ToolContractGetTool tool = new();
+
+		// Act
+		ToolContractGetResponse result =
+			tool.GetToolContracts(new ToolContractGetArgs([FindEntitySchemaTool.FindEntitySchemaToolName]));
+
+		// Assert
+		string description = result.Tools!.Single().OutputContract.Fields.Single(field => field.Name == "title").Description;
+		description.Should().Contain("Absent when the site stores none",
+			because: "the agent must not read a missing field as an error");
+		description.Should().Contain("does not prove that someone set it",
+			because: "the platform can store the schema name as the title");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The curated push-workspace contract tells agents that a backup Creatio does not confirm fails the push, and that skip-backup is only for a backup Creatio refuses.")]
 	public void PushWorkspaceContract_ShouldDescribeTheUnconfirmedBackupAndWhenToSkipIt() {
 		// Arrange

@@ -26,9 +26,12 @@ public sealed class SubAgentReaderTests {
 
 	private IDataServiceRowReader _reader;
 	private IPackageEditabilityCheck _editability;
+	private ISubAgentCallerFinder _callers;
 	private SubAgentReader _sut;
 	private List<JsonObject> _schemas;
 	private List<JsonObject> _intents;
+	private List<JsonObject> _agents;
+	private HashSet<string> _unreadableParameters;
 	private List<JsonObject> _parameters;
 	private List<JsonObject> _captions;
 	private bool _intentIdFilterDropped;
@@ -47,6 +50,8 @@ public sealed class SubAgentReaderTests {
 			Schema(ChatUId, "UsrChat", SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"),
 			Schema(Guid.NewGuid(), "Account", "EntitySchemaManager", false, "CrtBase", "Creatio")
 		];
+		_agents = [];
+		_unreadableParameters = [];
 		_intents = [
 			Intent(OwnUId, "UsrAddressSplitter", "Address splitter", SubAgentStatus.Active.LookupId, prompt: "Split it."),
 			Intent(ProductUId, "SkillAddressSplitter", "Product splitter", SubAgentStatus.Deactivated.LookupId,
@@ -69,13 +74,18 @@ public sealed class SubAgentReaderTests {
 				"CopilotIntent" when !_intentIdFilterDropped && filter.TryGetValue("Id", out string id) => _intents
 					.Where(row => row["Id"]!.ToString() == id).ToList(),
 				"CopilotIntent" => _intents,
+				"CopilotIntentParameter" when _unreadableParameters.Contains(filter["[CopilotIntent:Id:Intent].Id"]) =>
+					throw new InvalidOperationException("The platform refused to read CopilotIntentParameter."),
 				"CopilotIntentParameter" => _parameters
 					.Where(row => row["Intent"]!.ToString() == filter["[CopilotIntent:Id:Intent].Id"]).ToList(),
 				"SysLocalizableValue" => _captions,
+				"CopilotAgent" => _agents,
 				_ => (IReadOnlyList<JsonObject>)[]
 			};
 		});
-		_sut = new SubAgentReader(_reader, _editability);
+		_callers = Substitute.For<ISubAgentCallerFinder>();
+		_callers.FindCallers(default).ReturnsForAnyArgs([]);
+		_sut = new SubAgentReader(_reader, _editability, _callers);
 	}
 
 	private static JsonObject Schema(Guid uId, string name, string manager, bool extendParent, string package,
@@ -130,7 +140,10 @@ public sealed class SubAgentReaderTests {
 			.Which.Should().Be(new SubAgentParameterView("Zip", "LongText", "Zip"),
 				because: "an empty description is left out");
 		subAgent.Replacements.Should().BeNull(because: "the Sub-agent has no replacement");
-		result.Notices.Should().BeNull(because: "nothing needs the user's attention");
+		result.Callers.Should().BeEmpty(because: "no process calls the Sub-agent");
+		result.Notices.Should().ContainSingle(because: "only the callers scan needs explaining")
+			.Which.Should().Contain("No Call Creatio.ai element", because: "the agent learns before a change that no process "
+				+ "calls it").And.Contain("Freedom UI pages", because: "the scan does not cover pages and code");
 		_reader.DidNotReceive().Select("SysLocalizableValue", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
 			Arg.Any<RowFilterComparison>());
@@ -154,9 +167,13 @@ public sealed class SubAgentReaderTests {
 		result.SubAgent.Replacements.Should().ContainSingle(because: "the replacement in Custom is listed")
 			.Which.Should().Be(new SubAgentPackageRef(ReplacementUId.ToString(), "Custom"),
 				because: "a replacement is named by UId and package");
-		result.Notices.Should().HaveCount(2, because: "both the product package and the replacement need explaining");
+		result.Notices.Should().HaveCount(3,
+			because: "the product package, the replacement and the callers scan need explaining");
 		result.Notices.Should().Contain(notice => notice.Contains("package-name"),
 			because: "the agent learns that modify-sub-agent needs a writable package-name");
+		result.Notices.Should().Contain(notice => notice.Contains("'SkillAddressSplitter' is replaced in 'Custom'")
+				&& notice.Contains("the replacement's, not the product package's"),
+			because: "the user learns that the prompt shown under the product package is the replacement's");
 	}
 
 	[TestCase("Account", "the object 'Account'")]
@@ -192,7 +209,7 @@ public sealed class SubAgentReaderTests {
 	}
 
 	[Test]
-	[Description("Without a code the list holds the Workflows Sub-agents only, sorted by code, without prompt, with the packages that replace one.")]
+	[Description("Without a code the list holds the Workflows Sub-agents only, sorted by code, without prompt, with the packages that replace one and each one's inputs and outputs, read one Sub-agent at a time.")]
 	public void Get_Should_List_Workflows_SubAgents() {
 		// Arrange
 		var args = new GetSubAgentArgs("dev");
@@ -209,7 +226,13 @@ public sealed class SubAgentReaderTests {
 		product.Writable.Should().BeFalse(because: "the product package is not writable");
 		product.ReplacedIn.Should().Equal(["Custom"], because: "the replacement's package is named");
 		result.SubAgents[1].ReplacedIn.Should().BeNull(because: "a Sub-agent without replacements names none");
-		_reader.DidNotReceive().Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
+		result.SubAgents[1].Inputs.Select(input => $"{input.Name}:{input.Type}").Should().Equal(["FullAddress:MaxSizeText"],
+			because: "the list shows each Sub-agent's inputs with their types");
+		result.SubAgents[1].Outputs.Select(output => output.Name).Should().Equal(["Zip"],
+			because: "the list shows each Sub-agent's outputs");
+		result.SubAgents[1].Inputs[0].Caption.Should().BeNull(because: "the list keeps to name and type");
+		product.Inputs.Should().BeEmpty(because: "a Sub-agent without parameters lists none");
+		_reader.Received(2).Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
 			Arg.Any<RowFilterComparison>());
 	}
@@ -294,7 +317,25 @@ public sealed class SubAgentReaderTests {
 
 		// Assert
 		result.Success.Should().BeFalse(because: "there is nothing to show");
-		result.Error.Should().Contain("could not be read", because: "the refusal says the read failed");
+		result.Error.Should().Contain("does not list 'UsrAddressSplitter' as a Sub-agent",
+			because: "the refusal says Creatio.ai has no Sub-agent record for it");
+	}
+
+	[Test]
+	[Description("A code of a Creatio.ai Agent is refused as an Agent, not as a Sub-agent that could not be read.")]
+	public void Get_Should_Name_An_Agent() {
+		// Arrange
+		_intents.RemoveAll(row => row["Id"]!.ToString() == OwnUId.ToString());
+		_agents.Add(new JsonObject { ["Id"] = OwnUId.ToString() });
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "an Agent is not a Sub-agent");
+		result.Error.Should().Contain("is a Creatio.ai Agent",
+			because: "the user learns why the code is refused instead of retrying a read");
 	}
 
 	[Test]
@@ -327,5 +368,148 @@ public sealed class SubAgentReaderTests {
 		SubAgentSummary item = result.SubAgents.Should().ContainSingle(because: "the CopilotIntent row is still listed").Subject;
 		item.Package.Should().BeNull(because: "no schema row names the package");
 		item.Writable.Should().BeFalse(because: "an unknown package is never reported writable");
+	}
+
+	[Test]
+	[Description("A code read lists the processes that call the Sub-agent or its replacements, so a change can be weighed before it is saved.")]
+	public void Get_Should_List_The_Callers_Of_The_SubAgent_And_Its_Replacements() {
+		// Arrange
+		var caller = new SubAgentCaller("UsrFillZip", "Fill zip", "Custom", 1, true, true, ["CallSplitter"]);
+		_callers.FindCallers(default).ReturnsForAnyArgs([caller]);
+		var args = new GetSubAgentArgs("dev", "SkillAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Callers.Should().ContainSingle(because: "the calling process is listed")
+			.Which.Should().Be(caller, because: "the caller is returned as the scan found it");
+		_callers.Received(1).FindCallers(Arg.Is<IReadOnlyCollection<Guid>>(uIds =>
+			uIds.Count == 2 && uIds.Contains(ProductUId) && uIds.Contains(ReplacementUId)));
+		result.Notices.Should().Contain(notice => notice.Contains("1 process version(s)"),
+			because: "the notice counts the callers");
+	}
+
+	[Test]
+	[Description("A read whose caller scan fails still answers, with the callers unknown rather than none.")]
+	public void Get_Should_Report_Unknown_Callers_When_The_Scan_Fails() {
+		// Arrange
+		_callers.FindCallers(default).ReturnsForAnyArgs<IReadOnlyList<SubAgentCaller>>(
+			_ => throw new InvalidOperationException("The platform refused to read SysSchema."));
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent itself was read");
+		result.Callers.Should().BeNull(because: "callers that could not be listed are unknown, not none");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("unknown, not none"),
+			because: "the agent must not tell the user that nothing calls it");
+	}
+
+	[Test]
+	[Description("A refused read of the Sub-agent tables says to repeat the call, since it can fail while another Sub-agent is saved.")]
+	public void Get_Should_Advise_Repeating_A_Refused_Intent_Read() {
+		// Arrange
+		_reader.Select("CopilotIntent", default, default, default, default, default, default).ReturnsForAnyArgs(
+			call => call.ArgAt<string>(0) == "CopilotIntent"
+				? throw new InvalidOperationException("The platform refused to read CopilotIntent.")
+				: (IReadOnlyList<JsonObject>)_schemas);
+		var args = new GetSubAgentArgs("dev");
+
+		// Act
+		Action act = () => _sut.Get(args);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the read was refused")
+			.WithMessage("*repeat the call once, a few seconds later*", because: "the refusal says what to do");
+	}
+
+	[Test]
+	[Description("A Sub-agent whose parameters cannot be read is listed without them, with a notice, rather than failing the list.")]
+	public void Get_Should_List_A_SubAgent_Whose_Parameters_Cannot_Be_Read() {
+		// Arrange
+		_unreadableParameters.Add(ProductUId.ToString());
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "one unread Sub-agent does not fail the list");
+		result.SubAgents.Single(item => item.Code == "SkillAddressSplitter").Inputs.Should().BeNull(
+			because: "parameters that could not be read are absent, not empty");
+		result.SubAgents.Single(item => item.Code == "UsrAddressSplitter").Inputs.Should().NotBeEmpty(
+			because: "the other Sub-agent's parameters are read");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("'SkillAddressSplitter' could not be read"),
+			because: "the notice names the Sub-agent to read by code");
+	}
+
+	[Test]
+	[Description("Past the limit, listed Sub-agents carry no parameters and a notice says how to narrow the list.")]
+	public void Get_Should_Read_Parameters_Of_The_First_Fifty_SubAgents_Only() {
+		// Arrange
+		for (int index = 0; index < SubAgentReader.ParameterListLimit; index++) {
+			Guid uId = Guid.NewGuid();
+			string code = $"UsrBulk{index:D2}";
+			_schemas.Add(Schema(uId, code, SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"));
+			_intents.Add(Intent(uId, code, $"Bulk {index}", SubAgentStatus.Active.LookupId));
+		}
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev"));
+
+		// Assert
+		result.SubAgents.Should().HaveCount(SubAgentReader.ParameterListLimit + 2, because: "the list itself is whole");
+		result.SubAgents.Count(item => item.Inputs is null).Should().Be(2,
+			because: "only the first fifty Sub-agents cost a parameter read");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("first 50 of 52"),
+			because: "the notice says the parameters stop at the limit");
+	}
+
+	[Test]
+	[Description("A callers scan that outlasts its budget leaves the callers unknown, with a notice, and the Sub-agent is still read.")]
+	public void Get_Should_Report_Unknown_Callers_When_The_Scan_Is_Too_Slow() {
+		// Arrange
+		using var release = new System.Threading.ManualResetEventSlim();
+		_callers.FindCallers(default).ReturnsForAnyArgs(_ => {
+			release.Wait(TimeSpan.FromSeconds(5));
+			return [];
+		});
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"), TimeSpan.FromMilliseconds(50));
+		release.Set();
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent itself was read");
+		result.SubAgent.Prompt.Should().Be("Split it.", because: "the prompt does not wait for the scan");
+		result.Callers.Should().BeNull(because: "callers not listed in time are unknown, not none");
+		result.Notices.Should().Contain(notice => notice.Contains("were not listed within"),
+			because: "the notice says the scan ran out of time");
+	}
+
+	[Test]
+	[Description("A read with no callers budget, as the CLI's, waits for the whole scan: its process ends with the answer, so an abandoned scan would never fill the cache.")]
+	public void Get_Should_Wait_For_The_Whole_Scan_When_No_Budget_Is_Given() {
+		// Arrange
+		var caller = new SubAgentCaller("UsrAccountProcess", "Account process", "Custom", 1, true, true, ["Call Creatio.ai 1"]);
+		using var release = new System.Threading.ManualResetEventSlim();
+		_callers.FindCallers(default).ReturnsForAnyArgs(_ => {
+			release.Wait(TimeSpan.FromSeconds(5));
+			return [caller];
+		});
+		// The scan is held well past the 50 ms an MCP budget in the other test allows.
+		using var releaser = new System.Threading.Timer(_ => release.Set(), null, TimeSpan.FromMilliseconds(200),
+			System.Threading.Timeout.InfiniteTimeSpan);
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));
+
+		// Assert
+		result.Callers.Should().ContainSingle(because: "the read waited for the scan however long it took")
+			.Which.Should().Be(caller, because: "the scan's answer is returned");
+		result.Notices.Should().NotContain(notice => notice != null && notice.Contains("were not listed within"),
+			because: "no budget was given, so none ran out");
 	}
 }
