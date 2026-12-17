@@ -501,6 +501,23 @@ public sealed class ProcessGraphValidator : IProcessGraphValidator {
 			CheckConditionalFlowOrigin(edge, nodeByName, findings);
 			CheckConditionalFlowCondition(edge, findings);
 		}
+		foreach (ProcessGraphEdge edge in edges.Where(e => e.FlowKind == ProcessFlowKind.Default)) {
+			CheckDefaultFlowOffIntermediateEvent(edge, nodeByName, findings);
+		}
+	}
+
+	// The default-flow half of ENG-92722's refusal: the package refuses a NEW conditional OR default flow off an
+	// intermediate event. A lone default flow there (one outgoing, so R14's arity rule is silent) otherwise passed
+	// this tool clean and was refused by the build. A WARNING under R13 for the same reason as the conditional half:
+	// the validator cannot tell a planned flow from a shipped one read back by describe, which the package keeps.
+	private static void CheckDefaultFlowOffIntermediateEvent(ProcessGraphEdge edge,
+			IReadOnlyDictionary<string, ProcessGraphNode> nodeByName, List<ProcessGraphFinding> findings) {
+		if (nodeByName.TryGetValue(edge.Source, out ProcessGraphNode source) && RoleOf(source) == Role.Intermediate) {
+			findings.Add(new ProcessGraphFinding(ProcessGraphSeverity.Warning, "R13",
+				$"Default flow leaves intermediate event '{edge.Source}'. A build refuses a NEW one off an intermediate "
+				+ "event: put an exclusive gateway after the event, or make the flow 'sequence'.",
+				edge.Source, edge));
+		}
 	}
 
 	// OUTSIDE the conditional filter in CheckConditionalFlows, and that is the whole point of it being a

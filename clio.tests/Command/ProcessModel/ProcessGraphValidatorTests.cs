@@ -323,6 +323,36 @@ public sealed class ProcessGraphValidatorTests {
 			because: "a conditional flow off a start event still builds, so the refusal sentence would be false there");
 	}
 
+	[TestCase("timerWait")]
+	[TestCase("signalWait")]
+	[TestCase("messageWait")]
+	[Category("Unit")]
+	[Description("R13 also covers a lone DEFAULT flow out of an intermediate event: the package refuses a new default flow there as well as a conditional one, and with one outgoing flow R14 is silent, so without this the graph validated clean and the build refused it. A default flow out of a gateway gets no such warning.")]
+	public void Validate_ShouldSayABuildRefusesIt_WhenDefaultFlowOriginatesFromAnIntermediateEvent(string token) {
+		// Arrange
+		List<ProcessGraphNode> nodes = [Node("s", "startEvent"), Node("w", token), Node("a", "activityUserTask"),
+			Node("e", "endEvent")];
+		List<ProcessGraphEdge> edges = [Seq("s", "w"), Def("w", "a"), Seq("a", "e")];
+		List<ProcessGraphNode> gatewayNodes = [Node("s", "startEvent"), Node("g", "exclusiveGateway"),
+			Node("a", "activityUserTask"), Node("b", "activityUserTask"), Node("e", "endEvent")];
+		List<ProcessGraphEdge> gatewayEdges = [Seq("s", "g"), CondWithResults("g", "a", "x"), Def("g", "b"),
+			Seq("a", "e"), Seq("b", "e")];
+
+		// Act
+		ProcessGraphValidationResult result = Validate(nodes, edges);
+		ProcessGraphValidationResult gatewayResult = Validate(gatewayNodes, gatewayEdges);
+
+		// Assert
+		result.Findings.Should().Contain(f => f.RuleId == "R13" && f.Severity == ProcessGraphSeverity.Warning
+				&& f.Message.Contains("Default flow leaves intermediate event 'w'")
+				&& f.Message.Contains("A build refuses a NEW one off an intermediate event"),
+			because: "the package refuses a new default flow off an intermediate event, so the plan must not validate clean");
+		result.Findings.Should().NotContain(f => f.Severity == ProcessGraphSeverity.Error,
+			because: "the finding is a warning: a shipped default flow off an intermediate event, read back by describe, is kept by the package");
+		gatewayResult.Findings.Should().NotContain(f => f.Message.Contains("off an intermediate event"),
+			because: "a default flow out of a gateway is the normal shape and builds");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("A condition supplied for a flow whose kind is NOT conditional is reported by "
