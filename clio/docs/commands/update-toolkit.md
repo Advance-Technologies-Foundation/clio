@@ -25,6 +25,9 @@ URL's last segment (`https://host/org/repo` and `https://host/org/repo.git` both
 `repo`). A URL is refused when that segment is empty, consists only of dots and spaces,
 or ends with a dot, and when a folder of that name already exists there and is not a
 git clone.
+A toolkit source checkout, whose `.release-manifest.json` maps installed paths to layered
+sources (`sources`), is assembled into the flat plugin layout for cursor first, as the
+toolkit's own installer does.
 
 update-toolkit is idempotent and reports a per-agent outcome. A detected agent whose
 CLI is not on PATH is skipped with a warning and does not fail the command.

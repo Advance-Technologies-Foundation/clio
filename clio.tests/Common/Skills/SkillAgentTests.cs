@@ -396,6 +396,48 @@ public sealed class SkillAgentTests {
 	}
 
 	[Test]
+	[Description("Cursor install from a layered toolkit checkout (--repo) assembles the skill and writes the skill-layout rule.")]
+	public void CursorInstall_ShouldWriteSkillLayoutRule_ForLayeredCheckout() {
+		// Arrange
+		string sourceRoot = Path.Combine(Root, "local", "toolkit");
+		void AddSource(string relativePath, string content = "x") =>
+			_mockFileSystem.AddFile(Path.Combine([sourceRoot, .. relativePath.Split('/')]), new MockFileData(content));
+		AddSource(".release-manifest.json", """
+			{
+			  "plugin_runtime": ["AGENTS.md", "context", "runbooks", "skills"],
+			  "sources": {"skills/creatio-app-orchestrator": "toolkit/skills/creatio-app-orchestrator"}
+			}
+			""");
+		AddSource("AGENTS.md");
+		AddSource("context/INDEX.md");
+		AddSource("runbooks/01-environment-setup.md");
+		AddSource("toolkit/skills/creatio-app-orchestrator/SKILL.md");
+		AddSource("toolkit/skills/creatio-app-orchestrator/references/orchestration-contract.md");
+		IWorkingDirectoriesProvider wdp = Substitute.For<IWorkingDirectoriesProvider>();
+		ISkillRepositoryResolver resolver = Substitute.For<ISkillRepositoryResolver>();
+		resolver.Resolve(Arg.Any<string>(), Arg.Any<string>())
+			.Returns(new ResolvedSkillRepository(sourceRoot, sourceRoot, "h", wdp));
+		CursorAgent agent = new(_fileSystem, _home, resolver, new CursorPluginRuntimeInstaller(_fileSystem), _json,
+			new CursorRuleWriter(_fileSystem));
+		string cursorHome = Path.Combine(Root, "home", ".cursor");
+		string pluginDir = Path.Combine(cursorHome, "plugins", "local", ToolkitDistribution.PluginName);
+
+		// Act
+		AgentOutcome outcome = agent.Install(new AgentOperationContext(SkillOperationKind.Install, sourceRoot));
+
+		// Assert
+		outcome.Status.Should().Be(AgentOutcomeStatus.Succeeded, because: "the layered checkout is assembled and installed");
+		_mockFileSystem.File.Exists(Path.Combine(pluginDir, "skills", "creatio-app-orchestrator", "references",
+			"orchestration-contract.md")).Should().BeTrue(because: "the skill is installed at its flat plugin path");
+		string rule = _mockFileSystem.File.ReadAllText(
+			Path.Combine(cursorHome, "rules", $"{ToolkitDistribution.SkillName}.mdc"));
+		rule.Should().Contain(Path.Combine(pluginDir, "skills", "creatio-app-orchestrator", "SKILL.md"),
+			because: "the rule reads the installed skill first");
+		rule.Should().NotContain(Path.Combine(pluginDir, "context", "INDEX.md"),
+			because: "the legacy load order is not written for a toolkit that ships the skill");
+	}
+
+	[Test]
 	[Description("Cursor delete removes the local plugin dir and the rule file, and does not touch mcp.json (decision O1).")]
 	public void CursorDelete_ShouldRemovePluginDirAndRule_LeavingMcpJson() {
 		// Arrange

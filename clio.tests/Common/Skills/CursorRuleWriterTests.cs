@@ -84,6 +84,12 @@ public sealed class CursorRuleWriterTests {
 			because: "implementation guidance is part of the toolkit's load order");
 		rule.Should().Contain(PluginFile("skills", "creatio-app-orchestrator", "engine", "plan-validator.mjs"),
 			because: "the Business Plan is validated with the skill's plan validator");
+		rule.Should().Contain("3. Read `get-guidance name=product-telemetry`",
+			because: "telemetry consent and payload shape come from clio's product-telemetry guidance");
+		rule.Should().Contain("4. Read `get-guidance name=core-rules` and `get-guidance name=routing`",
+			because: "the platform rules and the routing map come from clio's guidance");
+		rule.Should().Contain("invoked via `clio-run <command>`",
+			because: "tools that are not resident are called through clio-run");
 		rule.IndexOf(skill, StringComparison.Ordinal).Should().BeLessThan(rule.IndexOf(contract, StringComparison.Ordinal),
 			because: "SKILL.md comes before the contract in the load order");
 	}
@@ -143,6 +149,8 @@ public sealed class CursorRuleWriterTests {
 		rule.Should().NotContain("orchestration-contract.md", because: "that release has no orchestration contract reference");
 		rule.Should().Contain(PluginFile("runtime", "scripts", "mcp_client.py"),
 			because: "that release still ships the runtime helper scripts");
+		rule.Should().NotContain("mobile-page-modification",
+			because: "the pages rule belongs to the skill layout's rule, not to the earlier one");
 	}
 
 	[Test]
