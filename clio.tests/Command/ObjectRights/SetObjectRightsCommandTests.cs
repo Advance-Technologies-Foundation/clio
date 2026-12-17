@@ -2277,13 +2277,12 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		options.Report.UnboundRoles.Should().Equal(new[] { Unbound(6) }, because: "the caller gets the cause as data");
 	}
 
-	[TestCase(0)]
-	[TestCase(4)]
-	[Description("An organizational role or a user that no package carries is not refused before the write: no package can carry it, so the grant is saved and the binding fails after it, as before the check.")]
-	public void Execute_ShouldSaveTheGrant_WhenTheUnboundGranteeCannotBeBound(int type) {
+	[TestCase(0, "Do not rely on a package for the role(s) 'HR advisers'")]
+	[TestCase(4, "Never bind the user(s) 'HR advisers'")]
+	[Description("A grant to an organizational role or a user that no package carries is refused before the write too: the call refuses rather than half-applies, and the advice sends the grant to a functional role.")]
+	public void Execute_ShouldRefuseBeforeWriting_WhenTheUnboundGranteeIsNoFunctionalRole(int type, string expected) {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
-		BindingFails();
 		RolesAreUnbound(Unbound(type));
 		SetObjectRightsOptions options = Options("read");
 
@@ -2291,16 +2290,20 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		int exitCode = _command.Execute(options);
 
 		// Assert
-		exitCode.Should().Be(1, because: "the binding still fails");
-		_saved.Should().NotBeNull(because: "refusing would take the grant away from this site with no way to bind it");
-		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.Applied, because: "the rights are in place");
-		_errors.Should().NotContain(m => m.Contains("Nothing was changed"), because: "the call was not refused");
+		exitCode.Should().Be(1, because: "the rows could not be bound");
+		string error = _errors.Should().ContainSingle(because: "one refusal is reported once").Which;
+		error.Should().Contain(expected, because: "the next step depends on what the unit is")
+			.And.Contain("functional role instead", because: "the grant goes to a functional role")
+			.And.EndWith("Nothing was changed.", because: "the call stops before its first write");
+		error.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
+		NothingSaved();
+		options.Report.SiteChange.Should().Be(ObjectRightsSiteChange.None, because: "nothing was written");
 	}
 
 	[TestCase(0)]
 	[TestCase(4)]
-	[Description("The preview of a grant to an organizational role or a user in no package predicts a failed binding, not a refusal, as the real call does.")]
-	public void Execute_ShouldPredictAFailedBinding_WhenPreviewingAGrantThatCannotBeBound(int type) {
+	[Description("The preview of a grant to an organizational role or a user in no package predicts the refusal, as the real call does.")]
+	public void Execute_ShouldPredictTheRefusal_WhenPreviewingAGrantToANonFunctionalRole(int type) {
 		// Arrange
 		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED")));
 		RolesAreUnbound(Unbound(type));
@@ -2309,8 +2312,23 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
 
 		// Assert
+		_warnings.Should().ContainSingle(m => m.Contains("would be refused before any write"),
+			because: "the real call refuses a role it adds that no package carries");
+	}
+
+	[Test]
+	[Description("The preview of a call that adds no row predicts a failed binding for a stored row in no package, not a refusal.")]
+	public void Execute_ShouldPredictAFailedBinding_WhenPreviewingAStoredRowInNoPackage() {
+		// Arrange
+		ObjectIs(Info(true, Row(AllEmployees, 0, "RCED"), Row(Grantee, 1, "R")));
+		RolesAreUnbound(Unbound(6));
+
+		// Act
+		_command.Execute(Options("read", o => { o.Confirm = false; o.Preview = true; }));
+
+		// Assert
 		_warnings.Should().ContainSingle(m => m.Contains("the binding would FAIL"),
-			because: "the real call saves the grant and fails to bind it");
+			because: "the stored row is left to the binding, which fails");
 	}
 
 	[Test]

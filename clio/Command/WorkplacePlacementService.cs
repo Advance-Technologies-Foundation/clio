@@ -643,8 +643,8 @@ internal sealed class WorkplacePlacementService(
 
 	// A grant row names its role, and Creatio binds the row only when a package carries that role: such a role would
 	// fail the call after its first write, before the section is placed, and every repeat the same way. So any role in
-	// no package is refused, a functional one with the step that binds it. A check that cannot be read lets the call go
-	// on with a warning.
+	// no package is refused, a functional one with the step that binds it, any other with the advice to grant a
+	// functional role. A check that cannot be read lets the call go on with a warning.
 	private void RefuseUnboundRoles(IReadOnlyList<AdminUnitRecord> roles, PackageTargetResolution package,
 		List<string> warnings) {
 		if (roles.Count == 0) {

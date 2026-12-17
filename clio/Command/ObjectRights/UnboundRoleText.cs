@@ -81,13 +81,9 @@ internal static class UnboundRoleText {
 	/// <param name="subject">Where the rows that name the roles stand.</param>
 	/// <returns>The text, or <see langword="null"/> when the check found nothing that refuses the call.</returns>
 	internal static string Refusal(UnboundRolesResult found, string packageName, UnboundRoleSubject subject) {
-		// A grant of object rights is refused only for a role the caller can bind: an organizational role or a user
-		// never travels in a package, and the rights saved on the site still work. A workplace grant or a new role's
-		// parent is refused for any of them: the call's only point there is what the package carries.
-		bool refuses = subject == UnboundRoleSubject.ObjectRightsGrant
-			? found.Roles.Any(role => !role.ParentOnly && CanBeBound(role, found.Roles))
-			: found.Roles.Any(role => !role.ParentOnly);
-		if (!refuses) {
+		// Any kind of role refuses the call, an organizational role or a user included: the call refuses rather than
+		// half-applies, and the advice sends such a grant to a functional role.
+		if (!found.Roles.Any(role => !role.ParentOnly)) {
 			return null;
 		}
 		// manage-role shows no text of the site, so the reason the check stopped is left out there.
@@ -104,7 +100,7 @@ internal static class UnboundRoleText {
 			"For rights that must travel, give them to a functional role instead; otherwise set this object's rights on "
 				+ "the other site by hand.",
 			"give the rights to a functional role instead.",
-			"Then make this call: the rights are saved, and their binding fails while such a role is left."),
+			"Until no such role is passed, the call is refused."),
 		UnboundRoleSubject.Workplace => new Advice(
 			"For access that must travel, grant the workplace to a functional role instead; otherwise grant it on the "
 				+ "other site by hand.",
@@ -121,14 +117,8 @@ internal static class UnboundRoleText {
 			"Until no such row is left, repeating the call does not bind the rows.")
 	};
 
-	/// <summary>
-	/// Whether create-data-binding-db can bind the role: a functional role with no organizational role above it among
-	/// the unbound ones.
-	/// </summary>
-	/// <param name="role">The role.</param>
-	/// <param name="roles">Every unbound role found with it.</param>
-	/// <returns><see langword="true"/> when the caller can bind it.</returns>
-	internal static bool CanBeBound(UnboundRole role, IReadOnlyList<UnboundRole> roles) =>
+	// A functional role with no organizational role above it among the unbound ones: create-data-binding-db binds it.
+	private static bool CanBeBound(UnboundRole role, IReadOnlyList<UnboundRole> roles) =>
 		role.Kind == AdminUnitKind.Functional && !ReachesOrganizational(role, roles);
 
 	// Whether the role, or one above it that no package carries, is organizational. The list bounds the walk.

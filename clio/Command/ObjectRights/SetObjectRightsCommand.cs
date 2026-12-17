@@ -1320,12 +1320,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 	}.Where(name => name is not null));
 
 	// Creatio refuses a binding whose row names a role that no package carries, so a call that adds a row for such a
-	// role would leave the rights on the site and out of the package. When the role is one the caller can bind (a
-	// functional one) the call is refused before its first write, naming it; an organizational role or a user, which no
-	// package carries, goes on as before and its binding fails. Only the roles the call adds are checked: a row the
-	// object already holds is left to the binding, which names it if it fails, so a move, a revoke or the removal of such
-	// a row is never blocked by another one. A check that cannot be read lets the call go on: a role scan that runs out
-	// of time must not block a grant to a role a package does carry.
+	// role would leave the rights on the site and out of the package: it is refused before its first write, naming the
+	// role, whatever its kind. Only the roles the call adds are checked: a row the object already holds is left to the
+	// binding, which names it if it fails, so a move, a revoke or the removal of such a row is never blocked by another
+	// one. A check that cannot be read lets the call go on: a role scan that runs out of time must not block a grant to a
+	// role a package does carry.
 	private bool RefuseUnboundRoles(ObjectRightsCallReport report, Change change, ObjectRightsBindingTarget target,
 		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		HashSet<Guid> stored = [.. GranteeIds(before)];
@@ -1350,8 +1349,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 
 	private static string RoleCountLabel(int count) => count == 1 ? "the role" : "every role";
 
-	// Names the roles that would keep the rows out of the package, before anything is written: a functional role the
-	// call adds stops the call before its first write; any other fails the binding after it.
+	// Names the roles that would keep the rows out of the package, before anything is written: a role the call adds
+	// stops the call before its first write; a row the object already holds fails the binding after it.
 	private void PreviewUnboundRoles(ObjectRightsCallReport report, ObjectRightsBindingTarget target, string switchRefusal,
 		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		if (target.Refused || switchRefusal is not null || target.Existing is not null) {
@@ -1361,15 +1360,14 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
-				+ $"({found.Error}). A functional role the call adds that is in no package would refuse the call before "
-				+ "any write; any other such role would fail the binding after the save.");
+				+ $"({found.Error}). A role the call adds that is in no package would refuse the call before any write; a "
+				+ "row the object already holds would fail the binding after the save.");
 		}
 		if (found.Roles.Count == 0) {
 			return;
 		}
 		HashSet<Guid> stored = [.. GranteeIds(before)];
-		_logger.WriteWarning(found.Roles.Any(role => !role.ParentOnly && !stored.Contains(role.Id)
-				&& UnboundRoleText.CanBeBound(role, found.Roles))
+		_logger.WriteWarning(found.Roles.Any(role => !role.ParentOnly && !stored.Contains(role.Id))
 			? "  The call would be refused before any write. " + UnboundRoleText.Describe(found.Roles,
 				target.PackageName, "Then make this call.", UnboundRoleSubject.ObjectRightsGrant)
 			: "  The rights would be saved, but the binding would FAIL. " + UnboundRoleText.Describe(found.Roles,

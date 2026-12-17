@@ -189,7 +189,7 @@ public sealed class RolePackageBinderTests {
 	}
 
 	[Test]
-	[Description("A grant that adds a role the caller can bind and one that cannot be bound is refused for the first and told what happens to the second once the first is bound.")]
+	[Description("A grant that adds a role the caller can bind and one that cannot be bound is refused for both, and told to bind the first and leave out the second.")]
 	public void Refusal_ShouldSayWhatHappensNext_WhenAGrantMixesRoles() {
 		// Act
 		string text = UnboundRoleText.Refusal(new UnboundRolesResult([
@@ -199,21 +199,24 @@ public sealed class RolePackageBinderTests {
 
 		// Assert
 		text.Should().Contain("create-data-binding-db", because: "the functional role is bound first")
-			.And.Contain("Then make this call: the rights are saved, and their binding fails while such a role is left.",
-				because: "the organizational role still keeps the rows out of the package");
+			.And.Contain("give them to a functional role instead", because: "the organizational role is not bound")
+			.And.EndWith("Until no such role is passed, the call is refused. Nothing was changed.",
+				because: "binding the functional role alone does not let the call through");
 	}
 
-	[TestCase(1)]
-	[TestCase(4)]
-	[Description("A grant of object rights is not refused for an organizational role or a user alone: no package can carry it, and the rights saved on the site still work.")]
-	public void Refusal_ShouldNotRefuseAGrant_WhenNoRoleCanBeBound(int type) {
+	[TestCase(1, "Do not rely on a package for the role(s) 'Sales'")]
+	[TestCase(4, "Never bind the user(s) 'Sales'")]
+	[Description("A grant of object rights to an organizational role or a user alone is refused too, with the advice to give the rights to a functional role.")]
+	public void Refusal_ShouldRefuseAGrant_WhenNoRoleCanBeBound(int type, string expected) {
 		// Act
 		string text = UnboundRoleText.Refusal(new UnboundRolesResult([
 			new UnboundRole(CustomParent, "Sales", type, SysAdminUnitIds.AllEmployees, 0, true)
 		]), Package, UnboundRoleSubject.ObjectRightsGrant);
 
 		// Assert
-		text.Should().BeNull(because: "the grant goes on and its binding fails after the save, as before");
+		text.Should().Contain(expected, because: "the next step depends on what the unit is")
+			.And.Contain("functional role instead", because: "the grant goes to a functional role")
+			.And.NotContain("create-data-binding-db", because: "this unit is not bound");
 	}
 
 	[Test]
