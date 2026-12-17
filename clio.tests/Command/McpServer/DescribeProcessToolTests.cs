@@ -621,8 +621,8 @@ public sealed class DescribeProcessToolTests {
 			because: "the prompt names the block and the members of a nested element");
 		prompt.Should().Contain("`buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`",
 			because: "the prompt says which nested elements carry a message or signal name");
-		prompt.Should().Contain("between them by nested name, each with its `kind` and, when set, its `condition` and `label`",
-			because: "an inner flow reads back kind, condition and label as a top-level flow does");
+		prompt.Should().Contain("between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`",
+			because: "an inner flow reads back kind, the activity-result flag, condition and label as a top-level flow does");
 		prompt.Should().Contain("The summary gives only their count (`nested`); `element=<name>` gives the block.",
 			because: "the summary does not list nested elements, so the prompt says how to read them");
 	}

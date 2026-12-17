@@ -448,7 +448,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	#region Methods: Tests - event sub-process read-back
 
 	[Test]
-	[Description("TC-I-12: describe of a process holding an event sub-process drawn in the designer reports its inside as the read-only eventSubProcess block: nested elements, a message start among them naming its message, and flows whose ends are nested element names. No top-level flow touches a nested element. Reads the process named by McpE2E:Sandbox:EventSubProcessProcessCode and changes nothing; Ignored while that setting is blank.")]
+	[Description("TC-I-12: describe of a process holding an event sub-process drawn in the designer reports its inside as the read-only eventSubProcess block: nested elements, a message start among them naming its message, and flows whose ends are nested element names, each with its kind and activity-result flag. No top-level flow touches a nested element. Reads the process named by McpE2E:Sandbox:EventSubProcessProcessCode and changes nothing; Ignored while that setting is blank.")]
 	[AllureTag(DescribeProcessTool.ToolName)]
 	[AllureName("describe-business-process reports the inside of an event sub-process")]
 	[AllureDescription("Reads a designer-built process with an event sub-process and checks the nested elements and flows.")]
@@ -484,6 +484,10 @@ public sealed class IntermediateEventsToolE2ETests {
 		innerFlows.Should().OnlyContain(flow => Text(flow, "kind") == "sequence" || Text(flow, "kind") == "conditional"
 				|| Text(flow, "kind") == "default",
 			because: "an inner flow reports its kind as a top-level flow does");
+		innerFlows.Should().OnlyContain(flow => flow["branchesOnActivityResult"] != null
+				&& (flow["branchesOnActivityResult"]!.GetValueKind() == JsonValueKind.True
+					|| flow["branchesOnActivityResult"]!.GetValueKind() == JsonValueKind.False),
+			because: "an inner flow reports whether the activity result decides it, as a top-level flow does");
 		Flows(graph).Should().NotContain(flow => names.Contains(flow.Source) || names.Contains(flow.Target),
 			because: "a flow inside the frame is reported under it, not in the top-level flows");
 		HashSet<string?> topLevelNames = [.. topLevel.Select(element => Text(element, "name"))];

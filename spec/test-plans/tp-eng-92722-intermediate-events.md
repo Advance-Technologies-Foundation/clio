@@ -41,6 +41,7 @@ modules).
 | TC-U-18 | Round 2 (CrtProcessBuilder 1.6.6.275): `caption` passes the key check under `elementUpdate`; another element-level key is still refused, its pointer naming `caption`; a described `eventSubProcess` is a read-back field, reported as ignored | `ProcessBlockKeyCheckTests` |
 | TC-U-19 | Round 2: describe reads `eventSubProcess` (nested elements with `message` / `signal`, flows by nested name) and forwards it verbatim; the summary gives an event sub-process a `nested` count | `ServerProcessDescriberTests`, `ProcessDigestTests` |
 | TC-U-20 | Round 3 (CrtProcessBuilder 1.6.6.276): a flow inside `eventSubProcess` reads `kind` and, when set, `condition` and `label`; absent ones stay absent on the forwarded block; the bundled archive's `DescribeNestedFlow` carries all three | `ServerProcessDescriberTests`, `BundledProcessBuilderPackageTests` |
+| TC-U-21 | Round 4 (CrtProcessBuilder 1.6.6.277): a flow inside `eventSubProcess` reads `branchesOnActivityResult` (true, false, and absent on an older server, which stays absent); the bundled archive's `DescribeNestedFlow` carries it, and the describe prompt names it | `ServerProcessDescriberTests`, `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
 
 ## Integration (clio.mcp.e2e, category `McpE2E.ProcessDesigner`)
 
@@ -63,7 +64,7 @@ the job state when they time out.
 | TC-I-09 | run, gated: B waits on a custom signal, A throws it; B completes |
 | TC-I-10 | run, gated: parallel split -> `messageThrow "X"` on one branch, `messageWait "X"` first on the other -> join -> end; the instance completes, and a lone `messageWait` draws the pairing notice at build |
 | TC-I-11 | round 2: `setElement` renames a `timerWait` caption in place (trimmed; name and UId kept); the same caption beside a block change is no change; an empty caption and one made only of unstorable characters are refused with the package texts |
-| TC-I-12 | round 2, opt-in (`McpE2E:Sandbox:EventSubProcessProcessCode`): describe of a designer-built process with an event sub-process reports `eventSubProcess` - a message start naming its message, inner flows by nested name - and no top-level flow touches a nested element. Read-only |
+| TC-I-12 | round 2, opt-in (`McpE2E:Sandbox:EventSubProcessProcessCode`): describe of a designer-built process with an event sub-process reports `eventSubProcess` - a message start naming its message, inner flows by nested name, each with its `kind` and `branchesOnActivityResult` - and no top-level flow touches a nested element. Read-only |
 
 ## Manual QA
 

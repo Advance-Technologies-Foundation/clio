@@ -330,9 +330,12 @@ namespace Clio.Command;
 // nothing new at 1.6.6.275; it moves so the three process write commands keep one floor and one install hint.
 // Raised to 1.6.6.276 by ENG-92722 for the intermediate-event review fixes (a duplicate message name refused across every level, a dropped record-wait filter reported): an older server saves a second messageWait on a message name an
 // event sub-process already catches, and drops a record wait's filter without saying so.
+// Raised to 1.6.6.277 by ENG-92722 for the review minors: the duplicate message-name refusal counts only the
+// elements the generator turns into a case, so a top-level message start no longer blocks a wait of its name (an
+// older server refuses that wait), and each flow inside an event sub-process reports branchesOnActivityResult.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.276",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.277",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

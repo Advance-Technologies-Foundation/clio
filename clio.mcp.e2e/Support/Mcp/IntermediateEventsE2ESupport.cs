@@ -26,11 +26,12 @@ internal static class IntermediateEventsE2ESupport {
 	/// <summary>
 	/// The CrtProcessBuilder the cases run against: the create and modify floor this clio enforces. 1.6.6.274 built the
 	/// five intermediate events, 1.6.6.275 added the in-place caption rename and the eventSubProcess read-back, and
-	/// 1.6.6.276 refuses a duplicate message name at every level, reports a dropped record-wait filter and gives each
-	/// flow inside an event sub-process its kind, condition and label. Below it every case is Ignored, because clio
+	/// 1.6.6.276 refuses a duplicate message name, reports a dropped record-wait filter and gives each flow inside
+	/// an event sub-process its kind, condition and label, and 1.6.6.277 narrows that refusal to the elements the
+	/// generator turns into a case and adds each inner flow's branchesOnActivityResult. Below it every case is Ignored, because clio
 	/// refuses create and modify there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.276";
+	internal const string MinimumPackageVersion = "1.6.6.277";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Intermediate events";
