@@ -494,10 +494,14 @@ public sealed class SubAgentReaderTests {
 	public void Get_Should_Wait_For_The_Whole_Scan_When_No_Budget_Is_Given() {
 		// Arrange
 		var caller = new SubAgentCaller("UsrAccountProcess", "Account process", "Custom", 1, true, true, ["Call Creatio.ai 1"]);
+		using var release = new System.Threading.ManualResetEventSlim();
 		_callers.FindCallers(default).ReturnsForAnyArgs(_ => {
-			System.Threading.Thread.Sleep(200);
+			release.Wait(TimeSpan.FromSeconds(5));
 			return [caller];
 		});
+		// The scan is held well past the 50 ms an MCP budget in the other test allows.
+		using var releaser = new System.Threading.Timer(_ => release.Set(), null, TimeSpan.FromMilliseconds(200),
+			System.Threading.Timeout.InfiniteTimeSpan);
 
 		// Act
 		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));

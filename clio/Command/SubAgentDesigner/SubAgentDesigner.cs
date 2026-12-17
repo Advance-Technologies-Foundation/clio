@@ -239,7 +239,10 @@ public sealed class SubAgentDesigner(
 		HashSet<string> signatureBefore = Signature(schema);
 		List<string> removed = [.. Removed(inputs, stored, isInput: true), .. Removed(outputs, stored, isInput: false)];
 		Merge(schema, args, cultures, culture, requestedStatus, inputs, outputs);
-		HashSet<string> dependenciesBefore = target is null ? null : ReadDependencies(target);
+		HashSet<string> dependenciesBefore = null;
+		if (target is not null) {
+			TryReadDependencies(target, out dependenciesBefore);
+		}
 		string saveError = SaveChange(schema);
 		if (saveError is not null) {
 			return Refused(saveError);
@@ -376,8 +379,8 @@ public sealed class SubAgentDesigner(
 	/// <summary>The answer to a saved change: the notices, the callers when they apply, and the Sub-agent.</summary>
 	private SubAgentResult Answer(SavedChange change, JsonObject schema, SubAgentCultures cultures, string culture) {
 		var notices = new List<string>();
-		if (change.Removed.Count > 0) {
-			notices.Add($"Removed {string.Join(", ", change.Removed)}: the lists sent did not name them, and a list "
+		if (change.RemovedParameters.Count > 0) {
+			notices.Add($"Removed {string.Join(", ", change.RemovedParameters)}: the lists sent did not name them, and a list "
 				+ "replaces the stored one whole.");
 		}
 		followUp.AddNotices(change.FinalStatus, change.Root.UId, notices);
@@ -413,18 +416,23 @@ public sealed class SubAgentDesigner(
 			Callers: callers, Notices: notices);
 	}
 
-	/// <summary>The packages the target package depends on; <see langword="null"/> when they cannot be read.</summary>
-	private HashSet<string> ReadDependencies(PackageRow target) {
+	/// <summary>
+	/// Reads the packages the target package depends on; <see langword="false"/>, with <paramref name="dependencies"/>
+	/// <see langword="null"/>, when they cannot be read.
+	/// </summary>
+	private bool TryReadDependencies(PackageRow target, out HashSet<string> dependencies) {
 		try {
-			return reader.Select("SysPackageDependency", ["DependOnPackage.Name"],
+			dependencies = reader.Select("SysPackageDependency", ["DependOnPackage.Name"],
 					new Dictionary<string, string> { ["SysPackage.UId"] = target.UId.ToString() })
 				.Select(row => DataServiceRow.Text(row, "DependOnPackage.Name"))
 				.Where(name => !string.IsNullOrEmpty(name))
 				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			return true;
 		} catch (Exception) {
 			// The read only explains the save: before it, a failure must not refuse the change; after it, the change is
 			// already saved. Either way the dependency is reported as unknown.
-			return null;
+			dependencies = null;
+			return false;
 		}
 	}
 
@@ -434,8 +442,8 @@ public sealed class SubAgentDesigner(
 	/// package, or the package of a replacement already there, so the dependency is measured rather than assumed.
 	/// </summary>
 	private (string Dependency, string Notice) AddedDependency(SavedChange change) {
-		HashSet<string> after = change.DependenciesBefore is null ? null : ReadDependencies(change.Target);
-		if (after is null) {
+		HashSet<string> after = null;
+		if (change.DependenciesBefore is null || !TryReadDependencies(change.Target, out after)) {
 			return (null, $"The package dependency the replacement added to '{change.Target.Name}' could not be read: "
 				+ "check the package's dependencies.");
 		}
@@ -932,7 +940,7 @@ public sealed class SubAgentDesigner(
 	/// </summary>
 	private sealed record SavedChange(SchemaRow Root, PackageRow Target, SchemaRow Replacement, Guid SavedUId,
 		SubAgentStatus StoredStatus, SubAgentStatus FinalStatus, bool SignatureChanged,
-		List<SchemaRow> OtherReplacements, IReadOnlyList<string> Removed, HashSet<string> DependenciesBefore) {
+		List<SchemaRow> OtherReplacements, IReadOnlyList<string> RemovedParameters, HashSet<string> DependenciesBefore) {
 		public bool Deactivated =>
 			FinalStatus == SubAgentStatus.Deactivated && StoredStatus != SubAgentStatus.Deactivated;
 
