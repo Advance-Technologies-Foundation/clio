@@ -141,6 +141,8 @@ internal static class ProcessBlockKeyCheck {
 	private const string Performer = "performer";
 	private const string Recipient = "recipient";
 	private const string RecordId = "recordId";
+	private const string Display = "display";
+	private const string AnObject = "an object";
 	private const string Attachments = "attachments";
 
 	private static readonly IReadOnlyDictionary<string, string> DataBlockPointers = BuildDataBlockPointers();
@@ -250,7 +252,7 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet AccessRightsEntry = new KeySet("AccessRightsEntryDescriptor", "access rights entry",
 			null, "operations level grantee")
 		.With(new KeySet("AccessRightsGranteeDescriptor", "grantee", "DescribeAccessRightsGrantee",
-				"type role contact " + Filter, "display")
+				"type role contact " + Filter, Display)
 			.With(RecordFilter));
 
 	private static readonly KeySet AccessRightsBlock = new KeySet("ChangeAccessRightsDescriptor", "accessRights",
@@ -326,7 +328,7 @@ internal static class ProcessBlockKeyCheck {
 	// One value-source vocabulary for every value the block takes; describe adds the designer's 'display' to each.
 	private static readonly KeySet FileProcessingValueSource = new("FileProcessingValueSourceDescriptor",
 		"value source", "DescribeFileProcessingValueSource",
-		"value processParameter sourceElement sourceElementParameter sourceColumn expression", "display");
+		"value processParameter sourceElement sourceElementParameter sourceColumn expression", Display);
 
 	private static readonly KeySet FileProcessingBlock = new KeySet("FileProcessingDescriptor", "fileProcessing",
 			"DescribeFileProcessingInfo", "source action attachments report files saveTo",
@@ -344,7 +346,7 @@ internal static class ProcessBlockKeyCheck {
 		// but the write contract has no such member: dropped, the binding would name the record, not its column, so it
 		// stays refused, and the pointer tells the resubmitting caller how to keep the stored binding.
 		.With(new KeySet("FileProcessingFilesDescriptor", "files", "DescribeFileProcessingValueSource",
-			"processParameter sourceElement sourceElementParameter expression value", "display",
+			"processParameter sourceElement sourceElementParameter expression value", Display,
 			PointerMap(("sourceColumn", "describe reports 'files' this way when Files is bound to a column of a "
 				+ "record, a binding the 'files' group cannot write; on setElement leave 'files' out to keep the "
 				+ "stored binding, or bind another source"))))
@@ -409,7 +411,7 @@ internal static class ProcessBlockKeyCheck {
 	// fileProcessing value source.
 	private static readonly KeySet SignalWaitRecordId = new("FileProcessingValueSourceDescriptor", RecordId,
 		"DescribeFileProcessingValueSource",
-		"value processParameter sourceElement sourceElementParameter sourceColumn expression", "display");
+		"value processParameter sourceElement sourceElementParameter sourceColumn expression", Display);
 
 	// The catch signal, in ONE of two modes: custom ('name') or record ('entity', 'on', 'changedColumns' - the
 	// signalStart vocabulary - and the required 'recordId'). The record wait's filter is the element-level 'filter'
@@ -896,7 +898,7 @@ internal static class ProcessBlockKeyCheck {
 					case "schedule" or "at" or "cron" or "start" or "end" or "timeZone" or "workday"
 						when member is JsonArray or JsonObject:
 						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes "
-							+ $"ONE string, not {(member is JsonArray ? "a list" : "an object")}.");
+							+ $"ONE string, not {(member is JsonArray ? "a list" : AnObject)}.");
 						break;
 					case "every" or "fromHour" or "toHour" or "month" when !ReadsAsInt32(member):
 						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
@@ -929,18 +931,9 @@ internal static class ProcessBlockKeyCheck {
 				return false;
 			}
 			if (value is not JsonObject node) {
-				string example = block == TimerWaitBlock
-						? "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}"
-					: block == SignalWaitBlock
-						? "\"signalWait\": {\"name\": \"UsrSyncFinished\"} (custom) or {\"entity\": ..., \"on\": "
-							+ "\"modified\", \"recordId\": {\"processParameter\": ...}} (record)"
-					: block == SignalWaitRecordId
-						? "\"recordId\": {\"processParameter\": \"AccountId\"}; a fixed record id is "
-							+ "{\"value\": \"<record id>\"}"
-					: $"\"{block.Label}\": {{\"name\": \"...\"}}";
 				RefuseShape($"{where}: '{path}' is {Echo(value)}, which the server cannot read: it takes ONE object "
 					+ $"with the keys {string.Join(", ", block.Keys.OrderBy(key => key, StringComparer.Ordinal))}, for "
-					+ $"example {example}.");
+					+ $"example {IntermediateEventShapeExample(block)}.");
 				return true;
 			}
 			if (!TryReadMembers(node, out List<KeyValuePair<string, JsonNode>> members)) {
@@ -951,26 +944,58 @@ internal static class ProcessBlockKeyCheck {
 				if (member is null || !block.Declares(key) || block.Children.ContainsKey(key)) {
 					continue;
 				}
-				string memberPath = $"{path}.{key}";
-				if (block == TimerWaitBlock && key == "value") {
-					if (!ReadsAsInt32(member)) {
-						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
-							+ "whole number, with the unit in 'unit', for example \"value\": 2, \"unit\": \"minutes\".");
-					}
-				} else if (block == SignalWaitBlock && key == "changedColumns") {
-					if (member is not JsonArray columns) {
-						RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
-							+ "LIST of column names, for example \"changedColumns\": [\"Name\"].");
-					} else if (columns.Any(column => column is JsonObject or JsonArray)) {
-						RefuseShape($"{where}: every entry of '{memberPath}' is one column name as a string; a nested "
-							+ "object or list there makes the server fail the whole request.");
-					}
-				} else if (member is JsonArray or JsonObject) {
-					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes ONE "
-						+ $"string, not {(member is JsonArray ? "a list" : "an object")}.");
-				}
+				RefuseIntermediateEventMember(block, key, member, where, $"{path}.{key}");
 			}
 			return false;
+		}
+
+		// The example an intermediate event block's shape refusal shows; the throws and messageWait share the name-only
+		// form.
+		private static string IntermediateEventShapeExample(KeySet block) {
+			if (block == TimerWaitBlock) {
+				return "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}";
+			}
+			if (block == SignalWaitBlock) {
+				return "\"signalWait\": {\"name\": \"UsrSyncFinished\"} (custom) or {\"entity\": ..., \"on\": "
+					+ "\"modified\", \"recordId\": {\"processParameter\": ...}} (record)";
+			}
+			if (block == SignalWaitRecordId) {
+				return "\"recordId\": {\"processParameter\": \"AccountId\"}; a fixed record id is "
+					+ "{\"value\": \"<record id>\"}";
+			}
+			return $"\"{block.Label}\": {{\"name\": \"...\"}}";
+		}
+
+		// One declared scalar member of an intermediate event block: timerWait.value is an Int32,
+		// signalWait.changedColumns a list of strings, and every other member one string.
+		private void RefuseIntermediateEventMember(KeySet block, string key, JsonNode member, string where,
+				string memberPath) {
+			if (block == TimerWaitBlock && key == "value") {
+				if (!ReadsAsInt32(member)) {
+					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+						+ "whole number, with the unit in 'unit', for example \"value\": 2, \"unit\": \"minutes\".");
+				}
+				return;
+			}
+			if (block == SignalWaitBlock && key == "changedColumns") {
+				if (member is not JsonArray columns) {
+					RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes a "
+						+ "LIST of column names, for example \"changedColumns\": [\"Name\"].");
+				} else if (columns.Any(column => column is JsonObject or JsonArray)) {
+					RefuseShape($"{where}: every entry of '{memberPath}' is one column name as a string; a nested "
+						+ "object or list there makes the server fail the whole request.");
+				}
+				return;
+			}
+			string container = member switch {
+				JsonArray => "a list",
+				JsonObject => AnObject,
+				_ => null
+			};
+			if (container != null) {
+				RefuseShape($"{where}: '{memberPath}' is {Echo(member)}, which the server cannot read: it takes ONE "
+					+ $"string, not {container}.");
+			}
 		}
 
 		// What the server's Int32 members read (DataContractJsonSerializer, measured on net472 and net8.0): a JSON number,
@@ -1015,7 +1040,7 @@ internal static class ProcessBlockKeyCheck {
 			foreach ((string key, JsonNode member) in members) {
 				if (key is "position" or "day" && member is JsonArray or JsonObject) {
 					RefuseShape($"{where}: '{path}.{key}' is {Echo(member)}, which the server cannot read: it takes ONE "
-						+ $"string, not {(member is JsonArray ? "a list" : "an object")}.");
+						+ $"string, not {(member is JsonArray ? "a list" : AnObject)}.");
 				}
 			}
 		}
@@ -1047,7 +1072,7 @@ internal static class ProcessBlockKeyCheck {
 				return;
 			}
 			if (value is not JsonArray entries) {
-				RefuseShape($"{where}: '{path}' takes a LIST of records, so {(value is JsonObject ? "an object" : value.ToJsonString(ReadableJson))} "
+				RefuseShape($"{where}: '{path}' takes a LIST of records, so {(value is JsonObject ? AnObject : value.ToJsonString(ReadableJson))} "
 					+ "there makes the server fail the whole request. Send \"values\": [\"<record>\", \"<record>\"].");
 				return;
 			}
