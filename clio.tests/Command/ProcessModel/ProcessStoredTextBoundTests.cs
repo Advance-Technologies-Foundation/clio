@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Clio.Command.ProcessModel;
@@ -161,6 +163,77 @@ public sealed class ProcessStoredTextBoundTests {
 		error.Should().BeNull(because: "only a string longer than the limit is refused here");
 	}
 
+	[TestCase(1024, true, TestName = "Check_Should_Pass_1024_Emoji_Which_Are_2048_Code_Units")]
+	[TestCase(1025, false, TestName = "Check_Should_Refuse_1025_Emoji_Which_Are_2050_Code_Units")]
+	[Description("The length is counted in UTF-16 code units, as the server's .NET string length counts it: an emoji outside the BMP is two.")]
+	public void Check_Should_Count_UTF16_Code_Units(int emoji, bool passes) {
+		// Arrange
+		string body = string.Concat(Enumerable.Repeat("\U0001F600", emoji));
+
+		// Act
+		string error = Check(Descriptor(FormulaElement("Formula1", body)));
+
+		// Assert
+		if (passes) {
+			error.Should().BeNull(because: "1024 emoji are 2048 code units, within the limit");
+		} else {
+			error.Should().Contain("'Formula1' is 2050 characters long", because: "1025 emoji are 2050 code units, "
+				+ "and the refusal reports the length the server measures");
+		}
+	}
+
+	[Test]
+	[Description("2048 Cyrillic characters are 2048 code units and pass; the count is not in bytes.")]
+	public void Check_Should_Pass_2048_Cyrillic_Characters() {
+		// Act
+		string error = Check(Descriptor(FormulaElement("Formula1", new string('\u0436', 2048))));
+
+		// Assert
+		error.Should().BeNull(because: "a Cyrillic letter is one UTF-16 code unit, though two bytes in UTF-8");
+	}
+
+	[Test]
+	[Description("A formula body of 2049 characters is refused: the first length over the limit.")]
+	public void Check_Should_Refuse_A_Formula_Body_Of_2049_Characters() {
+		// Act
+		string error = Check(Descriptor(FormulaElement("Formula1", TextOf(2049))));
+
+		// Assert
+		error.Should().Contain("'Formula1' is 2049 characters long", because: "2049 is over the 2048 limit");
+	}
+
+	[Test]
+	[Description("A mapping expression of exactly 2048 characters passes.")]
+	public void Check_Should_Pass_A_Mapping_Expression_Of_Exactly_The_Limit() {
+		// Arrange
+		JsonArray mappings = new(new JsonObject { ["targetProcessParameter"] = "Total", ["expression"] = TextOf(2048) });
+
+		// Act
+		string error = Check(Descriptor(mappings: mappings));
+
+		// Assert
+		error.Should().BeNull(because: "2048 characters is within the limit");
+	}
+
+	[Test]
+	[Description("In a descriptor with texts on both sides of the limit, only the text over it is named.")]
+	public void Check_Should_Name_Only_The_Texts_Over_The_Limit() {
+		// Arrange
+		JsonArray elements = FormulaElement("TooLong", TextOf(2049));
+		elements.Add(new JsonObject {
+			["name"] = "JustFits", ["type"] = "formulaTask", ["formula"] = new JsonObject { ["body"] = TextOf(2048) }
+		});
+		JsonArray flows = new(new JsonObject { ["source"] = "A", ["target"] = "B", ["condition"] = TextOf(2048) });
+
+		// Act
+		string error = Check(Descriptor(elements, flows));
+
+		// Assert
+		error.Should().Contain("'TooLong' is 2049", because: "the text over the limit is named");
+		error.Should().NotContain("JustFits", because: "a formula within the limit is not named");
+		error.Should().NotContain("from 'A' to 'B'", because: "a flow condition within the limit is not named");
+	}
+
 	[Test]
 	[Description("AC-5: the resolve-only note says the length after name expansion and the other stored texts were NOT checked.")]
 	public void NotCheckedNote_Should_Name_What_Resolve_Only_Did_Not_Measure() {
@@ -188,16 +261,44 @@ public sealed class ProcessStoredTextBoundTests {
 			because: "a different number here would make resolve-only and the real build disagree");
 	}
 
-	[TestCase("string body = descriptor.Body.Trim();")]
-	[TestCase("$\"condition on the flow from '{SafeText.Sanitize(source.Name)}' to \"")]
-	[TestCase("ProcessFormulaValidator.EnsureStoredTextIsBounded(descriptor.Expression,")]
-	[Description("The bundled package still bounds the three texts clio checks, measured the way clio measures them.")]
-	public void Bundled_Package_Should_Still_Bound_The_Texts_Clio_Checks(string serverSource) {
+	// Each pin names ONE server call site: a pattern that also matched another bound in the archive (a connection
+	// expression, a re-kind of a flow) would stay green after the site clio mirrors dropped its own bound.
+	[TestCase("formula body", @"string body = descriptor\.Body\.Trim\(\);\s+(//[^\n]*\n\s*)*"
+		+ @"ProcessFormulaValidator\.EnsureStoredTextIsBounded\(body,")]
+	[TestCase("mapping expression", @"ProcessFormulaValidator\.EnsureStoredTextIsBounded\(descriptor\.Expression,\s+"
+		+ @"DescribeExpressionUsage\(descriptor\)\);")]
+	[Description("The bundled package still bounds the formula body (trimmed) and the mapping expression (as sent) at the one call site clio mirrors.")]
+	public void Bundled_Package_Should_Still_Bound_The_Texts_Clio_Checks(string text, string serverSource) {
 		// Arrange
 		string archive = BundledProcessBuilderSource.ReadAsText();
 
+		// Act
+		int sites = Regex.Matches(archive, serverSource, RegexOptions.None, TimeSpan.FromSeconds(5)).Count;
+
 		// Assert
-		archive.Should().Contain(serverSource, because: "clio mirrors this server check; when it moves, re-check "
+		sites.Should().Be(1, because: $"clio mirrors the server's bound on the {text}; when it moves, re-check "
 			+ "ProcessStoredTextBound");
+	}
+
+	[Test]
+	[Description("The build path's AddFlow still bounds a flow condition as sent, in its own body - not only the re-kind path's EnsureConditionIsBounded.")]
+	public void Bundled_Package_Should_Still_Bound_The_Flow_Condition_In_AddFlow() {
+		// Arrange
+		string archive = BundledProcessBuilderSource.ReadAsText();
+		const string declaration = "private ProcessSchemaSequenceFlow AddFlow(ProcessSchema schema, "
+			+ "ProcessSchemaFlowElement source,";
+		int start = archive.IndexOf(declaration, StringComparison.Ordinal);
+
+		// Act
+		// The method ends where the next member's doc comment starts, two tabs in.
+		int end = start < 0 ? -1 : archive.IndexOf("\t\t/// <summary>", start, StringComparison.Ordinal);
+		string addFlow = start < 0 || end < 0 ? string.Empty : archive[start..end];
+
+		// Assert
+		addFlow.Should().NotBeEmpty(because: "the bundled ProcessGraphBuilder still declares the private AddFlow");
+		Regex.IsMatch(addFlow, @"ProcessFormulaValidator\.EnsureStoredTextIsBounded\(condition,\s+"
+				+ @"\$""condition on the flow from '\{SafeText\.Sanitize\(source\.Name\)\}' to """,
+				RegexOptions.None, TimeSpan.FromSeconds(5))
+			.Should().BeTrue(because: "AddFlow bounds the condition as sent; when it moves, re-check ProcessStoredTextBound");
 	}
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Clio.Command.ProcessModel;
@@ -64,16 +63,17 @@ internal static class ProcessStoredTextBound {
 				$"the condition on the flow from '{Text(flow, "source")}' to '{Text(flow, "target")}'");
 		}
 		foreach (JsonObject mapping in Objects(root, "mappings")) {
-			string target = string.IsNullOrWhiteSpace(Text(mapping, "targetProcessParameter"))
+			string processParameter = Text(mapping, "targetProcessParameter");
+			string target = string.IsNullOrWhiteSpace(processParameter)
 				? $"{Text(mapping, "elementName")}.{Text(mapping, "elementParameter")}"
-				: Text(mapping, "targetProcessParameter");
+				: processParameter;
 			AddIfOver(overLimit, Text(mapping, "expression"), $"the 'expression' mapping for target '{target}'");
 		}
 		return overLimit.Count == 0
 			? null
 			: "Nothing was sent: " + string.Join("; ", overLimit) + $". CrtProcessBuilder stores at most "
 				+ $"{MaxStoredTextLength} characters of process text, so BuildProcess would refuse this process. Shorten "
-				+ "each text, for example by splitting a long formula across several formula elements.";
+				+ "each text, for example by computing its parts in formula elements and referencing their results.";
 	}
 
 	/// <summary>Throws the refusal <see cref="Check"/> returns, if any.</summary>
@@ -103,6 +103,5 @@ internal static class ProcessStoredTextBound {
 		}
 	}
 
-	private static string Text(JsonObject parent, string key) =>
-		parent[key] is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+	private static string Text(JsonObject parent, string key) => BlockExpectationJson.ReadText(parent[key]);
 }

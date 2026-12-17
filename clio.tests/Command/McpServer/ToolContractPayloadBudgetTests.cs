@@ -553,6 +553,10 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
 	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
 	// 230 and 289 bytes of headroom.
+	//
+	// APD-20811 (2026-12-17) added 'text length, ' to create's resolve-only argument (the pre-send stored-text
+	// limit), +13 bytes, no swap. Re-measured by lowering the ceiling: create 35042, modify 34842, describe 34802 -
+	// 30, 230 and 270 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
