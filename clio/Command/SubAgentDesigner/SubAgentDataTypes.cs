@@ -5,8 +5,8 @@ namespace Clio.Command.SubAgentDesigner;
 
 /// <summary>
 /// The data value types a Sub-agent parameter can take: exactly the lists the Sub-agent form page offers for a new
-/// parameter (a collection for inputs only), each also by the caption the page shows it with, plus <c>Text</c>, which product Sub-agents use but the page does not
-/// offer, so a change keeps it and a new parameter cannot take it.
+/// parameter (a collection for inputs only), each also by the caption the page shows it with, plus <c>Text</c>,
+/// which product Sub-agents use but the page does not offer, so a change keeps it and a new parameter cannot take it.
 /// </summary>
 internal static class SubAgentDataTypes {
 

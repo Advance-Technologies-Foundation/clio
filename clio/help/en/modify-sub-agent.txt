@@ -31,8 +31,9 @@ to Active or In development.
 A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a
 replacement in --package-name, which every process that calls the Sub-agent then runs and which makes that
 package depend on the package the replacement extends: the product package, or the package of a replacement
-already there. The answer's dependency names what the save added, read before and after it. To undo it, delete the replacement by its UId and package (it has the
-product Sub-agent's code; the notice gives the delete-schema command), then remove the dependency.
+already there. The answer's dependency names what the save added, read before and after it. To undo it,
+delete the replacement by its UId and package (it has the product Sub-agent's code; the notice gives the
+delete-schema command), then remove the dependency.
 
 When inputs or outputs change, the status changes or a replacement is saved, the answer lists every process
 version whose Call Creatio.ai elements call it (package, version, active, writable); Freedom UI pages and code

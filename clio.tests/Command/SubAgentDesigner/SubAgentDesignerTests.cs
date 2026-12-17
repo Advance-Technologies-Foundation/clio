@@ -884,7 +884,7 @@ public sealed class SubAgentDesignerTests {
 	[TestCase(true)]
 	[TestCase(false)]
 	[Description("A caption longer than SysSchema.Caption holds is refused before the first designer call.")]
-	public void Should_Refuse_A_Caption_Longer_Than_250_Characters(bool create) {
+	public void CreateOrModify_Should_Refuse_A_Caption_Longer_Than_250_Characters(bool create) {
 		// Arrange
 		GivenStoredSubAgent();
 		string caption = new('a', 251);
@@ -975,27 +975,58 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
-	[Description("A save that adds no dependency, or whose dependencies cannot be read, names none rather than guessing the product package.")]
-	public void Modify_Should_Not_Guess_A_Dependency() {
+	[Description("A save that adds no dependency names none rather than guessing the product package.")]
+	public void Modify_Should_Name_No_Dependency_When_The_Save_Added_None() {
 		// Arrange
 		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId);
 		_stored["uId"] = ReplacementUId.ToString();
 		_tables["SysPackageDependency"] = _ => [Row(("DependOnPackage.Name", "CrtProduct"))];
 
 		// Act
-		SubAgentResult kept = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
-		_saved.Clear();
-		_tables["SysPackageDependency"] = _ => throw new InvalidOperationException("refused");
-		SubAgentResult unknown = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "y"));
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
 
 		// Assert
-		kept.Replacement.Dependency.Should().BeNull(because: "Custom already depended on the product package");
-		kept.Notices.Should().Contain(notice => notice.Contains("added no package dependency"),
+		result.Replacement.Dependency.Should().BeNull(because: "Custom already depended on the product package");
+		result.Notices.Should().Contain(notice => notice.Contains("added no package dependency"),
 			because: "the user learns there is no new dependency to remove");
-		unknown.Success.Should().BeTrue(because: "the replacement is saved even when its dependencies cannot be read");
-		unknown.Replacement.Dependency.Should().BeNull(because: "an unread dependency is not guessed");
-		unknown.Notices.Should().Contain(notice => notice.Contains("could not be read"),
+	}
+
+	[Test]
+	[Description("A save whose package dependencies cannot be read stays a success and names no dependency.")]
+	public void Modify_Should_Report_An_Unread_Dependency_As_Unknown() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId);
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => throw new System.Text.Json.JsonException("not JSON");
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the replacement is saved even when its dependencies cannot be read");
+		result.Replacement.Dependency.Should().BeNull(because: "an unread dependency is not guessed");
+		result.Notices.Should().Contain(notice => notice.Contains("could not be read"),
 			because: "the user is told to check the dependencies");
+	}
+
+	[Test]
+	[Description("With a replacement in another package, the undo of this change says processes then run that replacement, not the product Sub-agent.")]
+	public void Modify_Should_Not_Promise_The_Product_SubAgent_Back_While_Another_Replacement_Stays() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId,
+			Schema(Guid.NewGuid(), "UsrAddressSplitter", "CopilotIntentSchemaManager", true, "UsrOther", Guid.NewGuid(),
+				"Customer", 0));
+		_stored["uId"] = ReplacementUId.ToString();
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Notices.Should().Contain(notice => notice.Contains("To drop this change")
+				&& notice.Contains("run the replacement in 'UsrOther'") && notice.Contains("-e <environment>"),
+			because: "deleting this replacement leaves the other one in effect");
+		result.Notices.Should().NotContain(notice => notice.Contains("To return to the product Sub-agent"),
+			because: "the product Sub-agent does not come back while another replacement stays");
 	}
 
 	[Test]

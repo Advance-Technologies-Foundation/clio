@@ -64,9 +64,9 @@ internal static class SubAgentSchemaRows {
 		try {
 			return reader.Select(entity, columns, filters);
 		} catch (InvalidOperationException exception) {
-			throw new InvalidOperationException($"{exception.Message.TrimEnd('.')}. The Sub-agent tables are read from "
-				+ "the Sub-agent schemas, and such a read can fail while another Sub-agent is being saved: nothing was "
-				+ "changed, repeat the call in a few seconds.", exception);
+			throw new InvalidOperationException($"{exception.Message.TrimEnd('.')}. Nothing was changed. The Sub-agent "
+				+ "tables are read from the Sub-agent schemas, and such a read can fail while another Sub-agent is being "
+				+ "saved: repeat the call once, a few seconds later; a failure that repeats has another cause.", exception);
 		}
 	}
 
@@ -79,9 +79,14 @@ internal static class SubAgentSchemaRows {
 	/// <param name="scope">What the tool does, for the refusal, e.g. "modify-sub-agent changes".</param>
 	internal static string NotListedAsSubAgent(IDataServiceRowReader reader, SchemaRow root, string scope) {
 		// The row is matched by Id as well: a virtual entity can drop a filter it does not implement.
-		bool agent = SelectIntentRows(reader, "CopilotAgent", ["Id"],
-				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
-			.Any(row => DataServiceRow.Id(row, "Id") == root.UId);
+		bool agent;
+		try {
+			agent = reader.Select("CopilotAgent", ["Id"], new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
+				.Any(row => DataServiceRow.Id(row, "Id") == root.UId);
+		} catch (Exception) {
+			// The read only words the refusal: without it the code is refused all the same, by the generic reason.
+			agent = false;
+		}
 		return agent
 			? $"'{root.Name}' is a Creatio.ai Agent, not a Sub-agent; {scope} Workflows Sub-agents only."
 			: $"Creatio.ai does not list '{root.Name}' as a Sub-agent: it is a system Creatio.ai skill or tool, or its "

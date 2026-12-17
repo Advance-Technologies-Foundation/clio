@@ -31,6 +31,7 @@ public sealed class SubAgentReaderTests {
 	private List<JsonObject> _schemas;
 	private List<JsonObject> _intents;
 	private List<JsonObject> _agents;
+	private HashSet<string> _unreadableParameters;
 	private List<JsonObject> _parameters;
 	private List<JsonObject> _captions;
 	private bool _intentIdFilterDropped;
@@ -50,6 +51,7 @@ public sealed class SubAgentReaderTests {
 			Schema(Guid.NewGuid(), "Account", "EntitySchemaManager", false, "CrtBase", "Creatio")
 		];
 		_agents = [];
+		_unreadableParameters = [];
 		_intents = [
 			Intent(OwnUId, "UsrAddressSplitter", "Address splitter", SubAgentStatus.Active.LookupId, prompt: "Split it."),
 			Intent(ProductUId, "SkillAddressSplitter", "Product splitter", SubAgentStatus.Deactivated.LookupId,
@@ -72,6 +74,8 @@ public sealed class SubAgentReaderTests {
 				"CopilotIntent" when !_intentIdFilterDropped && filter.TryGetValue("Id", out string id) => _intents
 					.Where(row => row["Id"]!.ToString() == id).ToList(),
 				"CopilotIntent" => _intents,
+				"CopilotIntentParameter" when _unreadableParameters.Contains(filter["[CopilotIntent:Id:Intent].Id"]) =>
+					throw new InvalidOperationException("The platform refused to read CopilotIntentParameter."),
 				"CopilotIntentParameter" => _parameters
 					.Where(row => row["Intent"]!.ToString() == filter["[CopilotIntent:Id:Intent].Id"]).ToList(),
 				"SysLocalizableValue" => _captions,
@@ -419,6 +423,70 @@ public sealed class SubAgentReaderTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "the read was refused")
-			.WithMessage("*repeat the call in a few seconds*", because: "the refusal says what to do");
+			.WithMessage("*repeat the call once, a few seconds later*", because: "the refusal says what to do");
+	}
+
+	[Test]
+	[Description("A Sub-agent whose parameters cannot be read is listed without them, with a notice, rather than failing the list.")]
+	public void Get_Should_List_A_SubAgent_Whose_Parameters_Cannot_Be_Read() {
+		// Arrange
+		_unreadableParameters.Add(ProductUId.ToString());
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "one unread Sub-agent does not fail the list");
+		result.SubAgents.Single(item => item.Code == "SkillAddressSplitter").Inputs.Should().BeNull(
+			because: "parameters that could not be read are absent, not empty");
+		result.SubAgents.Single(item => item.Code == "UsrAddressSplitter").Inputs.Should().NotBeEmpty(
+			because: "the other Sub-agent's parameters are read");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("'SkillAddressSplitter' could not be read"),
+			because: "the notice names the Sub-agent to read by code");
+	}
+
+	[Test]
+	[Description("Past the limit, listed Sub-agents carry no parameters and a notice says how to narrow the list.")]
+	public void Get_Should_Read_Parameters_Of_The_First_Fifty_SubAgents_Only() {
+		// Arrange
+		for (int index = 0; index < SubAgentReader.ParameterListLimit; index++) {
+			Guid uId = Guid.NewGuid();
+			string code = $"UsrBulk{index:D2}";
+			_schemas.Add(Schema(uId, code, SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"));
+			_intents.Add(Intent(uId, code, $"Bulk {index}", SubAgentStatus.Active.LookupId));
+		}
+
+		// Act
+		SubAgentReadResult result = _sut.Get(new GetSubAgentArgs("dev"));
+
+		// Assert
+		result.SubAgents.Should().HaveCount(SubAgentReader.ParameterListLimit + 2, because: "the list itself is whole");
+		result.SubAgents.Count(item => item.Inputs is null).Should().Be(2,
+			because: "only the first fifty Sub-agents cost a parameter read");
+		result.Notices.Should().ContainSingle(notice => notice.Contains("first 50 of 52"),
+			because: "the notice says the parameters stop at the limit");
+	}
+
+	[Test]
+	[Description("A callers scan that outlasts its budget leaves the callers unknown, with a notice, and the Sub-agent is still read.")]
+	public void Get_Should_Report_Unknown_Callers_When_The_Scan_Is_Too_Slow() {
+		// Arrange
+		using var release = new System.Threading.ManualResetEventSlim();
+		_callers.FindCallers(default).ReturnsForAnyArgs(_ => {
+			release.Wait(TimeSpan.FromSeconds(5));
+			return [];
+		});
+		var sut = new SubAgentReader(_reader, _editability, _callers) { CallerScanBudget = TimeSpan.FromMilliseconds(50) };
+
+		// Act
+		SubAgentReadResult result = sut.Get(new GetSubAgentArgs("dev", "UsrAddressSplitter"));
+		release.Set();
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the Sub-agent itself was read");
+		result.SubAgent.Prompt.Should().Be("Split it.", because: "the prompt does not wait for the scan");
+		result.Callers.Should().BeNull(because: "callers not listed in time are unknown, not none");
+		result.Notices.Should().Contain(notice => notice.Contains("were not listed within"),
+			because: "the notice says the scan ran out of time");
 	}
 }

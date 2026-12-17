@@ -27,10 +27,14 @@ prompt, description, inputs and outputs of modify-sub-agent replace the stored o
 Sub-agent first and send the complete text or list.
 
 The list shows Workflows Sub-agents only, sorted by code, with inputs and outputs (name and type), without
-prompt; the parameters are read once per Sub-agent listed.
+prompt. The parameters are read once per Sub-agent, for the first 50 listed only; a Sub-agent whose
+parameters cannot be read is listed without them, with a notice.
 
-The command reads through DataService only and writes nothing; it never calls the Sub-agent designer, whose
-read of a product Sub-agent writes operation rights.
+A read by code waits up to 60 seconds for the callers scan. The first scan on an environment reads every
+process and may take longer: callers are then unknown, with a notice, and a later read uses what it cached.
+
+The command reads through DataService only and writes nothing to the environment (only the local callers
+cache); it never calls the Sub-agent designer, whose read of a product Sub-agent writes operation rights.
 
 Prints JSON: success, sub-agent or sub-agents, callers, notices, error.
 Exit code 0 when the Sub-agent or the list was read; 1 otherwise.

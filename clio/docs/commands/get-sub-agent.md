@@ -28,7 +28,9 @@ The answer also lists, in `callers`, every process version whose Call Creatio.ai
 Sub-agent or one of its replacements, in all packages, as [`modify-sub-agent`](modify-sub-agent.md#callers)
 lists them after a change: read it before changing inputs, outputs or the status, so the user can weigh the
 change first. Freedom UI pages and code are not scanned. When the scan fails, `callers` is absent and a
-notice says the callers are unknown, not none.
+notice says the callers are unknown, not none. The read waits up to 60 seconds for the scan: the first scan
+on an environment reads every process and may take longer, and then `callers` is absent with a notice too;
+the scan goes on in the background and fills the local cache, so a later read is fast.
 
 `writable: false` means the Sub-agent is in a Creatio-maintained package:
 [`modify-sub-agent`](modify-sub-agent.md) changes it through a replacement in a writable `--package-name`.
@@ -46,7 +48,9 @@ Without `--code` the answer lists the Workflows Sub-agents, sorted by code: code
 package, `writable`, description, inputs and outputs (name and type) and, for a replaced product
 Sub-agent, the packages that replace it. The list has no prompt and no parameter captions or descriptions;
 read one Sub-agent for those. The platform serves the parameters of one Sub-agent per read, so the list
-reads them once per Sub-agent listed: narrow a long list with `search`, `package-name` or `status`.
+reads them once per Sub-agent, for the first 50 listed only, and a notice says so: narrow a long list
+with `search`, `package-name` or `status`. A Sub-agent whose parameters cannot be read is listed without
+them, and a notice names it.
 The MCP tool cuts a list longer than its inline reply budget (18,000 bytes) and says in a notice how many
 Sub-agents were left out; narrow it with `search`, `package-name` or `status`. The CLI prints the whole list.
 

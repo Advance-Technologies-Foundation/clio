@@ -397,9 +397,14 @@ public sealed class SubAgentDesigner(
 				Notices: notices.Count > 0 ? notices : null);
 		}
 		(string dependency, string dependencyNotice) = AddedDependency(change);
-		notices.Add(dependencyNotice + " To return to the product Sub-agent, delete the replacement by its UId and "
-			+ $"package, since it has the product Sub-agent's code: delete-schema {change.Root.Name} --remote --schema-uid "
-			+ $"{change.SavedUId:D} --package-name {change.Target.Name}. A dependency stays until it is removed with "
+		string undo = change.OtherReplacements.Count > 0
+			? "To drop this change (processes then run the replacement in "
+				+ string.Join(", ", change.OtherReplacements.Select(row => $"'{row.PackageName}'"))
+				+ ", not the product Sub-agent)"
+			: "To return to the product Sub-agent";
+		notices.Add($"{dependencyNotice} {undo}, delete the replacement by its UId and package, since it has the product "
+			+ $"Sub-agent's code: delete-schema {change.Root.Name} --remote --schema-uid {change.SavedUId:D} --package-name "
+			+ $"{change.Target.Name} -e <environment>. A dependency stays until it is removed with "
 			+ "remove-package-dependency.");
 		var replacementView = new SubAgentReplacement(change.SavedUId.ToString(), change.Target.Name,
 			change.Replacement is not null, dependency);
@@ -416,8 +421,9 @@ public sealed class SubAgentDesigner(
 				.Select(row => DataServiceRow.Text(row, "DependOnPackage.Name"))
 				.Where(name => !string.IsNullOrEmpty(name))
 				.ToHashSet(StringComparer.OrdinalIgnoreCase);
-		} catch (Exception exception) when (exception is InvalidOperationException or System.Net.Http.HttpRequestException
-			or OperationCanceledException) {
+		} catch (Exception) {
+			// The read only explains the save: before it, a failure must not refuse the change; after it, the change is
+			// already saved. Either way the dependency is reported as unknown.
 			return null;
 		}
 	}
@@ -488,21 +494,25 @@ public sealed class SubAgentDesigner(
 
 	private static string CallersNotice(SavedChange change, int count) {
 		if (count == 0) {
-			return $"No Call Creatio.ai element in any process calls this Sub-agent. {SubAgentCallerFinder.NotScanned}";
+			return SubAgentCallerFinder.NoneFound;
 		}
-		string why;
+		// Every reason that applies is named: a deactivation is the most severe and comes first.
+		var reasons = new List<string>();
+		if (change.Deactivated) {
+			reasons.Add("a deactivated Sub-agent sends its callers down their failure branch");
+		} else if (change.StatusChanged && change.FinalStatus == SubAgentStatus.InDevelopment) {
+			reasons.Add("it is In development now, so a call from a process that runs with the permissions of a user "
+				+ $"without {SubAgentSaveFollowUp.DevelopOperation} ends InactiveIntent");
+		} else if (change.StatusChanged) {
+			reasons.Add($"its status changed from {change.StoredStatus?.Name ?? "unknown"} to {change.FinalStatus.Name}");
+		}
 		if (change.Target is not null) {
-			why = "every process that calls the product Sub-agent now runs the replacement";
-		} else if (change.SignatureChanged) {
-			why = "its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync";
-		} else if (change.Deactivated) {
-			why = "a deactivated Sub-agent sends its callers down their failure branch";
-		} else if (change.FinalStatus == SubAgentStatus.InDevelopment) {
-			why = "it is In development now, so a call from a process that runs with the permissions of a user without "
-				+ $"{SubAgentSaveFollowUp.DevelopOperation} ends InactiveIntent";
-		} else {
-			why = $"its status changed from {change.StoredStatus?.Name ?? "unknown"} to {change.FinalStatus.Name}";
+			reasons.Add("every process that calls the product Sub-agent now runs the replacement");
 		}
+		if (change.SignatureChanged) {
+			reasons.Add("its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync");
+		}
+		string why = string.Join("; ", reasons);
 		string resync = change.SignatureChanged
 			? " describe-business-process shows the drift of each; re-sync the writable ones."
 			: string.Empty;

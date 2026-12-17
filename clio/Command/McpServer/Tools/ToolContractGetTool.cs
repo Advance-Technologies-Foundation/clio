@@ -8520,7 +8520,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(PackageNameFieldName, StringType, "Existing writable package, e.g. Custom."),
 					Field("code", StringType, "Code with the schema-name prefix, e.g. UsrAddressSplitter; at most 41 characters."),
-					Field("caption", StringType, "Title in the element's Sub-agent list."),
+					Field("caption", StringType, "Title in the element's Sub-agent list, at most 250 characters."),
 					Field(PromptFieldName, StringType, "Instructions the model follows; an input is referenced as [#Name#]."),
 					Field(DescriptionFieldName, StringType, "What the Sub-agent does; the model reads it."),
 					Field("status", StringType, "Active (default), InDevelopment or Deactivated."),
@@ -8572,7 +8572,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field("code", StringType, "Code of an existing Workflows Sub-agent."),
 					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives the replacement; an existing replacement there is updated."),
-					Field("caption", StringType, "New title in the culture given."),
+					Field("caption", StringType, "New title in the culture given, at most 250 characters."),
 					Field(PromptFieldName, StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
 					Field(DescriptionFieldName, StringType, "New description; empty is refused."),
 					Field("status", StringType, "Active, InDevelopment or Deactivated."),
@@ -8606,7 +8606,7 @@ internal static class ToolContractCatalog {
 			+ "parameters included: what modify-sub-agent merges into, so read it before replacing a prompt or a "
 			+ "parameter list. With code it also lists the process versions that call the Sub-agent, so the user can "
 			+ "weigh a change before it is saved. Without code, a list filtered by search, package-name and status. "
-			+ "Reads through DataService only and writes nothing.",
+			+ "Reads through DataService only and writes nothing to the environment.",
 			new ToolInputSchemaContract(
 				[EnvironmentNameFieldName],
 				[

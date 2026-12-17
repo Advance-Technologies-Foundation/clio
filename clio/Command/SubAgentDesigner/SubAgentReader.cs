@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using Clio.Common;
 using static Clio.Command.SubAgentDesigner.SubAgentSchemaRows;
 
@@ -29,6 +30,12 @@ public sealed class SubAgentReader(
 
 	private static readonly string[] IntentColumns =
 		["Id", "Code", "Name", DescriptionColumn, StatusColumn, "Mode", "Type"];
+
+	/// <summary>How many listed Sub-agents get their inputs and outputs: each costs one read.</summary>
+	internal const int ParameterListLimit = 50;
+
+	/// <summary>How long a read by code waits for the callers scan, well inside the MCP read deadline.</summary>
+	internal TimeSpan CallerScanBudget { get; init; } = TimeSpan.FromSeconds(60);
 
 	private static readonly string[] ParameterColumns =
 		["Code", "Name", DescriptionColumn, "DataValueTypeUId", "SourceCollection"];
@@ -106,15 +113,24 @@ public sealed class SubAgentReader(
 		var uIds = new HashSet<Guid> { root.UId };
 		uIds.UnionWith(replacements.Select(item => Guid.Parse(item.UId)));
 		try {
-			IReadOnlyList<SubAgentCaller> callers = callerFinder.FindCallers(uIds);
-			notices.Add((callers.Count == 0
-				? "No Call Creatio.ai element in any process calls this Sub-agent. "
+			// get-sub-agent answers under the MCP read deadline, and the first scan on an environment reads every process:
+			// past the budget the callers are reported as unknown, and the scan, left running, still fills the cache.
+			Task<IReadOnlyList<SubAgentCaller>> scan = Task.Run(() => callerFinder.FindCallers(uIds));
+			if (!scan.Wait(CallerScanBudget)) {
+				notices.Add($"The processes that call this Sub-agent were not listed within {CallerScanBudget.TotalSeconds:0} "
+					+ "seconds (the first scan on an environment reads every process): they are unknown, not none. Read "
+					+ "it again later, or see the callers modify-sub-agent lists after a change.");
+				return null;
+			}
+			IReadOnlyList<SubAgentCaller> callers = scan.Result;
+			notices.Add(callers.Count == 0
+				? SubAgentCallerFinder.NoneFound
 				: $"{callers.Count} process version(s), in all packages, call this Sub-agent and are listed in callers: "
-					+ "a change of its inputs, outputs or status, or a replacement, affects them. ")
-				+ SubAgentCallerFinder.NotScanned);
+					+ $"a change of its inputs, outputs or status, or a replacement, affects them. {SubAgentCallerFinder.NotScanned}");
 			return callers;
 		} catch (Exception exception) {
 			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+			exception = exception is AggregateException { InnerException: { } inner } ? inner : exception;
 			notices.Add($"The processes that call this Sub-agent could not be listed ({SubAgentDesignSchema.Message(exception)}): "
 				+ "they are unknown, not none.");
 			return null;
@@ -156,7 +172,7 @@ public sealed class SubAgentReader(
 		Dictionary<string, Dictionary<string, List<string>>> captions =
 			search is null ? null : ReadCaptions(reader);
 		string systemMaintainer = editability.ReadSystemMaintainer();
-		var found = new List<SubAgentSummary>();
+		var found = new List<(JsonObject Intent, SubAgentSummary Summary)>();
 		foreach (JsonObject intent in SelectIntentRows(reader, "CopilotIntent", IntentColumns, null).Where(IsWorkflows)) {
 			string code = DataServiceRow.Text(intent, "Code");
 			if (string.IsNullOrEmpty(code) || !HasStatus(intent, status)) {
@@ -166,24 +182,59 @@ public sealed class SubAgentReader(
 			List<string> replaced = replacedIn[code].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 			string caption = DataServiceRow.Text(intent, "Name");
 			if (InPackage(package, root, replaced) && MatchesSearch(search, code, caption, captions)) {
-				found.Add(Summarize(intent, code, caption, root, replaced, systemMaintainer));
+				found.Add((intent, Summarize(intent, code, caption, root, replaced, systemMaintainer)));
 			}
 		}
-		return new SubAgentReadResult(true,
-			SubAgents: found.OrderBy(item => item.Code, StringComparer.OrdinalIgnoreCase).ToList());
+		var notices = new List<string>();
+		List<SubAgentSummary> listed = WithParameters(
+			[.. found.OrderBy(item => item.Summary.Code, StringComparer.OrdinalIgnoreCase)], notices);
+		return new SubAgentReadResult(true, SubAgents: listed, Notices: notices.Count > 0 ? notices : null);
+	}
+
+	/// <summary>
+	/// Adds the inputs and outputs, name and type only, to the first <see cref="ParameterListLimit"/> Sub-agents. The
+	/// virtual entity serves the parameters of one Sub-agent per read: an IN or OR filter returns those of the first
+	/// Sub-agent only, and no filter returns none. So each one costs a read, and a read that fails leaves that Sub-agent
+	/// without parameters rather than failing the list.
+	/// </summary>
+	private List<SubAgentSummary> WithParameters(List<(JsonObject Intent, SubAgentSummary Summary)> found,
+		List<string> notices) {
+		var unread = new List<string>();
+		var listed = new List<SubAgentSummary>(found.Count);
+		foreach ((JsonObject intent, SubAgentSummary summary) in found) {
+			if (listed.Count >= ParameterListLimit) {
+				listed.Add(summary);
+				continue;
+			}
+			try {
+				List<JsonObject> parameters = [.. reader.Select("CopilotIntentParameter", ParameterColumns,
+					new Dictionary<string, string> {
+						["[CopilotIntent:Id:Intent].Id"] = DataServiceRow.Id(intent, "Id").ToString()
+					})];
+				listed.Add(summary with {
+					Inputs = Signature(parameters, isInput: true), Outputs = Signature(parameters, isInput: false)
+				});
+			} catch (Exception) {
+				unread.Add(summary.Code);
+				listed.Add(summary);
+			}
+		}
+		if (found.Count > ParameterListLimit) {
+			notices.Add($"Inputs and outputs are shown for the first {ParameterListLimit} of {found.Count} Sub-agents "
+				+ "only: each costs one read. Narrow the list with search, package-name or status, or read one by code.");
+		}
+		if (unread.Count > 0) {
+			notices.Add($"The inputs and outputs of {string.Join(", ", unread.Select(code => $"'{code}'"))} could not be "
+				+ "read: read each by code.");
+		}
+		return listed;
 	}
 
 	private SubAgentSummary Summarize(JsonObject intent, string code, string caption, SchemaRow root,
 		List<string> replaced, string systemMaintainer) {
 		bool writable = root is not null && IsWritable(root, systemMaintainer);
-		// The virtual entity serves the parameters of one Sub-agent per read: an IN or OR filter returns those of the
-		// first Sub-agent only, and no filter returns none. So each listed Sub-agent costs one read; name and type only.
-		List<JsonObject> parameters = SelectIntentRows(reader, "CopilotIntentParameter", ParameterColumns,
-			new Dictionary<string, string> { ["[CopilotIntent:Id:Intent].Id"] = DataServiceRow.Id(intent, "Id").ToString() })
-			.ToList();
 		return new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName, writable,
-			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null,
-			Signature(parameters, isInput: true), Signature(parameters, isInput: false));
+			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null);
 	}
 
 	private static List<SubAgentParameterView> Signature(IEnumerable<JsonObject> parameters, bool isInput) =>

@@ -276,7 +276,7 @@ public sealed record SubAgentDetails(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<SubAgentPackageRef> Replacements = null);
 
-/// <summary>One Sub-agent in a list: enough to choose it, no prompt and no parameters.</summary>
+/// <summary>One Sub-agent in a list: enough to choose it, without the prompt; parameters by name and type only.</summary>
 public sealed record SubAgentSummary(
 	[property: JsonPropertyName("code")] string Code,
 	[property: JsonPropertyName("caption")] string Caption,
