@@ -2094,6 +2094,67 @@ public class BundledProcessBuilderPackageTests {
 			because: "every write member reads back in its write shape");
 	}
 
+	[Test]
+	[Description("clio checks the five intermediate-event blocks' keys before sending them, renames an element through setElement's caption, and TYPES the describe blocks, the read-only eventSubProcess included; its create, modify and modify-as-new-version floors are a version number only, so a later cut from a package tree that lacks the intermediate-event sources would satisfy that number while refusing the blocks. This probes the archive for the five build tokens and every block wire name clio sends, each on its NAMED type, and holds the describe DTOs' own JSON names equal to the server's DataMember names.")]
+	public void BundledArchive_ShouldDeclareTheIntermediateEventWireNamesClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+		string[] blocks = ["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow"];
+		string[] buildTokens = [
+			"TimerWait = \"timerwait\"", "SignalWait = \"signalwait\"", "SignalThrow = \"signalthrow\"",
+			"MessageWait = \"messagewait\"", "MessageThrow = \"messagethrow\""
+		];
+
+		// Act & Assert
+		foreach (string token in buildTokens) {
+			archive.Should().Contain(token,
+				because: "ManagerMap resolves this build token, and the contracts advertise it in camelCase");
+		}
+		foreach (string block in blocks) {
+			DeclaresMemberOn(archive, "ProcessElementDescriptor", block).Should().BeTrue(
+				because: $"create-business-process and addElement send '{block}' on this member");
+			DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", block).Should().BeTrue(
+				because: $"setElement sends '{block}' on this member; without it the server refuses or drops the update");
+			DeclaresMemberOn(archive, "DescribeProcessElement", block).Should().BeTrue(
+				because: $"DescribedElement reads '{block}' off this member");
+		}
+		DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", "caption").Should().BeTrue(
+			because: "setElement renames an element through elementUpdate.caption");
+		DeclaresMemberOn(archive, "DescribeProcessElement", "eventSubProcess").Should().BeTrue(
+			because: "DescribedElement.EventSubProcess reads the read-only block off this member");
+		foreach (string member in new[] {
+				"value", "unit", "processParameter", "sourceElement", "sourceElementParameter", "expression" }) {
+			DeclaresMemberOn(archive, "TimerWaitDescriptor", member).Should().BeTrue(
+				because: $"the timerWait key set sends '{member}'");
+		}
+		foreach (string member in new[] { "name", "entity", "on", "changedColumns", "recordId" }) {
+			DeclaresMemberOn(archive, "SignalWaitDescriptor", member).Should().BeTrue(
+				because: $"the signalWait key set sends '{member}'");
+		}
+		DeclaresMemberOn(archive, "IntermediateEventNameDescriptor", "name").Should().BeTrue(
+			because: "the signalThrow, messageWait and messageThrow key set sends 'name'");
+		// Read off the DTOs' own [JsonPropertyName]s, not a hand copy: a misspelt name would push the value into the
+		// overflow bag, where it still round-trips to the caller while the typed property stays null.
+		JsonWireNames<DescribedTimerWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeTimerWaitInfo"),
+			because: "DescribedTimerWait declares exactly the members the server's DescribeTimerWaitInfo emits");
+		JsonWireNames<DescribedSignalWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeSignalWaitInfo"),
+			because: "DescribedSignalWait declares exactly the members the server's DescribeSignalWaitInfo emits");
+		JsonWireNames<DescribedIntermediateEventName>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeIntermediateEventNameInfo"),
+			because: "DescribedIntermediateEventName declares exactly the members the server's name block emits");
+		JsonWireNames<DescribedEventSubProcess>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeEventSubProcessInfo"),
+			because: "DescribedEventSubProcess declares exactly the members the server's DescribeEventSubProcessInfo emits");
+		JsonWireNames<DescribedNestedElement>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedElement"),
+			because: "DescribedNestedElement declares exactly the members the server's DescribeNestedElement emits");
+		JsonWireNames<DescribedNestedFlow>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedFlow"),
+			because: "DescribedNestedFlow declares exactly the members the server's DescribeNestedFlow emits");
+	}
+
 	// The [JsonPropertyName] of every property of a describe DTO; the [JsonExtensionData] bag has none.
 	private static IReadOnlyList<string> JsonWireNames<T>() =>
 		[.. typeof(T).GetProperties()

@@ -99,6 +99,28 @@ public class ModifyBusinessProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The modify contract lists caption first among setElement's element-level fields, and the prompt says a caption renames a top-level element in place, keeping its code name, UId and parked runs, that the same caption sent back is no change, and that a caption empty after trimming and stripping is refused.")]
+	public void ModifyBusinessProcess_Description_ShouldOfferTheCaptionRename() {
+		// Arrange
+		string description = ReadToolDescription(typeof(ModifyBusinessProcessTool),
+			nameof(ModifyBusinessProcessTool.ModifyBusinessProcess));
+
+		// Act
+		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess");
+
+		// Assert
+		description.Should().Contain("{caption?, useBackgroundMode?, ",
+			because: "setElement's elementUpdate takes caption beside the other element-level fields");
+		prompt.Should().Contain("`caption` renames a top-level element in the caller's language and keeps its code name, UId and parked runs",
+			because: "the prompt says a rename changes only the caption");
+		prompt.Should().Contain("(the same caption sent back is no change; text empty once trimmed and stripped of the characters a caption",
+			because: "the prompt says a resend is a no-op and an empty caption is refused");
+		prompt.Should().Contain("cannot store is refused, because an element always has a caption),",
+			because: "the prompt gives the reason the empty caption is refused");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The addElement field list names the openEditPage and preconfiguredPage blocks, each on its own element type, and says a generic userTask naming PreconfiguredPageUserTask is refused; the prompt says the same. Without it the modify contract offered no way to add either page element, and the server's refusal pointed at a block the contract never mentioned.")]
 	public void ModifyBusinessProcess_Description_ShouldOfferBothPageBlocksOnAddElement() {
 		// Arrange

@@ -606,6 +606,27 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The describe contract and its prompt name the read-only eventSubProcess block of an event sub-process: its nested elements and the flows between them, kept out of the top-level flows; the prompt says the summary gives only their count and element=<name> gives the block.")]
+	public void DescribeProcess_ShouldDocumentTheEventSubProcessBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a read-only eventSubProcess {elements, flows} (not in flows)",
+			because: "the contract names the block and says its flows are not among the top-level flows");
+		prompt.Should().Contain("An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,",
+			because: "the prompt names the block and the members of a nested element");
+		prompt.Should().Contain("`buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`",
+			because: "the prompt says which nested elements carry a message or signal name");
+		prompt.Should().Contain("The summary gives only their count (`nested`); `element=<name>` gives the block.",
+			because: "the summary does not list nested elements, so the prompt says how to read them");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot unless something reads that slot, and that a block with no agent needs files or a Sub-agent.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange
