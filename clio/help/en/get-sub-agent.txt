@@ -14,8 +14,9 @@ Usage:
 --status        List only: Active, InDevelopment or Deactivated.
 -e              Registered Creatio environment. Standard environment/authentication options apply.
 
-The values are those in effect: a product Sub-agent with a replacement shows the replacement's prompt and
-parameters, and its replacements are listed. writable false means modify-sub-agent changes the Sub-agent
+The values are those in effect: a product Sub-agent with a replacement shows the replacement's caption,
+status, description, prompt and parameters, while uid and package stay the product's, and its replacements
+are listed. writable false means modify-sub-agent changes the Sub-agent
 through a replacement in a writable --package-name.
 
 With --code the answer also lists callers: every process version whose Call Creatio.ai elements call the
@@ -25,7 +26,8 @@ Freedom UI pages and code are not scanned.
 prompt, description, inputs and outputs of modify-sub-agent replace the stored ones whole, so read the
 Sub-agent first and send the complete text or list.
 
-The list shows Workflows Sub-agents only, sorted by code, without prompt and parameters.
+The list shows Workflows Sub-agents only, sorted by code, with inputs and outputs (name and type), without
+prompt; the parameters are read once per Sub-agent listed.
 
 The command reads through DataService only and writes nothing; it never calls the Sub-agent designer, whose
 read of a product Sub-agent writes operation rights.

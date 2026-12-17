@@ -239,13 +239,15 @@ public sealed class SubAgentDesigner(
 		HashSet<string> signatureBefore = Signature(schema);
 		List<string> removed = [.. Removed(inputs, stored, isInput: true), .. Removed(outputs, stored, isInput: false)];
 		Merge(schema, args, cultures, culture, requestedStatus, inputs, outputs);
+		HashSet<string> dependenciesBefore = target is null ? null : ReadDependencies(target);
 		string saveError = SaveChange(schema);
 		if (saveError is not null) {
 			return Refused(saveError);
 		}
 		var change = new SavedChange(root, target, replacement, SavedSchemaUId(schema, root.UId), storedStatus,
 			finalStatus, !signatureBefore.SetEquals(Signature(schema)),
-			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList(), removed);
+			rows.Where(row => IsIntent(row) && row.ExtendParent && row.UId != replacement?.UId).ToList(), removed,
+			dependenciesBefore);
 		return Answer(change, schema, cultures, culture);
 	}
 
@@ -277,7 +279,7 @@ public sealed class SubAgentDesigner(
 				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
 			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
 		if (intent is null) {
-			return (null, null, $"The Sub-agent '{code}' could not be read.");
+			return (null, null, NotListedAsSubAgent(reader, root, "modify-sub-agent changes"));
 		}
 		return IsWorkflows(intent)
 			? (root, intent, null)
@@ -394,16 +396,52 @@ public sealed class SubAgentDesigner(
 			return new SubAgentResult(true, SubAgent: view, Callers: callers,
 				Notices: notices.Count > 0 ? notices : null);
 		}
-		notices.Add($"The replacement in '{change.Target.Name}' makes that package depend on '{change.Root.PackageName}', "
-			+ "as the Sub-agent page does. To return to the product Sub-agent, delete the replacement by its UId and "
+		(string dependency, string dependencyNotice) = AddedDependency(change);
+		notices.Add(dependencyNotice + " To return to the product Sub-agent, delete the replacement by its UId and "
 			+ $"package, since it has the product Sub-agent's code: delete-schema {change.Root.Name} --remote --schema-uid "
-			+ $"{change.SavedUId:D} --package-name {change.Target.Name}. The dependency stays until it is removed with "
+			+ $"{change.SavedUId:D} --package-name {change.Target.Name}. A dependency stays until it is removed with "
 			+ "remove-package-dependency.");
 		var replacementView = new SubAgentReplacement(change.SavedUId.ToString(), change.Target.Name,
-			change.Replacement is not null, change.Root.PackageName);
+			change.Replacement is not null, dependency);
 		// A read of the product Sub-agent would write another rights row, so the answer is the saved schema.
 		return new SubAgentResult(true, SubAgent: ViewOf(schema, culture), Replacement: replacementView,
 			Callers: callers, Notices: notices);
+	}
+
+	/// <summary>The packages the target package depends on; <see langword="null"/> when they cannot be read.</summary>
+	private HashSet<string> ReadDependencies(PackageRow target) {
+		try {
+			return reader.Select("SysPackageDependency", ["DependOnPackage.Name"],
+					new Dictionary<string, string> { ["SysPackage.UId"] = target.UId.ToString() })
+				.Select(row => DataServiceRow.Text(row, "DependOnPackage.Name"))
+				.Where(name => !string.IsNullOrEmpty(name))
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		} catch (Exception exception) when (exception is InvalidOperationException or System.Net.Http.HttpRequestException
+			or OperationCanceledException) {
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// The dependency the save added to the replacement's package, as read before and after it, and the notice that
+	/// names it. The platform makes the package depend on the package of the schema the replacement extends: the product
+	/// package, or the package of a replacement already there, so the dependency is measured rather than assumed.
+	/// </summary>
+	private (string Dependency, string Notice) AddedDependency(SavedChange change) {
+		HashSet<string> after = change.DependenciesBefore is null ? null : ReadDependencies(change.Target);
+		if (after is null) {
+			return (null, $"The package dependency the replacement added to '{change.Target.Name}' could not be read: "
+				+ "check the package's dependencies.");
+		}
+		List<string> added = [.. after.Where(name => !change.DependenciesBefore.Contains(name))
+			.Order(StringComparer.OrdinalIgnoreCase)];
+		if (added.Count == 0) {
+			return (null, $"The save added no package dependency to '{change.Target.Name}': the one the replacement "
+				+ "needs was already there.");
+		}
+		string names = string.Join(", ", added.Select(name => $"'{name}'"));
+		return (string.Join(", ", added), $"The save made '{change.Target.Name}' depend on {names}, as the Sub-agent page "
+			+ "does.");
 	}
 
 	/// <summary>
@@ -884,7 +922,7 @@ public sealed class SubAgentDesigner(
 	/// </summary>
 	private sealed record SavedChange(SchemaRow Root, PackageRow Target, SchemaRow Replacement, Guid SavedUId,
 		SubAgentStatus StoredStatus, SubAgentStatus FinalStatus, bool SignatureChanged,
-		List<SchemaRow> OtherReplacements, IReadOnlyList<string> Removed) {
+		List<SchemaRow> OtherReplacements, IReadOnlyList<string> Removed, HashSet<string> DependenciesBefore) {
 		public bool Deactivated =>
 			FinalStatus == SubAgentStatus.Deactivated && StoredStatus != SubAgentStatus.Deactivated;
 

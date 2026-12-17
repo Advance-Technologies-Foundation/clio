@@ -8496,7 +8496,7 @@ internal static class ToolContractCatalog {
 	private static ToolContractField[] SubAgentResultFields() => [
 		Field(SuccessFieldName, BooleanType, "true when the Sub-agent was saved."),
 		Field("sub-agent", ObjectType, "As it reads back: code, uid, package, caption, status, mode (Workflows), inputs and outputs [{name, type, caption}]."),
-		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}."),
+		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}; dependency names the packages the save made package-name depend on (the product package, or the package of a replacement already there), read before and after the save, and is absent when none was added or they could not be read."),
 		Field("callers", ArrayType, "modify, when inputs or outputs changed, the status changed or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too. Only Call Creatio.ai elements are scanned: Freedom UI pages and code are not."),
 		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the product Sub-agent's code), the callers to re-sync."),
 		Field(ErrorFieldName, StringType, "Why nothing was saved; every check runs before the first write.")
@@ -8619,10 +8619,10 @@ internal static class ToolContractCatalog {
 			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal],
 			Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
 			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
-			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in}], sorted by code; no prompt and no parameters."),
+			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in, inputs, outputs}], sorted by code; inputs and outputs as [{name, type}], read once per Sub-agent listed; no prompt."),
 			Field("callers", ArrayType, "With code: every process version whose Call Creatio.ai elements call the Sub-agent or a replacement of it, in every package [{process, caption, package, version, active, writable, elements}]; absent when they could not be listed (unknown, not none). Freedom UI pages and code are not scanned."),
 			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
-			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, list filters sent with code, a bad status.")),
+			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, an Agent or a system Creatio.ai skill, list filters sent with code, a bad status.")),
 			CommonErrorContract,
 			[],
 			[],

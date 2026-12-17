@@ -20,8 +20,9 @@ clio get-sub-agent -e dev --package-name Custom --status Active
 
 With `--code` the answer holds the Sub-agent with the values in effect: code, UId, package, `writable`,
 caption, status, mode, description, prompt, and inputs and outputs with type, caption and description.
-A product Sub-agent with a replacement shows the replacement's values and lists its replacements
-(UId and package) with a notice.
+A product Sub-agent with a replacement shows the replacement's values (caption, status, description,
+prompt, inputs, outputs) while `uid` and `package` stay the product Sub-agent's; it lists its replacements
+(UId and package), and a notice says whose values are shown.
 
 The answer also lists, in `callers`, every process version whose Call Creatio.ai elements call the
 Sub-agent or one of its replacements, in all packages, as [`modify-sub-agent`](modify-sub-agent.md#callers)
@@ -36,14 +37,16 @@ notice says the callers are unknown, not none.
 Read the Sub-agent first, then send the complete text or list with your change.
 
 A code that is not a valid Sub-agent code (a letter, then letters, digits or `_`, at most 41 characters) is
-refused before anything is read. A code that belongs to another kind of schema, or to a Prompt agents (chat)
-Sub-agent, is refused with what it is.
+refused before anything is read. A code that belongs to another kind of schema, to a Prompt agents (chat)
+Sub-agent, to a Creatio.ai Agent or to a system Creatio.ai skill or tool is refused with what it is.
 
 ## List
 
 Without `--code` the answer lists the Workflows Sub-agents, sorted by code: code, caption, status,
-package, `writable`, description and, for a replaced product Sub-agent, the packages that replace it.
-The list has no prompt and no parameters; read one Sub-agent for those.
+package, `writable`, description, inputs and outputs (name and type) and, for a replaced product
+Sub-agent, the packages that replace it. The list has no prompt and no parameter captions or descriptions;
+read one Sub-agent for those. The platform serves the parameters of one Sub-agent per read, so the list
+reads them once per Sub-agent listed: narrow a long list with `search`, `package-name` or `status`.
 The MCP tool cuts a list longer than its inline reply budget (18,000 bytes) and says in a notice how many
 Sub-agents were left out; narrow it with `search`, `package-name` or `status`. The CLI prints the whole list.
 

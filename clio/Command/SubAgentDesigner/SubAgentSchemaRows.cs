@@ -70,6 +70,24 @@ internal static class SubAgentSchemaRows {
 		}
 	}
 
+	/// <summary>
+	/// Why a schema of the Sub-agent manager has no <c>CopilotIntent</c> row: that entity lists Skills only, so an Agent
+	/// (served by <c>CopilotAgent</c>) or a system skill or tool is not among its rows.
+	/// </summary>
+	/// <param name="reader">The DataService reader.</param>
+	/// <param name="root">The schema the code names.</param>
+	/// <param name="scope">What the tool does, for the refusal, e.g. "modify-sub-agent changes".</param>
+	internal static string NotListedAsSubAgent(IDataServiceRowReader reader, SchemaRow root, string scope) {
+		// The row is matched by Id as well: a virtual entity can drop a filter it does not implement.
+		bool agent = SelectIntentRows(reader, "CopilotAgent", ["Id"],
+				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
+			.Any(row => DataServiceRow.Id(row, "Id") == root.UId);
+		return agent
+			? $"'{root.Name}' is a Creatio.ai Agent, not a Sub-agent; {scope} Workflows Sub-agents only."
+			: $"Creatio.ai does not list '{root.Name}' as a Sub-agent: it is a system Creatio.ai skill or tool, or its "
+				+ $"record could not be read; {scope} Workflows Sub-agents only.";
+	}
+
 	/// <summary>Adds why <paramref name="code"/> cannot be a Sub-agent code, if it cannot.</summary>
 	internal static void CheckCode(string code, List<string> errors) {
 		if (string.IsNullOrEmpty(code)) {

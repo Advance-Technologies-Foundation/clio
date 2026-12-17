@@ -50,8 +50,10 @@ switch it to output parameters on the Sub-agent page first.
 A product Sub-agent is changed as the Sub-agent page changes it: through a **replacement** in the
 writable package `--package-name` names. An existing replacement in that package is updated in place.
 Every process that calls the product Sub-agent then runs the replacement, and the save makes the
-package depend on the product package. The answer names the replacement, its package and the
-dependency. To return to the product Sub-agent, delete the replacement, then remove the dependency
+package depend on the package of the schema the replacement extends: the product package, or, when the
+product Sub-agent already has a replacement in another package, that package. The command reads the
+package's dependencies before and after the save, and `dependency` names the ones the save added (absent
+when it added none or they could not be read, with a notice saying which). To return to the product Sub-agent, delete the replacement, then remove the dependency
 (`remove-package-dependency`). The replacement has the product Sub-agent's code, so delete it by its UId and
 package; the notice gives the command:
 `clio delete-schema <code> --remote --schema-uid <replacement uid> --package-name <package>`.
@@ -90,6 +92,9 @@ The platform keeps no index of these calls, so the scan reads process metadata. 
 calls is cached per environment under the clio cache folder (`sub-agent-callers`), keyed by the
 process schema's checksum: the first scan reads every process, later ones only the processes changed
 since.
+
+A code of a Creatio.ai Agent is refused as an Agent; a system Creatio.ai skill or tool, which Creatio.ai
+does not list as a Sub-agent, is refused as such.
 
 The caption rule, the In development notice and the list check are those of
 [`create-sub-agent`](create-sub-agent.md). The caption rule is checked only when the call sends `--caption` or

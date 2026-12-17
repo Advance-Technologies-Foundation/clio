@@ -201,6 +201,8 @@ public sealed class SubAgentToolE2ETests : McpContractFixtureBase {
 					because: "the read says what the callers scan does not cover");
 				found.SubAgents.Should().ContainSingle(item => item.Code == code,
 					because: "the search matches the caption, case ignored, in the package named");
+				found.SubAgents.Single(item => item.Code == code).Inputs.Select(input => input.Name)
+					.Should().Equal(["FullAddress", "Rows", "Country"], because: "the list shows each Sub-agent's inputs");
 			});
 			AllureApi.Step("Assert the input left out is named", () => {
 				reduced.Success.Should().BeTrue(because: $"the change is valid: {reduced.Error}");

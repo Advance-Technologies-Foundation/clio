@@ -174,12 +174,17 @@ public sealed record SubAgentParameterView(
 /// <param name="UId">The replacement's UId.</param>
 /// <param name="Package">The writable package that holds it.</param>
 /// <param name="UpdatedInPlace">Whether an existing replacement in that package was updated rather than created.</param>
-/// <param name="Dependency">The product package the replacement's package now depends on.</param>
+/// <param name="Dependency">
+/// The packages the save made the replacement's package depend on, as read before and after it: the product package,
+/// or the package of a replacement already there; <see langword="null"/> when none was added or they could not be read.
+/// </param>
 public sealed record SubAgentReplacement(
 	[property: JsonPropertyName("uid")] string UId,
 	[property: JsonPropertyName("package")] string Package,
 	[property: JsonPropertyName("updated-in-place")] bool UpdatedInPlace,
-	[property: JsonPropertyName("dependency")] string Dependency);
+	[property: JsonPropertyName("dependency")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Dependency);
 
 /// <summary>One process version whose Call Creatio.ai elements call the Sub-agent.</summary>
 public sealed record SubAgentCaller(
@@ -281,7 +286,9 @@ public sealed record SubAgentSummary(
 	[property: JsonPropertyName("description")] string Description,
 	[property: JsonPropertyName("replaced-in")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> ReplacedIn = null);
+	IReadOnlyList<string> ReplacedIn = null,
+	[property: JsonPropertyName("inputs")] IReadOnlyList<SubAgentParameterView> Inputs = null,
+	[property: JsonPropertyName("outputs")] IReadOnlyList<SubAgentParameterView> Outputs = null);
 
 /// <summary>A replacement of a product Sub-agent.</summary>
 public sealed record SubAgentPackageRef(

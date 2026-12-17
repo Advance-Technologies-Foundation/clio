@@ -94,7 +94,7 @@ public sealed class GetSubAgentTool(IToolCommandResolver commandResolver) {
 	[Description("""
 				 Reads Workflows Sub-agents. With code, returns one Creatio.ai Sub-agent with the values in effect: caption, status, package, whether it is writable, description, prompt, and inputs and outputs with type, caption and description; a product Sub-agent also lists its replacements. It also lists the process versions whose Call Creatio.ai elements call it (callers), so the user can weigh a change before it is saved. Read it before modify-sub-agent, whose prompt, description, inputs and outputs replace the stored ones whole.
 
-				 Without code, lists the Workflows Sub-agents (code, caption, status, package, writable, description), filtered by search (text the code or a caption in any culture contains), package-name and status. Reads through DataService only, never through the Sub-agent designer, so it writes nothing.
+				 Without code, lists the Workflows Sub-agents (code, caption, status, package, writable, description, inputs and outputs by name and type), filtered by search (text the code or a caption in any culture contains), package-name and status. Reads through DataService only, never through the Sub-agent designer, so it writes nothing.
 				 """)]
 	/// <summary>Reads a Sub-agent or lists them in the environment the arguments name.</summary>
 	/// <param name="args">The code, or the list filters.</param>

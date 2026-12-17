@@ -30,6 +30,7 @@ public sealed class SubAgentReaderTests {
 	private SubAgentReader _sut;
 	private List<JsonObject> _schemas;
 	private List<JsonObject> _intents;
+	private List<JsonObject> _agents;
 	private List<JsonObject> _parameters;
 	private List<JsonObject> _captions;
 	private bool _intentIdFilterDropped;
@@ -48,6 +49,7 @@ public sealed class SubAgentReaderTests {
 			Schema(ChatUId, "UsrChat", SubAgentSchemaRows.IntentManagerName, false, "Custom", "Customer"),
 			Schema(Guid.NewGuid(), "Account", "EntitySchemaManager", false, "CrtBase", "Creatio")
 		];
+		_agents = [];
 		_intents = [
 			Intent(OwnUId, "UsrAddressSplitter", "Address splitter", SubAgentStatus.Active.LookupId, prompt: "Split it."),
 			Intent(ProductUId, "SkillAddressSplitter", "Product splitter", SubAgentStatus.Deactivated.LookupId,
@@ -73,6 +75,7 @@ public sealed class SubAgentReaderTests {
 				"CopilotIntentParameter" => _parameters
 					.Where(row => row["Intent"]!.ToString() == filter["[CopilotIntent:Id:Intent].Id"]).ToList(),
 				"SysLocalizableValue" => _captions,
+				"CopilotAgent" => _agents,
 				_ => (IReadOnlyList<JsonObject>)[]
 			};
 		});
@@ -164,6 +167,9 @@ public sealed class SubAgentReaderTests {
 			because: "the product package, the replacement and the callers scan need explaining");
 		result.Notices.Should().Contain(notice => notice.Contains("package-name"),
 			because: "the agent learns that modify-sub-agent needs a writable package-name");
+		result.Notices.Should().Contain(notice => notice.Contains("'SkillAddressSplitter' is replaced in 'Custom'")
+				&& notice.Contains("the replacement's, not the product package's"),
+			because: "the user learns that the prompt shown under the product package is the replacement's");
 	}
 
 	[TestCase("Account", "the object 'Account'")]
@@ -199,7 +205,7 @@ public sealed class SubAgentReaderTests {
 	}
 
 	[Test]
-	[Description("Without a code the list holds the Workflows Sub-agents only, sorted by code, without prompt, with the packages that replace one.")]
+	[Description("Without a code the list holds the Workflows Sub-agents only, sorted by code, without prompt, with the packages that replace one and each one's inputs and outputs, read one Sub-agent at a time.")]
 	public void Get_Should_List_Workflows_SubAgents() {
 		// Arrange
 		var args = new GetSubAgentArgs("dev");
@@ -216,7 +222,13 @@ public sealed class SubAgentReaderTests {
 		product.Writable.Should().BeFalse(because: "the product package is not writable");
 		product.ReplacedIn.Should().Equal(["Custom"], because: "the replacement's package is named");
 		result.SubAgents[1].ReplacedIn.Should().BeNull(because: "a Sub-agent without replacements names none");
-		_reader.DidNotReceive().Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
+		result.SubAgents[1].Inputs.Select(input => $"{input.Name}:{input.Type}").Should().Equal(["FullAddress:MaxSizeText"],
+			because: "the list shows each Sub-agent's inputs with their types");
+		result.SubAgents[1].Outputs.Select(output => output.Name).Should().Equal(["Zip"],
+			because: "the list shows each Sub-agent's outputs");
+		result.SubAgents[1].Inputs[0].Caption.Should().BeNull(because: "the list keeps to name and type");
+		product.Inputs.Should().BeEmpty(because: "a Sub-agent without parameters lists none");
+		_reader.Received(2).Select("CopilotIntentParameter", Arg.Any<IReadOnlyList<string>>(),
 			Arg.Any<IReadOnlyDictionary<string, string>>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<string>(),
 			Arg.Any<RowFilterComparison>());
 	}
@@ -301,7 +313,25 @@ public sealed class SubAgentReaderTests {
 
 		// Assert
 		result.Success.Should().BeFalse(because: "there is nothing to show");
-		result.Error.Should().Contain("could not be read", because: "the refusal says the read failed");
+		result.Error.Should().Contain("does not list 'UsrAddressSplitter' as a Sub-agent",
+			because: "the refusal says Creatio.ai has no Sub-agent record for it");
+	}
+
+	[Test]
+	[Description("A code of a Creatio.ai Agent is refused as an Agent, not as a Sub-agent that could not be read.")]
+	public void Get_Should_Name_An_Agent() {
+		// Arrange
+		_intents.RemoveAll(row => row["Id"]!.ToString() == OwnUId.ToString());
+		_agents.Add(new JsonObject { ["Id"] = OwnUId.ToString() });
+		var args = new GetSubAgentArgs("dev", "UsrAddressSplitter");
+
+		// Act
+		SubAgentReadResult result = _sut.Get(args);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "an Agent is not a Sub-agent");
+		result.Error.Should().Contain("is a Creatio.ai Agent",
+			because: "the user learns why the code is refused instead of retrying a read");
 	}
 
 	[Test]

@@ -62,7 +62,7 @@ public sealed class SubAgentReader(
 				new Dictionary<string, string> { ["Id"] = root.UId.ToString() })
 			.FirstOrDefault(row => DataServiceRow.Id(row, "Id") == root.UId);
 		if (intent is null) {
-			return Refused($"The Sub-agent '{root.Name}' could not be read.");
+			return Refused(NotListedAsSubAgent(reader, root, "get-sub-agent reads"));
 		}
 		if (!IsWorkflows(intent)) {
 			return Refused($"'{root.Name}' is a Prompt agents (chat) Sub-agent or not a Sub-agent at all; "
@@ -82,8 +82,11 @@ public sealed class SubAgentReader(
 				+ "changes it through a replacement in a writable package-name.");
 		}
 		if (replacements.Count > 0) {
-			notices.Add("The values shown are those in effect, with the replacement in "
-				+ string.Join(", ", replacements.Select(item => $"'{item.Package}'")) + " applied.");
+			notices.Add($"'{root.Name}' is replaced in "
+				+ string.Join(", ", replacements.Select(item => $"'{item.Package}'"))
+				+ ": the caption, status, description, prompt, inputs and outputs shown are those in effect, the "
+				+ "replacement's, not the product package's; uid and package are the product Sub-agent's. Every process "
+				+ "that calls it runs the replacement.");
 		}
 		IReadOnlyList<SubAgentCaller> callers = ListCallers(root, replacements, notices);
 		return new SubAgentReadResult(true, SubAgent: new SubAgentDetails(DataServiceRow.Text(intent, "Code") ?? root.Name,
@@ -173,9 +176,18 @@ public sealed class SubAgentReader(
 	private SubAgentSummary Summarize(JsonObject intent, string code, string caption, SchemaRow root,
 		List<string> replaced, string systemMaintainer) {
 		bool writable = root is not null && IsWritable(root, systemMaintainer);
+		// The virtual entity serves the parameters of one Sub-agent per read: an IN or OR filter returns those of the
+		// first Sub-agent only, and no filter returns none. So each listed Sub-agent costs one read; name and type only.
+		List<JsonObject> parameters = SelectIntentRows(reader, "CopilotIntentParameter", ParameterColumns,
+			new Dictionary<string, string> { ["[CopilotIntent:Id:Intent].Id"] = DataServiceRow.Id(intent, "Id").ToString() })
+			.ToList();
 		return new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName, writable,
-			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null);
+			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null,
+			Signature(parameters, isInput: true), Signature(parameters, isInput: false));
 	}
+
+	private static List<SubAgentParameterView> Signature(IEnumerable<JsonObject> parameters, bool isInput) =>
+		[.. ParameterViews(parameters, isInput).Select(view => new SubAgentParameterView(view.Name, view.Type))];
 
 	private static bool HasStatus(JsonObject intent, SubAgentStatus status) =>
 		status is null || DataServiceRow.Id(intent, StatusColumn) == status.LookupId;

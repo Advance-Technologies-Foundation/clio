@@ -80,7 +80,9 @@ public sealed class SubAgentDesignerTests {
 			["CopilotIntent"] = _ => [],
 			["SysLocalizableValue"] = _ => [],
 			["SysAdminOperation"] = _ => [Row(("Id", Guid.NewGuid().ToString()))],
-			["CopilotIntentParameter"] = _ => []
+			["CopilotIntentParameter"] = _ => [],
+			// The save makes the replacement's package depend on the package of the schema it extends.
+			["SysPackageDependency"] = _ => _saved.Count == 0 ? [] : [Row(("DependOnPackage.Name", "CrtProduct"))]
 		};
 		_reader.Select(default, default, default, default, default, default, default).ReturnsForAnyArgs(call =>
 			_tables.TryGetValue(call.ArgAt<string>(0), out var table)
@@ -609,6 +611,23 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
+	[Description("A Creatio.ai Agent is refused as an Agent before any designer call, not as a Sub-agent that could not be read.")]
+	public void Modify_Should_Refuse_An_Agent() {
+		// Arrange
+		GivenStoredSubAgent();
+		_tables["CopilotIntent"] = _ => [];
+		_tables["CopilotAgent"] = _ => [Row(("Id", StoredUId.ToString()))];
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", Prompt: "x"));
+
+		// Assert
+		result.Error.Should().Contain("is a Creatio.ai Agent, not a Sub-agent",
+			because: "the user learns why the code is refused instead of retrying a read");
+		_client.DidNotReceiveWithAnyArgs().GetSchema(default, default);
+	}
+
+	[Test]
 	[Description("A prompt change keeps every member it does not touch: mode, LLM model, JSON schema, captions and parameters; no callers are scanned.")]
 	public void Modify_Should_Change_Only_The_Fields_Sent() {
 		// Arrange
@@ -931,6 +950,52 @@ public sealed class SubAgentDesignerTests {
 			because: "the replacement has the product Sub-agent's code, so the undo names its UId and package");
 		_client.Received(1).GetSchema(StoredUId, Arg.Any<IReadOnlyList<string>>());
 		_callers.ReceivedWithAnyArgs(1).FindCallers(default);
+	}
+
+	[Test]
+	[Description("With a replacement already in another package, the dependency named is the one the save added, read from the package, not the product package.")]
+	public void Modify_Should_Name_The_Dependency_The_Save_Added() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId,
+			Schema(Guid.NewGuid(), "UsrAddressSplitter", "CopilotIntentSchemaManager", true, "UsrOther", Guid.NewGuid(),
+				"Customer", 0));
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => _saved.Count == 0
+			? [Row(("DependOnPackage.Name", "Base"))]
+			: [Row(("DependOnPackage.Name", "Base")), Row(("DependOnPackage.Name", "UsrOther"))];
+
+		// Act
+		SubAgentResult result = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+
+		// Assert
+		result.Replacement.Dependency.Should().Be("UsrOther",
+			because: "the platform made Custom depend on the package of the replacement it extended");
+		result.Notices.Should().Contain(notice => notice.Contains("made 'Custom' depend on 'UsrOther'"),
+			because: "the notice names the dependency the user has to remove on undo");
+	}
+
+	[Test]
+	[Description("A save that adds no dependency, or whose dependencies cannot be read, names none rather than guessing the product package.")]
+	public void Modify_Should_Not_Guess_A_Dependency() {
+		// Arrange
+		GivenStoredSubAgent("CrtProduct", "Creatio", 1, ProductPackageUId);
+		_stored["uId"] = ReplacementUId.ToString();
+		_tables["SysPackageDependency"] = _ => [Row(("DependOnPackage.Name", "CrtProduct"))];
+
+		// Act
+		SubAgentResult kept = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "x"));
+		_saved.Clear();
+		_tables["SysPackageDependency"] = _ => throw new InvalidOperationException("refused");
+		SubAgentResult unknown = _sut.Modify(new ModifySubAgentArgs("dev", "UsrAddressSplitter", "Custom", Prompt: "y"));
+
+		// Assert
+		kept.Replacement.Dependency.Should().BeNull(because: "Custom already depended on the product package");
+		kept.Notices.Should().Contain(notice => notice.Contains("added no package dependency"),
+			because: "the user learns there is no new dependency to remove");
+		unknown.Success.Should().BeTrue(because: "the replacement is saved even when its dependencies cannot be read");
+		unknown.Replacement.Dependency.Should().BeNull(because: "an unread dependency is not guessed");
+		unknown.Notices.Should().Contain(notice => notice.Contains("could not be read"),
+			because: "the user is told to check the dependencies");
 	}
 
 	[Test]
