@@ -259,7 +259,7 @@ public sealed partial class WsdlReader(
 					.DistinctBy(arguments => arguments.Caption, StringComparer.OrdinalIgnoreCase)) {
 				string taken = client.Select("VwWebServiceV2", ["Name"],
 						new Dictionary<string, string> { ["Caption"] = arguments.Caption })
-					.Select(row => row[WebServiceDesignerClient.ColumnAlias("Name")]?.ToString())
+					.Select(row => DataServiceRow.Text(row, "Name"))
 					.FirstOrDefault(name => !string.Equals(name, arguments.Code, StringComparison.OrdinalIgnoreCase));
 				if (taken is not null) {
 					notices.Add($"The caption '{WsdlParser.Shown(arguments.Caption)}' is already shown by web service "

@@ -68,7 +68,8 @@ internal sealed class DataBindingDbLocalizerTests {
 			.Returns(Task.FromResult(Clio.Command.EntitySchemaDesigner.CultureResolution.Resolved("en-US")));
 		ICurrentUserCultureResolverFactory resolverFactory = Substitute.For<ICurrentUserCultureResolverFactory>();
 		resolverFactory.Create(Arg.Any<EnvironmentSettings>()).Returns(_cultureResolver);
-		_sut = new DataBindingDbLocalizer(_client, serviceUrlBuilder, _cultureCatalog, _designerClient,
+		_sut = new DataBindingDbLocalizer(_client, serviceUrlBuilder, _cultureCatalog,
+			new PrimaryCultureReader(_client, serviceUrlBuilder), _designerClient,
 			resolverFactory, new EnvironmentSettings { Uri = "https://example.invalid" });
 	}
 

@@ -243,6 +243,30 @@ public sealed class PageSmokeRunnerTests {
 	}
 
 	[Test]
+	[Description("A list page opens on the #Section route without a record, reports the list mode, and is ready like a form page.")]
+	public async Task RunAsync_Should_Open_A_List_Page_On_The_Section_Route() {
+		// Arrange
+		Harness harness = Create();
+		harness.Cdp.QueueReady(Ready);
+		PageSmokeRequest request = new("ConfActivityLog_ListPage", null, 30, null, 8, [], BrowserPath, null, PageSmokeModes.List);
+
+		// Act
+		PageSmokeResult result = await harness.Runner.RunAsync(request, CancellationToken.None);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the list page became ready: " + result.Error);
+		result.Ready.Should().BeTrue(because: "the ready state held for the quiet period");
+		result.Mode.Should().Be(PageSmokeModes.List, because: "the result says which mode was used");
+		result.Url.Should().Be("/0/Shell/#Section/ConfActivityLog_ListPage",
+			because: "a list page is reported at its section route");
+		harness.Cdp.Calls.Single(call => call.Method == "Page.navigate").Params.GetProperty("url").GetString()
+			.Should().Be(EnvUri + "/0/Shell/#Section/ConfActivityLog_ListPage",
+				because: "the list page is opened on its section route, not on a card route");
+		harness.Cdp.Calls.Should().NotContain(call => call.Method == "Page.navigate" && call.Params.GetProperty("url").GetString()!.Contains("#Card/"),
+			because: "no card route is opened for a list page");
+	}
+
+	[Test]
 	[Description("The login form seen twice in a row fails the check with advice, keeps the load errors, and still disposes the browser.")]
 	public async Task RunAsync_Should_Fail_On_The_Login_Form() {
 		// Arrange
@@ -279,6 +303,22 @@ public sealed class PageSmokeRunnerTests {
 			because: "the reason the page was still loading is given");
 		harness.Cdp.Calls.Count(call => call.Method == "Runtime.evaluate").Should().BeLessThan(30,
 			because: "the wait polls every 250 ms for 5 s");
+		}
+
+	[Test]
+	[Description("A list page that never gets ready is told to check that it is a list page, and not that a record exists.")]
+	public async Task RunAsync_Should_Name_A_List_Page_When_It_Times_Out() {
+		// Arrange
+		Harness harness = Create();
+		harness.Cdp.QueueReady("""{"state":"loading","why":"a loading mask is showing"}""");
+		PageSmokeRequest request = new("UsrOrders_ListPage", null, 5, null, 8, [], BrowserPath, null, PageSmokeModes.List);
+
+		// Act
+		PageSmokeResult result = await harness.Runner.RunAsync(request, CancellationToken.None);
+
+		// Assert
+		result.Error.Should().Contain("is a Freedom UI list page", because: "the advice names the kind of page that was opened")
+			.And.NotContain("record exists", because: "a list page takes no record, so that advice would point at the wrong cause");
 	}
 
 	[Test]

@@ -113,6 +113,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"get-schema-name-prefix",
 		// Reads merged metadata and bounded configuration rows; never enrolls participants or changes sequences.
 		"get-sequence-context",
+		// Reads Sub-agents through DataService only; never calls the Sub-agent designer, whose GetSchema writes rights.
+		"get-sub-agent",
 		"get-sys-setting",
 		"get-target-package",
 		"get-telemetry-consent",

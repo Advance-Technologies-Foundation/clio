@@ -1,0 +1,45 @@
+modify-sub-agent
+Change a Workflows-mode Creatio.ai Sub-agent: caption, prompt, description, status, inputs or outputs.
+
+Usage:
+  clio modify-sub-agent --code <code> [--package-name <package>] [--caption <caption>] [--prompt <prompt>]
+       [--description <text>] [--status Active|InDevelopment|Deactivated] [--inputs <json>] [--outputs <json>]
+       [--culture <culture>] -e <environment>
+
+--code          Required. Code of an existing Workflows Sub-agent.
+--package-name  Only for a Sub-agent in a Creatio-maintained package: the writable package that receives
+                its replacement. An existing replacement there is updated.
+--caption       New title in the culture given.
+--prompt        New prompt. Empty is refused.
+--description   New description. Empty is refused.
+--status        Active, InDevelopment or Deactivated.
+--inputs        JSON array: the complete new list of inputs. A stored input left out is removed, [] removes
+                all, an omitted option keeps them. A listed input without type keeps its stored type.
+--outputs       JSON array: the complete new list of outputs, by the same rules. Refused for a Sub-agent
+                that answers with a JSON structure: every save clears its outputs.
+--culture       Culture the captions are written in: an active culture of the environment;
+                default en-US.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+Read the Sub-agent first with get-sub-agent: prompt, description, inputs and outputs replace the stored ones
+whole. The stored Sub-agent is read, only what you pass changes, and the whole Sub-agent is saved, so Where to use,
+the LLM model and the JSON response schema stay. Types and the caption rule are those of create-sub-agent; a
+stored Text parameter keeps its type. The caption rule is checked only when --caption is sent or --status is set
+to Active or In development.
+
+A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a
+replacement in --package-name, which every process that calls the Sub-agent then runs and which makes that
+package depend on the product package. To undo it, delete the replacement, then remove the dependency.
+
+When inputs or outputs change, the Sub-agent is deactivated or a replacement is saved, the answer lists every
+process version that calls it (package, version, active, writable). Check each with describe-business-process
+and re-sync the writable ones. The scan reads every process; what each one calls is cached per environment
+under the clio cache folder, and only processes changed since the last scan are read again.
+
+Prints JSON: success, sub-agent, replacement, callers, notices, error.
+Exit code 0 when the Sub-agent was changed; 1 otherwise.
+
+Example:
+  clio modify-sub-agent -e dev --code UsrAddressSplitter --status Deactivated
+
+MCP: clio-run command=modify-sub-agent (contract: get-tool-contract).
