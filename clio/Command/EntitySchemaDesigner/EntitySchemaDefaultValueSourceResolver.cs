@@ -32,9 +32,6 @@ internal interface IEntitySchemaDefaultValueSourceResolver
 
 internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefaultValueSourceResolver
 {
-	private const string DecimalTypeName = "Decimal";
-	private const string CurrencyTypeName = "Currency";
-
 	private static readonly IReadOnlyDictionary<string, Guid> SystemValueAliasMap =
 		new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase) {
 			["AutoGuid"] = new Guid("{03FAC162-6A98-4F29-8D28-DC2F23AB48DA}"),
@@ -153,10 +150,12 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 		string context,
 		RemoteCommandOptions options) {
 		string input = RequireInputValueSource(config, context, "Settings");
-		IReadOnlyList<SysSettingsSelectQueryRowDto> settings = GetSysSettings(dataValueType, options);
+		string[] acceptedTypeNames = GetSettingsValueTypeCandidates(dataValueType);
+		string acceptedTypesHint = $"Accepted setting value type: {string.Join(", ", acceptedTypeNames)}.";
+		IReadOnlyList<SysSettingsSelectQueryRowDto> settings = GetSysSettings(acceptedTypeNames, options);
 		if (settings.Count == 0) {
 			throw new EntitySchemaDesignerException(
-				$"{context} has no system settings available for dataValueType '{dataValueType}'.");
+				$"{context} has no system settings available for dataValueType '{dataValueType}'. {acceptedTypesHint}");
 		}
 
 		SysSettingsSelectQueryRowDto resolved;
@@ -167,7 +166,7 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 				"setting id",
 				input,
 				candidate => $"{candidate.Code} ({candidate.Name}, {candidate.Id:D})",
-				disambiguation: "Use an exact setting id or setting code.");
+				disambiguation: $"Use an exact setting id or setting code. {acceptedTypesHint}");
 		} else {
 			List<SysSettingsSelectQueryRowDto> codeMatches = settings
 				.Where(item => string.Equals(item.Code, input, StringComparison.OrdinalIgnoreCase))
@@ -187,7 +186,7 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 					"setting name",
 					input,
 					candidate => $"{candidate.Code} ({candidate.Name}, {candidate.Id:D})",
-					disambiguation: "Use a unique setting code or exact setting id.");
+					disambiguation: $"Use a unique setting code or exact setting id. {acceptedTypesHint}");
 			}
 		}
 
@@ -216,9 +215,10 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 		return fetchedValues;
 	}
 
-	private IReadOnlyList<SysSettingsSelectQueryRowDto> GetSysSettings(int dataValueType, RemoteCommandOptions options) {
+	private IReadOnlyList<SysSettingsSelectQueryRowDto> GetSysSettings(
+		IEnumerable<string> valueTypeNames, RemoteCommandOptions options) {
 		List<SysSettingsSelectQueryRowDto> result = [];
-		foreach (string valueTypeName in GetSettingsValueTypeCandidates(dataValueType)) {
+		foreach (string valueTypeName in valueTypeNames) {
 			if (!_settingsCache.TryGetValue(valueTypeName, out IReadOnlyList<SysSettingsSelectQueryRowDto>? cachedRows)) {
 				cachedRows = _designerClient.GetSysSettingsByValueTypeName(valueTypeName, options);
 				_settingsCache[valueTypeName] = cachedRows;
@@ -231,14 +231,16 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 			.ToList();
 	}
 
-	private static IEnumerable<string> GetSettingsValueTypeCandidates(int dataValueType) {
+	private static string[] GetSettingsValueTypeCandidates(int dataValueType) {
 		return dataValueType switch {
 			0 => ["Guid"],
 			1 => ["Text"],
 			4 => ["Integer"],
-			5 => [DecimalTypeName],
-			6 => [CurrencyTypeName],
+			// Decimal and currency columns of any precision; SysSettings.ValueTypeName stores such settings as Float and Money.
+			5 or 6 or 31 or 32 or 33 or 34 or 40 or 47 or 48 or 49 or 50 => ["Float", "Money"],
 			7 => ["DateTime"],
+			8 => ["Date"],
+			9 => ["Time"],
 			10 => ["Lookup"],
 			12 => ["Boolean"],
 			24 => ["SecureText"],
@@ -246,19 +248,10 @@ internal sealed class EntitySchemaDefaultValueSourceResolver : IEntitySchemaDefa
 			28 => ["MediumText", "Text"],
 			29 => ["MaxSizeText", "Text"],
 			30 => ["LongText", "Text"],
-			31 => [DecimalTypeName],
-			32 => [DecimalTypeName],
-			33 => [DecimalTypeName],
-			34 => [DecimalTypeName],
-			40 => [DecimalTypeName],
 			42 => ["Text"],
 			43 => ["Text"],
 			44 => ["Text"],
 			45 => ["Text"],
-			47 => [DecimalTypeName],
-			48 => [CurrencyTypeName],
-			49 => [CurrencyTypeName],
-			50 => [CurrencyTypeName],
 			_ => throw new EntitySchemaDesignerException(
 				$"Unsupported dataValueType '{dataValueType}' for default-value-config source Settings.")
 		};
