@@ -1441,6 +1441,35 @@ public sealed class ServerProcessDescriberTests {
 	}
 
 	[Test]
+	[Description("Reads an empty timerWait block - a timer with no wait of its own, whose offset a script assigns - as a block with every member absent, not as null, and forwards it as an empty object, so the read-back replays to addElement or setElement unchanged instead of vanishing from the element.")]
+	public void Describe_ShouldKeepAnEmptyTimerWaitBlock_WhenTheTimerHasNoWaitOfItsOwn() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000016\",\"name\":\"ScriptedWait\","
+			+ "\"type\":\"ProcessSchemaIntermediateCatchTimerEvent\",\"buildType\":\"timerwait\","
+			+ "\"useBackgroundMode\":true,\"timerWait\":{},\"parameters\":[]}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonObject reserialized = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!.AsObject();
+
+		// Assert
+		DescribedTimerWait block = result.Value.Elements[0].TimerWait;
+		block.Should().NotBeNull(because: "an empty block is still the element's block, not an absent one");
+		new object[] { block.Value, block.Unit, block.ProcessParameter, block.SourceElement, block.SourceElementParameter,
+			block.Expression, block.AdditionalData }.Should().OnlyContain(member => member == null,
+			because: "a timer with no wait of its own reports no member at all");
+		reserialized["timerWait"].Should().BeOfType<JsonObject>(
+			because: "the empty block reaches the caller as an object, not as null or nothing");
+		reserialized["timerWait"]!.AsObject().Count.Should().Be(0,
+			because: "the empty block reaches the caller empty, so it replays as the server sent it");
+	}
+
+	[Test]
 	[Description("Leaves the five intermediate event members unset (null) on an element of another kind or from a server that predates the intermediate events, so they serialize away rather than surfacing as empty blocks.")]
 	public void Describe_ShouldLeaveTheIntermediateEventMembersNull_WhenServerOmitsThem() {
 		// Arrange

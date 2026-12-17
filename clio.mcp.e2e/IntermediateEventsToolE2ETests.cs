@@ -443,6 +443,53 @@ public sealed class IntermediateEventsToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-13: A create with an empty timerWait builds a timer with no wait of its own (a stored zero, as when a script assigns the offset) and says so in a notice; describe reads its block back empty, and sending that empty block back with setElement changes nothing. The same empty block on a timer that has a wait is refused, naming the element, and that wait stays.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ModifyToolName)]
+	[AllureName("an empty timerWait round-trips on a timer with no wait of its own")]
+	[AllureDescription("Builds a timer with an empty timerWait, reads it back empty, replays it, and checks the refusal on a timer that has a wait.")]
+	public async Task TimerWait_Should_RoundTripAnEmptyBlock_OnATimerWithNoWaitOfItsOwn() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("NoWait");
+			string descriptor = LinearDescriptor(processName, "[]", [
+				("Wait1", EventElementJson("Wait1", "timerWait", "{ }")),
+				("Wait2", EventElementJson("Wait2", "timerWait", """{ "value": 1, "unit": "hours" }"""))]);
+
+			// Act
+			CallToolResult build = await CreateAsync(context, created, processName, descriptor);
+			ShouldHaveBuilt(build, "an empty timerWait builds a timer with no wait of its own");
+			JsonObject described = Element(await DescribeGraphAsync(context, processName), "Wait1");
+			string? waitUId = Text(described, "uid");
+			JsonObject readBack = Block(described, "timerWait");
+			CallToolResult replayed = await ModifyAsync(context, processName,
+				$$"""[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "timerWait": {{readBack.ToJsonString()}} } } ]""");
+			CallToolResult onAWait = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Wait2", "elementUpdate": { "timerWait": { } } } ]
+				""");
+			JsonObject after = await DescribeGraphAsync(context, processName);
+
+			// Assert
+			LogText(build).Should().Contain("Element 'Wait1' has no wait of its own",
+				because: "the build says the timer continues at once unless a script assigns its offset");
+			readBack.Count.Should().Be(0, because: "a timer with no wait of its own reads back as an empty block, not a zero wait");
+			ShouldHaveLanded(replayed, "the described empty block replays unchanged");
+			JsonObject replayedElement = Element(after, "Wait1");
+			Block(replayedElement, "timerWait").Count.Should().Be(0, because: "replaying the empty block keeps the timer as it was");
+			Text(replayedElement, "uid").Should().Be(waitUId, because: "the replay does not replace the element");
+			ShouldBeRefused(onAWait, "an empty block cannot clear a timer's wait");
+			LogText(onAWait).Should().Contain("an empty 'timerWait' block keeps a timer that has no wait of its own as it is",
+				because: "the refusal says what the empty block means and that this timer has a wait");
+			Block(Element(after, "Wait2"), "timerWait")["value"]!.GetValue<int>().Should().Be(3600,
+				because: "the refused setElement leaves the wait as it was");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
 	#endregion
 
 	#region Methods: Tests - event sub-process read-back

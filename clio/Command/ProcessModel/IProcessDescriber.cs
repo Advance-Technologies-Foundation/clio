@@ -917,7 +917,8 @@ public sealed class DescribedElement {
 	/// For a catch timer (<c>ProcessSchemaIntermediateCatchTimerEvent</c>, <c>buildType</c> <c>timerwait</c>): its
 	/// <c>timerWait</c> block, the wait read back in its write shape, so the block is sent back unchanged to
 	/// <c>addElement</c> or <c>setElement</c>. <c>null</c> for every other element and on a server that predates the
-	/// element. Kept out of <see cref="Timer"/>, which is the timer START's schedule. See <see cref="DescribedTimerWait"/>.
+	/// element, and empty (every member absent) for a timer with no wait of its own. Kept out of <see cref="Timer"/>,
+	/// which is the timer START's schedule. See <see cref="DescribedTimerWait"/>.
 	/// </summary>
 	[JsonPropertyName("timerWait")]
 	public DescribedTimerWait TimerWait { get; set; }
@@ -3207,8 +3208,13 @@ public sealed class DescribedCreatioAi {
 
 /// <summary>
 /// A catch timer's wait read back in the <c>timerWait</c> block vocabulary (ENG-92722). Mirrors the server's
-/// <c>DescribeTimerWaitInfo</c>: exactly one source is set. A constant is reported in seconds (<see cref="Value"/> with
-/// <see cref="Unit"/> <c>seconds</c>), a stored zero or less as it is; a bound source means seconds.
+/// <c>DescribeTimerWaitInfo</c>: at most one source is set. A constant is reported in seconds (<see cref="Value"/> with
+/// <see cref="Unit"/> <c>seconds</c>); a bound source means seconds. A timer with no wait of its own - a stored
+/// offset of zero or less, no source, or a blank value; shipped processes store zero and a script assigns the
+/// offset - reads back with EVERY member absent (CrtProcessBuilder 1.6.6.278; an older server reported a zero
+/// <see cref="Value"/>). That empty block is still a block, not <c>null</c>: it serializes as <c>{}</c> and replays
+/// unchanged, since create and <c>addElement</c> accept it (a zero offset, with a notice) and <c>setElement</c> takes
+/// it as no change on such a timer.
 /// </summary>
 public sealed class DescribedTimerWait {
 

@@ -585,7 +585,7 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The describe contract and its prompt name the five intermediate event blocks a described wait or throw reads back, which of their members are describe-only, and the guide that owns them; the prompt says a wait is never listed among the starts.")]
+	[Description("The describe contract and its prompt name the five intermediate event blocks a described wait or throw reads back, which of their members are describe-only, and the guide that owns them; the prompt says a wait is never listed among the starts and that an empty timerWait is a timer with no wait of its own that replays unchanged.")]
 	public void DescribeProcess_ShouldDocumentTheIntermediateEventBlocks_WhenToolContractIsRead() {
 		// Arrange
 		string toolText = ReadDescribeToolDescription();
@@ -598,6 +598,8 @@ public sealed class DescribeProcessToolTests {
 			because: "the contract names the five blocks, the members a write does not take back and the guide that owns them");
 		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
 			because: "the prompt says which read-back members to drop before a replay");
+		prompt.Should().Contain("source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -",
+			because: "an empty timerWait read-back must not be mistaken for a broken block or dropped before a replay");
 		prompt.Should().Contain("A wait is not a start: it is never listed in",
 			because: "a wait must not be mistaken for a trigger of the process");
 		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns the five blocks.",

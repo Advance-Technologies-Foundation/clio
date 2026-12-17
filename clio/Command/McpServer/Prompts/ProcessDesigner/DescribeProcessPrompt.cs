@@ -114,7 +114,8 @@ public static class DescribeProcessPrompt {
 		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
 		   `get-guidance name=process-call-creatio-ai` owns the block.
 		   An intermediate event carries the block named after its type: `timerWait` (`value` with `unit`, or ONE
-		   source giving seconds), `signalWait` (`name` for a custom signal, or `entity`, `on`, `changedColumns` and
+		   source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -
+		   send it back unchanged), `signalWait` (`name` for a custom signal, or `entity`, `on`, `changedColumns` and
 		   `recordId` for a record wait, plus the describe-only `entitySchemaUId` and `recordId.display`), and
 		   `signalThrow`, `messageWait`, `messageThrow` (`name`). A wait is not a start: it is never listed in
 		   `startSignals` or `startTimers`. `get-guidance name=process-intermediate-events` owns the five blocks.

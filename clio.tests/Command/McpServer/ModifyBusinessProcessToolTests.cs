@@ -908,7 +908,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the operation, its argument and its family-wide scope are what a caller decides at call time");
 		description.Should().Contain("get-guidance name=process-tracing",
 			because: "the data and volume costs live in the guide, and the contract must route there");
-		description.Should().Contain("this clio requires 1.6.6.277, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
+		description.Should().Contain("this clio requires 1.6.6.278, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by setTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom)");
 		prompt.Should().Contain("`clearConnections`, or `setTracing`",
 			because: "the prompt's operation list must match its tool's contract");
@@ -1002,7 +1002,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "the contract must route the block to the guide that owns it");
 		description.Should().Contain("by caption, record id or (Approval, callCreatioAi) outcome code",
 			because: "a branch from the element selects its status codes, not captions only");
-		description.Should().Contain("this clio requires 1.6.6.277, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		description.Should().Contain("this clio requires 1.6.6.278, for caption, timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("a Call Creatio.ai element is `type:\"callCreatioAi\"` with its",
 			because: "the prompt must match its tool's generic-route refusal");

@@ -333,9 +333,12 @@ namespace Clio.Command;
 // Raised to 1.6.6.277 by ENG-92722 for the review minors: the duplicate message-name refusal counts only the
 // elements the generator turns into a case, so a top-level message start no longer blocks a wait of its name (an
 // older server refuses that wait), and each flow inside an event sub-process reports branchesOnActivityResult.
+// Raised to 1.6.6.278 by ENG-92722 for the timer read-back: a timer with no wait of its own (a stored zero that a
+// script assigns) reads back as an empty timerWait block, which create, addElement and setElement accept; an older
+// server reads it back as a zero wait and then refuses that wait when it is sent back.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.277",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

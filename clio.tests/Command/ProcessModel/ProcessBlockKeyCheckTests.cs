@@ -1119,6 +1119,27 @@ public sealed class ProcessBlockKeyCheckTests {
 			because: "addElement and setElement carry the same five blocks");
 	}
 
+	[Test]
+	[Description("An empty timerWait block - what describe reads back for a timer with no wait of its own - passes clean on a create element, an addElement element and a setElement update, so describe's block replays unchanged and the server, not clio, decides what it means on each route.")]
+	public void Check_Should_AcceptAnEmptyTimerWaitBlock_OnEveryRoute() {
+		// Arrange
+		string[] elements = ["""{ "name": "Wait1", "type": "timerWait", "timerWait": { } }"""];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Wait2", "type": "timerWait", "timerWait": { } } },
+			  { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "timerWait": { } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "an empty block carries no key to refuse and is one object, the shape the server reads");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement take the same empty block");
+	}
+
 	[TestCase("timerWait", """{ "value": 2, "units": "minutes" }""", "units", "Accepted timerWait keys: value, unit, processParameter, sourceElement, sourceElementParameter, expression")]
 	[TestCase("timerWait", """{ "seconds": 120 }""", "seconds", "a wait is 'value' with 'unit'")]
 	[TestCase("signalWait", """{ "message": "UsrSyncFinished" }""", "message", "a custom signal's name is 'name'")]
