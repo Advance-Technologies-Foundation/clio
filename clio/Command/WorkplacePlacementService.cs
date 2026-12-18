@@ -567,7 +567,8 @@ internal sealed class WorkplacePlacementService(
 			throw new InvalidOperationException(
 				$"Nothing was written: Creatio binds a role grant into package '{package.PackageName}' only when the " +
 				"role (its SysAdminUnit row) is bound in that package or in a package it depends on. " +
-				string.Join(" ", refused));
+				string.Join(" ", refused) +
+				(unverified.Count > 0 ? $" Not verified, check these too: {string.Join("; ", unverified)}." : ""));
 		}
 		if (unverified.Count > 0) {
 			warnings.Add($"Whether these grants can be bound into package '{package.PackageName}' could not be " +
@@ -606,8 +607,9 @@ internal sealed class WorkplacePlacementService(
 				unknown ??= $"binding {binding.BindingName} of package '{binding.PackageName}' could not be read: {ex.Message}";
 			}
 		}
+		// An unparseable binding outside the reach may still be the owner: naming it beats a live-only verdict.
 		return new UnboundRole(bindings
-			.Where(binding => !binding.Unverified && !reach.Contains(binding.PackageName))
+			.Where(binding => !reach.Contains(binding.PackageName))
 			.Select(binding => binding.PackageName)
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList(), unknown);
@@ -637,7 +639,7 @@ internal sealed class WorkplacePlacementService(
 				"or a package it depends on first, or omit it and grant it live-only by hand (workplaces-details).";
 
 	/// <summary>A role no package of the target's reach binds.</summary>
-	/// <param name="OtherPackages">The packages outside the reach that bind it.</param>
+	/// <param name="OtherPackages">The packages outside the reach that bind it, or may (bound data not parsed).</param>
 	/// <param name="Unknown">Why a binding of the reach could not be read; null when none.</param>
 	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, string Unknown);
 

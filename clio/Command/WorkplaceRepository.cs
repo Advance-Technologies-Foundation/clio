@@ -120,6 +120,10 @@ public interface IWorkplaceRepository {
 	/// Like <see cref="FindBindingsShippingRow"/> for several rows at once, with the same single query: row id -> the
 	/// bindings that ship it. A row no binding ships has no entry.
 	/// </summary>
+	/// <exception cref="InvalidOperationException">
+	/// The read may have missed a binding: it filled its row limit, or a row came back without a package or binding
+	/// name. A caller that refuses on a missing binding must not read such an answer as complete.
+	/// </exception>
 	IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> FindBindingsShippingRows(string entitySchemaName,
 		IReadOnlyCollection<Guid> rowIds);
 
@@ -257,21 +261,42 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	/// <inheritdoc />
 	public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) =>
-		FindBindingsShippingRows(entitySchemaName, [rowId]).GetValueOrDefault(rowId) ?? [];
+		MatchRows(ReadSchemaBindings(entitySchemaName, strict: false), [rowId]).GetValueOrDefault(rowId) ?? [];
 
 	/// <inheritdoc />
 	public IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> FindBindingsShippingRows(
-		string entitySchemaName, IReadOnlyCollection<Guid> rowIds) {
-		List<(string PackageName, string BindingName, string Data)> bindings = Select(PackageSchemaDataSchema,
-				[
-					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
-					Column("Name"),
-					Column("Data")
-				],
-				[TextFilter("SysSchema.Name", entitySchemaName)])
+		string entitySchemaName, IReadOnlyCollection<Guid> rowIds) =>
+		MatchRows(ReadSchemaBindings(entitySchemaName, strict: true), rowIds);
+
+	private List<(string PackageName, string BindingName, string Data)> ReadSchemaBindings(string entitySchemaName,
+		bool strict) {
+		List<Dictionary<string, JsonElement>> rows = Select(PackageSchemaDataSchema,
+			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
+				Column("Name"),
+				Column("Data")
+			],
+			[TextFilter("SysSchema.Name", entitySchemaName)]);
+		List<(string PackageName, string BindingName, string Data)> bindings = rows
 			.Select(row => (ReadString(row, PackageNameAlias), ReadString(row, "Name"), ReadString(row, "Data")))
-			.Where(binding => !string.IsNullOrWhiteSpace(binding.Item1) && !string.IsNullOrWhiteSpace(binding.Item2))
 			.ToList();
+		int nameless = bindings.Count(binding =>
+			string.IsNullOrWhiteSpace(binding.PackageName) || string.IsNullOrWhiteSpace(binding.BindingName));
+		if (strict && rows.Count >= BindingNameReadLimit) {
+			throw new InvalidOperationException(
+				$"The read of the {entitySchemaName} bindings returned {rows.Count} rows, its limit, so it may have missed some.");
+		}
+		if (strict && nameless > 0) {
+			throw new InvalidOperationException(
+				$"{nameless} of the {entitySchemaName} bindings came back without a package or binding name.");
+		}
+		return bindings.Where(binding =>
+				!string.IsNullOrWhiteSpace(binding.PackageName) && !string.IsNullOrWhiteSpace(binding.BindingName))
+			.ToList();
+	}
+
+	private static Dictionary<Guid, IReadOnlyList<PackageBindingRecord>> MatchRows(
+		List<(string PackageName, string BindingName, string Data)> bindings, IReadOnlyCollection<Guid> rowIds) {
 		Dictionary<Guid, IReadOnlyList<PackageBindingRecord>> shipping = [];
 		foreach (Guid rowId in rowIds.Distinct()) {
 			PackageBindingRecord[] matches = bindings

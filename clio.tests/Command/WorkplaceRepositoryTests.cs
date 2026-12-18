@@ -161,6 +161,42 @@ public sealed class WorkplaceRepositoryTests {
 	}
 
 	[Test]
+	[Description("Refuses to answer several rows from a read that filled its row limit, since it may have missed a binding.")]
+	public void FindBindingsShippingRows_ShouldThrow_WhenTheRowLimitIsReached() {
+		// Arrange
+		string rows = string.Join(",", Enumerable.Range(0, WorkplaceRepository.BindingNameReadLimit)
+			.Select(index => $$"""{"PackageName":"P{{index}}","Name":"B{{index}}","Data":null}"""));
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success":true,"rows":[{{rows}}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		Action act = () => repository.FindBindingsShippingRows("SysAdminUnit", [Guid.NewGuid()]);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*SysAdminUnit*limit*",
+			because: "a partial read could make a bound role look unbound");
+	}
+
+	[Test]
+	[Description("Refuses to answer several rows when a binding came back without a name, which may be the one that ships a row.")]
+	public void FindBindingsShippingRows_ShouldThrow_WhenABindingHasNoName() {
+		// Arrange
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success":true,"rows":[{"PackageName":"CrtBase","Name":null,"Data":null}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		Action act = () => repository.FindBindingsShippingRows("SysAdminUnit", [Guid.NewGuid()]);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*without a package or binding name*",
+			because: "a nameless binding cannot be ruled out as the one that ships the row");
+	}
+
+	[Test]
 	[Description("A complete strict list has no reason.")]
 	public void ListBindingNames_ShouldBeComplete_WhenEveryRowHasAName() {
 		// Act

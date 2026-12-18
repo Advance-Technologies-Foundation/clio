@@ -1567,6 +1567,58 @@ public sealed class WorkplacePlacementServiceTests {
 		AssertNothingWritten();
 	}
 
+	[Test]
+	[Description("Goes on with one warning naming every role when the role bindings cannot be read completely.")]
+	public void Place_ShouldGrantWithWarning_WhenTheRoleBindingsCannotBeRead() {
+		// Arrange
+		SeedRole("Field sales", new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles"));
+		_env.FailRoleBindingRead = true;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(["Sales managers", "Field sales"]));
+
+		// Assert
+		result.Roles.Should().OnlyContain(role => role.Action == WorkplacePlacementService.ActionGranted,
+			because: "an incomplete read is no reason to refuse");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("could not be verified")
+				&& warning.Contains("'Sales managers'") && warning.Contains("'Field sales'") && warning.Contains("its limit"),
+			because: "every role the read could not settle is named, with the reason");
+	}
+
+	[Test]
+	[Description("Names a role it could not verify in the same refusal as a role it refuses, so neither is lost.")]
+	public void Place_ShouldNameUnverifiedRoles_WhenAnotherRoleIsRefused() {
+		// Arrange
+		SeedRole("Field sales");
+		MarkSalesManagersBindingUnparseable();
+		_env.FailReadOfBinding = "SysAdminUnit_Roles";
+
+		// Act
+		Action act = () => _sut.Place(Request(["Field sales", "Sales managers"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage("*'Field sales'*bound in no package*Not verified*'Sales managers'*SysAdminUnit_Roles*",
+				because: "the caller fixing the refused role must also learn the role that was not checked");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Names a package outside the reach whose unparseable binding may ship the role, instead of calling the role live-only.")]
+	public void Place_ShouldNameTheOutsidePackage_WhenItsBindingCouldNotBeParsed() {
+		// Arrange
+		SeedRole("Sales enterprise managers",
+			new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org", Unverified: true));
+
+		// Act
+		Action act = () => _sut.Place(Request(["Sales enterprise managers"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage("*'SalesEnterprise'*add-package-dependency*",
+				because: "the likely fix is the dependency, not binding a role that is already bound elsewhere");
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
@@ -1601,6 +1653,7 @@ public sealed class WorkplacePlacementServiceTests {
 		];
 
 		internal bool FailDependencyRead { get; set; }
+		internal bool FailRoleBindingRead { get; set; }
 		internal int RoleBindingLookups { get; private set; }
 
 		/// <summary>Binding name -> the rows the per-binding read returns for an unparseable role binding.</summary>
@@ -1761,6 +1814,9 @@ public sealed class WorkplacePlacementServiceTests {
 			entitySchemaName.Should().Be(WorkplacePlacementService.AdminUnitSchema,
 				because: "only the role check reads several rows at once");
 			RoleBindingLookups++;
+			if (FailRoleBindingRead) {
+				throw new InvalidOperationException("The read of the SysAdminUnit bindings returned 10000 rows, its limit.");
+			}
 			return rowIds.Where(RoleBindings.ContainsKey)
 				.ToDictionary(id => id, id => (IReadOnlyList<PackageBindingRecord>)RoleBindings[id]);
 		}
