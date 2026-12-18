@@ -1,10 +1,11 @@
 ---
-description: a migrated tool's facts live in its [McpToolDeclaration] attribute next to the method, and McpToolFactsReader resolves declaration FIRST and the JSON catalog second; while both exist and disagree the coverage test fails, and the catalog dies with the last migration
+description: a migrated tool's facts live in its [McpToolDeclaration] attribute next to the method, and McpToolFactsReader resolves declaration FIRST and the JSON catalog second; while both exist the coverage test fails and says whether they agree, and the catalog dies with the last migration
 applies-to:
   - clio/Command/McpServer/McpToolDeclaration.cs
   - clio/Command/McpServer/McpToolDeclarationScanner.cs
   - clio/Command/McpServer/McpToolFactsReader.cs
   - clio/Command/McpServer/Data/mcp-tool-facts.json
+  - clio.tests/Command/McpServer/PassthroughToolClassificationGuardTests.cs
 ticket: ENG-110437
 date: 2026-12-10
 ---
@@ -24,7 +25,10 @@ impossible for the mechanical parts; the curated prose (flows, examples, anti-pa
 
 **What breaks if you ignore it** — a migrated tool that keeps its catalog copy answers from the stale
 catalog when the two disagree in an editor that does not run the tests: `McpToolFactsCoverageTests`'
-stale-entry check fails on exactly that (a catalog entry for a tool that declares in code), and
-`PassthroughToolClassificationGuardTests` accepts EITHER a registry row or an attribute declaration, so a
-tool with neither still fails. When the last tool migrates, the catalog is deleted in that PR — do not
+stale-entry check fails on exactly that (a catalog entry for a tool that declares in code) and says
+whether the two agree. `PassthroughToolClassificationGuardTests` reads ONE effective classification — the
+registry rows with each declared posture laid over them — in every check: a tool with neither fails, a tool
+with both fails (delete the row), and a declared `Routed`/`Guarded` tool still needs its `RequiredCoverage`
+entry. An argument fact without its own `Effect` reads back unspecified, as in the catalog, and fails the
+coverage test. When the last tool migrates, the catalog is deleted in that PR — do not
 add a tool to `mcp-tool-facts.json` after the migration completes.

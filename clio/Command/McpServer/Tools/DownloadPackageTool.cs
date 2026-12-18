@@ -59,6 +59,9 @@ public sealed class DownloadPackageTool(
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 	// The tool's ONE declaration of its mechanical facts (ADR mcp-contract-single-source): readers project
 	// from here, and the mcp-tool-facts.json entry is the migration shim this prototype retires for this tool.
+	// Passthrough NotApplicable: it refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it
+	// writes on clio's machine with stored credentials); otherwise the BaseTool path (ResolveFromCallContainer).
+	// Added after the ENG-93347 audit, so it has no per-path coverage rows.
 	[McpToolDeclaration(Effect = McpToolEffect.Read,
 		RebuildsEnvironment = McpToolEnvironmentImpact.None,
 		Scope = McpToolScope.Environment, Connections = McpToolConnections.None,

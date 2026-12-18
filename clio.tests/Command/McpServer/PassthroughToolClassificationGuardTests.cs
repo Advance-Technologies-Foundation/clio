@@ -12,7 +12,8 @@ namespace Clio.Tests.Command.McpServer;
 /// <summary>
 /// Story 16 (ENG-93347, FR-06/FR-07/OQ-04) guard tests: (1) every currently discovered
 /// <c>[McpServerToolType]</c> tool has a <see cref="PassthroughToolClassificationRegistry.Classification"/>
-/// row (completeness — AC-02), and (2) every <see cref="PassthroughClassification.Routed"/>/
+/// row or declares its posture on its own <c>[McpToolDeclaration]</c> (completeness — AC-02; every check reads
+/// the one effective classification, ADR mcp-contract-single-source D5), and (2) every <see cref="PassthroughClassification.Routed"/>/
 /// <see cref="PassthroughClassification.Guarded"/> tool has a NAMED, EXISTING, test-attributed method for
 /// each required (dependency-path, scenario) tuple (mapping presence — AC-03/AC-04/AC-ERR/AC-06).
 /// </summary>
@@ -36,8 +37,9 @@ public sealed class PassthroughToolClassificationGuardTests {
 	[Test]
 	[Description("AC-02: every [McpServerToolType] tool VERB name discovered via McpFeatureToggleFilter.GetAttributedTypes " +
 		"(expanded through each type's [McpServerTool(Name=...)] methods, since some tool types — e.g. " +
-		"LinkFromRepositoryTool, DataForgeTool, RestartTool — expose more than one verb per type) must equal " +
-		"PassthroughToolClassificationRegistry.Classification.Keys EXACTLY. A newly added tool with no row fails this immediately.")]
+		"LinkFromRepositoryTool, DataForgeTool, RestartTool — expose more than one verb per type) must equal the keys of the " +
+		"EFFECTIVE classification (registry rows plus the postures tools declare on [McpToolDeclaration]) EXACTLY. A newly " +
+		"added tool with neither fails this immediately.")]
 	public void Completeness_ShouldMatchRegistryKeysExactly_WhenToolsAreDiscovered() {
 		// Arrange
 		IReadOnlyList<string> discoveredToolNames = DiscoverToolNames();
@@ -46,14 +48,12 @@ public sealed class PassthroughToolClassificationGuardTests {
 		// A tool that declares its passthrough posture on its own [McpToolDeclaration] attribute (single-source
 		// contract, ADR mcp-contract-single-source D5) is classified there; the registry keeps rows only for
 		// tools that have not migrated yet.
-		HashSet<string> declaredPostures = McpToolDeclarationScanner.ScanPostures(ProductionAssembly)
-			.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		IReadOnlyDictionary<string, PassthroughClassification> effective = ReadEffectiveClassification().Effective;
 		IReadOnlyList<string> missingFromRegistry = discoveredToolNames
-			.Where(name => !PassthroughToolClassificationRegistry.Classification.ContainsKey(name)
-				&& !declaredPostures.Contains(name))
+			.Where(name => !effective.ContainsKey(name))
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.ToArray();
-		IReadOnlyList<string> registryEntriesNoLongerDiscovered = PassthroughToolClassificationRegistry.Classification.Keys
+		IReadOnlyList<string> registryEntriesNoLongerDiscovered = effective.Keys
 			.Where(name => !discoveredToolNames.Contains(name, StringComparer.Ordinal))
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.ToArray();
@@ -63,8 +63,20 @@ public sealed class PassthroughToolClassificationGuardTests {
 			because: "every currently discovered MCP tool must have a PassthroughToolClassificationRegistry.Classification row " +
 				"(FR-06 discovery-drift guard) or declare its posture on [McpToolDeclaration] — a newly added tool with neither must fail this test, not ship unclassified");
 		registryEntriesNoLongerDiscovered.Should().BeEmpty(
-			because: "a registry row for a tool that no longer exists is stale and must be removed so the registry stays an " +
-				"accurate mirror of the current tree");
+			because: "a registry row (or declared posture) for a tool that no longer exists is stale and must be removed so the " +
+				"classification stays an accurate mirror of the current tree");
+	}
+
+	[Test]
+	[Description("ADR mcp-contract-single-source D5: a tool that declares its passthrough posture on [McpToolDeclaration] keeps " +
+		"NO registry row — the declaration is the source, and a row beside it (equal or conflicting) is a second copy that can drift.")]
+	public void DeclaredPostures_ShouldKeepNoRegistryRow_WhenTheToolDeclaresItsPostureOnItsAttribute() {
+		// Act
+		IReadOnlyList<string> conflicts = ReadEffectiveClassification().Conflicts;
+
+		// Assert
+		conflicts.Should().BeEmpty(
+			because: $"a migrated tool's registry row must be deleted with the migration; conflicts: {string.Join(" | ", conflicts)}");
 	}
 
 	[Test]
@@ -72,11 +84,13 @@ public sealed class PassthroughToolClassificationGuardTests {
 		"Coverage happens to contain) has, for each required (dependency-path, scenario) tuple, at least one Coverage " +
 		"row whose FixtureType.GetMethod(MethodName) resolves to a real method carrying [Test] or [TestCase].")]
 	public void MappingPresence_ShouldResolveNamedTestMethod_WhenTupleIsRequiredByRealRegistry() {
-		// Arrange — the REAL registry.
+		// Arrange — the REAL registry, with the postures tools declare on [McpToolDeclaration] laid over it, so a
+		// migrated Routed/Guarded tool still has to name its coverage.
+		IReadOnlyDictionary<string, PassthroughClassification> effective = ReadEffectiveClassification().Effective;
 
 		// Act
 		IReadOnlyList<string> failures = FindMissingCoverage(
-			PassthroughToolClassificationRegistry.Classification,
+			effective,
 			PassthroughToolClassificationRegistry.RequiredCoverage,
 			PassthroughToolClassificationRegistry.Coverage);
 
@@ -87,11 +101,11 @@ public sealed class PassthroughToolClassificationGuardTests {
 	}
 
 	[Test]
-	[Description("AC-03 consistency: every Routed/Guarded classified tool has a RequiredCoverage entry, and every " +
-		"RequiredCoverage entry is classified Routed or Guarded — the two maps must not drift apart.")]
+	[Description("AC-03 consistency: every Routed/Guarded classified tool (by registry row or by its declared posture) has a " +
+		"RequiredCoverage entry, and every RequiredCoverage entry is classified Routed or Guarded — the two maps must not drift apart.")]
 	public void RequiredCoverageKeys_ShouldMatchRoutedAndGuardedClassifications_WhenRegistryIsInspected() {
 		// Arrange
-		IReadOnlyList<string> routedOrGuarded = PassthroughToolClassificationRegistry.Classification
+		IReadOnlyList<string> routedOrGuarded = ReadEffectiveClassification().Effective
 			.Where(pair => pair.Value is PassthroughClassification.Routed or PassthroughClassification.Guarded)
 			.Select(pair => pair.Key)
 			.OrderBy(name => name, StringComparer.Ordinal)
@@ -125,9 +139,11 @@ public sealed class PassthroughToolClassificationGuardTests {
 			"check-settings-health"
 		];
 
+		IReadOnlyDictionary<string, PassthroughClassification> effective = ReadEffectiveClassification().Effective;
+
 		// Act
 		Dictionary<string, PassthroughClassification> actualClassifications = outOfScopeToolNames
-			.ToDictionary(name => name, name => PassthroughToolClassificationRegistry.Classification[name]);
+			.ToDictionary(name => name, name => effective[name]);
 		IReadOnlyList<string> presentInRequiredCoverage = outOfScopeToolNames
 			.Where(name => PassthroughToolClassificationRegistry.RequiredCoverage.ContainsKey(name))
 			.ToArray();
@@ -210,6 +226,61 @@ public sealed class PassthroughToolClassificationGuardTests {
 			because: "the failure message must name the offending method so a developer can act on it directly");
 	}
 
+	[TestCase(typeof(RoutedDeclarationFixtureTool), nameof(PassthroughClassification.Routed))]
+	[TestCase(typeof(GuardedDeclarationFixtureTool), nameof(PassthroughClassification.Guarded))]
+	[Description("ADR mcp-contract-single-source D5: a tool that declares Routed or Guarded on [McpToolDeclaration] and has no " +
+		"registry row is classified by its declaration, so the coverage check still requires its RequiredCoverage entry — " +
+		"following the authoring guide cannot skip the per-path coverage.")]
+	public void EffectiveClassification_ShouldRequireCoverage_WhenAToolDeclaresAnAuditedPostureOnItsAttribute(
+		Type fixtureType, string expected) {
+		// Arrange — the posture is read by the production scanner off a synthetic tool method; no registry row.
+		IReadOnlyDictionary<string, McpToolPassthroughClassification> declared = McpToolDeclarationScanner.ScanPostures([fixtureType]);
+		Dictionary<string, PassthroughClassification> noRows = new(StringComparer.Ordinal);
+
+		// Act
+		(IReadOnlyDictionary<string, PassthroughClassification> effective, IReadOnlyList<string> conflicts) =
+			BuildEffectiveClassification(noRows, declared);
+		IReadOnlyList<string> failures = FindMissingCoverage(effective,
+			new Dictionary<string, IReadOnlyList<PassthroughRequiredPath>>(StringComparer.Ordinal), []);
+
+		// Assert
+		effective.Should().ContainSingle(because: "the synthetic tool declares one posture")
+			.Which.Value.ToString().Should().Be(expected, because: "a declared posture maps value for value onto the registry's classification");
+		conflicts.Should().BeEmpty(because: "the tool keeps no registry row");
+		failures.Should().ContainSingle(because: "a declared audited tool must still name its required coverage")
+			.Which.Should().Contain(effective.Keys.Single()).And.Contain("no entry in RequiredCoverage");
+	}
+
+	[Test]
+	[Description("ADR mcp-contract-single-source D5: a registry row kept beside a declared posture is reported — as a conflict " +
+		"when the two disagree, as a leftover copy when they agree — and the declared posture is the one that counts.")]
+	public void EffectiveClassification_ShouldReportARegistryRow_WhenTheToolAlsoDeclaresItsPosture() {
+		// Arrange
+		IReadOnlyDictionary<string, McpToolPassthroughClassification> declared = McpToolDeclarationScanner.ScanPostures(
+			[typeof(RoutedDeclarationFixtureTool), typeof(NotApplicableDeclarationFixtureTool)]);
+		Dictionary<string, PassthroughClassification> rows = new(StringComparer.Ordinal) {
+			[RoutedDeclarationFixtureTool.ToolName] = PassthroughClassification.NotApplicable,
+			[NotApplicableDeclarationFixtureTool.ToolName] = PassthroughClassification.NotApplicable,
+			["zz-unmigrated-tool"] = PassthroughClassification.NotEnvironmentSensitive
+		};
+
+		// Act
+		(IReadOnlyDictionary<string, PassthroughClassification> effective, IReadOnlyList<string> conflicts) =
+			BuildEffectiveClassification(rows, declared);
+
+		// Assert
+		conflicts.Should().HaveCount(2, because: "both declaring tools keep a row; the unmigrated tool's row is its only source");
+		conflicts.Should().ContainSingle(conflict => conflict.Contains(RoutedDeclarationFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("DISAGREE", because: "a row that says NotApplicable for a tool declaring Routed would hide its coverage")
+			.And.Contain(nameof(PassthroughClassification.NotApplicable)).And.Contain(nameof(PassthroughClassification.Routed));
+		conflicts.Should().ContainSingle(conflict => conflict.Contains(NotApplicableDeclarationFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("delete the row", because: "an equal row is still a second copy");
+		effective[RoutedDeclarationFixtureTool.ToolName].Should().Be(PassthroughClassification.Routed,
+			because: "the declaration is the source, so the coverage checks see the declared posture");
+		effective["zz-unmigrated-tool"].Should().Be(PassthroughClassification.NotEnvironmentSensitive,
+			because: "a tool without a declaration keeps its registry row");
+	}
+
 	[Test]
 	[Description("Sentinel used by MappingPresence_ShouldFail_WhenOnlyAnUnrelatedTestCoversTheFixture to prove a " +
 		"real, existing, [Test]-attributed method for the WRONG tuple does not satisfy the guard.")]
@@ -219,6 +290,47 @@ public sealed class PassthroughToolClassificationGuardTests {
 		// its behavior, only reflected over.
 		Assert.Pass("Sentinel: reflected over by MappingPresence_ShouldFail_WhenOnlyAnUnrelatedTestCoversTheFixture; not a behavioral test.");
 	}
+
+	// The real registry with the real declared postures laid over it.
+	private static (IReadOnlyDictionary<string, PassthroughClassification> Effective, IReadOnlyList<string> Conflicts)
+		ReadEffectiveClassification() =>
+		BuildEffectiveClassification(PassthroughToolClassificationRegistry.Classification,
+			McpToolDeclarationScanner.ScanPostures(ProductionAssembly));
+
+	/// <summary>
+	/// The ONE classification every check of this guard reads (ADR mcp-contract-single-source D5): each tool's
+	/// registry row, with the posture a tool declares on its own <c>[McpToolDeclaration]</c> taking its place.
+	/// A tool that declares a posture AND keeps a row is reported in <c>Conflicts</c>: the declaration is the
+	/// source, so the row is a second copy that must be deleted (and, when it disagrees, would have hidden or
+	/// invented a coverage requirement).
+	/// </summary>
+	private static (IReadOnlyDictionary<string, PassthroughClassification> Effective, IReadOnlyList<string> Conflicts)
+		BuildEffectiveClassification(IReadOnlyDictionary<string, PassthroughClassification> registryRows,
+			IReadOnlyDictionary<string, McpToolPassthroughClassification> declaredPostures) {
+		Dictionary<string, PassthroughClassification> effective = new(registryRows, StringComparer.Ordinal);
+		List<string> conflicts = [];
+		foreach ((string toolName, McpToolPassthroughClassification posture) in declaredPostures
+			.OrderBy(pair => pair.Key, StringComparer.Ordinal)) {
+			PassthroughClassification declared = ToRegistryClassification(posture);
+			if (registryRows.TryGetValue(toolName, out PassthroughClassification row)) {
+				conflicts.Add(row == declared
+					? $"Tool '{toolName}' declares {declared} on [McpToolDeclaration] and still keeps an equal registry row; " +
+						"the declaration is the source (delete the row)."
+					: $"Tool '{toolName}' declares {declared} on [McpToolDeclaration] but its registry row says {row}: the two " +
+						"DISAGREE (fix the declaration, then delete the row).");
+			}
+			effective[toolName] = declared;
+		}
+		return (effective, conflicts);
+	}
+
+	private static PassthroughClassification ToRegistryClassification(McpToolPassthroughClassification posture) => posture switch {
+		McpToolPassthroughClassification.Routed => PassthroughClassification.Routed,
+		McpToolPassthroughClassification.Guarded => PassthroughClassification.Guarded,
+		McpToolPassthroughClassification.NotEnvironmentSensitive => PassthroughClassification.NotEnvironmentSensitive,
+		McpToolPassthroughClassification.NotApplicable => PassthroughClassification.NotApplicable,
+		_ => throw new ArgumentOutOfRangeException(nameof(posture), posture, "An undeclared posture is not a classification.")
+	};
 
 	/// <summary>
 	/// Enumerates every currently discovered <c>[McpServerToolType]</c> tool VERB name (one per
@@ -289,5 +401,40 @@ public sealed class PassthroughToolClassificationGuardTests {
 		}
 
 		return failures;
+	}
+	[McpServerToolType]
+	private static class RoutedDeclarationFixtureTool {
+		internal const string ToolName = "zz-passthrough-declared-routed-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool that declares Routed on its own attribute.")]
+		[McpToolDeclaration(Effect = McpToolEffect.Read, RebuildsEnvironment = McpToolEnvironmentImpact.None,
+			Scope = McpToolScope.Environment, Connections = McpToolConnections.None,
+			Passthrough = McpToolPassthroughClassification.Routed)]
+		public static string Run(string environmentName) => environmentName;
+	}
+
+	[McpServerToolType]
+	private static class GuardedDeclarationFixtureTool {
+		internal const string ToolName = "zz-passthrough-declared-guarded-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool that declares Guarded on its own attribute.")]
+		[McpToolDeclaration(Effect = McpToolEffect.Change, RebuildsEnvironment = McpToolEnvironmentImpact.None,
+			Scope = McpToolScope.Environment, Connections = McpToolConnections.None,
+			Passthrough = McpToolPassthroughClassification.Guarded)]
+		public static string Run(string environmentName) => environmentName;
+	}
+
+	[McpServerToolType]
+	private static class NotApplicableDeclarationFixtureTool {
+		internal const string ToolName = "zz-passthrough-declared-not-applicable-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool that declares NotApplicable on its own attribute.")]
+		[McpToolDeclaration(Effect = McpToolEffect.Read, RebuildsEnvironment = McpToolEnvironmentImpact.None,
+			Scope = McpToolScope.Local, Connections = McpToolConnections.None,
+			Passthrough = McpToolPassthroughClassification.NotApplicable)]
+		public static string Run(string environmentName) => environmentName;
 	}
 }

@@ -334,11 +334,32 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 			because: "the folder the file lands in is a host path the declaration states");
 		facts.NotHostPaths.Should().ContainSingle(path => path.Argument == "file-name",
 			because: "file-name reads like a path but is a bare name the declaration explains");
-		McpToolFactsReader.TryGet("download-package", out McpToolFacts read);
-		read.ToJson().ToJsonString().Should().Be(facts.ToJson().ToJsonString(),
-			because: "the reader projects from the declaration, not from the catalog");
-		McpToolFactsReader.Declared.Should().NotContainKey("download-package",
+		McpToolFactsReader.Catalog.Should().NotContainKey(DownloadPackageTool.ToolName,
 			because: "the migrated tool's catalog entry is deleted; the attribute is the only copy");
+	}
+
+	[Test]
+	[Description("The migration was exact: what the reader publishes for download-package equals, byte for byte, what the deleted catalog entry published.")]
+	public void Download_ShouldPublishTheFactsOfItsDeletedCatalogEntry_WhenReadThroughTheFactsReader() {
+		// Arrange — the catalog entry this tool had before it moved to [McpToolDeclaration], verbatim.
+		const string deletedCatalogEntry = """
+			{
+			  "download-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+			      {"argument": "destination-folder", "kind": "folder", "access": "write"}
+			  ], "not-host-paths": [
+			      {"argument": "file-name", "why": "a bare file name clio writes directly inside destination-folder; a directory part is refused"}
+			  ]}
+			}
+			""";
+		string golden = McpToolFactsReader.Parse(deletedCatalogEntry)[DownloadPackageTool.ToolName].ToJson().ToJsonString();
+
+		// Act
+		bool found = McpToolFactsReader.TryGet(DownloadPackageTool.ToolName, out McpToolFacts read);
+
+		// Assert
+		found.Should().BeTrue(because: "the tool declares its facts, so the reader must answer for it");
+		read.ToJson().ToJsonString().Should().Be(golden,
+			because: "_meta[\"clio/facts\"] and get-tool-contract detail=facts publish this JSON, so a migrated tool must publish exactly what its catalog entry did");
 	}
 
 	[Test]

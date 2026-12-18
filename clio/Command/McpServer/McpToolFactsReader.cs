@@ -22,16 +22,24 @@ public static class McpToolFactsReader {
 	/// <summary>The name of the embedded catalog.</summary>
 	internal const string ResourceName = "Clio.Command.McpServer.Data.mcp-tool-facts.json";
 
-	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Catalog = new(LoadEmbeddedCatalog);
+	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> EmbeddedCatalog = new(LoadEmbeddedCatalog);
 
-	/// <summary>The facts of every tool in the catalog, by tool name (case-insensitive).</summary>
-	public static IReadOnlyDictionary<string, McpToolFacts> Declared => Catalog.Value;
+	// The effective facts: a migrated tool's attribute IS its source of truth (ADR mcp-contract-single-source D1);
+	// the catalog answers only for tools that have not migrated yet. Resolved lazily over the served tool methods.
+	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Effective =
+		new(() => Merge(McpToolDeclarationScanner.Scan(), EmbeddedCatalog.Value));
 
-	// Declaration-sourced facts, resolved lazily over the served tool methods. A migrated tool's attribute IS
-	// its source of truth (ADR mcp-contract-single-source D1); the catalog answers only for tools that have
-	// not migrated yet.
-	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Declarations =
-		new(McpToolDeclarationScanner.Scan);
+	/// <summary>
+	/// The facts of every tool, by tool name (case-insensitive): the tool's own declaration attribute where it has
+	/// one, its catalog entry otherwise. This is the view every reader and every rule over the facts uses.
+	/// </summary>
+	public static IReadOnlyDictionary<string, McpToolFacts> Declared => Effective.Value;
+
+	/// <summary>
+	/// The raw catalog entries only — the migration shim, for the check that a migrated tool keeps no stale
+	/// catalog copy. Every other reader uses <see cref="Declared"/> or <see cref="TryGet"/>.
+	/// </summary>
+	internal static IReadOnlyDictionary<string, McpToolFacts> Catalog => EmbeddedCatalog.Value;
 
 	/// <summary>
 	/// Looks up the facts of <paramref name="toolName"/>: the tool's own declaration attribute first, the
@@ -42,14 +50,25 @@ public static class McpToolFactsReader {
 	/// <returns><see langword="true"/> when a declaration or a catalog entry exists for the tool.</returns>
 	public static bool TryGet(string toolName, out McpToolFacts facts) {
 		facts = null;
-		if (string.IsNullOrWhiteSpace(toolName)) {
-			return false;
+		return !string.IsNullOrWhiteSpace(toolName) && Effective.Value.TryGetValue(toolName.Trim(), out facts);
+	}
+
+	/// <summary>
+	/// Lays <paramref name="declarations"/> over <paramref name="catalog"/>: a tool that declares its facts in code
+	/// answers from its declaration even when the catalog still holds an entry for it.
+	/// </summary>
+	/// <param name="declarations">The declared facts by tool name.</param>
+	/// <param name="catalog">The catalog facts by tool name.</param>
+	/// <returns>The effective facts by tool name (case-insensitive).</returns>
+	internal static IReadOnlyDictionary<string, McpToolFacts> Merge(
+		IReadOnlyDictionary<string, McpToolFacts> declarations, IReadOnlyDictionary<string, McpToolFacts> catalog) {
+		ArgumentNullException.ThrowIfNull(declarations);
+		ArgumentNullException.ThrowIfNull(catalog);
+		Dictionary<string, McpToolFacts> merged = new(catalog, StringComparer.OrdinalIgnoreCase);
+		foreach ((string name, McpToolFacts facts) in declarations) {
+			merged[name] = facts;
 		}
-		string name = toolName.Trim();
-		if (Declarations.Value.TryGetValue(name, out facts)) {
-			return true;
-		}
-		return Catalog.Value.TryGetValue(name, out facts);
+		return merged;
 	}
 
 	/// <summary>

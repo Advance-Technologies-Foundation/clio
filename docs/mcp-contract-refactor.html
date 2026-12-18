@@ -99,11 +99,13 @@
   of the same declaration:
 </p>
 
-<pre><code>tool method                       [McpServerTool] + [McpToolExecution]   <- primary, in code
-Data/mcp-tool-facts.json          326 entries                            <- copy #2 (effect, scope, paths)
-ToolContractGetTool.Build*()      93 methods, 7,743 lines                <- copy #3 (schema, codes, prose)
-PassthroughToolClassification     228 rows                               <- copy #4 (posture)
+<pre><code>tool method                       [McpServerTool] + [McpToolExecution]   <- primary, in code (270 tools)
+Data/mcp-tool-facts.json          270 tool entries (+85 by-argument)     <- copy #2 (effect, scope, paths)
+ToolContractGetTool.Build*()      111 methods, 8,654 lines               <- copy #3 (schema, codes, prose)
+PassthroughToolClassification     270 rows                               <- copy #4 (posture)
 McpCapabilityMap.md + docs        per tool                               <- copy #5 (prose restating all)</code></pre>
+<p style="font-size:.9em;color:var(--ink-dim)">Counts measured on master <code>91dcde6dd</code> (2026-12-17): 270 tools
+  on 162 <code>[McpServerToolType]</code> classes; the catalog and the registry hold one entry per tool.</p>
 
 <p>
   The copies are not comments — they are <em>data the machine reads</em>. So every new tool must move all
@@ -163,8 +165,8 @@ public async Task&lt;DownloadPackageResult&gt; Download(...) { ... }</code></pre
 <div class="panel">
 <pre><code>McpToolFactsReader.TryGet(name):
     1. attribute on the tool method      (migrated tools)
-    2. Data/mcp-tool-facts.json entry    (the other 120 tools — unchanged)
-    3. disagreement between 1 and 2  ->  a TEST fails, not production</code></pre>
+    2. Data/mcp-tool-facts.json entry    (the other 269 tools — unchanged)
+    3. a catalog copy beside 1        ->  a TEST fails (and says whether the two agree), not production</code></pre>
   <p style="margin:0">A tool migrates whenever someone touches it. The catalog is deleted in the PR that
   migrates the last tool. There is never a moment where two answers exist and production must choose.</p>
 </div>
@@ -177,7 +179,7 @@ public async Task&lt;DownloadPackageResult&gt; Download(...) { ... }</code></pre
   <tr><td>3</td><td><b>Explainer page</b> — this file</td><td>this PR</td></tr>
   <tr><td>4</td><td><b>Knowledge record</b> — what is projected vs curated, so the next engineer does not re-derive it</td><td>this PR</td></tr>
   <tr><td>5</td><td><b>Batch migrations</b> — resident tools first (they are the surface hosts read most), then long-tail; each batch is a normal PR</td><td>phase 2</td></tr>
-  <tr><td>6</td><td><b>Delete the JSON catalog</b> — the PR that migrates tool #121</td><td>phase 2, last</td></tr>
+  <tr><td>6</td><td><b>Delete the JSON catalog</b> — the PR that migrates the last of the 270 tools</td><td>phase 2, last</td></tr>
   <tr><td>7</td><td><b>Derive contract mechanics</b> — error codes and output fields from constants/records inside <code>ToolContractGetTool</code>, following the <code>ODataReadErrorContract</code> precedent; prose stays</td><td>phase 3</td></tr>
 </table>
 
@@ -185,7 +187,7 @@ public async Task&lt;DownloadPackageResult&gt; Download(...) { ... }</code></pre
 <div class="panel">
   <p>This draft PR carries <b>the mechanism on one tool</b>, not the migration. Judge exactly three things:</p>
   <ul style="margin:0">
-    <li>Does the attribute shape cover what the JSON expresses (AC-1)? Lists as attribute arrays are the one awkward corner.</li>
+    <li>Does the attribute shape cover what the JSON expresses (AC-1)? Each list axis is a repeated attribute, one per entry (attribute arguments cannot carry nested objects), not an array.</li>
     <li>Does the reader overlay consume it without changing any other tool's behavior (AC-2, AC-3)?</li>
     <li>Is "project the mechanical, curate the prose" the right line (D3)?</li>
   </ul>

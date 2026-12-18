@@ -10,12 +10,15 @@
 Adding one MCP tool (`download-package`, PR #2073) touched 23 files and ~2,257 lines. The tool itself is
 646 lines. The rest is **copies of the same declaration kept in sync by hand**:
 
+Counts measured on master `91dcde6dd` (2026-12-17); a "tool" is one `[McpServerTool(Name = …)]` method,
+so a tool class that serves several verbs counts once per verb.
+
 | Declaration lives in | Count today | Duplicates |
 |---|---|---|
-| `[McpServerTool]` + `[McpToolExecution]` attributes on the tool method | 161–162 tools | — (the primary) |
-| `Data/mcp-tool-facts.json` | 326 entries | effect, scope, connections, host-paths — again |
-| `ToolContractGetTool.Build*()` | 93 methods, 7,743 lines in ONE file | description, input schema, error codes — again |
-| `PassthroughToolClassificationRegistry` (tests) | 228 rows | passthrough posture — again |
+| `[McpServerTool]` + `[McpToolExecution]` attributes on the tool method | 270 tools on 162 `[McpServerToolType]` classes | — (the primary) |
+| `Data/mcp-tool-facts.json` | 270 tool entries (plus 85 by-argument entries inside them) | effect, scope, connections, host-paths — again |
+| `ToolContractGetTool.Build*()` | 111 methods, 8,654 lines in ONE file | description, input schema, error codes — again |
+| `PassthroughToolClassificationRegistry` (tests) | 270 `Classification` rows | passthrough posture — again |
 | `McpCapabilityMap.md` + command docs | per tool | prose restating all of the above |
 
 Drift is silent and has already been paid for three times:
@@ -47,15 +50,15 @@ because that is thinking, not duplication.
   passthrough classification.
 - AC-2: a prototype tool (`download-package`) declares its facts in the attribute; the existing readers
   (`_meta["clio/facts"]`, coverage tests) consume them with no behavior change for any other tool.
-- AC-3: the JSON catalog keeps working for the unmigrated 120 tools; a disagreement between an attribute
-  and a catalog entry fails a test, not production.
+- AC-3: the JSON catalog keeps working for the 269 unmigrated tools; a catalog entry or a passthrough
+  registry row kept beside an attribute fails a test (saying whether the two agree), not production.
 - AC-4: an HTML explainer page documents the problem, the mechanism and the migration for reviewers.
 - AC-5: a knowledge record states what the code does not: which parts are projected, which stay curated.
 - AC-6 (ci-gated): build + targeted unit tests green on the PR head.
 
 ## Out of scope
 
-- Migrating the other 120 tool types (phase 2; batched PRs after this mechanism is reviewed).
+- Migrating the other 269 tools (phase 2; batched PRs after this mechanism is reviewed).
 - Replacing `ToolContractGetTool.Build*()` wholesale — its curated prose (flows, examples, deprecations)
   is authored value, not duplication; only its mechanical parts may be projected later.
 - The tool-index byte budget's shape (bytes vs sentences) — a separate discussion once declarations move.

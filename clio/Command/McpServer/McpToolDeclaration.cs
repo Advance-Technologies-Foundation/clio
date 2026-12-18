@@ -1,34 +1,35 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 
 namespace Clio.Command.McpServer;
 
 /// <summary>
 /// The tool's ONE declaration of its mechanical facts: what the call does at most (<see cref="Effect"/> and
-/// its <see cref="RebuildsEnvironment"/> / <see cref="Scope"/> / <see cref="Connections"/> companions), which
-/// arguments name a file or folder on the machine clio runs on (<see cref="HostPathFact"/>), which arguments
-/// only read like a path (<see cref="NotHostPathFact"/>), which argument values narrow the tool-level facts
-/// (<see cref="ArgumentFact"/>), and the tool's posture on the HTTP credential-passthrough edge
-/// (<see cref="Passthrough")).
+/// its <see cref="RebuildsEnvironment"/> / <see cref="Scope"/> / <see cref="Connections"/> companions), and the
+/// tool's posture on the HTTP credential-passthrough edge (<see cref="Passthrough"/>). Which arguments name a
+/// file or folder on the machine clio runs on (<see cref="McpToolHostPathFactAttribute"/>), which arguments only
+/// read like a path (<see cref="McpToolNotHostPathFactAttribute"/>) and which argument values narrow the
+/// tool-level facts (<see cref="McpToolArgumentFactAttribute"/>) are repeated attributes beside it.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Prototype of the single-source contract (spec/adr/adr-mcp-contract-single-source.md): the attributes sit
 /// NEXT TO the tool method they declare, so a tool carries its facts where a reviewer reads its behaviour.
-/// <see cref="McpToolFactsReader"/> resolves a declaration FIRST and falls back to the shipped catalog
-/// (<c>Data/mcp-tool-facts.json</c>) for tools that have not migrated yet; the catalog is deleted by the PR
-/// that migrates the last tool.
+/// <see cref="McpToolDeclarationReader"/> projects them, and <see cref="McpToolFactsReader"/> resolves a
+/// declaration FIRST and falls back to the shipped catalog (<c>Data/mcp-tool-facts.json</c>) for tools that
+/// have not migrated yet; the catalog is deleted by the PR that migrates the last tool.
 /// </para>
 /// <para>
 /// Curated prose (flows, examples, anti-patterns, per-field warnings) is NOT declared here: it is authored
 /// value in <c>ToolContractGetTool</c>, not duplication of the code.
 /// </para>
 /// <para>
-/// An attribute argument is a constant, a typeof, or an array of an attribute type — never an arbitrary
-/// attribute instance — so every list axis is a repeated attribute on the tool method
-/// (<see cref="AttributeUsage.AllowMultiple"/>), one per entry: a nested shape per fact, no parallel arrays
-/// to misalign. The coverage test fails on an <c>Unspecified</c> value left undeclared on any of them.
+/// An attribute argument is a constant, a typeof, or an array of an attribute parameter type — never an
+/// arbitrary attribute instance — so every list axis is a repeated attribute on the tool method
+/// (<see cref="AttributeUsageAttribute.AllowMultiple"/>), one per entry: a nested shape per fact, no parallel
+/// arrays to misalign. The coverage test fails on an <c>Unspecified</c> value left undeclared on any of them.
 /// </para>
 /// </remarks>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
@@ -48,87 +49,11 @@ public sealed class McpToolDeclarationAttribute : Attribute {
 
 	/// <summary>
 	/// The tool's posture on the HTTP credential-passthrough edge, read by the passthrough classification
-	/// guard: <see cref="McpToolPassthroughClassification.Routed"/> (routes through the resolver),
-	/// <see cref="McpToolPassthroughClassification.NotApplicable"/> (the axis does not apply — the tool
-	/// refuses passthrough up front or never touches Creatio), or
-	/// <see cref="McpToolPassthroughClassification.Unspecified"/> (left undeclared — the guard fails on it
-	/// unless a registry row covers the tool).
+	/// guard. The values are the guard's own classifications (see <see cref="McpToolPassthroughClassification"/>);
+	/// <see cref="McpToolPassthroughClassification.Unspecified"/> leaves it undeclared, and the guard then fails
+	/// unless a registry row covers the tool.
 	/// </summary>
 	public McpToolPassthroughClassification Passthrough { get; set; }
-
-	/// <summary>
-	/// Reads every declaration attribute on <paramref name="toolMethod"/> and projects the tool-level facts
-	/// (the singleton <see cref="McpToolDeclarationAttribute"/> plus the repeated fact attributes), ordered by
-	/// argument exactly as the catalog parser orders them, so a migrated tool and a catalog entry of the same
-	/// facts are equal.
-	/// </summary>
-	/// <param name="toolMethod">The method bearing <c>[McpServerTool(Name = …)]</c>.</param>
-	/// <returns>The declared facts, or null when the method carries no declaration.</returns>
-	public static McpToolFacts TryGetFacts(MethodInfo toolMethod) {
-		ArgumentNullException.ThrowIfNull(toolMethod);
-		McpToolDeclarationAttribute declaration = toolMethod.GetCustomAttribute<McpToolDeclarationAttribute>();
-		if (declaration is null) {
-			return null;
-		}
-		IReadOnlyList<Attribute> facts = GetDeclarationAttributes(toolMethod);
-		List<McpToolHostPath> hostPaths = [];
-		List<McpToolNotHostPath> notHostPaths = [];
-		List<McpToolArgumentFacts> byArgument = [];
-		foreach (Attribute attribute in facts) {
-			switch (attribute) {
-				case McpToolHostPathFactAttribute hostPath:
-					hostPaths.Add(hostPath.ToRecord());
-					break;
-				case McpToolNotHostPathFactAttribute notHostPath:
-					notHostPaths.Add(notHostPath.ToRecord());
-					break;
-				case McpToolArgumentFactAttribute argumentFact:
-					byArgument.Add(argumentFact.ToRecord(declaration.Effect, declaration.RebuildsEnvironment,
-						declaration.Scope, declaration.Connections));
-					break;
-			}
-		}
-		hostPaths.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Argument, right.Argument));
-		notHostPaths.Sort(static (left, right) => StringComparer.Ordinal.Compare(left.Argument, right.Argument));
-		byArgument.Sort(static (left, right) => {
-			int byArgumentName = StringComparer.Ordinal.Compare(left.Argument, right.Argument);
-			return byArgumentName != 0 ? byArgumentName
-				: StringComparer.Ordinal.Compare(left.Value ?? string.Empty, right.Value ?? string.Empty);
-		});
-		return new McpToolFacts(declaration.Effect, declaration.RebuildsEnvironment, declaration.Scope,
-			declaration.Connections, byArgument, hostPaths, notHostPaths);
-	}
-
-	/// <summary>
-	/// Reads the declared passthrough posture of <paramref name="toolMethod"/>, or
-	/// <see cref="McpToolPassthroughClassification.Unspecified"/> when the method carries no declaration or
-	/// leaves the posture undeclared. The passthrough classification guard reads this: a declared tool states
-	/// its posture here instead of keeping a parallel registry row.
-	/// </summary>
-	/// <param name="toolMethod">The method bearing <c>[McpServerTool(Name = …)]</c>.</param>
-	/// <returns>The declared posture, or Unspecified.</returns>
-	public static McpToolPassthroughClassification GetPassthrough(MethodInfo toolMethod) {
-		ArgumentNullException.ThrowIfNull(toolMethod);
-		return toolMethod.GetCustomAttribute<McpToolDeclarationAttribute>()?.Passthrough
-			?? McpToolPassthroughClassification.Unspecified;
-	}
-
-	/// <summary>
-	/// Returns every declaration attribute on <paramref name="toolMethod"/>: the singleton
-	/// <see cref="McpToolDeclarationAttribute"/> first, then the repeated fact attributes.
-	/// </summary>
-	/// <param name="toolMethod">The tool method.</param>
-	/// <returns>The declaration attributes, in declaration order.</returns>
-	public static IReadOnlyList<Attribute> GetDeclarationAttributes(MemberInfo toolMethod) {
-		List<Attribute> attributes = [];
-		foreach (Attribute attribute in toolMethod.GetCustomAttributes(inherit: false)) {
-			if (attribute is McpToolDeclarationAttribute or McpToolHostPathFactAttribute
-				or McpToolNotHostPathFactAttribute or McpToolArgumentFactAttribute) {
-				attributes.Add(attribute);
-			}
-		}
-		return attributes;
-	}
 }
 
 /// <summary>
@@ -215,7 +140,11 @@ public sealed class McpToolArgumentFactAttribute : Attribute {
 	/// <summary>Whether they also apply when the call does not send the argument.</summary>
 	public bool WhenAbsent { get; set; }
 
-	/// <summary>What the call does with this value. Unspecified takes the tool's value.</summary>
+	/// <summary>
+	/// What the call does with this value. Required: an entry that leaves it
+	/// <see cref="McpToolEffect.Unspecified"/> does NOT take the tool's effect — it reads back unspecified and
+	/// the coverage test fails on it, exactly as a catalog entry that leaves <c>effect</c> out.
+	/// </summary>
 	public McpToolEffect Effect { get; set; }
 
 	/// <summary>Whether it builds or restarts the environment. Unspecified takes the tool's value.</summary>
@@ -228,17 +157,16 @@ public sealed class McpToolArgumentFactAttribute : Attribute {
 	public McpToolConnections Connections { get; set; }
 
 	/// <summary>
-	/// Projects this declaration into the published <see cref="McpToolArgumentFacts"/> record, resolving every
-	/// unspecified field against the tool's own facts exactly as the catalog parser does.
+	/// Projects this declaration into the published <see cref="McpToolArgumentFacts"/> record exactly as the
+	/// catalog parser projects an entry: <see cref="Effect"/> as declared (never inherited), and every other
+	/// unspecified field resolved against the tool's own facts.
 	/// </summary>
-	/// <param name="toolEffect">The tool-level effect.</param>
 	/// <param name="toolImpact">The tool-level environment impact.</param>
 	/// <param name="toolScope">The tool-level scope.</param>
 	/// <param name="toolConnections">The tool-level connections.</param>
 	/// <returns>The argument-facts record.</returns>
-	public McpToolArgumentFacts ToRecord(McpToolEffect toolEffect, McpToolEnvironmentImpact toolImpact,
-		McpToolScope toolScope, McpToolConnections toolConnections) => new(Argument, Value, WhenAbsent,
-			Effect == McpToolEffect.Unspecified ? toolEffect : Effect,
+	public McpToolArgumentFacts ToRecord(McpToolEnvironmentImpact toolImpact, McpToolScope toolScope,
+		McpToolConnections toolConnections) => new(Argument, Value, WhenAbsent, Effect,
 			RebuildsEnvironment == McpToolEnvironmentImpact.Unspecified ? toolImpact : RebuildsEnvironment,
 			Scope == McpToolScope.Unspecified ? toolScope : Scope,
 			Connections == McpToolConnections.Unspecified ? toolConnections : Connections);
@@ -246,46 +174,81 @@ public sealed class McpToolArgumentFactAttribute : Attribute {
 
 /// <summary>
 /// A tool method's posture on the HTTP credential-passthrough edge, as its own
-/// <see cref="McpToolDeclarationAttribute"/> declares it: the values of the passthrough classification test's
-/// registry, expressed on the declaration so a migrated tool stops keeping a parallel copy.
+/// <see cref="McpToolDeclarationAttribute"/> declares it. The non-zero values are exactly the classifications
+/// of the passthrough classification guard's registry (<c>PassthroughClassification</c> in the tests), with
+/// the same meanings, so a migrated tool's posture replaces its registry row value for value.
 /// </summary>
 public enum McpToolPassthroughClassification {
 	/// <summary>No posture declared; the guard fails unless a registry row covers the tool.</summary>
 	Unspecified = 0,
 
 	/// <summary>
-	/// Audited class c1/c2/matrix tool: its Creatio-reaching paths route through <c>IToolCommandResolver</c>.
+	/// Audited tool whose Creatio-reaching paths route through <c>IToolCommandResolver</c>. The guard requires a
+	/// per-path, per-scenario coverage row for it.
 	/// </summary>
 	Routed = 1,
 
 	/// <summary>
-	/// The passthrough axis does not apply: the tool refuses passthrough up front, or never touches Creatio.
+	/// Audited tool that fails fast under authorized passthrough (<c>ICredentialPassthroughToolGuard</c>)
+	/// instead of routing. The guard requires a per-path, per-scenario coverage row for it.
 	/// </summary>
-	NotApplicable = 2
+	Guarded = 2,
+
+	/// <summary>
+	/// No Creatio credential is ever involved (telemetry, guidance, local infrastructure, local file lookups).
+	/// No per-path coverage is required.
+	/// </summary>
+	NotEnvironmentSensitive = 3,
+
+	/// <summary>
+	/// Every other tool: one that was already passthrough-capable before the ENG-93347 audit (a <c>BaseTool</c>
+	/// with the resolver, or a direct resolver call) or that refuses the passthrough edge up front, and was not
+	/// part of the per-path audit. No per-path coverage is required.
+	/// </summary>
+	NotApplicable = 4
 }
 
 /// <summary>
-/// Reads the declaration attributes of a tool method — the declared facts and the declared passthrough
-/// posture. The scanner projects declarations over the served tool set; readers resolve a declaration before
-/// the catalog (ADR mcp-contract-single-source D1–D2).
+/// The one owner of declaration reading: reads the declaration attributes of a tool method and projects them
+/// — the declared facts and the declared passthrough posture. The scanner projects declarations over the
+/// served tool set; readers resolve a declaration before the catalog (ADR mcp-contract-single-source D1–D2).
 /// </summary>
 public static class McpToolDeclarationReader {
 
 	/// <summary>
-	/// Returns the declared facts of <paramref name="toolMethod"/>, or <see langword="null"/> when the method
-	/// carries no declaration attribute.
+	/// Returns the declared facts of <paramref name="toolMethod"/>: the singleton
+	/// <see cref="McpToolDeclarationAttribute"/> plus the repeated fact attributes, ordered by argument (and an
+	/// argument entry by value) exactly as the catalog parser orders them, so a migrated tool and a catalog entry
+	/// of the same facts are equal.
 	/// </summary>
 	/// <param name="toolMethod">The method bearing <c>[McpServerTool(Name = …)]</c>.</param>
-	/// <returns>The projected facts, or null.</returns>
+	/// <returns>The projected facts, or <see langword="null"/> when the method carries no <see cref="McpToolDeclarationAttribute"/>.</returns>
 	public static McpToolFacts TryGetFacts(MethodInfo toolMethod) {
 		ArgumentNullException.ThrowIfNull(toolMethod);
-		return McpToolDeclarationAttribute.TryGetFacts(toolMethod);
+		McpToolDeclarationAttribute declaration = toolMethod.GetCustomAttribute<McpToolDeclarationAttribute>();
+		if (declaration is null) {
+			return null;
+		}
+		IReadOnlyList<Attribute> facts = GetDeclarationAttributes(toolMethod);
+		return new McpToolFacts(declaration.Effect, declaration.RebuildsEnvironment, declaration.Scope,
+			declaration.Connections,
+			[.. facts.OfType<McpToolArgumentFactAttribute>()
+				.Select(fact => fact.ToRecord(declaration.RebuildsEnvironment, declaration.Scope, declaration.Connections))
+				.OrderBy(entry => entry.Argument, StringComparer.Ordinal)
+				.ThenBy(entry => entry.Value, StringComparer.Ordinal)],
+			[.. facts.OfType<McpToolHostPathFactAttribute>()
+				.Select(fact => fact.ToRecord())
+				.OrderBy(path => path.Argument, StringComparer.Ordinal)],
+			[.. facts.OfType<McpToolNotHostPathFactAttribute>()
+				.Select(fact => fact.ToRecord())
+				.OrderBy(path => path.Argument, StringComparer.Ordinal)]);
 	}
 
 	/// <summary>
 	/// Returns the declared passthrough posture of <paramref name="toolMethod"/>, or
 	/// <see cref="McpToolPassthroughClassification.Unspecified"/> when the method carries no declaration or
-	/// leaves the posture undeclared.
+	/// leaves the posture undeclared. The passthrough classification guard reads this: a declared tool states
+	/// its posture here instead of keeping a parallel registry row.
 	/// </summary>
 	/// <param name="toolMethod">The method bearing <c>[McpServerTool(Name = …)]</c>.</param>
 	/// <returns>The declared posture, or Unspecified.</returns>
@@ -294,24 +257,19 @@ public static class McpToolDeclarationReader {
 		return toolMethod.GetCustomAttribute<McpToolDeclarationAttribute>()?.Passthrough
 			?? McpToolPassthroughClassification.Unspecified;
 	}
-}
-
-internal static class McpToolDeclarationAttributeExtensions {
 
 	/// <summary>
-	/// Returns every declaration attribute on <paramref name="member"/>: the singleton
-	/// <see cref="McpToolDeclarationAttribute"/> first, then the repeated fact attributes.
+	/// Returns every declaration attribute on <paramref name="toolMethod"/> — the singleton
+	/// <see cref="McpToolDeclarationAttribute"/> and the repeated fact attributes — in declaration order.
 	/// </summary>
-	/// <param name="member">The tool method.</param>
-	/// <returns>The declaration attributes, in declaration order.</returns>
-	public static IReadOnlyList<Attribute> GetDeclarationAttributes(MemberInfo member) {
-		List<Attribute> attributes = [];
-		foreach (Attribute attribute in member.GetCustomAttributes(inherit: false)) {
-			if (attribute is McpToolDeclarationAttribute or McpToolHostPathFactAttribute
-				or McpToolNotHostPathFactAttribute or McpToolArgumentFactAttribute) {
-				attributes.Add(attribute);
-			}
-		}
-		return attributes;
+	/// <param name="toolMethod">The tool method.</param>
+	/// <returns>The declaration attributes; empty when the method declares nothing.</returns>
+	public static IReadOnlyList<Attribute> GetDeclarationAttributes(MemberInfo toolMethod) {
+		ArgumentNullException.ThrowIfNull(toolMethod);
+		return [.. Attribute.GetCustomAttributes(toolMethod, inherit: false).Where(IsDeclarationAttribute)];
 	}
+
+	private static bool IsDeclarationAttribute(Attribute attribute) =>
+		attribute is McpToolDeclarationAttribute or McpToolHostPathFactAttribute
+			or McpToolNotHostPathFactAttribute or McpToolArgumentFactAttribute;
 }

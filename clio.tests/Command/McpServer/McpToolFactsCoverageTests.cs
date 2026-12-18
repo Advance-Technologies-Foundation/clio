@@ -44,7 +44,8 @@ public sealed class McpToolFactsCoverageTests {
 		return new McpToolInvokerRegistry(provider, ProductionAssembly, featureToggle, JsonSerializerOptions.Default);
 	}
 
-	// Every tool clio serves (every feature on) with its catalog facts, null when the catalog has no entry.
+	// Every tool clio serves (every feature on) with its effective facts (its declaration, else its catalog entry), null
+	// when it has neither.
 	private static IReadOnlyList<(string Name, McpServerTool Tool, McpToolFacts Facts)> ReadCatalog() {
 		McpToolInvokerRegistry registry = BuildRegistryOverFullCatalog();
 		return [.. registry.ToolNames
@@ -56,10 +57,11 @@ public sealed class McpToolFactsCoverageTests {
 			})];
 	}
 
-	// A catalog for the synthetic tools below, parsed by the production parser, so the defects it holds are the kind a
-	// real catalog edit can make.
+	// Every tool that declares its facts on its own method ([McpToolDeclaration]), by name.
 	private static IReadOnlyDictionary<string, McpToolFacts> ReadDeclarations() => McpToolDeclarationScanner.Scan(ProductionAssembly);
 
+	// A catalog for the synthetic tools below, parsed by the production parser, so the defects it holds are the kind a
+	// real catalog edit can make.
 	private const string SyntheticCatalog = """
 		{
 		  "zz-facts-declared-tool": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none",
@@ -104,24 +106,29 @@ public sealed class McpToolFactsCoverageTests {
 
 	/// <summary>Catalog entries for a tool clio does not serve: a renamed or removed tool must not leave one behind.</summary>
 	internal static IReadOnlyList<string> FindStaleEntries(IEnumerable<string> catalogNames, IEnumerable<string> servedNames) =>
-		FindStaleEntries(catalogNames, [], servedNames);
+		FindStaleEntries(catalogNames.ToDictionary(name => name, _ => (McpToolFacts)null, StringComparer.OrdinalIgnoreCase),
+			new Dictionary<string, McpToolFacts>(StringComparer.OrdinalIgnoreCase), servedNames);
 
 	/// <summary>
 	/// Catalog entries for a tool clio does not serve, plus entries the tool's own declaration attribute now
-	/// sources (a migrated tool must not keep a stale catalog copy: ADR mcp-contract-single-source D2).
+	/// sources (a migrated tool must not keep a stale catalog copy: ADR mcp-contract-single-source D2). For such an
+	/// entry the failure also says whether the declaration and the entry publish the same facts, so a migration run
+	/// with the entry still present shows whether the move was exact before the entry is deleted.
 	/// </summary>
-	internal static IReadOnlyList<string> FindStaleEntries(
-		IEnumerable<string> catalogNames, IEnumerable<string> declaredNames, IEnumerable<string> servedNames) {
+	internal static IReadOnlyList<string> FindStaleEntries(IReadOnlyDictionary<string, McpToolFacts> catalog,
+		IReadOnlyDictionary<string, McpToolFacts> declarations, IEnumerable<string> servedNames) {
 		HashSet<string> served = new(servedNames, StringComparer.OrdinalIgnoreCase);
-		HashSet<string> declared = new(declaredNames, StringComparer.OrdinalIgnoreCase);
-		List<string> failures = [.. catalogNames
+		List<string> failures = [.. catalog.Keys
 			.Where(name => !served.Contains(name))
 			.OrderBy(name => name, StringComparer.Ordinal)
 			.Select(name => $"mcp-tool-facts.json has an entry for '{name}', which clio does not serve.")];
-		failures.AddRange([.. catalogNames
-			.Where(name => declared.Contains(name))
-			.OrderBy(name => name, StringComparer.Ordinal)
-			.Select(name => $"mcp-tool-facts.json still holds an entry for '{name}', which declares its facts in code (delete the entry).")]);
+		foreach (string name in catalog.Keys.Where(declarations.ContainsKey).OrderBy(name => name, StringComparer.Ordinal)) {
+			string entry = catalog[name].ToJson().ToJsonString();
+			string declared = declarations[name].ToJson().ToJsonString();
+			failures.Add(string.Equals(entry, declared, StringComparison.Ordinal)
+				? $"mcp-tool-facts.json still holds an entry for '{name}', which declares its facts in code; the two agree, so the move is exact (delete the entry)."
+				: $"mcp-tool-facts.json still holds an entry for '{name}', which declares its facts in code, and the two DISAGREE, so the move is not exact (catalog: {entry}; declaration: {declared}).");
+		}
 		return failures;
 	}
 
@@ -133,7 +140,7 @@ public sealed class McpToolFactsCoverageTests {
 		List<string> failures = [];
 		foreach ((string name, McpServerTool tool, McpToolFacts facts) in tools) {
 			if (facts is null) {
-				failures.Add($"Tool '{name}' has no entry in Command/McpServer/Data/mcp-tool-facts.json: a host cannot tell what a call to it does.");
+				failures.Add($"Tool '{name}' declares no facts ([McpToolDeclaration] on its method; an unmigrated tool's entry in Command/McpServer/Data/mcp-tool-facts.json): a host cannot tell what a call to it does.");
 				continue;
 			}
 			if (facts.UnspecifiedFieldNames.Count > 0) {
@@ -341,7 +348,7 @@ public sealed class McpToolFactsCoverageTests {
 		// Act
 		IReadOnlyList<string> failures = [
 			.. FindFactsFailures(catalog),
-			.. FindStaleEntries(McpToolFactsReader.Declared.Keys, ReadDeclarations().Keys, catalog.Select(entry => entry.Name))
+			.. FindStaleEntries(McpToolFactsReader.Catalog, ReadDeclarations(), catalog.Select(entry => entry.Name))
 		];
 
 		// Assert
@@ -540,6 +547,38 @@ public sealed class McpToolFactsCoverageTests {
 		// Assert
 		failures.Should().ContainSingle(because: "only the stale entry names a tool that is not served")
 			.Which.Should().Contain("zz-facts-stale-entry", because: "the failure must name the entry to remove");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A catalog entry for a tool that declares its facts in code is reported, and the failure says whether the two agree, so a migration run with the entry still present shows whether the move was exact.")]
+	public void StaleEntryRoutine_ShouldReportACatalogCopyOfADeclaredTool_AndSayWhetherTheyAgree() {
+		// Arrange
+		IReadOnlyDictionary<string, McpToolFacts> catalog = McpToolFactsReader.Parse("""
+			{
+			  "zz-moved-exactly": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
+			  "zz-moved-wrongly": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
+			  "zz-not-moved": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"}
+			}
+			""");
+		Dictionary<string, McpToolFacts> declarations = new(StringComparer.OrdinalIgnoreCase) {
+			["zz-moved-exactly"] = catalog["zz-moved-exactly"],
+			["zz-moved-wrongly"] = new McpToolFacts(McpToolEffect.Change, McpToolEnvironmentImpact.None, McpToolScope.Local,
+				McpToolConnections.None, [], [], [])
+		};
+
+		// Act
+		IReadOnlyList<string> failures = FindStaleEntries(catalog, declarations, catalog.Keys);
+
+		// Assert
+		failures.Should().HaveCount(2, because: "both migrated tools keep a catalog copy and the unmigrated one is correct");
+		failures.Should().ContainSingle(failure => failure.Contains("'zz-moved-exactly'", StringComparison.Ordinal))
+			.Which.Should().Contain("the two agree", because: "an identical copy proves the move exact and only needs deleting");
+		failures.Should().ContainSingle(failure => failure.Contains("'zz-moved-wrongly'", StringComparison.Ordinal))
+			.Which.Should().Contain("DISAGREE", because: "a copy that differs means the declaration does not say what the entry said")
+			.And.Contain("\"effect\":\"change\"", because: "the failure shows the declared value next to the catalog's");
+		failures.Should().NotContain(failure => failure.Contains("'zz-not-moved'", StringComparison.Ordinal),
+			because: "an unmigrated tool's catalog entry is its only source and is not stale");
 	}
 
 	[Test]

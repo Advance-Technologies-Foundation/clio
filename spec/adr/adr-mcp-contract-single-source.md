@@ -48,7 +48,10 @@ The attribute is the single source of truth for the mechanical facts. Readers (`
 `_meta["clio/facts"]` attachment, the passthrough classification test) project from it.
 
 **D2. The JSON catalog becomes a migration shim, then dies.** `McpToolFactsReader.TryGet` resolves in
-order: attribute first, catalog entry second. While both exist and disagree, a coverage test fails.
+order: attribute first, catalog entry second, and `McpToolFactsReader.Declared` is that same merged view
+for every rule over the facts. While both exist, a coverage test fails and says whether they agree (the
+check that a move was exact); the raw catalog is read only by that stale-entry check. An argument entry
+that leaves its effect out reads back unspecified in both sources and fails the coverage test.
 When the last tool migrates, `mcp-tool-facts.json` is deleted with the PR that migrates it. No constant,
 no parallel registry, no "source of truth" ambiguity survives.
 
@@ -63,9 +66,12 @@ worse than none.
 a sibling's first sentence to pay a stranger's budget is visible in the declaration's diff, not buried in
 a test constant's comment.
 
-**D5. Passthrough classification projects, it does not duplicate.** The test registry reads the attribute
-where one exists and keeps explicit rows only for unmigrated tools; a tool with an attribute and a
-conflicting row fails.
+**D5. Passthrough classification projects, it does not duplicate.** The attribute's posture takes the
+registry's four values with their meanings (`Routed`, `Guarded`, `NotEnvironmentSensitive`,
+`NotApplicable`). The guard builds ONE effective classification — the registry rows with each declared
+posture laid over them — and every check reads it, so a declared `Routed`/`Guarded` tool still needs its
+`RequiredCoverage` entry. The registry keeps rows only for unmigrated tools; a tool with an attribute and
+any row (conflicting or equal) fails.
 
 ## Rejected alternatives
 
@@ -74,9 +80,9 @@ conflicting row fails.
 - **Keeping the JSON catalog and generating attributes FROM it.** Rejected: direction is wrong — the
   facts belong to the tool, and a catalog keyed by string name is exactly how a renamed tool orphans an
   entry (the catalog has no compile-time link to the method).
-- **One big registry class for all tools.** Rejected: it is the current design's failure mode; 121
+- **One big registry class for all tools.** Rejected: it is the current design's failure mode; 270
   tools in one file is why the duplication is invisible.
-- **Doing nothing.** Rejected by measurement: the next 120 tools each pay the five-place sync, and the
+- **Doing nothing.** Rejected by measurement: every tool added after these 270 pays the five-place sync, and the
   drift failures are already recorded, not hypothetical.
 
 ## Consequences
@@ -85,5 +91,5 @@ conflicting row fails.
 - Migration is incremental and additive — no big-bang PR, no behavior change for unmigrated tools.
 - Two sources coexist during migration; the disagreement test is the guard, and the guard dies with the
   catalog (D2), so the guard's cost is temporary.
-- `ToolContractGetTool.cs` (7,743 lines) shrinks only as its mechanical parts become derivable — this is
+- `ToolContractGetTool.cs` (8,654 lines) shrinks only as its mechanical parts become derivable — this is
   phase 2+, deliberately not promised here.
