@@ -2115,10 +2115,10 @@ internal sealed class DataBindingDbService(
 			try {
 				result.Add(ParseRow(item, result.Count));
 			}
-			catch (ArgumentException exception) {
+			catch (ArgumentException) {
 				// JsonNode parses a repeated key and reports it only when the object is first read.
 				throw RefusedRows(
-					$"--rows item #{result.Count + 1} repeats a key. {exception.Message} Nothing was written.");
+					$"--rows item #{result.Count + 1} repeats a key. Send each key once: an {ExpectedRowShape}");
 			}
 		}
 
@@ -2160,10 +2160,12 @@ internal sealed class DataBindingDbService(
 
 		throw RefusedRows(
 			$"--rows item #{index + 1} has unknown {(unknownKeys.Count == 1 ? "key" : "keys")} "
-			+ $"{string.Join(", ", unknownKeys.Select(key => $"'{key}'"))}. An item takes only 'values', which holds every "
-			+ "column value, and an optional 'localizations', for example [{\"values\":{\"Name\":\"Row\"}}]. "
-			+ "Nothing was written.");
+			+ $"{string.Join(", ", unknownKeys.Select(key => $"'{key}'"))}. An {ExpectedRowShape}");
 	}
+
+	private const string ExpectedRowShape =
+		"item takes only 'values', which holds every column value, and an optional 'localizations', "
+		+ "for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.";
 
 	private static DataBindingDbException RefusedRows(string message) =>
 		new(DataBindingDbException.Argument, message);

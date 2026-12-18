@@ -566,6 +566,24 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		_client.ReceivedCalls().Should().BeEmpty(because: "the refusal needs nothing from the site");
 	}
 
+	[TestCase("""[{"values":{"Name":"A","Name":"B"}}]""")]
+	[TestCase("""[{"values":{"Name":"A"},"values":{"Name":"B"}}]""")]
+	[TestCase("""[{"values":{"Name":"New"},"localizations":{"uk-UA":{"Name":"A","Name":"B"}}}]""")]
+	[Description("A repeated key is refused in the words of the other row refusals: the expected shape and no runtime exception text.")]
+	public void Create_Should_Refuse_A_Repeated_Key_With_The_Expected_Shape(string rows) {
+		// Act
+		DataBindingDbExecutionResult real = Call(rows, resolveOnly: null);
+
+		// Assert
+		string message = string.Join(" ", real.Output.Select(output => output.Value));
+		message.Should().Contain(
+			"--rows item #1 repeats a key. Send each key once: an item takes only 'values', which holds every column value, "
+			+ "and an optional 'localizations', for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.",
+			because: "the caller needs the rule and the shape, as the other row refusals give them");
+		message.Should().NotContain("An item with the same key", because: "runtime exception text means nothing to the caller")
+			.And.NotContain("Parameter 'key'", because: "runtime exception text means nothing to the caller");
+	}
+
 	[Test]
 	[Description("An unknown package, an unbound update mark, a secret setting value and a refused translation are refused by resolve-only exactly as the real call refuses them.")]
 	public void ResolveOnly_Should_Refuse_What_The_Real_Call_Refuses() {
