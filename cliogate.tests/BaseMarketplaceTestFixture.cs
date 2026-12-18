@@ -242,8 +242,7 @@ namespace cliogate.tests
 				if (nameAttr.StartsWith("LocalizableStrings")) {
 					string valueAttr = node.Attributes["Value"].Value;
 					string[] arr = nameAttr.Split('.');
-					ArraySegment<string> arrParsed = new ArraySegment<string>(arr, 1, arr.Length - 2);
-					string lczKey = string.Join(".", arrParsed);
+					string lczKey = string.Join(".", arr, 1, arr.Length - 2);
 					resources.Add(lczKey, valueAttr);
 				}
 			}

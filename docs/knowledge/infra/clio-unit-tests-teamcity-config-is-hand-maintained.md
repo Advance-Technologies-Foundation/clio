@@ -22,8 +22,12 @@ on a Windows agent, each set to run even when an earlier step failed:
 | `clio.tests (unit + integration)` | `test clio.tests/clio.tests.csproj` | `net10.0` | 10 |
 | `Analyzer tests` | `test Clio.Analyzers.Tests`, `-p:RunAnalyzers=false` | `net10.0` | 10 |
 | `ConflictResolver tests` | `test Creatio.ConflictResolver.Tests`, Release, `-p:RunAnalyzers=false` | `net8.0` | 8, 10 |
-| `ClioGate tests (net472)` | `test cliogate.tests`, Release | project default (`net472`) | 10, 4.7.2 |
+| `ClioGate tests (net472)` | `test cliogate.tests`, Release | project defaults (`net472` and `net10.0`) | 10, 4.7.2 |
 | `clio net8.0 product compatibility build` | `build clio/clio.csproj`, `-p:RunAnalyzers=false` | `net8.0` | 8, 10 |
+
+The ClioGate step name predates multi-targeting. A command without `-f` runs both targets. On Linux,
+use `-f net10.0` for native execution or make Mono available for `net472`. The three directory-junction
+cases require Windows on either runtime.
 
 Since 2026-09-17 this is the **only** place `cliogate.tests` runs: `build.yml` had a `ClioGate
 Tests` job on a self-hosted Windows runner (hosted runners cannot reach the private Nexus feed the
