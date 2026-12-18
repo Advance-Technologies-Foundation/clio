@@ -471,6 +471,30 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 		AssertNothingWasSaved();
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("An append whose fragment passes a named factory to define() fails without saving, because its arguments cannot be read.")]
+	public void TryUpdatePage_ShouldFailWithoutSaving_WhenTheFragmentFactoryArgumentsCannotBeRead(bool dryRun) {
+		// Arrange
+		StubCurrentBody(WebBody("[]"));
+		string fragment = WebBodyWithImport("sdk")
+			.Replace("function/**SCHEMA_ARGS*/(sdk)/**SCHEMA_ARGS*/ {", "pageFactory); function pageFactory(sdk) {")
+			.Replace("}; });", "}; }");
+
+		// Act
+		bool result = _command.TryUpdatePage(
+			new PageUpdateOptions {
+				SchemaName = SchemaName, Body = fragment, Mode = "append", DryRun = dryRun
+			},
+			out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the saved handler would call an argument the page does not declare");
+		response.Error.Should().Contain("SCHEMA_ARGS",
+			because: "the caller must see how to declare the arguments");
+		AssertNothingWasSaved();
+	}
+
 	[Test]
 	[Description("An append dry run reports the SAVE's caption gate, on the same body, as a warning rather than a refusal.")]
 	public void TryUpdatePage_ShouldReportTheSaveCaptionGateAsAWarning_WhenAppendDryRun() {

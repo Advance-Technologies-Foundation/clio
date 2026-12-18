@@ -223,6 +223,26 @@ public sealed class PageModuleImportMergerTests {
 		args.Should().Be("(sdk)", because: "the appended handler calls the argument the fragment's define() declares");
 	}
 
+	[TestCase("pageFactory); function pageFactory(sdk) {", "}; }",
+		TestName = "Merge_ShouldRefuse_WhenTheFragmentPassesANamedFactory")]
+	[TestCase("function(sdk {", "}; });",
+		TestName = "Merge_ShouldRefuse_WhenTheFragmentFactoryCannotBeParsed")]
+	[Description("A fragment whose define() arguments cannot be read without SCHEMA_ARGS markers is refused instead of losing them")]
+	public void Merge_ShouldRefuse_WhenTheFragmentFactoryArgumentsCannotBeRead(string factoryStart, string ending) {
+		// Arrange
+		string fragment = Body(SdkDeps, "(sdk)", NewHandler)
+			.Replace("function(sdk) {", factoryStart)
+			.Replace("}; });", ending);
+
+		// Act
+		Action act = () => PageBodyMerger.Merge(Body("[]", Args("()")), fragment);
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(
+				because: "the page would load the module while its handler calls an undeclared argument")
+			.WithMessage("*fragment*cannot read*SCHEMA_ARGS*", because: "the caller needs to know how to declare the arguments");
+	}
+
 	[Test]
 	[Description("A fragment with only one SCHEMA_DEPS marker is refused instead of losing the module")]
 	public void Merge_ShouldRefuse_WhenTheFragmentDependencyMarkerHasNoPair() {

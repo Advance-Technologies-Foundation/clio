@@ -339,7 +339,8 @@ internal static class PageBodyMerger {
 		string incomingDeps = ReadFragmentImportSection(incomingBody, "SCHEMA_DEPS");
 		string incomingArgs = ReadFragmentImportSection(incomingBody, "SCHEMA_ARGS");
 		if (incomingArgs is null && !IsEmptyRawSection(incomingDeps)) {
-			incomingArgs = ReadFactoryParameters(incomingBody);
+			incomingArgs = ReadFactoryParameters(incomingBody)
+				?? throw new PageModuleImportException(UnreadableFactoryParametersMessage);
 		}
 		if (!PageModuleImportMerger.TryMerge(
 				ReadRawSection(body, "SCHEMA_DEPS"), ReadRawSection(body, "SCHEMA_ARGS"),
@@ -350,6 +351,11 @@ internal static class PageBodyMerger {
 		string result = ReplaceImportSection(body, "SCHEMA_DEPS", mergedDeps);
 		return mergedArgs is null ? result : ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
 	}
+
+	private const string UnreadableFactoryParametersMessage =
+		"The append fragment imports modules, but clio cannot read the arguments of its define() factory, so they "
+		+ "would be lost. Mark them with /**SCHEMA_ARGS*/(...)/**SCHEMA_ARGS*/, or write the factory function inline "
+		+ "as the last argument of define().";
 
 	private static string ReadFragmentImportSection(string fragment, string marker) {
 		string content = ReadRawSection(fragment, marker);
