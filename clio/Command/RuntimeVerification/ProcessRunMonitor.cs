@@ -23,6 +23,19 @@ public interface IProcessRunMonitor {
 	ProcessRunState Read(Guid processId, int timeoutMs);
 
 	/// <summary>
+	/// Names the message waits a running run is parked on. The platform writes no SysProcessElementLog row for a
+	/// message wait until its message comes - a branch that reaches it only registers it as activated - so
+	/// <see cref="Read"/> never lists one. A wait counts as parked when the elements leading to it completed more
+	/// often than the wait itself ran; a wait whose way in left no row (an element with logging off) is not named.
+	/// </summary>
+	/// <param name="processId">The run's process id.</param>
+	/// <param name="waits">The message waits of the process the run executes.</param>
+	/// <param name="timeoutMs">Bound of the read, in milliseconds.</param>
+	/// <returns>The parked waits, typed as the schema element type the log would carry; empty when none is shown.</returns>
+	/// <exception cref="InvalidOperationException">The SelectQuery failed.</exception>
+	IReadOnlyList<WaitingElement> ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits, int timeoutMs);
+
+	/// <summary>
 	/// Asks the platform to cancel the run. The cancellation is asynchronous: poll <see cref="Read"/> until the status
 	/// is terminal.
 	/// </summary>
@@ -40,6 +53,11 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 	private const int IntegerDataValueType = 4;
 	private const int RunningStatusValue = 1;
 	private const int ErrorStatusValue = 3;
+	private const int CompletedStatusValue = 2;
+	// Enough rows for every pass of a looping process through its message waits and the elements before them; a read
+	// that fills it may have lost rows, and a count from it would be a guess.
+	private const int MessageWaitRowCap = 500;
+	internal const string MessageWaitType = "ProcessSchemaIntermediateCatchMessageEvent";
 	// A secondary read started with less than this left would only time out.
 	private const int MinimumSecondaryReadMs = 500;
 
@@ -82,6 +100,55 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 					+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name) + "."
 			};
 		}
+	}
+
+	/// <inheritdoc />
+	public IReadOnlyList<WaitingElement> ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits,
+		int timeoutMs) {
+		if (waits is not { Count: > 0 }) {
+			return [];
+		}
+		IEnumerable<string> uIds = waits
+			.SelectMany(wait => wait.Incoming.SelectMany(chain => chain).Prepend(wait.ElementUId))
+			.Distinct()
+			.Select(uId => uId.ToString("D"));
+		JArray rows = Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
+			new JObject {
+				["SchemaElementUId"] = ClassicEntitySchemaQuery.Column("SchemaElementUId"),
+				["StatusValue"] = ClassicEntitySchemaQuery.Column("Status.Value")
+			},
+			ClassicEntitySchemaQuery.Group(
+				("byProcess", ClassicEntitySchemaQuery.Eq("SysProcess", processId.ToString("D"), GuidDataValueType)),
+				("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", uIds, GuidDataValueType))),
+			MessageWaitRowCap), timeoutMs);
+		if (rows.Count >= MessageWaitRowCap) {
+			return [];
+		}
+		List<(Guid ElementUId, int? Status)> logged = rows
+			.Select(row => (Guid.TryParse(row["SchemaElementUId"]?.ToString(), out Guid uId) ? uId : Guid.Empty,
+				row["StatusValue"]?.Type == JTokenType.Integer ? row["StatusValue"].Value<int>() : (int?)null))
+			.Where(row => row.Item1 != Guid.Empty)
+			.ToList();
+		return FindParkedMessageWaits(waits, logged);
+	}
+
+	// A wait is parked when the runs that arrived at it outnumber its own rows: every arrival is a completed row of
+	// the nearest logged element of each way in, and every release is one row of the wait (it is logged only once its
+	// message has come). The difference, not a presence check, keeps a loop that already passed the wait once right.
+	internal static IReadOnlyList<WaitingElement> FindParkedMessageWaits(IReadOnlyList<MessageWait> waits,
+		IReadOnlyList<(Guid ElementUId, int? Status)> logged) {
+		ILookup<Guid, int?> byElement = logged.ToLookup(row => row.ElementUId, row => row.Status);
+		List<WaitingElement> parked = [];
+		foreach (MessageWait wait in waits) {
+			int arrived = wait.Incoming
+				.Select(chain => chain.FirstOrDefault(byElement.Contains))
+				.Where(uId => uId != Guid.Empty)
+				.Sum(uId => byElement[uId].Count(status => status == CompletedStatusValue));
+			if (arrived > byElement[wait.ElementUId].Count()) {
+				parked.Add(new WaitingElement(wait.Caption, MessageWaitType));
+			}
+		}
+		return parked;
 	}
 
 	/// <inheritdoc />

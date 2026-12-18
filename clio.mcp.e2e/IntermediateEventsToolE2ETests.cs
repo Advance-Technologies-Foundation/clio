@@ -682,6 +682,117 @@ public sealed class IntermediateEventsToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The throw's own row is the positive control that the run's elements are logged. Pins the platform behaviour the guide warns about. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process: a terminate after a message throw ends the run before the waiting branch's step")]
+	[AllureDescription("Runs a throw that ends in a terminate beside a wait followed by a step, and checks the step never ran.")]
+	public async Task RunProcess_Should_EndTheRunBeforeTheWaitingBranchsStep_WhenTheThrowReachesATerminate() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the terminate-shaped message hand-over run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunTerminate");
+			string processName = NewProcessName("RunHandOverEnd");
+			await ArrangeProcessAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: false),
+				"the process whose throw branch ends in a terminate");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
+			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+			IReadOnlyList<string> throwRows = await ElementLogStatusesAsync(context, run.ProcessId!, throwUId);
+			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the terminate after the throw ends the run, and the platform reports that as Completed with no "
+					+ "error (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			throwRows.Should().Contain(CompletedStatusValue,
+				because: "the throw ran, which also shows this run's elements are logged, so a missing row below means "
+					+ "the step did not run");
+			followUpRows.Should().BeEmpty(
+				because: "the terminate ends the whole run before the waiting branch reaches its step - the silent loss "
+					+ "the guide warns about");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-15: Run time: the same message hand-over with the throw's branch led into a parallel join instead of a terminate runs to Completed, and both the throw and the step after the wait ran: the join is the shape that keeps the waiting branch's work. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process: a message hand-over joined before the end runs both branches")]
+	[AllureDescription("Runs a throw and a wait followed by a step, both led into a parallel join, and checks both ran.")]
+	public async Task RunProcess_Should_RunBothBranchesOfTheMessageHandOver_WhenTheyMeetInAJoin() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the joined message hand-over run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunJoin");
+			string processName = NewProcessName("RunHandOverJoin");
+			await ArrangeProcessAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: true),
+				"the process whose branches meet in a parallel join");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
+			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+			IReadOnlyList<string> throwRows = await ElementLogStatusesAsync(context, run.ProcessId!, throwUId);
+			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the throw releases the wait and both branches reach the join (run error: {0}, waiting on: {1})",
+				run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			throwRows.Should().Contain(CompletedStatusValue, because: "the throw's branch ran");
+			followUpRows.Should().Contain(CompletedStatusValue,
+				because: "with a join instead of a terminate the waiting branch runs its step after the message comes");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-16: Run time: a run parked on a message wait that no throw releases answers `running` with that wait in waitingOn, typed as a message wait, although the platform logs no running element for it until its message comes. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process names the message wait a parked run waits on")]
+	[AllureDescription("Parks a run on a lone message wait and checks waitingOn names it.")]
+	public async Task RunProcess_Should_NameTheMessageWait_ARunIsParkedOn() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the parked message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("RunParkedMessage");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Parked")}}" }"""))]),
+				"the process that waits for a message nobody throws");
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "nothing throws the message, so the run stays parked (run error: {0})", run.Error);
+			JsonSerializer.Serialize(run.WaitingOn).Should().Contain("Wait1",
+					because: "waitingOn names the message wait the run is parked on")
+				.And.Contain("ProcessSchemaIntermediateCatchMessageEvent",
+					because: "the wait is typed as the schema element the log would carry");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
 	#endregion
 
 	#region Methods: Helpers
@@ -711,6 +822,23 @@ public sealed class IntermediateEventsToolE2ETests {
 			new Dictionary<string, object?> { ["command"] = RunProcessTool.ToolName, ["args"] = args },
 			context.CancellationTokenSource.Token);
 		return EntitySchemaStructuredResultParser.Extract<RunProcessEnvelope>(result);
+	}
+
+	/// <summary>
+	/// The <c>SysProcessElementLog</c> status codes of one schema element in one process instance, one per time it ran;
+	/// empty when it never ran (or the element is not logged, which the caller rules out with a positive control).
+	/// </summary>
+	private static async Task<IReadOnlyList<string>> ElementLogStatusesAsync(ProcessDesignerArrangeContext context,
+			string processId, string elementUId) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessElementLog",
+			[new SelectQueryHelper.SelectQueryColumnDefinition("Status.Value", "StatusValue")],
+			[
+				new SelectQueryHelper.SelectQueryFilterDefinition("SysProcess", processId, SelectQueryHelper.GuidDataValueType),
+				new SelectQueryHelper.SelectQueryFilterDefinition("SchemaElementUId", elementUId,
+					SelectQueryHelper.GuidDataValueType)
+			],
+			rowCount: 50), "the run's element log rows");
+		return [.. rows.EnumerateArray().Select(row => TextOf(row, "StatusValue"))];
 	}
 
 	/// <summary>

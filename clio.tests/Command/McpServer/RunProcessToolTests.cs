@@ -2179,6 +2179,189 @@ public sealed class RunProcessToolTests {
 		response.Error.Should().Contain("cancelled while clio waited", because: "the error says what happened");
 	}
 
+	private static readonly Guid StartManagerItemUId = Guid.Parse("53818048-7868-48f6-ADA0-0EBAA65AF628");
+	private static readonly Guid ParallelGatewayManagerItemUId = Guid.Parse("E9E1E6DE-7066-4eb1-BBB4-5B75B13D4F56");
+	private static readonly Guid ExclusiveGatewayManagerItemUId = Guid.Parse("BD9F7570-6C97-4f16-90E5-663A190C6C7C");
+	private static readonly Guid MessageWaitManagerItemUId = Guid.Parse("3CB9D737-779E-4085-AB4B-DB590853E266");
+	private static readonly Guid StartUId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+	private static readonly Guid SplitUId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+	private static readonly Guid ApprovalWaitUId = Guid.Parse("33333333-3333-4333-8333-333333333333");
+	private static readonly Guid ChoiceUId = Guid.Parse("44444444-4444-4444-8444-444444444444");
+	private static readonly Guid ReplyWaitUId = Guid.Parse("55555555-5555-4555-8555-555555555555");
+
+	private static FlowElement Node(Guid uId, string name, Guid managerItemUId, string caption = null) =>
+		new() {
+			UId = uId, Name = name, ManagerItemUId = managerItemUId,
+			Captions = caption is null ? null : new Dictionary<string, string> { ["en-US"] = caption }
+		};
+
+	private static FlowElement Flow(Guid source, Guid target) =>
+		new() { UId = Guid.NewGuid(), Name = "Flow", SourceRefUId = source, TargetRefUId = target };
+
+	// Start -> parallel split -> "Wait for approval"; the split -> exclusive gateway -> "Wait for reply".
+	private static List<FlowElement> MessageWaitProcess() => [
+		Node(StartUId, "Start1", StartManagerItemUId),
+		Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+		Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId, "Wait for approval"),
+		Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId),
+		Node(ReplyWaitUId, "IntermediateCatchMessageEvent2", MessageWaitManagerItemUId),
+		Flow(StartUId, SplitUId),
+		Flow(SplitUId, ApprovalWaitUId),
+		Flow(SplitUId, ChoiceUId),
+		Flow(ChoiceUId, ReplyWaitUId)
+	];
+
+	[Test]
+	[Category("Unit")]
+	[Description("The process's message waits are found in its schema, each with its way in: back through a parallel split to the element before it. A flow out of an exclusive gateway is no way in at all: the run may have taken the gateway's other branch, so its completed row proves nothing about the wait.")]
+	public void FindMessageWaits_Should_Walk_Back_Through_Parallel_Splits_Only() {
+		// Arrange
+		List<FlowElement> elements = MessageWaitProcess();
+
+		// Act
+		IReadOnlyList<MessageWait> waits = RunProcessCommand.FindMessageWaits(elements);
+
+		// Assert
+		waits.Should().HaveCount(2, because: "the process has two message waits");
+		MessageWait approval = waits.Single(wait => wait.ElementUId == ApprovalWaitUId);
+		approval.Caption.Should().Be("Wait for approval", because: "the wait is named by its caption");
+		approval.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
+			.Which.Should().Equal([SplitUId, StartUId],
+				because: "a parallel split activates every branch, so the start behind it also proves arrival");
+		MessageWait reply = waits.Single(wait => wait.ElementUId == ReplyWaitUId);
+		reply.Caption.Should().Be("IntermediateCatchMessageEvent2", because: "a wait with no caption is named by its code");
+		reply.Incoming.Should().BeEmpty(
+			because: "the only flow into the wait leaves an exclusive gateway, whose completion does not show this branch was taken");
+	}
+
+	private static readonly Guid ConditionalFlowManagerItemUId = Guid.Parse("DAC675D4-EA84-4E44-9056-38BF918618E9");
+	private static readonly Guid UserTaskUId = Guid.Parse("66666666-6666-4666-8666-666666666666");
+	private static readonly Guid JoinUId = Guid.Parse("77777777-7777-4777-8777-777777777777");
+
+	[Test]
+	[Category("Unit")]
+	[Description("A conditional flow into a message wait is no way in, a parallel join is not walked through (its completion needs every branch), and a wait with two plain flows into it gets one way in per flow.")]
+	public void FindMessageWaits_Should_Skip_Conditional_Flows_Stop_At_A_Join_And_Keep_Every_Plain_Flow() {
+		// Arrange
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(ReplyWaitUId, "IntermediateCatchMessageEvent2", MessageWaitManagerItemUId),
+			Flow(StartUId, SplitUId),
+			Flow(SplitUId, UserTaskUId),
+			Flow(SplitUId, JoinUId),
+			Flow(UserTaskUId, JoinUId),
+			Flow(JoinUId, ApprovalWaitUId),
+			Flow(StartUId, ReplyWaitUId),
+			Flow(UserTaskUId, ReplyWaitUId),
+			new FlowElement {
+				UId = Guid.NewGuid(), Name = "ConditionalFlow1", ManagerItemUId = ConditionalFlowManagerItemUId,
+				SourceRefUId = UserTaskUId, TargetRefUId = ApprovalWaitUId, ConditionExpression = "true"
+			}
+		];
+
+		// Act
+		IReadOnlyList<MessageWait> waits = RunProcessCommand.FindMessageWaits(elements);
+
+		// Assert
+		waits.Single(wait => wait.ElementUId == ApprovalWaitUId).Incoming.Should().ContainSingle(
+				because: "the conditional flow is left out and only the flow from the join counts")
+			.Which.Should().Equal([JoinUId], because: "a join is not a split, so the walk stops at it");
+		waits.Single(wait => wait.ElementUId == ReplyWaitUId).Incoming.Should().BeEquivalentTo(
+			[new[] { StartUId }, new[] { UserTaskUId }], options => options.WithStrictOrdering(),
+			because: "each plain flow into the wait is its own way in, and arrivals are summed across them");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The message-wait read gets only what the response deadline leaves after the reserves for what still follows the wait, and is skipped when under a second is left; without a deadline it gets the usual request bound.")]
+	public void MessageWaitReadBudget_Should_Keep_The_Reserves_And_Skip_When_Too_Little_Is_Left() {
+		// Arrange
+		DateTimeOffset now = DateTimeOffset.UtcNow;
+		RunProcessOptions noDeadline = new() { ProcessName = ProcessCode };
+		RunProcessOptions roomy = new() { ProcessName = ProcessCode, ResponseDeadline = now.AddSeconds(60) };
+		RunProcessOptions tight = new() { ProcessName = ProcessCode, ResponseDeadline = now.AddSeconds(5) };
+		RunProcessOptions withCleanup = new() {
+			ProcessName = ProcessCode, ResponseDeadline = now.AddSeconds(20), Watch = ["Activity"], Cleanup = true
+		};
+
+		// Act
+		int unbounded = RunProcessCommand.MessageWaitReadBudget(noDeadline, now);
+		int capped = RunProcessCommand.MessageWaitReadBudget(roomy, now);
+		int narrow = RunProcessCommand.MessageWaitReadBudget(tight, now);
+		int skipped = RunProcessCommand.MessageWaitReadBudget(withCleanup, now);
+
+		// Assert
+		unbounded.Should().Be(10_000, because: "without a deadline the read gets the usual request bound");
+		capped.Should().Be(10_000, because: "a roomy deadline is still capped at the request bound");
+		narrow.Should().Be(2_000, because: "5 s left minus the 3 s reserved after the wait leaves 2 s");
+		skipped.Should().Be(0,
+			because: "20 s left is all reserved for the wait, the watched-entity read and the cleanup, so the read is skipped");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("QA D10: a run parked on a message wait, which the platform does not log until its message comes, answers with that wait in waitingOn instead of an empty list.")]
+	public void TryRun_Should_Name_A_Message_Wait_A_Parked_Run_Waits_On() {
+		// Arrange
+		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
+		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		WaitingElement approval = new("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent");
+		monitor.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(), Arg.Any<int>())
+			.Returns([approval]);
+		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
+			flowElements: MessageWaitProcess());
+
+		// Act
+		bool ok = harness.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode, WaitTimeoutSeconds = 0 },
+			out RunProcessResponse response);
+
+		// Assert
+		ok.Should().BeTrue(because: "a parked run is not a failure");
+		response.Status.Should().Be("running", because: "the run has not ended");
+		response.WaitingOn.Should().Equal([approval],
+			because: "the message wait is what the run is parked on, even though no running element is logged");
+		response.Warnings.Should().Contain(warning => warning.Contains("it is parked on") && warning.Contains("Wait for approval"),
+			because: "the still-running note names the wait rather than saying nothing is logged as running");
+		monitor.Received(1).ReadMessageWaits(RunningProcessId,
+			Arg.Is<IReadOnlyList<MessageWait>>(waits => waits.Count == 2), Arg.Any<int>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A process without message waits, and a run that already ended, cost no message-wait read; a failed read keeps the status and says why waitingOn may be incomplete.")]
+	public void TryRun_Should_Read_Message_Waits_Only_When_They_Can_Matter() {
+		// Arrange
+		IProcessRunMonitor noWaitsMonitor = Substitute.For<IProcessRunMonitor>();
+		noWaitsMonitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		IProcessRunMonitor endedMonitor = Substitute.For<IProcessRunMonitor>();
+		endedMonitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(2));
+		IProcessRunMonitor failingMonitor = Substitute.For<IProcessRunMonitor>();
+		failingMonitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		failingMonitor.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(), Arg.Any<int>())
+			.Returns(_ => throw new InvalidOperationException("The operation has timed out."));
+		RunProcessOptions options = new() { ProcessName = ProcessCode, WaitTimeoutSeconds = 0 };
+
+		// Act
+		BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: noWaitsMonitor).Command
+			.TryRun(options, out RunProcessResponse _);
+		BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: endedMonitor, flowElements: MessageWaitProcess())
+			.Command.TryRun(options, out RunProcessResponse _);
+		bool ok = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: failingMonitor,
+			flowElements: MessageWaitProcess()).Command.TryRun(options, out RunProcessResponse failed);
+
+		// Assert
+		noWaitsMonitor.DidNotReceiveWithAnyArgs().ReadMessageWaits(default, default, default);
+		endedMonitor.DidNotReceiveWithAnyArgs().ReadMessageWaits(default, default, default);
+		ok.Should().BeTrue(because: "the message-wait read is extra detail and never fails the run's answer");
+		failed.Status.Should().Be("running", because: "the status was read and stands on its own");
+		failed.Warnings.Should().Contain(warning => warning.Contains("message waits the run may be parked on were not read"),
+			because: "the caller learns why waitingOn may leave a message wait out");
+	}
+
 	#endregion
 
 	#region ENG-105475 - results that may hold a credential

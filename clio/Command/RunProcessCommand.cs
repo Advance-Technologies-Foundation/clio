@@ -366,7 +366,7 @@ public class RunProcessCommand(
 		}
 
 		Launch(options, model, values, out response);
-		Verify(options, response, baseline);
+		Verify(options, response, baseline, FindMessageWaits(model.FlowElements));
 		Withhold(response, withheld, options.ResultParameters);
 		WithholdTitles(response, credentialSource);
 		MaskCredentialShapes(response);
@@ -619,14 +619,15 @@ public class RunProcessCommand(
 	}
 
 	// ENG-103024: waits for a parked run, reports what it created in the watched entities, and cleans up.
-	private void Verify(RunProcessOptions options, RunProcessResponse response, WatchBaseline baseline) {
+	private void Verify(RunProcessOptions options, RunProcessResponse response, WatchBaseline baseline,
+		IReadOnlyList<MessageWait> messageWaits) {
 		bool launched = response.Status is not null && response.Status != NotStartedStatus;
 		if (!launched) {
 			return;
 		}
 		Guid.TryParse(response.ProcessId, out Guid processId);
 		if (options.Wait && processId != Guid.Empty && response.Status == StatusNames[RunningStatus]) {
-			WaitForRun(options, response, processId);
+			WaitForRun(options, response, processId, messageWaits);
 		}
 		if (baseline is null) {
 			return;
@@ -653,7 +654,8 @@ public class RunProcessCommand(
 		}
 	}
 
-	private void WaitForRun(RunProcessOptions options, RunProcessResponse response, Guid processId) {
+	private void WaitForRun(RunProcessOptions options, RunProcessResponse response, Guid processId,
+		IReadOnlyList<MessageWait> messageWaits) {
 		int reserveMs = WaitReserveMs
 			+ (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
 			+ (options.Cleanup ? CleanupReserveMs : 0);
@@ -679,7 +681,116 @@ public class RunProcessCommand(
 				+ "reported is the one read before it.");
 		}
 		int waitedSeconds = (int)Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds);
+		state = AddParkedMessageWaits(options, processId, state, messageWaits);
 		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
+	}
+
+	// A message wait is not in the log until its message comes, so the running elements the monitor reads never name
+	// it; a run parked only on one read as waiting on nothing. Read once, after the wait: it changes no verdict.
+	private ProcessRunState AddParkedMessageWaits(RunProcessOptions options, Guid processId, ProcessRunState state,
+		IReadOnlyList<MessageWait> messageWaits) {
+		if (messageWaits.Count == 0 || state is not { Found: true, StatusValue: RunningStatus }) {
+			return state;
+		}
+		int budgetMs = MessageWaitReadBudget(options, DateTimeOffset.UtcNow);
+		if (budgetMs <= 0) {
+			return state;
+		}
+		try {
+			IReadOnlyList<WaitingElement> parked = runMonitor.ReadMessageWaits(processId, messageWaits, budgetMs);
+			return parked is { Count: > 0 } ? state with { WaitingOn = [.. state.WaitingOn, .. parked] } : state;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException) {
+			string note = "The message waits the run may be parked on were not read: "
+				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name) + ".";
+			return state with { Note = string.IsNullOrEmpty(state.Note) ? note : state.Note + " " + note };
+		}
+	}
+
+	// The message-wait read is extra detail, so it gets only what the response deadline leaves after what still follows
+	// the wait (the watched-entity read and the cleanup); with less than MinimumMessageWaitReadMs left it is skipped.
+	private const int MinimumMessageWaitReadMs = 1_000;
+
+	internal static int MessageWaitReadBudget(RunProcessOptions options, DateTimeOffset now) {
+		if (options.ResponseDeadline is not { } deadline) {
+			return VerificationRequestMs;
+		}
+		double left = (deadline - now).TotalMilliseconds - WaitReserveMs
+			- (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
+			- (options.Cleanup ? CleanupReserveMs : 0);
+		return left < MinimumMessageWaitReadMs ? 0 : (int)Math.Min(left, VerificationRequestMs);
+	}
+
+	// How many parallel splits a chain into a message wait walks back through; a deeper nesting of splits only loses
+	// the wait from waitingOn.
+	private const int MaxSplitsBeforeAMessageWait = 4;
+
+	// The message waits of the process, each with the elements that complete before a run reaches it: the source of
+	// each flow into it, then back through parallel splits (they activate every outgoing branch, so a completed row
+	// before one still proves the branch was reached). A flow that only a choice takes proves nothing - a conditional
+	// or default flow, or one out of an exclusive, inclusive or event-based gateway: the run may have taken another
+	// branch - so it is left out, and a wait reached only that way is never named.
+	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
+		if (elements is not { Count: > 0 }) {
+			return [];
+		}
+		List<ProcessModel.FlowElement> flows = elements
+			.Where(element => element.SourceRefUId is not null && element.TargetRefUId is not null)
+			.ToList();
+		Dictionary<Guid, ProcessModel.FlowElement> nodes = elements
+			.Where(element => element.SourceRefUId is null && element.TargetRefUId is null)
+			.GroupBy(element => element.UId)
+			.ToDictionary(group => group.Key, group => group.First());
+		List<MessageWait> waits = [];
+		foreach (ProcessModel.FlowElement wait in nodes.Values.Where(node =>
+				node.EventType is ProcessModel.ManagerMap.EventType.IntermediateCatchMessageEvent)) {
+			List<IReadOnlyList<Guid>> incoming = flows
+				.Where(flow => flow.TargetRefUId == wait.UId && IsTakenWithoutAChoice(flow, nodes))
+				.Select(flow => (IReadOnlyList<Guid>)WalkBackThroughSplits(flow.SourceRefUId.Value, nodes, flows))
+				.ToList();
+			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming));
+		}
+		return waits;
+	}
+
+	private static bool IsTakenWithoutAChoice(ProcessModel.FlowElement flow,
+		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes) {
+		if (flow.EventType is ProcessModel.ManagerMap.EventType.ConditionalFlow
+				or ProcessModel.ManagerMap.EventType.DefFlow
+			|| flow.FlowType is not ProcessModel.FlowTypeSequence.Sequence
+			|| !string.IsNullOrWhiteSpace(flow.ConditionExpression)) {
+			return false;
+		}
+		return !nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement source)
+			|| source.EventType is not (ProcessModel.ManagerMap.EventType.ExclusiveGateway
+				or ProcessModel.ManagerMap.EventType.InclusiveGateway
+				or ProcessModel.ManagerMap.EventType.EventBasedGateway
+				or ProcessModel.ManagerMap.EventType.ExclusiveEventBasedGateway
+				or ProcessModel.ManagerMap.EventType.ParallelEventBasedGateway);
+	}
+
+	private static List<Guid> WalkBackThroughSplits(Guid source, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<Guid> chain = [source];
+		Guid current = source;
+		while (chain.Count <= MaxSplitsBeforeAMessageWait
+			&& nodes.TryGetValue(current, out ProcessModel.FlowElement node)
+			&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway) {
+			List<ProcessModel.FlowElement> into = flows.Where(flow => flow.TargetRefUId == current).ToList();
+			if (into.Count != 1 || chain.Contains(into[0].SourceRefUId.Value)) {
+				break;
+			}
+			current = into[0].SourceRefUId.Value;
+			chain.Add(current);
+		}
+		return chain;
+	}
+
+	private static string CaptionOf(ProcessModel.FlowElement element) {
+		if (element.Captions?.TryGetValue("en-US", out string english) == true && !string.IsNullOrWhiteSpace(english)) {
+			return english;
+		}
+		return element.Captions?.Values.FirstOrDefault(caption => !string.IsNullOrWhiteSpace(caption)) ?? element.Name;
 	}
 
 	// Reads the run until it ends, `until` passes, the caller goes or reads keep failing. The last state read in full is

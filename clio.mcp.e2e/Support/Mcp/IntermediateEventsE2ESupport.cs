@@ -114,6 +114,56 @@ internal static class IntermediateEventsE2ESupport {
 		    { "source": "Join1", "target": "End1" } ] }
 		""";
 
+	/// <summary>The caption of the step <see cref="MessageHandOverDescriptor"/> puts after the wait.</summary>
+	internal const string FollowUpCaption = "Follow up with the lead";
+
+	/// <summary>
+	/// A process that splits into two parallel branches: one throws a message (<c>Throw1</c>), the other waits for it
+	/// (<c>Wait1</c>) and then runs a visible step (<c>FollowUp1</c>, a formula that sets the <c>FollowedUp</c>
+	/// parameter). With <paramref name="joined"/> false the throw's branch ends in its own end event, which the builder
+	/// compiles to a terminate and which ends the whole run; with it true both branches meet in a parallel join
+	/// before the one end. The wait's branch is declared first, as in <see cref="ParallelPairDescriptor"/>.
+	/// </summary>
+	internal static string MessageHandOverDescriptor(string processName, string messageName, bool joined) {
+		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
+		string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
+		string tail = joined
+			? """
+			    { "name": "Join1", "type": "parallelGateway" },
+			    { "name": "End1", "type": "endEvent" } ],
+			  "flows": [
+			    { "source": "Start1", "target": "Split1" },
+			    { "source": "Split1", "target": "Wait1" },
+			    { "source": "Split1", "target": "Throw1" },
+			    { "source": "Wait1", "target": "FollowUp1" },
+			    { "source": "FollowUp1", "target": "Join1" },
+			    { "source": "Throw1", "target": "Join1" },
+			    { "source": "Join1", "target": "End1" } ] }
+			"""
+			: """
+			    { "name": "End1", "type": "endEvent" },
+			    { "name": "End2", "type": "endEvent" } ],
+			  "flows": [
+			    { "source": "Start1", "target": "Split1" },
+			    { "source": "Split1", "target": "Wait1" },
+			    { "source": "Split1", "target": "Throw1" },
+			    { "source": "Wait1", "target": "FollowUp1" },
+			    { "source": "FollowUp1", "target": "End2" },
+			    { "source": "Throw1", "target": "End1" } ] }
+			""";
+		return $$"""
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			  "parameters": [ { "name": "FollowedUp", "type": "Integer", "direction": "Variable", "value": "0" } ],
+			  "elements": [
+			    { "name": "Start1", "type": "startEvent" },
+			    { "name": "Split1", "type": "parallelGateway" },
+			    {{throwJson}},
+			    {{waitJson}},
+			    { "name": "FollowUp1", "type": "formulaTask", "caption": "{{FollowUpCaption}}",
+			      "formula": { "body": "1", "resultProcessParameter": "FollowedUp" } },
+			""" + tail;
+	}
+
 	/// <summary>
 	/// Builds a process, recording its name for cleanup BEFORE the call: a build the server saved but whose answer never
 	/// arrived must still be removed. Ignores the test when clio refused the call because the stand's CrtProcessBuilder

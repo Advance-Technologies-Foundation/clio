@@ -74,6 +74,18 @@ public sealed record WaitingElement(
 	[property: System.Text.Json.Serialization.JsonPropertyName("type")]
 	string Type);
 
+/// <summary>
+/// A message wait (an intermediate catch message event) of the process a run executes, with the elements whose
+/// completion shows that a run reached it.
+/// </summary>
+/// <param name="ElementUId">The wait's schema element UId, which its SysProcessElementLog rows carry as SchemaElementUId.</param>
+/// <param name="Caption">The wait's caption, or its code when it has none.</param>
+/// <param name="Incoming">
+/// One chain per flow into the wait, nearest element first: the flow's source, then, while that source is a parallel
+/// split (a parallel gateway with one incoming flow), the split's own source.
+/// </param>
+public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<IReadOnlyList<Guid>> Incoming);
+
 /// <summary>The state of one process run as its SysProcessLog row reports it.</summary>
 /// <param name="Found">Whether the run's log row exists.</param>
 /// <param name="StatusValue">SysProcessStatus.Value: 0 inactive, 1 running, 2 completed, 3 error, 4 cancelled, 5 cancelling.</param>
