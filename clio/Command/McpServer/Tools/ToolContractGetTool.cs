@@ -8504,9 +8504,9 @@ internal static class ToolContractCatalog {
 	private static ToolContractField[] SubAgentResultFields() => [
 		Field(SuccessFieldName, BooleanType, "true when the Sub-agent was saved."),
 		Field("sub-agent", ObjectType, "As it reads back: code, uid, package, caption, status, mode (Workflows), inputs and outputs [{name, type, caption}]."),
-		Field("replacement", ObjectType, "modify of a Sub-agent in a Creatio-maintained package: {uid, package, updated-in-place, dependency}; dependency names the packages the save made package-name depend on (the product package, or the package of a replacement already there), read before and after the save, and is absent when none was added or they could not be read."),
+		Field("replacement", ObjectType, "modify of a Sub-agent in a read-only package (Creatio's or another vendor's): {uid, package, updated-in-place, dependency}; dependency names the packages the save made package-name depend on (the original's package, or the package of a replacement already there), read before and after the save, and is absent when none was added or they could not be read."),
 		Field("callers", ArrayType, "modify, when inputs or outputs changed, the status changed or a replacement was saved: every process version that calls it, in every package (not only package-name or the Sub-agent's own) [{process, caption, package, version, active, writable, elements}]. A process whose metadata cannot be read is listed too. Only Call Creatio.ai elements are scanned: Freedom UI pages and code are not."),
-		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the product Sub-agent's code), the callers to re-sync."),
+		Field("notices", ArrayType, "What the user must know: In development without CanDevelopAISkills (nobody else can select it; a process that calls it still runs it unless it runs with the permissions of a user without the right), a broken element list, the stored parameters a list removed, the replacement's package dependency and how to delete the replacement (by UId and package: it has the original Sub-agent's code), the callers to re-sync."),
 		Field(ErrorFieldName, StringType, "Why nothing was saved; every check runs before the first write.")
 	];
 
@@ -8569,7 +8569,7 @@ internal static class ToolContractCatalog {
 			+ "change, and the whole Sub-agent is saved, so Where to use, the LLM model and the JSON response schema "
 			+ "stay. inputs and outputs are complete lists (a stored one left out is removed, [] removes all, omitted "
 			+ "keeps them; a listed one without type keeps its stored type, Text included). A Sub-agent in a "
-			+ "Creatio-maintained package is changed through a replacement in package-name, as the Sub-agent page "
+			+ "read-only package (Creatio's or another vendor's) is changed through a replacement in package-name, as the Sub-agent page "
 			+ "does. The caption rule of create-sub-agent is checked only when caption is sent or status is set to Active "
 			+ "or In development. outputs are refused for a Sub-agent that answers with a JSON structure: every save "
 			+ "clears its outputs. Lists the callers when inputs or outputs change, when the status changes and on every "
@@ -8579,7 +8579,7 @@ internal static class ToolContractCatalog {
 				[
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field("code", StringType, "Code of an existing Workflows Sub-agent."),
-					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives the replacement; an existing replacement there is updated."),
+					Field(PackageNameFieldName, StringType, "Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives the replacement; an existing replacement there is updated."),
 					Field("caption", StringType, "New title in the culture given, at most 250 characters."),
 					Field(PromptFieldName, StringType, "The whole new prompt, replacing the stored one (read it with get-sub-agent); empty is refused."),
 					Field(DescriptionFieldName, StringType, "New description; empty is refused."),
@@ -8626,10 +8626,10 @@ internal static class ToolContractCatalog {
 				]),
 			EnvelopeOutput(SuccessFieldName, [SuccessFalseSignal],
 			Field(SuccessFieldName, BooleanType, "true when the Sub-agent or the list was read."),
-			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name."),
+			Field("sub-agent", ObjectType, "With code: {code, uid, package, writable, caption, status, mode, description, prompt, inputs, outputs [{name, type, caption, description}], replacements [{uid, package}]}. writable false: modify-sub-agent needs package-name, or the package check could not run (see notices)."),
 			Field("sub-agents", ArrayType, "Without code: [{code, caption, status, package, writable, description, replaced-in, inputs, outputs}], sorted by code; inputs and outputs as [{name, type}], read once per Sub-agent listed; no prompt."),
 			Field("callers", ArrayType, "With code: every process version whose Call Creatio.ai elements call the Sub-agent or a replacement of it, in every package [{process, caption, package, version, active, writable, elements}]; absent when they could not be listed (unknown, not none). Freedom UI pages and code are not scanned."),
-			Field("notices", ArrayType, "A Creatio-maintained package, a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
+			Field("notices", ArrayType, "A read-only package, a package check that could not run (writable then reads false), a replacement whose values are shown, what the callers scan covers, or a list cut to the inline reply budget."),
 			Field(ErrorFieldName, StringType, "Why nothing was read: a code that is not a valid code, no such Sub-agent, a code of another kind of schema, a Prompt agents one, an Agent or a system Creatio.ai skill, list filters sent with code, a bad status.")),
 			CommonErrorContract,
 			[],
