@@ -72,7 +72,6 @@ public sealed class CursorAgent(
 
 		using ResolvedSkillRepository repository = _repositoryResolver.Resolve(sourceLocator, gitRef);
 		string localPluginDir = LocalPluginDir();
-		FileSystem.DeleteDirectoryIfExists(localPluginDir);
 		_runtimeInstaller.Install(repository.RepositoryRootPath, localPluginDir);
 
 		string mcpPath = McpConfigPath();
