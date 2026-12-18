@@ -57,11 +57,6 @@ public sealed record BindingNameList(IReadOnlyList<string> Names, string Incompl
 
 public sealed record PackageBindingRecord(string PackageName, string BindingName, bool Unverified = false);
 
-/// <summary>One direct package dependency (<c>SysPackageDependency</c> row).</summary>
-/// <param name="PackageName">The package that depends.</param>
-/// <param name="DependsOnPackageName">The package it depends on.</param>
-public sealed record PackageDependencyRecord(string PackageName, string DependsOnPackageName);
-
 /// <summary>
 /// Read-only access to the navigation workplace tables (<c>SysWorkplace</c>, <c>SysModuleInWorkplace</c>,
 /// <c>SysAdminUnitInWorkplace</c>) and the lookups they reference, for one environment.
@@ -121,9 +116,16 @@ public interface IWorkplaceRepository {
 	/// </summary>
 	IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId);
 
-	/// <summary>Reads every direct package dependency of the environment in one query.</summary>
-	/// <exception cref="InvalidOperationException">The read failed or may have missed rows.</exception>
-	IReadOnlyList<PackageDependencyRecord> FindPackageDependencies();
+	/// <summary>
+	/// Like <see cref="FindBindingsShippingRow"/> for several rows at once, with the same single query: row id -> the
+	/// bindings that ship it. A row no binding ships has no entry.
+	/// </summary>
+	IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> FindBindingsShippingRows(string entitySchemaName,
+		IReadOnlyCollection<Guid> rowIds);
+
+	/// <summary>Reads every direct package dependency of the environment, as (package, package it depends on).</summary>
+	/// <exception cref="InvalidOperationException">The read failed.</exception>
+	IReadOnlyList<(string packageName, string dependsOnPackageName)> FindPackageDependencies();
 }
 
 /// <inheritdoc />
@@ -254,46 +256,44 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 	}
 
 	/// <inheritdoc />
-	public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
-		return Select(PackageSchemaDataSchema,
+	public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) =>
+		FindBindingsShippingRows(entitySchemaName, [rowId]).GetValueOrDefault(rowId) ?? [];
+
+	/// <inheritdoc />
+	public IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> FindBindingsShippingRows(
+		string entitySchemaName, IReadOnlyCollection<Guid> rowIds) {
+		List<(string PackageName, string BindingName, string Data)> bindings = Select(PackageSchemaDataSchema,
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
 					Column("Name"),
 					Column("Data")
 				],
 				[TextFilter("SysSchema.Name", entitySchemaName)])
-			.Select(row => (Row: row, Ships: BindingDataShipsRow(ReadString(row, "Data"), rowId)))
-			.Where(match => match.Ships != false)
-			.Select(match => new PackageBindingRecord(ReadString(match.Row, PackageNameAlias),
-				ReadString(match.Row, "Name"), match.Ships is null))
-			.Where(binding => !string.IsNullOrWhiteSpace(binding.PackageName)
-				&& !string.IsNullOrWhiteSpace(binding.BindingName))
-			.Distinct()
-			.ToArray();
+			.Select(row => (ReadString(row, PackageNameAlias), ReadString(row, "Name"), ReadString(row, "Data")))
+			.Where(binding => !string.IsNullOrWhiteSpace(binding.Item1) && !string.IsNullOrWhiteSpace(binding.Item2))
+			.ToList();
+		Dictionary<Guid, IReadOnlyList<PackageBindingRecord>> shipping = [];
+		foreach (Guid rowId in rowIds.Distinct()) {
+			PackageBindingRecord[] matches = bindings
+				.Select(binding => (Binding: binding, Ships: BindingDataShipsRow(binding.Data, rowId)))
+				.Where(match => match.Ships != false)
+				.Select(match => new PackageBindingRecord(match.Binding.PackageName, match.Binding.BindingName,
+					match.Ships is null))
+				.Distinct()
+				.ToArray();
+			if (matches.Length > 0) {
+				shipping[rowId] = matches;
+			}
+		}
+		return shipping;
 	}
 
 	/// <inheritdoc />
-	public IReadOnlyList<PackageDependencyRecord> FindPackageDependencies() {
-		List<Dictionary<string, JsonElement>> rows = Select("SysPackageDependency",
-			[
-				new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
-				new SelectQueryHelper.SelectQueryColumnDefinition("DependOnPackage.Name", "DependsOnPackageName")
-			],
-			[], DependencyReadLimit);
-		if (rows.Count >= DependencyReadLimit) {
-			throw new InvalidOperationException(
-				$"The read of SysPackageDependency returned {rows.Count} rows, its limit, so it may have missed some.");
-		}
-		return rows
-			.Select(row => new PackageDependencyRecord(ReadString(row, PackageNameAlias),
-				ReadString(row, "DependsOnPackageName")))
-			.Where(dependency => !string.IsNullOrWhiteSpace(dependency.PackageName)
-				&& !string.IsNullOrWhiteSpace(dependency.DependsOnPackageName))
-			.ToArray();
+	public IReadOnlyList<(string packageName, string dependsOnPackageName)> FindPackageDependencies() {
+		(IReadOnlyList<(string packageName, string dependsOnPackageName)> dependencies, string error) =
+			PageSchemaMetadataHelper.QueryPackageDependencies(applicationClient, serviceUrlBuilder);
+		return error is null ? dependencies : throw new InvalidOperationException(error);
 	}
-
-	/// <summary>The row limit of <see cref="FindPackageDependencies"/>; a read that returns this many rows may have more.</summary>
-	internal const int DependencyReadLimit = 50000;
 
 	/// <summary>
 	/// Whether the bound data of a binding (<c>SysPackageSchemaData.Data</c>: <c>{"PackageData":[{"Row":[...]}]}</c>)

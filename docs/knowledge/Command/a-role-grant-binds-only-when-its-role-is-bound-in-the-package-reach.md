@@ -17,8 +17,8 @@ enough is assumed from how package hierarchy works, not measured; it is checked 
 
 **Why it is this way** — The live grant row is written before its binding is saved, so the platform's check
 fires only after the first writes. `place-section-in-workplace` therefore reads, before any write, which
-packages bind each role (`FindBindingsShippingRow("SysAdminUnit", …)`, one query) and the package dependencies
-(`FindPackageDependencies`, one query), and refuses a role outside the target package's reach. When either read
+packages bind the roles (`FindBindingsShippingRows("SysAdminUnit", …)`, one query for every role) and the package
+dependencies (`FindPackageDependencies`, one query), and refuses a role outside the target package's reach. When either read
 fails it goes on with a warning instead of refusing.
 
 **What breaks if you ignore it** — Removing the pre-write check brings back the half-written state: the

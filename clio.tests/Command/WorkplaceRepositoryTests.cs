@@ -117,31 +117,47 @@ public sealed class WorkplaceRepositoryTests {
 		var dependencies = repository.FindPackageDependencies();
 
 		// Assert
-		dependencies.Should().Equal([new PackageDependencyRecord("UsrOrdersApp", "CrtOrder"),
-			new PackageDependencyRecord("CrtOrder", "CrtBase")], because: "a row without a package name says nothing");
-		client.Received().ExecutePostRequest(Arg.Any<string>(),
-			Arg.Is<string>(body => body.Contains("SysPackageDependency")
-				&& body.Contains($"\"rowCount\":{WorkplaceRepository.DependencyReadLimit}")),
-			Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		dependencies.Should().Equal([("UsrOrdersApp", "CrtOrder"), ("CrtOrder", "CrtBase")],
+			because: "a row without a package name says nothing");
 	}
 
 	[Test]
-	[Description("Throws when the dependency read fills its row limit, since it may have missed a dependency.")]
-	public void FindPackageDependencies_ShouldThrow_WhenTheRowLimitIsReached() {
+	[Description("Throws when the dependency read fails, so the caller can tell an unknown answer from no dependencies.")]
+	public void FindPackageDependencies_ShouldThrow_WhenTheReadFails() {
 		// Arrange
-		string rows = string.Join(",", Enumerable.Range(0, WorkplaceRepository.DependencyReadLimit)
-			.Select(index => $$"""{"PackageName":"P{{index}}","DependsOnPackageName":"CrtBase"}"""));
 		IApplicationClient client = Substitute.For<IApplicationClient>();
 		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-			.Returns($$"""{"success":true,"rows":[{{rows}}]}""");
+			.Returns("""{"success":false}""");
 		WorkplaceRepository repository = new(client, SelectUrl());
 
 		// Act
 		Action act = () => repository.FindPackageDependencies();
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>().WithMessage("*SysPackageDependency*limit*",
-			because: "a dependency read that may be partial could refuse a bindable role");
+		act.Should().Throw<InvalidOperationException>().WithMessage("*package dependencies*",
+			because: "a failed read must not read as a package with no dependencies");
+	}
+
+	[Test]
+	[Description("Answers several rows from one read of the schema's bindings, and leaves out a row no binding ships.")]
+	public void FindBindingsShippingRows_ShouldAnswerEveryRowFromOneRead() {
+		// Arrange
+		Guid bound = Guid.NewGuid();
+		Guid unbound = Guid.NewGuid();
+		string data = Convert.ToBase64String(Encoding.UTF8.GetBytes(BoundData(bound, Guid.NewGuid())));
+		IApplicationClient client = Substitute.For<IApplicationClient>();
+		client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns($$"""{"success":true,"rows":[{"PackageName":"CrtBase","Name":"SysAdminUnit_Roles","Data":"{{data}}"}]}""");
+		WorkplaceRepository repository = new(client, SelectUrl());
+
+		// Act
+		var shipping = repository.FindBindingsShippingRows("SysAdminUnit", [bound, unbound]);
+
+		// Assert
+		shipping.Should().ContainKey(bound).WhoseValue.Should().Equal([new PackageBindingRecord("CrtBase", "SysAdminUnit_Roles")]);
+		shipping.Should().NotContainKey(unbound, because: "no binding ships that row");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>());
 	}
 
 	[Test]

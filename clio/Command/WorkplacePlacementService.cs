@@ -545,22 +545,23 @@ internal sealed class WorkplacePlacementService(
 		List<string> refused = [];
 		List<string> unverified = [];
 		try {
-			HashSet<string> reach = PackageReach(package.PackageName, repository.FindPackageDependencies());
+			HashSet<string> reach = PageSchemaMetadataHelper.PackageReach(package.PackageName,
+				repository.FindPackageDependencies());
+			IReadOnlyDictionary<Guid, IReadOnlyList<PackageBindingRecord>> bindings =
+				repository.FindBindingsShippingRows(AdminUnitSchema, toBind.Select(role => role.Id).ToArray());
 			foreach (AdminUnitRecord role in toBind) {
-				RoleBindability bindability = ReadBindability(request, role, reach);
-				if (bindability.Unknown is not null) {
-					unverified.Add($"{DescribeRole(role)} ({bindability.Unknown})");
+				UnboundRole unbound = FindUnbound(request, role, bindings.GetValueOrDefault(role.Id) ?? [], reach);
+				if (unbound?.Unknown is not null) {
+					unverified.Add($"{DescribeRole(role)} ({unbound.Unknown})");
 				}
-				else if (!bindability.Bindable) {
-					refused.Add(DescribeUnbindableRole(role, bindability.OtherPackages, package.PackageName));
+				else if (unbound is not null) {
+					refused.Add(DescribeUnbindableRole(role, unbound.OtherPackages, package.PackageName));
 				}
 			}
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException) {
-			warnings.Add($"Whether the grants of {string.Join(", ", toBind.Select(DescribeRole))} can be bound into " +
-				$"package '{package.PackageName}' could not be verified ({ex.Message}). A role whose SysAdminUnit is " +
-				"not bound in that package or a dependency fails the call after its first writes.");
-			return;
+			unverified = toBind.Select(role => $"{DescribeRole(role)} ({ex.Message})").ToList();
+			refused.Clear();
 		}
 		if (refused.Count > 0) {
 			throw new InvalidOperationException(
@@ -588,49 +589,31 @@ internal sealed class WorkplacePlacementService(
 			.ToList();
 	}
 
-	/// <summary>The target package and every package it depends on, directly or not.</summary>
-	private static HashSet<string> PackageReach(string packageName, IReadOnlyList<PackageDependencyRecord> dependencies) {
-		ILookup<string, string> direct = dependencies.ToLookup(dependency => dependency.PackageName,
-			dependency => dependency.DependsOnPackageName, StringComparer.OrdinalIgnoreCase);
-		HashSet<string> reach = new(StringComparer.OrdinalIgnoreCase) { packageName };
-		Queue<string> pending = new([packageName]);
-		while (pending.Count > 0) {
-			foreach (string next in direct[pending.Dequeue()].Where(reach.Add)) {
-				pending.Enqueue(next);
-			}
-		}
-		return reach;
-	}
-
 	/// <summary>
-	/// Whether a package of <paramref name="reach"/> binds the role. A binding whose bound data could not be parsed is
-	/// read on its own; one that still cannot be read leaves the answer unknown unless another binding settles it.
+	/// Null when a package of <paramref name="reach"/> binds the role. A binding whose bound data could not be parsed
+	/// is read on its own; one that still cannot be read leaves the answer unknown unless another binding settles it.
 	/// </summary>
-	private RoleBindability ReadBindability(WorkplacePlacementRequest request, AdminUnitRecord role,
-		HashSet<string> reach) {
-		IReadOnlyList<PackageBindingRecord> bindings = repository.FindBindingsShippingRow(AdminUnitSchema, role.Id);
+	private UnboundRole FindUnbound(WorkplacePlacementRequest request, AdminUnitRecord role,
+		IReadOnlyList<PackageBindingRecord> bindings, HashSet<string> reach) {
 		string unknown = null;
 		foreach (PackageBindingRecord binding in bindings.Where(binding => reach.Contains(binding.PackageName))) {
-			if (!binding.Unverified) {
-				return new RoleBindability(true, [], null);
-			}
 			try {
-				if (BindingHoldsRow(request, binding, role.Id)) {
-					return new RoleBindability(true, [], null);
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					return null;
 				}
 			}
 			catch (Exception ex) when (ex is not OperationCanceledException) {
 				unknown ??= $"binding {binding.BindingName} of package '{binding.PackageName}' could not be read: {ex.Message}";
 			}
 		}
-		List<string> others = bindings
+		return new UnboundRole(bindings
 			.Where(binding => !binding.Unverified && !reach.Contains(binding.PackageName))
 			.Select(binding => binding.PackageName)
 			.Distinct(StringComparer.OrdinalIgnoreCase)
-			.ToList();
-		return new RoleBindability(false, others, unknown);
+			.ToList(), unknown);
 	}
 
+	/// <summary>Reads a binding whose bound data the one-query read could not parse, and looks for the row in it.</summary>
 	private bool BindingHoldsRow(WorkplacePlacementRequest request, PackageBindingRecord binding, Guid rowId) {
 		string id = rowId.ToString();
 		return dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
@@ -653,11 +636,10 @@ internal sealed class WorkplacePlacementService(
 			: $"Role {DescribeRole(role)} is bound in no package (a live-only role): bind the role into '{packageName}' " +
 				"or a package it depends on first, or omit it and grant it live-only by hand (workplaces-details).";
 
-	/// <summary>Whether a package the target can see binds a role.</summary>
-	/// <param name="Bindable">A package of the target's reach binds the role.</param>
-	/// <param name="OtherPackages">When not bindable: the packages outside the reach that bind it.</param>
-	/// <param name="Unknown">When not bindable: why a binding of the reach could not be read; null when none.</param>
-	private sealed record RoleBindability(bool Bindable, IReadOnlyList<string> OtherPackages, string Unknown);
+	/// <summary>A role no package of the target's reach binds.</summary>
+	/// <param name="OtherPackages">The packages outside the reach that bind it.</param>
+	/// <param name="Unknown">Why a binding of the reach could not be read; null when none.</param>
+	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, string Unknown);
 
 	/// <summary>
 	/// The package that ships the reused workplace when the target package does not: that workplace is used but
@@ -679,24 +661,9 @@ internal sealed class WorkplacePlacementService(
 
 	private PackageBindingRecord FindBindingInOtherPackage(WorkplacePlacementRequest request,
 		PackageTargetResolution package, string schemaName, Guid rowId) {
-		string id = rowId.ToString();
-		foreach (PackageBindingRecord binding in repository.FindBindingsShippingRow(schemaName, rowId)
-			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))) {
-			if (!binding.Unverified) {
-				return binding;
-			}
-			// Bound data the one-query read could not parse: read that binding alone instead of failing open.
-			BoundBindingProjection rows = dataBindingDbService.ReadBinding(new ReadDataBindingDbOptions {
-				Environment = request.EnvironmentName,
-				PackageName = binding.PackageName,
-				BindingName = binding.BindingName
-			});
-			if (rows.Rows.Any(row => row.TryGetValue("Id", out string boundId)
-				&& string.Equals(boundId, id, StringComparison.OrdinalIgnoreCase))) {
-				return binding;
-			}
-		}
-		return null;
+		return repository.FindBindingsShippingRow(schemaName, rowId)
+			.Where(binding => !string.Equals(binding.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase))
+			.FirstOrDefault(binding => !binding.Unverified || BindingHoldsRow(request, binding, rowId));
 	}
 
 	private static IReadOnlyList<WorkplaceLocation> ToLocations(IReadOnlyList<WorkplaceJunctionRecord> placements) =>
