@@ -555,7 +555,7 @@ internal sealed class WorkplacePlacementService(
 					unverified.Add($"{DescribeRole(role)} ({unbound.Unknown})");
 				}
 				else if (unbound is not null) {
-					refused.Add(DescribeUnbindableRole(role, unbound.OtherPackages, package.PackageName));
+					refused.Add(DescribeUnbindableRole(role, unbound, package.PackageName));
 				}
 			}
 		}
@@ -607,13 +607,24 @@ internal sealed class WorkplacePlacementService(
 				unknown ??= $"binding {binding.BindingName} of package '{binding.PackageName}' could not be read: {ex.Message}";
 			}
 		}
-		// An unparseable binding outside the reach may still be the owner: naming it beats a live-only verdict.
-		return new UnboundRole(bindings
-			.Where(binding => !reach.Contains(binding.PackageName))
-			.Select(binding => binding.PackageName)
-			.Distinct(StringComparer.OrdinalIgnoreCase)
-			.ToList(), unknown);
+		List<string> owners = [];
+		List<string> mayOwn = [];
+		foreach (PackageBindingRecord binding in bindings.Where(binding => !reach.Contains(binding.PackageName))) {
+			try {
+				if (!binding.Unverified || BindingHoldsRow(request, binding, role.Id)) {
+					owners.Add(binding.PackageName);
+				}
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException) {
+				mayOwn.Add(binding.PackageName);
+			}
+		}
+		return new UnboundRole(DistinctNames(owners), DistinctNames(mayOwn.Except(owners, StringComparer.OrdinalIgnoreCase)),
+			unknown);
 	}
+
+	private static List<string> DistinctNames(IEnumerable<string> packageNames) =>
+		packageNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
 	/// <summary>Reads a binding whose bound data the one-query read could not parse, and looks for the row in it.</summary>
 	private bool BindingHoldsRow(WorkplacePlacementRequest request, PackageBindingRecord binding, Guid rowId) {
@@ -629,19 +640,27 @@ internal sealed class WorkplacePlacementService(
 
 	private static string DescribeRole(AdminUnitRecord role) => $"'{role.Name}' ({role.Id})";
 
-	private static string DescribeUnbindableRole(AdminUnitRecord role, IReadOnlyList<string> otherPackages,
-		string packageName) =>
-		otherPackages.Count > 0
-			? $"Role {DescribeRole(role)} is bound only in package(s) '{string.Join("', '", otherPackages)}', which " +
-				$"'{packageName}' does not depend on: add one of them as a dependency of '{packageName}' " +
-				"(add-package-dependency), then re-run."
-			: $"Role {DescribeRole(role)} is bound in no package (a live-only role): bind the role into '{packageName}' " +
-				"or a package it depends on first, or omit it and grant it live-only by hand (workplaces-details).";
+	private static string DescribeUnbindableRole(AdminUnitRecord role, UnboundRole unbound, string packageName) {
+		if (unbound.OtherPackages.Count > 0) {
+			return $"Role {DescribeRole(role)} is bound only in package(s) '{string.Join("', '", unbound.OtherPackages)}', " +
+				$"which '{packageName}' does not depend on: add one of them as a dependency of '{packageName}' " +
+				"(add-package-dependency), then re-run.";
+		}
+		string liveOnlyFix = $"bind the role into '{packageName}' or a package it depends on first, or omit it and " +
+			"grant it live-only by hand (workplaces-details).";
+		return unbound.MayBindPackages.Count > 0
+			? $"Role {DescribeRole(role)} is bound in no package '{packageName}' depends on. Package(s) " +
+				$"'{string.Join("', '", unbound.MayBindPackages)}' may bind it (the binding could not be read): if one " +
+				$"does, add it as a dependency of '{packageName}' (add-package-dependency); otherwise {liveOnlyFix}"
+			: $"Role {DescribeRole(role)} is bound in no package (a live-only role): {liveOnlyFix}";
+	}
 
 	/// <summary>A role no package of the target's reach binds.</summary>
-	/// <param name="OtherPackages">The packages outside the reach that bind it, or may (bound data not parsed).</param>
+	/// <param name="OtherPackages">The packages outside the reach that bind it.</param>
+	/// <param name="MayBindPackages">Packages outside the reach whose binding of the role could not be read.</param>
 	/// <param name="Unknown">Why a binding of the reach could not be read; null when none.</param>
-	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, string Unknown);
+	private sealed record UnboundRole(IReadOnlyList<string> OtherPackages, IReadOnlyList<string> MayBindPackages,
+		string Unknown);
 
 	/// <summary>
 	/// The package that ships the reused workplace when the target package does not: that workplace is used but

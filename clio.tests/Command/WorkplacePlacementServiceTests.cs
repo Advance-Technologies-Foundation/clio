@@ -1604,19 +1604,96 @@ public sealed class WorkplacePlacementServiceTests {
 	}
 
 	[Test]
-	[Description("Names a package outside the reach whose unparseable binding may ship the role, instead of calling the role live-only.")]
-	public void Place_ShouldNameTheOutsidePackage_WhenItsBindingCouldNotBeParsed() {
+	[Description("Reads an unparseable binding outside the reach on its own and names its package when it holds the role.")]
+	public void Place_ShouldNameTheOutsidePackage_WhenItsUnparseableBindingHoldsTheRole() {
 		// Arrange
-		SeedRole("Sales enterprise managers",
+		Guid roleId = SeedRole("Sales enterprise managers",
 			new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org", Unverified: true));
+		_env.RoleBindingRows["SysAdminUnit_Org"] = [roleId];
 
 		// Act
 		Action act = () => _sut.Place(Request(["Sales enterprise managers"]));
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
-			.WithMessage("*'SalesEnterprise'*add-package-dependency*",
-				because: "the likely fix is the dependency, not binding a role that is already bound elsewhere");
+			.WithMessage("*bound only in package(s) 'SalesEnterprise'*add-package-dependency*",
+				because: "the binding read on its own proves the dependency is the fix");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Keeps the live-only fix when an unparseable binding outside the reach, read on its own, does not hold the role.")]
+	public void Place_ShouldKeepTheLiveOnlyFix_WhenAnOutsideUnparseableBindingDoesNotHoldTheRole() {
+		// Arrange
+		SeedRole("Field sales", new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org", Unverified: true));
+		_env.RoleBindingRows["SysAdminUnit_Org"] = [Guid.NewGuid()];
+
+		// Act
+		Action act = () => _sut.Place(Request(["Field sales"]));
+
+		// Assert
+		InvalidOperationException error = act.Should().Throw<InvalidOperationException>().Which;
+		error.Message.Should().Contain("bound in no package (a live-only role)",
+			because: "a binding that does not hold the role owns nothing");
+		error.Message.Should().NotContain("SalesEnterprise", because: "naming it would send the caller after a useless dependency");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Offers both fixes when a binding outside the reach that may hold the role cannot be read.")]
+	public void Place_ShouldOfferBothFixes_WhenAnOutsideBindingCannotBeRead() {
+		// Arrange
+		SeedRole("Field sales", new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org", Unverified: true));
+		_env.FailReadOfBinding = "SysAdminUnit_Org";
+
+		// Act
+		Action act = () => _sut.Place(Request(["Field sales"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage("*'SalesEnterprise' may bind it*add-package-dependency*otherwise bind the role*live-only by hand*",
+				because: "the caller cannot tell which case holds, so both fixes are named");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Grants with a warning, not a refusal, when a binding in the reach cannot be read even though a package outside binds the role.")]
+	public void Place_ShouldGrantWithWarning_WhenAReachBindingIsUnreadableAndAnOutsidePackageBindsTheRole() {
+		// Arrange
+		_env.RoleBindings[FakeEnvironment.SalesManagersId] = [
+			new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles", Unverified: true),
+			new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org")
+		];
+		_env.FailReadOfBinding = "SysAdminUnit_Roles";
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted,
+			because: "the unreadable binding of the reach may hold the role, so the call cannot refuse it");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("could not be verified")
+				&& warning.Contains("'Sales managers'"),
+			because: "the role was neither confirmed nor refused");
+	}
+
+	[Test]
+	[Description("Fails before any write on a reused workplace when its existing role grants cannot be read.")]
+	public void Place_ShouldFailBeforeAnyWrite_WhenTheGrantsOfAReusedWorkplaceCannotBeRead() {
+		// Arrange
+		_sut.Place(Request([]));
+		int grants = _env.Grants.Count;
+		int upserts = _env.Upserts.Count;
+		_env.FailRoleGrantsRead = true;
+
+		// Act
+		Action act = () => _sut.Place(Request());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*SysAdminUnitInWorkplace*",
+			because: "the grants are read again by the write itself, so going on would fail after the first writes");
+		_env.Grants.Should().HaveCount(grants, because: "nothing may be written when the existing grants are unknown");
+		_env.Upserts.Should().HaveCount(upserts, because: "the failure comes before the first write");
 	}
 
 	[Test]
@@ -1692,6 +1769,8 @@ public sealed class WorkplacePlacementServiceTests {
 
 		internal bool FailDependencyRead { get; set; }
 		internal bool FailRoleBindingRead { get; set; }
+
+		internal bool FailRoleGrantsRead { get; set; }
 		internal int RoleBindingLookups { get; private set; }
 
 		/// <summary>Binding name -> the rows the per-binding read returns for an unparseable role binding.</summary>
@@ -1832,7 +1911,9 @@ public sealed class WorkplacePlacementServiceTests {
 		}
 
 		public IReadOnlyList<WorkplaceJunctionRecord> FindRoleGrants(Guid workplaceId) =>
-			Grants.Where(g => g.WorkplaceId == workplaceId).ToList();
+			FailRoleGrantsRead
+				? throw new InvalidOperationException("Reading SysAdminUnitInWorkplace failed.")
+				: Grants.Where(g => g.WorkplaceId == workplaceId).ToList();
 
 		public IReadOnlyList<AdminUnitRecord> FindAdminUnitsByName(string name) =>
 			AdminUnits.Where(a => a.Name == name).ToList();
