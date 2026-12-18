@@ -80,7 +80,9 @@ A DateTime, Date or Time column takes its value as a JSON string, for example
 `"2026-01-31T09:00:00.000"`, `"2026-01-31"` or `"09:00:00"`; `null` clears it. A number or an
 object under such a column is refused before anything is written.
 Every item of `--rows` carries its columns under `values`. An item without a `values` object (for
-example the columns given directly) is refused before anything is written.
+example the columns given directly) is refused before anything is written, and so is an item with any
+other key than `values` and `localizations` (a column placed next to `values`, a misspelled
+`localizations`); the message names the item and the key.
 
 ### Translations
 
@@ -160,7 +162,7 @@ disk.
 
 ## MCP answer
 
-The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, the `schema-name`, `binding-uid` and `columns` of the saved binding (a refresh answers them too), `rows-created` (`id`, `values`, `index`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`, `index`). `index` is the row's position in the request's `rows`, from 0. A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument`, or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
+The MCP `create-data-binding-db` tool keeps the `Created row` / `Skipped existing row` messages and also answers them as data: `binding-name`, `package-name`, the `schema-name`, `binding-uid` and `columns` of the saved binding (a refresh answers them too), `rows-created` (`id`, `values`, `index`) and `rows-skipped` (`id`, `matched-by`: `name` or `id`, `values`, `index`). `index` is the row's position in the request's `rows`, from 0. A failure carries `error-code`: `translations-failed-binding-saved` or `translations-failed-binding-not-saved` (with `created-row-ids`, the rows this call inserted), `argument` (for example `rows` of a wrong shape; the site is not contacted), or `failed` for any other reason; a failure still names `binding-name` and `package-name`. `upsert-data-binding-row-db`, `remove-data-binding-row-db` and `delete-data-binding-db` (`bound-row-count`) answer `binding-not-found` when the binding does not exist in the package, plus `argument` and `failed`.
 
 ### resolve-only
 

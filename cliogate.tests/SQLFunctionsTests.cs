@@ -11,12 +11,26 @@ using NUnit.Framework;
 using Terrasoft.Configuration.Tests;
 using Terrasoft.Core;
 using Terrasoft.Core.DB;
+using Terrasoft.UnitTest;
 
 namespace cliogate.tests {
 	[TestFixture]
 	[MockSettings(RequireMock.All)]
 	[Category("Unit")]
 	public class SQLFunctionsTests : BaseMarketplaceTestFixture {
+		/// <summary>Exposes the non-overridable executor disposal to the partial substitute.</summary>
+		public class TrackingExecutor : TestDBExecutor, IDisposable {
+			/// <summary>Uses the fixture connection for normal query dispatch.</summary>
+			public TrackingExecutor(UserConnection connection) : base(connection) { }
+
+			internal Action Disposing { get; set; }
+
+			void IDisposable.Dispose() {
+				Disposing?.Invoke();
+				base.Dispose();
+			}
+		}
+
 		private readonly List<object[]> _writes = new List<object[]>();
 		private PropertyInfo _denyProperty;
 		private object _originalDeny;
@@ -42,6 +56,40 @@ namespace cliogate.tests {
 			_denyProperty.SetValue(null, _originalDeny);
 			UserConnection.DBExecutor.ClearReceivedCalls();
 			base.TearDown();
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		[Description("The reader's executor is released before completion logging even if opening the reader fails")]
+		public void ExecuteSQL_ShouldReleaseExecutorBeforeLoggingCompletion_WhenOpeningReader(bool fails) {
+			// Arrange
+			var executor = Substitute.ForPartsOf<TrackingExecutor>(UserConnection);
+			UserConnection.DBExecutor = executor;
+			var events = new List<string>();
+			executor.Execute(Arg.Any<string>(), Arg.Any<QueryParameterCollection>()).Returns(_ => {
+				events.Add("log");
+				return 1;
+			});
+			executor.Disposing = () => events.Add("dispose");
+			using (var data = new DataTable()) {
+				data.Columns.Add("Value", typeof(int));
+				executor.ExecuteReader(Arg.Any<string>()).Returns(_ => {
+					events.Clear(); // Ignore the initial log insert and its own executor disposal.
+					events.Add("reader");
+					if (fails) {
+						throw new InvalidOperationException("reader failed");
+					}
+					return data.CreateDataReader();
+				});
+
+				// Act
+				string result = SQLFunctions.ExecuteSQL("select 1", UserConnection);
+
+				// Assert
+				result.Should().Be(fails ? "ExecuteSQL ERROR: reader failed" : "[]", "cleanup must preserve the SQL response");
+				events.Should().StartWith(new[] { "reader", "dispose", "log" },
+					"the connection must be returned before the completion update takes its own connection");
+			}
 		}
 
 		[TestCase(0)]

@@ -16,8 +16,9 @@ public interface ISubAgentSaveFollowUp {
 	/// <summary>
 	/// Adds the notices the saved status calls for: the Call Creatio.ai element's Sub-agent list is read once, to say
 	/// when the save broke it or left an Active Sub-agent out; an In development one is checked against
-	/// <c>CanDevelopAISkills</c>: without that right the caller cannot select or run it, and where the environment lacks
-	/// the operation nobody can.
+	/// <c>CanDevelopAISkills</c>: without that right the caller cannot select it in the Call Creatio.ai element, and where
+	/// the environment lacks the operation nobody can; a process that calls it still runs it, unless it runs with the
+	/// permissions of a user without the right.
 	/// </summary>
 	/// <param name="status">The status the Sub-agent was saved with; a status that cannot be read adds nothing.</param>
 	/// <param name="uId">The saved Sub-agent.</param>
@@ -48,6 +49,10 @@ public sealed class SubAgentSaveFollowUp(
 	internal const int ReadAttempts = 3;
 
 	internal const string DevelopOperation = "CanDevelopAISkills";
+
+	/// <summary>What an In development Sub-agent does in a process that already calls it.</summary>
+	private const string RunsAnyway = "A process that already calls it still runs it, unless the process runs with "
+		+ $"the permissions of a user who lacks {DevelopOperation}: that call ends InactiveIntent.";
 
 	/// <summary>The wait between read-back attempts; a read right after a save can fail while another writer saves.</summary>
 	internal static readonly TimeSpan ReadRetryDelay = TimeSpan.FromSeconds(3);
@@ -95,28 +100,52 @@ public sealed class SubAgentSaveFollowUp(
 		}
 	}
 
+	/// <summary>
+	/// Checks the caller's right first: it answers for every user, while the operation list it falls back to, to tell
+	/// a missing operation from a missing grant, is readable by administrators only.
+	/// </summary>
 	private void AddDevelopNotice(SubAgentStatus status, List<string> notices) {
 		if (status != SubAgentStatus.InDevelopment) {
-			return;
-		}
-		IReadOnlyList<JsonObject> operation = reader.Select("SysAdminOperation", ["Id"],
-			new Dictionary<string, string> { ["Code"] = DevelopOperation });
-		if (operation.Count == 0) {
-			notices.Add($"Saved In development, but this environment has no {DevelopOperation} operation: nobody can "
-				+ $"select or run it until an administrator adds `{DevelopOperation}` and grants it, or the Sub-agent "
-				+ "is made Active.");
 			return;
 		}
 		bool granted;
 		try {
 			granted = rights.GetCanExecuteOperation(DevelopOperation, new CreatioRequestOptions());
 		} catch (InvalidOperationException) {
-			// The rights service answers a refusal with a non-JSON page.
+			// The rights service answers a refusal, and an operation it does not know, with a non-JSON page.
 			granted = false;
 		}
-		if (!granted) {
-			notices.Add($"Saved In development, but you do not have {DevelopOperation}: only users who have it can "
-				+ "select or run an In development Sub-agent. An administrator can grant it, or make the Sub-agent Active.");
+		if (granted) {
+			return;
+		}
+		switch (DevelopOperationExists()) {
+			case false:
+				notices.Add($"Saved In development, but this environment has no {DevelopOperation} operation: nobody can "
+					+ "select it in the Call Creatio.ai element until an administrator adds "
+					+ $"`{DevelopOperation}` and grants it, or the Sub-agent is made Active. {RunsAnyway}");
+				break;
+			case true:
+				notices.Add($"Saved In development, but you do not have {DevelopOperation}: only users who have it can "
+					+ "select an In development Sub-agent in the Call Creatio.ai element. An administrator can grant it, or "
+					+ $"make the Sub-agent Active. {RunsAnyway}");
+				break;
+			default:
+				notices.Add($"Saved In development, but you do not have {DevelopOperation}: only users who have it can "
+					+ "select an In development Sub-agent in the Call Creatio.ai element. An administrator can grant it, or "
+					+ "add it where the environment has no such operation, or make the Sub-agent Active. "
+					+ RunsAnyway);
+				break;
+		}
+	}
+
+	/// <summary>Whether the environment has the operation; <see langword="null"/> when the user may not read the list.</summary>
+	private bool? DevelopOperationExists() {
+		try {
+			return reader.Select("SysAdminOperation", ["Id"],
+				new Dictionary<string, string> { ["Code"] = DevelopOperation }).Count > 0;
+		} catch (Exception exception) when (exception is not OutOfMemoryException) {
+			// No cancellation token here: an OperationCanceledException is an HTTP timeout, a failure like any other.
+			return null;
 		}
 	}
 

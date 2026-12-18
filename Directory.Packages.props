@@ -125,6 +125,10 @@ See docs: https://devblogs.microsoft.com/dotnet/introducing-central-package-mana
     <PackageVersion Include="Tomlyn" Version="2.10.1" />
   </ItemGroup>
   <ItemGroup Label="Used in tests">
+    <PackageVersion Include="Azure.Identity" Version="1.11.4" Condition="'$(MSBuildProjectName)' == 'cliogate.tests'" />
+    <PackageVersion Include="Creatio.Metrics.Abstractions" Version="1.0.5" Condition="'$(MSBuildProjectName)' == 'cliogate.tests'" />
+    <PackageVersion Include="HtmlAgilityPack" Version="1.11.60" Condition="'$(MSBuildProjectName)' == 'cliogate.tests'" />
+    <PackageVersion Include="System.ServiceModel.Primitives" Version="10.1.0" Condition="'$(MSBuildProjectName)' == 'cliogate.tests'" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageVersion Include="System.IO.Abstractions.TestingHelpers" Version="$(SIOVersion)" />
     <PackageVersion Include="FluentAssertions" Version="7.2.2" />

@@ -272,6 +272,39 @@ public sealed class ProcessDigestTests {
 	}
 
 	[Test]
+	[Description("An event sub-process element in the summary carries the count of its nested elements, so its frame does not read as empty; an element with no nested block carries no count.")]
+	public void BuildSummary_ShouldCountNestedElements_OfAnEventSubProcess() {
+		// Arrange
+		DescribeProcessResult process = new() {
+			Name = "UsrProc",
+			Elements = [
+				new DescribedElement { Name = "Start1", BuildType = "startevent" },
+				new DescribedElement {
+					Name = "EventSubProcess1", Type = "ProcessSchemaEventSubProcess",
+					EventSubProcess = new DescribedEventSubProcess {
+						Elements = [
+							new DescribedNestedElement { Name = "MsgStart", Type = "ProcessSchemaStartMessageEvent", Message = "Enrich" },
+							new DescribedNestedElement { Name = "Reply", BuildType = "messagethrow", Message = "Enriched" }
+						],
+						Flows = [ new DescribedNestedFlow { Name = "SequenceFlow3", Source = "MsgStart", Target = "Reply" } ]
+					}
+				}
+			],
+			Flows = [],
+			Parameters = []
+		};
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		JsonArray elements = summary["elements"]!.AsArray();
+		elements[1]!["nested"]!.GetValue<int>().Should().Be(2, because: "the sub-process holds two nested elements");
+		elements[0]!.AsObject().ContainsKey("nested").Should().BeFalse(
+			because: "an element without an event sub-process block carries no count");
+	}
+
+	[Test]
 	[Description("A process with no timer start carries no startTimers list in its summary (TC-U-10, negative case).")]
 	public void BuildSummary_ShouldOmitStartTimers_WhenTheProcessHasNoTimerStart() {
 		// Arrange
@@ -284,6 +317,31 @@ public sealed class ProcessDigestTests {
 		// Assert
 		summary.ContainsKey("startTimers").Should().BeFalse(
 			because: "the list is written only when the process has a timer start");
+	}
+
+	[Test]
+	[Description("A timer wait or a signal wait in the middle of a process is not a start: the summary lists neither in startTimers[] nor in startSignals[].")]
+	public void BuildSummary_ShouldNotListIntermediateWaits_AsStarts() {
+		// Arrange
+		DescribeProcessResult process = TimerProcess("scheduled", "2090-01-01T00:30:00Z");
+		process.Elements.RemoveAll(element => element.Timer is not null);
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitTwoMinutes", Type = "ProcessSchemaIntermediateCatchTimerEvent", BuildType = "timerwait",
+			TimerWait = new DescribedTimerWait { Value = 2, Unit = "minutes" }
+		});
+		process.Elements.Add(new DescribedElement {
+			Name = "WaitForAccount", Type = "ProcessSchemaIntermediateCatchSignalEvent", BuildType = "signalwait",
+			SignalWait = new DescribedSignalWait { Entity = "Account", On = "modified" }
+		});
+
+		// Act
+		JsonObject summary = ProcessDigest.BuildSummary(process, "abc123");
+
+		// Assert
+		summary.ContainsKey("startTimers").Should().BeFalse(
+			because: "a timer wait pauses a running instance and is never scheduled as a start");
+		summary.ContainsKey("startSignals").Should().BeFalse(
+			because: "a signal wait resumes a running instance and never starts one");
 	}
 
 	[Test]

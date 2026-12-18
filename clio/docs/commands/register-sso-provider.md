@@ -42,6 +42,10 @@ except that Creatio turns both on for the `identity-v3` provider unless the
 `api/SsoProvider/Register` accepts `useJit` / `sspUseJit`; without the options the command works
 with older versions as before.
 
+`--use-jit` and `--ssp-use-jit` are switches without a value, and the command has no positional
+arguments. A value after a switch (for example `--use-jit false`) is an error: the command stops and
+registers nothing. To leave a flag at the server default, omit the option.
+
 With JIT on, every identity the provider authenticates gets a Creatio account without administrator
 approval, and an existing matched user is updated from the provider's claims. Turn it on only for
 an issuer whose user population you control; `--ssp-use-jit` opens self-registration of portal
@@ -81,10 +85,12 @@ register-sso-provider --code <code> --name <name> --issuer-url <url> --oidc-clie
 
 --use-jit                           Turn on Just-In-Time provisioning of employees
                                     (company users) for this provider
+                                    Switch without a value
                                     Not sent when omitted: the server default applies
 
 --ssp-use-jit                       Turn on Just-In-Time provisioning of external
                                     (portal) users for this provider
+                                    Switch without a value
                                     Not sent when omitted: the server default applies
 
 --format                            Output format: text (default) or json
@@ -148,8 +154,10 @@ clio register-sso-provider -e development \
 - The server (not clio) probes the OIDC discovery endpoint before saving; an unreachable endpoint
   surfaces as a server-side validation error.
 - The caller must have the `CanRegisterSsoProvider` system operation right in Creatio.
-- `--use-jit` and `--ssp-use-jit` are switches without a value. To leave a flag at the server
-  default, omit the option; to turn a flag off later, use the SSO settings UI in Creatio.
+- `--use-jit` and `--ssp-use-jit` are switches without a value, and the command has no positional
+  arguments: a value after a switch, such as `--use-jit false`, fails the command before the
+  registration request is sent. To leave a flag at the server default, omit the option; to turn a flag off later, use the
+  SSO settings UI in Creatio.
 - Registering the `identity-v3` provider without these options still turns JIT on, unless the
   `DisableOpenIdUserProvisioning` setting is on: that is the server default, not a clio one.
 - Omit `--discovery-url` when the provider exposes the standard

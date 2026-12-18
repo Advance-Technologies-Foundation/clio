@@ -109,6 +109,26 @@ public sealed class SubAgentCallerFinderTests {
 	}
 
 	[Test]
+	[Description("A scan holds the environment's scan gate from its first read until the cache is saved, and releases it.")]
+	public void FindCallers_Should_Hold_The_Scan_Gate_Around_The_Scan() {
+		// Arrange
+		var gate = Substitute.For<IDisposable>();
+		_cache.AcquireScan().Returns(gate);
+		GivenProcesses();
+
+		// Act
+		_sut.FindCallers([SubAgentUId]);
+
+		// Assert
+		Received.InOrder(() => {
+			_cache.AcquireScan();
+			_cache.Load();
+			_cache.Save(Arg.Any<IReadOnlyDictionary<Guid, ProcessSubAgentReferences>>());
+			gate.Dispose();
+		});
+	}
+
+	[Test]
 	[Description("A process cached as unreadable is read again even when its checksum is unchanged, since another user may be able to read it.")]
 	public void FindCallers_Should_Read_Again_A_Process_Cached_As_Unreadable() {
 		// Arrange
@@ -201,6 +221,24 @@ public sealed class SubAgentCallerFinderTests {
 	}
 
 	[Test]
+	[Description("A user who may not read the Maintainer setting still gets the callers, each read as not writable.")]
+	public void FindCallers_Should_List_Callers_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		Guid process = Guid.NewGuid();
+		GivenProcesses(ProcessRow(process, "UsrCaller", "c"));
+		GivenMetadata(process, "c", Metadata(("Ai", SubAgentUId)));
+		_editability.ReadSystemMaintainer()
+			.Returns(_ => throw new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		IReadOnlyList<SubAgentCaller> callers = _sut.FindCallers([SubAgentUId]);
+
+		// Assert
+		callers.Should().ContainSingle(because: "the scan does not need the Maintainer setting")
+			.Which.Writable.Should().BeFalse(because: "a package that cannot be checked is not reported as writable");
+	}
+
+	[Test]
 	[Description("The cache round-trips through one file per environment, and a corrupt file reads as empty.")]
 	public void Cache_Should_Round_Trip_And_Ignore_A_Corrupt_File() {
 		// Arrange
@@ -221,5 +259,33 @@ public sealed class SubAgentCallerFinderTests {
 		loaded[id].References.Single().SubAgentUId.Should().Be(SubAgentUId, because: "the cache keeps what each process calls");
 		file.Should().NotContain("stand.example", because: "the environment address is hashed, not written into a file name");
 		corrupt.Should().BeEmpty(because: "a corrupt cache only means a full scan");
+	}
+
+	[Test]
+	[Description("One callers scan of an environment runs at a time: a second scan waits until the first releases the environment's gate, and another environment is not held up.")]
+	public void Cache_Should_Hold_One_Scan_Of_An_Environment_At_A_Time() {
+		// Arrange
+		string uri = $"https://gate-{Guid.NewGuid():N}.example/";
+		var fileSystem = new MockFileSystem();
+		var first = new SubAgentCallerCache(new EnvironmentSettings { Uri = uri }, fileSystem);
+		var second = new SubAgentCallerCache(new EnvironmentSettings { Uri = uri }, fileSystem);
+		var other = new SubAgentCallerCache(new EnvironmentSettings { Uri = $"https://gate-{Guid.NewGuid():N}.example/" },
+			fileSystem);
+
+		// Act
+		IDisposable held = first.AcquireScan();
+		var waiting = System.Threading.Tasks.Task.Run(() => second.AcquireScan());
+		bool enteredWhileHeld = waiting.Wait(TimeSpan.FromMilliseconds(200));
+		using (other.AcquireScan()) {
+			// Another environment has its own gate.
+		}
+		held.Dispose();
+		held.Dispose();
+		bool enteredAfterRelease = waiting.Wait(TimeSpan.FromSeconds(5));
+		waiting.Result.Dispose();
+
+		// Assert
+		enteredWhileHeld.Should().BeFalse(because: "the second scan of the same environment waits for the first");
+		enteredAfterRelease.Should().BeTrue(because: "releasing the gate lets the waiting scan run, and a second release is harmless");
 	}
 }

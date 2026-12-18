@@ -155,6 +155,14 @@ public static class CreateBusinessProcessPrompt {
 		 any element output, and branch on its status with `flows[].results` naming the status codes
 		 (`ExecutedSuccessfully`, `FailedToExecute`, ...). Read `get-guidance name=process-call-creatio-ai` before
 		 writing it - that guide owns the block.
+		 To pause or signal in the middle of a flow, add an intermediate event, each with the block named after its
+		 type: wait a fixed time ("wait 2 days, then remind") -> `timerWait`; wait until ONE known record changes, or
+		 until another process says so -> `signalWait` (record or custom mode); notify other processes ->
+		 `signalThrow`, which reaches every process listening for that name on the environment, so ask the user to
+		 confirm the name first; hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
+		 (a message never leaves its run). Running the WHOLE process on a schedule or on a record change is a start
+		 (`timerStart`, `signalStart`), not a wait. Read `get-guidance name=process-intermediate-events` before
+		 writing one - that guide owns the five blocks.
 		 A SUCCESSFUL build can still report caveats, and they arrive as `message-type: "Warning"` entries in
 		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one
 		 and finding nothing is not evidence there were none.

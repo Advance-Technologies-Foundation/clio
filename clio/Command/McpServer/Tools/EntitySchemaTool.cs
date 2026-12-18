@@ -613,7 +613,8 @@ public sealed class GetEntitySchemaPropertiesTool(
 			Package = args.PackageName,
 			SchemaName = args.SchemaName,
 			RequiredOnly = args.RequiredOnly,
-			ResolveEffectiveLiveEditing = true
+			ResolveEffectiveLiveEditing = true,
+			UseProfileCulture = true
 		};
 
 		GetEntitySchemaPropertiesCommand resolvedCommand = ResolveCommand<GetEntitySchemaPropertiesCommand>(options);
@@ -724,7 +725,7 @@ public sealed class FindEntitySchemaTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Finds Creatio entity schemas without a package name. Returns schema, package, maintainer, and parent. "
+		"Finds entity schemas without a package name. Returns schema, package, maintainer, parent, title. "
 		+ "Empty pattern results get one broader check; capped checks fail. Use package-name in follow-ups. "
 		+ "Select by exact schema-name, substring search-pattern, or uid.")]
 	public IReadOnlyList<EntitySchemaSearchResult> FindEntitySchema(
