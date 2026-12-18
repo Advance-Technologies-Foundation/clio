@@ -463,7 +463,7 @@ public sealed record CreateBusinessProcessArgs(
 	bool? ResolveOnly = null) {
 
 	internal const string ResolveOnlyDescription =
-		"Optional. true runs only the pre-send checks (keys, pages, version) and writes nothing.";
+		"Optional. true runs the pre-send checks (keys, text length, pages, version); writes nothing.";
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

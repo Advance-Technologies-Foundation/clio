@@ -577,6 +577,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
 	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
 	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277 and 1.6.6.278 cuts moved only the floor literals, which keep their length.
+	//
+	// APD-20811 (2026-12-17) added 'text length, ' to create's resolve-only argument (the pre-send stored-text
+	// limit), +13 bytes, paid down to +5 by the swap the wire-bundle guard below records. Re-measured by lowering the
+	// ceiling after merging the 1.6.6.278 cut: describe 35053, create 35038, modify 35029 - 19, 34 and 43 bytes of
+	// headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -645,6 +650,11 @@ public sealed class ToolContractPayloadBudgetTests {
 	// in create and modify, which both short forms keep for its safety marker, bring the bundle to 18991 bytes - 9
 	// under this guard. The sentence was worded short for this guard. The rest of its text carries no safety marker,
 	// so no short form keeps it. The next kept sentence or call-shape entry has to pay for itself here.
+	//
+	// APD-20811 (2026-12-17) re-measured by lowering this guard after merging ENG-92722: 'text length, ' in create's
+	// resolve-only argument cost 13 bytes and took the bundle to 19004, 4 over. Paid by SWAP in the same argument:
+	// "runs only the pre-send checks ... and writes nothing" became "runs the pre-send checks ...; writes nothing".
+	// 18996 bytes on the wire - 4 under this guard.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

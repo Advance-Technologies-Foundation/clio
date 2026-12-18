@@ -141,6 +141,66 @@ public sealed class CreateBusinessProcessResolveOnlyTests {
 		factory.ReceivedCalls().Should().BeEmpty(because: "resolve-only never opens a client to post BuildProcess");
 	}
 
+	[Test]
+	[Description("APD-20811 AC-1/AC-3: a formula body over 2048 characters is refused by resolve-only and by the build with the same message, before any site client exists.")]
+	public void ResolveProcess_Should_Refuse_A_Formula_Body_Over_The_Limit_As_The_Build_Does() {
+		// Arrange
+		CreateBusinessProcessService service = CreateService(out IApplicationClientFactory factory,
+			out IProcessPageFactsChecker _);
+		string descriptor = new JsonObject {
+			["name"] = "UsrP",
+			["packageName"] = "Custom",
+			["elements"] = new JsonArray(new JsonObject {
+				["name"] = "ComposeLeadName", ["type"] = "formulaTask",
+				["formula"] = new JsonObject { ["body"] = new string('x', 2282) }
+			})
+		}.ToJsonString();
+
+		// Act
+		Action resolve = () => service.ResolveProcess(Env, new CreateBusinessProcessRequest(descriptor));
+		Action build = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(descriptor));
+
+		// Assert
+		string resolveError = resolve.Should().Throw<InvalidOperationException>().Which.Message;
+		resolveError.Should().Contain("formula element 'ComposeLeadName' is 2282 characters long",
+			because: "the refusal names the element and the length");
+		resolveError.Should().Contain("2048", because: "the refusal names the limit");
+		build.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(resolveError,
+			because: "resolve-only and the real build give the same answer");
+		factory.ReceivedCalls().Should().BeEmpty(because: "a refused descriptor reaches no site client");
+	}
+
+	[Test]
+	[Description("The key check answers before the length check: a descriptor with an undeclared key and an over-limit formula is refused for the key, in both modes.")]
+	public void ResolveProcess_Should_Report_The_Key_Error_Before_The_Length() {
+		// Arrange
+		CreateBusinessProcessService service = CreateService(out IApplicationClientFactory factory,
+			out IProcessPageFactsChecker _);
+		string descriptor = new JsonObject {
+			["name"] = "UsrP",
+			["packageName"] = "Custom",
+			["elements"] = new JsonArray(new JsonObject {
+				["name"] = "ComposeLeadName", ["type"] = "formulaTask",
+				["formula"] = new JsonObject { ["body"] = new string('x', 2282) }
+			}),
+			["flows"] = new JsonArray(new JsonObject { ["source"] = "a", ["to"] = "b" })
+		}.ToJsonString();
+
+		// Act
+		Action resolve = () => service.ResolveProcess(Env, new CreateBusinessProcessRequest(descriptor));
+		Action build = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(descriptor));
+
+		// Assert
+		string resolveError = resolve.Should().Throw<InvalidOperationException>().Which.Message;
+		resolveError.Should().Contain("'flows[0].to' is not a key",
+			because: "the key check runs first, so a misplaced key is named before any length");
+		resolveError.Should().NotContain("characters long",
+			because: "the length check does not run on a descriptor the key check refused");
+		build.Should().Throw<InvalidOperationException>().Which.Message.Should().Be(resolveError,
+			because: "both modes run the checks in the same order");
+		factory.ReceivedCalls().Should().BeEmpty(because: "a refused descriptor reaches no site client");
+	}
+
 	#endregion
 
 	#region Tool: resolve-only reaches the command and the command does not build
@@ -169,6 +229,9 @@ public sealed class CreateBusinessProcessResolveOnlyTests {
 		string text = string.Join("\n", result.Output.Select(message => message.Value?.ToString()));
 		text.Should().Contain("nothing was written", because: "the answer must say the process does not exist");
 		text.Should().NotContain("compile", because: "the runs-as-is note describes a process that was created");
+		text.Should().NotContain("passed every check", because: "the site measures some texts clio does not (APD-20811)");
+		text.Should().Contain(ProcessStoredTextBound.NotCheckedNote,
+			because: "AC-4/AC-5: the answer says which lengths resolve-only did not check");
 		ConsoleLogger.Instance.ClearMessages();
 	}
 

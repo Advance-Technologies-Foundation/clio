@@ -348,8 +348,8 @@ public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	public string PackageName { get; set; } = string.Empty;
 
 	/// <summary>
-	/// Runs every check the build runs before BuildProcess - the descriptor's keys, the preconfigured pages, the
-	/// package floor - and stops there: nothing is written.
+	/// Runs every check the build runs before BuildProcess - the descriptor's keys, the stored-text length limit, the
+	/// preconfigured pages, the package floor - and stops there: nothing is written.
 	/// </summary>
 	public bool ResolveOnly { get; set; }
 }
@@ -425,6 +425,8 @@ public sealed class CreateBusinessProcessService(
 		// key without a word, so a misplaced one (a filter nested in readData) would save a process that ignores it; a
 		// current one refuses it (ENG-95244), and this check still answers first, naming where the key belongs.
 		ProcessBlockKeyCheck.Enforce(descriptor);
+		// APD-20811: here, not after the build answers, so resolve-only refuses what BuildProcess would refuse.
+		ProcessStoredTextBound.Enforce(descriptor);
 		if (!string.IsNullOrWhiteSpace(request.PackageNameOverride)) {
 			descriptor["packageName"] = request.PackageNameOverride;
 		}
@@ -583,8 +585,10 @@ public class CreateBusinessProcessCommand(
 					options.Environment,
 					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName));
 				logger.WriteInfo($"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
-					+ "passed every check the build runs before sending; BuildProcess was not called and nothing was "
-					+ "written.");
+					+ "passed clio's checks before sending: the keys, the pages and the "
+					+ $"{ProcessStoredTextBound.MaxStoredTextLength}-character limit on formula bodies, flow conditions "
+					+ "and mapping expressions as written. " + ProcessStoredTextBound.NotCheckedNote
+					+ " BuildProcess was not called and nothing was written.");
 				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
 					logger.WriteWarning(warning);
 				}
