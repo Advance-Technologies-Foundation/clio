@@ -76,15 +76,30 @@ public sealed record WaitingElement(
 
 /// <summary>
 /// A message wait (an intermediate catch message event) of the process a run executes, with the elements whose
-/// completion shows that a run reached it.
+/// log rows show that a run reached it and that a run went past it. The platform logs no row for a message wait,
+/// a message throw or a start event, so both are read from the elements around it.
 /// </summary>
 /// <param name="ElementUId">The wait's schema element UId, which its SysProcessElementLog rows carry as SchemaElementUId.</param>
 /// <param name="Caption">The wait's caption, or its code when it has none.</param>
 /// <param name="Incoming">
 /// One chain per flow into the wait, nearest element first: the flow's source, then, while that source is a parallel
-/// split (a parallel gateway with one incoming flow), the split's own source.
+/// split or a message throw with one plain flow into it, that flow's source.
 /// </param>
-public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<IReadOnlyList<Guid>> Incoming);
+public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<IReadOnlyList<Guid>> Incoming) {
+
+	/// <summary>
+	/// One chain per flow out of the wait, nearest element first: the flow's target, then, while that target is a
+	/// message throw with one flow out of it, that flow's target. A row of a chain's nearest logged element means a run
+	/// went past the wait.
+	/// </summary>
+	public IReadOnlyList<IReadOnlyList<Guid>> Outgoing { get; init; } = [];
+
+	/// <summary>
+	/// The process's start event, when an <see cref="Incoming"/> chain ends at it. Every run passes it exactly once
+	/// and the platform logs no row for it, so a chain with no logged row before it counts one arrival.
+	/// </summary>
+	public Guid? RunStart { get; init; }
+}
 
 /// <summary>The state of one process run as its SysProcessLog row reports it.</summary>
 /// <param name="Found">Whether the run's log row exists.</param>

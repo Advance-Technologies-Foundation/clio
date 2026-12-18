@@ -2228,6 +2228,9 @@ public sealed class RunProcessToolTests {
 		approval.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
 			.Which.Should().Equal([SplitUId, StartUId],
 				because: "a parallel split activates every branch, so the start behind it also proves arrival");
+		approval.RunStart.Should().Be(StartUId,
+			because: "the way in ends at the start event, which every run passes once and the platform never logs");
+		approval.Outgoing.Should().BeEmpty(because: "no flow leaves the wait");
 		MessageWait reply = waits.Single(wait => wait.ElementUId == ReplyWaitUId);
 		reply.Caption.Should().Be("IntermediateCatchMessageEvent2", because: "a wait with no caption is named by its code");
 		reply.Incoming.Should().BeEmpty(
@@ -2235,6 +2238,61 @@ public sealed class RunProcessToolTests {
 	}
 
 	private static readonly Guid ConditionalFlowManagerItemUId = Guid.Parse("DAC675D4-EA84-4E44-9056-38BF918618E9");
+	private static readonly Guid MessageThrowManagerItemUId = Guid.Parse("7B8B16FB-D4C6-4e8b-A519-988250AC636F");
+	private static readonly Guid ThrowBeforeUId = Guid.Parse("88888888-8888-4888-8888-888888888888");
+	private static readonly Guid ThrowAfterUId = Guid.Parse("99999999-9999-4999-8999-999999999999");
+	private static readonly Guid AssociationManagerItemUId = Guid.Parse("D1F3A4A0-34E6-4DAB-9315-CC9DE0CAB7FE");
+
+	[Test]
+	[Category("Unit")]
+	[Description("The platform logs no row for a message throw, so a way in walks back through one to the element before it, and a way out walks on through one to the element after it; the walk back stops at an element whose way in is a choice, since the element before that may have taken another branch. A plain flow's condition, which the schema stores as the text \"null\", is no condition, and an association, which a run never travels, is no way out.")]
+	public void FindMessageWaits_Should_Walk_Through_Message_Throws_And_Stop_At_A_Choice() {
+		// Arrange
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(ThrowBeforeUId, "IntermediateThrowMessageEvent1", MessageThrowManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(ThrowAfterUId, "IntermediateThrowMessageEvent2", MessageThrowManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(ReplyWaitUId, "IntermediateCatchMessageEvent2", MessageWaitManagerItemUId),
+			new FlowElement {
+				UId = Guid.NewGuid(), Name = "SequenceFlow1", SourceRefUId = StartUId, TargetRefUId = ThrowBeforeUId,
+				ConditionExpression = "null"
+			},
+			Flow(ThrowBeforeUId, ApprovalWaitUId),
+			Flow(ApprovalWaitUId, ThrowAfterUId),
+			Flow(ThrowAfterUId, UserTaskUId),
+			Flow(StartUId, ChoiceUId),
+			Flow(ChoiceUId, SplitUId),
+			Flow(SplitUId, ReplyWaitUId),
+			new FlowElement {
+				UId = Guid.NewGuid(), Name = "Association1", ManagerItemUId = AssociationManagerItemUId,
+				SourceRefUId = ThrowAfterUId, TargetRefUId = ChoiceUId
+			}
+		];
+
+		// Act
+		IReadOnlyList<MessageWait> waits = RunProcessCommand.FindMessageWaits(elements);
+
+		// Assert
+		MessageWait approval = waits.Single(wait => wait.ElementUId == ApprovalWaitUId);
+		approval.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
+			.Which.Should().Equal([ThrowBeforeUId, StartUId],
+				because: "the unlogged throw passes its one way in on to the wait, and a condition stored as the text "
+					+ "\"null\" is the schema's way of saying the flow has none");
+		approval.RunStart.Should().Be(StartUId, because: "the way in ends at the start event");
+		approval.Outgoing.Should().ContainSingle(because: "one flow leaves the wait")
+			.Which.Should().Equal([ThrowAfterUId, UserTaskUId],
+				because: "the unlogged throw after the wait is read at the element after it, and the association from "
+					+ "the throw is not a second way on");
+		MessageWait reply = waits.Single(wait => wait.ElementUId == ReplyWaitUId);
+		reply.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
+			.Which.Should().Equal([SplitUId],
+				because: "the split is entered from an exclusive gateway, so the elements before it prove nothing");
+		reply.RunStart.Should().BeNull(because: "no way in reaches the start event without a choice");
+	}
 	private static readonly Guid UserTaskUId = Guid.Parse("66666666-6666-4666-8666-666666666666");
 	private static readonly Guid JoinUId = Guid.Parse("77777777-7777-4777-8777-777777777777");
 
@@ -2304,7 +2362,7 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("QA D10: a run parked on a message wait, which the platform does not log until its message comes, answers with that wait in waitingOn instead of an empty list.")]
+	[Description("QA D10: a run parked on a message wait, which the platform never logs, answers with that wait in waitingOn instead of an empty list.")]
 	public void TryRun_Should_Name_A_Message_Wait_A_Parked_Run_Waits_On() {
 		// Arrange
 		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();

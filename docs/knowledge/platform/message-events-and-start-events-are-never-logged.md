@@ -1,0 +1,43 @@
+---
+description: the platform writes no SysProcessElementLog row for a message wait (not even after its message comes), a message throw or the start event, and keeps no other readable trace of a run parked on a message wait, so a parked run shows no running element and run-process infers the wait from the rows around it
+applies-to:
+  - clio/Command/RuntimeVerification/ProcessRunMonitor.cs
+  - clio/Command/RunProcessCommand.cs
+  - clio.mcp.e2e/IntermediateEventsToolE2ETests.cs
+ticket: ENG-92722
+date: 2026-12-18
+---
+
+**What is true** — measured on ifw01-8383 (.NET 8, MSSQL, core 10.1.38.0) with processes built by
+CrtProcessBuilder 1.6.6.279, every node created with `IsLogging = true`:
+
+- a run of Start → message wait → End, parked on the wait, has NO `SysProcessElementLog` row at all - not
+  for the start event, not for the wait; no `SysProcessElementData` row; and its `SysProcessData` state
+  carries an EMPTY `ActivatedEvents` (`HM5`) list. Nothing a select can read names the wait;
+- in a split → (throw ; wait → step) → join run, the split, the step, the join and the end are logged and
+  completed, while the message throw and the message wait have no row although both ran.
+
+So start events, message throws and message waits are never logged on this platform, released or not.
+(`ProcessSchemaGeneratorNew.PrepareNextIntermediateCatchMessageEvent`, which registers a reached wait in
+`ActivatedEventElements`, is the compiled-process path; this stand's runs did not use it.)
+
+**Why it is this way** — a message is matched by a throw in the same instance; the engine keeps no row for
+either side of that hand-over.
+
+**What breaks if you ignore it** — two things, both found only on the stand while every unit test passed:
+
+- run-process reported an empty `waitingOn` for a run parked on a message wait (QA D10). clio therefore
+  reads the process schema's message waits and names a wait when the runs that arrived at it outnumber the
+  runs that went past it. An arrival is a completed row of the nearest logged element before it (back
+  through parallel splits and message throws, never through a choice), or ONE for a way in that reaches the
+  start event with no row before it - every run passes the start once. A departure is a row of the nearest
+  logged element after it (on through message throws). The first version counted the wait's own rows as
+  releases and needed the start to be logged, so it named nothing on a real stand;
+- an e2e test that used the throw's own row as its positive control ("this run's elements are logged")
+  failed on a run that behaved correctly. Use a logged element (a split, a join, a task) as the control.
+
+Known limit: a process whose logging is switched off leaves no row before or after any wait. A wait reached
+from the start event is then named while the run is running even after its message came, since nothing
+after it is logged to show the departure; every other wait is left unnamed.
+Two message waits in a row with no logged element between them cannot be told apart from the log: the
+first is named, even after its message came and the run moved on to the second.

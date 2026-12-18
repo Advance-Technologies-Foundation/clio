@@ -409,11 +409,17 @@ public sealed class ProcessRunMonitorTests {
 	private static readonly Guid SplitUId = Guid.Parse("6a0b1c64-2b43-4bd5-a7e6-0d7d1ef40a11");
 	private static readonly Guid StartUId = Guid.Parse("0e8c0c55-87a4-4cc5-9a45-7d1e9a2b5c22");
 	private static readonly Guid WaitUId = Guid.Parse("9d3f5b1e-4c2a-4e8b-b1f0-3a6c7d8e9f33");
+	private static readonly Guid FollowUpUId = Guid.Parse("4b7e2d90-6f1a-4c3b-8e5d-1a2b3c4d5e44");
+	private static readonly Guid OtherFollowUpUId = Guid.Parse("7c1d3e5f-8a2b-4d6c-9e0f-2b3c4d5e6f55");
+	private static readonly Guid ThrowUId = Guid.Parse("2e4f6a8c-1b3d-4f5a-8c7e-3c4d5e6f7a66");
+	private static readonly Guid TaskUId = Guid.Parse("5f7a9c1e-3d5b-4a7c-9e1f-4d5e6f7a8b77");
 
-	private static MessageWait WaitAfterSplit() => new(WaitUId, "Wait for approval", [[SplitUId, StartUId]]);
+	// Start -> parallel split -> "Wait for approval" -> FollowUp.
+	private static MessageWait WaitAfterSplit() =>
+		new(WaitUId, "Wait for approval", [[SplitUId, StartUId]]) { Outgoing = [[FollowUpUId]], RunStart = StartUId };
 
 	[Test]
-	[Description("A message wait has no log row until its message comes, so a wait whose way in completed but which never ran is named as the element the run is parked on, typed as the schema element the log would carry.")]
+	[Description("A message wait has no log row, so a wait whose way in completed and whose way out has no row is named as the element the run is parked on, typed as the schema element the log would carry.")]
 	public void ReadMessageWaits_Should_Name_A_Wait_Whose_Way_In_Completed_And_Which_Never_Ran() {
 		// Arrange
 		JObject sent = null;
@@ -432,45 +438,78 @@ public sealed class ProcessRunMonitorTests {
 		sent.Value<string>("rootSchemaName").Should().Be("SysProcessElementLog",
 			because: "per-element execution is logged there");
 		sent.ToString().Should().Contain(ProcessId.ToString("D"), because: "only this run's rows count")
-			.And.Contain(WaitUId.ToString("D"), because: "the wait's own rows are read to count its releases")
-			.And.Contain(SplitUId.ToString("D"), because: "the rows of the way in are read to count arrivals");
+			.And.Contain(WaitUId.ToString("D"), because: "the wait's own rows also count, should a platform log it")
+			.And.Contain(SplitUId.ToString("D"), because: "the rows of the way in are read to count arrivals")
+			.And.Contain(FollowUpUId.ToString("D"), because: "the rows of the way out are read to count departures");
 	}
 
 	[Test]
-	[Description("A wait that already ran as often as the run arrived at it is not named: its message came. A loop that arrived twice and released once is still parked.")]
-	public void FindParkedMessageWaits_Should_Compare_Arrivals_With_Releases() {
+	[Description("A wait the run went past as often as it arrived at it is not named: its message came. The element after the wait shows it, running or completed, and so does a row of the wait itself. A loop that arrived twice and went past once is still parked.")]
+	public void FindParkedMessageWaits_Should_Compare_Arrivals_With_Departures() {
 		// Arrange
 		MessageWait wait = WaitAfterSplit();
-		List<(Guid, int?)> released = [(SplitUId, 2), (WaitUId, 2)];
-		List<(Guid, int?)> loopedBack = [(SplitUId, 2), (SplitUId, 2), (WaitUId, 2)];
+		List<(Guid, int?)> released = [(SplitUId, 2), (FollowUpUId, 1)];
+		List<(Guid, int?)> waitLogged = [(SplitUId, 2), (WaitUId, 2)];
+		List<(Guid, int?)> loopedBack = [(SplitUId, 2), (SplitUId, 2), (FollowUpUId, 2)];
 
 		// Act
 		IReadOnlyList<WaitingElement> afterRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], released);
+		IReadOnlyList<WaitingElement> afterLoggedRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], waitLogged);
 		IReadOnlyList<WaitingElement> afterLoop = ProcessRunMonitor.FindParkedMessageWaits([wait], loopedBack);
 
 		// Assert
-		afterRelease.Should().BeEmpty(because: "the wait ran once for the one arrival, so it is no longer waited on");
-		afterLoop.Should().ContainSingle(because: "the second arrival has not been released yet");
+		afterRelease.Should().BeEmpty(
+			because: "the step after the wait started for the one arrival, so the wait is no longer waited on");
+		afterLoggedRelease.Should().BeEmpty(because: "a row of the wait itself also shows the run went past it");
+		afterLoop.Should().ContainSingle(because: "the second arrival has not gone past the wait yet");
 	}
 
 	[Test]
-	[Description("The nearest logged element of the way in is the one counted: an unlogged split falls back to the element before it, and a way in that left no row at all names nothing rather than guessing.")]
+	[Description("The nearest logged element of the way in is the one counted: an unlogged split falls back to the element before it. A way in that left no row counts the run once when it reaches the start event, which every run passes and the platform never logs; any other way in with no row names nothing rather than guessing.")]
 	public void FindParkedMessageWaits_Should_Use_The_Nearest_Logged_Element_And_Not_Guess() {
 		// Arrange
 		MessageWait wait = WaitAfterSplit();
+		MessageWait afterTask = new(WaitUId, "Wait for approval", [[TaskUId]]) { Outgoing = [[FollowUpUId]] };
 		List<(Guid, int?)> splitNotLogged = [(StartUId, 2)];
 		List<(Guid, int?)> nothingLogged = [];
 		List<(Guid, int?)> splitStillRunning = [(StartUId, 2), (SplitUId, 1)];
 
 		// Act
 		IReadOnlyList<WaitingElement> throughStart = ProcessRunMonitor.FindParkedMessageWaits([wait], splitNotLogged);
-		IReadOnlyList<WaitingElement> blind = ProcessRunMonitor.FindParkedMessageWaits([wait], nothingLogged);
+		IReadOnlyList<WaitingElement> fromStart = ProcessRunMonitor.FindParkedMessageWaits([wait], nothingLogged);
+		IReadOnlyList<WaitingElement> blind = ProcessRunMonitor.FindParkedMessageWaits([afterTask], nothingLogged);
 		IReadOnlyList<WaitingElement> notYet = ProcessRunMonitor.FindParkedMessageWaits([wait], splitStillRunning);
 
 		// Assert
 		throughStart.Should().ContainSingle(because: "a parallel split activates every branch, so the completed start proves the wait was reached");
-		blind.Should().BeEmpty(because: "with logging off nothing shows the wait was reached");
+		fromStart.Should().ContainSingle(
+			because: "a way in from the start event with no row before the wait counts the run itself as one arrival");
+		blind.Should().BeEmpty(because: "a way in from an element that left no row shows nothing about the wait");
 		notYet.Should().BeEmpty(because: "the split is logged but has not completed, and the start behind it is not counted then");
+	}
+
+	[Test]
+	[Description("Every way out of a wait is taken together, so departures are the largest count of any way out, not their sum; a way out through a message throw, which the platform never logs, is read at the element after it.")]
+	public void FindParkedMessageWaits_Should_Take_The_Largest_Way_Out_And_Read_Past_A_Throw() {
+		// Arrange
+		MessageWait twoWaysOut = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId], [OtherFollowUpUId]]
+		};
+		MessageWait throughThrow = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[ThrowUId, FollowUpUId]]
+		};
+		List<(Guid, int?)> twoArrivalsOneRelease = [(SplitUId, 2), (SplitUId, 2), (FollowUpUId, 2), (OtherFollowUpUId, 2)];
+		List<(Guid, int?)> releasedPastTheThrow = [(SplitUId, 2), (FollowUpUId, 2)];
+
+		// Act
+		IReadOnlyList<WaitingElement> twoWays = ProcessRunMonitor.FindParkedMessageWaits([twoWaysOut], twoArrivalsOneRelease);
+		IReadOnlyList<WaitingElement> pastTheThrow =
+			ProcessRunMonitor.FindParkedMessageWaits([throughThrow], releasedPastTheThrow);
+
+		// Assert
+		twoWays.Should().ContainSingle(
+			because: "one release starts both ways out, so two rows after the wait are one departure for two arrivals");
+		pastTheThrow.Should().BeEmpty(because: "the element after the unlogged throw shows the run went past the wait");
 	}
 
 	[Test]

@@ -685,8 +685,9 @@ public class RunProcessCommand(
 		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
 	}
 
-	// A message wait is not in the log until its message comes, so the running elements the monitor reads never name
-	// it; a run parked only on one read as waiting on nothing. Read once, after the wait: it changes no verdict.
+	// The platform logs no row for a message wait (nor for a message throw or a start event), so the running elements
+	// the monitor reads never name one; a run parked only on one read as waiting on nothing. Read once, after the
+	// wait: it changes no verdict.
 	private ProcessRunState AddParkedMessageWaits(RunProcessOptions options, Guid processId, ProcessRunState state,
 		IReadOnlyList<MessageWait> messageWaits) {
 		if (messageWaits.Count == 0 || state is not { Found: true, StatusValue: RunningStatus }) {
@@ -698,7 +699,7 @@ public class RunProcessCommand(
 		}
 		try {
 			IReadOnlyList<WaitingElement> parked = runMonitor.ReadMessageWaits(processId, messageWaits, budgetMs);
-			return parked is { Count: > 0 } ? state with { WaitingOn = [.. state.WaitingOn, .. parked] } : state;
+				return parked is { Count: > 0 } ? state with { WaitingOn = [.. state.WaitingOn, .. parked] } : state;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException) {
 			string note = "The message waits the run may be parked on were not read: "
@@ -721,21 +722,29 @@ public class RunProcessCommand(
 		return left < MinimumMessageWaitReadMs ? 0 : (int)Math.Min(left, VerificationRequestMs);
 	}
 
-	// How many parallel splits a chain into a message wait walks back through; a deeper nesting of splits only loses
-	// the wait from waitingOn.
-	private const int MaxSplitsBeforeAMessageWait = 4;
+	// How many unlogged or always-passed elements (parallel splits, message throws) a chain into or out of a message wait
+	// walks through; a deeper nesting only loses the wait from waitingOn.
+	private const int MaxStepsAroundAMessageWait = 4;
 
-	// The message waits of the process, each with the elements that complete before a run reaches it: the source of
-	// each flow into it, then back through parallel splits (they activate every outgoing branch, so a completed row
-	// before one still proves the branch was reached). A flow that only a choice takes proves nothing - a conditional
-	// or default flow, or one out of an exclusive, inclusive or event-based gateway: the run may have taken another
-	// branch - so it is left out, and a wait reached only that way is never named.
+	// The message waits of the process, each with the elements whose rows show that a run reached it and went past it.
+	// The platform logs no row for a message wait, a message throw or a start event, so both are read from the
+	// elements around the wait. A way in is the source of each flow into it, then back through parallel splits and
+	// message throws (each passes its one way in to every way out). A flow that only a choice takes proves nothing - a
+	// conditional or default flow, or one out of an exclusive, inclusive or event-based gateway: the run may have taken
+	// another branch - so it is left out, and a wait reached only that way is never named. A way in that ends at the
+	// start event counts one arrival, as every run passes it once. A way out is the target of each flow out of it,
+	// then on through message throws. Two message waits in a row with nothing logged between them cannot be told
+	// apart: the first is named, as nothing shows the run went past it.
 	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
 		if (elements is not { Count: > 0 }) {
 			return [];
 		}
+		// Only the flows a run travels: an association or a message flow also has a source and a target.
 		List<ProcessModel.FlowElement> flows = elements
-			.Where(element => element.SourceRefUId is not null && element.TargetRefUId is not null)
+			.Where(element => element.SourceRefUId is not null && element.TargetRefUId is not null
+				&& element.EventType is not (ProcessModel.ManagerMap.EventType.DataAssociation
+					or ProcessModel.ManagerMap.EventType.MessageFlow
+					or ProcessModel.ManagerMap.EventType.Association))
 			.ToList();
 		Dictionary<Guid, ProcessModel.FlowElement> nodes = elements
 			.Where(element => element.SourceRefUId is null && element.TargetRefUId is null)
@@ -746,9 +755,18 @@ public class RunProcessCommand(
 				node.EventType is ProcessModel.ManagerMap.EventType.IntermediateCatchMessageEvent)) {
 			List<IReadOnlyList<Guid>> incoming = flows
 				.Where(flow => flow.TargetRefUId == wait.UId && IsTakenWithoutAChoice(flow, nodes))
-				.Select(flow => (IReadOnlyList<Guid>)WalkBackThroughSplits(flow.SourceRefUId.Value, nodes, flows))
+				.Select(flow => (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows))
 				.ToList();
-			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming));
+			List<IReadOnlyList<Guid>> outgoing = flows
+				.Where(flow => flow.SourceRefUId == wait.UId)
+				.Select(flow => (IReadOnlyList<Guid>)WalkForward(flow.TargetRefUId.Value, nodes, flows))
+				.ToList();
+			Guid? runStart = incoming.Select(chain => chain[^1])
+				.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+					&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
+				.Select(uId => (Guid?)uId)
+				.FirstOrDefault();
+			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming) { Outgoing = outgoing, RunStart = runStart });
 		}
 		return waits;
 	}
@@ -758,7 +776,7 @@ public class RunProcessCommand(
 		if (flow.EventType is ProcessModel.ManagerMap.EventType.ConditionalFlow
 				or ProcessModel.ManagerMap.EventType.DefFlow
 			|| flow.FlowType is not ProcessModel.FlowTypeSequence.Sequence
-			|| !string.IsNullOrWhiteSpace(flow.ConditionExpression)) {
+			|| HasCondition(flow.ConditionExpression)) {
 			return false;
 		}
 		return !nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement source)
@@ -769,18 +787,44 @@ public class RunProcessCommand(
 				or ProcessModel.ManagerMap.EventType.ParallelEventBasedGateway);
 	}
 
-	private static List<Guid> WalkBackThroughSplits(Guid source, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+	// The schema stores a plain flow's condition as the text "null", not as an empty value.
+	private static bool HasCondition(string conditionExpression) =>
+		!string.IsNullOrWhiteSpace(conditionExpression)
+		&& !string.Equals(conditionExpression.Trim(), "null", StringComparison.Ordinal);
+
+	// Back from the source of a flow into a wait, through parallel splits and message throws while one plain flow leads
+	// into each.
+	private static List<Guid> WalkBack(Guid source, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
 		IReadOnlyList<ProcessModel.FlowElement> flows) {
 		List<Guid> chain = [source];
 		Guid current = source;
-		while (chain.Count <= MaxSplitsBeforeAMessageWait
+		while (chain.Count <= MaxStepsAroundAMessageWait
 			&& nodes.TryGetValue(current, out ProcessModel.FlowElement node)
-			&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway) {
+			&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway
+				or ProcessModel.ManagerMap.EventType.IntermediateThrowMessageEvent) {
 			List<ProcessModel.FlowElement> into = flows.Where(flow => flow.TargetRefUId == current).ToList();
-			if (into.Count != 1 || chain.Contains(into[0].SourceRefUId.Value)) {
+			if (into.Count != 1 || !IsTakenWithoutAChoice(into[0], nodes) || chain.Contains(into[0].SourceRefUId.Value)) {
 				break;
 			}
 			current = into[0].SourceRefUId.Value;
+			chain.Add(current);
+		}
+		return chain;
+	}
+
+	// On from the target of a flow out of a wait, through message throws while one flow leaves each.
+	private static List<Guid> WalkForward(Guid target, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<Guid> chain = [target];
+		Guid current = target;
+		while (chain.Count <= MaxStepsAroundAMessageWait
+			&& nodes.TryGetValue(current, out ProcessModel.FlowElement node)
+			&& node.EventType is ProcessModel.ManagerMap.EventType.IntermediateThrowMessageEvent) {
+			List<ProcessModel.FlowElement> outOf = flows.Where(flow => flow.SourceRefUId == current).ToList();
+			if (outOf.Count != 1 || chain.Contains(outOf[0].TargetRefUId.Value)) {
+				break;
+			}
+			current = outOf[0].TargetRefUId.Value;
 			chain.Add(current);
 		}
 		return chain;

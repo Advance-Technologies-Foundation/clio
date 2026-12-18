@@ -684,7 +684,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The throw's own row is the positive control that the run's elements are logged. Pins the platform behaviour the guide warns about, and the build's warning for this shape: a terminate end before any parallel join, which ends the WHOLE run, naming the throw and the wait. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The split's completed row is the positive control that the run's elements are logged (the platform logs no row for a message throw or wait). Pins the platform behaviour the guide warns about, and the build's warning for this shape: a terminate end before any parallel join, which ends the WHOLE run, naming the throw and the wait. Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process: a terminate after a message throw ends the run before the waiting branch's step")]
 	[AllureDescription("Runs a throw that ends in a terminate beside a wait followed by a step, and checks the step never ran.")]
@@ -702,22 +702,23 @@ public sealed class IntermediateEventsToolE2ETests {
 				+ "assertion below is about the wrong failure if it was not built");
 			string buildWarnings = WarningText(built);
 			JsonObject graph = await DescribeGraphAsync(context, processName);
-			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
+			string splitUId = Text(Element(graph, "Split1"), "uid")!;
 			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
 
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 60));
-			IReadOnlyList<string> throwRows = await ElementLogStatusesAsync(context, run.ProcessId!, throwUId);
+			IReadOnlyList<string> splitRows = await ElementLogStatusesAsync(context, run.ProcessId!, splitUId);
 			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
 
 			// Assert
 			run.Status.Should().Be("completed",
 				because: "the terminate after the throw ends the run, and the platform reports that as Completed with no "
 					+ "error (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
-			throwRows.Should().Contain(CompletedStatusValue,
-				because: "the throw ran, which also shows this run's elements are logged, so a missing row below means "
-					+ "the step did not run");
+			splitRows.Should().Contain(CompletedStatusValue,
+				because: "the split started both branches, which also shows this run's elements are logged, so a missing "
+					+ "row below means the step did not run (a message throw or wait is never logged, so neither can be "
+					+ "the control)");
 			followUpRows.Should().BeEmpty(
 				because: "the terminate ends the whole run before the waiting branch reaches its step - the silent loss "
 					+ "the guide warns about");
@@ -750,20 +751,21 @@ public sealed class IntermediateEventsToolE2ETests {
 				+ "assertion below is about the wrong failure if it was not built");
 			string buildWarnings = WarningText(built);
 			JsonObject graph = await DescribeGraphAsync(context, processName);
-			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
 			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
 
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 60));
-			IReadOnlyList<string> throwRows = await ElementLogStatusesAsync(context, run.ProcessId!, throwUId);
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
 			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
 
 			// Assert
 			run.Status.Should().Be("completed",
 				because: "the throw releases the wait and both branches reach the join (run error: {0}, waiting on: {1})",
 				run.Error, JsonSerializer.Serialize(run.WaitingOn));
-			throwRows.Should().Contain(CompletedStatusValue, because: "the throw's branch ran");
+			joinRows.Should().Contain(CompletedStatusValue,
+				because: "the join completed, so the throw's branch reached it (a message throw is never logged itself)");
 			followUpRows.Should().Contain(CompletedStatusValue,
 				because: "with a join instead of a terminate the waiting branch runs its step after the message comes");
 			buildWarnings.Should().NotContain("before any parallel join",
@@ -774,7 +776,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-16: Run time: a run parked on a message wait that no throw releases answers `running` with that wait in waitingOn, typed as a message wait, although the platform logs no running element for it until its message comes. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-16: Run time: a run parked on a message wait that no throw releases answers `running` with that wait in waitingOn, typed as a message wait, although the platform logs no row for a message wait (nor for the start event before it). Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process names the message wait a parked run waits on")]
 	[AllureDescription("Parks a run on a lone message wait and checks waitingOn names it.")]

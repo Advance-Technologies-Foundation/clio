@@ -24,9 +24,11 @@ public interface IProcessRunMonitor {
 
 	/// <summary>
 	/// Names the message waits a running run is parked on. The platform writes no SysProcessElementLog row for a
-	/// message wait until its message comes - a branch that reaches it only registers it as activated - so
-	/// <see cref="Read"/> never lists one. A wait counts as parked when the elements leading to it completed more
-	/// often than the wait itself ran; a wait whose way in left no row (an element with logging off) is not named.
+	/// message wait, a message throw or a start event, so <see cref="Read"/> never lists one. A wait counts as parked
+	/// when the runs that arrived at it outnumber the runs that went past it: an arrival is a completed row of the
+	/// nearest logged element of a way in (or the run itself, for a way in from the start event), and a departure is
+	/// a row of the nearest logged element of a way out. A wait whose way in left no row and does not start at the
+	/// start event (an element with logging off) is not named.
 	/// </summary>
 	/// <param name="processId">The run's process id.</param>
 	/// <param name="waits">The message waits of the process the run executes.</param>
@@ -109,7 +111,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			return [];
 		}
 		IEnumerable<string> uIds = waits
-			.SelectMany(wait => wait.Incoming.SelectMany(chain => chain).Prepend(wait.ElementUId))
+			.SelectMany(wait => wait.Incoming.Concat(wait.Outgoing).SelectMany(chain => chain).Prepend(wait.ElementUId))
 			.Distinct()
 			.Select(uId => uId.ToString("D"));
 		JArray rows = Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
@@ -132,23 +134,38 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		return FindParkedMessageWaits(waits, logged);
 	}
 
-	// A wait is parked when the runs that arrived at it outnumber its own rows: every arrival is a completed row of
-	// the nearest logged element of each way in, and every release is one row of the wait (it is logged only once its
-	// message has come). The difference, not a presence check, keeps a loop that already passed the wait once right.
+	// A wait is parked when the runs that arrived at it outnumber the runs that went past it. An arrival is a completed
+	// row of the nearest logged element of each way in, or one for a way in that reaches the start event with no row
+	// before it (every run passes the start once, and it is never logged). A departure is a row of the nearest logged
+	// element of a way out (the wait's own rows count too, should a platform log it): the largest count of any way out,
+	// since every way out of an element is taken together. The difference, not a presence check, keeps a loop that
+	// already passed the wait once right, when the loop comes back without a choice (a way in that only a choice takes
+	// is never counted, so a wait reached again that way is not named).
 	internal static IReadOnlyList<WaitingElement> FindParkedMessageWaits(IReadOnlyList<MessageWait> waits,
 		IReadOnlyList<(Guid ElementUId, int? Status)> logged) {
 		ILookup<Guid, int?> byElement = logged.ToLookup(row => row.ElementUId, row => row.Status);
 		List<WaitingElement> parked = [];
 		foreach (MessageWait wait in waits) {
-			int arrived = wait.Incoming
+			int arrived = wait.Incoming.Sum(chain => Arrivals(chain, wait.RunStart, byElement));
+			int departed = wait.Outgoing
 				.Select(chain => chain.FirstOrDefault(byElement.Contains))
 				.Where(uId => uId != Guid.Empty)
-				.Sum(uId => byElement[uId].Count(status => status == CompletedStatusValue));
-			if (arrived > byElement[wait.ElementUId].Count()) {
+				.Select(uId => byElement[uId].Count())
+				.Append(byElement[wait.ElementUId].Count())
+				.Max();
+			if (arrived > departed) {
 				parked.Add(new WaitingElement(wait.Caption, MessageWaitType));
 			}
 		}
 		return parked;
+	}
+
+	private static int Arrivals(IReadOnlyList<Guid> chain, Guid? runStart, ILookup<Guid, int?> byElement) {
+		Guid nearest = chain.FirstOrDefault(byElement.Contains);
+		if (nearest != Guid.Empty) {
+			return byElement[nearest].Count(status => status == CompletedStatusValue);
+		}
+		return runStart is { } start && chain.Contains(start) ? 1 : 0;
 	}
 
 	/// <inheritdoc />
