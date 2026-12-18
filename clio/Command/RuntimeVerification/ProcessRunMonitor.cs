@@ -27,15 +27,19 @@ public interface IProcessRunMonitor {
 	/// message wait, a message throw or a start event, so <see cref="Read"/> never lists one. A wait counts as parked
 	/// when the runs that arrived at it outnumber the runs that went past it: an arrival is a completed row of the
 	/// nearest logged element of a way in (or the run itself, for a way in from the start event), and a departure is
-	/// a row of the nearest logged element of a way out. A wait whose way in left no row and does not start at the
-	/// start event (an element with logging off) is not named.
+	/// a row of the nearest logged element of a way out that no other flow reaches. A wait whose way in left no row and
+	/// does not start at the start event (an element with logging off) is not named. When every way out leads to an
+	/// element another flow also reaches, that element's rows bound the departures from above: fewer rows than arrivals
+	/// still name the wait, as many or more return it as unconfirmed.
 	/// </summary>
 	/// <param name="processId">The run's process id.</param>
 	/// <param name="waits">The message waits of the process the run executes.</param>
 	/// <param name="timeoutMs">Bound of the read, in milliseconds.</param>
-	/// <returns>The parked waits, typed as the schema element type the log would carry; empty when none is shown.</returns>
-	/// <exception cref="InvalidOperationException">The SelectQuery failed.</exception>
-	IReadOnlyList<WaitingElement> ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits, int timeoutMs);
+	/// <returns>The parked and the unconfirmed waits; <see cref="MessageWaitReading.None"/> when none is shown.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// The SelectQuery failed, or the run has so many rows that a count from them would be a guess.
+	/// </exception>
+	MessageWaitReading ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits, int timeoutMs);
 
 	/// <summary>
 	/// Asks the platform to cancel the run. The cancellation is asynchronous: poll <see cref="Read"/> until the status
@@ -105,13 +109,13 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 	}
 
 	/// <inheritdoc />
-	public IReadOnlyList<WaitingElement> ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits,
-		int timeoutMs) {
+	public MessageWaitReading ReadMessageWaits(Guid processId, IReadOnlyList<MessageWait> waits, int timeoutMs) {
 		if (waits is not { Count: > 0 }) {
-			return [];
+			return MessageWaitReading.None;
 		}
 		IEnumerable<string> uIds = waits
-			.SelectMany(wait => wait.Incoming.Concat(wait.Outgoing).SelectMany(chain => chain).Prepend(wait.ElementUId))
+			.SelectMany(wait => wait.Incoming.Concat(wait.Outgoing).Concat(wait.SharedOutgoing)
+				.SelectMany(chain => chain).Prepend(wait.ElementUId))
 			.Distinct()
 			.Select(uId => uId.ToString("D"));
 		JArray rows = Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
@@ -124,7 +128,8 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 				("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", uIds, GuidDataValueType))),
 			MessageWaitRowCap), timeoutMs);
 		if (rows.Count >= MessageWaitRowCap) {
-			return [];
+			throw new InvalidOperationException($"the run has {MessageWaitRowCap} or more log rows around its message "
+				+ "waits, too many to count from");
 		}
 		List<(Guid ElementUId, int? Status)> logged = rows
 			.Select(row => (Guid.TryParse(row["SchemaElementUId"]?.ToString(), out Guid uId) ? uId : Guid.Empty,
@@ -141,24 +146,37 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 	// since every way out of an element is taken together. The difference, not a presence check, keeps a loop that
 	// already passed the wait once right, when the loop comes back without a choice (a way in that only a choice takes
 	// is never counted, so a wait reached again that way is not named).
-	internal static IReadOnlyList<WaitingElement> FindParkedMessageWaits(IReadOnlyList<MessageWait> waits,
+	internal static MessageWaitReading FindParkedMessageWaits(IReadOnlyList<MessageWait> waits,
 		IReadOnlyList<(Guid ElementUId, int? Status)> logged) {
 		ILookup<Guid, int?> byElement = logged.ToLookup(row => row.ElementUId, row => row.Status);
 		List<WaitingElement> parked = [];
+		List<string> unconfirmed = [];
 		foreach (MessageWait wait in waits) {
 			int arrived = wait.Incoming.Sum(chain => Arrivals(chain, wait.RunStart, byElement));
-			int departed = wait.Outgoing
-				.Select(chain => chain.FirstOrDefault(byElement.Contains))
-				.Where(uId => uId != Guid.Empty)
-				.Select(uId => byElement[uId].Count())
-				.Append(byElement[wait.ElementUId].Count())
-				.Max();
-			if (arrived > departed) {
+			int departed = Math.Max(Rows(wait.Outgoing, byElement), byElement[wait.ElementUId].Count());
+			if (arrived <= departed) {
+				continue;
+			}
+			// Every way out is taken together, so an unshared way out with fewer rows than arrivals proves the run is
+			// still at the wait. With only shared ways out, their rows are departures at most: fewer than the arrivals
+			// still prove it, as many or more may come from the other flow, and the log cannot tell.
+			if (wait.Outgoing.Count == 0 && wait.SharedOutgoing.Count > 0
+					&& arrived <= Rows(wait.SharedOutgoing, byElement)) {
+				unconfirmed.Add(wait.Caption);
+			} else {
 				parked.Add(new WaitingElement(wait.Caption, MessageWaitType));
 			}
 		}
-		return parked;
+		return new MessageWaitReading(parked, unconfirmed);
 	}
+
+	// The largest row count of the nearest logged element of any of the chains; 0 when none has a row.
+	private static int Rows(IReadOnlyList<IReadOnlyList<Guid>> chains, ILookup<Guid, int?> byElement) =>
+		chains.Select(chain => chain.FirstOrDefault(byElement.Contains))
+			.Where(uId => uId != Guid.Empty)
+			.Select(uId => byElement[uId].Count())
+			.DefaultIfEmpty(0)
+			.Max();
 
 	private static int Arrivals(IReadOnlyList<Guid> chain, Guid? runStart, ILookup<Guid, int?> byElement) {
 		Guid nearest = chain.FirstOrDefault(byElement.Contains);

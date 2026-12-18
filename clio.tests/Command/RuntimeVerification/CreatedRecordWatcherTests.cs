@@ -430,7 +430,7 @@ public sealed class ProcessRunMonitorTests {
 		});
 
 		// Act
-		IReadOnlyList<WaitingElement> parked = monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000);
+		IReadOnlyList<WaitingElement> parked = monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000).Parked;
 
 		// Assert
 		parked.Should().Equal([new WaitingElement("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent")],
@@ -453,9 +453,9 @@ public sealed class ProcessRunMonitorTests {
 		List<(Guid, int?)> loopedBack = [(SplitUId, 2), (SplitUId, 2), (FollowUpUId, 2)];
 
 		// Act
-		IReadOnlyList<WaitingElement> afterRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], released);
-		IReadOnlyList<WaitingElement> afterLoggedRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], waitLogged);
-		IReadOnlyList<WaitingElement> afterLoop = ProcessRunMonitor.FindParkedMessageWaits([wait], loopedBack);
+		IReadOnlyList<WaitingElement> afterRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], released).Parked;
+		IReadOnlyList<WaitingElement> afterLoggedRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], waitLogged).Parked;
+		IReadOnlyList<WaitingElement> afterLoop = ProcessRunMonitor.FindParkedMessageWaits([wait], loopedBack).Parked;
 
 		// Assert
 		afterRelease.Should().BeEmpty(
@@ -475,10 +475,10 @@ public sealed class ProcessRunMonitorTests {
 		List<(Guid, int?)> splitStillRunning = [(StartUId, 2), (SplitUId, 1)];
 
 		// Act
-		IReadOnlyList<WaitingElement> throughStart = ProcessRunMonitor.FindParkedMessageWaits([wait], splitNotLogged);
-		IReadOnlyList<WaitingElement> fromStart = ProcessRunMonitor.FindParkedMessageWaits([wait], nothingLogged);
-		IReadOnlyList<WaitingElement> blind = ProcessRunMonitor.FindParkedMessageWaits([afterTask], nothingLogged);
-		IReadOnlyList<WaitingElement> notYet = ProcessRunMonitor.FindParkedMessageWaits([wait], splitStillRunning);
+		IReadOnlyList<WaitingElement> throughStart = ProcessRunMonitor.FindParkedMessageWaits([wait], splitNotLogged).Parked;
+		IReadOnlyList<WaitingElement> fromStart = ProcessRunMonitor.FindParkedMessageWaits([wait], nothingLogged).Parked;
+		IReadOnlyList<WaitingElement> blind = ProcessRunMonitor.FindParkedMessageWaits([afterTask], nothingLogged).Parked;
+		IReadOnlyList<WaitingElement> notYet = ProcessRunMonitor.FindParkedMessageWaits([wait], splitStillRunning).Parked;
 
 		// Assert
 		throughStart.Should().ContainSingle(because: "a parallel split activates every branch, so the completed start proves the wait was reached");
@@ -502,9 +502,9 @@ public sealed class ProcessRunMonitorTests {
 		List<(Guid, int?)> releasedPastTheThrow = [(SplitUId, 2), (FollowUpUId, 2)];
 
 		// Act
-		IReadOnlyList<WaitingElement> twoWays = ProcessRunMonitor.FindParkedMessageWaits([twoWaysOut], twoArrivalsOneRelease);
+		IReadOnlyList<WaitingElement> twoWays = ProcessRunMonitor.FindParkedMessageWaits([twoWaysOut], twoArrivalsOneRelease).Parked;
 		IReadOnlyList<WaitingElement> pastTheThrow =
-			ProcessRunMonitor.FindParkedMessageWaits([throughThrow], releasedPastTheThrow);
+			ProcessRunMonitor.FindParkedMessageWaits([throughThrow], releasedPastTheThrow).Parked;
 
 		// Assert
 		twoWays.Should().ContainSingle(
@@ -520,23 +520,53 @@ public sealed class ProcessRunMonitorTests {
 		List<(Guid, int?)> logged = [(SplitUId, 2), (StartUId, 2), (WaitUId, 2)];
 
 		// Act
-		IReadOnlyList<WaitingElement> parked = ProcessRunMonitor.FindParkedMessageWaits([wait], logged);
+		IReadOnlyList<WaitingElement> parked = ProcessRunMonitor.FindParkedMessageWaits([wait], logged).Parked;
 
 		// Assert
 		parked.Should().ContainSingle(because: "two arrivals and one release leave one arrival still waiting");
 	}
 
 	[Test]
-	[Description("A read that fills its row cap may have lost rows, so no count is made from it and no wait is named.")]
-	public void ReadMessageWaits_Should_Name_Nothing_When_The_Row_Cap_Is_Reached() {
+	[Description("A read that fills its row cap may have lost rows, so no count is made from it: the read fails with the reason, which run-process reports as a note instead of an empty answer.")]
+	public void ReadMessageWaits_Should_Fail_With_A_Reason_When_The_Row_Cap_Is_Reached() {
 		// Arrange
 		string row = $"{{\"SchemaElementUId\":\"{SplitUId}\",\"StatusValue\":2}}";
 		(ProcessRunMonitor monitor, _) = Create(_ => "[" + string.Join(",", Enumerable.Repeat(row, 500)) + "]");
 
 		// Act
-		IReadOnlyList<WaitingElement> parked = monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000);
+		Action read = () => monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000);
 
 		// Assert
-		parked.Should().BeEmpty(because: "a count from a truncated read would be a guess");
+		read.Should().Throw<InvalidOperationException>(because: "a count from a truncated read would be a guess")
+			.WithMessage("*500 or more log rows*", because: "the caller is told why no wait is named");
+	}
+
+	[Test]
+	[Description("A wait whose only way out leads to an element another flow also reaches: that element's rows are departures at most. Fewer rows than arrivals still name the wait; as many leave it unconfirmed, since they may come from the other flow. An unshared way out with fewer rows than arrivals names the wait whatever the shared one shows, as every way out is taken together.")]
+	public void FindParkedMessageWaits_Should_Bound_Departures_By_A_Shared_Way_Out() {
+		// Arrange
+		MessageWait sharedOnly = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			SharedOutgoing = [[OtherFollowUpUId]]
+		};
+		MessageWait both = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], SharedOutgoing = [[OtherFollowUpUId]]
+		};
+		List<(Guid, int?)> sharedHasARow = [(SplitUId, 2), (OtherFollowUpUId, 1)];
+		List<(Guid, int?)> sharedHasNoRow = [(SplitUId, 2)];
+
+		// Act
+		MessageWaitReading unsure = ProcessRunMonitor.FindParkedMessageWaits([sharedOnly], sharedHasARow);
+		MessageWaitReading provenBySharedRows = ProcessRunMonitor.FindParkedMessageWaits([sharedOnly], sharedHasNoRow);
+		MessageWaitReading provenByTheOtherWay = ProcessRunMonitor.FindParkedMessageWaits([both], sharedHasARow);
+
+		// Assert
+		unsure.Parked.Should().BeEmpty(because: "the shared element's row may be the departure or the other flow's");
+		unsure.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+		provenBySharedRows.Parked.Should().ContainSingle(
+			because: "with no row after the wait at all, the run cannot have gone past it");
+		provenBySharedRows.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		provenByTheOtherWay.Parked.Should().ContainSingle(
+			because: "the unshared way out has no row, and a departure would have left one there");
 	}
 }

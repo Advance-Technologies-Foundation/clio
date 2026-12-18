@@ -207,6 +207,9 @@ public class RunProcessCommand(
 	private const int WaitReserveMs = 3_000;
 	private const int CollectReserveMs = 6_000;
 	private const int CleanupReserveMs = 15_000;
+	// Reserved for the message-wait read after the wait, when the process has message waits. The last poll may run
+	// WaitReserveMs past the wait's end, into this reserve, so it is that plus the read's own 3 s.
+	private const int MessageWaitReserveMs = WaitReserveMs + 3_000;
 
 	// Test seam: how the wait sleeps between polls.
 	internal Action<int> Sleep { get; set; } = Thread.Sleep;
@@ -658,7 +661,8 @@ public class RunProcessCommand(
 		IReadOnlyList<MessageWait> messageWaits) {
 		int reserveMs = WaitReserveMs
 			+ (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
-			+ (options.Cleanup ? CleanupReserveMs : 0);
+			+ (options.Cleanup ? CleanupReserveMs : 0)
+			+ (messageWaits.Count > 0 ? MessageWaitReserveMs : 0);
 		DateTimeOffset started = DateTimeOffset.UtcNow;
 		DateTimeOffset until = started.AddSeconds(options.WaitTimeoutSeconds);
 		bool cutByDeadline = false;
@@ -695,21 +699,34 @@ public class RunProcessCommand(
 		}
 		int budgetMs = MessageWaitReadBudget(options, DateTimeOffset.UtcNow);
 		if (budgetMs <= 0) {
-			return state;
+			return WithNote(state, "The message waits the run may be parked on were not read: too little of the "
+				+ "response time was left after the wait.");
 		}
+		MessageWaitReading reading;
 		try {
-			IReadOnlyList<WaitingElement> parked = runMonitor.ReadMessageWaits(processId, messageWaits, budgetMs);
-				return parked is { Count: > 0 } ? state with { WaitingOn = [.. state.WaitingOn, .. parked] } : state;
+			reading = runMonitor.ReadMessageWaits(processId, messageWaits, budgetMs) ?? MessageWaitReading.None;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException) {
-			string note = "The message waits the run may be parked on were not read: "
-				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name) + ".";
-			return state with { Note = string.IsNullOrEmpty(state.Note) ? note : state.Note + " " + note };
+			return WithNote(state, "The message waits the run may be parked on were not read: "
+				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name) + ".");
 		}
+		ProcessRunState read = reading.Parked is { Count: > 0 }
+			? state with { WaitingOn = [.. state.WaitingOn, .. reading.Parked] }
+			: state;
+		return reading.Unconfirmed is { Count: > 0 }
+			? WithNote(read, "The run may also be parked on the message wait(s) "
+				+ string.Join(", ", reading.Unconfirmed.Select(caption => UntrustedText.Fenced(caption)))
+				+ ": what follows them is also reached another way, so the log cannot show whether the run went "
+				+ "past them.")
+			: read;
 	}
 
-	// The message-wait read is extra detail, so it gets only what the response deadline leaves after what still follows
-	// the wait (the watched-entity read and the cleanup); with less than MinimumMessageWaitReadMs left it is skipped.
+	private static ProcessRunState WithNote(ProcessRunState state, string note) =>
+		state with { Note = string.IsNullOrEmpty(state.Note) ? note : state.Note + " " + note };
+
+	// The message-wait read gets what the response deadline leaves after what still follows it (the watched-entity read
+	// and the cleanup): the wait keeps MessageWaitReserveMs for it, so a deadline that cuts the wait leaves it at least
+	// 3 s; with less than MinimumMessageWaitReadMs left it is skipped, with a note.
 	private const int MinimumMessageWaitReadMs = 1_000;
 
 	internal static int MessageWaitReadBudget(RunProcessOptions options, DateTimeOffset now) {
@@ -733,7 +750,8 @@ public class RunProcessCommand(
 	// conditional or default flow, or one out of an exclusive, inclusive or event-based gateway: the run may have taken
 	// another branch - so it is left out, and a wait reached only that way is never named. A way in that ends at the
 	// start event counts one arrival, as every run passes it once. A way out is the target of each flow out of it,
-	// then on through message throws. Two message waits in a row with nothing logged between them cannot be told
+	// then on through message throws; a way out to an element another flow also reaches is kept apart, as its rows
+	// may come from the other flow. Two message waits in a row with nothing logged between them cannot be told
 	// apart: the first is named, as nothing shows the run went past it.
 	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
 		if (elements is not { Count: > 0 }) {
@@ -745,6 +763,8 @@ public class RunProcessCommand(
 				&& element.EventType is not (ProcessModel.ManagerMap.EventType.DataAssociation
 					or ProcessModel.ManagerMap.EventType.MessageFlow
 					or ProcessModel.ManagerMap.EventType.Association))
+			.GroupBy(element => element.UId)
+			.Select(group => group.First())
 			.ToList();
 		Dictionary<Guid, ProcessModel.FlowElement> nodes = elements
 			.Where(element => element.SourceRefUId is null && element.TargetRefUId is null)
@@ -757,16 +777,27 @@ public class RunProcessCommand(
 				.Where(flow => flow.TargetRefUId == wait.UId && IsTakenWithoutAChoice(flow, nodes))
 				.Select(flow => (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows))
 				.ToList();
-			List<IReadOnlyList<Guid>> outgoing = flows
+			List<List<Guid>> waysOut = flows
 				.Where(flow => flow.SourceRefUId == wait.UId)
-				.Select(flow => (IReadOnlyList<Guid>)WalkForward(flow.TargetRefUId.Value, nodes, flows))
+				.Select(flow => WalkForward(flow.TargetRefUId.Value, nodes, flows))
+				.ToList();
+			// An element another flow also reaches has rows the wait did not cause, so they prove no departure.
+			List<IReadOnlyList<Guid>> outgoing = waysOut
+				.Where(chain => !IsShared(chain, flows))
+				.Select(chain => (IReadOnlyList<Guid>)chain)
+				.ToList();
+			List<IReadOnlyList<Guid>> sharedOutgoing = waysOut
+				.Where(chain => IsShared(chain, flows))
+				.Select(chain => (IReadOnlyList<Guid>)chain)
 				.ToList();
 			Guid? runStart = incoming.Select(chain => chain[^1])
 				.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
 					&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
 				.Select(uId => (Guid?)uId)
 				.FirstOrDefault();
-			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming) { Outgoing = outgoing, RunStart = runStart });
+			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming) {
+				Outgoing = outgoing, SharedOutgoing = sharedOutgoing, RunStart = runStart
+			});
 		}
 		return waits;
 	}
@@ -811,6 +842,10 @@ public class RunProcessCommand(
 		}
 		return chain;
 	}
+
+	// Whether an element of a way out has more than one flow into it.
+	private static bool IsShared(IReadOnlyList<Guid> chain, IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		chain.Any(uId => flows.Count(flow => flow.TargetRefUId == uId) > 1);
 
 	// On from the target of a flow out of a wait, through message throws while one flow leaves each.
 	private static List<Guid> WalkForward(Guid target, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,

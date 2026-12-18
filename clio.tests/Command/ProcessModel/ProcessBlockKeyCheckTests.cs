@@ -1536,6 +1536,29 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
+	[Description("The write confirmations clio sends from its own arguments are members of the bundled server's request contracts: both on a modify, only the signal-throw one on a new version, so neither is ever sent to a server that refuses it as undeclared.")]
+	public void ConsentMembers_Should_BeDeclaredByTheBundledServerRequests() {
+		// Arrange
+		string archive = BundledProcessBuilderSource.ReadAsText();
+
+		// Act
+		IReadOnlyList<string> build = BundledProcessBuilderSource.DataMemberNames(archive, "BuildProcessRequest");
+		IReadOnlyList<string> modify = BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessRequest");
+		IReadOnlyList<string> version =
+			BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessAsNewVersionRequest");
+
+		// Assert
+		build.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+			because: "create-business-process sends confirmSignalThrow");
+		modify.Should().Contain([ProcessWriteConsent.SignalThrowMember, ProcessWriteConsent.RunningInstancesMember],
+			because: "modify-business-process sends both confirmations");
+		version.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+				because: "modify-process-as-new-version sends confirmSignalThrow")
+			.And.NotContain(ProcessWriteConsent.RunningInstancesMember,
+				because: "a new version never removes anything from the running one, so it has no running-instances flag");
+	}
+
+	[Test]
 	[Description("Every tolerated read-back field is one describe-business-process really emits for that block and one the write contract lacks - so the tolerance cannot hide a misspelled write key.")]
 	public void ReadBackFields_Should_BeDescribeOnlyMembers() {
 		// Arrange

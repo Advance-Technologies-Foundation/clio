@@ -2287,6 +2287,7 @@ public sealed class RunProcessToolTests {
 			.Which.Should().Equal([ThrowAfterUId, UserTaskUId],
 				because: "the unlogged throw after the wait is read at the element after it, and the association from "
 					+ "the throw is not a second way on");
+		approval.SharedOutgoing.Should().BeEmpty(because: "no other flow leads into the element after the wait");
 		MessageWait reply = waits.Single(wait => wait.ElementUId == ReplyWaitUId);
 		reply.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
 			.Which.Should().Equal([SplitUId],
@@ -2335,6 +2336,33 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A way out of a wait that leads into a parallel join, which another branch also reaches, proves no departure: the join's rows may come from that branch. It is kept apart from the ways out that do, so its rows only bound the departures.")]
+	public void FindMessageWaits_Should_Mark_A_Way_Out_Another_Flow_Also_Reaches() {
+		// Arrange
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Flow(StartUId, SplitUId),
+			Flow(SplitUId, ApprovalWaitUId),
+			Flow(SplitUId, UserTaskUId),
+			Flow(ApprovalWaitUId, JoinUId),
+			Flow(UserTaskUId, JoinUId)
+		];
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single();
+
+		// Assert
+		wait.Outgoing.Should().BeEmpty(because: "the join is also reached from the user task, so its rows prove nothing");
+		wait.SharedOutgoing.Should().ContainSingle(because: "the way into the join is kept apart")
+			.Which.Should().Equal([JoinUId], because: "the join's rows still bound how often the run went past the wait");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The message-wait read gets only what the response deadline leaves after the reserves for what still follows the wait, and is skipped when under a second is left; without a deadline it gets the usual request bound.")]
 	public void MessageWaitReadBudget_Should_Keep_The_Reserves_And_Skip_When_Too_Little_Is_Left() {
 		// Arrange
@@ -2369,7 +2397,7 @@ public sealed class RunProcessToolTests {
 		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
 		WaitingElement approval = new("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent");
 		monitor.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(), Arg.Any<int>())
-			.Returns([approval]);
+			.Returns(new MessageWaitReading([approval], []));
 		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
 			flowElements: MessageWaitProcess());
 
@@ -2418,6 +2446,63 @@ public sealed class RunProcessToolTests {
 		failed.Status.Should().Be("running", because: "the status was read and stands on its own");
 		failed.Warnings.Should().Contain(warning => warning.Contains("message waits the run may be parked on were not read"),
 			because: "the caller learns why waitingOn may leave a message wait out");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A wait the response deadline cuts still leaves time for the message-wait read: the wait keeps a reserve for it, so a run parked on a message wait is named even when the deadline, not wait-timeout, ended the wait.")]
+	public void TryRun_Should_Keep_Time_For_The_Message_Wait_Read_When_The_Deadline_Cuts_The_Wait() {
+		// Arrange
+		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
+		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		WaitingElement approval = new("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent");
+		monitor.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(), Arg.Any<int>())
+			.Returns(new MessageWaitReading([approval], []));
+		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
+			flowElements: MessageWaitProcess());
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions {
+			ProcessName = ProcessCode, WaitTimeoutSeconds = 60,
+			ResponseDeadline = DateTimeOffset.UtcNow.AddMilliseconds(6_500)
+		}, out RunProcessResponse response);
+
+		// Assert
+		monitor.Received(1).ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(),
+			Arg.Is<int>(budget => budget >= 1_000));
+		response.WaitingOn.Should().Equal([approval],
+			because: "the read had its reserved time although the deadline cut the 60 s wait");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A message-wait read skipped for want of time, and waits the log can neither confirm nor rule out, are said in a warning instead of leaving waitingOn silently short.")]
+	public void TryRun_Should_Say_When_Message_Waits_Were_Not_Read_Or_Not_Confirmed() {
+		// Arrange
+		IProcessRunMonitor skipped = Substitute.For<IProcessRunMonitor>();
+		skipped.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		IProcessRunMonitor unconfirmed = Substitute.For<IProcessRunMonitor>();
+		unconfirmed.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
+		unconfirmed.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(), Arg.Any<int>())
+			.Returns(new MessageWaitReading([], ["Wait for approval"]));
+
+		// Act
+		BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: skipped, flowElements: MessageWaitProcess())
+			.Command.TryRun(new RunProcessOptions {
+				ProcessName = ProcessCode, WaitTimeoutSeconds = 0,
+				ResponseDeadline = DateTimeOffset.UtcNow.AddMilliseconds(3_500)
+			}, out RunProcessResponse tight);
+		BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: unconfirmed, flowElements: MessageWaitProcess())
+			.Command.TryRun(new RunProcessOptions { ProcessName = ProcessCode, WaitTimeoutSeconds = 0 },
+				out RunProcessResponse unsure);
+
+		// Assert
+		skipped.DidNotReceiveWithAnyArgs().ReadMessageWaits(default, default, default);
+		tight.Warnings.Should().Contain(warning => warning.Contains("too little of the response time was left"),
+			because: "a skipped read is said, so an empty waitingOn is not mistaken for none");
+		unsure.Warnings.Should().Contain(warning => warning.Contains("may also be parked on the message wait")
+				&& warning.Contains("Wait for approval"),
+			because: "a wait the log cannot rule out is named as possible");
 	}
 
 	#endregion

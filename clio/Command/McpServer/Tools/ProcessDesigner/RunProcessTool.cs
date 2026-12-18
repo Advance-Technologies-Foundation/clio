@@ -146,8 +146,8 @@ public sealed class RunProcessTool(
 		+ "- but the refusal names the code it resolved to, which is the active version's code. "
 		+ "VERIFY IN ONE CALL (no sleeps, no hand-written reads): a run the platform answers `running` - parked on a "
 		+ "user task, timer or wait - is polled until it ends or `wait-timeout` passes (`wait: false` returns at once); "
-		+ "an unfinished run names the elements it waits on in `waitingOn` (a message wait, which the platform logs only "
-		+ "once its message comes, is named from the process schema). `watch` lists entities to diff before and "
+		+ "an unfinished run names the elements it waits on in `waitingOn` (a message wait, which the platform never logs, "
+		+ "is named from the process schema). `watch` lists entities to diff before and "
 		+ "after the run, and `created` returns [{entity, id, title}] of the records that appeared in them. "
 		+ "`cleanup: true` then deletes those of them tied to the run, children first, cancelling a still-running "
 		+ "run first.")]

@@ -95,10 +95,28 @@ public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<
 	public IReadOnlyList<IReadOnlyList<Guid>> Outgoing { get; init; } = [];
 
 	/// <summary>
+	/// The ways out (chains as in <see cref="Outgoing"/>) that lead to an element another flow also reaches. Their rows
+	/// may come from that other flow, so they bound the departures from above but prove none.
+	/// </summary>
+	public IReadOnlyList<IReadOnlyList<Guid>> SharedOutgoing { get; init; } = [];
+
+	/// <summary>
 	/// The process's start event, when an <see cref="Incoming"/> chain ends at it. Every run passes it exactly once
 	/// and the platform logs no row for it, so a chain with no logged row before it counts one arrival.
 	/// </summary>
 	public Guid? RunStart { get; init; }
+}
+
+/// <summary>What the log shows about the message waits of a running run.</summary>
+/// <param name="Parked">The waits the run is parked on, typed as the schema element type the log would carry.</param>
+/// <param name="Unconfirmed">
+/// The captions of waits the run reached and may still be parked on, whose departures the log cannot show: every way
+/// out leads to an element another flow also reaches, and that element has rows enough to hide one.
+/// </param>
+public sealed record MessageWaitReading(IReadOnlyList<WaitingElement> Parked, IReadOnlyList<string> Unconfirmed) {
+
+	/// <summary>A reading that shows nothing.</summary>
+	public static MessageWaitReading None { get; } = new([], []);
 }
 
 /// <summary>The state of one process run as its SysProcessLog row reports it.</summary>

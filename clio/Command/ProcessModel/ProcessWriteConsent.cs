@@ -11,9 +11,11 @@ namespace Clio.Command.ProcessModel;
 /// that name, and an in-place edit that removes a wait strands every run already stopped at it. The server refuses
 /// both until the request says the user agreed, and names the refusal with an <c>errorCode</c> so a caller can tell
 /// a question for the user from a fault to fix.</para>
-/// <para>A member is sent only when it is <see langword="true"/>. From CrtProcessBuilder 1.6.6.136 the server refuses
-/// a key its contract does not declare, so sending <c>false</c> would break every write against a package that
-/// predates the gate, and an absent member is <c>false</c> to the server anyway. A member of the same name written
+/// <para>From CrtProcessBuilder 1.6.6.136 the server refuses a key its contract does not declare, and the members exist
+/// from 1.6.6.279. What keeps them off an older package is the <see cref="Clio.Common.RequiresPackageAttribute"/>
+/// floor of the three write tools, which refuses before anything is sent. Sending a member only when it is
+/// <see langword="true"/> (an absent member is <c>false</c> to the server) is defense in depth behind that floor, not
+/// a guarantee: a <c>true</c> can be sent on a first call, without a refusal before it. A member of the same name written
 /// into a descriptor by the caller never gets this far: <see cref="ProcessBlockKeyCheck"/> refuses it as a key the
 /// descriptor does not have, so the consent travels only through its own argument.</para>
 /// </remarks>

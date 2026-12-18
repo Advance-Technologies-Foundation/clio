@@ -31,7 +31,12 @@ either side of that hand-over.
   runs that went past it. An arrival is a completed row of the nearest logged element before it (back
   through parallel splits and message throws, never through a choice), or ONE for a way in that reaches the
   start event with no row before it - every run passes the start once. A departure is a row of the nearest
-  logged element after it (on through message throws). The first version counted the wait's own rows as
+  logged element after it (on through message throws). An element after the wait that another flow also
+  reaches (a parallel join, a shared end) proves no departure - its rows may come from the other flow - so its
+  rows only bound the departures: fewer than the arrivals still name the wait, as many or more report it in a
+  note as one the run MAY be parked on, never in `waitingOn`. The read happens after
+  the wait, so the wait keeps a 3 s reserve of the response deadline for it; a read skipped anyway, or one that
+  hits the 500-row cap, is said in a note rather than answered with an empty list. The first version counted the wait's own rows as
   releases and needed the start to be logged, so it named nothing on a real stand;
 - an e2e test that used the throw's own row as its positive control ("this run's elements are logged")
   failed on a run that behaved correctly. Use a logged element (a split, a join, a task) as the control.
