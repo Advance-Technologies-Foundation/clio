@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -81,6 +82,8 @@ public sealed class SchemaSyncODataModelTests {
 		response.Warnings.Should().ContainSingle().Which.Should().StartWith(
 			"the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it is rebuilt (columns: UsrRating, UsrOwnerId).");
 		response.Warnings![0].Should().ContainAll("compile-creatio", "with the user's OK", "submit this sync-schemas batch again");
+		response.Warnings[0].Should().Contain("leave out seed-data rows that have neither a Name nor an Id",
+			because: "without the batch journal a re-submit runs the batch again, keyless seed rows included");
 		string json = JsonSerializer.Serialize(response);
 		json.Should().Contain("\"warnings\":[").And.Contain("\"odata-model\":{\"confirmed\":false");
 		response.Warnings[0].Should().Contain("clio waited 90 s and requested one more OData rebuild, and an OData read selecting those columns still failed.");
@@ -255,6 +258,291 @@ public sealed class SchemaSyncODataModelTests {
 	}
 
 	[Test]
+	[Description("APD-20112: a batch the journal keeps words the warning's recovery for the journal - resend it unchanged, without run-again, and nothing is applied again - instead of warning about keyless seed rows.")]
+	public async Task SchemaSync_ShouldWordTheRecoveryForTheJournal_WhenTheJournalKeepsTheRun() {
+		// Arrange
+		Answer(confirmed: false, reRequested: true);
+		ISchemaSyncBatchJournal journal = Substitute.For<ISchemaSyncBatchJournal>();
+		journal.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
+			.Returns(call => new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.Run, "key", null,
+				Run: call.Arg<Func<Task<SchemaSyncBatchOutcome>>>()()));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), journal);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		response.Warnings.Should().ContainSingle(because: "the model stayed stale");
+		response.Warnings![0].Should().Contain("submit this sync-schemas batch again in a minute, unchanged and without "
+			+ "run-again (its schema operations are not applied again;",
+			because: "the journal answers the same batch with its stored result and reads OData again");
+		response.Warnings[0].Should().NotContain("seed-data rows",
+			because: "the journal keeps the batch from being applied again");
+	}
+
+	[Test]
+	[Description("APD-20112: the same batch answered from the journal reads OData once more for the entity its stored result left not confirmed; the stored warning is replaced by that read, and the batch is not applied again.")]
+	public async Task SchemaSync_ShouldReadTheODataModelAgain_WhenTheStoredResultLeftItNotConfirmed() {
+		// Arrange
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		_resolver.DidNotReceiveWithAnyArgs().Resolve<CreateEntitySchemaCommand>(default!);
+		_checked.Should().ContainSingle(because: "the stored result left the model not confirmed, so it is read once more");
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])],
+			because: "the read covers the entity and the columns the stored result left not confirmed");
+		_modes.Should().Equal([ODataModelCheckMode.SingleRound], because: "nothing is applied, so the call must not wait");
+		response.Results.Should().BeEquivalentTo(stored.Results, because: "the operations' results are the stored ones");
+		response.Success.Should().BeTrue(because: "the stored schema operations succeeded");
+		response.ODataModel!.Confirmed.Should().BeTrue(because: "the read this call made served the columns");
+		response.ODataModel.NotConfirmed.Should().BeNull(because: "nothing is left unconfirmed after this read");
+		response.ODataModel.Checked.Should().Equal(["UsrVehicle", "UsrOwner"],
+			because: "the reply still names every entity the batch checked");
+		response.Warnings.Should().BeNull(because: "the stale warning described the earlier read, not this one");
+		response.EarlierRun.Should().ContainAll(["ALREADY RAN", "applied nothing",
+			"applied nothing. Its OData model was not confirmed, so this call read OData once more"],
+			because: "the note says the answer is stored and that its OData part comes from a new read");
+		response.EarlierRun.Should().EndWith("To apply the same batch again on purpose, send it with run-again: true.",
+			because: "run-again stays the last resort, after the OData sentence");
+	}
+
+	[Test]
+	[Description("APD-20112: when the model is still stale on the repeat, the warning describes this call's single read and its rebuild request, and an unreachable entity of the stored result is read again too.")]
+	public async Task SchemaSync_ShouldWarnFromThisRead_WhenTheStoredResultsModelIsStillStale() {
+		// Arrange
+		Answer(confirmed: false, reRequested: true);
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()],
+			unreachable: [new SchemaSyncODataEntity("UsrOwner", ["UsrName"])]));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		_checked.Should().ContainSingle(because: "one read covers every open entity");
+		_checked[0].Select(expectation => expectation.EntityName).Should().Equal(["UsrVehicle", "UsrOwner"],
+			because: "a not-confirmed and an unreachable entity are both read again");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "the read still failed");
+		response.ODataModel.RebuildReRequested.Should().BeTrue(because: "this call requested one more rebuild");
+		response.ODataModel.BuildStatus.Should().Be("not-read", because: "a single round does not ask for the build status");
+		response.ODataModel.WaitedSeconds.Should().Be(0, because: "the fields describe this call's read, not the stored 90 s");
+		response.Warnings.Should().HaveCount(2, because: "each entity the read did not confirm gets its own warning");
+		response.Warnings![0].Should().Contain("This call changed nothing OData sees, so clio read OData once, without "
+			+ "waiting and requested one more OData rebuild; the read selecting those columns still failed.",
+			because: "the warning describes this call's read");
+		response.Warnings[0].Should().ContainAll(["submit this sync-schemas batch again in a minute, unchanged and without run-again",
+			"its schema operations are not applied again"], because: "a journal answer applies nothing");
+	}
+
+	[Test]
+	[Description("APD-20112: a stored result whose OData model was confirmed is answered as stored, with no read.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResultAsItIs_WhenItsODataModelWasConfirmed() {
+		// Arrange
+		SchemaSyncResponse confirmed = StoredResult(new SchemaSyncODataModel {
+			Confirmed = true, Checked = ["UsrVehicle"], BuildStatus = "read", WaitedSeconds = 12
+		});
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(confirmed))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(confirmed.ODataModel),
+			because: "nothing was left to read");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	[Test]
+	[Description("APD-20112: a stored result with only unverified columns is answered as stored, with no read, because a read cannot confirm a same-name retype.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResultAsItIs_WhenItLeftOnlyUnverifiedColumns() {
+		// Arrange
+		SchemaSyncResponse unverifiedOnly = StoredResult(new SchemaSyncODataModel {
+			Confirmed = false, Checked = ["UsrVehicle"], Unverified = [new SchemaSyncODataEntity("UsrVehicle", ["UsrRating"])],
+			BuildStatus = "read"
+		});
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(unverifiedOnly))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(unverifiedOnly.ODataModel),
+			because: "a read of the old model selects a retyped column too, so it cannot add anything");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	[TestCaseSource(nameof(UntrustedRecords))]
+	[Description("APD-20112: a stored record with an entry that is missing or names something that is not an identifier is not read at all, so nothing reaches the probe URL and a read of its valid part cannot report the model as confirmed; the stored answer is given as it is.")]
+	public async Task SchemaSync_ShouldNotReadTheODataModelAgain_WhenTheRecordHasAnUntrustedEntry(
+		IReadOnlyList<SchemaSyncODataEntity> notConfirmed) {
+		// Arrange
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: notConfirmed));
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "nothing was read, so nothing is confirmed");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	private static IEnumerable<TestCaseData> UntrustedRecords() {
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[
+			Vehicle(), new SchemaSyncODataEntity("UsrOwner?$expand=x", ["UsrName"])
+		]).SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntityNameIsNotAnIdentifier");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[
+			Vehicle(), new SchemaSyncODataEntity("UsrOwner", ["UsrName&$top=1"])
+		]).SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAColumnNameIsNotAnIdentifier");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[Vehicle(), null!])
+			.SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntryIsMissing");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[new SchemaSyncODataEntity("UsrOwner", null!)])
+			.SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntryHasNoColumns");
+	}
+
+	[Test]
+	[Description("APD-20112: while another call holds the environment's tenant lock past the bounded wait, the stored answer is given without a read, so repeats sent during a long call do not queue up reads.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheTenantLockStaysTaken() {
+		// Arrange
+		const string tenant = "tenant-lock-held";
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenant);
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
+		tool.StoredResultLockWait = TimeSpan.FromMilliseconds(100);
+		object tenantLock = McpToolExecutionLock.GetLock(tenant);
+		using ManualResetEventSlim held = new(false);
+		using ManualResetEventSlim release = new(false);
+		Thread holder = new(() => {
+			lock (tenantLock) {
+				held.Set();
+				release.Wait(TimeSpan.FromSeconds(10));
+			}
+		});
+		holder.Start();
+		held.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the other call must hold the lock first");
+
+		// Act
+		SchemaSyncResponse response;
+		try {
+			response = await tool.SchemaSync(CreateVehicle());
+		}
+		finally {
+			release.Set();
+			holder.Join(TimeSpan.FromSeconds(10));
+			McpToolExecutionLock.MarkAvailable(tenant);
+		}
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("APD-20112: a fault in the repeated read, whether the check cannot be resolved or the read throws, gives the stored answer as it is, so its 'not confirmed… To rebuild' warning is not replaced by a connection warning.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheRepeatedReadFaults(bool faultInResolve) {
+		// Arrange
+		if (faultInResolve) {
+			_resolver.Resolve<IODataModelFreshnessCheck>(Arg.Any<EnvironmentOptions>())
+				.Returns(_ => throw new InvalidOperationException("the environment is not registered"));
+		}
+		else {
+			_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+					Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+				.Returns(_ => throw new HttpRequestException("connection refused"));
+		}
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(stored.ODataModel),
+			because: "a read that faulted confirms nothing and makes nothing unreachable that the stored result did not say");
+		response.Warnings.Should().Equal(stored.Warnings,
+			because: "the stored warning carries the recovery; a connection warning would send the agent after credentials");
+		response.Success.Should().BeTrue(because: "the stored schema operations succeeded");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read gave an answer");
+	}
+
+	[Test]
+	[Description("APD-20112: a stored result that left an entity not confirmed and a column unverified stays not confirmed after a read that serves every column, because a read cannot confirm a same-name retype; the unverified entry is kept.")]
+	public async Task SchemaSync_ShouldKeepTheModelNotConfirmed_WhenTheStoredResultAlsoLeftAnUnverifiedColumn() {
+		// Arrange
+		SchemaSyncODataModel model = StoredModel(notConfirmed: [Vehicle()],
+			unverified: [new SchemaSyncODataEntity("UsrVehicle", ["UsrColor"])]);
+		SchemaSyncResponse stored = StoredResult(model);
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_checked.Should().ContainSingle(because: "the not-confirmed entity is read again");
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])],
+			because: "an unverified column is not read: a read of the old model selects it too");
+		response.ODataModel!.NotConfirmed.Should().BeNull(because: "the read served the columns it was asked for");
+		response.ODataModel.Unverified.Should().BeEquivalentTo(model.Unverified,
+			because: "the stored unverified column is still unverified");
+		response.ODataModel.Confirmed.Should().BeFalse(
+			because: "an unverified column keeps the model not confirmed, whatever the read served");
+	}
+
+	[Test]
+	[Description("APD-20112: when the repeated read outlives the response deadline (another call holds the environment, or the site is slow), the stored answer is given: it still says the model is not confirmed.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheRepeatedReadOutlivesTheDeadline() {
+		// Arrange
+		const string tenant = "tenant-read-past-deadline";
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenant);
+		using ManualResetEventSlim readGate = new(false);
+		using ManualResetEventSlim readStarted = new(false);
+		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => {
+				readStarted.Set();
+				readGate.Wait(TimeSpan.FromSeconds(10));
+				return new ODataModelFreshness(true, [], [], null, false, TimeSpan.Zero, true,
+					call.Arg<ODataModelCheckMode>());
+			});
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
+		tool.ResponseDeadlineOverride = TimeSpan.FromMilliseconds(200);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+		readGate.Set();
+		bool lockFreedAfterTheRead = await Task.Run(() => {
+			object tenantLock = McpToolExecutionLock.GetLock(tenant);
+			bool entered = Monitor.TryEnter(tenantLock, TimeSpan.FromSeconds(10));
+			if (entered) {
+				Monitor.Exit(tenantLock);
+			}
+			return entered;
+		});
+
+		// Assert
+		readStarted.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue(
+			because: "the stored result left the model not confirmed, so the read must have started");
+		lockFreedAfterTheRead.Should().BeTrue(
+			because: "the abandoned read must release the tenant lock when it ends, or every later call to the "
+				+ "environment would wait for it");
+		response.InProgress.Should().BeNull(because: "the batch is not running; only the read is late");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "the late read's answer is not used");
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read finished in time");
+	}
+
+	[Test]
 	[Description("APD-20112 review #2: a later call that renames a column checks only the new name; nothing an earlier call named lingers.")]
 	public async Task SchemaSync_ShouldNotCheckAnOldName_AfterALaterRename() {
 		// Arrange
@@ -409,9 +697,41 @@ public sealed class SchemaSyncODataModelTests {
 			});
 	}
 
-	private SchemaSyncTool Tool(ISchemaConvergenceService convergence) =>
+	private SchemaSyncTool Tool(ISchemaConvergenceService convergence, ISchemaSyncBatchJournal? journal = null) =>
 		new(_resolver, ConsoleLogger.Instance, new OptionSuggestionService(), convergence,
-			retryDelay: Substitute.For<IRetryDelay>());
+			retryDelay: Substitute.For<IRetryDelay>(), batchJournal: journal);
+
+	/// <summary>A journal that holds <paramref name="stored"/> as the result of an earlier run of every batch.</summary>
+	private static ISchemaSyncBatchJournal Journal(SchemaSyncResponse stored) {
+		ISchemaSyncBatchJournal journal = Substitute.For<ISchemaSyncBatchJournal>();
+		journal.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
+			.Returns(new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.Result, "key",
+				new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 18, 12, 1, 30, DateTimeKind.Utc),
+				Response: stored));
+		return journal;
+	}
+
+	private static SchemaSyncODataEntity Vehicle() => new("UsrVehicle", ["UsrRating", "UsrOwnerId"]);
+
+	private static SchemaSyncODataModel StoredModel(IReadOnlyList<SchemaSyncODataEntity> notConfirmed,
+		IReadOnlyList<SchemaSyncODataEntity>? unreachable = null, IReadOnlyList<SchemaSyncODataEntity>? unverified = null) =>
+		new() {
+			Confirmed = false, Checked = ["UsrVehicle", "UsrOwner"], NotConfirmed = notConfirmed, Unreachable = unreachable,
+			Unverified = unverified, BuildStatus = "unavailable", RebuildReRequested = true, WaitedSeconds = 90
+		};
+
+	private static SchemaSyncResponse StoredResult(SchemaSyncODataModel model) =>
+		new() {
+			Success = true,
+			Results = [
+				new SchemaSyncOperationResult {
+					Type = "create-entity", SchemaName = "UsrVehicle", Success = true, Status = "completed",
+					OperationIndex = 0
+				}
+			],
+			ODataModel = model,
+			Warnings = model.Confirmed ? null : ["the OData model of UsrVehicle is not confirmed (stored)"]
+		};
 
 	private static SchemaSyncArgs CreateVehicle() =>
 		new("dev", "UsrPkg", [
