@@ -12,7 +12,7 @@ clio modify-sub-agent -e dev --code SkillAddressSplitter --package-name Custom -
 | Argument | Required | Meaning |
 |---|---|---|
 | `--code` | Yes | Code of an existing Workflows Sub-agent. |
-| `--package-name` | No | Only for a Sub-agent in a Creatio-maintained package: the writable package that receives its replacement. |
+| `--package-name` | No | Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives its replacement. |
 | `--caption` | No | New title in the culture given; at most 250 characters. |
 | `--prompt` | No | New prompt; empty is refused. |
 | `--description` | No | New description; empty is refused. |
@@ -46,9 +46,9 @@ A Sub-agent that answers with a **JSON structure** (set on the Sub-agent page) h
 clears the outputs sent. `--outputs` with any output is therefore refused for it, and nothing is saved;
 switch it to output parameters on the Sub-agent page first.
 
-## Sub-agents in Creatio-maintained packages
+## Sub-agents in read-only packages
 
-A product Sub-agent is changed as the Sub-agent page changes it: through a **replacement** in the
+A Sub-agent in a read-only package (Creatio's or another vendor's), the *product Sub-agent* below, is changed as the Sub-agent page changes it: through a **replacement** in the
 writable package `--package-name` names. An existing replacement in that package is updated in place.
 Every process that calls the product Sub-agent then runs the replacement, and the save makes the
 package depend on the package of the schema the replacement extends: the product package, or, when the
@@ -107,6 +107,8 @@ Sub-agents already share a caption.
 A read of the Sub-agent tables (`CopilotIntent`) can be refused while another Sub-agent is being saved;
 nothing is changed then, the refusal says so, and the call can be repeated a few seconds later.
 
-Exit code 0 when the Sub-agent was changed; 1 otherwise. The connected user needs `CanManageSolution`.
+Exit code 0 when the Sub-agent was changed; 1 otherwise. The connected user needs `CanManageSolution`. A user who may not read system settings (usually one who
+is not a system administrator) cannot pass the package check, which reads the `Maintainer` system setting:
+the command is refused with that cause before anything is saved.
 
 MCP: `modify-sub-agent` (long tail: `clio-run`, contract from `get-tool-contract`).
