@@ -32,6 +32,14 @@ its own entry too), so a start token the table does not list resolves to `Unknow
 ENG-108506 added `"callcreatioai"`, the Call Creatio.ai element's build token (CrtProcessBuilder 1.6.6.268), to the
 user-task arm beside `"sendchatmessage"`; its data-id `ExecuteIntentUserTask` ends in the suffix and needs no entry.
 
+ENG-92722 added exact arms for the five intermediate kinds the package builds - `"timerwait"`, `"signalwait"`,
+`"signalthrow"`, `"messagewait"`, `"messagethrow"` - each beside its canvas data-id (`intermediatecatcheventtimer`,
+...), placed BEFORE the two prefix arms `intermediatecatchevent*` / `intermediatethrowevent*`. Those prefix arms
+resolve every catch to the catch SIGNAL and every throw to the throw SIGNAL (coarse on purpose: rule R10 needs the
+role only), so without the exact arms a catch timer is classified as a catch signal; the tokens would not even reach
+a prefix arm, since none starts with `intermediate`. `intermediatethrowevent` (the throw signal's SDK palette id)
+deliberately stays on the prefix arm.
+
 **Why it is this way** — two vocabularies meet here. The canvas emits camelCase data-ids; create,
 modify and `describe`'s `buildType` use lowercase collapsed tokens. `ResolveDataId` is deliberately
 the one place that accepts both, so the validate → build → describe loop round-trips whichever
