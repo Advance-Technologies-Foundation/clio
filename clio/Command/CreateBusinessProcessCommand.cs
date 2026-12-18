@@ -340,9 +340,13 @@ namespace Clio.Command;
 // in-place edit that removes a wait while runs of the version are parked, are refused until the request carries the
 // user's yes (confirmSignalThrow / confirmRunningInstances, with errorCode on the refusal). An older server has
 // neither member - it saves both writes without asking and refuses the confirmation itself as an undeclared key.
+// Raised to 1.6.6.280 by ENG-92722 for the confirmation texts: a wait removal whose running instances cannot be
+// counted is refused too, a write missing both confirmations asks both questions in one refusal, and every refusal
+// tells an agent whose clio lacks the argument to update clio. An older server saves a wait removal it could not
+// count and asks the two questions one call at a time.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.279",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.280",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

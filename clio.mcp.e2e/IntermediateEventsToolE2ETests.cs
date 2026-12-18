@@ -808,7 +808,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-17: A create holding a signalThrow and no confirm-signal-throw is refused with errorCode signal-throw-confirmation-required, naming the signal and the argument, and saves nothing; the same create with the flag builds. Edits that write no throw name - a caption, a snapshot version - need no flag; renaming the signal is refused without it and lands with it.")]
+	[Description("TC-I-17: A create holding a signalThrow and no confirm-signal-throw is refused with errorCode signal-throw-confirmation-required, naming the signal, the update-clio fallback and the argument, and saves nothing; the same create with the flag builds. Edits that write no throw name - a caption, a snapshot version - need no flag; renaming the signal is refused without it and lands with it.")]
 	[AllureTag(CreateToolName)]
 	[AllureTag(ModifyToolName)]
 	[AllureName("A signal throw is written only with the user's confirmation")]
@@ -856,6 +856,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
 			LogText(refused).Should().Contain("confirm-signal-throw=true",
 				because: "the refusal names the argument that carries the user's yes");
+			LogText(refused).Should().Contain("tell the user to update clio",
+				because: "an agent whose clio lacks the argument learns that clio, not the user's answer, is missing");
 			ShouldHaveBuilt(confirmed, "the same create with the user's yes builds - and it could not, had the "
 				+ "refused one saved the process under this name");
 			WarningText(confirmed).Should().Contain("to the whole environment",
@@ -911,6 +913,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			LogText(refused).Should().Contain("Wait1", because: "the refusal names the wait the edit removes");
 			LogText(refused).Should().Contain("confirm-running-instances=true",
 				because: "the refusal names the argument that carries the user's yes");
+			LogText(refused).Should().Contain("tell the user to update clio",
+				because: "an agent whose clio lacks the argument learns that clio, not the user's answer, is missing");
 			afterRefusal.Should().Contain(("Start1", "Wait1"), because: "a refused edit saves nothing");
 			ShouldHaveLanded(confirmed, "the same edit with the user's yes lands");
 			Flows(await DescribeGraphAsync(context, processName)).Should().Contain(("Start1", "End1"),
