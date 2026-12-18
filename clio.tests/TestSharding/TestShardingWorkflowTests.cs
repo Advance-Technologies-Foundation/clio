@@ -125,6 +125,32 @@ internal sealed class TestShardingWorkflowTests {
 			because: "the stable gate must fail for change detection or any relevant prerequisite without failing irrelevant changes");
 	}
 
+	/// <summary>Checks that queued or cancelled macOS runners cannot hold up the required PR check.</summary>
+	[Test]
+	[Description("PRs run the same Unix tests independently on macOS while pushes gate both platforms.")]
+	public void BuildWorkflow_ShouldKeepMacOsOutsideUnitGate_WhenPullRequestRuns() {
+		// Arrange
+		Dictionary<object, object> jobs = ReadJobs();
+		Dictionary<object, object> required = GetMap(jobs, "unix-file-mode-tests");
+		Dictionary<object, object> advisory = GetMap(jobs, "macos-file-mode-tests");
+
+		// Act
+		Dictionary<object, object> matrix = GetMap(GetMap(required, "strategy"), "matrix");
+		List<object> dependencies = (List<object>)GetMap(jobs, "unit-tests")["needs"];
+
+		// Assert
+		matrix["os"].Should().Be(
+			"""${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}""",
+			because: "only pushes should wait for both runners");
+		dependencies.Should().Contain("unix-file-mode-tests", because: "Ubuntu failures must block merging")
+			.And.NotContain("macos-file-mode-tests", because: "macOS runner shortages must not block merging");
+		advisory["runs-on"].Should().Be("macos-latest", because: "Darwin needs its own file-mode coverage");
+		advisory["if"].Should().Be("github.event_name == 'pull_request' && " +
+			"(needs.changes.outputs.clio-src == 'true' || needs.changes.outputs.tests == 'true')",
+			because: "the separate job should run only on relevant PRs");
+		GetSteps(advisory).Should().Equal(GetSteps(required), because: "both platforms must share the same steps");
+	}
+
 	[Test]
 	[Description("Unit shard matrices preserve their sharded and unsharded contracts without assigning compatibility jobs.")]
 	public void MatrixScript_ShouldPreserveUnitModes_WithoutAssigningCompatibilityJobs() {

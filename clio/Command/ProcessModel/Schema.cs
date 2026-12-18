@@ -1224,6 +1224,16 @@ public static class ManagerMap{
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
 					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
 					or "fileprocessing" or "processfile" or "sendchatmessage" or "callcreatioai" => EventType.UserTask,
+			// The five intermediate event kinds CrtProcessBuilder builds (ENG-92722): each build token and its canvas
+			// data-id resolve to the EXACT kind, ahead of the two coarse prefix arms below, so a catch timer or a catch
+			// message is never read as a catch signal, nor a throw message as a throw signal. "intermediatethrowevent"
+			// (the SDK palette id of the throw signal, with no suffix) and the boundary / non-interrupting ids still fall
+			// to the prefix arms.
+			"intermediatecatcheventtimer" or "timerwait" => EventType.IntermediateCatchTimerEvent,
+			"intermediatecatcheventsignal" or "signalwait" => EventType.IntermediateCatchSignalEvent,
+			"intermediatecatcheventmessage" or "messagewait" => EventType.IntermediateCatchMessageEvent,
+			"intermediatethroweventsignal" or "signalthrow" => EventType.IntermediateThrowSignalEvent,
+			"intermediatethroweventmessage" or "messagethrow" => EventType.IntermediateThrowMessageEvent,
 			var i when i.StartsWith("intermediatecatchevent", StringComparison.Ordinal) => EventType.IntermediateCatchSignalEvent,
 			var i when i.StartsWith("intermediatethrowevent", StringComparison.Ordinal) => EventType.IntermediateThrowSignalEvent,
 			// every system/user action element ends with the "usertask" suffix and is an activity.

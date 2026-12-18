@@ -1353,6 +1353,204 @@ public sealed class ServerProcessDescriberTests {
 			because: "a null block serializes away instead of appearing on every element of every other kind");
 	}
 
+	// The five intermediate event elements as the server describes them, each block carrying an undeclared member
+	// (and the record wait's recordId one of its own), so the overflow bags are exercised too.
+	private const string IntermediateEventElements =
+		"[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000011\",\"name\":\"WaitTwoMinutes\","
+		+ "\"type\":\"ProcessSchemaIntermediateCatchTimerEvent\",\"buildType\":\"timerwait\",\"useBackgroundMode\":true,"
+		+ "\"timerWait\":{\"value\":120,\"unit\":\"seconds\",\"futureTimerWaitFact\":1},\"parameters\":[]},"
+		+ "{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000012\",\"name\":\"WaitOnboarded\","
+		+ "\"type\":\"ProcessSchemaIntermediateCatchSignalEvent\",\"buildType\":\"signalwait\","
+		+ "\"signalWait\":{\"entity\":\"Account\",\"entitySchemaUId\":\"25d7c1ab-1de0-4501-b402-02e0e5a72d6e\","
+		+ "\"on\":\"modified\",\"changedColumns\":[\"UsrOnboarded\"],"
+		+ "\"recordId\":{\"processParameter\":\"AccountId\",\"display\":\"Account Id\",\"futureSourceFact\":\"x\"},"
+		+ "\"futureSignalWaitFact\":true},\"parameters\":[]},"
+		+ "{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000013\",\"name\":\"Announce\","
+		+ "\"type\":\"ProcessSchemaIntermediateThrowSignalEvent\",\"buildType\":\"signalthrow\","
+		+ "\"signalThrow\":{\"name\":\"UsrSyncFinished\",\"futureNameFact\":2},\"parameters\":[]},"
+		+ "{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000014\",\"name\":\"AwaitReply\","
+		+ "\"type\":\"ProcessSchemaIntermediateCatchMessageEvent\",\"buildType\":\"messagewait\","
+		+ "\"messageWait\":{\"name\":\"Recalculated\"},\"parameters\":[]},"
+		+ "{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000015\",\"name\":\"AskRecalc\","
+		+ "\"type\":\"ProcessSchemaIntermediateThrowMessageEvent\",\"buildType\":\"messagethrow\","
+		+ "\"messageThrow\":{\"name\":\"Recalculate\"},\"parameters\":[]}]";
+
+	private static IApplicationClient ClientReportingIntermediateEvents() =>
+		ClientReturning("{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ $"\"elements\":{IntermediateEventElements},\"flows\":[],\"parameters\":[]}}}}");
+
+	[Test]
+	[Description("Deserializes the five intermediate event blocks by name - timerWait's value and unit, signalWait's record members with its recordId source, and the name of signalThrow, messageWait and messageThrow - so each reaches the caller instead of falling into the element's overflow bag, and none lands in the start-only signal or timer member.")]
+	public void Describe_ShouldReadTheIntermediateEventMembers_WhenServerReportsThem() {
+		// Arrange
+		ServerProcessDescriber describer = CreateDescriber(ClientReportingIntermediateEvents());
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		List<DescribedElement> elements = result.Value.Elements;
+		elements.Should().OnlyContain(element => element.AdditionalData == null,
+			because: "the five blocks are declared members, not element-level overflow");
+		elements.Should().OnlyContain(element => element.Signal == null && element.Timer == null,
+			because: "a wait is not a start: the start-only signal and timer members stay empty");
+		elements[0].TimerWait.Value.Should().Be(120, because: "a constant wait reads back in seconds");
+		elements[0].TimerWait.Unit.Should().Be("seconds", because: "the unit is reported beside the constant");
+		DescribedSignalWait signalWait = elements[1].SignalWait;
+		signalWait.Entity.Should().Be("Account", because: "the watched object reads back by name");
+		signalWait.EntitySchemaUId.Should().Be("25d7c1ab-1de0-4501-b402-02e0e5a72d6e",
+			because: "the describe-only schema UId reads back");
+		signalWait.On.Should().Be("modified", because: "the change type reads back");
+		signalWait.ChangedColumns.Should().Equal(["UsrOnboarded"], because: "the tracked columns read back");
+		signalWait.RecordId.ProcessParameter.Should().Be("AccountId", because: "the record source keeps its write shape");
+		signalWait.RecordId.Display.Should().Be("Account Id", because: "the describe-only display text reads back");
+		elements[2].SignalThrow.Name.Should().Be("UsrSyncFinished", because: "the throw signal's name reads back");
+		elements[3].MessageWait.Name.Should().Be("Recalculated", because: "the catch message's name reads back");
+		elements[4].MessageThrow.Name.Should().Be("Recalculate", because: "the throw message's name reads back");
+	}
+
+	[Test]
+	[Description("Keeps every member the server reports inside an intermediate event block but this model does not declare, in that block's own overflow bag (the record wait's recordId included), and forwards the five elements verbatim under the describe command's own options, so a newer CrtProcessBuilder field reaches the caller and no JsonPropertyName drifts from the server's DataMember unnoticed.")]
+	public void Describe_ShouldKeepUnknownIntermediateEventMembers_InTheBag() {
+		// Arrange
+		ServerProcessDescriber describer = CreateDescriber(ClientReportingIntermediateEvents());
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonArray forwarded = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]!.AsArray();
+
+		// Assert
+		List<DescribedElement> elements = result.Value.Elements;
+		elements[0].TimerWait.AdditionalData.Should().ContainKey("futureTimerWaitFact",
+			because: "an undeclared timerWait member lands in the block's overflow bag");
+		elements[1].SignalWait.AdditionalData.Should().ContainKey("futureSignalWaitFact",
+			because: "an undeclared signalWait member lands in the block's overflow bag");
+		elements[1].SignalWait.RecordId.AdditionalData.Should().ContainKey("futureSourceFact",
+			because: "an undeclared recordId member lands in the value source's overflow bag");
+		elements[2].SignalThrow.AdditionalData.Should().ContainKey("futureNameFact",
+			because: "an undeclared signalThrow member lands in the block's overflow bag");
+		JsonArray expected = JsonNode.Parse(IntermediateEventElements)!.AsArray();
+		foreach ((string block, int index) in new[] { ("timerWait", 0), ("signalWait", 1), ("signalThrow", 2),
+			("messageWait", 3), ("messageThrow", 4) }) {
+			JsonNode.DeepEquals(forwarded[index]![block], expected[index]![block]).Should().BeTrue(
+				because: $"the {block} block must reach the caller exactly as the server sent it, but came out as "
+					+ forwarded[index]![block]?.ToJsonString());
+		}
+	}
+
+	[Test]
+	[Description("Reads an empty timerWait block - a timer with no wait of its own, whose offset a script assigns - as a block with every member absent, not as null, and forwards it as an empty object, so the read-back replays to addElement or setElement unchanged instead of vanishing from the element.")]
+	public void Describe_ShouldKeepAnEmptyTimerWaitBlock_WhenTheTimerHasNoWaitOfItsOwn() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000016\",\"name\":\"ScriptedWait\","
+			+ "\"type\":\"ProcessSchemaIntermediateCatchTimerEvent\",\"buildType\":\"timerwait\","
+			+ "\"useBackgroundMode\":true,\"timerWait\":{},\"parameters\":[]}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonObject reserialized = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!.AsObject();
+
+		// Assert
+		DescribedTimerWait block = result.Value.Elements[0].TimerWait;
+		block.Should().NotBeNull(because: "an empty block is still the element's block, not an absent one");
+		new object[] { block.Value, block.Unit, block.ProcessParameter, block.SourceElement, block.SourceElementParameter,
+			block.Expression, block.AdditionalData }.Should().OnlyContain(member => member == null,
+			because: "a timer with no wait of its own reports no member at all");
+		reserialized["timerWait"].Should().BeOfType<JsonObject>(
+			because: "the empty block reaches the caller as an object, not as null or nothing");
+		reserialized["timerWait"]!.AsObject().Count.Should().Be(0,
+			because: "the empty block reaches the caller empty, so it replays as the server sent it");
+	}
+
+	[Test]
+	[Description("Leaves the five intermediate event members unset (null) on an element of another kind or from a server that predates the intermediate events, so they serialize away rather than surfacing as empty blocks.")]
+	public void Describe_ShouldLeaveTheIntermediateEventMembersNull_WhenServerOmitsThem() {
+		// Arrange
+		IApplicationClient client = ClientReturning(
+			"{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000001\",\"name\":\"task1\","
+			+ "\"type\":\"ProcessSchemaUserTask\",\"buildType\":\"usertask\",\"parameters\":[]}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonObject reserialized = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!.AsObject();
+
+		// Assert
+		DescribedElement element = result.Value.Elements[0];
+		new object[] { element.TimerWait, element.SignalWait, element.SignalThrow, element.MessageWait, element.MessageThrow }
+			.Should().OnlyContain(block => block == null, because: "an absent block must stay null");
+		reserialized.Select(member => member.Key).Should().NotIntersectWith(
+			["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow"],
+			because: "a null block serializes away instead of appearing on every element of every other kind");
+	}
+
+	[Test]
+	[Description("Deserializes an event sub-process's read-only eventSubProcess member - its nested elements with the message or signal name and the flows between them by nested name, with their kind, condition, activity-result flag and label - and forwards it verbatim, an undeclared member included and an absent condition, label or activity-result flag still absent.")]
+	public void Describe_ShouldReadTheEventSubProcessMember_WhenServerReportsIt() {
+		// Arrange
+		const string block = "{\"elements\":[{\"name\":\"MsgStart\",\"type\":\"ProcessSchemaStartMessageEvent\","
+			+ "\"caption\":\"Enrich request\",\"message\":\"Enrich\"},{\"name\":\"Reply\","
+			+ "\"type\":\"ProcessSchemaIntermediateThrowMessageEvent\",\"buildType\":\"messagethrow\","
+			+ "\"message\":\"Enriched\",\"futureNestedFact\":1},{\"name\":\"Ping\","
+			+ "\"type\":\"ProcessSchemaIntermediateThrowSignalEvent\",\"buildType\":\"signalthrow\",\"signal\":\"UsrPing\"}],"
+			+ "\"flows\":[{\"name\":\"SequenceFlow3\",\"source\":\"MsgStart\",\"target\":\"Reply\",\"kind\":\"sequence\"},"
+			+ "{\"name\":\"ConditionalFlow1\",\"source\":\"Reply\",\"target\":\"Ping\",\"kind\":\"conditional\","
+			+ "\"condition\":\"[#[IsOwnerSchema:false].[IsSchema:false].[Parameter:{b1}]#] > 0\",\"branchesOnActivityResult\":true,"
+			+ "\"label\":\"Has items\"},{\"name\":\"SequenceFlow4\",\"source\":\"MsgStart\",\"target\":\"Ping\",\"kind\":\"sequence\","
+			+ "\"branchesOnActivityResult\":false}]}";
+		IApplicationClient client = ClientReturning("{\"DescribeProcessResult\":{\"success\":true,\"name\":\"UsrProc\","
+			+ "\"elements\":[{\"uid\":\"a1b2c3d4-0000-0000-0000-000000000021\",\"name\":\"EventSubProcess1\","
+			+ $"\"type\":\"ProcessSchemaEventSubProcess\",\"eventSubProcess\":{block},\"parameters\":[]}}],"
+			+ "\"flows\":[],\"parameters\":[]}}");
+		ServerProcessDescriber describer = CreateDescriber(client);
+
+		// Act
+		ErrorOr<DescribeProcessResult> result = describer.Describe(new ProcessIdentity("UsrProc", null, null), null);
+		JsonNode forwarded = JsonNode.Parse(JsonSerializer.Serialize(result.Value,
+			DescribeProcessCommand.OutputOptions))!["elements"]![0]!["eventSubProcess"];
+
+		// Assert
+		result.IsError.Should().BeFalse(because: "the response is a valid graph");
+		DescribedElement element = result.Value.Elements[0];
+		element.AdditionalData.Should().BeNull(because: "eventSubProcess is a declared member, not element-level overflow");
+		DescribedEventSubProcess inside = element.EventSubProcess;
+		inside.Elements.Select(nested => nested.Name).Should().Equal(["MsgStart", "Reply", "Ping"],
+			because: "the nested elements read back in the order the server sent them");
+		inside.Elements[0].Message.Should().Be("Enrich", because: "the message start names its message");
+		inside.Elements[0].Caption.Should().Be("Enrich request", because: "the nested caption reads back");
+		inside.Elements[0].BuildType.Should().BeNull(because: "a message start has no build token");
+		inside.Elements[1].BuildType.Should().Be("messagethrow", because: "a nested throw reads back its build token");
+		inside.Elements[2].Signal.Should().Be("UsrPing", because: "a custom signal throw names its signal");
+		inside.Flows.Should().HaveCount(3, because: "the sub-process has three nested flows");
+		inside.Flows[0].Should().Match<DescribedNestedFlow>(flow => flow.Source == "MsgStart" && flow.Target == "Reply",
+			because: "nested flow endpoints are nested element names");
+		inside.Flows[0].Kind.Should().Be("sequence", because: "an inner flow reads back its kind as a top-level flow does");
+		inside.Flows[0].Condition.Should().BeNull(because: "the server omits the condition of a flow that carries none");
+		inside.Flows[0].Label.Should().BeNull(because: "the server omits the label of a flow that carries none");
+		inside.Flows[0].BranchesOnActivityResult.Should().BeNull(
+			because: "a server that predates the flag sends nothing, and absent must not read as false");
+		inside.Flows[1].Kind.Should().Be("conditional", because: "an inner conditional flow reads back as conditional");
+		inside.Flows[1].Condition.Should().Be("[#[IsOwnerSchema:false].[IsSchema:false].[Parameter:{b1}]#] > 0",
+			because: "an inner condition reads back exactly as stored, since the server's guards scan it");
+		inside.Flows[1].Label.Should().Be("Has items", because: "an inner flow's diagram label reads back");
+		inside.Flows[1].BranchesOnActivityResult.Should().BeTrue(
+			because: "an inner flow decided by the activity result says its stored condition is never evaluated");
+		inside.Flows[2].BranchesOnActivityResult.Should().BeFalse(because: "an inner flow says its condition, if any, is evaluated");
+		JsonNode.DeepEquals(forwarded, JsonNode.Parse(block)).Should().BeTrue(
+			because: "the block must reach the caller exactly as the server sent it, but came out as "
+				+ forwarded?.ToJsonString());
+	}
+
 	// A Timer start's block as the server describes it (ENG-91849): a third-Wednesday month schedule with a window, its
 	// stored cron and the scheduler state, with an undeclared key on the block, on the weekday and on the state.
 	private const string TimerBlock =

@@ -235,11 +235,10 @@ jobs:
   # It also runs ConfinedFileAccessTests, whose no-follow guarantee rests on raw O_* flag values that differ
   # per platform AND per Linux architecture. A wrong value fails silently in the dangerous direction - the
   # open just succeeds without the guarantee - so every platform whose constant set differs needs a leg that
-  # actually exercises it. macOS is not optional here: the Darwin O_* values are entirely different numbers
-  # from the Linux ones, ELOOP is 62 there against 40 on Linux, and a Linux-only leg shipped that whole set
-  # unexercised on a product that supports macOS. ConfinedFolderCleanerTests rests on the same flags.
-  # The legs are a MATRIX rather than separate jobs so the `Unit Tests` aggregation below keeps covering all
-  # of them through one `needs` entry.
+  # actually exercises it. Darwin uses different O_* values and ELOOP, so keep running both platforms.
+  # ConfinedFolderCleanerTests rests on the same flags.
+  # On PRs only Ubuntu gates Unit Tests. A separate macOS job can queue or be cancelled without
+  # delaying the required check. Pushes retain both platforms in the required matrix.
   # BoundedGetDeadlineTests is in the same filter for the same reason: its owner-only staging-directory
   # regression is Platform(Exclude = "Win"), so the Windows unit job skips it and only this leg gates the
   # 0700-at-creation guarantee for the raw response staged under the shared OS temp root.
@@ -258,8 +257,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest"]') }}
+    steps: &unix-file-mode-steps
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
@@ -304,6 +303,15 @@ jobs:
             echo "::error::Unix file-mode leg executed only ${passed} passing cases; the filter selected too little." >&2
             exit 1
           fi
+
+  macos-file-mode-tests:
+    name: Unix File Mode Tests (macos-latest, advisory)
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' &&
+      (needs.changes.outputs.clio-src == 'true' || needs.changes.outputs.tests == 'true')
+    runs-on: macos-latest
+    steps: *unix-file-mode-steps
 
   # ── MCP e2e, NoEnvironment tier (one hosted runner, no Creatio) ──────────
   # The clio.mcp.e2e fixtures tagged McpE2E.NoEnvironment start the real `clio mcp-server` child

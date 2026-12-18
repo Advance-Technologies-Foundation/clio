@@ -175,11 +175,13 @@ public sealed class SubAgentCallerFinder(
 		if (matched.Count == 0) {
 			return [];
 		}
-		string systemMaintainer = editability.ReadSystemMaintainer();
+		// A user who may not read the Maintainer setting still gets the callers, each read as not writable.
+		(string systemMaintainer, string maintainerFailure) = editability.TryReadSystemMaintainer();
 		Dictionary<Guid, (int? Version, bool? Active)> versions = Versions();
 		return matched.Select(match => {
 			string package = DataServiceRow.Text(match.Row, "SysPackage.Name");
-			bool writable = editability.Evaluate(package, DataServiceRow.Text(match.Row, "SysPackage.Maintainer"),
+			bool writable = maintainerFailure is null && editability.Evaluate(package,
+				DataServiceRow.Text(match.Row, "SysPackage.Maintainer"),
 				DataServiceRow.Int(match.Row, "SysPackage.InstallType") ?? PackageEditabilityCheck.UnknownInstallType,
 				systemMaintainer).IsEditable;
 			versions.TryGetValue(DataServiceRow.Id(match.Row, "UId"), out (int? Version, bool? Active) version);

@@ -7,7 +7,7 @@ Usage:
        [--culture <culture>] -e <environment>
 
 --code          Required. Code of an existing Workflows Sub-agent.
---package-name  Only for a Sub-agent in a Creatio-maintained package: the writable package that receives
+--package-name  Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives
                 its replacement. An existing replacement there is updated.
 --caption       New title in the culture given; at most 250 characters.
 --prompt        New prompt. Empty is refused.
@@ -28,11 +28,11 @@ the LLM model and the JSON response schema stay. Types and the caption rule are 
 stored Text parameter keeps its type. The caption rule is checked only when --caption is sent or --status is set
 to Active or In development.
 
-A Sub-agent in a Creatio-maintained package is changed as the Sub-agent page changes it: through a
+A Sub-agent in a read-only package (Creatio's or another vendor's) is changed as the Sub-agent page changes it: through a
 replacement in --package-name, which every process that calls the Sub-agent then runs and which makes that
-package depend on the package the replacement extends: the product package, or the package of a replacement
+package depend on the package the replacement extends: the original's package, or the package of a replacement
 already there. The answer's dependency names what the save added, read before and after it. To undo it,
-delete the replacement by its UId and package (it has the product Sub-agent's code; the notice gives the
+delete the replacement by its UId and package (it has the original Sub-agent's code; the notice gives the
 delete-schema command), then remove the dependency.
 
 When inputs or outputs change, the status changes or a replacement is saved, the answer lists every process

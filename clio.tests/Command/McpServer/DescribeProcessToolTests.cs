@@ -585,6 +585,52 @@ public sealed class DescribeProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The describe contract and its prompt name the five intermediate event blocks a described wait or throw reads back, which of their members are describe-only, and the guide that owns them; the prompt says a wait is never listed among the starts and that an empty timerWait is a timer with no wait of its own that replays unchanged.")]
+	public void DescribeProcess_ShouldDocumentTheIntermediateEventBlocks_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait and messageThrow blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events owns them)",
+			because: "the contract names the five blocks, the members a write does not take back and the guide that owns them");
+		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
+			because: "the prompt says which read-back members to drop before a replay");
+		prompt.Should().Contain("source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -",
+			because: "an empty timerWait read-back must not be mistaken for a broken block or dropped before a replay");
+		prompt.Should().Contain("A wait is not a start: it is never listed in",
+			because: "a wait must not be mistaken for a trigger of the process");
+		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns the five blocks.",
+			because: "the prompt routes the blocks to the guide that owns them");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract and its prompt name the read-only eventSubProcess block of an event sub-process: its nested elements and the flows between them, kept out of the top-level flows; the prompt says an inner flow carries kind, condition and label, and the summary gives only their count and element=<name> gives the block.")]
+	public void DescribeProcess_ShouldDocumentTheEventSubProcessBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a read-only eventSubProcess {elements, flows} (not in flows)",
+			because: "the contract names the block and says its flows are not among the top-level flows");
+		prompt.Should().Contain("An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,",
+			because: "the prompt names the block and the members of a nested element");
+		prompt.Should().Contain("`buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`",
+			because: "the prompt says which nested elements carry a message or signal name");
+		prompt.Should().Contain("between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`",
+			because: "an inner flow reads back kind, the activity-result flag, condition and label as a top-level flow does");
+		prompt.Should().Contain("The summary gives only their count (`nested`); `element=<name>` gives the block.",
+			because: "the summary does not list nested elements, so the prompt says how to read them");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot unless something reads that slot, and that a block with no agent needs files or a Sub-agent.")]
 	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
 		// Arrange
