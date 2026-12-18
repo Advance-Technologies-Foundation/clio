@@ -36,6 +36,8 @@ EXAMPLES
 
 NOTES
     - output is human-readable text, not JSON
+    - titles and descriptions are in the connected user's profile culture, then en-US, then
+      any culture that has a value
     - the report includes whether the column is own or inherited
     - in merged mode, source describes parent-schema inheritance, not package ownership
     - merged mode reports track-changes, localizable-text, and

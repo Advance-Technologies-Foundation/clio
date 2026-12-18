@@ -810,6 +810,7 @@ internal static class ToolContractCatalog {
 	private const string ResolveOnlyFieldName = "resolve-only";
 	private const string SchemaNamePrefixFieldName = "schema-name-prefix";
 	private const string ResolvedCodeFieldName = "resolved-code";
+	private const string TitleFieldName = "title";
 	private const string TitleLocalizationsFieldName = "title-localizations";
 	private const string ToolSucceededDescription = "Whether the tool succeeded.";
 	private const string ApplicationNameFieldName = "application-name";
@@ -5748,6 +5749,7 @@ internal static class ToolContractCatalog {
 			"workplace-type (general, portal, self-service) sets the Type of a created workplace and is carried in its binding; a Portal workplace is what external (portal) users reach. An existing workplace of another type is refused before any write, never retyped. " +
 			"With remove-from-my-applications (default true) the section's existing `My applications` row is moved, so the app appears in one place; otherwise a second placement is added; a move into a non-General (for example portal) workplace is reported in warnings, since internal users then no longer reach the app from `My applications` (pass false to keep it there). " +
 			"A move is refused before any write when no role would see the target workplace (pass roles), or when another package ships the moved row (pass that package as package-name). " +
+			"With remove-from-my-applications, once package-name places no section in `My applications`, its data bindings to that workplace (SysWorkplace) and to role grants on it (SysAdminUnitInWorkplace), which app creation can leave in the package, are dropped from the package so installing it elsewhere no longer brings the shared workplace and its grants; the workplace and the grants stay on the environment. A binding is kept while the package still places a section there, or when it also ships other rows. source-bindings names each binding, dropped or kept, with the reason. " +
 			"An existing workplace another package ships is used but not bound into package-name (a warning names its owner), and a position change for it is refused. " +
 			"Every row is written live and bound into package-name (SysWorkplace_<Workplace>, SysModuleInWorkplace_<SectionCode>, SysAdminUnitInWorkplace_<Workplace>, or the binding that already ships the row), so it transfers with the package. " +
 			"mode chooses the workplace: existing (must exist), new (create; refused when the name is taken, since same-named workplaces compete for bindings), none (leave the section where it is and only report; roles and workplace-type are refused), or omitted (reuse or create). " +
@@ -5859,7 +5861,7 @@ internal static class ToolContractCatalog {
 				Field("ready", BooleanType, "Whether the page reached the ready state."),
 				Field("url", StringType, "The opened address, relative to the environment."),
 				Field("mode", StringType, "edit, add or list."),
-				Field("title", StringType, "The page title."),
+				Field(TitleFieldName, StringType, "The page title."),
 				Field("buttons", ArrayType, "Visible page buttons {name, caption, disabled}, at most 30; buttonsOmitted counts the rest."),
 				Field("fields", ArrayType, "Visible fields {name, type, caption, required, readonly, value, error}, at most 40; fieldsOmitted counts the rest; a password value is never reported."),
 				Field("consoleErrors", ArrayType, "Errors logged while the page loaded: {kind: exception|console|log, text, count, url (path of a failed request)}."),
@@ -6088,6 +6090,9 @@ internal static class ToolContractCatalog {
 			[]);
 	}
 
+	private const string EntityTitleCultureDescription =
+		"Title in the connected user's culture, else en-US, else any culture that has one.";
+
 	private static ToolContractDefinition BuildGetEntitySchemaProperties() {
 		return new ToolContractDefinition(
 			GetEntitySchemaPropertiesTool.GetEntitySchemaPropertiesToolName,
@@ -6119,9 +6124,9 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("name", StringType, "Schema name."),
-				Field("title", StringType, "Schema title."),
+				Field(TitleFieldName, StringType, EntityTitleCultureDescription),
 				Field("virtual", BooleanType, "Whether the entity schema is virtual and has no physical database table."),
-				Field(ColumnsFieldName, ArrayType, "Column metadata.")),
+				Field(ColumnsFieldName, ArrayType, "Column metadata; titles and descriptions follow the same culture rule as title.")),
 			CommonErrorContract,
 			EnvironmentPackageSchemaAliases(),
 			[],
@@ -6170,6 +6175,7 @@ internal static class ToolContractCatalog {
 				]),
 			StructuredResultOutput(
 				Field("column-name", StringType, "Column name."),
+				Field(TitleFieldName, StringType, EntityTitleCultureDescription),
 				Field("type", StringType, "Column type."),
 				Field("source", StringType, "Column source."),
 				Field("usage-type", StringType, "Column usage type as a friendly name (General/Advanced/None), re-usable verbatim as a usage-type write input.")),
@@ -7142,7 +7148,7 @@ internal static class ToolContractCatalog {
 	}
 
 	private static ToolContractAlias TitleParameterAlias() {
-		return Alias(ParameterScope, TitleLocalizationsFieldName, "title", RejectedStatus,
+		return Alias(ParameterScope, TitleLocalizationsFieldName, TitleFieldName, RejectedStatus,
 			$"Prefer '{TitleLocalizationsFieldName}'; legacy scalar 'title' is used only as an en-US fallback for an add.");
 	}
 
@@ -7273,7 +7279,9 @@ internal static class ToolContractCatalog {
 				Field("schema-name", StringType, "Entity schema name."),
 				Field("package-name", StringType, "Package that owns the schema."),
 				Field("package-maintainer", StringType, "Package maintainer."),
-				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any.")),
+				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
+				Field(TitleFieldName, StringType,
+					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. For a culture the object is not translated to, get-entity-schema-properties can return its parent's title instead.")),
 			CommonErrorContract,
 			[],
 			[],
