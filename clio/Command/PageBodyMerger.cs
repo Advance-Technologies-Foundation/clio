@@ -44,10 +44,6 @@ internal static class PageBodyMerger {
 	private static readonly Regex HandlerRequestRegex = new(@"request\s*:\s*[""']([^""']+)[""']",
 		RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexTimeout);
 
-	private static readonly Regex FactoryParametersRegex = new(
-		@"/\*\*SCHEMA_DEPS\*/\s*,[^(]*\((?<parameters>(?>(?:/\*[\s\S]*?\*/|[^)])*))\)",
-		RegexOptions.CultureInvariant | RegexOptions.Compiled, RegexTimeout);
-
 	/// <summary>
 	/// Which side of the append merge a body belongs to, so the full-config rejection message can name the
 	/// correct actor. The corrective advice differs by role: the caller can convert an <see cref="Incoming"/>
@@ -365,9 +361,28 @@ internal static class PageBodyMerger {
 		return content;
 	}
 
+	/// <returns>
+	/// The parameter list of the fragment's <c>define()</c> factory, or <see langword="null"/> when the fragment is not a
+	/// <c>define()</c> call with a function factory.
+	/// </returns>
 	private static string ReadFactoryParameters(string fragment) {
-		Match factory = FactoryParametersRegex.Match(fragment);
-		return factory.Success ? $"({factory.Groups["parameters"].Value})" : null;
+		Script script;
+		try {
+			script = new Parser().ParseScript(fragment);
+		} catch (SyntaxErrorException) {
+			return null;
+		}
+		IFunction factory = script.Body
+			.OfType<ExpressionStatement>()
+			.Select(statement => statement.Expression)
+			.OfType<CallExpression>()
+			.Where(call => call.Callee is Identifier { Name: "define" } && call.Arguments.Count > 0)
+			.Select(call => call.Arguments[^1])
+			.OfType<IFunction>()
+			.FirstOrDefault();
+		return factory is null
+			? null
+			: "(" + string.Join(", ", factory.Params.Select(parameter => fragment[parameter.Start..parameter.End])) + ")";
 	}
 
 	private static string ReplaceImportSection(string body, string marker, string newContent) {

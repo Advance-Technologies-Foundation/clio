@@ -206,13 +206,17 @@ public sealed class PageModuleImportMergerTests {
 			.WithMessage("*fragment*incomplete SCHEMA_ARGS*", because: "the caller needs to know which marker to correct");
 	}
 
-	[TestCase("(sdk)")]
-	[TestCase("(/* a ) in a comment */ sdk)")]
+	[TestCase("function(sdk)")]
+	[TestCase("function(/* a ) in a comment */ sdk)")]
+	[TestCase("/* (note) */ function(sdk)")]
+	[TestCase("(sdk) =>")]
 	[Description("An argument the fragment declares without any SCHEMA_ARGS marker still reaches the page")]
-	public void Merge_ShouldAddTheArgument_WhenTheFragmentDeclaresItWithoutMarkers(string argsSection) {
+	public void Merge_ShouldAddTheArgument_WhenTheFragmentDeclaresItWithoutMarkers(string factory) {
+		// Arrange
+		string fragment = Body(SdkDeps, "(sdk)", NewHandler).Replace("function(sdk)", factory);
+
 		// Act
-		(string deps, string args) = ReadImports(
-			PageBodyMerger.Merge(Body("[]", Args("()")), Body(SdkDeps, argsSection, NewHandler)));
+		(string deps, string args) = ReadImports(PageBodyMerger.Merge(Body("[]", Args("()")), fragment));
 
 		// Assert
 		deps.Should().Be(SdkDeps, because: "the appended handler needs the module");
