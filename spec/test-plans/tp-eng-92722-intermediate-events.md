@@ -75,13 +75,18 @@ the job state when they time out.
 | TC-I-18 | QA round (confirmations), run, gated: removing a `timerWait` a run is parked on is refused with `errorCode` `running-instances-confirmation-required` and saves nothing; with `confirm-running-instances` it lands. Passed on ifw01-8383 (.NET 8, MSSQL) with 1.6.6.279, 2026-12-18 (the refusal named "1 run(s) stopped at it" and "1 run(s) of this process version are still running") |
 | TC-I-19 | QA round (D10), run, gated: a run parked on a never-released `messageWait` that leads straight into a parallel join, which the other branch's formula step has reached, answers `running` with the wait in `waitingOn` and no 'may be parked' warning; the step has a completed row (positive control) and the join has none: a parallel join writes no row until every branch into it has arrived (measured on ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, CrtProcessBuilder 1.6.6.280, in the first version of this case, which expected the opposite). The flipped case: Passed on ifw01-8383 (.NET 8.0.34, MSSQL, core 10.1.38.0) with 1.6.6.281 at 240a992ec, 2026-12-18 |
 | TC-I-20 | QA round (D10), run, gated: a run parked on a never-released `messageWait` whose way out is a plain formula step the other branch also flows into and has passed (the run is then parked on a one-day `timerWait`) answers `running` without the message wait in `waitingOn`, and a warning names it as one the run may be parked on; the shared step has a completed row (positive control). Passed on ifw01-8383 (.NET 8.0.34, MSSQL, core 10.1.38.0) with 1.6.6.281 at 240a992ec, 2026-12-18 |
-| TC-I-21 | final review, run, gated: split -> (`messageWait "X"` -> join) + (`messageThrow "X"` -> join) -> join -> a one-day `timerWait`: the throw releases the wait in the same run, the join has a completed row (positive control), and the run answers `running` with the timer in `waitingOn`, not the wait, and no 'may be parked' warning. TC-I-16, TC-I-18, TC-I-19, TC-I-20 and TC-I-21 cancel the run they leave parked (ProcessEngineService CancelExecution through `call-service`) and assert its SysProcessLog status turns cancelled, instead of relying on the process delete. Passed on ifw01-8383 (.NET 8, MSSQL) with 1.6.6.283, 2026-12-18 |
+| TC-I-21 | final review, run, gated: split -> (`messageWait "X"` -> join) + (`messageThrow "X"` -> join) -> join -> a one-day `timerWait`: the throw releases the wait in the same run, the join has a completed row (positive control), and the run answers `running` with the timer in `waitingOn`, not the wait, and no 'may be parked' warning. TC-I-16, TC-I-18, TC-I-19, TC-I-20 and TC-I-21 cancel the run they leave parked (ProcessEngineService CancelExecution through `call-service`) and assert its SysProcessLog status turns cancelled, instead of relying on the process delete. Passed on ifw01-8383 (.NET 8, MSSQL) with 1.6.6.283 and 1.6.6.284, 2026-12-18 |
+
+**Run with CrtProcessBuilder 1.6.6.284** (ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, archive sha 8f3f32d3,
+SysPackage 1.6.6.284, clio bc7cda883, 2026-12-18, with
+`McpE2E__Sandbox__EventSubProcessProcessCode=UsrIevQaEspFixture`, no other run on the stand): `IntermediateEventsToolE2ETests`
+in full, 33 total, 33 passed, 0 skipped, 0 failed, in 6m46s. This is the current stand evidence for the shipped archive.
 
 **Run with CrtProcessBuilder 1.6.6.283** (ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, archive sha 12613ce8,
 SysPackage 1.6.6.283, clio b42731ab7, 2026-12-18, with
 `McpE2E__Sandbox__EventSubProcessProcessCode=UsrIevQaEspFixture`): `IntermediateEventsToolE2ETests` in full, 33 total,
-33 passed, 0 skipped, 0 failed, in 6m37s, including TC-I-21 and the explicit cancels of parked runs. This is the current
-stand evidence for the shipped archive.
+33 passed, 0 skipped, 0 failed, in 6m37s, including TC-I-21 and the explicit cancels of parked runs. Superseded by the
+1.6.6.284 run.
 
 **Run with CrtProcessBuilder 1.6.6.282** (ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, archive sha c062f7bd,
 SysPackage 1.6.6.282, clio 1fc8506af, 2026-12-18, with
