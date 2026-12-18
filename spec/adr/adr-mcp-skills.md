@@ -11,6 +11,9 @@ and tool routing intact. Do not advertise optional directory reads. The manifest
 Embed an explicit pair of Markdown files from Command/McpServer/Skills in the clio assembly.
 Only a clio release changes these instructions. No directory walk, user profile, network download
 or installation is needed. The first workflow interprets the existing settings health report.
-Do not mirror the separately versioned toolkit or knowledge library. Keep install-toolkit for
+Do not mirror the separately versioned toolkit or knowledge library. An embedded skill is limited
+to a workflow bound to a clio tool contract and released with clio, as this one is bound to
+check-settings-health. General Creatio guidance stays in clio-knowledge, which has its own release
+train; a skill points to get-guidance instead of copying an article. Keep install-toolkit for
 clients without Skills support. Adding another workflow requires reviewing its files and testing
 their manifest. Disable the flag and restart to remove the extension.
