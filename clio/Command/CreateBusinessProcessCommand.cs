@@ -321,9 +321,24 @@ namespace Clio.Command;
 // Raised to 1.6.6.268 by ENG-108506 for the Call Creatio.ai (Sub-agent) element: the `callCreatioAi` element type and its
 // `creatioAi` block. An older server refuses both as undeclared keys, in a message that does not say an update cures it;
 // the literal turns that into the install hint before anything is sent. This cut includes 1.6.6.264 (master bundles it).
+// Raised to 1.6.6.274 by ENG-92722 for the five intermediate events: the timerWait, signalWait, signalThrow,
+// messageWait and messageThrow element types and their blocks. An older server refuses them as undeclared keys or
+// unsupported types, in a message that does not say an update cures it; the literal turns that into the install hint
+// before anything is sent. This cut includes 1.6.6.272 (master bundles it).
+// Raised to 1.6.6.275 by ENG-92722 with modify, which advertises setElement's in-place caption: an older server refuses
+// elementUpdate.caption as an undeclared key, in a message that does not say an update cures it. Create advertises
+// nothing new at 1.6.6.275; it moves so the three process write commands keep one floor and one install hint.
+// Raised to 1.6.6.276 by ENG-92722 for the intermediate-event review fixes (a duplicate message name refused across every level, a dropped record-wait filter reported): an older server saves a second messageWait on a message name an
+// event sub-process already catches, and drops a record wait's filter without saying so.
+// Raised to 1.6.6.277 by ENG-92722 for the review minors: the duplicate message-name refusal counts only the
+// elements the generator turns into a case, so a top-level message start no longer blocks a wait of its name (an
+// older server refuses that wait), and each flow inside an event sub-process reports branchesOnActivityResult.
+// Raised to 1.6.6.278 by ENG-92722 for the timer read-back: a timer with no wait of its own (a stored zero that a
+// script assigns) reads back as an empty timerWait block, which create, addElement and setElement accept; an older
+// server reads it back as a zero wait and then refuses that wait when it is sent back.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.268",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

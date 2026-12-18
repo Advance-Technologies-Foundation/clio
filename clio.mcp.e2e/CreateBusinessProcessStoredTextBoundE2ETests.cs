@@ -35,7 +35,7 @@ public sealed class CreateBusinessProcessStoredTextBoundE2ETests {
 
 	private const string CreateToolName = "create-business-process";
 	private const string DescribeToolName = "describe-business-process";
-	private const string MinimumPackageVersion = "1.6.6.268";
+	private const string MinimumPackageVersion = "1.6.6.278";
 	private const string Subject = "the stored-text length limit";
 	private const string NothingSent = "Nothing was sent";
 

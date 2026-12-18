@@ -51,6 +51,8 @@ clio get-entity-schema-column-properties -e dev --package Custom --schema-name U
 ## Notes
 
 - output is human-readable text, not JSON
+- titles and descriptions are in the connected user's profile culture, then `en-US`, then any
+  culture that has a value; when the profile culture cannot be read, `en-US` is used
 - the report includes whether the column is own or inherited
 - in merged mode, `source` describes parent-schema inheritance, not package ownership
 - merged mode reports `track-changes`, `localizable-text`, and

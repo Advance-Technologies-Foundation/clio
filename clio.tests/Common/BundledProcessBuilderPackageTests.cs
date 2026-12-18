@@ -73,8 +73,13 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>8d3e358d</c>, tagged <c>crtprocessbuilder-1.6.6.269</c>, the
-	/// compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>5338c4c4</c>, the compile-marker
+	/// restamp on <c>feature/ENG-92722-intermediate-events</c>: a SCRIPT cut, the descriptor stamp overlaid on that commit's
+	/// export and committed in the package repository after it). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
+	/// same branch, its descriptor stamp committed as <c>1697466d</c>. 1.6.6.272 was cut at <c>e29c12ff</c> (tagged, the
+	/// compile-marker restamp, whose child <c>753a1008</c> stamps the descriptor); it reached <c>main</c> as the squash
+	/// merge <c>e4c2b13e</c>, which this cut carries. 1.6.6.269 was cut at <c>8d3e358d</c> (tagged
+	/// <c>crtprocessbuilder-1.6.6.269</c>, the compile-marker restamp on <c>feature/ENG-108506-call-creatio-ai-reuse-refactor</c>, whose child <c>21410b76</c> stamps
 	/// the descriptor; the branch carries <c>main</c> at <c>476a997c</c>, the squash merge of 1.6.6.268). 1.6.6.268 was cut
 	/// at <c>fd516058</c> (tagged, the
 	/// descriptor stamp on the branch <c>feature/ENG-108506-call-creatio-ai-element</c>, whose parent <c>9435c3fc</c>
@@ -152,6 +157,36 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.278 carries over 1.6.6.277 is the timer read-back: a catch timer with no wait of its own (a
+	/// stored StartOffset of zero or less, no source, or a blank value - shipped processes store zero and a script
+	/// assigns the offset) reads back as an EMPTY <c>timerWait</c> block, not as a zero wait in seconds. Create and
+	/// addElement accept that empty block (StartOffset 0, with a notice that the timer continues at once unless a
+	/// script assigns the offset), and setElement takes it as no change on such a timer and refuses it on one that has
+	/// a wait. A zero value, a blank member and a unit alone are still refused. No operation is added and no guard
+	/// moves. The create, modify and modify-as-new-version floor moves to 1.6.6.278 with it.</para>
+	/// <para>What 1.6.6.277 carries over 1.6.6.276 is the review minors: the duplicate message-name refusal counts
+	/// only the elements the generator turns into a <c>case</c> (a catch message at any level, a message start inside an
+	/// event sub-process, a custom-signal start), so a top-level message start no longer blocks a wait of its name, and
+	/// each flow inside an event sub-process also carries <c>branchesOnActivityResult</c>, as a top-level flow does. No
+	/// operation is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.277
+	/// with it.</para>
+	/// <para>What 1.6.6.276 carries over 1.6.6.275 is the intermediate-event review fixes: the duplicate message-name
+	/// refusal counts catch messages and message starts at every level, a record wait reports a filter it dropped,
+	/// and describe gives each flow inside an event sub-process its <c>kind</c>, <c>condition</c> and <c>label</c>. No
+	/// operation is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.276
+	/// with it.</para>
+	/// <para>What 1.6.6.275 carries over 1.6.6.274 is one new member on an existing operation and one on describe:
+	/// <c>setElement</c> takes <c>elementUpdate.caption</c> and renames the element in place, and describe reports the
+	/// inside of an event sub-process as the read-only <c>eventSubProcess</c> block, taking its inner flows out of the
+	/// top-level <c>flows</c>. A re-draw also places event sub-process frames below the diagram. No operation is added and
+	/// no guard moves: 13 operations and 6 design-gate call sites, as before. The create, modify and modify-as-new-version
+	/// floor moves to 1.6.6.275 with it.</para>
+	/// <para>What 1.6.6.274 carries over 1.6.6.272 is five new element types and blocks on the existing operations: the
+	/// intermediate events <c>timerWait</c>, <c>signalWait</c>, <c>signalThrow</c>, <c>messageWait</c> and
+	/// <c>messageThrow</c>, reached through create, modify (<c>addElement</c> / <c>setElement</c>; <c>setFilter</c> on a record wait) and
+	/// describe as they were. The request and describe contracts gain the blocks; no operation is added and no guard
+	/// moves: 13 operations and 6 design-gate call sites, as before. The create, modify and modify-as-new-version floor
+	/// moves to 1.6.6.274 with it.</para>
 	/// <para>What 1.6.6.269 carries over 1.6.6.268 is the core-reuse refactor of the same element (crt-process-builder
 	/// #161): Sub-agent eligibility read from core's skill list, a warning when a kept Sub-agent can no longer be called,
 	/// the multi-instance refusal of <c>files</c>, and <c>drift.restamped</c>. No operation is added and no guard moves: 13
@@ -164,8 +199,8 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8435 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the producing commit <c>8d3e358d</c> itself (the script's first step).
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8545 passed, 0 failed, on
+	/// <c>dev-nf</c>, on the producing commit <c>5338c4c4</c> itself (the script's first step).
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -247,7 +282,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"BA461A7FACA200B12DD0EE46EAFD129BF519394FEDC08ACA0C4DE9E3640FB715";
+		"5E65421651C36799B5608FE8C6F19D4769F88508455BEA33644BD4E0CF1C226D";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -275,7 +310,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.272";
+	private const string ExpectedArchiveVersion = "1.6.6.278";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -299,7 +334,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "e29c12fff07bd6ed26c707ec7e754c8264bd9252";
+	private const string ExpectedProducingCommit = "79ff52e05aa68e514622c7748327df77ec7313e9";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -325,7 +360,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797367862000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797523920000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -340,7 +375,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797367733000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797523741000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See
@@ -2075,6 +2110,69 @@ public class BundledProcessBuilderPackageTests {
 			because: "DescribedTimerSchedule declares exactly the members the server's scheduler state emits");
 		JsonWireNames<DescribedTimer>().Should().Contain(writeMembers,
 			because: "every write member reads back in its write shape");
+	}
+
+	[Test]
+	[Description("clio checks the five intermediate-event blocks' keys before sending them, renames an element through setElement's caption, and TYPES the describe blocks, the read-only eventSubProcess included; its create, modify and modify-as-new-version floors are a version number only, so a later cut from a package tree that lacks the intermediate-event sources would satisfy that number while refusing the blocks. This probes the archive for the five build tokens and every block wire name clio sends, each on its NAMED type, and holds the describe DTOs' own JSON names equal to the server's DataMember names.")]
+	public void BundledArchive_ShouldDeclareTheIntermediateEventWireNamesClioReads() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+		string[] blocks = ["timerWait", "signalWait", "signalThrow", "messageWait", "messageThrow"];
+		string[] buildTokens = [
+			"TimerWait = \"timerwait\"", "SignalWait = \"signalwait\"", "SignalThrow = \"signalthrow\"",
+			"MessageWait = \"messagewait\"", "MessageThrow = \"messagethrow\""
+		];
+
+		// Act & Assert
+		foreach (string token in buildTokens) {
+			archive.Should().Contain(token,
+				because: "ManagerMap resolves this build token, and the contracts advertise it in camelCase");
+		}
+		foreach (string block in blocks) {
+			DeclaresMemberOn(archive, "ProcessElementDescriptor", block).Should().BeTrue(
+				because: $"create-business-process and addElement send '{block}' on this member");
+			DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", block).Should().BeTrue(
+				because: $"setElement sends '{block}' on this member; without it the server refuses or drops the update");
+			DeclaresMemberOn(archive, "DescribeProcessElement", block).Should().BeTrue(
+				because: $"DescribedElement reads '{block}' off this member");
+		}
+		DeclaresMemberOn(archive, "ProcessElementUpdateDescriptor", "caption").Should().BeTrue(
+			because: "setElement renames an element through elementUpdate.caption");
+		DeclaresMemberOn(archive, "DescribeProcessElement", "eventSubProcess").Should().BeTrue(
+			because: "DescribedElement.EventSubProcess reads the read-only block off this member");
+		foreach (string member in new[] {
+				"value", "unit", "processParameter", "sourceElement", "sourceElementParameter", "expression" }) {
+			DeclaresMemberOn(archive, "TimerWaitDescriptor", member).Should().BeTrue(
+				because: $"the timerWait key set sends '{member}'");
+		}
+		foreach (string member in new[] { "name", "entity", "on", "changedColumns", "recordId" }) {
+			DeclaresMemberOn(archive, "SignalWaitDescriptor", member).Should().BeTrue(
+				because: $"the signalWait key set sends '{member}'");
+		}
+		DeclaresMemberOn(archive, "IntermediateEventNameDescriptor", "name").Should().BeTrue(
+			because: "the signalThrow, messageWait and messageThrow key set sends 'name'");
+		// Read off the DTOs' own [JsonPropertyName]s, not a hand copy: a misspelt name would push the value into the
+		// overflow bag, where it still round-trips to the caller while the typed property stays null.
+		JsonWireNames<DescribedTimerWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeTimerWaitInfo"),
+			because: "DescribedTimerWait declares exactly the members the server's DescribeTimerWaitInfo emits");
+		JsonWireNames<DescribedSignalWait>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeSignalWaitInfo"),
+			because: "DescribedSignalWait declares exactly the members the server's DescribeSignalWaitInfo emits");
+		JsonWireNames<DescribedIntermediateEventName>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeIntermediateEventNameInfo"),
+			because: "DescribedIntermediateEventName declares exactly the members the server's name block emits");
+		JsonWireNames<DescribedEventSubProcess>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeEventSubProcessInfo"),
+			because: "DescribedEventSubProcess declares exactly the members the server's DescribeEventSubProcessInfo emits");
+		JsonWireNames<DescribedNestedElement>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedElement"),
+			because: "DescribedNestedElement declares exactly the members the server's DescribeNestedElement emits");
+		JsonWireNames<DescribedNestedFlow>().Should().BeEquivalentTo(
+			BundledProcessBuilderSource.DataMemberNames(archive, "DescribeNestedFlow"),
+			because: "DescribedNestedFlow declares exactly the members the server's DescribeNestedFlow emits");
+		JsonWireNames<DescribedNestedFlow>().Should().Contain(["kind", "condition", "branchesOnActivityResult", "label"],
+			because: "an inner flow reads back its kind, condition, activity-result flag and label as a top-level flow does");
 	}
 
 	// The [JsonPropertyName] of every property of a describe DTO; the [JsonExtensionData] bag has none.

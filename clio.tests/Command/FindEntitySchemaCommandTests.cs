@@ -393,6 +393,72 @@ internal class FindEntitySchemaCommandTests : BaseCommandTests<FindEntitySchemaO
 			&& !message.Contains("is an invalid start of a value")));
 	}
 
+	[Test]
+	[Description("FindSchemas reads each layer's own title in the same localized SysSchema request.")]
+	public void FindSchemas_ShouldReturnEachLayersTitle_WhenObjectHasSeveralLayers() {
+		// Arrange
+		List<string> requests = [];
+		_applicationClient
+			.ExecutePostRequest("http://localhost/select", Arg.Do<string>(request => requests.Add(request)))
+			.Returns(BuildSuccessJson([
+				new FindSchemaRow("Contact", "aaa", "CrtCoreBase", "Creatio", "BaseEntity", "Контакт"),
+				new FindSchemaRow("Contact", "bbb", "UsrApp", "Advance", "Contact", "Клієнт")
+			]));
+
+		// Act
+		IReadOnlyList<EntitySchemaSearchResult> results = _command.FindSchemas(new() { SchemaName = "Contact" });
+
+		// Assert
+		results.Select(result => result.Title).Should().Equal(["Контакт", "Клієнт"],
+			because: "a replacing layer can carry a title of its own");
+		requests.Should().ContainSingle(because: "the title must not cost a second request");
+		using JsonDocument request = JsonDocument.Parse(requests[0]);
+		request.RootElement.GetProperty("useLocalization").GetBoolean().Should().BeTrue(
+			because: "without it DataService answers in the site default culture, not the user's");
+		request.RootElement.GetProperty("columns").GetProperty("items").TryGetProperty("Caption", out _)
+			.Should().BeTrue(because: "the title is the SysSchema caption");
+	}
+
+	[TestCase(null)]
+	[TestCase("")]
+	[TestCase("  ")]
+	[Description("FindSchemas reports no title, and never the schema name, when the site stores none.")]
+	public void FindSchemas_ShouldReturnNullTitle_WhenCaptionIsBlank(string caption) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest("http://localhost/select", Arg.Any<string>())
+			.Returns(BuildSuccessJson([
+				new FindSchemaRow("UsrTask", "aaa", "UsrTaskApp", "Advance", "BaseEntity", caption)
+			]));
+
+		// Act
+		IReadOnlyList<EntitySchemaSearchResult> results = _command.FindSchemas(new() { SchemaName = "UsrTask" });
+
+		// Assert
+		results.Single().Title.Should().BeNull(
+			because: "a caller must be able to tell a missing title from the schema name");
+	}
+
+	[TestCase("BaseEntity", " | Parent: BaseEntity")]
+	[TestCase("", "")]
+	[Description("Execute prints the title as the last segment, with and without a parent.")]
+	public void Execute_ShouldAppendTitle_WhenSchemaHasTitle(string parent, string parentSegment) {
+		// Arrange
+		_applicationClient
+			.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>())
+			.Returns(BuildSuccessJson([
+				new FindSchemaRow("UsrTask", "aaa", "UsrTaskApp", "Advance", parent, "Task")
+			]));
+
+		// Act
+		int exitCode = _command.Execute(new() { SchemaName = "UsrTask" });
+
+		// Assert
+		exitCode.Should().Be(0, because: "a match is a success");
+		string expected = $"Schema: UsrTask | Package: UsrTaskApp | Maintainer: Advance{parentSegment} | Title: Task";
+		_logger.Received(1).WriteInfo(expected);
+	}
+
 	private static string BuildSuccessJson(IEnumerable<FindSchemaRow> rows) {
 		object response = new {
 			success = true,
@@ -411,6 +477,8 @@ internal class FindEntitySchemaCommandTests : BaseCommandTests<FindEntitySchemaO
 		[property: System.Text.Json.Serialization.JsonPropertyName("PackageMaintainer")]
 		string PackageMaintainer,
 		[property: System.Text.Json.Serialization.JsonPropertyName("ParentSchemaName")]
-		string ParentSchemaName
+		string ParentSchemaName,
+		[property: System.Text.Json.Serialization.JsonPropertyName("Caption")]
+		string Caption = null
 	);
 }

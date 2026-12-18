@@ -64,9 +64,11 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 				 moves the section's `My applications` placement into it (remove-from-my-applications, default true;
 				 otherwise adds a placement; a move no role would see is refused, so pass roles), grants each role
 				 (SysAdminUnitInWorkplace), and ships every row as a data binding of package-name so it transfers
-				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. Returns ids, what
-				 changed (created/moved/granted/already-...), binding names, warnings and section-workplaces (where
-				 the section is now). mode: existing (must exist), new (create; refused if the name is taken by a
+				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. After a move, once
+				 package-name places nothing in `My applications`, its bindings to that workplace and its role
+				 grants leave the package (the rows stay); source-bindings names each, dropped or kept, and why.
+				 Returns ids, what changed (created/moved/granted/already-...), binding names, warnings and
+				 section-workplaces (where the section is now). mode: existing (must exist), new (create; refused if the name is taken by a
 				 workplace package-name does not ship), none (write nothing, only report), omitted (reuse or
 				 create). workplace-type (general|portal|self-service) sets the type of a created workplace;
 				 a portal for external users needs portal. An existing workplace of another type is refused,
@@ -124,6 +126,7 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 			Roles = result.Roles,
 			Warnings = result.Warnings.Count == 0 ? null : result.Warnings,
 			SectionWorkplaces = result.SectionWorkplaces,
+			SourceBindings = result.SourceBindings is { Count: > 0 } ? result.SourceBindings : null,
 			NextStep = result.NextStep
 		};
 
@@ -228,6 +231,14 @@ public sealed record PlaceSectionInWorkplaceResponse {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<WorkplaceLocation> SectionWorkplaces { get; init; }
 
+	/// <summary>
+	/// After a move out of My applications: each binding of package-name to My applications or to a role grant on it,
+	/// dropped from the package or kept, with the reason.
+	/// </summary>
+	[JsonPropertyName("source-bindings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<WorkplacePlacementSourceBinding> SourceBindings { get; init; }
+
 	/// <summary>What to tell the user after a success.</summary>
 	[JsonPropertyName("next-step")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -246,7 +257,7 @@ public sealed record PlaceSectionInWorkplaceResponse {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public bool? WritesStarted { get; init; }
 
-	/// <summary>After a failure past the first write: every row upsert and binding creation started, the failing one included.</summary>
+	/// <summary>After a failure past the first write: every row upsert, binding creation and binding drop started, the failing one included.</summary>
 	[JsonPropertyName("written")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public IReadOnlyList<WorkplacePlacementWrite> Written { get; init; }
