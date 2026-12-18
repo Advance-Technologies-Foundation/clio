@@ -33,8 +33,9 @@ CanDevelopAISkills operation is missing: only users who have it can select the S
 element, while a process that already calls it still runs it, unless the process runs with the permissions of
 a user without it (that call ends InactiveIntent). Nothing is compiled and the site does not restart.
 The connected user needs CanManageSolution. A user who may not read system settings (usually one who is
-not a system administrator) cannot pass the package check, which reads the Maintainer system setting: the
-command is refused with that cause before anything is saved.
+not a system administrator) cannot pass the code-prefix and package checks, which read the
+SchemaNamePrefix and Maintainer system settings: the command is refused with that cause before
+anything is saved.
 
 Prints JSON: success, sub-agent (code, uid, package, caption, status, mode, inputs, outputs), notices, error.
 Exit code 0 when the Sub-agent was created; 1 otherwise.

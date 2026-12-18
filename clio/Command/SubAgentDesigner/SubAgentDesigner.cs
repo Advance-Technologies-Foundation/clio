@@ -566,7 +566,14 @@ public sealed class SubAgentDesigner(
 	}
 
 	private string CheckPrefix(string code) {
-		string prefix = prefixReader.Read();
+		string prefix;
+		try {
+			prefix = prefixReader.Read();
+		} catch (InvalidOperationException) {
+			// The reader's own text ends in "Retry the call", which misleads a user who may not read system settings.
+			return SubAgentPackages.Unchecked($"whether the code '{code}' starts with the environment's schema-name prefix",
+				"the SchemaNamePrefix system setting could not be read");
+		}
 		// The platform compares the prefix case-sensitively.
 		return string.IsNullOrEmpty(prefix) || code.StartsWith(prefix, StringComparison.Ordinal)
 			? null

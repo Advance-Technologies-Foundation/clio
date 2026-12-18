@@ -1089,6 +1089,27 @@ public sealed class SubAgentDesignerTests {
 	}
 
 	[Test]
+	[Description("A create by a user who may not read the SchemaNamePrefix setting is refused with the rights it needs, not told to retry.")]
+	public void Create_Should_Name_The_Needed_Rights_When_The_Prefix_Setting_Cannot_Be_Read() {
+		// Arrange
+		_prefix.Read().Throws(new InvalidOperationException(
+			"The SchemaNamePrefix system setting could not be read, so the prefix rule Studio applies cannot be checked; nothing was saved. Retry the call."));
+
+		// Act
+		SubAgentResult result = _sut.Create(CreateArgs());
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the code prefix cannot be checked");
+		result.Error.Should().Contain("the SchemaNamePrefix system setting could not be read",
+				because: "the refusal names the setting it could not read")
+			.And.Contain("run it as a system administrator", because: "a permission refusal is the usual cause for a non-administrator")
+			.And.Contain("otherwise repeat the call", because: "a transport failure is not mistaken for missing rights")
+			.And.Contain("Nothing was saved", because: "the refusal comes before any write")
+			.And.NotContain("Retry the call.", because: "a bare retry does not help a user who lacks the right");
+		_client.DidNotReceiveWithAnyArgs().CreateNewSchema(default, default, default);
+	}
+
+	[Test]
 	[Description("A change by a user who may not read the Maintainer setting is refused with the rights it needs, before GetSchema writes a rights row.")]
 	public void Modify_Should_Name_The_Needed_Rights_When_The_Maintainer_Setting_Cannot_Be_Read() {
 		// Arrange

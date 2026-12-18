@@ -78,7 +78,7 @@ A read of the Sub-agent tables (`CopilotIntent`) can be refused while another Su
 the refusal says so, and the call can be repeated a few seconds later.
 
 Exit code 0 when the Sub-agent was created; 1 otherwise. The connected user needs `CanManageSolution`. A user who may not read system settings (usually one who
-is not a system administrator) cannot pass the package check, which reads the `Maintainer` system setting:
+is not a system administrator) cannot pass the code-prefix and package checks, which read the `SchemaNamePrefix` and `Maintainer` system settings:
 the command is refused with that cause before anything is saved.
 
 MCP: `create-sub-agent` (long tail: `clio-run`, contract from `get-tool-contract`).
