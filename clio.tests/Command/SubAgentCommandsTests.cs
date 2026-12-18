@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Clio.Command;
 using Clio.Command.SubAgentDesigner;
@@ -93,11 +94,11 @@ internal sealed class SubAgentCommandsTests : BaseCommandTests<CreateSubAgentOpt
 	}
 
 	[Test]
-	[Description("get-sub-agent maps the code and the list filters onto the reader's arguments, prints the answer and exits 0 on success.")]
+	[Description("get-sub-agent maps the code and the list filters onto the reader's arguments, waits for the whole callers scan, prints the answer and exits 0 on success.")]
 	public void GetSubAgent_Should_Map_Options_And_Print_The_Answer() {
 		// Arrange
 		GetSubAgentCommand command = Container.GetRequiredService<GetSubAgentCommand>();
-		_reader.Get(Arg.Any<GetSubAgentArgs>()).Returns(new SubAgentReadResult(true,
+		_reader.Get(Arg.Any<GetSubAgentArgs>(), Arg.Any<TimeSpan?>()).Returns(new SubAgentReadResult(true,
 			SubAgents: [new SubAgentSummary("UsrX", "X", "Active", "Custom", true, "D")]));
 		var options = new GetSubAgentOptions {
 			Environment = "dev", Search = "address", PackageName = "Custom", Status = "Active"
@@ -109,7 +110,8 @@ internal sealed class SubAgentCommandsTests : BaseCommandTests<CreateSubAgentOpt
 		// Assert
 		exitCode.Should().Be(0, because: "the list was read");
 		_reader.Received(1).Get(Arg.Is<GetSubAgentArgs>(args => args.EnvironmentName == "dev" && args.Code == null
-			&& args.Search == "address" && args.PackageName == "Custom" && args.Status == "Active"));
+			&& args.Search == "address" && args.PackageName == "Custom" && args.Status == "Active"),
+			Arg.Is<TimeSpan?>(budget => budget == null));
 		_logger.Received(1).WriteLine(Arg.Is<string>(text => text.Contains("\"sub-agents\"") && text.Contains("UsrX")));
 	}
 
@@ -118,7 +120,7 @@ internal sealed class SubAgentCommandsTests : BaseCommandTests<CreateSubAgentOpt
 	public void GetSubAgent_Should_Print_A_Failure_And_Exit_1() {
 		// Arrange
 		GetSubAgentCommand command = Container.GetRequiredService<GetSubAgentCommand>();
-		_reader.Get(Arg.Any<GetSubAgentArgs>()).Returns(_ => throw new System.Threading.Tasks.TaskCanceledException("timed out"));
+		_reader.Get(Arg.Any<GetSubAgentArgs>(), Arg.Any<TimeSpan?>()).Returns(_ => throw new System.Threading.Tasks.TaskCanceledException("timed out"));
 
 		// Act
 		int exitCode = command.Execute(new GetSubAgentOptions { Environment = "dev", Code = "UsrX" });

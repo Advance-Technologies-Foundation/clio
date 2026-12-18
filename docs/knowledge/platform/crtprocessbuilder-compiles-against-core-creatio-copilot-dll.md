@@ -23,7 +23,7 @@ That adds no floor:
   sets `element.IsIgnoreErrors` directly, a core member that arrived in 8.3.2.3590 (see
   `spec/adr/adr-eng-92710-call-web-service-element.md`, D6). Every core that compiles 1.6.6.152 or later already
   ships `Creatio.Copilot.dll`.
-- The `[RequiresPackage]` floor of 1.6.6.268 on create/modify/modify-as-new-version does not decide which stands
+- The `[RequiresPackage]` floor on create/modify/modify-as-new-version (1.6.6.278 since ENG-92722) does not decide which stands
   are asked to update: convergence already refuses every environment behind the bundled archive, whatever the floor
   says (see `docs/knowledge/Common/a-presence-only-requirespackage-still-takes-a-convergence-refusal.md`).
 

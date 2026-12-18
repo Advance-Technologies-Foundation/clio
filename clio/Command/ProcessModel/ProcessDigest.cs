@@ -404,6 +404,11 @@ internal static class ProcessDigest {
 			&& !string.Equals(element.Caption, element.Name, StringComparison.Ordinal)) {
 			entry["caption"] = element.Caption;
 		}
+		// An event sub-process's inside is one number here, kept in every summary tier: without it the frame reads as
+		// empty, which is how an agent concluded the sub-process did nothing. element=<name> returns the nested block.
+		if (element.EventSubProcess?.Elements is { Count: > 0 } nested) {
+			entry["nested"] = nested.Count;
+		}
 		return entry;
 	}
 

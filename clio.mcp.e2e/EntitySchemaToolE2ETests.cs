@@ -39,6 +39,7 @@ namespace Clio.Mcp.E2E;
 public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 	private const string CurrentDateTimeSystemValueUId = "d7c295d3-3146-4ee1-ac49-3a7bd0edc45d";
 	private const string TextDefaultSettingCode = "UsrEntitySchemaE2EDefaultText";
+	private const string DecimalDefaultSettingCode = "UsrEntitySchemaE2EDefaultDecimal";
 	private const string CreateToolName = CreateEntitySchemaTool.CreateEntitySchemaToolName;
 	private const string CreateLookupToolName = CreateLookupTool.CreateLookupToolName;
 	private const string UpdateToolName = UpdateEntitySchemaTool.UpdateEntitySchemaToolName;
@@ -937,6 +938,40 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Category("McpE2E.Sandbox")]
+	[TestCase("Decimal2", "Float", "UsrRate")]
+	[TestCase("Currency2", "Currency2", "UsrAmount")]
+	[Description("Applies a decimal system setting as the default of decimal and currency columns and verifies the setting code and the column type on readback.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Modify entity schema column applies a decimal setting default to numeric columns")]
+	[AllureDescription("Creates a sandbox entity schema through the real MCP server, adds a numeric column whose default comes from a decimal system setting, and verifies the readback keeps the column type and exposes the setting code.")]
+	public async Task ModifyEntitySchemaColumn_Should_Apply_Decimal_Setting_Default_To_Numeric_Column(
+		string columnType, string readBackType, string columnName) {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+
+		// Act
+		CommandExecutionEnvelope addResult = await ActAddColumnWithDecimalSettingDefaultAsync(
+			arrangeContext, columnName, columnType);
+		EntitySchemaColumnPropertiesInfo columnProperties = await ActGetColumnPropertiesAsync(arrangeContext, columnName);
+
+		// Assert
+		AssertCommandSucceeded(addResult,
+			$"modify-entity-schema-column should accept a decimal setting as the default of a {columnType} column");
+		AssertIncludesInfoMessage(addResult,
+			"successful structured settings mutations should emit progress output");
+		columnProperties.Type.Should().Be(readBackType,
+			because: "taking the default from a setting should not change the column type");
+		columnProperties.DefaultValueConfig.Should().NotBeNull(
+			because: "the saved settings default should be returned on readback");
+		columnProperties.DefaultValueConfig!.Source.Should().Be("Settings",
+			because: "the default should be saved as a settings default");
+		columnProperties.DefaultValueConfig.ResolvedValueSource.Should().Be(DecimalDefaultSettingCode,
+			because: "the saved default should point at the requested setting");
+	}
+
+	[Category("McpE2E.Sandbox")]
 	[Test]
 	[Description("Applies a Sequence default with a masked value 'LN-{0}' through modify-entity-schema-column and verifies the static prefix (LN-) is persisted and read back instead of being silently dropped (ENG-93375).")]
 	[AllureTag(CreateToolName)]
@@ -1633,10 +1668,10 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Returns structured schema search results that already include package-name for follow-up MCP calls.")]
+	[Description("Returns structured schema search results that already include package-name and title for follow-up MCP calls.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema returns structured package ownership")]
-	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, and schema-name fields so agents do not need a follow-up list-packages call.")]
+	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, schema-name, and title fields so agents do not need a follow-up list-packages call.")]
 	public async Task FindEntitySchema_Should_Return_Structured_Package_Ownership() {
 		// Arrange
 		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
@@ -1659,6 +1694,44 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& !string.IsNullOrWhiteSpace(result.PackageName)
 				&& result.PackageMaintainer != null,
 			because: "find-entity-schema should return package-name and package-maintainer directly so callers can chain follow-up MCP requests without list-packages");
+		results.Should().Contain(result =>
+				string.Equals(result.SchemaName, "Contact", StringComparison.OrdinalIgnoreCase)
+				&& !string.IsNullOrWhiteSpace(result.Title),
+			because: "the search must return the object's title, so callers do not need get-entity-schema-properties for it");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("The search and both properties tools read titles in the same culture over the real MCP server.")]
+	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Entity schema tools agree on titles")]
+	[AllureDescription("Reads the Contact title with find-entity-schema and get-entity-schema-properties, and the Contact.Name column title with both properties tools, each for the CrtCoreBase layer, and verifies that the titles are equal.")]
+	public async Task EntitySchemaTools_ShouldReturnTheSameTitle_WhenReadingOneLayer() {
+		// Arrange
+		const string packageName = "CrtCoreBase";
+		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
+		CancellationToken cancellationToken = arrangeContext.CancellationTokenSource.Token;
+
+		// Act
+		EntitySchemaSearchResult[] layers = EntitySchemaStructuredResultParser.Extract<EntitySchemaSearchResult[]>(
+			await CallFindEntitySchemaAsync(arrangeContext.Session, arrangeContext.EnvironmentName,
+				schemaName: "Contact", cancellationToken: cancellationToken));
+		EntitySchemaPropertiesInfo schema = EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+			await CallGetSchemaPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+				"Contact", cancellationToken));
+		EntitySchemaColumnPropertiesInfo column =
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaColumnPropertiesInfo>(
+				await CallGetColumnPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+					"Contact", "Name", cancellationToken));
+
+		// Assert
+		schema.Title.Should().NotBeNullOrWhiteSpace(because: "Contact has a title on every Creatio site");
+		layers.Single(layer => layer.PackageName == packageName).Title.Should().Be(schema.Title,
+			because: "both tools must answer in the connected user's culture");
+		column.Title.Should().Be(schema.Columns!.Single(candidate => candidate.Name == "Name").Title,
+			because: "the column tool must use the same culture as the schema tool");
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -1808,11 +1881,19 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		await AddPackageAsync(settings, workspacePath, packageName, cancellationToken);
 		await PushWorkspaceAsync(settings, workspacePath, environmentName, packageName, cancellationToken);
 		await ClioCliCommandRunner.WaitForEnvironmentRecoveryAsync(settings, environmentName, cancellationToken);
-		await EnsureTextSysSettingAsync(
+		await EnsureSysSettingAsync(
 			settings,
 			environmentName,
 			TextDefaultSettingCode,
 			"Entity schema MCP E2E default",
+			"Text",
+			cancellationToken);
+		await EnsureSysSettingAsync(
+			settings,
+			environmentName,
+			DecimalDefaultSettingCode,
+			"1.5",
+			"Decimal",
 			cancellationToken);
 
 		_sharedRootDirectory = rootDirectory;
@@ -2009,6 +2090,26 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				type: "Text",
 				titleLocalizations: BuildLocalizations("Title"),
 				defaultValueConfig: BuildSettingsDefaultValueConfig(TextDefaultSettingCode));
+			return McpCommandExecutionParser.Extract(callResult);
+		});
+	}
+
+	private static async Task<CommandExecutionEnvelope> ActAddColumnWithDecimalSettingDefaultAsync(
+		EntitySchemaArrangeContext arrangeContext,
+		string columnName,
+		string columnType) {
+		return await AllureApi.Step("Act by invoking modify-entity-schema-column through MCP for a decimal setting default", async () => {
+			CallToolResult callResult = await CallModifyEntitySchemaColumnAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				"add",
+				columnName,
+				arrangeContext.CancellationTokenSource.Token,
+				type: columnType,
+				titleLocalizations: BuildLocalizations(columnName),
+				defaultValueConfig: BuildSettingsDefaultValueConfig(DecimalDefaultSettingCode));
 			return McpCommandExecutionParser.Extract(callResult);
 		});
 	}
@@ -2879,15 +2980,16 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			cancellationToken: cancellationToken);
 	}
 
-	private static async Task EnsureTextSysSettingAsync(
+	private static async Task EnsureSysSettingAsync(
 		McpE2ESettings settings,
 		string environmentName,
 		string code,
 		string value,
+		string valueTypeName,
 		CancellationToken cancellationToken) {
 		await ClioCliCommandRunner.RunAndAssertSuccessAsync(
 			settings,
-			["set-syssetting", code, value, "Text", "-e", environmentName],
+			["set-syssetting", code, value, valueTypeName, "-e", environmentName],
 			cancellationToken: cancellationToken);
 	}
 
