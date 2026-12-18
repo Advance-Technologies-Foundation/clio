@@ -94,4 +94,22 @@ public sealed class McpResultEncodingTests {
 		wire.Should().Contain("\u041a\u043e\u043d\u0442\u0430\u043a\u0442",
 			because: "a non-English caption is not turned into \\uXXXX and then doubled by the outer encoding");
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The MCP serializer leaves a null member out of a tool result. SDK 2.4 writes null properties by default, so without the WhenWritingNull override every tool result would gain a \"name\": null pair for each unset member - a wire change for every caller and more text the agent pays for.")]
+	public void McpSerializerOptions_Should_OmitNullMembers_FromTheResult() {
+		// Arrange
+		JsonSerializerOptions options = Clio.BindingsModule.CreateMcpSerializerOptions();
+
+		// Act
+		string json = JsonSerializer.Serialize(new { present = "kept", absent = (string?)null }, options);
+
+		// Assert
+		using JsonDocument document = JsonDocument.Parse(json);
+		document.RootElement.TryGetProperty("absent", out _).Should().BeFalse(
+			because: "a null member is omitted, which keeps clio's compact tool result contract on SDK 2.4");
+		document.RootElement.GetProperty("present").GetString().Should().Be("kept",
+			because: "only null members are left out; a member with a value is still written");
+	}
 }
