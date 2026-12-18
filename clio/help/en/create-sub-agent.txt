@@ -6,7 +6,7 @@ Usage:
        --description <text> [--status Active|InDevelopment|Deactivated] [--inputs <json>] [--outputs <json>]
        [--culture <culture>] -e <environment>
 
---package-name  Required. Existing writable package, e.g. Custom. A Creatio-maintained package is refused.
+--package-name  Required. Existing writable package, e.g. Custom. A read-only package (Creatio's or another vendor's) is refused.
 --code          Required. Code with the schema-name prefix (case-sensitive), e.g. UsrAddressSplitter; a letter,
                 then letters, digits or _, at most 41 characters. No schema may use it, in any package.
 --caption       Required. Title in the Call Creatio.ai element's Sub-agent list; at most 250 characters.
@@ -32,7 +32,9 @@ break the element's Sub-agent list for every user. InDevelopment is saved with a
 CanDevelopAISkills operation is missing: only users who have it can select the Sub-agent in the Call Creatio.ai
 element, while a process that already calls it still runs it, unless the process runs with the permissions of
 a user without it (that call ends InactiveIntent). Nothing is compiled and the site does not restart.
-The connected user needs CanManageSolution.
+The connected user needs CanManageSolution. A user who may not read system settings (usually one who is
+not a system administrator) cannot pass the package check, which reads the Maintainer system setting: the
+command is refused with that cause before anything is saved.
 
 Prints JSON: success, sub-agent (code, uid, package, caption, status, mode, inputs, outputs), notices, error.
 Exit code 0 when the Sub-agent was created; 1 otherwise.

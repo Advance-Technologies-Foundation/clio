@@ -13,7 +13,7 @@ clio create-sub-agent -e dev --package-name Custom --code UsrAddressSplitter --c
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `--package-name` | Yes | Existing writable package, e.g. `Custom`. A Creatio-maintained package is refused. |
+| `--package-name` | Yes | Existing writable package, e.g. `Custom`. A read-only package (Creatio's or another vendor's) is refused. |
 | `--code` | Yes | Code with the environment's schema-name prefix (case-sensitive): a letter, then letters, digits or `_`, at most 41 characters. No schema may use it, in any package and of any type. |
 | `--caption` | Yes | Title in the element's Sub-agent list. |
 | `--prompt` | Yes | Instructions the model follows; an input is referenced as `[#Name#]`. |
@@ -77,7 +77,9 @@ into every culture anyway.
 A read of the Sub-agent tables (`CopilotIntent`) can be refused while another Sub-agent is being saved;
 the refusal says so, and the call can be repeated a few seconds later.
 
-Exit code 0 when the Sub-agent was created; 1 otherwise. The connected user needs `CanManageSolution`.
+Exit code 0 when the Sub-agent was created; 1 otherwise. The connected user needs `CanManageSolution`. A user who may not read system settings (usually one who
+is not a system administrator) cannot pass the package check, which reads the `Maintainer` system setting:
+the command is refused with that cause before anything is saved.
 
 MCP: `create-sub-agent` (long tail: `clio-run`, contract from `get-tool-contract`).
 Related: [`modify-sub-agent`](modify-sub-agent.md).

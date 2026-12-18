@@ -25,8 +25,8 @@ public interface ISubAgentDesigner {
 
 	/// <summary>
 	/// Changes a Sub-agent: the stored design schema is read, the fields sent are merged into it, and the whole schema
-	/// is saved. A Sub-agent in a Creatio-maintained package is changed through a replacement in the writable package
-	/// the request names, as the Sub-agent page does.
+	/// is saved. A Sub-agent in a read-only package (Creatio's or another vendor's) is changed through a replacement in
+	/// the writable package the request names, as the Sub-agent page does.
 	/// </summary>
 	/// <param name="args">What to change.</param>
 	/// <returns>The Sub-agent as it reads back, the replacement and the callers when they apply, or why nothing changed.</returns>
@@ -98,8 +98,13 @@ public sealed class SubAgentDesigner(
 		if (prefixError is not null) {
 			return Refused(prefixError);
 		}
+		(string systemMaintainer, string maintainerFailure) = editability.TryReadSystemMaintainer();
+		if (maintainerFailure is not null) {
+			return Refused(SubAgentPackages.Unchecked(
+				$"whether package '{args.PackageName.Trim()}' can receive the Sub-agent", maintainerFailure));
+		}
 		(PackageRow package, string packageError) = WritablePackage(args.PackageName, "receive the Sub-agent",
-			editability.ReadSystemMaintainer());
+			systemMaintainer);
 		if (packageError is not null) {
 			return Refused(packageError);
 		}
@@ -296,7 +301,11 @@ public sealed class SubAgentDesigner(
 	/// </summary>
 	private (PackageRow Target, SchemaRow Replacement, string Error) ResolveTarget(string packageName, SchemaRow root,
 		IReadOnlyList<SchemaRow> rows) {
-		string systemMaintainer = editability.ReadSystemMaintainer();
+		(string systemMaintainer, string maintainerFailure) = editability.TryReadSystemMaintainer();
+		if (maintainerFailure is not null) {
+			return (null, null, SubAgentPackages.Unchecked(
+				$"whether the Sub-agent '{root.Name}' in package '{root.PackageName}' can be changed", maintainerFailure));
+		}
 		bool rootWritable = editability.Evaluate(root.PackageName, root.PackageMaintainer,
 			root.PackageInstallType ?? PackageEditabilityCheck.UnknownInstallType, systemMaintainer).IsEditable;
 		if (rootWritable) {
@@ -304,12 +313,13 @@ public sealed class SubAgentDesigner(
 				&& !string.Equals(packageName.Trim(), root.PackageName, StringComparison.OrdinalIgnoreCase);
 			return otherPackage
 				? (null, null, $"The Sub-agent '{root.Name}' is in package '{root.PackageName}' and is changed there; "
-					+ "package-name is only for a Sub-agent in a Creatio-maintained package. Leave it out.")
+					+ "package-name is only for a Sub-agent in a read-only package. Leave it out.")
 				: (null, null, null);
 		}
 		if (string.IsNullOrWhiteSpace(packageName)) {
-			return (null, null, $"The Sub-agent '{root.Name}' is in the Creatio-maintained package "
-				+ $"'{root.PackageName}'. It is changed, as on the Sub-agent page, through a replacement in a "
+			return (null, null, $"The Sub-agent '{root.Name}' is in "
+				+ $"{SubAgentPackages.ReadOnlyPackage(root.PackageName, root.PackageMaintainer)}. It is changed, as on the "
+				+ "Sub-agent page, through a replacement in a "
 				+ "writable package: pass package-name. Every process that calls it then runs the replacement.");
 		}
 		(PackageRow target, string packageError) = WritablePackage(packageName, "receive the replacement",
@@ -403,9 +413,9 @@ public sealed class SubAgentDesigner(
 		string undo = change.OtherReplacements.Count > 0
 			? "To drop this change (processes then run the replacement in "
 				+ string.Join(", ", change.OtherReplacements.Select(row => $"'{row.PackageName}'"))
-				+ ", not the product Sub-agent)"
-			: "To return to the product Sub-agent";
-		notices.Add($"{dependencyNotice} {undo}, delete the replacement by its UId and package, since it has the product "
+				+ $", not the original in '{change.Root.PackageName}')"
+			: $"To return to the original Sub-agent in '{change.Root.PackageName}'";
+		notices.Add($"{dependencyNotice} {undo}, delete the replacement by its UId and package, since it has the original "
 			+ $"Sub-agent's code: delete-schema {change.Root.Name} --remote --schema-uid {change.SavedUId:D} --package-name "
 			+ $"{change.Target.Name} -e <environment>. A dependency stays until it is removed with "
 			+ "remove-package-dependency.");
@@ -515,7 +525,7 @@ public sealed class SubAgentDesigner(
 			reasons.Add($"its status changed from {change.StoredStatus?.Name ?? "unknown"} to {change.FinalStatus.Name}");
 		}
 		if (change.Target is not null) {
-			reasons.Add("every process that calls the product Sub-agent now runs the replacement");
+			reasons.Add("every process that calls the original Sub-agent now runs the replacement");
 		}
 		if (change.SignatureChanged) {
 			reasons.Add("its inputs or outputs changed, so the Call Creatio.ai elements that call it are out of sync");
