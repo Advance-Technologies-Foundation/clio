@@ -642,9 +642,12 @@ internal sealed class WorkplacePlacementService(
 
 	private static string DescribeUnbindableRole(AdminUnitRecord role, UnboundRole unbound, string packageName) {
 		if (unbound.OtherPackages.Count > 0) {
-			return $"Role {DescribeRole(role)} is bound only in package(s) '{string.Join("', '", unbound.OtherPackages)}', " +
+			string mayBind = unbound.MayBindPackages.Count > 0
+				? $" Package(s) '{string.Join("', '", unbound.MayBindPackages)}' may bind it too (the binding could not be read)."
+				: "";
+			return $"Role {DescribeRole(role)} is bound in package(s) '{string.Join("', '", unbound.OtherPackages)}', " +
 				$"which '{packageName}' does not depend on: add one of them as a dependency of '{packageName}' " +
-				"(add-package-dependency), then re-run.";
+				$"(add-package-dependency), then re-run.{mayBind}";
 		}
 		string liveOnlyFix = $"bind the role into '{packageName}' or a package it depends on first, or omit it and " +
 			"grant it live-only by hand (workplaces-details).";

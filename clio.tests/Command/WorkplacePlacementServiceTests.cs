@@ -1616,7 +1616,7 @@ public sealed class WorkplacePlacementServiceTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
-			.WithMessage("*bound only in package(s) 'SalesEnterprise'*add-package-dependency*",
+			.WithMessage("*bound in package(s) 'SalesEnterprise'*add-package-dependency*",
 				because: "the binding read on its own proves the dependency is the fix");
 		AssertNothingWritten();
 	}
@@ -1653,6 +1653,26 @@ public sealed class WorkplacePlacementServiceTests {
 		act.Should().Throw<InvalidOperationException>()
 			.WithMessage("*'SalesEnterprise' may bind it*add-package-dependency*otherwise bind the role*live-only by hand*",
 				because: "the caller cannot tell which case holds, so both fixes are named");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Names an unreadable outside binding beside the package that binds the role, so the refusal never claims that package is the only one.")]
+	public void Place_ShouldNameTheUnreadableOutsideBinding_WhenAnotherOutsidePackageBindsTheRole() {
+		// Arrange
+		SeedRole("Sales enterprise managers",
+			new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org"),
+			new PackageBindingRecord("Marketing", "SysAdminUnit_Mkt", Unverified: true));
+		_env.FailReadOfBinding = "SysAdminUnit_Mkt";
+
+		// Act
+		Action act = () => _sut.Place(Request(["Sales enterprise managers"]));
+
+		// Assert
+		InvalidOperationException error = act.Should().Throw<InvalidOperationException>().Which;
+		error.Message.Should().Match("*bound in package(s) 'SalesEnterprise'*add-package-dependency*'Marketing' may bind it too*",
+			because: "the caller must see every package that may hold the role, not only the readable one");
+		error.Message.Should().NotContain("bound only in", because: "another package may bind the role too");
 		AssertNothingWritten();
 	}
 
