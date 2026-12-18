@@ -142,12 +142,9 @@ internal sealed class RolePackageBinder(
 		string byName = letters.Length is > 0 and <= MaxNameInBinding
 			? PackageDataBindingNames.For(UnboundRoleFinder.AdminUnitSchema, letters)
 			: byId;
-		foreach (string name in byName == byId ? [byId] : new[] { byName, byId }) {
-			if (bindingWriter.FindBinding(package.PackageUId, name) is null) {
-				return name;
-			}
-		}
-		throw new ArgumentException($"Package '{package.PackageName}' already has a binding named '{byId}', which this "
-			+ "call would overwrite. Nothing was changed.");
+		string[] candidates = byName == byId ? [byId] : [byName, byId];
+		return candidates.FirstOrDefault(name => bindingWriter.FindBinding(package.PackageUId, name) is null)
+			?? throw new ArgumentException($"Package '{package.PackageName}' already has a binding named '{byId}', "
+				+ "which this call would overwrite. Nothing was changed.");
 	}
 }

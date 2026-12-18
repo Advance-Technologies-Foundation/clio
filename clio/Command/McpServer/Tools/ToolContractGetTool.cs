@@ -5783,7 +5783,7 @@ internal static class ToolContractCatalog {
 				Field("next-step", StringType, "Present after a write: tell the user to log out and back in."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription),
 				Field("writes-started", BooleanType, "true when the call failed after its first write; absent otherwise, so an error without it changed nothing."),
-				Field("written", ArrayType, "With writes-started: every row upsert (schema, id, binding-name) and binding creation (schema, binding-name) started before the failure, the failing one included; treat each as possibly on the environment. Re-run the same call to converge.")),
+				Field("written", ArrayType, "With writes-started: every row upsert (schema, id, binding-name) and binding creation (schema, binding-name) started before the failure, the failing one included; treat each as possibly on the environment. Re-run the same call to converge, unless the error says the role check was not read.")),
 			CommonErrorContract,
 			[
 				EnvironmentNameParameterAlias(),

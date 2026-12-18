@@ -2222,7 +2222,9 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		exitCode.Should().Be(0, because: "a preview only shows");
 		options.Report.UnboundRoles.Should().BeNull(because: "an empty list would say that none is missing");
 		_warnings.Should().ContainSingle(m => m.Contains("could not be read (The request timed out.)"),
-			because: "an unread check is not a passed one");
+			because: "an unread check is not a passed one")
+			.Which.Should().Contain("may refuse the call before any write",
+				because: "the real call's own check can go unanswered too, and then the call goes on");
 	}
 
 	[Test]
@@ -2293,7 +2295,8 @@ public class SetObjectRightsCommandTests : BaseCommandTests<SetObjectRightsOptio
 		exitCode.Should().Be(1, because: "the rows could not be bound");
 		string error = _errors.Should().ContainSingle(because: "one refusal is reported once").Which;
 		error.Should().Contain(expected, because: "the next step depends on what the unit is")
-			.And.Contain("functional role instead", because: "the grant goes to a functional role")
+			.And.Contain("instead to a functional role under All employees, All external users or another such functional role",
+				because: "the grant goes to a functional role that travels")
 			.And.EndWith("Nothing was changed.", because: "the call stops before its first write");
 		error.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
 		NothingSaved();

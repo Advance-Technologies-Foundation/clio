@@ -109,8 +109,13 @@ the error of a binding that fails after the write names it too:
   arrives without its type and parent. A row is matched by `Name` before `Id`, and users are in the same table: check
   the match first with the MCP tool's `resolve-only`.
 - An organizational role (0 to 3), or a functional one under it: do not rely on a package for it. An install adds a role before it sets its parent,
-  and the target's database can refuse an organizational role without one. Give the rights to a functional role instead.
-- A user (4, 5, 7): never bind it. Give the rights to a functional role instead.
+  and the target's database can refuse an organizational role without one. Give the rights instead to a functional role
+  under All employees, All external users or another such functional role (`manage-role --package` creates the app's
+  roles).
+- A user (4, 5, 7): never bind it. Give the rights instead to such a functional role.
+
+Rights that need not travel are set by hand (Object permissions in Creatio): on the other site once they are saved here,
+and on this site too when the call was refused, since this command always saves them to a package.
 
 The roles every site has (`All employees`, `All external users`, `System administrators`) and a role that another
 package carries need nothing. A role that a package installed is removed when that package is uninstalled.

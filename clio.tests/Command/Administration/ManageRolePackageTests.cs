@@ -134,6 +134,23 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	}
 
 	[Test]
+	[Description("A bound role whose answer is no object is still reported with its binding, not as a failure that may have left partial changes.")]
+	public void Execute_ShouldReportTheBinding_WhenTheCreatedRoleIsNoObject() {
+		// Arrange
+		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(
+			JsonDocument.Parse("[]").RootElement);
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role was created and bound");
+		_errors.Should().BeEmpty(because: "nothing failed");
+		_infos.Should().ContainSingle(because: "the answer is reported once").Which.Should()
+			.Contain("\"package-binding\"", because: "the caller learns where the role was bound");
+	}
+
+	[Test]
 	[Description("A binding write without a verdict says that the binding is not known, and to read it before binding again.")]
 	public void Execute_ShouldSayTheBindingIsNotKnown_WhenTheWriteGotNoVerdict() {
 		// Arrange
@@ -146,6 +163,8 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		exitCode.Should().Be(1, because: "the role may not be in the package");
 		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
 		error.Should().Contain("is NOT known", because: "the site gave no verdict")
+			.And.Contain("the binding write got no verdict from the site", because: "the site, not clio, left it open")
+			.And.NotContain("unexpected error", because: "the binder answered")
 			.And.Contain("read-data-binding-db", because: "the binding is read before it is written again");
 	}
 
@@ -193,8 +212,32 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 
 		// Assert
 		exitCode.Should().Be(1, because: "whether the role is in the package is not known");
-		_errors.Should().ContainSingle(m => m.Contains("is NOT known") && m.Contains("Do not create it again"),
-			because: "the created role must not be created a second time");
+		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
+		error.Should().Contain("is NOT known", because: "the binding may or may not have been written")
+			.And.Contain("stopped on an unexpected error", because: "this is no verdict of the site")
+			.And.NotContain("got no verdict from the site", because: "the site was not the one that failed")
+			.And.Contain("Do not create it again", because: "the created role must not be created a second time")
+			.And.Contain("create-data-binding-db", because: "the caller still gets the step that binds it");
+		_logger.Received(1).WriteDebug($"Binding the new role stopped on {typeof(ArgumentException).FullName}.");
+	}
+
+	[TestCase("""{"Id":"x","ConnectionType":null}""")]
+	[TestCase("[]")]
+	[Description("A created role whose answer has no numeric ConnectionType, or is no object at all, still gets the step that binds it when the binding fails: the row says 0.")]
+	public void Execute_ShouldNameTheBindingStep_WhenTheCreatedRoleHasNoConnectionType(string answer) {
+		// Arrange
+		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(
+			JsonDocument.Parse(answer).RootElement);
+		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Failed);
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role is not in the package");
+		_errors.Should().ContainSingle(because: "one failure is reported once").Which.Should()
+			.Contain("the site refused the binding", because: "the binder answered Failed")
+			.And.Contain("\"ConnectionType\":0", because: "a missing connection type is sent as 0");
 	}
 
 	[Test]

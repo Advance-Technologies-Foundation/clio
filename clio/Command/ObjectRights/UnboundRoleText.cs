@@ -68,6 +68,9 @@ internal static class UnboundRoleText {
 		if (users.Length > 0) {
 			sentences.Add($"Never bind the user(s) {Names(users)}: {advice.User}");
 		}
+		if ((blocked.Length > 0 || users.Length > 0) && advice.Local is not null) {
+			sentences.Add(advice.Local);
+		}
 		sentences.Add(blocked.Length == 0 && users.Length == 0 ? afterwards : advice.Until);
 		return string.Join(" ", sentences);
 	}
@@ -93,27 +96,36 @@ internal static class UnboundRoleText {
 			+ " Nothing was changed.";
 	}
 
-	private sealed record Advice(string Organizational, string User, string Until);
+	// Local: how access that need not travel is given, said once for every role the advice turns away.
+	private sealed record Advice(string Organizational, string User, string Local, string Until);
+
+	// A functional role under an organizational one is blocked too, so "a functional role" alone would name the kind
+	// it already is. All employees and All external users are organizational but every site has them.
+	private const string TravellingRole = "a functional role under All employees, All external users or another "
+		+ "such functional role (manage-role package creates the app's roles)";
 
 	private static Advice AdviceFor(UnboundRoleSubject subject) => subject switch {
 		UnboundRoleSubject.ObjectRightsGrant => new Advice(
-			"For rights that must travel, give them to a functional role instead; otherwise set this object's rights on "
-				+ "the other site by hand.",
-			"give the rights to a functional role instead.",
+			$"For rights that must travel, give them instead to {TravellingRole}.",
+			$"give the rights instead to {TravellingRole}.",
+			"Rights that need not travel are set by hand on each site, this one included (Object permissions in "
+				+ "Creatio), since this call always saves them to a package.",
 			"Until no such role is passed, the call is refused."),
 		UnboundRoleSubject.Workplace => new Advice(
-			"For access that must travel, grant the workplace to a functional role instead; otherwise grant it on the "
-				+ "other site by hand.",
-			"grant the workplace to a functional role instead.",
+			$"For access that must travel, grant the workplace instead to {TravellingRole}.",
+			$"grant the workplace instead to {TravellingRole}.",
+			"Access that need not travel is granted by hand in Creatio on each site, this one included, since this "
+				+ "call always saves the grants to a package.",
 			"Until no such role is passed, the call is refused."),
 		UnboundRoleSubject.RoleParent => new Advice(
 			"Put the new role under a functional role that a package carries, or under All employees.",
 			"a role belongs under a role, not under a user.",
+			null,
 			"Until then the role is not created."),
 		_ => new Advice(
-			"For rights that must travel, give them to a functional role and remove this row; otherwise set this object's "
-				+ "rights on the other site by hand.",
-			"give the rights to a functional role instead and remove this row.",
+			$"For rights that must travel, give them to {TravellingRole} and remove this row.",
+			$"give the rights to {TravellingRole} instead and remove this row.",
+			"Rights that need not travel are set on the other site by hand.",
 			"Until no such row is left, repeating the call does not bind the rows.")
 	};
 

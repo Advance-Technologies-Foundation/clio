@@ -67,8 +67,9 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. After a move, once
 				 package-name places nothing in `My applications`, its bindings to that workplace and its role
 				 grants leave the package (the rows stay); source-bindings names each, dropped or kept, and why.
-				 A role that no package carries is refused before any write, named with the step that binds it:
-				 create the app's roles with manage-role package.
+				 A role that no package carries is refused before any write when the role check can be read
+				 (otherwise the call goes on with a warning), named with the next step: bind an existing functional
+				 role with create-data-binding-db, or create the app's roles with manage-role package.
 				 Returns ids, what changed (created/moved/granted/already-...), binding names, warnings and
 				 section-workplaces (where the section is now). mode: existing (must exist), new (create; refused if the name is taken by a
 				 workplace package-name does not ship), none (write nothing, only report), omitted (reuse or

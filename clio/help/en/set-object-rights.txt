@@ -101,7 +101,8 @@ DESCRIPTION
     ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. A row
     is matched by Name before Id, and users are in the same table: check the match first with the MCP
     tool's resolve-only. Do not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
-    the rights to a functional role instead. All employees, All external users, System administrators
+    the rights instead to a functional role under All employees, All external users or another such
+    functional role. All employees, All external users, System administrators
     and a role another package carries need nothing.
 
     DESTRUCTIVE: this command changes access. In a non-interactive run it refuses to apply unless

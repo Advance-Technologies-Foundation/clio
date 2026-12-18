@@ -126,22 +126,28 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 		}
 		JsonElement role = administration.CreateRole(options.Id, options.Name, type, parentId);
 		RolePackageBindingStatus status;
+		bool unexpected = false;
 		try {
 			status = packageBinder.Bind(target, options.Id);
 		} catch (Exception ex) when (ex is not OperationCanceledException) {
-			// The role exists now: whatever stopped the binding, the caller still needs the step that completes it.
+			// The binder answers every failure of the site itself, so this is a fault of its own. The role exists now:
+			// the caller still needs the step that completes it.
+			logger.WriteDebug($"Binding the new role stopped on {ex.GetType().FullName}.");
 			status = RolePackageBindingStatus.Unconfirmed;
+			unexpected = true;
 		}
 		if (status != RolePackageBindingStatus.Bound) {
 			logger.WriteInfo(JsonSerializer.Serialize(role));
-			UnboundRole row = new(options.Id, options.Name, type, parentId,
-				role.TryGetProperty("ConnectionType", out JsonElement connection) ? connection.GetInt32() : 0, true);
+			UnboundRole row = new(options.Id, options.Name, type, parentId, ConnectionType(role), true);
 			string binding = $"package-name={target.PackageName}, schema-name={UnboundRoleFinder.AdminUnitSchema}, "
 				+ $"binding-name={target.BindingName} and rows={UnboundRoleText.Rows([row])} (on the command line "
 				+ "--package, --schema, --binding-name and --rows), with resolve-only first (an argument of the MCP tool)";
+			string unknownBecause = unexpected
+				? "binding it stopped on an unexpected error, before or during the write"
+				: "the binding write got no verdict from the site";
 			logger.WriteError(status == RolePackageBindingStatus.Unconfirmed
-				? $"The role was created, but whether it is bound to package '{target.PackageName}' is NOT known: the "
-					+ "binding write got no verdict from the site. Do not create it again, its id exists now. Read binding "
+				? $"The role was created, but whether it is bound to package '{target.PackageName}' is NOT known: "
+					+ $"{unknownBecause}. Do not create it again, its id exists now. Read binding "
 					+ $"'{target.BindingName}' with read-data-binding-db; if it does not hold the role, bind it with "
 					+ $"create-data-binding-db with {binding}."
 				: $"The role was created, but it is NOT bound to package '{target.PackageName}': the site refused the "
@@ -149,12 +155,21 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 					+ $"{binding}.");
 			return 1;
 		}
-		JsonObject result = JsonNode.Parse(role.GetRawText()).AsObject();
+		JsonNode answer = JsonNode.Parse(role.GetRawText());
+		JsonObject result = answer as JsonObject ?? new JsonObject { ["role"] = answer };
 		result["package-binding"] = new JsonObject {
 			["package"] = target.PackageName,
 			["binding-name"] = target.BindingName
 		};
 		logger.WriteInfo(result.ToJsonString());
 		return 0;
+	}
+
+	// The created role's connection type, or 0 when the site's answer does not carry one as a number.
+	private static int ConnectionType(JsonElement role) {
+		if (role.ValueKind != JsonValueKind.Object || !role.TryGetProperty("ConnectionType", out JsonElement connection)) {
+			return 0;
+		}
+		return connection.ValueKind == JsonValueKind.Number && connection.TryGetInt32(out int value) ? value : 0;
 	}
 }

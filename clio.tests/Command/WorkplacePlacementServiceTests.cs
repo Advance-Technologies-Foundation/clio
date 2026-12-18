@@ -211,8 +211,10 @@ public sealed class WorkplacePlacementServiceTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
 			.WithMessage($"*{expected}*", because: "the next step depends on what the unit is")
-			.WithMessage("*grant the workplace to a functional role instead*",
+			.WithMessage("*grant the workplace instead to a functional role under All employees, All external users or another such functional role*",
 				because: "the advice is about the workplace, not an object's rights")
+			.WithMessage("*granted by hand in Creatio on each site, this one included*",
+				because: "the call is refused on this site too")
 			.Which.Message.Should().NotContain("create-data-binding-db", because: "this unit is not bound");
 		_env.Upserts.Should().BeEmpty(because: "nothing is written for a unit that cannot be bound");
 	}
@@ -232,6 +234,39 @@ public sealed class WorkplacePlacementServiceTests {
 		result.Warnings.Should().Contain(w => w.Contains("could not be read (The request timed out.)"),
 			because: "an unread check is not a passed one");
 		_env.Upserts.Should().NotBeEmpty(because: "the call went on");
+	}
+
+	[Test]
+	[Description("A write that fails after the first one, when the role check got no answer, does not send the caller to re-run alone: a role in no package would fail every repeat the same way, so the error names the unread check and how to grant a role that travels.")]
+	public void Place_ShouldNotPromiseAConvergingRerun_WhenTheRoleCheckWasNotRead() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.FailUpsertOfSchema = WorkplacePlacementService.RoleGrantSchema;
+		_unboundRoles.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult([], "The request timed out."));
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().Contain("already on the environment", because: "rows were written before the failure")
+			.And.Contain("was not read (see warnings)", because: "the role check had no answer")
+			.And.Contain("a re-run fails the same way", because: "a role in no package fails every repeat")
+			.And.NotContain("Re-run the same call to converge.", because: "a re-run alone may never converge");
+	}
+
+	[Test]
+	[Description("A write that fails after the first one, when every role was checked, still says that a re-run converges.")]
+	public void Place_ShouldPromiseAConvergingRerun_WhenTheRoleCheckWasRead() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.FailUpsertOfSchema = WorkplacePlacementService.RoleGrantSchema;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().EndWith("Re-run the same call to converge.",
+			because: "every role is carried by a package, so the failure was not the role's");
 	}
 
 	[Test]

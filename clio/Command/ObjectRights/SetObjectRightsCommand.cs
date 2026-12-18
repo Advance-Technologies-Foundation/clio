@@ -1360,7 +1360,8 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
-				+ $"({found.Error}). A role the call adds that is in no package would refuse the call before any write; a "
+				+ $"({found.Error}). A role the call adds that is in no package may refuse the call before any write (if "
+				+ "the call's own check gets no answer either, the call goes on and the binding fails after the save); a "
 				+ "row the object already holds would fail the binding after the save.");
 		}
 		if (found.Roles.Count == 0) {

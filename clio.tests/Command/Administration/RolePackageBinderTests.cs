@@ -199,7 +199,8 @@ public sealed class RolePackageBinderTests {
 
 		// Assert
 		text.Should().Contain("create-data-binding-db", because: "the functional role is bound first")
-			.And.Contain("give them to a functional role instead", because: "the organizational role is not bound")
+			.And.Contain("give them instead to a functional role under All employees, All external users or another such functional role",
+				because: "the organizational role is not bound")
 			.And.EndWith("Until no such role is passed, the call is refused. Nothing was changed.",
 				because: "binding the functional role alone does not let the call through");
 	}
@@ -215,8 +216,31 @@ public sealed class RolePackageBinderTests {
 
 		// Assert
 		text.Should().Contain(expected, because: "the next step depends on what the unit is")
-			.And.Contain("functional role instead", because: "the grant goes to a functional role")
+			.And.Contain("instead to a functional role under All employees, All external users or another such functional role",
+				because: "the grant goes to a functional role that travels")
+			.And.Contain("by hand on each site, this one included", because: "the call is refused on this site too")
 			.And.NotContain("create-data-binding-db", because: "this unit is not bound");
+	}
+
+	[Test]
+	[Description("A functional role under an organizational role that no package carries is told to use a functional role under All employees, All external users or another such functional role, not just 'a functional role', which it already is.")]
+	public void Refusal_ShouldNameARoleThatTravels_WhenAFunctionalRoleIsUnderAnUnboundOrganizationalRole() {
+		// Arrange
+		Guid organizational = Guid.NewGuid();
+
+		// Act
+		string text = UnboundRoleText.Refusal(new UnboundRolesResult([
+			new UnboundRole(organizational, "Sales", 1, SysAdminUnitIds.AllEmployees, 0, true),
+			new UnboundRole(CustomParent, "HR", 6, organizational, 0, true)
+		]), Package, UnboundRoleSubject.ObjectRightsGrant);
+
+		// Assert
+		text.Should().Contain("Do not rely on a package for the role(s) 'Sales', 'HR'",
+			because: "the functional role is under the organizational one")
+			.And.Contain("a functional role under All employees, All external users or another such functional role",
+				because: "'a functional role' alone would name the kind it already is")
+			.And.Contain("this one included", because: "the call is refused on this site too")
+			.And.NotContain("create-data-binding-db", because: "neither role can rely on a package");
 	}
 
 	[Test]
