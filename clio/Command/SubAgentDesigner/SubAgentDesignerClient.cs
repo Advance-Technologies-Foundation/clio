@@ -23,7 +23,7 @@ public interface ISubAgentDesignerClient {
 	JsonObject CreateNewSchema(Guid packageUId, Guid schemaUId, IReadOnlyList<string> cultures);
 
 	/// <summary>
-	/// Reads a Sub-agent with its whole hierarchy. For a Sub-agent in a Creatio-maintained package the designer answers
+	/// Reads a Sub-agent with its whole hierarchy. For a Sub-agent in a read-only package the designer answers
 	/// a new, unsaved replacement in its current design package and writes default rights for that new UId.
 	/// </summary>
 	/// <param name="schemaUId">The Sub-agent UId.</param>

@@ -684,7 +684,7 @@ public sealed class ValidateProcessGraphToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("The tool description - the ONE buildable-slice list - names timerStart as buildable, and both it and the prompt keep message starts and intermediate events, but no longer timer starts, in the not-buildable sentence (TC-U-16).")]
+	[Description("The tool description - the ONE buildable-slice list - names timerStart as buildable, and both it and the prompt keep message starts, but no longer timer starts or intermediate events, in the not-buildable sentence (TC-U-16).")]
 	public void ValidateTool_ShouldNameTheTimerStartAsBuildable_WhenDescriptionIsRead() {
 		// Arrange
 		MethodInfo method = typeof(ValidateProcessGraphTool).GetMethod(nameof(ValidateProcessGraphTool.Validate));
@@ -696,10 +696,12 @@ public sealed class ValidateProcessGraphToolTests {
 		// Assert
 		description.Should().Contain("build only startEvent/signalStart/timerStart/endEvent/",
 			because: "the canonical buildable list must carry every element type create-business-process builds");
-		description.Should().Contain("Still NOT buildable: inclusiveGateway, eventBasedGateway, message starts and intermediate events",
-			because: "timer starts left the not-buildable sentence; message starts and intermediate events stay");
-		prompt.Should().Contain("inclusiveGateway, eventBasedGateway, message starts and intermediate events;",
+		description.Should().Contain("Still NOT buildable: inclusiveGateway, eventBasedGateway, message starts and boundary events",
+			because: "timer starts and the intermediate events left the not-buildable sentence; message starts stay");
+		prompt.Should().Contain("inclusiveGateway, eventBasedGateway, message starts and boundary events",
 			because: "the prompt's out-of-reach list moves with the tool's");
+		prompt.Should().NotContain("message starts and intermediate events",
+			because: "the timer, signal and message intermediate events are buildable now");
 		prompt.Should().NotContain("timer/message starts",
 			because: "a timer start is buildable now");
 	}
@@ -715,8 +717,25 @@ public sealed class ValidateProcessGraphToolTests {
 		string description = method!.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
 
 		// Assert
-		description.Should().Contain("Generated report, Process parameter)/webService (Call web service)/sendChatMessage (Send chat message)/callCreatioAi (Call Creatio.ai) elements plus",
+		description.Should().Contain("Generated report, Process parameter)/webService (Call web service)/sendChatMessage (Send chat message)/callCreatioAi (Call Creatio.ai)/",
 			because: "the canonical buildable list must carry every element type create-business-process builds");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The tool description is the ONE buildable-slice list, so it names the five intermediate event types by their build tokens; the not-buildable sentence no longer lists intermediate events.")]
+	public void ValidateTool_ShouldNameTheIntermediateEventsAsBuildable_WhenDescriptionIsRead() {
+		// Arrange
+		MethodInfo method = typeof(ValidateProcessGraphTool).GetMethod(nameof(ValidateProcessGraphTool.Validate));
+
+		// Act
+		string description = method!.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!.Description;
+
+		// Assert
+		description.Should().Contain("/timerWait/signalWait/signalThrow/messageWait/messageThrow (intermediate events) elements plus",
+			because: "an agent planning a wait or a throw reads the canonical list and must find all five there");
+		description.Should().NotContain("message starts and intermediate events",
+			because: "the five intermediate events are buildable, so the not-buildable sentence must not name them");
 	}
 
 	[Test]

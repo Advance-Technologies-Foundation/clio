@@ -1,5 +1,5 @@
 ---
-description: a timer start's Quartz job is registered inside the schema save only for an enabled process whose saved version is the active one, keyed by the ELEMENT UId in a group shared by every version of the family - so a saved timer can silently never fire, a replace (new UId) is a new job, and a test timer left behind is a real scheduled job
+description: a timer START's Quartz job (not a timerWait's, which is scheduled per instance at run time) is registered inside the schema save only for an enabled process whose saved version is the active one, keyed by the ELEMENT UId in a group shared by every version of the family - so a saved timer can silently never fire, a replace (new UId) is a new job, and a test timer left behind is a real scheduled job
 applies-to:
   - clio/Command/ProcessModel/IProcessDescriber.cs
   - clio/Command/ProcessModel/ProcessDigest.cs
@@ -25,3 +25,11 @@ Treating `scheduled` as content makes the checksum change on every fire, althoug
 A `removeElement` + `addElement` replace gives the timer a NEW UId and therefore a new job, while `setTimer` keeps the UId
 and the job key. And a test timer that loses its cleanup is a real job on a shared stand, run as the System operations
 user whenever its schedule comes due.
+
+**A timer WAIT is a different job, and none of the above applies to it (ENG-92722).** A `timerWait`
+(`ProcessSchemaIntermediateCatchTimerEvent`) schedules nothing at save: when a running instance reaches it, the
+element schedules a one-shot trigger at now + the stored seconds, keyed by the RUNTIME element UId
+(`SysProcessElementData.Id`), and the job is gone after the instance resumes or is cancelled (measured on sae-16442401,
+2026-12-16). `GetTimerEventsInfo` enumerates start timers only, so describe reports no `scheduled` state for a wait and the
+digest's `startTimers[]` never lists one. A parked wait is a scheduler job on the shared stand too: an e2e run that
+leaves an instance parked leaves a job that fires later and continues the instance.
