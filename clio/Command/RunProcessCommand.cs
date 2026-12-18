@@ -214,6 +214,9 @@ public class RunProcessCommand(
 	// Test seam: how the wait sleeps between polls.
 	internal Action<int> Sleep { get; set; } = Thread.Sleep;
 
+	// Test seam: the clock the wait and the message-wait read after it keep time by.
+	internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
+
 	// Code 2 is `Done` in Terrasoft.Core.Process.ProcessStatus but `Completed` in the SysProcessStatus
 	// lookup a polled SysProcessLog points at, so a caller comparing the two matches on the lookup name.
 	private static readonly Dictionary<int, string> StatusNames = new() {
@@ -663,7 +666,7 @@ public class RunProcessCommand(
 			+ (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
 			+ (options.Cleanup ? CleanupReserveMs : 0)
 			+ (messageWaits.Count > 0 ? MessageWaitReserveMs : 0);
-		DateTimeOffset started = DateTimeOffset.UtcNow;
+		DateTimeOffset started = UtcNow();
 		DateTimeOffset until = started.AddSeconds(options.WaitTimeoutSeconds);
 		bool cutByDeadline = false;
 		if (options.ResponseDeadline is { } deadline && deadline.AddMilliseconds(-reserveMs) < until) {
@@ -684,7 +687,7 @@ public class RunProcessCommand(
 			(response.Warnings ??= []).Add("The last read of the run's state failed (" + readError + "); the state "
 				+ "reported is the one read before it.");
 		}
-		int waitedSeconds = (int)Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds);
+		int waitedSeconds = (int)Math.Round((UtcNow() - started).TotalSeconds);
 		state = AddParkedMessageWaits(options, processId, state, messageWaits);
 		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
 	}
@@ -697,7 +700,7 @@ public class RunProcessCommand(
 		if (messageWaits.Count == 0 || state is not { Found: true, StatusValue: RunningStatus }) {
 			return state;
 		}
-		int budgetMs = MessageWaitReadBudget(options, DateTimeOffset.UtcNow);
+		int budgetMs = MessageWaitReadBudget(options, UtcNow());
 		if (budgetMs <= 0) {
 			return WithNote(state, "The message waits the run may be parked on were not read: too little of the "
 				+ "response time was left after the wait.");
@@ -751,8 +754,14 @@ public class RunProcessCommand(
 	// another branch - so it is left out, and a wait reached only that way is never named. A way in that ends at the
 	// start event counts one arrival, as every run passes it once. A way out is the target of each flow out of it,
 	// then on through message throws; a way out to an element another flow also reaches is kept apart, as its rows
-	// may come from the other flow. Two message waits in a row with nothing logged between them cannot be told
-	// apart: the first is named, as nothing shows the run went past it.
+	// may come from the other flow: a plain element or an exclusive or inclusive merge, which logs each time any flow
+	// passes it. A way out to a parallel join is kept apart too, with the join's other ways in: the join writes no row
+	// until every branch into it has arrived (measured on a .NET Framework stand, CrtProcessBuilder 1.6.6.280), so its
+	// row shows the wait's branch went past, but a missing row may mean it waits on another branch. A join way in that
+	// itself comes from the wait, or out of a merge gateway's one flow, shows no arrival, so such a wait is only ever
+	// reported as possible, never named. Two message waits in
+	// a row with nothing logged between them cannot be told apart: the first is named, as nothing shows the run went
+	// past it.
 	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
 		if (elements is not { Count: > 0 }) {
 			return [];
@@ -783,12 +792,16 @@ public class RunProcessCommand(
 				.ToList();
 			// An element another flow also reaches has rows the wait did not cause, so they prove no departure.
 			List<IReadOnlyList<Guid>> outgoing = waysOut
-				.Where(chain => !IsShared(chain, flows))
+				.Where(chain => !IsShared(chain, nodes, flows) && !IsJoin(chain[^1], nodes, flows))
 				.Select(chain => (IReadOnlyList<Guid>)chain)
 				.ToList();
 			List<IReadOnlyList<Guid>> sharedOutgoing = waysOut
-				.Where(chain => IsShared(chain, flows))
+				.Where(chain => IsShared(chain, nodes, flows))
 				.Select(chain => (IReadOnlyList<Guid>)chain)
+				.ToList();
+			List<JoinWayOut> joinOutgoing = waysOut
+				.Where(chain => !IsShared(chain, nodes, flows) && IsJoin(chain[^1], nodes, flows))
+				.Select(chain => JoinWayOut(chain, chain.Count > 1 ? chain[^2] : wait.UId, nodes, flows))
 				.ToList();
 			Guid? runStart = incoming.Select(chain => chain[^1])
 				.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
@@ -796,7 +809,7 @@ public class RunProcessCommand(
 				.Select(uId => (Guid?)uId)
 				.FirstOrDefault();
 			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming) {
-				Outgoing = outgoing, SharedOutgoing = sharedOutgoing, RunStart = runStart
+				Outgoing = outgoing, SharedOutgoing = sharedOutgoing, JoinOutgoing = joinOutgoing, RunStart = runStart
 			});
 		}
 		return waits;
@@ -843,9 +856,35 @@ public class RunProcessCommand(
 		return chain;
 	}
 
-	// Whether an element of a way out has more than one flow into it.
-	private static bool IsShared(IReadOnlyList<Guid> chain, IReadOnlyList<ProcessModel.FlowElement> flows) =>
-		chain.Any(uId => flows.Count(flow => flow.TargetRefUId == uId) > 1);
+	// Whether an element of a way out has more than one flow into it and logs when any of them passes. A parallel join
+	// does not: it logs only once every branch into it, the wait's included, has arrived.
+	private static bool IsShared(IReadOnlyList<Guid> chain, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		chain.Any(uId => flows.Count(flow => flow.TargetRefUId == uId) > 1 && !IsJoin(uId, nodes, flows));
+
+	// Whether the element is a parallel gateway with more than one flow into it.
+	private static bool IsJoin(Guid uId, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+		&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway
+		&& flows.Count(flow => flow.TargetRefUId == uId) > 1;
+
+	// A way out that ends at a join, with the join's ways in other than the one from the wait's side.
+	private static JoinWayOut JoinWayOut(List<Guid> chain, Guid waitSide,
+		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<IReadOnlyList<Guid>> others = flows
+			.Where(flow => flow.TargetRefUId == chain[^1] && flow.SourceRefUId != waitSide)
+			.Select(flow => IsTakenWithoutAChoice(flow, nodes)
+				? (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows)
+				: [])
+			.ToList();
+		Guid? runStart = others.Where(way => way.Count > 0).Select(way => way[^1])
+			.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+				&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
+			.Select(uId => (Guid?)uId)
+			.FirstOrDefault();
+		return new JoinWayOut(chain, others, runStart);
+	}
 
 	// On from the target of a flow out of a wait, through message throws while one flow leaves each.
 	private static List<Guid> WalkForward(Guid target, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
@@ -882,7 +921,7 @@ public class RunProcessCommand(
 		// Read, then sleep only while time is left, so the state reported is the last one read.
 		while (!options.IsCallerGone) {
 			// Bounded by the wait's own end plus its reserve, so a slow read cannot eat the time reserved after it.
-			int readMs = (int)Math.Clamp((until - DateTimeOffset.UtcNow).TotalMilliseconds + WaitReserveMs,
+			int readMs = (int)Math.Clamp((until - UtcNow()).TotalMilliseconds + WaitReserveMs,
 				1_000, VerificationRequestMs);
 			try {
 				state = runMonitor.Read(processId, readMs);
@@ -893,7 +932,7 @@ public class RunProcessCommand(
 				readError = UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name;
 				failedReads++;
 			}
-			int leftMs = (int)(until - DateTimeOffset.UtcNow).TotalMilliseconds;
+			int leftMs = (int)(until - UtcNow()).TotalMilliseconds;
 			// A read that keeps failing (no rights on SysProcessLog, a login lost) will not recover by waiting longer.
 			if ((readError is null && state is { IsTerminal: true }) || leftMs <= 0 || failedReads >= MaxConsecutiveFailedReads) {
 				break;

@@ -344,9 +344,12 @@ namespace Clio.Command;
 // counted is refused too, a write missing both confirmations asks both questions in one refusal, and every refusal
 // tells an agent whose clio lacks the argument to update clio. An older server saves a wait removal it could not
 // count and asks the two questions one call at a time.
+// Raised to 1.6.6.281 by ENG-92722 for the reworded refusals: the throw question says the signal reaches the whole
+// environment, the combined refusal says what each decline leads to, and a removal on a schema with no SysSchema.Id
+// is refused as uncounted. 1.6.6.280 saves that removal without asking.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.280",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.281",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

@@ -27,10 +27,14 @@ public interface IProcessRunMonitor {
 	/// message wait, a message throw or a start event, so <see cref="Read"/> never lists one. A wait counts as parked
 	/// when the runs that arrived at it outnumber the runs that went past it: an arrival is a completed row of the
 	/// nearest logged element of a way in (or the run itself, for a way in from the start event), and a departure is
-	/// a row of the nearest logged element of a way out that no other flow reaches. A wait whose way in left no row and
+	/// a row of the nearest logged element of a way out that no other flow reaches (or a parallel join, which logs only once
+	/// every branch into it has arrived). A wait whose way in left no row and
 	/// does not start at the start event (an element with logging off) is not named. When every way out leads to an
-	/// element another flow also reaches, that element's rows bound the departures from above: fewer rows than arrivals
-	/// still name the wait, as many or more return it as unconfirmed.
+	/// element another flow also reaches and that logs whenever any flow passes it (a plain element, an exclusive or
+	/// inclusive merge), that element's rows bound the departures from above: fewer rows than arrivals
+	/// still name the wait, as many or more return it as unconfirmed. A parallel join with no row for an arrival names
+	/// the wait only when every other branch into it has already arrived; otherwise the join may be waiting on one of
+	/// them, and the wait is returned as unconfirmed.
 	/// </summary>
 	/// <param name="processId">The run's process id.</param>
 	/// <param name="waits">The message waits of the process the run executes.</param>
@@ -115,6 +119,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		}
 		IEnumerable<string> uIds = waits
 			.SelectMany(wait => wait.Incoming.Concat(wait.Outgoing).Concat(wait.SharedOutgoing)
+				.Concat(wait.JoinOutgoing.SelectMany(way => way.OtherWaysIn.Prepend(way.Chain)))
 				.SelectMany(chain => chain).Prepend(wait.ElementUId))
 			.Distinct()
 			.Select(uId => uId.ToString("D"));
@@ -153,18 +158,25 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		List<string> unconfirmed = [];
 		foreach (MessageWait wait in waits) {
 			int arrived = wait.Incoming.Sum(chain => Arrivals(chain, wait.RunStart, byElement));
-			int departed = Math.Max(Rows(wait.Outgoing, byElement), byElement[wait.ElementUId].Count());
+			int departed = Math.Max(Math.Max(Rows(wait.Outgoing, byElement),
+					Rows(wait.JoinOutgoing.Select(way => way.Chain).ToList(), byElement)),
+				byElement[wait.ElementUId].Count());
 			if (arrived <= departed) {
 				continue;
 			}
-			// Every way out is taken together, so an unshared way out with fewer rows than arrivals proves the run is
-			// still at the wait. With only shared ways out, their rows are departures at most: fewer than the arrivals
-			// still prove it, as many or more may come from the other flow, and the log cannot tell.
-			if (wait.Outgoing.Count == 0 && wait.SharedOutgoing.Count > 0
-					&& arrived <= Rows(wait.SharedOutgoing, byElement)) {
-				unconfirmed.Add(wait.Caption);
-			} else {
+			// Every way out is taken together, so one way out that proves the run is still at the wait is enough: an
+			// unshared plain way out with fewer rows than arrivals; shared ways out with fewer rows than arrivals (their
+			// rows are departures at most, as many or more may come from the other flow); or a join every other branch
+			// into which has already arrived, so its missing row waits on the wait's branch alone. A join another branch
+			// has not reached yet may be waiting on that branch, and the log cannot tell.
+			bool proven = wait.Outgoing.Count > 0
+				|| (wait.SharedOutgoing.Count > 0 && arrived > Rows(wait.SharedOutgoing, byElement))
+				|| wait.JoinOutgoing.Any(way => OthersArrived(way, byElement))
+				|| (wait.SharedOutgoing.Count == 0 && wait.JoinOutgoing.Count == 0);
+			if (proven) {
 				parked.Add(new WaitingElement(wait.Caption, MessageWaitType));
+			} else {
+				unconfirmed.Add(wait.Caption);
 			}
 		}
 		return new MessageWaitReading(parked, unconfirmed);
@@ -177,6 +189,13 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			.Select(uId => byElement[uId].Count())
 			.DefaultIfEmpty(0)
 			.Max();
+
+	// Whether every other branch into the join has arrived more often than the join has completed, so the join is held
+	// only by the wait's branch.
+	private static bool OthersArrived(JoinWayOut way, ILookup<Guid, int?> byElement) {
+		int completed = Rows([way.Chain], byElement);
+		return way.OtherWaysIn.All(chain => Arrivals(chain, way.RunStart, byElement) > completed);
+	}
 
 	private static int Arrivals(IReadOnlyList<Guid> chain, Guid? runStart, ILookup<Guid, int?> byElement) {
 		Guid nearest = chain.FirstOrDefault(byElement.Contains);

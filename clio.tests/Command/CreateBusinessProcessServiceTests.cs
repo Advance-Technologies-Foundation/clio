@@ -521,7 +521,7 @@ public sealed class CreateBusinessProcessServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(BuildUrl, Arg.Any<string>()).Returns(
 			"{\"BuildProcessResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
-			+ "\"errorMessage\":\"This write throws the signal 'UsrX' to the whole environment. Nothing was saved.\"}}");
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
 		CreateBusinessProcessService service = CreateService(client, out _);
 
 		// Act
@@ -529,7 +529,7 @@ public sealed class CreateBusinessProcessServiceTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
-			.Which.Message.Should().StartWith("This write throws the signal 'UsrX'",
+			.Which.Message.Should().StartWith("This write adds a throw of the signal 'UsrX'",
 				because: "the server's own sentence leads the message")
 			.And.EndWith("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");

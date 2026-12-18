@@ -576,7 +576,7 @@ public sealed class ToolContractPayloadBudgetTests {
 	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
 	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
 	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
-	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279 and 1.6.6.280 cuts moved only the floor literals, which keep their length.
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280 and 1.6.6.281 cuts moved only the floor literals, which keep their length.
 	// The ENG-92722 QA round (2026-12-18) added the consent arguments confirm-signal-throw (create, modify, as-new-version)
 	// and confirm-running-instances (modify): create 35158 and modify 35284 as first worded, 86 and 212 over. Paid by SWAP:
 	// the shared field description became "true only after the user's yes." (the refusal names the argument and what
@@ -584,6 +584,12 @@ public sealed class ToolContractPayloadBudgetTests {
 	// already carries (the key list moved out of the first sentence, "Optional"); modify's operations example became
 	// "{op, ...}", and process-name / process-uid on modify and as-new-version state the one-of rule once. Measured:
 	// create 35067, modify 35066, describe 35053 - 5, 6 and 19 bytes of headroom.
+	// A later pass of the same round made the consent descriptions say what the user agrees to and when ("Only on a
+	// resend, after the user accepts the signal reach." / "... accepts stranded runs.") and the confirm-before-save
+	// sentence "A signalThrow reaches other processes: ask the user when refused.". Paid by SWAP: create's descriptor
+	// and modify's operations descriptions lost their "The process descriptor," / "The operations as" lead-ins, and
+	// modify's flow-label clause says "OMIT it to keep the label it has" in fewer words. Measured by lowering the
+	// ceiling: create 35052, modify 35033, describe 35053 - 20, 39 and 19 bytes of headroom.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -655,7 +661,9 @@ public sealed class ToolContractPayloadBudgetTests {
 	//
 	// ENG-92722 QA round (2026-12-18): the four consent fields above (an input field is never cut) brought the bundle to
 	// 19496 bytes with one-sentence descriptions, 496 over. Paid by the same swaps, whose shortened first sentences are
-	// what the short forms keep: 18941 bytes on the wire - 59 under this guard.
+	// what the short forms keep: 18941 bytes on the wire - 59 under this guard. The consent descriptions that then
+	// said what the user agrees to and when, with the swaps recorded at MaxToolContractSerializedBytes, measured 18978
+	// bytes on the wire - 22 under this guard.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]

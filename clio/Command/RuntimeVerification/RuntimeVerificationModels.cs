@@ -95,10 +95,19 @@ public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<
 	public IReadOnlyList<IReadOnlyList<Guid>> Outgoing { get; init; } = [];
 
 	/// <summary>
-	/// The ways out (chains as in <see cref="Outgoing"/>) that lead to an element another flow also reaches. Their rows
-	/// may come from that other flow, so they bound the departures from above but prove none.
+	/// The ways out (chains as in <see cref="Outgoing"/>) that lead to an element another flow also reaches and that logs
+	/// whenever any flow passes it - a plain element, an exclusive or inclusive merge; never a parallel join, which logs
+	/// only once every branch into it has arrived. Their rows may come from that other flow, so they bound the
+	/// departures from above but prove none.
 	/// </summary>
 	public IReadOnlyList<IReadOnlyList<Guid>> SharedOutgoing { get; init; } = [];
+
+	/// <summary>
+	/// The ways out that end at a parallel join another flow also reaches. The join writes a row only once every branch
+	/// into it has arrived, so a row proves a departure; a missing row proves the run is still at the wait only when
+	/// every other branch has already arrived at the join, as it may be waiting on one of them instead.
+	/// </summary>
+	public IReadOnlyList<JoinWayOut> JoinOutgoing { get; init; } = [];
 
 	/// <summary>
 	/// The process's start event, when an <see cref="Incoming"/> chain ends at it. Every run passes it exactly once
@@ -107,11 +116,22 @@ public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<
 	public Guid? RunStart { get; init; }
 }
 
+/// <summary>A way out of a message wait that ends at a parallel join, with the join's other ways in.</summary>
+/// <param name="Chain">The way out, nearest element first, as in <see cref="MessageWait.Outgoing"/>; the join is last.</param>
+/// <param name="OtherWaysIn">
+/// One chain per other flow into the join, nearest element first, built as <see cref="MessageWait.Incoming"/> is. A
+/// flow that only a choice takes gets an empty chain, which shows no arrival.
+/// </param>
+/// <param name="RunStart">The process's start event, when one of <paramref name="OtherWaysIn"/> ends at it.</param>
+public sealed record JoinWayOut(IReadOnlyList<Guid> Chain, IReadOnlyList<IReadOnlyList<Guid>> OtherWaysIn,
+	Guid? RunStart);
+
 /// <summary>What the log shows about the message waits of a running run.</summary>
 /// <param name="Parked">The waits the run is parked on, typed as the schema element type the log would carry.</param>
 /// <param name="Unconfirmed">
 /// The captions of waits the run reached and may still be parked on, whose departures the log cannot show: every way
-/// out leads to an element another flow also reaches, and that element has rows enough to hide one.
+/// out leads to an element another flow also reaches, and that element has rows enough to hide one, or to a parallel
+/// join that may be waiting on another of its branches.
 /// </param>
 public sealed record MessageWaitReading(IReadOnlyList<WaitingElement> Parked, IReadOnlyList<string> Unconfirmed) {
 

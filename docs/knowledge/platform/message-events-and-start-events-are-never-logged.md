@@ -15,7 +15,10 @@ CrtProcessBuilder 1.6.6.279, every node created with `IsLogging = true`:
   for the start event, not for the wait; no `SysProcessElementData` row; and its `SysProcessData` state
   carries an EMPTY `ActivatedEvents` (`HM5`) list. Nothing a select can read names the wait;
 - in a split → (throw ; wait → step) → join run, the split, the step, the join and the end are logged and
-  completed, while the message throw and the message wait have no row although both ran.
+  completed, while the message throw and the message wait have no row although both ran;
+- a parallel join writes NO row until every branch into it has arrived: a run parked on a message wait
+  that leads into a join, whose other branch's step completed and reached the join, has no join row
+  (measured on ifw01-8383, .NET Framework, CrtProcessBuilder 1.6.6.280).
 
 So start events, message throws and message waits are never logged on this platform, released or not.
 (`ProcessSchemaGeneratorNew.PrepareNextIntermediateCatchMessageEvent`, which registers a reached wait in
@@ -31,9 +34,13 @@ either side of that hand-over.
   runs that went past it. An arrival is a completed row of the nearest logged element before it (back
   through parallel splits and message throws, never through a choice), or ONE for a way in that reaches the
   start event with no row before it - every run passes the start once. A departure is a row of the nearest
-  logged element after it (on through message throws). An element after the wait that another flow also
-  reaches (a parallel join, a shared end) proves no departure - its rows may come from the other flow - so its
-  rows only bound the departures: fewer than the arrivals still name the wait, as many or more report it in a
+  logged element after it (on through message throws). A parallel join after the wait is such an element:
+  its row needs the wait's branch too. Its MISSING row proves less: the join also waits for its other
+  branches, so a missing row names the wait only when every other branch into the join has already arrived;
+  while one has not (a user task still open, a second message wait), the wait is reported in a note as one
+  the run MAY be parked on. An element after the wait that another flow also reaches and that logs
+  whenever any flow passes it (a plain step, an exclusive or inclusive merge, a shared end) proves no
+  departure - its rows may come from the other flow - so its rows only bound the departures: fewer than the arrivals still name the wait, as many or more report it in a
   note as one the run MAY be parked on, never in `waitingOn`. The read happens after
   the wait, so whenever the process has a message wait and a response deadline applies, the wait ends 6 s
   earlier than the deadline alone would end it (3 s for a last poll that runs past the wait's end, 3 s for the

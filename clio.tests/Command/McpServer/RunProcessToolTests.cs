@@ -2334,17 +2334,19 @@ public sealed class RunProcessToolTests {
 			because: "each plain flow into the wait is its own way in, and arrivals are summed across them");
 	}
 
-	[Test]
 	[Category("Unit")]
-	[Description("A way out of a wait that leads into a parallel join, which another branch also reaches, proves no departure: the join's rows may come from that branch. It is kept apart from the ways out that do, so its rows only bound the departures.")]
-	public void FindMessageWaits_Should_Mark_A_Way_Out_Another_Flow_Also_Reaches() {
+	[Description("A parallel join after a wait is kept with its other ways in: it logs only once every branch, the wait's included, has arrived, so its row shows the run went past the wait, and its other branches show whether a missing row waits on the wait. A plain step or an exclusive merge that another flow also reaches logs whenever any flow passes it, so it proves no departure and is kept apart; its rows only bound the departures.")]
+	[TestCase(true, TestName = "FindMessageWaits_Should_Keep_A_Way_Out_Into_A_Parallel_Join_With_Its_Other_Ways_In")]
+	[TestCase(false, TestName = "FindMessageWaits_Should_Mark_A_Way_Out_Into_A_Shared_Step")]
+	public void FindMessageWaits_Should_Mark_A_Way_Out_Another_Flow_Also_Reaches_Unless_It_Is_A_Join(bool join) {
 		// Arrange
 		List<FlowElement> elements = [
 			Node(StartUId, "Start1", StartManagerItemUId),
 			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
 			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
 			Node(UserTaskUId, "UserTask1", Guid.Empty),
-			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Node(JoinUId, join ? "ParallelGateway2" : "ExclusiveGateway2",
+				join ? ParallelGatewayManagerItemUId : ExclusiveGatewayManagerItemUId),
 			Flow(StartUId, SplitUId),
 			Flow(SplitUId, ApprovalWaitUId),
 			Flow(SplitUId, UserTaskUId),
@@ -2356,9 +2358,19 @@ public sealed class RunProcessToolTests {
 		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single();
 
 		// Assert
-		wait.Outgoing.Should().BeEmpty(because: "the join is also reached from the user task, so its rows prove nothing");
-		wait.SharedOutgoing.Should().ContainSingle(because: "the way into the join is kept apart")
-			.Which.Should().Equal([JoinUId], because: "the join's rows still bound how often the run went past the wait");
+		if (join) {
+			JoinWayOut way = wait.JoinOutgoing.Should().ContainSingle(because: "the join is the wait's one way out").Subject;
+			way.Chain.Should().Equal([JoinUId], because: "a join row needs the wait's branch, so it is a departure");
+			way.OtherWaysIn.Should().ContainSingle(because: "the user task is the join's one other way in")
+				.Which.Should().Equal([UserTaskUId], because: "its rows show whether that branch reached the join");
+			wait.Outgoing.Should().BeEmpty(because: "a missing join row may wait on the other branch, so it proves nothing alone");
+			wait.SharedOutgoing.Should().BeEmpty(because: "a join's rows cannot come from the other branch alone");
+		} else {
+			wait.Outgoing.Should().BeEmpty(because: "the merge also logs when the user task passes it, so its rows prove nothing");
+			wait.JoinOutgoing.Should().BeEmpty(because: "an exclusive merge is not a join");
+			wait.SharedOutgoing.Should().ContainSingle(because: "the way into the merge is kept apart")
+				.Which.Should().Equal([JoinUId], because: "the merge's rows still bound how often the run went past the wait");
+		}
 	}
 
 	[Test]
@@ -2479,9 +2491,10 @@ public sealed class RunProcessToolTests {
 	[Description("The worst-case last poll: the deadline cuts the wait to 3 s and the only poll blocks for its whole bound, past the wait's end by the poll reserve. The message-wait read after it still gets about 3 s, because the wait's reserve covers both the poll's overrun and the read.")]
 	public void TryRun_Should_Keep_The_Read_Its_Time_When_The_Last_Poll_Runs_Past_The_Wait() {
 		// Arrange
+		DateTimeOffset now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
 		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(call => {
-			Thread.Sleep(call.ArgAt<int>(1));
+			now = now.AddMilliseconds(call.ArgAt<int>(1));
 			return RunState(1);
 		});
 		int budget = -1;
@@ -2490,16 +2503,17 @@ public sealed class RunProcessToolTests {
 			.Returns(MessageWaitReading.None);
 		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
 			flowElements: MessageWaitProcess());
+		harness.Command.UtcNow = () => now;
+		harness.Command.Sleep = sleptMs => now = now.AddMilliseconds(sleptMs);
 
 		// Act
 		harness.Command.TryRun(new RunProcessOptions {
-			ProcessName = ProcessCode, WaitTimeoutSeconds = 60,
-			ResponseDeadline = DateTimeOffset.UtcNow.AddMilliseconds(12_000)
+			ProcessName = ProcessCode, WaitTimeoutSeconds = 60, ResponseDeadline = now.AddMilliseconds(12_000)
 		}, out RunProcessResponse response);
 
 		// Assert
 		monitor.Received(1).Read(RunningProcessId, Arg.Any<int>());
-		budget.Should().BeGreaterThanOrEqualTo(2_500,
+		budget.Should().Be(3_000,
 			because: "the poll that ran 3 s past the wait's end ate the poll reserve, not the read's own 3 s");
 		response.Warnings.Should().NotContain(warning => warning.Contains("too little of the response time was left"),
 			because: "the read was not skipped");

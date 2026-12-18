@@ -569,4 +569,32 @@ public sealed class ProcessRunMonitorTests {
 		provenByTheOtherWay.Parked.Should().ContainSingle(
 			because: "the unshared way out has no row, and a departure would have left one there");
 	}
+
+	[Test]
+	[Description("A wait whose way out is a parallel join: a join row is a departure. With no join row the wait is named only when every other branch into the join has already arrived; while another branch has not, the join may be waiting on it, so the wait is returned as unconfirmed.")]
+	public void FindParkedMessageWaits_Should_Name_A_Wait_Before_A_Join_Only_When_The_Other_Branches_Arrived() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [[TaskUId]], null)]
+		};
+		List<(Guid, int?)> otherBranchArrived = [(SplitUId, 2), (TaskUId, 2)];
+		List<(Guid, int?)> otherBranchStillRunning = [(SplitUId, 2), (TaskUId, 1)];
+		List<(Guid, int?)> joinPassed = [(SplitUId, 2), (TaskUId, 2), (FollowUpUId, 2)];
+
+		// Act
+		MessageWaitReading atTheJoin = ProcessRunMonitor.FindParkedMessageWaits([wait], otherBranchArrived);
+		MessageWaitReading joinMayWait = ProcessRunMonitor.FindParkedMessageWaits([wait], otherBranchStillRunning);
+		MessageWaitReading released = ProcessRunMonitor.FindParkedMessageWaits([wait], joinPassed);
+
+		// Assert
+		atTheJoin.Parked.Should().ContainSingle(
+			because: "the other branch reached the join, so the join's missing row waits on the wait's branch alone");
+		atTheJoin.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		joinMayWait.Parked.Should().BeEmpty(
+			because: "the join may be waiting on the running task, and the wait's message may already have come");
+		joinMayWait.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+		released.Parked.Should().BeEmpty(because: "the join's row needs the wait's branch, so the run went past the wait");
+		released.Unconfirmed.Should().BeEmpty(because: "a departure is proven");
+	}
 }
