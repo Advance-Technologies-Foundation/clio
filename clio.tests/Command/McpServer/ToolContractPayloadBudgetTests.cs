@@ -576,7 +576,7 @@ public sealed class ToolContractPayloadBudgetTests {
 	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
 	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
 	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
-	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280 and 1.6.6.281 cuts moved only the floor literals, which keep their length.
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280, 1.6.6.281 and 1.6.6.282 cuts moved only the floor literals, which keep their length.
 	// The ENG-92722 QA round (2026-12-18) added the consent arguments confirm-signal-throw (create, modify, as-new-version)
 	// and confirm-running-instances (modify): create 35158 and modify 35284 as first worded, 86 and 212 over. Paid by SWAP:
 	// the shared field description became "true only after the user's yes." (the refusal names the argument and what

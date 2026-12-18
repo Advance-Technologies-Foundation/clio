@@ -413,6 +413,7 @@ public sealed class ProcessRunMonitorTests {
 	private static readonly Guid OtherFollowUpUId = Guid.Parse("7c1d3e5f-8a2b-4d6c-9e0f-2b3c4d5e6f55");
 	private static readonly Guid ThrowUId = Guid.Parse("2e4f6a8c-1b3d-4f5a-8c7e-3c4d5e6f7a66");
 	private static readonly Guid TaskUId = Guid.Parse("5f7a9c1e-3d5b-4a7c-9e1f-4d5e6f7a8b77");
+	private static readonly Guid OtherWaitUId = Guid.Parse("8a2c4e6f-5d7b-4b9c-8f2a-6e7f8a9b0c88");
 
 	// Start -> parallel split -> "Wait for approval" -> FollowUp.
 	private static MessageWait WaitAfterSplit() =>
@@ -607,7 +608,7 @@ public sealed class ProcessRunMonitorTests {
 		// Arrange
 		(IReadOnlyList<Guid> chain, Guid? runStart) = otherWayIn switch {
 			"choice" => ((IReadOnlyList<Guid>)[], (Guid?)null),
-			"message-wait" => ([ThrowUId], null),
+			"message-wait" => ([OtherWaitUId], null),
 			_ => ([SplitUId, StartUId], StartUId)
 		};
 		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {

@@ -347,9 +347,12 @@ namespace Clio.Command;
 // Raised to 1.6.6.281 by ENG-92722 for the reworded refusals: the throw question says the signal reaches the whole
 // environment, the combined refusal says what each decline leads to, and a removal on a schema with no SysSchema.Id
 // is refused as uncounted. 1.6.6.280 saves that removal without asking.
+// Raised to 1.6.6.282 by ENG-92722 for the narrowed near matches of the unknown-type refusal: a customSignalStart or
+// startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable kind is offered only
+// candidates of the same kind; the refusal texts are those of 1.6.6.281.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.281",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.282",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

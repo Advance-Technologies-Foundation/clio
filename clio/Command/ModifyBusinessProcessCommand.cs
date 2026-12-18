@@ -242,8 +242,8 @@ namespace Clio.Command;
 // setElement; the rationale is on CreateBusinessProcessOptions.
 // Raised to 1.6.6.275 by ENG-92722 for setElement's elementUpdate.caption, then to 1.6.6.276 for the
 // intermediate-event review fixes, to 1.6.6.277 for their review minors, to 1.6.6.278 for the empty timerWait read-back
-// to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts and to 1.6.6.281 for the reworded refusals; the rationale is on CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.281",
+// to 1.6.6.279 for the write confirmations, to 1.6.6.280 for their texts and to 1.6.6.281 for the reworded refusals and to 1.6.6.282 for the narrowed near matches; the rationale is on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.282",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) to edit. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>
