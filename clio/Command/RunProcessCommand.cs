@@ -760,9 +760,8 @@ public class RunProcessCommand(
 	// row shows the wait's branch went past, but a missing row may mean it waits on another branch. A join way in that
 	// shows no arrival - one out of a merge gateway's one flow, or one from the wait itself whose walk back finds
 	// nothing logged - cannot show the other branch is in, so that join leaves the wait reported as possible unless
-	// another way out of the wait proves it. Two message waits in
-	// a row with nothing logged between them cannot be told apart: the first is named, as nothing shows the run went
-	// past it.
+	// another way out of the wait proves it. Two message waits in a row with nothing logged between them cannot be
+	// told apart: the first is named, as nothing shows the run went past it.
 	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
 		if (elements is not { Count: > 0 }) {
 			return [];

@@ -157,7 +157,7 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
-	/// <para>What 1.6.6.282 carries over 1.6.6.282 is the near-match suppression in the unknown-type refusal: a
+	/// <para>What 1.6.6.282 carries over 1.6.6.281 is the near-match suppression in the unknown-type refusal: a
 	/// customSignalStart or startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable
 	/// kind is offered only candidates of the same kind. The refusal texts are unchanged, no request or response member
 	/// is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.282 with it.</para>

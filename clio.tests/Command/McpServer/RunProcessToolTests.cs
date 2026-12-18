@@ -1555,6 +1555,27 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The run-process description says which message waits are never reported - one reached only through a choice, or whose way in passes an element with logging off - so an empty waitingOn proves nothing, and that of two waits in a row only the first is named.")]
+	public void RunProcessTool_Should_StateTheMessageWaitsItCannotReport_WhenItsDescriptionIsRead() {
+		// Arrange
+		System.Reflection.MethodInfo method = typeof(RunProcessTool).GetMethod(nameof(RunProcessTool.RunProcess))!;
+
+		// Act
+		string description = ((System.ComponentModel.DescriptionAttribute)method
+			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: false)[0]).Description;
+
+		// Assert
+		description.Should().Contain("A wait reached only through a choice, or whose way in passes an element with "
+				+ "logging off, is not reported",
+			because: "an agent must know which message waits the log-based reading can never see");
+		description.Should().Contain("an empty `waitingOn` does not prove there is no message wait",
+			because: "without it an empty list reads as proof that the run is not parked on a message");
+		description.Should().Contain("of two waits in a row only the first is named",
+			because: "the log cannot tell two adjacent message waits apart, so the named one may not be where the run is");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The process-name argument says a code names one version and that a rejected caption reports the ACTIVE version code.")]
 	public void RunProcessArgs_Should_StateThatACodeNamesOneVersion_WhenTheArgumentIsRead() {
 		// Arrange
@@ -2402,6 +2423,57 @@ public sealed class RunProcessToolTests {
 			.Which.Should().Equal([SplitUId, StartUId], because: "the split's flow walks back through the split to the start");
 		way.RunStart.Should().Be(StartUId, because: "that way in ends at the start event, which every run passes once");
 		wait.Outgoing.Should().BeEmpty(because: "the only way out ends at the join");
+	}
+
+	[Category("Unit")]
+	[Description("A join's other way in that the run may not have taken shows no arrival: a conditional flow, or the one flow out of an exclusive merge, gives an empty way in, and a way in from another message wait stops at that wait, which is never logged. None of them reaches the start, so the way has no run start.")]
+	[TestCase("conditional", TestName = "FindMessageWaits_Should_Leave_A_Join_Way_In_Over_A_Conditional_Flow_Empty")]
+	[TestCase("exclusive-merge", TestName = "FindMessageWaits_Should_Leave_A_Join_Way_In_Out_Of_An_Exclusive_Merge_Empty")]
+	[TestCase("message-wait", TestName = "FindMessageWaits_Should_Stop_A_Join_Way_In_At_Another_Message_Wait")]
+	public void FindMessageWaits_Should_Give_No_Arrival_To_A_Join_Way_In_The_Run_May_Not_Have_Taken(string between) {
+		// Arrange
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Flow(StartUId, SplitUId),
+			Flow(SplitUId, ApprovalWaitUId),
+			Flow(ApprovalWaitUId, JoinUId)
+		];
+		switch (between) {
+			case "conditional":
+				elements.Add(new FlowElement {
+					UId = Guid.NewGuid(), Name = "ConditionalFlow1", ManagerItemUId = ConditionalFlowManagerItemUId,
+					SourceRefUId = SplitUId, TargetRefUId = JoinUId, ConditionExpression = "true"
+				});
+				break;
+			case "exclusive-merge":
+				elements.Add(Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId));
+				elements.Add(Flow(SplitUId, ChoiceUId));
+				elements.Add(Flow(ChoiceUId, JoinUId));
+				break;
+			default:
+				elements.Add(Node(ReplyWaitUId, "IntermediateCatchMessageEvent2", MessageWaitManagerItemUId));
+				elements.Add(Flow(SplitUId, ReplyWaitUId));
+				elements.Add(Flow(ReplyWaitUId, JoinUId));
+				break;
+		}
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single(found => found.ElementUId == ApprovalWaitUId);
+
+		// Assert
+		JoinWayOut way = wait.JoinOutgoing.Should().ContainSingle(because: "the wait's one way out is the join").Subject;
+		IReadOnlyList<Guid> otherWayIn = way.OtherWaysIn.Should().ContainSingle(
+			because: "the join has one way in besides the wait's").Subject;
+		if (between == "message-wait") {
+			otherWayIn.Should().Equal([ReplyWaitUId],
+				because: "the walk back stops at a message catch, which is neither a split nor a throw, and is never logged");
+		} else {
+			otherWayIn.Should().BeEmpty(because: "a flow only a choice takes proves nothing about what the run did");
+		}
+		way.RunStart.Should().BeNull(because: "no other way in walks back to the start event");
 	}
 
 	[Test]
