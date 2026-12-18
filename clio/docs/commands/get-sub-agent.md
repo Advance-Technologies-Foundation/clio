@@ -20,8 +20,8 @@ clio get-sub-agent -e dev --package-name Custom --status Active
 
 With `--code` the answer holds the Sub-agent with the values in effect: code, UId, package, `writable`,
 caption, status, mode, description, prompt, and inputs and outputs with type, caption and description.
-A product Sub-agent with a replacement shows the replacement's values (caption, status, description,
-prompt, inputs, outputs) while `uid` and `package` stay the product Sub-agent's; it lists its replacements
+A Sub-agent in a read-only package with a replacement shows the replacement's values (caption, status,
+description, prompt, inputs, outputs) while `uid` and `package` stay the original Sub-agent's; it lists its replacements
 (UId and package), and a notice says whose values are shown.
 
 The answer also lists, in `callers`, every process version whose Call Creatio.ai elements call the
@@ -34,8 +34,11 @@ The MCP tool waits up to 60 seconds: past that, `callers` is absent with a notic
 the MCP server and fills the cache, so a later read is fast. One scan of an environment runs at a time; a
 second one waits for it.
 
-`writable: false` means the Sub-agent is in a Creatio-maintained package:
+`writable: false` means the Sub-agent is in a read-only package (Creatio's or another vendor's):
 [`modify-sub-agent`](modify-sub-agent.md) changes it through a replacement in a writable `--package-name`.
+It also reads `false` for every Sub-agent and caller when the package check cannot run: a user who may
+read Sub-agents but not the `Maintainer` system setting (usually one who is not a system administrator)
+still gets them, with a notice.
 
 `prompt`, `description`, `inputs` and `outputs` of `modify-sub-agent` replace the stored ones whole.
 Read the Sub-agent first, then send the complete text or list with your change.
