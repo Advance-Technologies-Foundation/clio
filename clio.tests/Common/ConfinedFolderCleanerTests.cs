@@ -246,6 +246,28 @@ public sealed class ConfinedFolderCleanerTests {
 	}
 
 	[Test]
+	[Platform(Exclude = "Win")]
+	[Description("Linux and macOS remove a folder only by name: an empty folder that takes the name after the files are deleted is removed in place of the opened one, which stays empty. This is the documented limit of the Unix cleaner.")]
+	public void EmptyAndRemove_ShouldRemoveTheEmptyReplacementByName_WhenAnEmptyFolderTakesItsNameOnUnix() {
+		// Arrange
+		string folder = CreateLeftover(_root);
+		string moved = Path.Combine(_sandbox, "moved");
+
+		// Act
+		_cleaner.EmptyAndRemove(_root, folder, name => {
+			Directory.Move(folder, moved);
+			Directory.CreateDirectory(folder);
+			return IsOwnFile(name);
+		});
+
+		// Assert
+		Directory.Exists(folder).Should().BeFalse(because: "unlinkat removes whatever empty folder holds the name");
+		Directory.Exists(moved).Should().BeTrue(because: "the opened folder cannot be removed through its descriptor");
+		File.Exists(Path.Combine(moved, OwnFile)).Should().BeFalse(
+			because: "its own files are still deleted through the descriptor opened before the swap");
+	}
+
+	[Test]
 	[Platform("Win")]
 	[Description("A process that works in the folder blocks its removal, but the files in it are still deleted.")]
 	public void EmptyAndRemove_ShouldStillDeleteTheFiles_WhenTheFolderIsHeldOpenWithoutDeleteSharing() {
@@ -301,7 +323,12 @@ public sealed class ConfinedFolderCleanerTests {
 		string folder = CreateLeftover(_root);
 		string sharedRoot = @"\\localhost\" + _root.Replace(':', '$');
 		if (!Directory.Exists(sharedRoot)) {
-			Assert.Ignore("This account cannot reach the administrative share of the local disk.");
+			// The GitHub-hosted Windows runners reach the share, so a skip there would hide the only test of the refusal.
+			const string unreachable = "This account cannot reach the administrative share of the local disk.";
+			if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") {
+				Assert.Fail(unreachable);
+			}
+			Assert.Ignore(unreachable);
 		}
 
 		// Act
@@ -313,7 +340,8 @@ public sealed class ConfinedFolderCleanerTests {
 			});
 
 		// Assert
-		act.Should().Throw<IOException>(because: "a delete on a share cannot be tied to the folder that was opened");
+		act.Should().Throw<IOException>().WithMessage("*is not on a local disk*",
+			because: "a delete on a share cannot be tied to the folder that was opened, so the root itself is refused");
 		File.ReadAllText(Path.Combine(outsideFolder, OwnFile)).Should().Be(OutsideContent,
 			because: "nothing may be deleted through the link");
 		File.Exists(Path.Combine(folder, OwnFile)).Should().BeTrue(because: "the leftover stays where it is");
