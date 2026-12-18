@@ -34,7 +34,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// record of the object. From 1.6.6.136 the server refuses an undeclared key and ignores a describe read-back with a
 /// warning (ENG-95244). This check still runs first: it answers before anything is sent, with where the key belongs,
 /// and it covers a host whose server check reports itself unavailable. Every caller requires the create/modify floor
-/// (1.6.6.278 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
+/// (1.6.6.279 today), which keeps out every older package; the floor compares numbers only, so it keeps out the other package line (1.6.3.x today)
 /// only while that line stamps lower numbers - should it ever stamp that floor or above without the ENG-95244 check, a
 /// replayed read-back member would be dropped there with no word from either side. It sits beside <see cref="IProcessPageFactsChecker"/>, the other pre-send guard of the same
 /// payloads.</para>
@@ -43,7 +43,7 @@ public sealed record ProcessBlockKeyCheckResult(string Error, IReadOnlyList<stri
 /// here by a stale list. Fields <c>describe-business-process</c> reports but the write path does not take
 /// (<c>sourceSchemaUId</c>, <c>outputs</c>, <c>position</c>, ...) are DERIVED read-backs: a described block fed
 /// back keeps building. clio tolerates them and says nothing: the server they reach (every caller requires
-/// the create/modify floor, 1.6.6.278 today) ignores them and names them in its own "Read-only fields copied from describe were
+/// the create/modify floor, 1.6.6.279 today) ignores them and names them in its own "Read-only fields copied from describe were
 /// ignored" warning, which names them and, where it can, the key that changes each. A second warning from clio about
 /// the same fields only doubled the noise of a describe -> setElement round trip. The accepted cost: on a host whose
 /// server check reports itself unavailable, the server's warning says the request was not checked and may name none of
@@ -114,6 +114,21 @@ internal static class ProcessBlockKeyCheck {
 		internal IReadOnlyDictionary<string, string> WrittenElsewhere => _writtenElsewhere;
 
 		private readonly Dictionary<string, string> _writtenElsewhere = new(StringComparer.Ordinal);
+
+		/// <summary>
+		/// Members the server's contract declares that the payload must not carry, each with the tool argument clio
+		/// sets it from: a confirmation is the user's yes, so it travels only in the argument the refusal names, and
+		/// a copy written into the payload - in any letter case - is refused with a pointer to that argument.
+		/// </summary>
+		internal IReadOnlyDictionary<string, string> ArgumentOwned => _argumentOwned;
+
+		private readonly Dictionary<string, string> _argumentOwned = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>Marks <paramref name="key"/> as set by clio from the tool argument <paramref name="argument"/>.</summary>
+		internal KeySet OwnedByArgument(string key, string argument) {
+			_argumentOwned[key] = argument;
+			return this;
+		}
 
 		/// <summary>Marks each of <paramref name="keys"/> as written elsewhere, at <paramref name="where"/>.</summary>
 		internal KeySet Elsewhere(string keys, string where) {
@@ -480,6 +495,7 @@ internal static class ProcessBlockKeyCheck {
 			"DescribeProcessResponse",
 			"name caption packageName elements flows parameters mappings usings methods isTracing",
 			"success schemaUId compiledMethods legacyMethodCount tracing errorMessage")
+		.OwnedByArgument(ProcessWriteConsent.SignalThrowMember, "confirm-signal-throw")
 		.With(Flow)
 		.With(Parameter)
 		.With(Mapping)
@@ -1163,6 +1179,9 @@ internal static class ProcessBlockKeyCheck {
 		private static string Pointer(string key, KeySet set, int depth, Placement placement) {
 			if (set.Pointers.TryGetValue(key, out string pointer)) {
 				return " - " + pointer;
+			}
+			if (set.ArgumentOwned.TryGetValue(key, out string argument)) {
+				return $" - the user's yes goes in the '{argument}' argument, never in the payload";
 			}
 			string sameKey = set.Keys.FirstOrDefault(known => string.Equals(known, key,
 				StringComparison.OrdinalIgnoreCase));

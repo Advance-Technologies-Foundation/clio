@@ -6,6 +6,7 @@ applies-to:
   - clio/Command/ModifyBusinessProcessCommand.cs
   - clio/Command/ModifyProcessAsNewVersionCommand.cs
   - clio/Command/ProcessModel/ProcessBlockKeyCheck.cs
+  - clio/Command/ProcessModel/ProcessWriteConsent.cs
 ticket: ENG-95244
 date: 2026-11-13
 ---
@@ -42,6 +43,6 @@ check (clio#1673) was built and closed for that reason and because it weakened t
 just drops it" (the reasoning in the `confirmLayoutChange` comment in `ModifyBusinessProcessCommand.cs`) is REFUSED
 by any current package that does not declare it: declare it in the package and rebundle first. Convergence keeps
 clio off older numbers, but the two package lines stamp crossing numbers, so an environment "newer" by number can
-still lack the key. The per-block read-back guards (`FlowLabelExpectation` and the others) are only partly
+still lack the key. The two consent members (`confirmSignalThrow`, `confirmRunningInstances`, declared from 1.6.6.279) follow from this: `ProcessWriteConsent` posts them only when TRUE, never as `false`, so an unconfirmed write still reaches an older package; a `true` reaches only a package that asked for it by refusing. The per-block read-back guards (`FlowLabelExpectation` and the others) are only partly
 redundant now: their "dropped block" half still decides on the unavailable path and across lines, and their
 value warnings (no record filter, `addElement` ignoring `accessRights`) never depended on keys.

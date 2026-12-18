@@ -139,7 +139,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-03: A create builds Start -> signalThrow -> End with a name unique to the run; the build warns that the signal reaches the whole environment, naming it, and describe reads the name back.")]
+	[Description("TC-I-03: A create confirmed with confirm-signal-throw builds Start -> signalThrow -> End with a name unique to the run; the build warns that the signal reaches the whole environment, naming it, and describe reads the name back.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process builds a signal throw and warns that it reaches the whole environment")]
 	[AllureDescription("Builds a signalThrow, checks the environment-wide notice and the described name.")]
@@ -154,10 +154,11 @@ public sealed class IntermediateEventsToolE2ETests {
 				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]);
 
 			// Act
-			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor,
+				confirmSignalThrow: true);
 
 			// Assert
-			ShouldHaveBuilt(callResult, "a signal throw with a unique name is an ordinary create");
+			ShouldHaveBuilt(callResult, "a confirmed signal throw with a unique name is an ordinary create");
 			WarningText(callResult).Should().Contain("to the whole environment",
 				because: "a thrown signal reaches every process listening for it, so the build says so");
 			WarningText(callResult).Should().Contain(signalName, because: "the notice names the signal");
@@ -631,7 +632,7 @@ public sealed class IntermediateEventsToolE2ETests {
 				"the process that waits for the signal");
 			await ArrangeProcessAsync(context, created, throwerName, LinearDescriptor(throwerName, "[]",
 				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]),
-				"the process that throws the signal");
+				"the process that throws the signal", confirmSignalThrow: true);
 			RunProcessEnvelope waiting = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, waiterName,
 				() => RunAsync(context, waiterName, waitTimeout: 0, wait: false));
 			waiting.Status.Should().Be("running", because: "the waiter parks on its signal (run error: {0})", waiting.Error);
@@ -799,6 +800,119 @@ public sealed class IntermediateEventsToolE2ETests {
 					because: "waitingOn names the message wait the run is parked on")
 				.And.Contain("ProcessSchemaIntermediateCatchMessageEvent",
 					because: "the wait is typed as the schema element the log would carry");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-17: A create holding a signalThrow and no confirm-signal-throw is refused with errorCode signal-throw-confirmation-required, naming the signal and the argument, and saves nothing; the same create with the flag builds. Edits that write no throw name - a caption, a snapshot version - need no flag; renaming the signal is refused without it and lands with it.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ModifyToolName)]
+	[AllureName("A signal throw is written only with the user's confirmation")]
+	[AllureDescription("Checks the signal-throw refusal on create and rename, and that other edits and a version need no flag.")]
+	public async Task CreateBusinessProcess_Should_RefuseASignalThrow_UntilTheUserConfirmedIt() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("ThrowConsent");
+			string signalName = NewSignalName("Consent");
+			string renamed = NewSignalName("ConsentRenamed");
+			string descriptor = LinearDescriptor(processName, "[]",
+				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]);
+
+			// Act
+			CallToolResult refused = await CreateAsync(context, created, processName, descriptor);
+			CallToolResult confirmed = await CreateAsync(context, created, processName, descriptor,
+				confirmSignalThrow: true);
+			CallToolResult captionEdit = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "caption": "Tell the others" } } ]
+				""");
+			CallToolResult version = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["process-name"] = processName,
+					["package-name"] = "Custom"
+				});
+			if (ProcessDesignerE2EArrange.TryReadCreatedVersionName(version, out string versionName)) {
+				created.Add(versionName);
+			}
+			string renameOperations = $$"""
+				[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "signalThrow": { "name": "{{renamed}}" } } } ]
+				""";
+			CallToolResult renameRefused = await ModifyAsync(context, processName, renameOperations);
+			string afterRefusal = Text(Block(Element(await DescribeGraphAsync(context, processName), "Throw1"),
+				"signalThrow"), "name")!;
+			CallToolResult renameConfirmed = await ModifyAsync(context, processName, renameOperations,
+				confirmSignalThrow: true);
+
+			// Assert
+			ShouldBeRefused(refused, "a throw reaches the whole environment, so the user decides before it is written");
+			LogText(refused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "the code tells the caller this is a question for the user, not a fault to fix");
+			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
+			LogText(refused).Should().Contain("confirm-signal-throw=true",
+				because: "the refusal names the argument that carries the user's yes");
+			ShouldHaveBuilt(confirmed, "the same create with the user's yes builds - and it could not, had the "
+				+ "refused one saved the process under this name");
+			WarningText(confirmed).Should().Contain("to the whole environment",
+				because: "a confirmed throw still says it reaches the whole environment");
+			ShouldHaveLanded(captionEdit, "an edit that writes no throw name needs no confirmation");
+			ShouldHaveLanded(version, "a version copies the throw it already had, which writes no new name");
+			ShouldBeRefused(renameRefused, "a new name is a new reach, so it needs the user's yes again");
+			LogText(renameRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "a rename is refused with the same code as a new throw");
+			afterRefusal.Should().Be(signalName, because: "a refused edit saves nothing");
+			ShouldHaveLanded(renameConfirmed, "the rename with the user's yes lands");
+			Text(Block(Element(await DescribeGraphAsync(context, processName), "Throw1"), "signalThrow"), "name")
+				.Should().Be(renamed, because: "the confirmed rename is stored");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-18: Run time: an in-place edit that removes a timerWait while a run of the process is parked on it is refused with errorCode running-instances-confirmation-required and saves nothing; the same edit with confirm-running-instances lands. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("Removing a wait a run is parked on needs the user's confirmation")]
+	[AllureDescription("Parks a run on a day-long timer wait, then removes the wait with and without confirm-running-instances.")]
+	public async Task ModifyBusinessProcess_Should_RefuseRemovingAWait_WhileARunIsParkedOnIt() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the running-instances confirmation case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("RunningRemove");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 1, "unit": "days" }"""))]),
+				"the process whose wait a run is parked on");
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			run.Status.Should().Be("running", because: "a day-long wait parks the run (run error: {0})", run.Error);
+			const string removeWait = """
+				[ { "op": "removeElement", "elementName": "Wait1" },
+				  { "op": "addFlow", "source": "Start1", "target": "End1" } ]
+				""";
+
+			// Act
+			CallToolResult refused = await ModifyAsync(context, processName, removeWait);
+			IReadOnlyList<(string? Source, string? Target)> afterRefusal =
+				Flows(await DescribeGraphAsync(context, processName));
+			CallToolResult confirmed = await ModifyAsync(context, processName, removeWait,
+				confirmRunningInstances: true);
+
+			// Assert
+			ShouldBeRefused(refused, "a run parked on a removed wait never continues, so the user decides");
+			LogText(refused).Should().Contain("(errorCode: running-instances-confirmation-required)",
+				because: "the code tells the caller this is a question for the user, not a fault to fix");
+			LogText(refused).Should().Contain("Wait1", because: "the refusal names the wait the edit removes");
+			LogText(refused).Should().Contain("confirm-running-instances=true",
+				because: "the refusal names the argument that carries the user's yes");
+			afterRefusal.Should().Contain(("Start1", "Wait1"), because: "a refused edit saves nothing");
+			ShouldHaveLanded(confirmed, "the same edit with the user's yes lands");
+			Flows(await DescribeGraphAsync(context, processName)).Should().Contain(("Start1", "End1"),
+				because: "the confirmed edit is stored");
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}

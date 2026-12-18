@@ -29,10 +29,11 @@ internal static class IntermediateEventsE2ESupport {
 	/// 1.6.6.276 refuses a duplicate message name, reports a dropped record-wait filter and gives each flow inside
 	/// an event sub-process its kind, condition and label, 1.6.6.277 narrows that refusal to the elements the
 	/// generator turns into a case and adds each inner flow's branchesOnActivityResult, and 1.6.6.278 reads a timer with
-	/// no wait of its own back as an empty timerWait block that replays. Below it every case is Ignored, because clio
+	/// no wait of its own back as an empty timerWait block that replays, and 1.6.6.279 refuses a signal throw or a wait
+	/// removed under parked runs until the request carries the user's yes. Below it every case is Ignored, because clio
 	/// refuses create and modify there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.278";
+	internal const string MinimumPackageVersion = "1.6.6.279";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Intermediate events";
@@ -169,37 +170,52 @@ internal static class IntermediateEventsE2ESupport {
 	/// arrived must still be removed. Ignores the test when clio refused the call because the stand's CrtProcessBuilder
 	/// is behind.
 	/// </summary>
+	/// <param name="confirmSignalThrow">Sends <c>confirm-signal-throw: true</c>, as an agent does after the user's
+	/// yes; omitted otherwise, as an agent that was not told to send it does.</param>
 	internal static async Task<CallToolResult> CreateAsync(ProcessDesignerArrangeContext context, List<string> created,
-			string processName, string descriptor) {
-		created.Add(processName);
+			string processName, string descriptor, bool confirmSignalThrow = false) {
+		if (!created.Contains(processName)) {
+			created.Add(processName);
+		}
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = descriptor
+		};
+		if (confirmSignalThrow) {
+			args["confirm-signal-throw"] = true;
+		}
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context,
-			CreateBusinessProcessTool.CreateBusinessProcessToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = context.EnvironmentName,
-				["descriptor"] = descriptor
-			});
+			CreateBusinessProcessTool.CreateBusinessProcessToolName, args);
 		IgnoreWhenProcessBuilderIsBehind(ToolText(result), MinimumPackageVersion);
 		return result;
 	}
 
 	/// <summary>Builds a process for an ARRANGE step and fails the test on the spot unless it was created.</summary>
 	internal static async Task ArrangeProcessAsync(ProcessDesignerArrangeContext context, List<string> created,
-			string processName, string descriptor, string what) {
-		CallToolResult result = await CreateAsync(context, created, processName, descriptor);
+			string processName, string descriptor, string what, bool confirmSignalThrow = false) {
+		CallToolResult result = await CreateAsync(context, created, processName, descriptor, confirmSignalThrow);
 		ShouldHaveBuilt(result, $"{what} is an arrange step, so every assertion below is about the wrong failure if "
 			+ "it was not built");
 	}
 
 	/// <summary>Applies a modify-business-process operations array to a process.</summary>
+	/// <param name="confirmSignalThrow">Sends <c>confirm-signal-throw: true</c>; omitted otherwise.</param>
+	/// <param name="confirmRunningInstances">Sends <c>confirm-running-instances: true</c>; omitted otherwise.</param>
 	internal static async Task<CallToolResult> ModifyAsync(ProcessDesignerArrangeContext context, string processName,
-			string operations) {
+			string operations, bool confirmSignalThrow = false, bool confirmRunningInstances = false) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = context.EnvironmentName,
+			["process-name"] = processName,
+			["operations"] = operations
+		};
+		if (confirmSignalThrow) {
+			args["confirm-signal-throw"] = true;
+		}
+		if (confirmRunningInstances) {
+			args["confirm-running-instances"] = true;
+		}
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context,
-			ModifyBusinessProcessTool.ModifyBusinessProcessToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = context.EnvironmentName,
-				["process-name"] = processName,
-				["operations"] = operations
-			});
+			ModifyBusinessProcessTool.ModifyBusinessProcessToolName, args);
 		IgnoreWhenProcessBuilderIsBehind(ToolText(result), MinimumPackageVersion);
 		return result;
 	}

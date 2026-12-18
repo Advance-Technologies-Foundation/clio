@@ -71,6 +71,8 @@ the job state when they time out.
 | TC-I-14 | QA round, run, gated: the terminate-shaped message hand-over - split -> `messageThrow "X"` -> its own end (a terminate) on one branch, `messageWait "X"` -> a formula step -> end on the other - completes, the throw has a completed log row (positive control) and the step after the wait has none: the terminate ends the run first; the build warns about a terminate end before any parallel join that ends the WHOLE run, naming the throw and the wait. Written and compiled, not run on a stand |
 | TC-I-15 | QA round, run, gated: the same hand-over with both branches led into a parallel join completes, and both the throw and the step after the wait have completed log rows; the build draws no terminate warning. Written and compiled, not run on a stand |
 | TC-I-16 | QA round (D10), run, gated: a run parked on a lone `messageWait` answers `running` with that wait in `waitingOn`, typed as a message wait. Written and compiled, not run on a stand |
+| TC-I-17 | QA round (confirmations): a create with a `signalThrow` and no `confirm-signal-throw` is refused with `errorCode` `signal-throw-confirmation-required` and saves nothing; with the flag it builds; a caption edit and a snapshot version need no flag; renaming the signal is refused without it and lands with it. `messageThrow` needing no flag is TC-I-10. Written and compiled, not run on a stand (needs CrtProcessBuilder 1.6.6.279) |
+| TC-I-18 | QA round (confirmations), run, gated: removing a `timerWait` a run is parked on is refused with `errorCode` `running-instances-confirmation-required` and saves nothing; with `confirm-running-instances` it lands. Written and compiled, not run on a stand (needs CrtProcessBuilder 1.6.6.279) |
 
 ## Manual QA
 

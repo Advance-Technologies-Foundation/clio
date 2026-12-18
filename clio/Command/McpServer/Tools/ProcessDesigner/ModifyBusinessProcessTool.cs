@@ -25,7 +25,8 @@ public class ModifyBusinessProcessTool(
 	// spelling (confirmLayoutChange) lands in ExtensionData, is told the argument is unknown, and reads
 	// here that the flag it needs does not exist - so the consent the user gave cannot be acted on.
 	internal const string ValidArgsHint =
-		"Valid: environment-name, process-name, process-uid, operations, confirm-layout-change.";
+		"Valid: environment-name, process-name, process-uid, operations, confirm-layout-change, confirm-signal-throw, "
+		+ "confirm-running-instances.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -158,7 +159,7 @@ public class ModifyBusinessProcessTool(
 		 + "[#BooleanValue.True#]. An expression is VALIDATED, by the PLATFORM, at the pre-save gate - so a bad "
 		 + "one aborts the whole edit with 'Process validation failed' and nothing is saved, rather than being "
 		 + "attributed to the one operation that carried it, which is why such a refusal reports NO "
-		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.278+: this clio requires 1.6.6.278, for caption, "
+		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.279+: this clio requires 1.6.6.279, for caption, "
 		 + "timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing, the meta-path checks, sourceColumn, scriptTask, addUsing/removeUsing/setMethods and subProcess.multiInstanceOptions; "
 		 + "1.4.0.41 is where the PACKAGE stopped validating formulas itself). It must parse, every parameter "
 		 + "reference must resolve in THIS process - a UId meta path exactly as the platform does (every segment "
@@ -422,7 +423,9 @@ public class ModifyBusinessProcessTool(
 			ProcessName = args.ProcessName ?? string.Empty,
 			ProcessUid = args.ProcessUid ?? string.Empty,
 			OperationsJson = operationsJson,
-			ConfirmLayoutChange = args.ConfirmLayoutChange ?? false
+			ConfirmLayoutChange = args.ConfirmLayoutChange ?? false,
+			ConfirmSignalThrow = args.ConfirmSignalThrow == true,
+			ConfirmRunningInstances = args.ConfirmRunningInstances == true
 		};
 		// An edit that leaves no new C# behind needs no compile, and the deterministic post-op note says so
 		// (ENG-95706). An edit that adds a script task, replaces its body or changes a using does need one: the
@@ -447,21 +450,29 @@ public sealed record ModifyBusinessProcessArgs(
 	// JsonElement, not string: the array itself is the natural call, and a string holding the same JSON keeps
 	// working. McpToolArgumentSupport.TryReadJsonDocumentArgument says why (ENG-100153).
 	[property: JsonPropertyName("operations")]
-	[property: Description("The operations as a JSON array, e.g. [{\"op\":\"removeElement\",\"elementName\":\"NotifyAccountOwner\"}]. A string holding the same JSON is also accepted.")]
+	[property: Description("The operations as a JSON array of {op, ...}. A string holding the same JSON is also accepted.")]
 	[property: Required]
 	JsonElement Operations,
 
 	[property: JsonPropertyName("process-name")]
-	[property: Description("Process code (schema Name) to edit; provide exactly one of process-name or process-uid.")]
+	[property: Description("Process code (schema Name) to edit.")]
 	string? ProcessName = null,
 
 	[property: JsonPropertyName("process-uid")]
-	[property: Description("Process schema UId to edit; provide exactly one of process-name or process-uid.")]
+	[property: Description("Process schema UId to edit, instead of process-name.")]
 	string? ProcessUid = null,
 
 	[property: JsonPropertyName("confirm-layout-change")]
 	[property: Description("LEAVE IT OUT: an edit that would RE-DRAW the diagram is refused unapplied; offer modify-business-process-as-new-version first.")]
-	bool? ConfirmLayoutChange = null) {
+	bool? ConfirmLayoutChange = null,
+
+	[property: JsonPropertyName("confirm-signal-throw")]
+	[property: Description(ProcessWriteConsentDescriptions.SignalThrowDescription)]
+	bool? ConfirmSignalThrow = null,
+
+	[property: JsonPropertyName("confirm-running-instances")]
+	[property: Description(ProcessWriteConsentDescriptions.RunningInstancesDescription)]
+	bool? ConfirmRunningInstances = null) {
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

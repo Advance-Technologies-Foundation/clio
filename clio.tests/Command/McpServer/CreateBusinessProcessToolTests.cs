@@ -536,7 +536,7 @@ public class CreateBusinessProcessToolTests {
 		// Assert
 		toolDescription.Should().Contain("isTracing:true (process tracing: a traced run logs every parameter value) by name=process-tracing",
 			because: "the always-loaded description must name the field and the guide that explains its costs");
-		toolDescription.Should().Contain("this clio requires 1.6.6.278 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.279 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing,",
 			because: "the stated floor must match the [RequiresPackage] literal (raised by isTracing, then by the File types, then by the fileProcessing element and its report and files groups, then by itemProperties, then by email.attachments, then by the tightened unscoped-files refusal, then by the webService block, then by mergeFrom, then by filter-condition values, then by the chatMessage block)");
 		prompt.Should().Contain("Add `isTracing: true` only when the user wants runs traced",
 			because: "the prompt must keep tracing a diagnostic, never a default");
@@ -721,7 +721,7 @@ public class CreateBusinessProcessToolTests {
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("creatioAi? (callCreatioAi elements only - get-guidance name=process-call-creatio-ai owns the block)",
 			because: "the block clause names the element type and the guide that owns the block");
-		toolDescription.Should().Contain("this clio requires 1.6.6.278 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
+		toolDescription.Should().Contain("this clio requires 1.6.6.279 (for timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi,",
 			because: "the floor clause names the block an older package refuses as an undeclared key");
 		prompt.Should().Contain("and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;",
 			because: "the list-user-tasks step must not hand the agent the Sub-agent task for a generic userTask");
@@ -782,4 +782,33 @@ public class CreateBusinessProcessToolTests {
 			because: "the element-agnostic rule must name every result-enumerating element, not only the Approval whose block repeats it");
 	}
 
+
+	[Test]
+	[Category("Unit")]
+	[Description("confirm-signal-throw binds from its declared kebab-case name and reaches the command options; omitted, the options carry no consent. The refusal the server sends names exactly this spelling.")]
+	public void CreateBusinessProcess_Should_Forward_The_Signal_Throw_Consent_From_Its_Declared_Name() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<CreateBusinessProcessCommand>(Arg.Any<CreateBusinessProcessOptions>())
+			.Returns(new FakeCreateBusinessProcessCommand());
+		CreateBusinessProcessTool tool = new(new FakeCreateBusinessProcessCommand(), ConsoleLogger.Instance, commandResolver);
+		CreateBusinessProcessArgs confirmed = System.Text.Json.JsonSerializer.Deserialize<CreateBusinessProcessArgs>(
+			"{\"environment-name\":\"docker_fix2\",\"descriptor\":" + SampleDescriptor + ",\"confirm-signal-throw\":true}")!;
+		CreateBusinessProcessArgs plain = System.Text.Json.JsonSerializer.Deserialize<CreateBusinessProcessArgs>(
+			"{\"environment-name\":\"docker_fix2\",\"descriptor\":" + SampleDescriptor + "}")!;
+
+		// Act
+		tool.CreateBusinessProcess(confirmed);
+		tool.CreateBusinessProcess(plain);
+
+		// Assert
+		commandResolver.Received(1).Resolve<CreateBusinessProcessCommand>(
+			Arg.Is<CreateBusinessProcessOptions>(options => options.ConfirmSignalThrow));
+		commandResolver.Received(1).Resolve<CreateBusinessProcessCommand>(
+			Arg.Is<CreateBusinessProcessOptions>(options => !options.ConfirmSignalThrow));
+		CreateBusinessProcessTool.ValidArgsHint.Should().Contain("confirm-signal-throw",
+			because: "the unknown-argument hint is where an agent recovering a re-send learns the spelling that binds");
+		ConsoleLogger.Instance.ClearMessages();
+	}
 }

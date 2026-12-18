@@ -19,7 +19,7 @@ public class CreateBusinessProcessTool(
 	internal const string CreateBusinessProcessToolName = "create-business-process";
 
 	/// <summary>The canonical field list echoed back when an unknown argument key is refused (ENG-98566).</summary>
-	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor, resolve-only.";
+	internal const string ValidArgsHint = "Valid: environment-name, package-name, descriptor, resolve-only, confirm-signal-throw.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -313,7 +313,7 @@ public class CreateBusinessProcessTool(
 		 + "(another element's output, + sourceColumn for one column of its record), processParameter, value, or "
 		 + "expression. An expression is a FORMULA, "
 		 + "validated by the PLATFORM at the pre-save gate - so a bad one aborts the whole build with 'Process "
-		 + "validation failed' and nothing is created. On CrtProcessBuilder this clio requires 1.6.6.278 (for "
+		 + "validation failed' and nothing is created. On CrtProcessBuilder this clio requires 1.6.6.279 (for "
 		 + "timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, isTracing, the meta-path checks, sourceColumn, scriptTask and subProcess.multiInstanceOptions), which is "
 		 + "NOT where that collapse happened: 1.4.0.41 is where the PACKAGE stopped validating formulas a second "
 		 + "time and the platform's gate became the only one. "
@@ -416,7 +416,8 @@ public class CreateBusinessProcessTool(
 			Environment = args.EnvironmentName,
 			DescriptorJson = descriptorJson,
 			PackageName = args.PackageName ?? string.Empty,
-			ResolveOnly = args.ResolveOnly == true
+			ResolveOnly = args.ResolveOnly == true,
+			ConfirmSignalThrow = args.ConfirmSignalThrow == true
 		};
 		if (options.ResolveOnly) {
 			// No write is sent, so the sole-write proof does not apply, and the "runs as-is" note would describe a
@@ -448,22 +449,26 @@ public sealed record CreateBusinessProcessArgs(
 	// JsonElement, not string: the descriptor is passed as the JSON object itself, and a string holding the
 	// same JSON keeps working. McpToolArgumentSupport.TryReadJsonDocumentArgument says why (ENG-100153).
 	[property: JsonPropertyName("descriptor")]
-	[property: Description("The process descriptor as a JSON object (name, caption, packageName, elements[], "
-		+ "flows[], parameters[], mappings[], usings[], methods, isTracing). A string holding the same JSON is also "
+	[property: Description("The process descriptor, a JSON object. Keys: name, caption, packageName, elements[], "
+		+ "flows[], parameters[], mappings[], usings[], methods, isTracing. A string holding the same JSON is also "
 		+ "accepted.")]
 	[property: Required]
 	JsonElement Descriptor,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Optional package name that overrides the descriptor's packageName.")]
+	[property: Description("Overrides descriptor.packageName.")]
 	string? PackageName = null,
 
 	[property: JsonPropertyName("resolve-only")]
 	[property: Description(CreateBusinessProcessArgs.ResolveOnlyDescription)]
-	bool? ResolveOnly = null) {
+	bool? ResolveOnly = null,
+
+	[property: JsonPropertyName("confirm-signal-throw")]
+	[property: Description(ProcessWriteConsentDescriptions.SignalThrowDescription)]
+	bool? ConfirmSignalThrow = null) {
 
 	internal const string ResolveOnlyDescription =
-		"Optional. true runs only the pre-send checks (keys, pages, version) and writes nothing.";
+		"true runs only the pre-send checks and writes nothing.";
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

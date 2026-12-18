@@ -1513,7 +1513,7 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
-	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly, so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
+	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly - its keys plus the members clio sets from a tool argument - so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
 	public void KeySets_Should_EqualTheMembersOfTheBundledServerContracts() {
 		// Arrange
 		string archive = BundledProcessBuilderSource.ReadAsText();
@@ -1526,7 +1526,10 @@ public sealed class ProcessBlockKeyCheckTests {
 				members.AddRange(BundledProcessBuilderSource.DataMemberNames(archive, "FilterGroupDescriptor"));
 			}
 			members.Should().NotBeEmpty(because: $"{set.ContractType} must exist in the bundled archive");
-			set.Keys.Should().BeEquivalentTo(members, because: $"{set.Label} mirrors {set.ContractType}");
+			set.Keys.Concat(set.ArgumentOwned.Keys).Should().BeEquivalentTo(members,
+				because: $"{set.Label} mirrors {set.ContractType}");
+			set.ArgumentOwned.Keys.Should().NotIntersectWith(set.Keys,
+				because: $"a member clio sets from an argument is never also accepted in the {set.Label} payload");
 			set.Pointers.Keys.Should().NotIntersectWith(members,
 				because: $"a pointer on {set.Label} must never shadow a key the server accepts");
 		}
