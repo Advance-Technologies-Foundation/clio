@@ -573,8 +573,10 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 	public void Create_Should_Refuse_A_Repeated_Key_With_The_Expected_Shape(string rows) {
 		// Act
 		DataBindingDbExecutionResult real = Call(rows, resolveOnly: null);
+		DataBindingDbExecutionResult resolved = Call(rows, resolveOnly: true);
 
 		// Assert
+		real.ErrorCode.Should().Be("argument", because: "a repeated key is a wrong argument the caller can branch on");
 		string message = string.Join(" ", real.Output.Select(output => output.Value));
 		message.Should().Contain(
 			"--rows item #1 repeats a key. Send each key once. An item takes only 'values', which holds every column value, "
@@ -582,6 +584,9 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 			because: "the caller needs the rule and the shape, as the other row refusals give them");
 		message.Should().NotContain("An item with the same key", because: "runtime exception text means nothing to the caller")
 			.And.NotContain("Parameter 'key'", because: "runtime exception text means nothing to the caller");
+		ToWire(resolved).GetRawText().Should().Be(ToWire(real).GetRawText(),
+			because: "a resolve-only refusal is the real call's own");
+		_client.ReceivedCalls().Should().BeEmpty(because: "a refused row must not reach the site");
 	}
 
 	[Test]
