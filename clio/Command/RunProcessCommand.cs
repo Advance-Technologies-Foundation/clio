@@ -756,7 +756,7 @@ public class RunProcessCommand(
 	// then on through message throws; a way out to an element another flow also reaches is kept apart, as its rows
 	// may come from the other flow: a plain element or an exclusive or inclusive merge, which logs each time any flow
 	// passes it. A way out to a parallel join is kept apart too, with the join's other ways in: the join writes no row
-	// until every branch into it has arrived (measured on a .NET Framework stand, CrtProcessBuilder 1.6.6.280), so its
+	// until every branch into it has arrived (measured on a .NET 8 stand, CrtProcessBuilder 1.6.6.280), so its
 	// row shows the wait's branch went past, but a missing row may mean it waits on another branch. A join way in that
 	// itself comes from the wait, or out of a merge gateway's one flow, shows no arrival, so such a wait is only ever
 	// reported as possible, never named. Two message waits in

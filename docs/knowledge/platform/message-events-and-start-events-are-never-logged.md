@@ -18,7 +18,7 @@ CrtProcessBuilder 1.6.6.279, every node created with `IsLogging = true`:
   completed, while the message throw and the message wait have no row although both ran;
 - a parallel join writes NO row until every branch into it has arrived: a run parked on a message wait
   that leads into a join, whose other branch's step completed and reached the join, has no join row
-  (measured on ifw01-8383, .NET Framework, CrtProcessBuilder 1.6.6.280).
+  (measured on ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, CrtProcessBuilder 1.6.6.280).
 
 So start events, message throws and message waits are never logged on this platform, released or not.
 (`ProcessSchemaGeneratorNew.PrepareNextIntermediateCatchMessageEvent`, which registers a reached wait in
