@@ -113,6 +113,12 @@ public static class DescribeProcessPrompt {
 		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
 		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
 		   `get-guidance name=process-call-creatio-ai` owns the block.
+		   An intermediate event carries the block named after its type: `timerWait` (`value` with `unit`, or ONE
+		   source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -
+		   send it back unchanged), `signalWait` (`name` for a custom signal, or `entity`, `on`, `changedColumns` and
+		   `recordId` for a record wait, plus the describe-only `entitySchemaUId` and `recordId.display`), and
+		   `signalThrow`, `messageWait`, `messageThrow` (`name`). A wait is not a start: it is never listed in
+		   `startSignals` or `startTimers`. `get-guidance name=process-intermediate-events` owns the five blocks.
 		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
 		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
 		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not
@@ -121,6 +127,11 @@ public static class DescribeProcessPrompt {
 		   its state: under `processDisabled` or `noJob` it never fires; under `staleTrigger` the stored trigger still
 		   fires on its old schedule until a re-save; under `notActiveVersion` the active version runs its own timer.
 		   A message start has no `buildType`: it is read-only here.
+		   An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,
+		   `buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`
+		   between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`
+		   and `label`, as on a top-level flow.
+		   The summary gives only their count (`nested`); `element=<name>` gives the block.
 		   A `sendEmail` element's `email.attachments` lists one entry per attachment row, in the write shape of
 		   `email.attachments` plus the describe-only `slot`, `bindingLevels` and `issues`: narrate which files each
 		   row attaches, and read its `issues`, which name a row that fails or surprises at run time.

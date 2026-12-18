@@ -267,6 +267,29 @@ public sealed class CreateBusinessProcessServiceTests {
 	}
 
 	[Test]
+	[Description("Posts an empty timerWait block - the read-back of a timer with no wait of its own - to the server as an empty object, never dropped or turned into null: a missing block is a refusal on create, and the server is the side that decides what an empty one means.")]
+	public void BuildProcess_ShouldPassAnEmptyTimerWaitBlockThrough_AsAnEmptyObject() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		string posted = null;
+		client.ExecutePostRequest(BuildUrl, Arg.Do<string>(body => posted = body)).Returns(
+			"{\"BuildProcessResult\":{\"success\":true,\"schemaName\":\"UsrSampleProcess\",\"schemaUId\":\"5c58c4c4-134b-4744-9c67-96d9c69c9d55\"}}");
+		CreateBusinessProcessService service = CreateService(client, out _);
+		const string descriptor = "{\"name\":\"UsrSampleProcess\",\"packageName\":\"Custom\",\"elements\":["
+			+ "{\"name\":\"Wait1\",\"type\":\"timerWait\",\"timerWait\":{}}],\"flows\":[],\"parameters\":[]}";
+
+		// Act
+		service.BuildProcess(Env, new CreateBusinessProcessRequest(descriptor));
+
+		// Assert
+		posted.Should().NotBeNull(because: "an empty timerWait block is not refused before sending");
+		JsonNode block = JsonNode.Parse(posted)!["request"]!["elements"]![0]!["timerWait"];
+		block.Should().BeOfType<JsonObject>(because: "the block arrives as an object, not as null; what was posted: {0}",
+			posted);
+		block!.AsObject().Count.Should().Be(0, because: "the block arrives empty, with nothing added to it");
+	}
+
+	[Test]
 	[Description("Posts the descriptor wrapped under 'request' to the resolved BuildProcess route (with the package override applied) and returns the created schema identity on success.")]
 	public void BuildProcess_ShouldPostWrappedRequestToBuildRoute_AndReturnResult_OnSuccess() {
 		// Arrange

@@ -36,7 +36,7 @@ public sealed record CreateSubAgentArgs(
 	string EnvironmentName,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Existing writable package that receives the Sub-agent, e.g. Custom. A Creatio-maintained package is refused")]
+	[property: Description("Existing writable package that receives the Sub-agent, e.g. Custom. A read-only package (Creatio's or another vendor's) is refused")]
 	[property: Required]
 	string PackageName,
 
@@ -92,7 +92,7 @@ public sealed record ModifySubAgentArgs(
 	string Code,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Only for a Sub-agent in a Creatio-maintained package: the writable package that receives its replacement (an existing replacement there is updated). A Sub-agent in a writable package stays in its own package")]
+	[property: Description("Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives its replacement (an existing replacement there is updated). A Sub-agent in a writable package stays in its own package")]
 	string PackageName = null,
 
 	[property: JsonPropertyName("caption")]
