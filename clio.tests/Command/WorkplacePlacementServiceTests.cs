@@ -1619,6 +1619,44 @@ public sealed class WorkplacePlacementServiceTests {
 				because: "the likely fix is the dependency, not binding a role that is already bound elsewhere");
 	}
 
+	[Test]
+	[Description("Checks a role whose grant exists live but is bound nowhere, since the call would bind it, and checks only that role in a mix.")]
+	public void Place_ShouldCheckOnlyTheRoleWhoseUnboundGrantItWouldBind() {
+		// Arrange
+		_sut.Place(Request());
+		Guid workplace = _env.Workplaces.Single(w => w.Name == WorkplaceName).Id;
+		Guid roleId = SeedRole("Field sales");
+		_env.Grants.Add(new WorkplaceJunctionRecord(Guid.NewGuid(), workplace, roleId));
+		_env.RoleBindings.Remove(FakeEnvironment.SalesManagersId);
+
+		// Act
+		Action act = () => _sut.Place(Request(["Sales managers", "Field sales"]));
+
+		// Assert
+		InvalidOperationException error = act.Should().Throw<InvalidOperationException>().Which;
+		error.Message.Should().Contain("'Field sales'", because: "a live grant nobody binds would be bound by this call");
+		error.Message.Should().NotContain("'Sales managers'",
+			because: "its grant is already bound in the target package, so it is not checked again");
+	}
+
+	[Test]
+	[Description("Settles a role on a later binding in the reach when an earlier one cannot be read, with no warning.")]
+	public void Place_ShouldGrantWithoutWarning_WhenALaterBindingHoldsTheRole() {
+		// Arrange
+		_env.RoleBindings[FakeEnvironment.SalesManagersId] = [
+			new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Broken", Unverified: true),
+			new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles")
+		];
+		_env.FailReadOfBinding = "SysAdminUnit_Broken";
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted, because: "the second binding binds the role");
+		result.Warnings.Should().BeEmpty(because: "one confirmed binding settles the role");
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
