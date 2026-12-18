@@ -437,6 +437,8 @@ public sealed class ToolContractShortFormTests {
 	[TestCase("modify-business-process-as-new-version", "permanent")]
 	[TestCase("create-business-process", "get an explicit yes")]
 	[TestCase("modify-business-process", "get an explicit yes")]
+	[TestCase("create-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
+	[TestCase("modify-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
 	[TestCase("update-page", "never retry on a warning")]
 	[TestCase("update-page", "ONLY after the user explicitly confirms")]
 	[TestCase("get-page", "never point it at")]

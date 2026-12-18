@@ -356,5 +356,30 @@ public class SelectQueryHelperTests {
 		orFilters.GetProperty("items").EnumerateObject().Should().HaveCount(2, because: "one filter per value");
 	}
 
+	[Test]
+	[Description("Every select builder reads the site default culture unless BuildSelectQuery is asked for the connected user's culture.")]
+	public void Builders_Should_Emit_UseLocalization_Only_When_Asked() {
+		// Arrange
+		SelectQueryHelper.SelectQueryFilterDefinition[] filters = [];
+		string[] names = ["UsrFoo", "UsrBar"];
+
+		// Act
+		using JsonDocument plain = Serialize(SelectQueryHelper.BuildSelectQuery("SysSchema", Columns, filters));
+		using JsonDocument orQuery = Serialize(SelectQueryHelper.BuildSelectQueryWithOrFilter(
+			"SysSchema", Columns, "Name", names, SelectQueryHelper.TextDataValueType));
+		using JsonDocument inQuery = Serialize(SelectQueryHelper.BuildSelectQueryWithInFilter(
+			"SysSchema", Columns, "Name", names, SelectQueryHelper.TextDataValueType));
+		using JsonDocument localized = Serialize(SelectQueryHelper.BuildSelectQuery(
+			"SysSchema", Columns, filters, useLocalization: true));
+
+		// Assert
+		foreach (JsonDocument query in new[] { plain, orQuery, inQuery }) {
+			query.RootElement.GetProperty("useLocalization").GetBoolean().Should().BeFalse(
+				because: "a caller that asks for nothing reads the site default culture");
+		}
+		localized.RootElement.GetProperty("useLocalization").GetBoolean().Should().BeTrue(
+			because: "the caller asked for the connected user's culture");
+	}
+
 	#endregion
 }

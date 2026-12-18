@@ -65,7 +65,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		JsonElement created = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, args, token));
 		EntitySchemaPropertiesInfo schema = await GetSchemaPropertiesAsync(context.Session,
 			context.EnvironmentName!, context.PackageName!, context.EntitySchemaName!, token);
-		JsonElement replayed = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, args, token));
+		JsonElement replayed = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, WithRunAgain(args), token));
 		operation["is-db-view"] = false;
 		JsonElement collision = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, args, token));
 		// Assert
@@ -152,7 +152,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		AllureApi.Step("Verify replacement column", () => replacement.Columns.Should()
 			.ContainSingle(column => column.Name == columnName && column.Source == "own" && column.Type == "Lookup",
 				because: "the requested lookup must persist on the replacing layer"));
-		CallToolResult replayed = await context.Session.CallToolAsync(ToolName, args, token);
+		CallToolResult replayed = await context.Session.CallToolAsync(ToolName, WithRunAgain(args), token);
 		JsonElement replay = ExtractSchemaSyncResponse(replayed);
 		AllureApi.Step("Verify replay succeeded", () => replay.GetProperty("success").GetBoolean().Should()
 			.BeTrue(because: $"replaying the same replacement must converge: {FormatPayload(replay)}"));
@@ -303,7 +303,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		JsonElement created = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, original, token));
 		AllureApi.Step("Verify the schema was created", () => created.GetProperty("success").GetBoolean().Should().BeTrue(
 			because: $"the arranged columns are supported: {FormatPayload(created)}"));
-		JsonElement repeated = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, original, token));
+		JsonElement repeated = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, WithRunAgain(original), token));
 		JsonElement retyped = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName,
 			Request(("UsrAmount", "Text"), ("UsrDocument", "Binary"), ("UsrAdded", "Text")), token));
 		EntitySchemaPropertiesInfo readback = await GetSchemaPropertiesAsync(context.Session,
@@ -1519,6 +1519,14 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		string EntitySchemaName,
 		string LookupSchemaName);
 
+	// A repeated batch answers its stored result; with run-again the tool applies it again, which is what a
+	// convergence check has to observe.
+	private static Dictionary<string, object?> WithRunAgain(Dictionary<string, object?> callArguments) => new() {
+		["args"] = new Dictionary<string, object?>((Dictionary<string, object?>)callArguments["args"]!) {
+			["run-again"] = true
+		}
+	};
+
 	private static async Task<CallToolResult> CallSchemaSyncAsync(
 		McpServerSession session,
 		string environmentName,
@@ -2334,7 +2342,7 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 	[AllureTag(ToolName)]
 	[AllureTag(ReadSchemaToolName)]
 	[AllureName("sync-schemas replays an identical batch as already-satisfied with no duplicate mutation")]
-	[AllureDescription("Runs a convergent create-entity + create-lookup + update-entity batch (no seed-rows), then re-runs the identical batch verbatim and verifies the replay reports success with every convergent operation reporting outcome:already-satisfied and no duplicate columns on readback.")]
+	[AllureDescription("Runs a convergent create-entity + create-lookup + update-entity batch (no seed-rows), then applies the identical batch again with run-again: true and verifies the replay reports success with every convergent operation reporting outcome:already-satisfied and no duplicate columns on readback.")]
 	public async Task SchemaSync_IdenticalReplay_ShouldReportAlreadySatisfiedWithNoDuplicateMutation_WhenBatchReRun() {
 		// Arrange
 		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
@@ -2383,8 +2391,9 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		// OData rebuild left running by an earlier test on the shared stand would fail it here for a
 		// reason that has nothing to do with replay semantics, so it goes through the retry gate. The
 		// batch is convergent by construction (no seed-rows), which is exactly what makes a repeat safe.
+		// Every attempt sends run-again: without it a retry answers the stored failure of the attempt before it.
 		CallToolResult firstResult = await TransientPlatformConditionRetryGate.InvokeWithRetryAsync(
-			async attemptToken => await context.Session.CallToolAsync(ToolName, batchArgs, attemptToken),
+			async attemptToken => await context.Session.CallToolAsync(ToolName, WithRunAgain(batchArgs), attemptToken),
 			reauthenticateAsync: null,
 			context.CancellationTokenSource.Token);
 		ExtractSchemaSyncResponse(firstResult).GetProperty("success").GetBoolean().Should().BeTrue(
@@ -2397,9 +2406,9 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 			context.CancellationTokenSource.Token);
 		int columnCountAfterFirst = (afterFirst.Columns ?? []).Count();
 
-		// Act - re-run the IDENTICAL batch verbatim.
+		// Act - apply the IDENTICAL batch again.
 		CallToolResult replayResult = await context.Session.CallToolAsync(
-			ToolName, batchArgs, context.CancellationTokenSource.Token);
+			ToolName, WithRunAgain(batchArgs), context.CancellationTokenSource.Token);
 
 		// Assert
 		JsonElement replay = ExtractSchemaSyncResponse(replayResult);

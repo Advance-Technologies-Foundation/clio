@@ -36,7 +36,7 @@ public sealed record CreateSubAgentArgs(
 	string EnvironmentName,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Existing writable package that receives the Sub-agent, e.g. Custom. A Creatio-maintained package is refused")]
+	[property: Description("Existing writable package that receives the Sub-agent, e.g. Custom. A read-only package (Creatio's or another vendor's) is refused")]
 	[property: Required]
 	string PackageName,
 
@@ -92,7 +92,7 @@ public sealed record ModifySubAgentArgs(
 	string Code,
 
 	[property: JsonPropertyName("package-name")]
-	[property: Description("Only for a Sub-agent in a Creatio-maintained package: the writable package that receives its replacement (an existing replacement there is updated). A Sub-agent in a writable package stays in its own package")]
+	[property: Description("Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives its replacement (an existing replacement there is updated). A Sub-agent in a writable package stays in its own package")]
 	string PackageName = null,
 
 	[property: JsonPropertyName("caption")]
@@ -174,12 +174,17 @@ public sealed record SubAgentParameterView(
 /// <param name="UId">The replacement's UId.</param>
 /// <param name="Package">The writable package that holds it.</param>
 /// <param name="UpdatedInPlace">Whether an existing replacement in that package was updated rather than created.</param>
-/// <param name="Dependency">The product package the replacement's package now depends on.</param>
+/// <param name="Dependency">
+/// The packages the save made the replacement's package depend on, as read before and after it: the product package,
+/// or the package of a replacement already there; <see langword="null"/> when none was added or they could not be read.
+/// </param>
 public sealed record SubAgentReplacement(
 	[property: JsonPropertyName("uid")] string UId,
 	[property: JsonPropertyName("package")] string Package,
 	[property: JsonPropertyName("updated-in-place")] bool UpdatedInPlace,
-	[property: JsonPropertyName("dependency")] string Dependency);
+	[property: JsonPropertyName("dependency")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	string Dependency);
 
 /// <summary>One process version whose Call Creatio.ai elements call the Sub-agent.</summary>
 public sealed record SubAgentCaller(
@@ -237,7 +242,10 @@ public sealed record SubAgentReadResult(
 	IReadOnlyList<SubAgentSummary> SubAgents = null,
 	[property: JsonPropertyName("notices")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> Notices = null);
+	IReadOnlyList<string> Notices = null,
+	[property: JsonPropertyName("callers")]
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	IReadOnlyList<SubAgentCaller> Callers = null);
 
 /// <summary>One Sub-agent with the values in effect: what <c>modify-sub-agent</c> merges into.</summary>
 /// <param name="Code">The code.</param>
@@ -268,7 +276,7 @@ public sealed record SubAgentDetails(
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	IReadOnlyList<SubAgentPackageRef> Replacements = null);
 
-/// <summary>One Sub-agent in a list: enough to choose it, no prompt and no parameters.</summary>
+/// <summary>One Sub-agent in a list: enough to choose it, without the prompt; parameters by name and type only.</summary>
 public sealed record SubAgentSummary(
 	[property: JsonPropertyName("code")] string Code,
 	[property: JsonPropertyName("caption")] string Caption,
@@ -278,7 +286,9 @@ public sealed record SubAgentSummary(
 	[property: JsonPropertyName("description")] string Description,
 	[property: JsonPropertyName("replaced-in")]
 	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	IReadOnlyList<string> ReplacedIn = null);
+	IReadOnlyList<string> ReplacedIn = null,
+	[property: JsonPropertyName("inputs")] IReadOnlyList<SubAgentParameterView> Inputs = null,
+	[property: JsonPropertyName("outputs")] IReadOnlyList<SubAgentParameterView> Outputs = null);
 
 /// <summary>A replacement of a product Sub-agent.</summary>
 public sealed record SubAgentPackageRef(
