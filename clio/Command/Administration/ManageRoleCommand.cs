@@ -64,17 +64,7 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 			if (options.Action is not ("list" or "memberships" or "members" or "functional-roles") && !options.Confirm) {
 				throw new ArgumentException("Mutations require --confirm.");
 			}
-			// A blank package on another action is ignored, as an MCP client may send one for an optional argument.
-			if (options.Package is not null
-				&& (options.Action == CreateAction || !string.IsNullOrWhiteSpace(options.Package))) {
-				if (options.Action != CreateAction) {
-					throw new ArgumentException("package (--package on the command line) applies only to create.");
-				}
-				// A blank package would create the role unbound, which the caller who passed one did not ask for.
-				if (string.IsNullOrWhiteSpace(options.Package)) {
-					throw new ArgumentException("package (--package on the command line) is blank: name the app's "
-						+ "package that receives the role, or leave package out. Nothing was changed.");
-				}
+			if (BindsToPackage(options)) {
 				return CreateBound(options);
 			}
 			object result;
@@ -107,6 +97,23 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 			logger.WriteError("The role operation failed. Check permissions and inspect the role before retrying; partial changes may exist.");
 			return 1;
 		}
+	}
+
+	// A blank package on another action is ignored, as an MCP client may send one for an optional argument.
+	private static bool BindsToPackage(ManageRoleOptions options) {
+		bool blank = string.IsNullOrWhiteSpace(options.Package);
+		if (options.Package is null || (options.Action != CreateAction && blank)) {
+			return false;
+		}
+		if (options.Action != CreateAction) {
+			throw new ArgumentException("package (--package on the command line) applies only to create.");
+		}
+		// A blank package would create the role unbound, which the caller who passed one did not ask for.
+		if (blank) {
+			throw new ArgumentException("package (--package on the command line) is blank: name the app's "
+				+ "package that receives the role, or leave package out. Nothing was changed.");
+		}
+		return true;
 	}
 
 	private bool RoleExists(Guid id) {
