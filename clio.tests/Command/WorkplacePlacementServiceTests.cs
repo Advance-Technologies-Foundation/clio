@@ -189,8 +189,13 @@ public sealed class WorkplacePlacementServiceTests {
 			.WithMessage($"*create-data-binding-db with package-name={Package}*",
 				because: "the error names the step that binds the role")
 			.WithMessage("*Nothing was changed.", because: "the call stops before its first write");
-		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single()[0])
-			.Should().Equal([FakeEnvironment.SalesManagersId], because: "the roles the grants name are checked");
+		object[] check = ReceivedCallLog.CallsTo(_unboundRoles, nameof(IUnboundRoleFinder.Find)).Single();
+		((IEnumerable<Guid>)check[0]).Should().Equal([FakeEnvironment.SalesManagersId],
+			because: "the roles the grants name are checked");
+		CreatioRequestOptions options = (CreatioRequestOptions)check[1];
+		options.MaxAttempts.Should().Be(1, because: "a check before a write is not repeated after a timeout");
+		options.Deadline.Should().NotBeNull(because: "an unlimited scan could outlast an MCP client's wait");
+		options.Deadline.Budget.Should().Be(TimeSpan.FromSeconds(20), because: "the check before a write has 20 s");
 		_env.Upserts.Should().BeEmpty(because: "nothing is written for a role that cannot be bound");
 		_env.CreatedBindings.Should().BeEmpty(because: "no binding is created for a role that cannot be bound");
 		_resetter.DidNotReceiveWithAnyArgs().TryReset(default, default);

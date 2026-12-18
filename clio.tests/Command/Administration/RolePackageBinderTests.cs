@@ -27,6 +27,9 @@ public sealed class RolePackageBinderTests {
 	private static readonly Guid PackageUId = Guid.NewGuid();
 	private static readonly Guid RoleId = Guid.Parse("d5f9938c-182b-4b36-8756-7d66d875418c");
 	private static readonly Guid CustomParent = Guid.NewGuid();
+	private static readonly Guid BindingUId = Guid.NewGuid();
+	private static readonly DataBindingDbSchema RoleSchema = new(Guid.NewGuid(), "SysAdminUnit", UnboundRoleText.BoundColumns,
+		UnboundRoleText.BoundColumns.Select(name => new DataBindingSchemaColumn(Guid.NewGuid(), name, 1, null)).ToList());
 
 	private IPackageTargetResolver _targets;
 	private IPackageDataBindingWriter _writer;
@@ -38,12 +41,24 @@ public sealed class RolePackageBinderTests {
 		_targets = Substitute.For<IPackageTargetResolver>();
 		_targets.Resolve(Arg.Any<string>(), true).Returns(PackageTargetResolution.Resolved(Package, PackageUId));
 		_writer = Substitute.For<IPackageDataBindingWriter>();
+		_writer.ProjectSchema(default, default).ReturnsForAnyArgs(RoleSchema);
+		_writer.SaveBindingWithInstallType(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(BindingUId);
+		_writer.ReadStoredShape(default, default).ReturnsForAnyArgs(Stored(UnboundRoleText.BoundColumns));
 		_finder = ObjectRightsBinderStub.UnboundRoles();
 		_sut = new RolePackageBinder(_targets, _writer, _finder);
 	}
 
 	private RolePackageTarget Prepare(string name = "HR User", int type = 6, Guid? parent = null) =>
 		_sut.Prepare(Package, name, RoleId, type, parent ?? SysAdminUnitIds.AllEmployees);
+
+	private static StoredBindingShape Stored(IEnumerable<string> columns) =>
+		new(PackageDataBindingWriter.DefaultInstallType,
+			columns.Select(name => new StoredBindingColumn(Guid.Empty, name, name == "Id", false)).ToList());
+
+	private void FailTheSave(Exception failure) =>
+		_writer.WhenForAnyArgs(writer => writer.SaveBindingWithInstallType(default, default, default, default, default,
+			default, default)).Do(_ => throw failure);
 
 	[Test]
 	[Description("A functional role under a parent that a package carries gets its own binding, named after the role, in the named package.")]
@@ -52,14 +67,45 @@ public sealed class RolePackageBinderTests {
 		RolePackageTarget target = Prepare();
 
 		// Assert
-		target.Should().Be(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"),
-			because: "the role's row goes to a binding of its own in the app's package");
+		target.Should().Be(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser") {
+			ParentId = SysAdminUnitIds.AllEmployees
+		}, because: "the role's row goes to a binding of its own in the app's package");
 		_targets.Received(1).Resolve(Package, true);
 		_writer.Received(1).ProjectSchema("SysAdminUnit",
 			Arg.Is<IReadOnlyCollection<string>>(columns => columns.SequenceEqual(UnboundRoleText.BoundColumns)));
 		((IEnumerable<Guid>)ReceivedCallLog.CallsTo(_finder, nameof(IUnboundRoleFinder.Find)).Single()[0]).Should()
 			.Equal([SysAdminUnitIds.AllEmployees], because: "the role's own row names its parent");
-		_writer.DidNotReceiveWithAnyArgs().SaveBinding(default, default, default, default, default, default, default);
+		_writer.DidNotReceiveWithAnyArgs().SaveBindingWithInstallType(default, default, default, default, default, default,
+			default);
+	}
+
+	[Test]
+	[Description("The parent check before the role is created is held to one attempt and 20 s: a scan past an MCP client's wait would be retried by it.")]
+	public void Prepare_ShouldCheckTheParentWithinTheBeforeWriteLimit() {
+		// Act
+		Prepare(parent: CustomParent);
+
+		// Assert
+		CreatioRequestOptions options = (CreatioRequestOptions)ReceivedCallLog.CallsTo(_finder,
+			nameof(IUnboundRoleFinder.Find)).Single()[1];
+		options.MaxAttempts.Should().Be(1, because: "a read that times out is not repeated");
+		options.Deadline.Should().NotBeNull(because: "the check has a limit");
+		options.Deadline.Budget.Should().Be(TimeSpan.FromSeconds(20), because: "the check fits the call's wait");
+	}
+
+	[Test]
+	[Description("A network failure while the row's columns are read is a site that could not be read, not a missing column.")]
+	public void Prepare_ShouldSayTheSiteCouldNotBeRead_WhenTheColumnReadFailsOnTheNetwork() {
+		// Arrange
+		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(new System.Net.WebException("native-site-text"));
+
+		// Act
+		Action act = () => Prepare();
+
+		// Assert
+		act.Should().Throw<ArgumentException>().WithMessage("The site could not be read*Nothing was changed.",
+				because: "the columns were not read, so none is known to be missing")
+			.Which.Message.Should().NotContain("native-site-text", because: "a native error may echo request values");
 	}
 
 	[TestCase(0)]
@@ -72,7 +118,7 @@ public sealed class RolePackageBinderTests {
 
 		// Assert
 		act.Should().Throw<ArgumentException>()
-			.WithMessage("--package binds only a functional role (type 6)*Nothing was changed.",
+			.WithMessage("package (--package on the command line) binds only a functional role (type 6)*Nothing was changed.",
 				because: "the caller is told to create a functional role");
 		_targets.ReceivedCalls().Should().BeEmpty(because: "the type alone decides it");
 	}
@@ -343,7 +389,7 @@ public sealed class RolePackageBinderTests {
 	}
 
 	[Test]
-	[Description("The binding is new, holds only the role's row by its id with the role's columns, and leaves every other binding alone, so a second role keeps the first one's binding.")]
+	[Description("The binding is new, holds only the role's row by its id with the role's columns keyed on Id, and leaves every other binding alone, so a second role keeps the first one's binding.")]
 	public void Bind_ShouldSaveANewBindingOfTheRoleRow() {
 		// Arrange
 		RolePackageTarget first = new(Package, PackageUId, "SysAdminUnit_HRUser");
@@ -351,32 +397,140 @@ public sealed class RolePackageBinderTests {
 		Guid secondId = Guid.NewGuid();
 
 		// Act
-		RolePackageBindingStatus[] bound = [_sut.Bind(first, RoleId), _sut.Bind(second, secondId)];
+		RolePackageBinding[] bound = [_sut.Bind(first, RoleId), _sut.Bind(second, secondId)];
 
 		// Assert
-		bound.Should().AllBeEquivalentTo(RolePackageBindingStatus.Bound, because: "both saves succeeded");
-		_writer.Received(1).SaveBinding(Arg.Is<PackageRef>(p => p.UId == PackageUId && p.Name == Package),
-			"SysAdminUnit_HRUser", "SysAdminUnit", Arg.Any<DataBindingDbSchema>(),
-			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { RoleId.ToString() })), null, null);
-		_writer.Received(1).SaveBinding(Arg.Any<PackageRef>(), "SysAdminUnit_RecordsManager", "SysAdminUnit",
-			Arg.Any<DataBindingDbSchema>(),
-			Arg.Is<IReadOnlyList<string>>(ids => ids.SequenceEqual(new[] { secondId.ToString() })), null, null);
+		bound.Select(binding => binding.Status).Should().AllBeEquivalentTo(RolePackageBindingStatus.Bound,
+			because: "both saves succeeded and read back every column");
+		_writer.Received(1).SaveBindingWithInstallType(Arg.Is<PackageRef>(p => p.UId == PackageUId && p.Name == Package),
+			"SysAdminUnit_HRUser",
+			Arg.Is<DataBindingContent>(content => content.EntitySchemaName == "SysAdminUnit"
+				&& content.BoundRecordIds.SequenceEqual(new[] { RoleId.ToString() })),
+			null,
+			Arg.Is<DataBindingColumnPolicy>(policy => policy.KeyColumns.SequenceEqual(new[] { "Id" })
+				&& policy.ForceUpdateColumns.Count == 0),
+			PackageDataBindingWriter.DefaultInstallType, Arg.Any<ICollection<string>>());
+		_writer.Received(1).SaveBindingWithInstallType(Arg.Any<PackageRef>(), "SysAdminUnit_RecordsManager",
+			Arg.Is<DataBindingContent>(content => content.BoundRecordIds.SequenceEqual(new[] { secondId.ToString() })),
+			null, Arg.Any<DataBindingColumnPolicy>(), PackageDataBindingWriter.DefaultInstallType,
+			Arg.Any<ICollection<string>>());
+		_writer.Received(2).ReadStoredShape(Arg.Is<PackageRef>(p => p.UId == PackageUId), BindingUId);
+		_writer.DidNotReceiveWithAnyArgs().SaveBinding(default, default, default, default, default, default, default);
 		_writer.DidNotReceiveWithAnyArgs().ResaveBinding(default, default, default, default, default, default);
 		_writer.DidNotReceiveWithAnyArgs().DeleteBinding(default, default);
+	}
+
+	[Test]
+	[Description("A binding the site stored without some of the role's columns answers incomplete and names them: the role would arrive without them.")]
+	public void Bind_ShouldAnswerIncomplete_WhenTheSiteDidNotStoreAColumn() {
+		// Arrange
+		_writer.ReadStoredShape(default, default).ReturnsForAnyArgs(Stored(["Id", "Name", "ConnectionType", "Active"]));
+
+		// Act
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+
+		// Assert
+		binding.Status.Should().Be(RolePackageBindingStatus.Incomplete, because: "the read-back lacks columns");
+		binding.MissingColumns.Should().Equal(["SysAdminUnitTypeValue", "ParentRole"],
+			because: "the caller learns which columns the site did not store");
+	}
+
+	[Test]
+	[Description("A save whose binding is not found, or cannot be read, when it is read back answers unconfirmed: the save went through, but what it stored is not known.")]
+	public void Bind_ShouldAnswerUnconfirmed_WhenTheBindingCannotBeReadBack() {
+		// Arrange
+		Queue<Func<StoredBindingShape>> reads = new([
+			() => null, () => throw new InvalidOperationException("native-site-text")
+		]);
+		_writer.ReadStoredShape(default, default).ReturnsForAnyArgs(_ => reads.Dequeue()());
+		RolePackageTarget target = new(Package, PackageUId, "SysAdminUnit_HRUser") { ParentId = CustomParent };
+
+		// Act
+		RolePackageBinding notFound = _sut.Bind(target, RoleId);
+		RolePackageBinding unread = _sut.Bind(target with { Warning = "parent not read" }, RoleId);
+
+		// Assert
+		notFound.Status.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "the registration was not found");
+		unread.Status.Should().Be(RolePackageBindingStatus.Unconfirmed,
+			because: "a failed read after the save is no refusal of the save");
+		unread.ParentCheck.Should().BeNull(because: "the binding was not refused, so its parent is not the cause");
+	}
+
+	[Test]
+	[Description("The environment's own save warning is named in clio's words, without its text, and clio's own warnings pass as they are.")]
+	public void Bind_ShouldNameTheSiteWarningInItsOwnWords() {
+		// Arrange
+		const string folderWarning = "Package folder of 'UsrBkHrDocument' was not updated: run pkg-to-file-system.";
+		_writer.WhenForAnyArgs(writer => writer.SaveBindingWithInstallType(default, default, default, default, default,
+			default, default)).Do(call => {
+				ICollection<string> warnings = (ICollection<string>)call[6];
+				warnings.Add($"Data binding 'SysAdminUnit_HRUser' of package '{Package}' "
+					+ $"{PackageDataBindingWriter.EnvironmentSaveWarning}: native-site-text");
+				warnings.Add(folderWarning);
+			});
+
+		// Act
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+
+		// Assert
+		binding.Status.Should().Be(RolePackageBindingStatus.Bound, because: "a warning does not fail the save");
+		binding.Warnings.Should().HaveCount(2, because: "each warning is reported");
+		binding.Warnings[0].Should().Contain("with a warning of its own", because: "the site's warning is named")
+			.And.Contain("read-data-binding-db", because: "the caller can read what was stored")
+			.And.NotContain("native-site-text", because: "manage-role shows no text of the site");
+		binding.Warnings[1].Should().Be(folderWarning, because: "clio's own warning is safe to show");
+	}
+
+	[Test]
+	[Description("A binding the site refuses after a parent check that was not read checks the parent again, held to the same limit, so the answer can name it.")]
+	public void Bind_ShouldCheckTheParentAgain_WhenTheBindingIsRefusedAfterAnUnreadParentCheck() {
+		// Arrange
+		FailTheSave(new InvalidOperationException("SaveSchema failed"));
+		UnboundRolesResult unboundParent = new([new UnboundRole(CustomParent, "HR", 6, SysAdminUnitIds.AllEmployees, 0, true)]);
+		_finder.Find(default, default).ReturnsForAnyArgs(unboundParent);
+		RolePackageTarget target = new(Package, PackageUId, "SysAdminUnit_HRUser", "parent not read") {
+			ParentId = CustomParent
+		};
+
+		// Act
+		RolePackageBinding binding = _sut.Bind(target, RoleId);
+
+		// Assert
+		binding.Status.Should().Be(RolePackageBindingStatus.Failed, because: "the site refused the binding");
+		binding.ParentCheck.Should().BeSameAs(unboundParent, because: "the caller names the parent to bind first");
+		object[] call = ReceivedCallLog.CallsTo(_finder, nameof(IUnboundRoleFinder.Find)).Single();
+		((IEnumerable<Guid>)call[0]).Should().Equal([CustomParent], because: "only the parent is checked");
+		((CreatioRequestOptions)call[1]).MaxAttempts.Should().Be(1, because: "the check after the refusal has the same limit");
+	}
+
+	[Test]
+	[Description("A binding the site refuses after a parent check that was read does not check the parent again.")]
+	public void Bind_ShouldNotCheckTheParentAgain_WhenTheParentCheckWasRead() {
+		// Arrange
+		FailTheSave(new InvalidOperationException("SaveSchema failed"));
+
+		// Act
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser") {
+			ParentId = CustomParent
+		}, RoleId);
+
+		// Assert
+		binding.Status.Should().Be(RolePackageBindingStatus.Failed, because: "the site refused the binding");
+		binding.ParentCheck.Should().BeNull(because: "the parent was found in a package before the role was created");
+		_finder.ReceivedCalls().Should().BeEmpty(because: "nothing is checked again");
 	}
 
 	[Test]
 	[Description("An HTTP timeout surfaces as a cancellation: it is answered as unconfirmed, not thrown past the command's own message.")]
 	public void Bind_ShouldAnswerUnconfirmed_WhenTheWriteIsCancelledByATimeout() {
 		// Arrange
-		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
-			.Do(_ => throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
+		FailTheSave(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
 
 		// Act
-		RolePackageBindingStatus status = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
 
 		// Assert
-		status.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
+		binding.Status.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
 	}
 
 	[Test]
@@ -384,18 +538,18 @@ public sealed class RolePackageBinderTests {
 	public void Bind_ShouldKeepTheSiteResponseOutOfTheCallersCapture() {
 		// Arrange
 		using SiteResponseCapture.Scope call = SiteResponseCapture.Begin();
-		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
-			.Do(_ => {
+		_writer.WhenForAnyArgs(writer => writer.SaveBindingWithInstallType(default, default, default, default, default,
+			default, default)).Do(_ => {
 				SiteResponseCapture.RecordRefusal(new SiteHttpResponse(500,
 					"{\"success\":false,\"errorInfo\":{\"message\":\"native-site-text\"}}"));
 				throw new InvalidOperationException("SaveSchema failed");
 			});
 
 		// Act
-		RolePackageBindingStatus status = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser"), RoleId);
 
 		// Assert
-		status.Should().Be(RolePackageBindingStatus.Failed, because: "the site refused the binding");
+		binding.Status.Should().Be(RolePackageBindingStatus.Failed, because: "the site refused the binding");
 		call.Last.Should().BeNull(because: "manage-role shows no text of the site");
 	}
 
@@ -407,15 +561,15 @@ public sealed class RolePackageBinderTests {
 		Queue<Exception> failures = new([
 			new InvalidOperationException("SaveSchema failed"), new TimeoutException("The request timed out.")
 		]);
-		_writer.WhenForAnyArgs(writer => writer.SaveBinding(default, default, default, default, default, default, default))
-			.Do(_ => throw failures.Dequeue());
+		_writer.WhenForAnyArgs(writer => writer.SaveBindingWithInstallType(default, default, default, default, default,
+			default, default)).Do(_ => throw failures.Dequeue());
 
 		// Act
-		RolePackageBindingStatus refused = _sut.Bind(target, RoleId);
-		RolePackageBindingStatus timedOut = _sut.Bind(target, RoleId);
+		RolePackageBinding refused = _sut.Bind(target, RoleId);
+		RolePackageBinding timedOut = _sut.Bind(target, RoleId);
 
 		// Assert
-		refused.Should().Be(RolePackageBindingStatus.Failed, because: "the site answered with a refusal");
-		timedOut.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
+		refused.Status.Should().Be(RolePackageBindingStatus.Failed, because: "the site answered with a refusal");
+		timedOut.Status.Should().Be(RolePackageBindingStatus.Unconfirmed, because: "no answer says what the site did");
 	}
 }

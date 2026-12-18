@@ -17,7 +17,9 @@ internal enum UnboundRoleSubject {
 	/// <summary>Role grants of a workplace, refused before the first write.</summary>
 	Workplace,
 	/// <summary>The parent of a role that <c>manage-role</c> is about to create.</summary>
-	RoleParent
+	RoleParent,
+	/// <summary>The parent of a role that <c>manage-role</c> created, whose binding the site then refused.</summary>
+	CreatedRoleParent
 }
 
 /// <summary>The words about roles that no package carries: which they are and what to do about each kind.</summary>
@@ -71,7 +73,7 @@ internal static class UnboundRoleText {
 		if ((blocked.Length > 0 || users.Length > 0) && advice.Local is not null) {
 			sentences.Add(advice.Local);
 		}
-		sentences.Add(blocked.Length == 0 && users.Length == 0 ? afterwards : advice.Until);
+		sentences.Add((blocked.Length == 0 && users.Length == 0) || advice.Until is null ? afterwards : advice.Until);
 		return string.Join(" ", sentences);
 	}
 
@@ -96,7 +98,8 @@ internal static class UnboundRoleText {
 			+ " Nothing was changed.";
 	}
 
-	// Local: how access that need not travel is given, said once for every role the advice turns away.
+	// Local: how access that need not travel is given, said once for every role the advice turns away. Until: what
+	// stays refused while such a role is left; null when the afterwards step follows in any case.
 	private sealed record Advice(string Organizational, string User, string Local, string Until);
 
 	// A functional role under an organizational one is blocked too, so "a functional role" alone would name the kind
@@ -122,6 +125,12 @@ internal static class UnboundRoleText {
 			"a role belongs under a role, not under a user.",
 			null,
 			"Until then the role is not created."),
+		UnboundRoleSubject.CreatedRoleParent => new Advice(
+			"Move the new role under a functional role that a package carries, or under All employees, with manage-role "
+				+ "update (parent-id).",
+			"a role belongs under a role, not under a user: move the new role with manage-role update (parent-id).",
+			null,
+			null),
 		_ => new Advice(
 			$"For rights that must travel, give them to {TravellingRole} and remove this row.",
 			$"give the rights to {TravellingRole} instead and remove this row.",

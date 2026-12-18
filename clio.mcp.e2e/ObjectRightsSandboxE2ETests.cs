@@ -509,8 +509,12 @@ public sealed class ObjectRightsSandboxE2ETests : DataBindingDbFixtureBase {
 			AssertOutputContains(withPackage, roleBinding, "the answer names the binding the role went to");
 			AssertCommandExitCode(binding, 0, "the role's binding exists in the package");
 			AssertOutputContains(binding, bound.ToString(), "the binding holds the role's row");
-			AssertOutputContains(binding, "ParentRole", "the row ships the role's parent");
-			AssertOutputContains(binding, "SysAdminUnitTypeValue", "the row ships the role's type");
+			// The stored row is what an install writes on the target, so its values are checked, not only its columns.
+			AssertOutputContains(binding, "columns (6): Active, ConnectionType, Id, Name, ParentRole, SysAdminUnitTypeValue",
+				"the stored binding keeps every column the role ships with");
+			AssertOutputContains(binding, $"ParentRole={AllEmployees}", "the role arrives under its parent");
+			AssertOutputContains(binding, "SysAdminUnitTypeValue=6", "the role arrives as a functional role");
+			AssertOutputContains(binding, $"Name={boundName}", "the role arrives with its name");
 			granted.Success.Should().BeTrue(because: $"a role in the package does not block the binding. Error: {granted.Error}");
 			granted.PackageBinding.Should().Be("bound", because: "the rows were bound");
 

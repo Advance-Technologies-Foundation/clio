@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using Clio.Command.ObjectRights;
 using Clio.Common;
 using Clio.Common.ObjectRights;
@@ -11,7 +13,10 @@ namespace Clio.Command.Administration;
 /// <param name="PackageUId">The UId of that package.</param>
 /// <param name="BindingName">The binding that holds the row, <c>SysAdminUnit_&lt;role name&gt;</c>.</param>
 /// <param name="Warning">What could not be checked; <see langword="null"/> when every check was made.</param>
-public sealed record RolePackageTarget(string PackageName, Guid PackageUId, string BindingName, string Warning = null);
+public sealed record RolePackageTarget(string PackageName, Guid PackageUId, string BindingName, string Warning = null) {
+	/// <summary>The new role's parent, checked again when the binding is refused after a parent check that was not read.</summary>
+	public Guid ParentId { get; init; }
+}
 
 /// <summary>What became of the binding of a created role.</summary>
 public enum RolePackageBindingStatus {
@@ -19,8 +24,27 @@ public enum RolePackageBindingStatus {
 	Bound,
 	/// <summary>The site refused the binding.</summary>
 	Failed,
-	/// <summary>The write got no verdict from the site: the binding may or may not hold the row.</summary>
-	Unconfirmed
+	/// <summary>The write got no verdict from the site, or the binding could not be read back: it may or may not hold
+	/// the row.</summary>
+	Unconfirmed,
+	/// <summary>The binding holds the row, but the site did not store every column the row ships with.</summary>
+	Incomplete
+}
+
+/// <summary>What became of the binding of a created role, and what the caller says next.</summary>
+/// <param name="Status">What became of the binding.</param>
+public sealed record RolePackageBinding(RolePackageBindingStatus Status) {
+	/// <summary>The columns the read-back did not find; empty unless <see cref="RolePackageBindingStatus.Incomplete"/>.</summary>
+	public IReadOnlyList<string> MissingColumns { get; init; } = [];
+
+	/// <summary>What the save warned about, in clio's own words.</summary>
+	public IReadOnlyList<string> Warnings { get; init; } = [];
+
+	/// <summary>
+	/// The parent check made again after the site refused the binding, when the check before the role was created
+	/// was not read; <see langword="null"/> when it was not made.
+	/// </summary>
+	public UnboundRolesResult ParentCheck { get; init; }
 }
 
 /// <summary>
@@ -48,13 +72,15 @@ public interface IRolePackageBinder {
 
 	/// <summary>
 	/// Saves a binding of <paramref name="target"/> that holds the role's row by its id, with every column of
-	/// <see cref="UnboundRoleText.BoundColumns"/>. The row is matched by id, never by name, and the live row is not
-	/// written. Never throws for a failure of the site, and records no response of the site for the caller's answer.
+	/// <see cref="UnboundRoleText.BoundColumns"/>, and reads it back: a column the site did not store answers
+	/// <see cref="RolePackageBindingStatus.Incomplete"/>. The row is matched by id, never by name, and the live row is
+	/// not written. A refused binding whose parent check was not read checks the parent again. Never throws for a
+	/// failure of the site, and puts no text of the site into the answer.
 	/// </summary>
 	/// <param name="target">What <see cref="Prepare"/> answered.</param>
 	/// <param name="roleId">The id of the role, created by now.</param>
 	/// <returns>What became of the binding.</returns>
-	RolePackageBindingStatus Bind(RolePackageTarget target, Guid roleId);
+	RolePackageBinding Bind(RolePackageTarget target, Guid roleId);
 }
 
 /// <inheritdoc />
@@ -69,10 +95,10 @@ internal sealed class RolePackageBinder(
 	/// <inheritdoc />
 	public RolePackageTarget Prepare(string packageName, string roleName, Guid roleId, int type, Guid parentId) {
 		if (type != FunctionalRole) {
-			throw new ArgumentException("--package binds only a functional role (type 6). An organizational role does not "
-				+ "travel in a package: an install adds a role before it sets its parent, and the target's database can "
-				+ "refuse an organizational role without one. Create a functional role for the app, or create this one "
-				+ "without --package. Nothing was changed.");
+			throw new ArgumentException("package (--package on the command line) binds only a functional role (type 6). "
+				+ "An organizational role does not travel in a package: an install adds a role before it sets its parent, "
+				+ "and the target's database can refuse an organizational role without one. Create a functional role for "
+				+ "the app, or create this one without package. Nothing was changed.");
 		}
 		try {
 			return PrepareTarget(packageName, roleName, roleId, parentId);
@@ -92,33 +118,67 @@ internal sealed class RolePackageBinder(
 		string bindingName = FreeBindingName(package, roleName, roleId);
 		try {
 			bindingWriter.ProjectSchema(UnboundRoleFinder.AdminUnitSchema, UnboundRoleText.BoundColumns);
-		} catch (InvalidOperationException ex) {
+		} catch (InvalidOperationException ex) when (ex is not WebException) {
 			throw new ArgumentException($"{UnboundRoleFinder.AdminUnitSchema} could not be read with the columns the "
 				+ $"role's row ships with ({string.Join(", ", UnboundRoleText.BoundColumns)}). Nothing was changed.", ex);
 		}
 		return new RolePackageTarget(package.PackageName, package.PackageUId, bindingName,
-			RefuseUnboundParent(package.PackageName, parentId));
+			RefuseUnboundParent(package.PackageName, parentId)) { ParentId = parentId };
 	}
 
 	/// <inheritdoc />
-	public RolePackageBindingStatus Bind(RolePackageTarget target, Guid roleId) {
+	public RolePackageBinding Bind(RolePackageTarget target, Guid roleId) {
 		bool writing = false;
+		bool saved = false;
+		List<string> warnings = [];
 		// A refusal the writer records would reach the MCP answer as site-response, and manage-role shows no text of
 		// the site: the scope keeps it out of the tool's own capture.
 		using SiteResponseCapture.Scope siteResponse = SiteResponseCapture.Begin();
 		try {
 			DataBindingDbSchema schema =
 				bindingWriter.ProjectSchema(UnboundRoleFinder.AdminUnitSchema, UnboundRoleText.BoundColumns);
+			PackageRef package = new(target.PackageUId, target.PackageName);
 			writing = true;
-			bindingWriter.SaveBinding(new PackageRef(target.PackageUId, target.PackageName), target.BindingName,
-				UnboundRoleFinder.AdminUnitSchema, schema, [roleId.ToString()]);
-			return RolePackageBindingStatus.Bound;
+			Guid bindingUId = bindingWriter.SaveBindingWithInstallType(package, target.BindingName,
+				new DataBindingContent(UnboundRoleFinder.AdminUnitSchema, schema, [roleId.ToString()]), null, RowById,
+				PackageDataBindingWriter.DefaultInstallType, warnings);
+			saved = true;
+			// The platform can store fewer columns than it was sent, and a role without its type or parent arrives
+			// wrong, so the answer rests on what was stored.
+			StoredBindingShape stored = bindingWriter.ReadStoredShape(package, bindingUId);
+			IReadOnlyList<string> said = InOwnWords(warnings, target);
+			if (stored is null) {
+				return new RolePackageBinding(RolePackageBindingStatus.Unconfirmed) { Warnings = said };
+			}
+			List<string> missing = DataBindingColumnRules.MissingStoredColumns(stored, schema);
+			return new RolePackageBinding(missing.Count == 0
+				? RolePackageBindingStatus.Bound
+				: RolePackageBindingStatus.Incomplete) { MissingColumns = missing, Warnings = said };
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			return writing && ObjectRightsSupport.LeavesOutcomeUnknown(ex)
-				? RolePackageBindingStatus.Unconfirmed
-				: RolePackageBindingStatus.Failed;
+			if (saved || (writing && ObjectRightsSupport.LeavesOutcomeUnknown(ex))) {
+				return new RolePackageBinding(RolePackageBindingStatus.Unconfirmed) {
+					Warnings = InOwnWords(warnings, target)
+				};
+			}
+			return new RolePackageBinding(RolePackageBindingStatus.Failed) {
+				ParentCheck = writing && target.Warning is not null
+					? unboundRoles.Find([target.ParentId], UnboundRoleFinder.BeforeWriteCheckOptions())
+					: null
+			};
 		}
 	}
+
+	// The marks of a binding saved without a policy: the row is matched by its id, and nothing is forced.
+	private static readonly DataBindingColumnPolicy RowById = new(["Id"], []);
+
+	// The environment's own save warning is site text: it is named, not shown. clio's own warnings pass as they are.
+	private static IReadOnlyList<string> InOwnWords(IEnumerable<string> warnings, RolePackageTarget target) =>
+		warnings.Select(warning => warning.Contains(PackageDataBindingWriter.EnvironmentSaveWarning, StringComparison.Ordinal)
+				? $"The site saved binding '{target.BindingName}' with a warning of its own, which manage-role does not "
+					+ "show (the site warns so when another package binds the same row). Read the binding with "
+					+ "read-data-binding-db."
+				: warning)
+			.ToArray();
 
 	// The role's own row names its parent, so it binds only when a package carries the parent too. Returns the warning
 	// when that could not be read.

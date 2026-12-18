@@ -5,6 +5,7 @@ using System.Text.Json;
 using Clio.Command;
 using Clio.Command.Administration;
 using Clio.Command.McpServer.Tools;
+using Clio.Command.ObjectRights;
 using Clio.Common;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -51,7 +52,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_logger.When(l => l.WriteInfo(Arg.Any<string>())).Do(call => _infos.Add((string)call[0]));
 		_logger.When(l => l.WriteError(Arg.Any<string>())).Do(call => _errors.Add((string)call[0]));
 		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(Target);
-		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Bound);
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Bound));
 		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(Role());
 		_administration.ListUnits(default, default, default, default, default).ReturnsForAnyArgs(
 			JsonDocument.Parse("[]").RootElement);
@@ -98,14 +99,15 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	public void Execute_ShouldNotCreateTheRole_WhenTheBindingIsRefused() {
 		// Arrange
 		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(
-			_ => throw new ArgumentException("--package binds only a functional role (type 6). Nothing was changed."));
+			_ => throw new ArgumentException("package (--package on the command line) binds only a functional role (type 6). "
+				+ "Nothing was changed."));
 
 		// Act
 		int exitCode = _command.Execute(Create());
 
 		// Assert
 		exitCode.Should().Be(1, because: "the role could not be bound");
-		_errors.Should().ContainSingle(message => message.StartsWith("--package binds only a functional role"),
+		_errors.Should().ContainSingle(message => message.StartsWith("package (--package on the command line) binds only"),
 			because: "the refusal is authored here and safe to show");
 		_administration.DidNotReceiveWithAnyArgs().CreateRole(default, default, default, default);
 		_binder.DidNotReceiveWithAnyArgs().Bind(default, default);
@@ -115,7 +117,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	[Description("A binding that fails after the role was created says so, warns against creating it again, and names the exact binding call with the role's row, without any text of the site.")]
 	public void Execute_ShouldNameTheBindingStep_WhenTheBindingFailsAfterTheRoleWasCreated() {
 		// Arrange
-		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Failed);
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Failed));
 
 		// Act
 		int exitCode = _command.Execute(Create());
@@ -154,7 +156,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 	[Description("A binding write without a verdict says that the binding is not known, and to read it before binding again.")]
 	public void Execute_ShouldSayTheBindingIsNotKnown_WhenTheWriteGotNoVerdict() {
 		// Arrange
-		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Unconfirmed);
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Unconfirmed));
 
 		// Act
 		int exitCode = _command.Execute(Create());
@@ -228,7 +230,7 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		// Arrange
 		_administration.CreateRole(default, default, default, default).ReturnsForAnyArgs(
 			JsonDocument.Parse(answer).RootElement);
-		_binder.Bind(default, default).ReturnsForAnyArgs(RolePackageBindingStatus.Failed);
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Failed));
 
 		// Act
 		int exitCode = _command.Execute(Create());
@@ -269,10 +271,103 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 
 		// Assert
 		exitCode.Should().Be(1, because: "only a created role is bound");
-		_errors.Should().ContainSingle(message => message == "--package applies only to create.",
-			because: "the caller is told which action takes it");
+		_errors.Should().ContainSingle(message => message == "package (--package on the command line) applies only to create.",
+			because: "the caller is told which action takes it, in the words of either caller");
 		_administration.ReceivedCalls().Should().BeEmpty(because: "nothing is read or written");
 		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
+	}
+
+	[TestCase("")]
+	[TestCase("   ")]
+	[Description("A blank package is refused before anything is read or written: the caller asked for a bound role, and a plain create would make an unbound one.")]
+	public void Execute_ShouldRefuseABlankPackage(string package) {
+		// Act
+		int exitCode = _command.Execute(Create(package: package));
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role would not be bound");
+		_errors.Should().ContainSingle(because: "one refusal is reported").Which.Should()
+			.Contain("is blank", because: "the caller learns what is wrong")
+			.And.EndWith("Nothing was changed.", because: "the role was not created");
+		_administration.ReceivedCalls().Should().BeEmpty(because: "nothing is read or written");
+		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
+	}
+
+	[Test]
+	[Description("A binding the site stored without some of the role's columns fails the call and names them, with the step that saves it again.")]
+	public void Execute_ShouldNameTheMissingColumns_WhenTheBindingIsIncomplete() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Incomplete) {
+			MissingColumns = ["SysAdminUnitTypeValue", "ParentRole"]
+		});
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role would arrive without its type and parent");
+		_errors.Should().ContainSingle(because: "one failure is reported once").Which.Should()
+			.Contain("did not store column(s) SysAdminUnitTypeValue, ParentRole", because: "the missing columns are named")
+			.And.Contain("Do not create it again", because: "the role exists")
+			.And.Contain("binding-name=SysAdminUnit_HRUser", because: "the same binding is saved again");
+	}
+
+	[Test]
+	[Description("A refused binding whose parent the check after the refusal finds in no package names binding the parent first, then the new role.")]
+	public void Execute_ShouldNameBindingTheParentFirst_WhenTheRecheckFindsItUnbound() {
+		// Arrange
+		Guid parent = Guid.NewGuid();
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Failed) {
+			ParentCheck = new UnboundRolesResult([new UnboundRole(parent, "HR", 6, AllEmployees, 0, true)])
+		});
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role is not in the package");
+		string error = _errors.Should().ContainSingle(because: "one failure is reported once").Which;
+		error.Should().Contain("Its parent is in no package", because: "the cause is named")
+			.And.Contain($"'HR' ({parent}, functional role, type 6)", because: "the parent is named")
+			.And.Contain("Then bind the new role with create-data-binding-db", because: "the new role comes after its parent");
+		error.IndexOf(parent.ToString(), StringComparison.Ordinal).Should()
+			.BeLessThan(error.IndexOf("binding-name=SysAdminUnit_HRUser", StringComparison.Ordinal),
+				because: "the parent is bound before the new role");
+	}
+
+	[Test]
+	[Description("A refused binding whose parent could not be read before or after says so and puts the parent first, instead of a step that fails the same way.")]
+	public void Execute_ShouldSayTheParentWasNotRead_WhenTheRecheckIsUnread() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Failed) {
+			ParentCheck = new UnboundRolesResult([], "native-site-text")
+		});
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role is not in the package");
+		_errors.Should().ContainSingle(because: "one failure is reported once").Which.Should()
+			.Contain("Whether a package carries its parent could not be read", because: "an unread check is said")
+			.And.Contain("bind the parent first", because: "binding the role alone would fail the same way")
+			.And.NotContain("native-site-text", because: "no text of the site is shown");
+	}
+
+	[Test]
+	[Description("The warnings the binder answers with reach the caller, and the call still succeeds.")]
+	public void Execute_ShouldWriteTheBindersWarnings_WhenTheRoleIsBound() {
+		// Arrange
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Bound) {
+			Warnings = ["The site saved binding 'SysAdminUnit_HRUser' with a warning of its own."]
+		});
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(0, because: "the role is bound");
+		_logger.Received(1).WriteWarning("The site saved binding 'SysAdminUnit_HRUser' with a warning of its own.");
 	}
 
 	[Test]
