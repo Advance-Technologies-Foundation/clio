@@ -442,6 +442,58 @@ public sealed class ProcessRunMonitorTests {
 			.And.Contain(WaitUId.ToString("D"), because: "the wait's own rows also count, should a platform log it")
 			.And.Contain(SplitUId.ToString("D"), because: "the rows of the way in are read to count arrivals")
 			.And.Contain(FollowUpUId.ToString("D"), because: "the rows of the way out are read to count departures");
+		sent.SelectToken("columns.items.Type").Should().NotBeNull(
+			because: "the row type tells a multi-instance element's iterator row from its iteration rows");
+	}
+
+	[Test]
+	[Description("The capped read takes only the elements around the waits. The process's other gateways are asked for one row apart, so a loop through them cannot fill the capped read, and that one row is enough to show gateways are logged: a wait whose deciding way out is a gateway is then named.")]
+	public void ReadMessageWaits_Should_Ask_The_Other_Gateways_For_One_Row_Apart() {
+		// Arrange
+		List<JObject> sent = [];
+		(ProcessRunMonitor monitor, _) = Create(query => {
+			sent.Add(query);
+			return sent.Count == 1
+				? $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}}]"
+				: $"[{{\"SchemaElementUId\":\"{OtherWaitUId}\"}}]";
+		});
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, OtherWaitUId]
+		};
+
+		// Act
+		MessageWaitReading reading = monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		sent.Should().HaveCount(2, because: "no gateway around the wait has a row, so the other gateways are asked");
+		sent[0].ToString().Should().NotContain(OtherWaitUId.ToString("D"),
+			because: "a gateway far from the waits must not count against the capped read");
+		sent[1].Value<int>("rowCount").Should().Be(1, because: "one gateway row of the run is all the check needs");
+		sent[1].ToString().Should().Contain(OtherWaitUId.ToString("D"), because: "the other gateways are asked apart")
+			.And.Contain(ProcessId.ToString("D"), because: "only a row of this run shows its gateways are logged");
+		reading.Parked.Should().ContainSingle(
+			because: "the other gateway's row shows gateways are logged, so the decision's missing row means the run is at the wait");
+	}
+
+	[Test]
+	[Description("A join on a wait's way in, one of whose own ways in is an unlogged merge, may have been passed unseen while gateways are not logged: once every other way into the join has arrived, the wait is returned as unconfirmed, not left out.")]
+	public void FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_Behind_A_Join_Fed_By_An_Unlogged_Merge() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [SplitUId, OtherWaitUId],
+			IncomingGateways = [new GatewayWaysIn(SplitUId, true, [[TaskUId], [OtherWaitUId]], null)]
+		};
+
+		// Act
+		MessageWaitReading arrived = ProcessRunMonitor.FindParkedMessageWaits([wait], [(TaskUId, 2)]);
+		MessageWaitReading notArrived = ProcessRunMonitor.FindParkedMessageWaits([wait], []);
+
+		// Assert
+		arrived.Parked.Should().BeEmpty(because: "nothing shows the merge was passed");
+		arrived.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the merge may have been passed unseen, so the join and the wait may have been reached");
+		notArrived.Unconfirmed.Should().BeEmpty(
+			because: "the join's readable way in has not arrived, so the join cannot have been passed");
 	}
 
 	[Test]
@@ -630,5 +682,108 @@ public sealed class ProcessRunMonitorTests {
 			reading.Unconfirmed.Should().Equal(["Wait for approval"],
 				because: "the run reached the wait and may still be parked on it");
 		}
+	}
+
+	[Test]
+	[Description("A platform before 8.3.4 logs no gateway rows, so a join's missing row proves nothing there. While no gateway of the process has a row in this run, a wait whose way out is a join is returned as unconfirmed rather than named; once the split before it shows a row, gateways are known to log and the same wait is named.")]
+	public void FindParkedMessageWaits_Should_Not_Trust_A_Missing_Gateway_Row_Until_A_Gateway_Shows_One() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId, StartUId]]) {
+			RunStart = StartUId,
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [[TaskUId, SplitUId, StartUId]], StartUId)],
+			Gateways = [SplitUId, FollowUpUId]
+		};
+		List<(Guid, int?)> noGatewayRows = [(TaskUId, 2)];
+		List<(Guid, int?)> gatewaysLogged = [(SplitUId, 2), (TaskUId, 2)];
+
+		// Act
+		MessageWaitReading oldPlatform = ProcessRunMonitor.FindParkedMessageWaits([wait], noGatewayRows);
+		MessageWaitReading newPlatform = ProcessRunMonitor.FindParkedMessageWaits([wait], gatewaysLogged);
+
+		// Assert
+		oldPlatform.Parked.Should().BeEmpty(
+			because: "the join's missing row may only mean the platform does not log gateways");
+		oldPlatform.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait through its start and may still be parked on it");
+		newPlatform.Parked.Should().ContainSingle(
+			because: "the split's row shows gateways log, so the join's missing row waits on the wait's branch");
+		newPlatform.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+	}
+
+	[Test]
+	[Description("Where no gateway of the run has a row, a join or exclusive merge on a wait's way in is read through its own ways in: a merge is passed by an arrival on any of them, a join only once every one has arrived. A wait nothing shows the run reached is not reported at all.")]
+	[TestCase(false, "task", true, TestName = "FindParkedMessageWaits_Should_Count_An_Arrival_Through_An_Unlogged_Merge")]
+	[TestCase(true, "task", false, TestName = "FindParkedMessageWaits_Should_Not_Pass_An_Unlogged_Join_Before_Every_Branch_Arrived")]
+	[TestCase(true, "both", true, TestName = "FindParkedMessageWaits_Should_Pass_An_Unlogged_Join_Once_Every_Branch_Arrived")]
+	[TestCase(false, "none", false, TestName = "FindParkedMessageWaits_Should_Not_Report_A_Wait_After_A_Gateway_The_Run_Never_Reached")]
+	public void FindParkedMessageWaits_Should_Read_An_Unlogged_Gateway_Through_Its_Ways_In(bool isJoin, string arrived,
+		bool named) {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [SplitUId],
+			IncomingGateways = [new GatewayWaysIn(SplitUId, isJoin, [[TaskUId], [OtherFollowUpUId]], null)]
+		};
+		List<(Guid, int?)> logged = arrived switch {
+			"task" => [(TaskUId, 2)],
+			"both" => [(TaskUId, 2), (OtherFollowUpUId, 2)],
+			_ => []
+		};
+
+		// Act
+		MessageWaitReading reading = ProcessRunMonitor.FindParkedMessageWaits([wait], logged);
+
+		// Assert
+		reading.Unconfirmed.Should().BeEmpty(
+			because: "the gateway's ways in decide the arrival, so nothing is left as merely possible");
+		if (named) {
+			reading.Parked.Should().ContainSingle(
+				because: "the gateway's ways in show the run passed it, and nothing after the wait ran");
+		} else {
+			reading.Parked.Should().BeEmpty(because: "nothing shows the run passed the gateway to reach the wait");
+		}
+	}
+
+	[Test]
+	[Description("A wait whose only way out is a gateway the run has not reached yet - an exclusive decision after the wait - is named once any other gateway of the process has a row in this run, as that row shows gateways are logged; with no gateway row anywhere in the run it is returned as unconfirmed.")]
+	public void FindParkedMessageWaits_Should_Trust_A_Deciding_Gateway_Once_Another_Gateway_Of_The_Run_Has_A_Row() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, SplitUId]
+		};
+		List<(Guid, int?)> otherGatewayLogged = [(SplitUId, 2), (TaskUId, 2)];
+		List<(Guid, int?)> noGatewayRow = [(TaskUId, 2)];
+
+		// Act
+		MessageWaitReading logged = ProcessRunMonitor.FindParkedMessageWaits([wait], otherGatewayLogged);
+		MessageWaitReading unknown = ProcessRunMonitor.FindParkedMessageWaits([wait], noGatewayRow);
+
+		// Assert
+		logged.Parked.Should().ContainSingle(
+			because: "the split's row shows gateways are logged, so the decision's missing row means the run is at the wait");
+		logged.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		unknown.Parked.Should().BeEmpty(because: "the decision's missing row may only mean gateways are not logged");
+		unknown.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+	}
+
+	[Test]
+	[Description("A multi-instance element writes one iterator row per pass and one row per iteration. Of an element with an iterator row only the iterator rows are kept, so a pass over three items counts once; an element without one keeps all its rows.")]
+	public void OnePassPerIterator_Should_Count_A_Multi_Instance_Pass_Once() {
+		// Arrange
+		const string iterator = "Terrasoft.Core.Process.FlowIteratorGateway";
+		const string task = "Terrasoft.Core.Process.ProcessSchemaUserTask";
+		List<(Guid, int?, string)> rows = [
+			(TaskUId, 2, iterator), (TaskUId, 2, task), (TaskUId, 2, task), (TaskUId, 2, task),
+			(SplitUId, 2, task), (SplitUId, 2, null)
+		];
+
+		// Act
+		IReadOnlyList<(Guid ElementUId, int? Status)> kept = ProcessRunMonitor.OnePassPerIterator(rows);
+
+		// Assert
+		kept.Count(row => row.ElementUId == TaskUId).Should().Be(1,
+			because: "the three iteration rows belong to the one pass the iterator row stands for");
+		kept.Count(row => row.ElementUId == SplitUId).Should().Be(2,
+			because: "an element with no iterator row keeps every row");
 	}
 }

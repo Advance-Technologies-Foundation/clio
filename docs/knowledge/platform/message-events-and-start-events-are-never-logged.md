@@ -21,6 +21,11 @@ CrtProcessBuilder 1.6.6.279, every node created with `IsLogging = true`:
   (measured on ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, CrtProcessBuilder 1.6.6.280).
 
 So start events, message throws and message waits are never logged on this platform, released or not.
+All of the above was measured on core 10.1.38 only. Gateway rows (splits, joins, merges) exist only from
+platform 8.3.4: TSBpm commits b454b6d58 / 032594334, "#RND-64267 Gateway Logging" (September 2025, first tag
+builds-linux/8.3.4.252), and only while the `UseProcessGatewayLogging` feature is on (on by default). That an
+older platform, or one with the feature off, writes no gateway row is a SOURCE TRACE - it was not measured on such a
+stand.
 (`ProcessSchemaGeneratorNew.PrepareNextIntermediateCatchMessageEvent`, which registers a reached wait in
 `ActivatedEventElements`, is the compiled-process path; this stand's runs did not use it.)
 
@@ -47,6 +52,18 @@ either side of that hand-over.
   read), even for a run that then completes and needs no read; a read skipped anyway, or one that
   hits the 500-row cap, is said in a note rather than answered with an empty list. The first version counted the wait's own rows as
   releases and needed the start to be logged, so it named nothing on a real stand;
+- where gateways are not logged a gateway has no row even when the run passed it, so a join or a merge would
+  read as "not reached". clio therefore trusts a gateway's missing row only once some gateway of the process
+  has a row in this run (the gateways far from the waits are asked for one row apart from the capped read, so a
+  loop through them cannot fill it). Until then a wait whose deciding way out is a gateway is reported in the
+  note as one the run MAY be parked on, never named, and a join or exclusive merge on a way in is read through
+  its own ways in (a join passed once every way in arrived, a merge once per arrival); when one of those ways in
+  is a choice or another unlogged gateway, the wait is in the note too. A run that has passed no gateway yet - Start -> wait -> exclusive
+  decision - therefore gets the note even on a platform that logs gateways. An environment-wide check (any
+  gateway row of any run) was rejected: `SysProcessElementLog` is not indexed for it, and a miss scans the table;
+- a multi-instance element writes one iterator row per pass (`Type` = `Terrasoft.Core.Process.FlowIteratorGateway`,
+  `FlowIterationToken` / `RegisterMultiInstanceElementLogRequest`) and one row per iteration, so N items leave
+  N + 1 rows for one pass (source trace). Of an element that has an iterator row, clio counts only those rows;
 - an e2e test that used the throw's own row as its positive control ("this run's elements are logged")
   failed on a run that behaved correctly. Use a logged element (a split, a join, a task) as the control.
 

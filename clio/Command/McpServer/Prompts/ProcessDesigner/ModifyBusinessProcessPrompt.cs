@@ -64,7 +64,8 @@ public static class ModifyBusinessProcessPrompt {
 		 `"messageWait"` or `"messageThrow"` with the block named after its type, and `setElement` changes that
 		 block in place (`setSignal` and `setTimer` serve the START events only; `setFilter` / `clearFilter` set a
 		 record `signalWait`'s filter). A `signalThrow` reaches every process listening for its name on the
-		 environment: ask the user to confirm the name first, then send `confirm-signal-throw: true` (an edit that
+		 environment: ask the user to confirm the name first, then send `confirm-signal-throw: true` only after their
+		 yes (an edit that
 		 adds or renames one is refused unsaved without it). Removing a wait while runs of the version are running is
 		 refused the same way: a run stopped at it never continues, so tell the user, and send
 		 `confirm-running-instances: true` only after their yes, or save the edit as a new version instead.

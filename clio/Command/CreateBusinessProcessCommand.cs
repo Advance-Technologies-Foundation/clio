@@ -352,7 +352,12 @@ namespace Clio.Command;
 // candidates of the same kind; the refusal texts are those of 1.6.6.281.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.282",
+// Raised to 1.6.6.283 by ENG-92722 for the final review of the confirmation gates: the signal-throw gate
+// and the running-instances reader are required by every write handler, several throws are asked about
+// in one question with one grouped waiting count, a declined throw is dropped rather than renamed, the
+// running-instances refusal names the runs it would strand, and the timer-unit hint names what
+// 'expression' holds.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.283",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

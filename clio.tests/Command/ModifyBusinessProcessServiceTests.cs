@@ -453,7 +453,7 @@ public sealed class ModifyBusinessProcessServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
 			"{\"ModifyProcessResult\":{\"success\":false,\"errorCode\":\"running-instances-confirmation-required\","
-			+ "\"errorMessage\":\"This edit removes the wait 'W' while 2 run(s) of this process version are still running. Nothing was saved.\"}}");
+			+ "\"errorMessage\":\"This write removes the wait 'W' (1 run(s) stopped at it) while 2 run(s) of this process version are still running. Nothing was saved.\"}}");
 		ModifyBusinessProcessService service = CreateService(client);
 
 		// Act
@@ -461,7 +461,7 @@ public sealed class ModifyBusinessProcessServiceTests {
 
 		// Assert
 		act.Should().Throw<InvalidOperationException>()
-			.Which.Message.Should().StartWith("This edit removes the wait 'W'",
+			.Which.Message.Should().StartWith("This write removes the wait 'W'",
 				because: "the server's own sentence leads the message")
 			.And.Contain("(errorCode: running-instances-confirmation-required)",
 				because: "the code names the refusal as a question for the user");

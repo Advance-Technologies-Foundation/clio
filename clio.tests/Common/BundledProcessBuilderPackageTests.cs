@@ -73,9 +73,9 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>5338c4c4</c>, the compile-marker
-	/// restamp on <c>feature/ENG-92722-intermediate-events</c>: a SCRIPT cut, the descriptor stamp overlaid on that commit's
-	/// export and committed in the package repository after it). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (the package repository's
+	/// HEAD before the rebundle script ran: a SCRIPT cut, the descriptor stamp overlaid on that commit's export and
+	/// committed in the package repository after it; the per-version paragraphs below name each cut's commit). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
 	/// same branch, its descriptor stamp committed as <c>1697466d</c>. 1.6.6.272 was cut at <c>e29c12ff</c> (tagged, the
 	/// compile-marker restamp, whose child <c>753a1008</c> stamps the descriptor); it reached <c>main</c> as the squash
 	/// merge <c>e4c2b13e</c>, which this cut carries. 1.6.6.269 was cut at <c>8d3e358d</c> (tagged
@@ -157,6 +157,14 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.283 carries over 1.6.6.282 is the final review of the confirmation gates: the
+	/// signal-throw gate and the running-instances reader are required constructor arguments of the build, modify
+	/// and version-save handlers; the runs waiting for every written signal are counted in one grouped query;
+	/// several throws are asked about in one plural question ("throws of the signals ..."); a declined throw is
+	/// dropped; the running-instances refusal says "Tell the user which runs would be stranded"; the older-clio
+	/// sentence says "no such argument (or arguments)"; and the timer-unit hint names what 'expression' holds.
+	/// No request or response member is added. The create, modify and modify-as-new-version floor moves to
+	/// 1.6.6.283 with it.</para>
 	/// <para>What 1.6.6.282 carries over 1.6.6.281 is the near-match suppression in the unknown-type refusal: a
 	/// customSignalStart or startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable
 	/// kind is offered only candidates of the same kind. The refusal texts are unchanged, no request or response member
@@ -307,7 +315,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"C062F7BD96382AE36740B134C21670AFB1FEAD8DB68B76741E73BC7BE82FF7C2";
+		"12613CE8E8131DAF3849ED7CB3C5DC63264BBCB5EF73A53EB722FDB3E4C68E2F";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -335,7 +343,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.282";
+	private const string ExpectedArchiveVersion = "1.6.6.283";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -359,7 +367,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "a478356c7a5b29438daf7a08e6714879bc14e834";
+	private const string ExpectedProducingCommit = "c6d6438a8f8bbcbf99066b4e1f2080123c705f45";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -385,7 +393,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797616912000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797624795000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -400,7 +408,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797616353000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797624300000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

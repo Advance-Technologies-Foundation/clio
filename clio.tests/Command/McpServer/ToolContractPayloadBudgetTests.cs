@@ -576,7 +576,7 @@ public sealed class ToolContractPayloadBudgetTests {
 	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
 	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
 	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
-	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280, 1.6.6.281 and 1.6.6.282 cuts moved only the floor literals, which keep their length.
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277, 1.6.6.278, 1.6.6.279, 1.6.6.280, 1.6.6.281, 1.6.6.282 and 1.6.6.283 cuts moved only the floor literals, which keep their length.
 	// The ENG-92722 QA round (2026-12-18) added the consent arguments confirm-signal-throw (create, modify, as-new-version)
 	// and confirm-running-instances (modify): create 35158 and modify 35284 as first worded, 86 and 212 over. Paid by SWAP:
 	// the shared field description became "true only after the user's yes." (the refusal names the argument and what
@@ -597,6 +597,13 @@ public sealed class ToolContractPayloadBudgetTests {
 	// lost "it is an expression" and a trailing "measured", and validate-process-graph's nodes field lost its handle
 	// gloss and two of its four example data-ids. Measured: create 35067, modify 35051, describe 35053 - 5, 21 and
 	// 19 bytes of headroom; the seven-contract wire bundle 18994 bytes (6 under 19000).
+	// The full review that followed shortened confirm-running-instances to "Only after a user yes to the runs a
+	// refusal counted; never unasked." (the user must see the counts the refusal gives): modify 35033, the wire
+	// bundle 18976. Two asks did not fit and were left out on purpose: restoring "its name" in create's "ask the user
+	// first" (create has 5 bytes of headroom), and the throw sentence on modify-business-process-as-new-version (about
+	// 58 bytes on the wire, which has 24). That tool takes modify's operations and sends the reader to modify's
+	// description for them, its confirm-signal-throw field says when to set the flag, and the server refuses an
+	// unconfirmed throw unsaved, so the omission loses no gate.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

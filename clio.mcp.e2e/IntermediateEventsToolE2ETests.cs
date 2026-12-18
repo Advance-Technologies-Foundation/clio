@@ -54,6 +54,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	/// whose user culture is not English.
 	/// </summary>
 	private const string CompletedStatusValue = "2";
+	private const string CancelledStatusValue = "4";
 
 	#region Methods: Tests - create and describe
 
@@ -785,6 +786,7 @@ public sealed class IntermediateEventsToolE2ETests {
 		IgnoreUnlessDestructiveTestsAreAllowed("the parked message wait run case");
 		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
+		List<string> parked = [];
 		try {
 			string processName = NewProcessName("RunParkedMessage");
 			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
@@ -794,6 +796,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
 
 			// Assert
 			run.Status.Should().Be("running",
@@ -802,7 +805,12 @@ public sealed class IntermediateEventsToolE2ETests {
 					because: "waitingOn names the message wait the run is parked on")
 				.And.Contain("ProcessSchemaIntermediateCatchMessageEvent",
 					because: "the wait is typed as the schema element the log would carry");
+			string.Join("\n", run.Warnings ?? []).Should().Contain("A message wait never ends by itself",
+				because: "unlike a timer, the wait is released only by a throw in the same run");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws never ends, so the test cancels it");
 		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
 			await DeleteProcessesAsync(context, created);
 		}
 	}
@@ -817,6 +825,7 @@ public sealed class IntermediateEventsToolE2ETests {
 		IgnoreUnlessDestructiveTestsAreAllowed("the message wait before a join run case");
 		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
+		List<string> parked = [];
 		try {
 			string processName = NewProcessName("RunWaitBeforeJoin");
 			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Join")}}" }""");
@@ -845,6 +854,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
 			IReadOnlyList<string> stepRows = await ElementLogStatusesAsync(context, run.ProcessId!, stepUId);
 			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
 
@@ -861,7 +871,10 @@ public sealed class IntermediateEventsToolE2ETests {
 					because: "the wait is typed as the schema element the log would carry");
 			string.Join("\n", run.Warnings ?? []).Should().NotContain("may also be parked on the message wait",
 				because: "a join is not a way out the other branch can pass alone, so the wait is certain, not possible");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws never ends, so the test cancels it");
 		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
 			await DeleteProcessesAsync(context, created);
 		}
 	}
@@ -876,6 +889,7 @@ public sealed class IntermediateEventsToolE2ETests {
 		IgnoreUnlessDestructiveTestsAreAllowed("the shared way-out message wait run case");
 		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
+		List<string> parked = [];
 		try {
 			string processName = NewProcessName("RunSharedWayOut");
 			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Shared")}}" }""");
@@ -906,6 +920,7 @@ public sealed class IntermediateEventsToolE2ETests {
 			// Act
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
 			IReadOnlyList<string> sharedRows = await ElementLogStatusesAsync(context, run.ProcessId!, sharedUId);
 
 			// Assert
@@ -919,7 +934,75 @@ public sealed class IntermediateEventsToolE2ETests {
 			string.Join("\n", run.Warnings ?? []).Should().Contain("may also be parked on the message wait",
 					because: "the wait the log can neither confirm nor rule out is named as possible")
 				.And.Contain("Wait1", because: "the warning names the wait");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws and a day-long timer is cancelled by the test");
 		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-21: Run time: a message wait whose message is thrown in the same run, on a parallel branch that meets it in a join, is not reported once the run has gone past it: the run is parked on a one-day timer after the join, waitingOn names the timer and not the wait, and no 'may be parked' warning is drawn - the join's row shows the wait's branch went on. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process does not report a message wait the run went past")]
+	[AllureDescription("Releases a message wait by a throw in the same run, parks the run on a timer after the join, and checks waitingOn.")]
+	public async Task RunProcess_Should_NotReportAMessageWait_TheRunWentPast() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the released message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunWaitReleased");
+			string messageName = NewSignalName("Released");
+			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
+			string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
+			string timerJson = EventElementJson("Timer1", "timerWait", """{ "value": 1, "unit": "days" }""");
+			await ArrangeProcessAsync(context, created, processName, $$"""
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				  "parameters": [],
+				  "elements": [
+				    { "name": "Start1", "type": "startEvent" },
+				    { "name": "Split1", "type": "parallelGateway" },
+				    {{waitJson}},
+				    {{throwJson}},
+				    { "name": "Join1", "type": "parallelGateway" },
+				    {{timerJson}},
+				    { "name": "End1", "type": "endEvent" } ],
+				  "flows": [
+				    { "source": "Start1", "target": "Split1" },
+				    { "source": "Split1", "target": "Wait1" },
+				    { "source": "Split1", "target": "Throw1" },
+				    { "source": "Wait1", "target": "Join1" },
+				    { "source": "Throw1", "target": "Join1" },
+				    { "source": "Join1", "target": "Timer1" },
+				    { "source": "Timer1", "target": "End1" } ] }
+				""", "the process whose message wait is released by a throw in the same run before a day-long timer");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 10));
+			AddParkedRun(parked, run);
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "the throw releases the wait, both branches meet in the join, and the run waits a day on the "
+					+ "timer (run error: {0})", run.Error);
+			joinRows.Should().Contain(CompletedStatusValue,
+				because: "the positive control: the join completed, so the wait's branch went past the wait");
+			string waitingOn = JsonSerializer.Serialize(run.WaitingOn);
+			waitingOn.Should().Contain("Timer1", because: "the run is parked on the timer after the join")
+				.And.NotContain("Wait1", because: "the join's row shows the run went past the released wait");
+			string.Join("\n", run.Warnings ?? []).Should().NotContain("may also be parked on the message wait",
+				because: "a departure through the join is proven, so the wait is not even possible");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a day-long timer is cancelled by the test");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
 			await DeleteProcessesAsync(context, created);
 		}
 	}
@@ -1039,6 +1122,7 @@ public sealed class IntermediateEventsToolE2ETests {
 		IgnoreUnlessDestructiveTestsAreAllowed("the running-instances confirmation case");
 		await using ProcessDesignerArrangeContext context = await StartAsync();
 		List<string> created = [];
+		List<string> parked = [];
 		try {
 			string processName = NewProcessName("RunningRemove");
 			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
@@ -1046,6 +1130,7 @@ public sealed class IntermediateEventsToolE2ETests {
 				"the process whose wait a run is parked on");
 			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
 				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
 			run.Status.Should().Be("running", because: "a day-long wait parks the run (run error: {0})", run.Error);
 			const string removeWait = """
 				[ { "op": "removeElement", "elementName": "Wait1" },
@@ -1072,7 +1157,10 @@ public sealed class IntermediateEventsToolE2ETests {
 			ShouldHaveLanded(confirmed, "the same edit with the user's yes lands");
 			Flows(await DescribeGraphAsync(context, processName)).Should().Contain(("Start1", "End1"),
 				because: "the confirmed edit is stored");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "the run stopped at the removed wait never continues, so the test cancels it");
 		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
 			await DeleteProcessesAsync(context, created);
 		}
 	}
@@ -1106,6 +1194,56 @@ public sealed class IntermediateEventsToolE2ETests {
 			new Dictionary<string, object?> { ["command"] = RunProcessTool.ToolName, ["args"] = args },
 			context.CancellationTokenSource.Token);
 		return EntitySchemaStructuredResultParser.Extract<RunProcessEnvelope>(result);
+	}
+
+	/// <summary>
+	/// Remembers a run the test leaves parked, so the test cancels it rather than leave it waiting forever; the run must
+	/// name its process id.
+	/// </summary>
+	private static void AddParkedRun(List<string> parked, RunProcessEnvelope run) {
+		run.ProcessId.Should().NotBeNullOrEmpty(
+			because: $"the run must name its process id, or the test could neither read its log nor cancel it "
+				+ $"(status {run.Status}, error {run.Error})");
+		parked.Add(run.ProcessId!);
+	}
+
+	/// <summary>
+	/// Cancels the parked run <paramref name="processId"/> through ProcessEngineService CancelExecution and returns its
+	/// SysProcessLog status once it is cancelled, the last status read after a minute, or why the cancel request
+	/// failed. The run leaves <paramref name="parked"/> only once the request was accepted, so a failed request leaves
+	/// it for <see cref="CancelLeftoverRunsAsync"/>. Deleting the process is not relied on to cancel its runs.
+	/// </summary>
+	private static async Task<string> CancelParkedRunAsync(ProcessDesignerArrangeContext context, List<string> parked,
+			string processId) {
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		ClioCliCommandResult cancel = await ClioCliCommandRunner.RunAsync(settings,
+			["call-service", "--service-path", "ServiceModel/ProcessEngineService.svc/CancelExecution", "-m", "POST",
+				"-b", $$"""{ "processDataIds": "{{processId}}" }""", "-e", context.EnvironmentName],
+			cancellationToken: context.CancellationTokenSource.Token);
+		if (cancel.ExitCode != 0) {
+			return $"cancel failed: {cancel.StandardOutput} {cancel.StandardError}";
+		}
+		parked.Remove(processId);
+		return await WaitForStatusAsync(context, processId, CancelledStatusValue, TimeSpan.FromMinutes(1));
+	}
+
+	/// <summary>
+	/// The finally block's cleanup: cancels, without asserting, every run still in <paramref name="parked"/> - one a
+	/// failed assertion left before the test's own cancel - and reports any that did not turn cancelled, so a run left
+	/// waiting on the stand is never silent.
+	/// </summary>
+	private static async Task CancelLeftoverRunsAsync(ProcessDesignerArrangeContext context, List<string> parked) {
+		foreach (string id in parked.ToList()) {
+			try {
+				string status = await CancelParkedRunAsync(context, parked, id);
+				if (status != CancelledStatusValue) {
+					await TestContext.Error.WriteLineAsync($"The parked run {id} was not cancelled: {status}");
+				}
+			} catch (Exception exception) {
+				await TestContext.Error.WriteLineAsync($"Could not cancel the parked run {id}: {exception.Message}");
+			}
+		}
 	}
 
 	/// <summary>

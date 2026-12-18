@@ -49,6 +49,31 @@ are kept and described; clio's R13 stays a warning for shipped content.
 ("A signalThrow reaches every process on the environment: ask the user to confirm its name first.", or a shorter
 form of it), kept by the short forms as a safety marker, as the `timerStart` sentence is.
 
+The QA round added server gates behind the sentence. `create-business-process`, `modify-business-process` and
+`modify-business-process-as-new-version` refuse, saving nothing, a write that adds a `signalThrow` or changes its
+signal name unless `confirm-signal-throw: true` is sent; the refusal carries `errorCode`
+`signal-throw-confirmation-required` and names the signal, the argument and the update-clio fallback. An edit that
+writes no throw name (a caption, a plain new version) needs no flag. `modify-business-process` also refuses, in
+place, an edit that removes a wait while runs of the version are parked (QA D2): a run stopped at a removed wait
+never continues. That refusal carries `errorCode` `running-instances-confirmation-required` with the counted runs,
+and `confirm-running-instances: true` lets it land; the new-version path needs no flag, as running instances stay
+on the old version.
+
+The two consent arguments are asked about at different times. `confirm-signal-throw` stays ask-first: the create
+and modify prompts and the `process-intermediate-events` guide ask the user about the signal's reach and any loop it
+can start BEFORE the call, so the flag goes on the first call after that yes, or after a yes given on the refusal.
+`confirm-running-instances` is set only after a yes to the runs a refusal counted: the caller cannot count parked
+runs itself, so the user is shown the counts the server returned. Both descriptions end "never unasked".
+*Rejected*: an agent that always sends `false` (or always `true`) - the gate would then decide nothing, or block
+every edit until a resend nobody asked the user about; a description worded "only on a resend, after a refusal"
+for both - it contradicted the prompts and the guide, which ask about the throw before the first call.
+`modify-business-process-as-new-version` carries the consent argument but not the safety sentence: the sentence
+does not fit the seven-contract wire budget (24 bytes left), and that tool sends the reader to
+`modify-business-process` for its operations, where the sentence is.
+*Remaining gap*: `set-active-business-process-version` has no throw gate. Making a version that holds a throw
+active - one saved inactive earlier, or a designer-made one - starts its signal reach without a clio consent; the
+gate guards writing a throw name, not activating a version that already holds one.
+
 **D7 - clio mirrors the five key sets and refuses a non-object block before sending.** `ProcessBlockKeyCheck` gains
 the five block key sets and a nested `recordId` key set, with `RefusesBlockShape` arms for `timerWait`, `signalWait`,
 `signalWait.recordId`, `signalThrow`, `messageWait` and `messageThrow`, so `"recordId": "<guid>"` or `"timerWait":

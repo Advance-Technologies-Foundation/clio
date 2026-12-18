@@ -114,7 +114,33 @@ public sealed record MessageWait(Guid ElementUId, string Caption, IReadOnlyList<
 	/// and the platform logs no row for it, so a chain with no logged row before it counts one arrival.
 	/// </summary>
 	public Guid? RunStart { get; init; }
+
+	/// <summary>
+	/// Every gateway of the process. A gateway writes log rows only where gateways are logged (platform 8.3.4 and
+	/// later, #RND-64267, behind the UseProcessGatewayLogging feature), so a gateway's missing row proves nothing until
+	/// some gateway of the process has a row in this run.
+	/// </summary>
+	public IReadOnlyCollection<Guid> Gateways { get; init; } = [];
+
+	/// <summary>
+	/// The joins and exclusive merges an <see cref="Incoming"/> chain ends at, each with its own ways in. Where
+	/// gateways are not shown to be logged, the run's arrivals at such a gateway are read from its ways in instead.
+	/// </summary>
+	public IReadOnlyList<GatewayWaysIn> IncomingGateways { get; init; } = [];
 }
+
+/// <summary>A parallel join or an exclusive merge on a message wait's way in, with the gateway's own ways in.</summary>
+/// <param name="Gateway">The gateway's schema element UId.</param>
+/// <param name="IsJoin">
+/// A parallel join, passed once every way in has arrived; otherwise an exclusive merge, passed by each arrival.
+/// </param>
+/// <param name="WaysIn">
+/// One chain per flow into the gateway, built as <see cref="MessageWait.Incoming"/> is; a flow only a choice takes gets
+/// an empty chain, which shows no arrival.
+/// </param>
+/// <param name="RunStart">The process's start event, when one of <paramref name="WaysIn"/> ends at it.</param>
+public sealed record GatewayWaysIn(Guid Gateway, bool IsJoin, IReadOnlyList<IReadOnlyList<Guid>> WaysIn,
+	Guid? RunStart);
 
 /// <summary>A way out of a message wait that ends at a parallel join, with the join's other ways in.</summary>
 /// <param name="Chain">The way out, nearest element first, as in <see cref="MessageWait.Outgoing"/>; the join is last.</param>
@@ -131,7 +157,8 @@ public sealed record JoinWayOut(IReadOnlyList<Guid> Chain, IReadOnlyList<IReadOn
 /// <param name="Unconfirmed">
 /// The captions of waits the run reached and may still be parked on, whose departures the log cannot show: every way
 /// out leads to an element another flow also reaches, and that element has rows enough to hide one, or to a parallel
-/// join that may be waiting on another of its branches.
+/// join that may be waiting on another of its branches; or the deciding element is a gateway and no gateway of the
+/// process has a row in this run to show that gateways are logged.
 /// </param>
 public sealed record MessageWaitReading(IReadOnlyList<WaitingElement> Parked, IReadOnlyList<string> Unconfirmed) {
 

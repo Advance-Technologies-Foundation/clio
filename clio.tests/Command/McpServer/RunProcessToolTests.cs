@@ -1565,9 +1565,14 @@ public sealed class RunProcessToolTests {
 			.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), inherit: false)[0]).Description;
 
 		// Assert
-		description.Should().Contain("A wait reached only through a choice, or whose way in passes an element with "
-				+ "logging off, is not reported",
+		description.Should().Contain("A wait reached only through a choice, in a sub-process or an event sub-process, "
+				+ "after a signal, timer or message start with nothing logged between, or whose way in passes an element "
+				+ "with logging off, is not reported",
 			because: "an agent must know which message waits the log-based reading can never see");
+		description.Should().Contain("with logging off a wait reached from the start is named even after its message came",
+			because: "a named wait is then not proof the run is still parked on it");
+		description.Should().Contain("a gateway while no gateway of the run has a log row (gateways log from platform 8.3.4)",
+			because: "where gateways are not shown to be logged, a gateway's missing row turns a certain wait into a possible one");
 		description.Should().Contain("an empty `waitingOn` does not prove there is no message wait",
 			because: "without it an empty list reads as proof that the run is not parked on a message");
 		description.Should().Contain("of two waits in a row only the first is named",
@@ -2426,9 +2431,9 @@ public sealed class RunProcessToolTests {
 	}
 
 	[Category("Unit")]
-	[Description("A join's other way in that the run may not have taken shows no arrival: a conditional flow, or the one flow out of an exclusive merge, gives an empty way in, and a way in from another message wait stops at that wait, which is never logged. None of them reaches the start, so the way has no run start.")]
+	[Description("A join's other way in that the run may not have taken shows no arrival: a conditional flow, or a flow out of an exclusive gateway that is not a merge, gives an empty way in, and a way in from another message wait stops at that wait, which is never logged. None of them reaches the start, so the way has no run start.")]
 	[TestCase("conditional", TestName = "FindMessageWaits_Should_Leave_A_Join_Way_In_Over_A_Conditional_Flow_Empty")]
-	[TestCase("exclusive-merge", TestName = "FindMessageWaits_Should_Leave_A_Join_Way_In_Out_Of_An_Exclusive_Merge_Empty")]
+	[TestCase("exclusive-gateway", TestName = "FindMessageWaits_Should_Leave_A_Join_Way_In_Out_Of_An_Exclusive_Gateway_Empty")]
 	[TestCase("message-wait", TestName = "FindMessageWaits_Should_Stop_A_Join_Way_In_At_Another_Message_Wait")]
 	public void FindMessageWaits_Should_Give_No_Arrival_To_A_Join_Way_In_The_Run_May_Not_Have_Taken(string between) {
 		// Arrange
@@ -2448,7 +2453,7 @@ public sealed class RunProcessToolTests {
 					SourceRefUId = SplitUId, TargetRefUId = JoinUId, ConditionExpression = "true"
 				});
 				break;
-			case "exclusive-merge":
+			case "exclusive-gateway":
 				elements.Add(Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId));
 				elements.Add(Flow(SplitUId, ChoiceUId));
 				elements.Add(Flow(ChoiceUId, JoinUId));
@@ -2474,6 +2479,93 @@ public sealed class RunProcessToolTests {
 			otherWayIn.Should().BeEmpty(because: "a flow only a choice takes proves nothing about what the run did");
 		}
 		way.RunStart.Should().BeNull(because: "no other way in walks back to the start event");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The one flow out of an exclusive merge - more than one flow into it - is no choice: the merge passes each arrival on, so a wait after a merge has the merge as its way in, with the merge's own ways in kept for a platform that does not log gateways, and a join whose other way in leaves a merge walks back to it. Every gateway of the process is listed, as a gateway's rows count only once some gateway of the run has one.")]
+	public void FindMessageWaits_Should_Take_The_One_Flow_Out_Of_A_Merge_And_List_The_Gateways() {
+		// Arrange
+		Guid secondMergeUId = Guid.Parse("abababab-abab-4bab-8bab-abababababab");
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(secondMergeUId, "ExclusiveGateway2", ExclusiveGatewayManagerItemUId),
+			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Flow(StartUId, SplitUId),
+			Flow(SplitUId, UserTaskUId),
+			Flow(SplitUId, ChoiceUId),
+			Flow(UserTaskUId, ChoiceUId),
+			Flow(ChoiceUId, ApprovalWaitUId),
+			Flow(ApprovalWaitUId, JoinUId),
+			Flow(SplitUId, secondMergeUId),
+			Flow(UserTaskUId, secondMergeUId),
+			Flow(secondMergeUId, JoinUId)
+		];
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single();
+
+		// Assert
+		wait.Incoming.Should().ContainSingle(because: "one flow leads into the wait")
+			.Which.Should().Equal([ChoiceUId], because: "the merge's one flow out is no choice, and the merge logs each pass");
+		wait.JoinOutgoing.Should().ContainSingle(because: "the wait's one way out is the join")
+			.Which.OtherWaysIn.Should().ContainSingle(because: "the join has one way in besides the wait's")
+			.Which.Should().Equal([secondMergeUId], because: "the other way in leaves a merge, which is no choice either");
+		wait.Gateways.Should().BeEquivalentTo([SplitUId, ChoiceUId, JoinUId, secondMergeUId],
+			because: "any gateway row of the run shows gateways are logged, so the read takes every gateway of the process");
+		wait.IncomingGateways.Should().ContainSingle(because: "the wait's one way in ends at the merge")
+			.Which.Should().BeEquivalentTo(new GatewayWaysIn(ChoiceUId, false,
+				[new List<Guid> { SplitUId, StartUId }, new List<Guid> { UserTaskUId }], StartUId),
+				because: "the merge's ways in are walked back as a wait's are, so its arrivals can stand in for its row");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Only an exclusive merge passes its one way out without a choice: an exclusive gateway with one flow in and one out, and an inclusive gateway with several flows in, leave a wait after them with no way in, as the run's path through them is not known.")]
+	[TestCase("exclusive-one-in", TestName = "FindMessageWaits_Should_Give_No_Way_In_Out_Of_An_Exclusive_Gateway_With_One_Flow_In")]
+	[TestCase("inclusive-merge", TestName = "FindMessageWaits_Should_Give_No_Way_In_Out_Of_An_Inclusive_Merge")]
+	public void FindMessageWaits_Should_Accept_Only_An_Exclusive_Merge_As_No_Choice(string gateway) {
+		// Arrange
+		Guid gatewayManagerItemUId = gateway == "inclusive-merge"
+			? Guid.Parse("FFA4A06A-5747-49d4-96C2-C32A727A3B14")
+			: ExclusiveGatewayManagerItemUId;
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(ChoiceUId, "Gateway1", gatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Flow(StartUId, ChoiceUId),
+			Flow(ChoiceUId, ApprovalWaitUId)
+		];
+		if (gateway == "inclusive-merge") {
+			elements.Add(Flow(StartUId, UserTaskUId));
+			elements.Add(Flow(UserTaskUId, ChoiceUId));
+		}
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single();
+
+		// Assert
+		wait.Incoming.Should().BeEmpty(because: "the flow out of this gateway is still a choice the run may not have made");
+		wait.IncomingGateways.Should().BeEmpty(because: "a wait with no way in has no gateway on one");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A null entry in the schema's element list is skipped rather than failing the read of the process's message waits, which run-process now does before the launch.")]
+	public void FindMessageWaits_Should_Skip_A_Null_Element() {
+		// Arrange
+		List<FlowElement> elements = [.. MessageWaitProcess(), null];
+
+		// Act
+		IReadOnlyList<MessageWait> waits = RunProcessCommand.FindMessageWaits(elements);
+
+		// Assert
+		waits.Should().HaveCount(2, because: "a null element is skipped, not dereferenced, and both waits are found");
 	}
 
 	[Test]
@@ -2565,9 +2657,10 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("A wait the response deadline cuts still leaves time for the message-wait read: the wait keeps a reserve for it, so a run parked on a message wait is named even when the deadline, not wait-timeout, ended the wait.")]
+	[Description("A wait the response deadline cuts still leaves time for the message-wait read: the wait keeps a reserve for it, so a run parked on a message wait is named even when the deadline, not wait-timeout, ended the wait. The still-running warning then says that only a message throw in the same run releases such a wait.")]
 	public void TryRun_Should_Keep_Time_For_The_Message_Wait_Read_When_The_Deadline_Cuts_The_Wait() {
 		// Arrange
+		DateTimeOffset now = DateTimeOffset.UtcNow;
 		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
 		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(RunState(1));
 		WaitingElement approval = new("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent");
@@ -2575,11 +2668,12 @@ public sealed class RunProcessToolTests {
 			.Returns(new MessageWaitReading([approval], []));
 		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
 			flowElements: MessageWaitProcess());
+		harness.Command.UtcNow = () => now;
+		harness.Command.Sleep = sleptMs => now = now.AddMilliseconds(sleptMs);
 
 		// Act
 		harness.Command.TryRun(new RunProcessOptions {
-			ProcessName = ProcessCode, WaitTimeoutSeconds = 60,
-			ResponseDeadline = DateTimeOffset.UtcNow.AddMilliseconds(6_500)
+			ProcessName = ProcessCode, WaitTimeoutSeconds = 60, ResponseDeadline = now.AddMilliseconds(6_500)
 		}, out RunProcessResponse response);
 
 		// Assert
@@ -2587,6 +2681,9 @@ public sealed class RunProcessToolTests {
 			Arg.Is<int>(budget => budget >= 1_000));
 		response.WaitingOn.Should().Equal([approval],
 			because: "the read had its reserved time although the deadline cut the 60 s wait");
+		response.Warnings.Should().Contain(warning => warning.Contains(
+				"A message wait never ends by itself: only a message throw of the same name in this same run releases it"),
+			because: "a timer ends by itself, but a run parked on a message wait stays parked until a throw or a cancel");
 	}
 
 	[Test]
