@@ -63,7 +63,7 @@ public sealed class ModifySubAgentOptions : EnvironmentOptions {
 
 	/// <summary>Gets or sets the package that receives a replacement of a product Sub-agent.</summary>
 	[Option("package-name", Required = false,
-		HelpText = "Only for a Sub-agent in a Creatio-maintained package: the writable package that receives its replacement")]
+		HelpText = "Only for a Sub-agent in a read-only package (Creatio's or another vendor's): the writable package that receives its replacement")]
 	public string PackageName { get; set; }
 
 	/// <summary>Gets or sets the new caption.</summary>
