@@ -178,8 +178,9 @@ public sealed record McpToolArgumentFacts(
 
 /// <summary>
 /// The reviewed facts of one MCP tool: the widest it does, plus the argument values that narrow them. Declared in
-/// one catalog, <c>Command/McpServer/Data/mcp-tool-facts.json</c>, read by <see cref="McpToolFactsReader"/> and
-/// published in <c>tools/list</c> (<c>_meta</c>) and by <c>get-tool-contract</c> <c>detail=facts</c>.
+/// the catalog <c>Command/McpServer/Data/mcp-tool-facts.json</c>, or by <see cref="McpToolDeclarationAttribute"/> on
+/// the tool method for a migrated tool, read by <see cref="McpToolFactsReader"/> and published in <c>tools/list</c>
+/// (<c>_meta</c>) and by <c>get-tool-contract</c> <c>detail=facts</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -188,10 +189,13 @@ public sealed record McpToolArgumentFacts(
 /// several entries match a call and any of them is a read, the call is a read and only the read entries count.
 /// </para>
 /// <para>
-/// One catalog rather than an attribute on each tool method: about 250 near-identical declarations spread over the
-/// tool files read as duplicated code to the quality gate, and one file is also one place to review them. A field
-/// the catalog leaves out reads back as <c>Unspecified</c>, which the coverage test fails on, as it fails on a
-/// served tool with no entry and on an entry for a tool clio does not serve.
+/// The catalog was chosen over an attribute on each tool method because about 250 near-identical declarations spread
+/// over the tool files read as duplicated code to the quality gate (<c>spec/adr/adr-mcp-tool-facts.md</c>). That
+/// choice is superseded in part by <c>spec/adr/adr-mcp-contract-single-source.md</c> (Proposed):
+/// <c>download-package</c> declares its facts by attribute; every other tool stays in the catalog. How later
+/// migration batches stay under the duplication gate is measured in the first batch PR. A field the catalog or a
+/// declaration leaves out reads back as <c>Unspecified</c>, which the coverage test fails on, as it fails on a served
+/// tool with neither, on a catalog entry for a tool clio does not serve, and on a catalog copy of a declared tool.
 /// </para>
 /// </remarks>
 /// <param name="Effect">What the call does, at most.</param>

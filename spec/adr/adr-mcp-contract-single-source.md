@@ -5,6 +5,8 @@
 - **Deciders:** Alex Kravchuk (author), clio maintainers (reviewers of the draft PR)
 - **Relates to:** [spec-mcp-tool-facts.md](../prd/spec-mcp-tool-facts.md),
   [adr-mcp-tool-facts.md](adr-mcp-tool-facts.md), PR #2073, knowledge records GH-1185 and ENG-94385
+- **Supersedes in part:** [adr-mcp-tool-facts.md](adr-mcp-tool-facts.md)'s choice of a catalog over an attribute
+  on each tool method — for `download-package` only; every other tool stays in the catalog
 
 ## Context
 
@@ -72,6 +74,16 @@ registry's four values with their meanings (`Routed`, `Guarded`, `NotEnvironment
 posture laid over them — and every check reads it, so a declared `Routed`/`Guarded` tool still needs its
 `RequiredCoverage` entry. The registry keeps rows only for unmigrated tools; a tool with an attribute and
 any row (conflicting or equal) fails.
+
+## Scope of this PR and the duplication gate
+
+This PR moves ONE tool, `download-package`, by design: it carries the mechanism and its guards, not a
+migration batch. [adr-mcp-tool-facts.md](adr-mcp-tool-facts.md) chose the catalog over an attribute on each tool
+method because its first cut, `[McpToolFacts(...)]` on about 250 methods, measured 15.3% duplication on new code
+against the quality gate's 3% limit. This ADR does not claim that repeated attributes avoid that gate: how the
+migration batches (phase 2) stay under the 3% new-code duplication gate is measured and decided in the first
+batch PR, not here. That ADR is superseded in part: `download-package` declares its facts by attribute; every
+other tool stays in the catalog.
 
 ## Rejected alternatives
 
