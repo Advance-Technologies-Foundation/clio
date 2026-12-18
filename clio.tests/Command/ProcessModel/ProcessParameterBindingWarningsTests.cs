@@ -159,6 +159,28 @@ public class ProcessParameterBindingWarningsTests {
 		warnings.Should().BeEmpty(because: "the binding reads correctly once the element ran; a warning would be false");
 	}
 
+	[TestCase("timerWait")]
+	[TestCase("signalWait")]
+	[TestCase("messageWait")]
+	[TestCase("signalThrow")]
+	[TestCase("messageThrow")]
+	[Description("An intermediate event built by its token is not a start: a single-start process with a wait or a throw between the start and the read keeps one start, so its lone binding raises no warning.")]
+	public void ForDescriptor_ShouldNotCountAnIntermediateEventAsAStart(string token) {
+		// Arrange
+		string elementsAndFlows = $$"""
+			"elements":[{"name":"Start1","type":"startEvent"},{"name":"Event1","type":"{{token}}"},{"name":"ReadA","type":"readData"},{"name":"End1","type":"endEvent"}],
+			"flows":[{"source":"Start1","target":"Event1"},{"source":"Event1","target":"ReadA"},{"source":"ReadA","target":"End1"}]
+			""";
+		string descriptor = Descriptor(elementsAndFlows, ReadAName);
+
+		// Act
+		IReadOnlyList<string> warnings = ProcessParameterBindingWarnings.ForDescriptor(descriptor);
+
+		// Assert
+		warnings.Should().BeEmpty(
+			because: $"'{token}' pauses or notifies a running instance and never starts one, so the process keeps a single start");
+	}
+
 	[Test]
 	[Description("In a multi-start process a binding whose source element sits AFTER the join - so every start reaches it - raises no warning: the value exists on every run that reads it after that element.")]
 	public void ForDescriptor_ShouldNotWarn_WhenEveryStartReachesTheSourceElement() {
