@@ -808,6 +808,65 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
+	[Description("TC-I-19: Run time: a run parked on a message wait that leads straight into a parallel join, which the other branch's step has already reached, is not named in waitingOn: the join's log rows may come from that other branch, so the log cannot show whether the run went past the wait. run-process names the wait in a warning as one the run may be parked on. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process says a parked run may be waiting on a message wait whose way out it shares")]
+	[AllureDescription("Parks a run on a message wait that leads into a join the other branch reached, and checks the warning.")]
+	public async Task RunProcess_Should_WarnOfAPossibleMessageWait_WhenItsWayOutIsShared() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the shared way-out message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("RunSharedWayOut");
+			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Shared")}}" }""");
+			await ArrangeProcessAsync(context, created, processName, $$"""
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				  "parameters": [ { "name": "Stepped", "type": "Integer", "direction": "Variable", "value": "0" } ],
+				  "elements": [
+				    { "name": "Start1", "type": "startEvent" },
+				    { "name": "Split1", "type": "parallelGateway" },
+				    {{waitJson}},
+				    { "name": "Step1", "type": "formulaTask", "formula": { "body": "1", "resultProcessParameter": "Stepped" } },
+				    { "name": "Join1", "type": "parallelGateway" },
+				    { "name": "End1", "type": "endEvent" } ],
+				  "flows": [
+				    { "source": "Start1", "target": "Split1" },
+				    { "source": "Split1", "target": "Wait1" },
+				    { "source": "Split1", "target": "Step1" },
+				    { "source": "Wait1", "target": "Join1" },
+				    { "source": "Step1", "target": "Join1" },
+				    { "source": "Join1", "target": "End1" } ] }
+				""", "the process whose message wait, never released, leads into the join the other branch reaches");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string stepUId = Text(Element(graph, "Step1"), "uid")!;
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			IReadOnlyList<string> stepRows = await ElementLogStatusesAsync(context, run.ProcessId!, stepUId);
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "nothing throws the message, so the run stays parked at the join (run error: {0})", run.Error);
+			stepRows.Should().Contain(CompletedStatusValue,
+				because: "the positive control: the other branch ran its step and went on to the join");
+			JsonSerializer.Serialize(run.WaitingOn).Should().NotContain("Wait1",
+				because: "a join the other branch reached may have rows that are not the wait's departure, so the wait is "
+					+ "not named as certain (join rows: {0}; a join that logs nothing until both branches arrive names "
+					+ "the wait here instead, and this case then pins the wrong platform fact)",
+				string.Join(",", joinRows));
+			string.Join("\n", run.Warnings ?? []).Should().Contain("may also be parked on the message wait",
+					because: "the wait the log can neither confirm nor rule out is named as possible")
+				.And.Contain("Wait1", because: "the warning names the wait");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
 	[Description("TC-I-17: A create holding a signalThrow and no confirm-signal-throw is refused with errorCode signal-throw-confirmation-required, naming the signal, the update-clio fallback and the argument, and saves nothing; the same create with the flag builds. Edits that write no throw name - a caption, a snapshot version - need no flag; renaming the signal is refused without it and lands with it.")]
 	[AllureTag(CreateToolName)]
 	[AllureTag(ModifyToolName)]

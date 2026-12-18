@@ -2476,6 +2476,37 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The worst-case last poll: the deadline cuts the wait to 3 s and the only poll blocks for its whole bound, past the wait's end by the poll reserve. The message-wait read after it still gets about 3 s, because the wait's reserve covers both the poll's overrun and the read.")]
+	public void TryRun_Should_Keep_The_Read_Its_Time_When_The_Last_Poll_Runs_Past_The_Wait() {
+		// Arrange
+		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
+		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(call => {
+			Thread.Sleep(call.ArgAt<int>(1));
+			return RunState(1);
+		});
+		int budget = -1;
+		monitor.ReadMessageWaits(RunningProcessId, Arg.Any<IReadOnlyList<MessageWait>>(),
+				Arg.Do<int>(given => budget = given))
+			.Returns(MessageWaitReading.None);
+		Harness harness = BuildHarness(MigratorSignature(), RunningLaunch, runMonitor: monitor,
+			flowElements: MessageWaitProcess());
+
+		// Act
+		harness.Command.TryRun(new RunProcessOptions {
+			ProcessName = ProcessCode, WaitTimeoutSeconds = 60,
+			ResponseDeadline = DateTimeOffset.UtcNow.AddMilliseconds(12_000)
+		}, out RunProcessResponse response);
+
+		// Assert
+		monitor.Received(1).Read(RunningProcessId, Arg.Any<int>());
+		budget.Should().BeGreaterThanOrEqualTo(2_500,
+			because: "the poll that ran 3 s past the wait's end ate the poll reserve, not the read's own 3 s");
+		response.Warnings.Should().NotContain(warning => warning.Contains("too little of the response time was left"),
+			because: "the read was not skipped");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("A message-wait read skipped for want of time, and waits the log can neither confirm nor rule out, are said in a warning instead of leaving waitingOn silently short.")]
 	public void TryRun_Should_Say_When_Message_Waits_Were_Not_Read_Or_Not_Confirmed() {
 		// Arrange

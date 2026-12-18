@@ -35,7 +35,9 @@ either side of that hand-over.
   reaches (a parallel join, a shared end) proves no departure - its rows may come from the other flow - so its
   rows only bound the departures: fewer than the arrivals still name the wait, as many or more report it in a
   note as one the run MAY be parked on, never in `waitingOn`. The read happens after
-  the wait, so the wait keeps a 3 s reserve of the response deadline for it; a read skipped anyway, or one that
+  the wait, so whenever the process has a message wait and a response deadline applies, the wait ends 6 s
+  earlier than the deadline alone would end it (3 s for a last poll that runs past the wait's end, 3 s for the
+  read), even for a run that then completes and needs no read; a read skipped anyway, or one that
   hits the 500-row cap, is said in a note rather than answered with an empty list. The first version counted the wait's own rows as
   releases and needed the start to be logged, so it named nothing on a real stand;
 - an e2e test that used the throw's own row as its positive control ("this run's elements are logged")
