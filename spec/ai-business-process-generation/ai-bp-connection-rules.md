@@ -144,6 +144,9 @@ Emit structured findings `{severity (error|warning), ruleId, message, node/edge}
   flow out of a DIVERGING or-gateway (R7/R9, same arity scope — 14 shipped gateways are the
   one-outgoing shape, and 7 diverging ones carry the plain flow and run); a conditional flow whose
   source is neither a gateway nor an activity (R13 — four shipped flows leave an event and run);
+  a default flow out of an intermediate event (R13 — since ENG-92722 the build refuses a NEW
+  conditional or default flow there and keeps shipped ones, so a lone default flow, which R14's
+  arity rule does not see, is reported rather than validated clean);
   a conditional flow with an OMITTED condition (R13 — the build path refuses it, so this is the one
   warning here whose consequence is certain rather than advisory; it is a warning only because the
   optional field exists so a caller can check shape before writing predicates);
