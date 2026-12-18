@@ -557,10 +557,10 @@
     },
     {
       "id": "security",
-      "option": "Users, roles, licenses, system operation rights, OAuth and Identity Service",
+      "option": "Users, roles, licenses, record rights, OAuth and Identity Service",
       "label": "component:security",
       "color": "c5def5",
-      "description": "Administration, users, roles, OAuth and identity",
+      "description": "Administration, record rights, OAuth and identity",
       "owners": [
         "kirillkrylov",
         "Alexandr-Kravchuk"

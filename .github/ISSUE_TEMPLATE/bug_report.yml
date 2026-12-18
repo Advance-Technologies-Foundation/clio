@@ -40,7 +40,7 @@ body:
         - "Workspaces (create/push/restore-workspace, workspace templates)"
         - "Creatio installation and local environments (deploy-creatio, start/stop, restart, restore-db)"
         - "Object permissions (object operation, record, column and default record rights)"
-        - "Users, roles, licenses, system operation rights, OAuth and Identity Service"
+        - "Users, roles, licenses, record rights, OAuth and Identity Service"
         - "MCP server core (clio-run, tool contracts, discovery, MCP telemetry consent)"
         - "MCP guidance and knowledge (get-guidance, knowledge sources)"
         - "cliogate package"
