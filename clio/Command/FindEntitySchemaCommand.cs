@@ -41,11 +41,20 @@ public class FindEntitySchemaOptions : RemoteCommandOptions
 /// <summary>
 /// Structured result item returned by <see cref="FindEntitySchemaCommand"/>.
 /// </summary>
+/// <param name="SchemaName">Entity schema name.</param>
+/// <param name="PackageName">Package that holds this layer of the schema.</param>
+/// <param name="PackageMaintainer">Maintainer of that package.</param>
+/// <param name="ParentSchemaName">Parent schema name, or <see langword="null"/> when there is none.</param>
+/// <param name="Title">
+/// This layer's own title in the connected user's culture, or in the site default culture when it is not translated;
+/// <see langword="null"/> when the site stores none. Never filled from <paramref name="SchemaName"/>.
+/// </param>
 public sealed record EntitySchemaSearchResult(
 	[property: JsonPropertyName("schema-name")] string SchemaName,
 	[property: JsonPropertyName("package-name")] string PackageName,
 	[property: JsonPropertyName("package-maintainer")] string PackageMaintainer,
-	[property: JsonPropertyName("parent-schema-name")] string? ParentSchemaName
+	[property: JsonPropertyName("parent-schema-name")] string? ParentSchemaName,
+	[property: JsonPropertyName("title")] string? Title = null
 );
 
 /// <summary>
@@ -69,7 +78,8 @@ public class FindEntitySchemaCommand : Command<FindEntitySchemaOptions>
 		new("UId", "UId"),
 		new("SysPackage.Name", "PackageName"),
 		new("SysPackage.Maintainer", "PackageMaintainer"),
-		new("[SysSchema:Id:Parent].Name", "ParentSchemaName")
+		new("[SysSchema:Id:Parent].Name", "ParentSchemaName"),
+		new("Caption", "Caption")
 	];
 
 	public FindEntitySchemaCommand(
@@ -93,8 +103,9 @@ public class FindEntitySchemaCommand : Command<FindEntitySchemaOptions>
 				string parent = string.IsNullOrWhiteSpace(result.ParentSchemaName)
 					? string.Empty
 					: $" | Parent: {result.ParentSchemaName}";
+				string title = result.Title is null ? string.Empty : $" | Title: {result.Title}";
 				_logger.WriteInfo(
-					$"Schema: {result.SchemaName} | Package: {result.PackageName} | Maintainer: {result.PackageMaintainer}{parent}");
+					$"Schema: {result.SchemaName} | Package: {result.PackageName} | Maintainer: {result.PackageMaintainer}{parent}{title}");
 			}
 			return 0;
 		} catch (Exception exception) {
@@ -162,7 +173,8 @@ public class FindEntitySchemaCommand : Command<FindEntitySchemaOptions>
 				row.Name ?? string.Empty,
 				row.PackageName ?? string.Empty,
 				row.PackageMaintainer ?? string.Empty,
-				string.IsNullOrWhiteSpace(row.ParentSchemaName) ? null : row.ParentSchemaName))
+				string.IsNullOrWhiteSpace(row.ParentSchemaName) ? null : row.ParentSchemaName,
+				string.IsNullOrWhiteSpace(row.Caption) ? null : row.Caption))
 			.ToList();
 	}
 
@@ -197,7 +209,8 @@ public class FindEntitySchemaCommand : Command<FindEntitySchemaOptions>
 		if (!string.IsNullOrWhiteSpace(options.Uid)) {
 			filters.Add(new("UId", options.Uid.Trim(), GuidDataValueType));
 		}
-		return BuildSelectQuery("SysSchema", SchemaColumns, filters, EmptyFilterFallbackRowCount);
+		return BuildSelectQuery("SysSchema", SchemaColumns, filters, EmptyFilterFallbackRowCount,
+			useLocalization: true);
 	}
 
 	private sealed class FindSchemasResponse : SelectQueryResponseBaseDto
@@ -222,5 +235,8 @@ public class FindEntitySchemaCommand : Command<FindEntitySchemaOptions>
 
 		[System.Text.Json.Serialization.JsonPropertyName("ParentSchemaName")]
 		public string? ParentSchemaName { get; set; }
+
+		[System.Text.Json.Serialization.JsonPropertyName("Caption")]
+		public string? Caption { get; set; }
 	}
 }
