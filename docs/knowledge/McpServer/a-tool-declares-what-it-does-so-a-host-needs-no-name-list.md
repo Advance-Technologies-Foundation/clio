@@ -1,5 +1,5 @@
 ---
-description: every MCP tool has an entry in Command/McpServer/Data/mcp-tool-facts.json (effect read/change/destroy, rebuilds-environment, scope local/environment/machine, connections none/read/change) plus by-argument entries for argument values that narrow them; a host reads them from tools/list _meta "clio/facts" and from get-tool-contract detail=facts, never from the tool's name; the index, index-entries and contracts deliberately carry none
+description: every MCP tool declares its facts — a new tool with [McpToolDeclaration] on its method (a-tool-declares-its-facts-on-its-own-method.md), an unmigrated one by its entry in Command/McpServer/Data/mcp-tool-facts.json (effect read/change/destroy, rebuilds-environment, scope local/environment/machine, connections none/read/change) plus by-argument entries for argument values that narrow them; a host reads them from tools/list _meta "clio/facts" and from get-tool-contract detail=facts, never from the tool's name; the index, index-entries and contracts deliberately carry none
 applies-to:
   - clio/Command/McpServer/McpToolFacts.cs
   - clio/Command/McpServer/McpToolFactsReader.cs

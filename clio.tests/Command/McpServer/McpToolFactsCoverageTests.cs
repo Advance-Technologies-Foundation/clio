@@ -583,6 +583,26 @@ public sealed class McpToolFactsCoverageTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("The JSON facts catalog can only shrink: every name in it is pinned in Fixtures/mcp-tool-facts-catalog-names.json, " +
+		"so a new tool must declare its facts with [McpToolDeclaration] instead of adding a catalog entry.")]
+	public void FactsCatalog_ShouldOnlyShrink_SoNewToolsDeclareByAttribute() {
+		// Arrange
+		using JsonDocument pinned = JsonDocument.Parse(System.IO.File.ReadAllBytes(System.IO.Path.Combine(
+			TestContext.CurrentContext.TestDirectory, "Command", "McpServer", "Fixtures", "mcp-tool-facts-catalog-names.json")));
+		HashSet<string> pinnedNames = new(pinned.RootElement.EnumerateArray().Select(name => name.GetString()), StringComparer.Ordinal);
+
+		// Act
+		string[] added = [.. McpToolFactsReader.Catalog.Keys.Where(name => !pinnedNames.Contains(name)).OrderBy(name => name, StringComparer.Ordinal)];
+
+		// Assert
+		pinnedNames.Should().NotBeEmpty(because: "an empty pin would make this check vacuous");
+		added.Should().BeEmpty(
+			because: "a new tool declares its facts with [McpToolDeclaration] on its own method (docs/knowledge/McpServer/a-tool-declares-its-facts-on-its-own-method.md); " +
+				"the catalog only loses entries as tools migrate — remove a migrated name from the fixture too");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("A deprecated tool name registered as its own method declares exactly the facts of the tool it delegates to.")]
 	public void MethodLevelAliases_ShouldDeclareTheFactsOfTheirCanonicalTool() {
 		// Arrange

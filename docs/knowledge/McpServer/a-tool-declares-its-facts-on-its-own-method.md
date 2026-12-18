@@ -5,6 +5,7 @@ applies-to:
   - clio/Command/McpServer/McpToolDeclarationScanner.cs
   - clio/Command/McpServer/McpToolFactsReader.cs
   - clio/Command/McpServer/Data/mcp-tool-facts.json
+  - clio.tests/Command/McpServer/Fixtures/mcp-tool-facts-catalog-names.json
   - clio.tests/Command/McpServer/PassthroughToolClassificationGuardTests.cs
 ticket: ENG-110437
 date: 2026-12-10
@@ -23,12 +24,13 @@ copies drift silently (records GH-1185 and ENG-94385). The attribute makes the d
 impossible for the mechanical parts; the curated prose (flows, examples, anti-patterns) stays in
 `ToolContractGetTool` because that is authored value, not duplication.
 
-**What breaks if you ignore it** — a migrated tool that keeps its catalog copy answers from the stale
-catalog when the two disagree in an editor that does not run the tests: `McpToolFactsCoverageTests`'
-stale-entry check fails on exactly that (a catalog entry for a tool that declares in code) and says
-whether the two agree. `PassthroughToolClassificationGuardTests` reads ONE effective classification — the
+**What breaks if you ignore it** — a migrated tool that keeps its catalog copy still answers from its
+declaration (`McpToolFactsReader.Merge` lays the declaration over the catalog), but the leftover copy can
+drift unseen and mislead the next reader of the JSON: `McpToolFactsCoverageTests`' stale-entry check fails
+on exactly that (a catalog entry for a tool that declares in code) and says whether the two agree. `PassthroughToolClassificationGuardTests` reads ONE effective classification — the
 registry rows with each declared posture laid over them — in every check: a tool with neither fails, a tool
 with both fails (delete the row), and a declared `Routed`/`Guarded` tool still needs its `RequiredCoverage`
 entry. An argument fact without its own `Effect` reads back unspecified, as in the catalog, and fails the
-coverage test. When the last tool migrates, the catalog is deleted in that PR — do not
-add a tool to `mcp-tool-facts.json` after the migration completes.
+coverage test. Do not add a new tool to `mcp-tool-facts.json`: new tools declare by
+attribute, and `FactsCatalog_ShouldOnlyShrink_SoNewToolsDeclareByAttribute` pins the catalog's names so it
+can only shrink. When the last tool migrates, the catalog is deleted in that PR.

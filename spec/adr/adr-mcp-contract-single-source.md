@@ -72,10 +72,13 @@ a test constant's comment.
 registry's four values with their meanings (`Routed`, `Guarded`, `NotEnvironmentSensitive`,
 `NotApplicable`). The guard builds ONE effective classification — the registry rows with each declared
 posture laid over them — and every check reads it, so a declared `Routed`/`Guarded` tool still needs its
-`RequiredCoverage` entry. The registry keeps rows only for unmigrated tools; a tool with an attribute and
-any row (conflicting or equal) fails.
+`RequiredCoverage` entry. The registry keeps rows only for unmigrated tools; a tool that declares a posture and
+keeps a row (conflicting or equal) fails; `[McpToolDeclaration]` without `Passthrough` keeps its row by design.
 
 ## Scope of this PR and the duplication gate
+
+New tools declare by attribute; existing tools stay in the catalog until their migration batch. The
+catalog's names are pinned (`FactsCatalog_ShouldOnlyShrink_SoNewToolsDeclareByAttribute`), so it can only shrink.
 
 This PR moves ONE tool, `download-package`, by design: it carries the mechanism and its guards, not a
 migration batch. [adr-mcp-tool-facts.md](adr-mcp-tool-facts.md) chose the catalog over an attribute on each tool
