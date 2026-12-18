@@ -438,6 +438,32 @@ public sealed class SkillAgentTests {
 	}
 
 	[Test]
+	[Description("Cursor update from a checkout whose manifest is refused fails and keeps the previous plugin in place.")]
+	public void CursorUpdate_ShouldKeepPreviousPlugin_WhenManifestIsRefused() {
+		// Arrange
+		string sourceRoot = Path.Combine(Root, "local", "toolkit");
+		_mockFileSystem.AddFile(Path.Combine(sourceRoot, ".release-manifest.json"), new MockFileData(
+			"{\"plugin_runtime\": [\"skills\"], \"sources\": {\"skills/a\": \"toolkit/skills/a\"}}"));
+		string pluginDir = Path.Combine(Root, "home", ".cursor", "plugins", "local", ToolkitDistribution.PluginName);
+		string previousSkill = Path.Combine(pluginDir, "skills", "previous", "SKILL.md");
+		_mockFileSystem.AddFile(previousSkill, new MockFileData("previous"));
+		IWorkingDirectoriesProvider wdp = Substitute.For<IWorkingDirectoriesProvider>();
+		ISkillRepositoryResolver resolver = Substitute.For<ISkillRepositoryResolver>();
+		resolver.Resolve(Arg.Any<string>(), Arg.Any<string>())
+			.Returns(new ResolvedSkillRepository(sourceRoot, sourceRoot, "h", wdp));
+		CursorAgent agent = new(_fileSystem, _home, resolver, new CursorPluginRuntimeInstaller(_fileSystem), _json,
+			Substitute.For<ICursorRuleWriter>());
+
+		// Act
+		AgentOutcome outcome = agent.Update(new AgentOperationContext(SkillOperationKind.Update, sourceRoot));
+
+		// Assert
+		outcome.Status.Should().Be(AgentOutcomeStatus.Failed, because: "the manifest maps a path to a missing source");
+		_mockFileSystem.File.Exists(previousSkill).Should().BeTrue(
+			because: "a refused manifest leaves the previous plugin in place instead of a half-built one");
+	}
+
+	[Test]
 	[Description("Cursor delete removes the local plugin dir and the rule file, and does not touch mcp.json (decision O1).")]
 	public void CursorDelete_ShouldRemovePluginDirAndRule_LeavingMcpJson() {
 		// Arrange

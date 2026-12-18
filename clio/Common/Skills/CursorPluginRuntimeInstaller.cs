@@ -10,12 +10,6 @@ namespace Clio.Common.Skills;
 /// installer's <c>load_plugin_runtime_paths</c> + <c>copy_plugin_runtime_surface</c>, with the
 /// <c>sources</c> assembly of its <c>build_plugin.assemble_paths</c>.
 /// </summary>
-/// <remarks>
-/// A toolkit source checkout keeps its skills in layers (<c>toolkit/</c>, <c>portable/</c>), and its
-/// <c>.release-manifest.json</c> maps each installed path to the source it is built from. A release tree is
-/// already flat and has no <c>sources</c>. Both install the same flat tree, so the Cursor rule's probe of
-/// the installed plugin sees the same layout either way.
-/// </remarks>
 public sealed class CursorPluginRuntimeInstaller(IFileSystem fileSystem) : ICursorPluginRuntimeInstaller {
 	private const string ReleaseManifestFileName = ".release-manifest.json";
 	private const string SourcesKey = "sources";
@@ -30,36 +24,41 @@ public sealed class CursorPluginRuntimeInstaller(IFileSystem fileSystem) : ICurs
 	/// <inheritdoc />
 	public void Install(string sourceRoot, string targetPluginDir) {
 		ReleaseManifest manifest = LoadReleaseManifest(sourceRoot);
-		_fileSystem.CreateDirectoryIfNotExists(targetPluginDir);
-
+		List<CopyStep> steps = [];
 		foreach (string installedPath in manifest.RuntimePaths) {
-			InstallOne(sourceRoot, targetPluginDir, installedPath, manifest.Sources);
+			steps.AddRange(PlanOne(sourceRoot, targetPluginDir, installedPath, manifest.Sources));
+		}
+
+		_fileSystem.DeleteDirectoryIfExists(targetPluginDir);
+		_fileSystem.CreateDirectoryIfNotExists(targetPluginDir);
+		foreach (CopyStep step in steps) {
+			// Missing own entries are skipped, matching the toolkit installer.
+			CopyEntry(step.Source, step.Target);
 		}
 	}
 
 	/// <summary>
-	/// Installs one <c>plugin_runtime</c> path: its own repository path when it exists, with every source
-	/// mapped under it laid over it, the shorter installed path first.
+	/// Plans one <c>plugin_runtime</c> path: its own repository path, then every source mapped under it,
+	/// the shorter installed path first. Every refusal fires here, before the target is touched.
 	/// </summary>
-	private void InstallOne(string sourceRoot, string targetPluginDir, string installedPath,
+	private List<CopyStep> PlanOne(string sourceRoot, string targetPluginDir, string installedPath,
 		IReadOnlyDictionary<string, string> sources) {
-		string ownSource = ResolveInside(sourceRoot, installedPath);
-		string target = ResolveInside(targetPluginDir, installedPath);
+		List<CopyStep> steps = [
+			new(ResolveInside(sourceRoot, installedPath), ResolveInside(targetPluginDir, installedPath))
+		];
 		List<string> mapped = sources.Keys
 			.Where(key => IsUnder(key, installedPath))
 			.OrderBy(key => key.Count(c => c == '/'))
 			.ThenBy(key => key, StringComparer.Ordinal)
 			.ToList();
 
+		// A key equal to its installed path is laid over the source path of the same name, as in the toolkit's build.
 		string keptBeside = mapped.FirstOrDefault(key => key != installedPath && Exists(ResolveInside(sourceRoot, key)));
 		if (keptBeside is not null) {
 			throw new InvalidOperationException(
 				$"Toolkit source at '{sourceRoot}' has '{keptBeside}' beside its source '{sources[keptBeside]}'; remove it.");
 		}
 
-		_fileSystem.DeleteDirectoryIfExists(target);
-		// Missing own entries are skipped, matching the toolkit installer.
-		CopyEntry(ownSource, target);
 		foreach (string key in mapped) {
 			string mappedSource = ResolveInside(sourceRoot, sources[key]);
 			if (!Exists(mappedSource)) {
@@ -67,8 +66,10 @@ public sealed class CursorPluginRuntimeInstaller(IFileSystem fileSystem) : ICurs
 					$"{ReleaseManifestFileName} in '{sourceRoot}' maps '{key}' to missing source '{sources[key]}'.");
 			}
 
-			CopyEntry(mappedSource, ResolveInside(targetPluginDir, key));
+			steps.Add(new CopyStep(mappedSource, ResolveInside(targetPluginDir, key)));
 		}
+
+		return steps;
 	}
 
 	/// <summary>
@@ -200,7 +201,7 @@ public sealed class CursorPluginRuntimeInstaller(IFileSystem fileSystem) : ICurs
 		return new ReleaseManifest(paths, LoadSources(document.RootElement, sourceRoot));
 	}
 
-	private static Dictionary<string, string> LoadSources(JsonElement root, string sourceRoot) {
+	private Dictionary<string, string> LoadSources(JsonElement root, string sourceRoot) {
 		Dictionary<string, string> sources = new(StringComparer.Ordinal);
 		if (!root.TryGetProperty(SourcesKey, out JsonElement element) || element.ValueKind == JsonValueKind.Null) {
 			return sources;
@@ -217,11 +218,15 @@ public sealed class CursorPluginRuntimeInstaller(IFileSystem fileSystem) : ICurs
 					$"{ReleaseManifestFileName} '{SourcesKey}' must map paths to strings.");
 			}
 
+			EnsureSafeRelativePath(property.Name);
+			EnsureSafeRelativePath(property.Value.GetString());
 			sources[property.Name] = property.Value.GetString();
 		}
 
 		return sources;
 	}
+
+	private sealed record CopyStep(string Source, string Target);
 
 	private sealed record ReleaseManifest(IReadOnlyList<string> RuntimePaths, IReadOnlyDictionary<string, string> Sources);
 }

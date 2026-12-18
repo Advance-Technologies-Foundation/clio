@@ -27,7 +27,8 @@ or ends with a dot, and when a folder of that name already exists there and is n
 git clone.
 A toolkit source checkout, whose `.release-manifest.json` maps installed paths to layered
 sources (`sources`), is assembled into the flat plugin layout for cursor first, as the
-toolkit's own installer does.
+toolkit's own installer does. A manifest that clio refuses leaves the installed cursor
+plugin unchanged.
 
 update-toolkit is idempotent and reports a per-agent outcome. A detected agent whose
 CLI is not on PATH is skipped with a warning and does not fail the command.

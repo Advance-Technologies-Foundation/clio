@@ -36,6 +36,11 @@ public sealed class CursorPluginRuntimeInstallerTests {
 
 	private bool Installed(string relativePath) => _mockFileSystem.File.Exists(In(_target, relativePath));
 
+	private const string PreviousInstallFile = "skills/previous/SKILL.md";
+
+	private void AddPreviousInstall() =>
+		_mockFileSystem.AddFile(In(_target, PreviousInstallFile), new MockFileData("previous"));
+
 	[Test]
 	[Description("A flat release tree is installed with the files of every listed directory, nested ones included.")]
 	public void Install_ShouldCopyDirectoryContents_ForFlatTree() {
@@ -140,6 +145,7 @@ public sealed class CursorPluginRuntimeInstallerTests {
 			""");
 		AddSource("toolkit/skills/a/SKILL.md");
 		AddSource("skills/a/SKILL.md");
+		AddPreviousInstall();
 
 		// Act
 		Action act = () => _sut.Install(_source, _target);
@@ -148,6 +154,7 @@ public sealed class CursorPluginRuntimeInstallerTests {
 		act.Should().Throw<InvalidOperationException>(
 				because: "the installed tree would carry files that its source does not hold")
 			.WithMessage("*skills/a*beside its source*");
+		Installed(PreviousInstallFile).Should().BeTrue(because: "a refused manifest leaves the previous install as it was");
 	}
 
 	[Test]
@@ -155,8 +162,11 @@ public sealed class CursorPluginRuntimeInstallerTests {
 	public void Install_ShouldThrow_WhenMappedSourceIsMissing() {
 		// Arrange
 		AddManifest("""
-			{"plugin_runtime": ["skills"], "sources": {"skills/a": "toolkit/skills/a"}}
+			{"plugin_runtime": ["AGENTS.md", "skills"], "sources": {"skills/a": "toolkit/skills/a"}}
 			""");
+		AddSource("AGENTS.md");
+		AddSource("skills/b/SKILL.md");
+		AddPreviousInstall();
 
 		// Act
 		Action act = () => _sut.Install(_source, _target);
@@ -164,6 +174,8 @@ public sealed class CursorPluginRuntimeInstallerTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "a stale manifest must not install a partial plugin")
 			.WithMessage("*maps 'skills/a' to missing source 'toolkit/skills/a'*");
+		Installed(PreviousInstallFile).Should().BeTrue(because: "a refused manifest leaves the previous install as it was");
+		Installed("AGENTS.md").Should().BeFalse(because: "nothing is copied before the whole manifest is checked");
 	}
 
 	[TestCase("../outside")]
@@ -172,6 +184,7 @@ public sealed class CursorPluginRuntimeInstallerTests {
 	public void Install_ShouldThrow_WhenMappedSourceEscapesTheCheckout(string mappedSource) {
 		// Arrange
 		AddManifest("{\"plugin_runtime\": [\"skills\"], \"sources\": {\"skills/a\": \"" + mappedSource + "\"}}");
+		AddPreviousInstall();
 
 		// Act
 		Action act = () => _sut.Install(_source, _target);
@@ -179,5 +192,84 @@ public sealed class CursorPluginRuntimeInstallerTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "the manifest comes from an untrusted checkout")
 			.WithMessage("*Unsafe*");
+		Installed(PreviousInstallFile).Should().BeTrue(because: "a refused manifest leaves the previous install as it was");
+	}
+
+	[TestCase("../outside")]
+	[TestCase("skills/../../outside")]
+	[Description("A plugin_runtime entry that leaves its root is refused before the previous install is touched.")]
+	public void Install_ShouldThrow_WhenRuntimeEntryEscapesItsRoot(string runtimeEntry) {
+		// Arrange
+		AddManifest("{\"plugin_runtime\": [\"AGENTS.md\", \"" + runtimeEntry + "\"]}");
+		AddSource("AGENTS.md");
+		AddPreviousInstall();
+
+		// Act
+		Action act = () => _sut.Install(_source, _target);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the manifest comes from an untrusted checkout")
+			.WithMessage("*Unsafe*");
+		Installed(PreviousInstallFile).Should().BeTrue(because: "a refused manifest leaves the previous install as it was");
+		Installed("AGENTS.md").Should().BeFalse(because: "nothing is copied before the whole manifest is checked");
+	}
+
+	[TestCase("skills/../../outside")]
+	[TestCase("../outside")]
+	[Description("A sources key that leaves its root is refused before the previous install is touched.")]
+	public void Install_ShouldThrow_WhenMappedKeyEscapesItsRoot(string mappedKey) {
+		// Arrange
+		AddManifest("{\"plugin_runtime\": [\"skills\"], \"sources\": {\"" + mappedKey + "\": \"toolkit/skills/a\"}}");
+		AddSource("toolkit/skills/a/SKILL.md");
+		AddPreviousInstall();
+
+		// Act
+		Action act = () => _sut.Install(_source, _target);
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the manifest comes from an untrusted checkout")
+			.WithMessage("*Unsafe*");
+		Installed(PreviousInstallFile).Should().BeTrue(because: "a refused manifest leaves the previous install as it was");
+	}
+
+	[Test]
+	[Description("A reinstall replaces the previous plugin, so files the source no longer holds are gone.")]
+	public void Install_ShouldRemoveStaleFiles_FromPreviousInstall() {
+		// Arrange
+		AddManifest("{\"plugin_runtime\": [\"skills\"]}");
+		AddSource("skills/current/SKILL.md");
+		AddPreviousInstall();
+		_mockFileSystem.AddFile(In(_target, "dropped-from-manifest.md"), new MockFileData("stale"));
+
+		// Act
+		_sut.Install(_source, _target);
+
+		// Assert
+		Installed("skills/current/SKILL.md").Should().BeTrue(because: "the current source is installed");
+		Installed(PreviousInstallFile).Should().BeFalse(because: "a file the source no longer holds is removed");
+		Installed("dropped-from-manifest.md").Should().BeFalse(
+			because: "a path dropped from plugin_runtime is removed too");
+	}
+
+	[Test]
+	[Description("A sources key equal to its installed path is laid over the source path of the same name, as in the toolkit's build.")]
+	public void Install_ShouldLayMappedSourceOverOwnPath_WhenKeyIsTheInstalledPath() {
+		// Arrange
+		AddManifest("""
+			{"plugin_runtime": ["skills"], "sources": {"skills": "toolkit/skills"}}
+			""");
+		AddSource("skills/own/SKILL.md", "own");
+		AddSource("skills/both/SKILL.md", "own");
+		AddSource("toolkit/skills/mapped/SKILL.md", "mapped");
+		AddSource("toolkit/skills/both/SKILL.md", "mapped");
+
+		// Act
+		_sut.Install(_source, _target);
+
+		// Assert
+		Installed("skills/own/SKILL.md").Should().BeTrue(because: "the source path of the same name is the base");
+		Installed("skills/mapped/SKILL.md").Should().BeTrue(because: "the mapped source is laid over it");
+		_mockFileSystem.File.ReadAllText(In(_target, "skills/both/SKILL.md")).Should().Be("mapped",
+			because: "the mapped source wins where both hold a file");
 	}
 }
