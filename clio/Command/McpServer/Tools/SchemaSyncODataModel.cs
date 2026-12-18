@@ -324,20 +324,27 @@ internal static class SchemaSyncODataExpectations {
 	/// What a stored <c>sync-schemas</c> result asks to read again when the same batch is sent again (APD-20112): the
 	/// entities, with their columns, that its check did not confirm or could not run. A stored result is answered
 	/// instead of running the batch, so without this read the warning's own recovery - submit the batch again - would
-	/// answer the same stale warning forever. The names are validated again: the record is read back from a file, and
-	/// an entity with a name that is not an identifier is left out rather than put into the probe URL.
+	/// answer the same stale warning forever. The names are validated again, because the record is read back from a
+	/// file: when any entry is missing or names something that is not an identifier, nothing is read and the stored
+	/// result is answered as it is, so a read of the valid part can never report the whole model as confirmed.
 	/// </summary>
 	/// <param name="stored">The stored result's <c>odata-model</c>; may be null.</param>
-	/// <returns>The expectations to read again; empty when the stored check confirmed everything it could.</returns>
+	/// <returns>The expectations to read again; empty when the stored check confirmed everything it could, or when
+	/// the record cannot be trusted.</returns>
 	internal static IReadOnlyList<ODataModelExpectation> ToRecheck(SchemaSyncODataModel? stored) {
 		if (stored is null) {
 			return [];
 		}
-		return [
-			.. (stored.NotConfirmed ?? []).Concat(stored.Unreachable ?? [])
-				.Where(entity => IsIdentifier(entity.Entity) && (entity.Columns ?? []).All(IsIdentifier))
-				.Select(entity => new ODataModelExpectation(entity.Entity, entity.Columns ?? []))
-		];
+		List<SchemaSyncODataEntity?> open = [.. stored.NotConfirmed ?? [], .. stored.Unreachable ?? []];
+		return open.TrueForAll(IsTrustedEntry)
+			? [.. open.Select(entity => new ODataModelExpectation(entity!.Entity, entity.Columns))]
+			: [];
+	}
+
+	// An entry read back from the journal file: present, with an identifier for its entity and for every column.
+	private static bool IsTrustedEntry(SchemaSyncODataEntity? entity) {
+		IReadOnlyList<string>? columns = entity?.Columns;
+		return entity is not null && IsIdentifier(entity.Entity) && columns is not null && columns.All(IsIdentifier);
 	}
 
 	private static bool IsIdentifier(string name) => ODataModelFreshnessCheck.IsIdentifier(name);

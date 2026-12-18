@@ -211,26 +211,43 @@ public sealed class SchemaSyncTool(
 					cancellationToken), cancellationToken).ConfigureAwait(false);
 		}
 		catch (McpResponseDeadlineExceededException) {
-			// The read waits behind another call to this environment or the site is slow: the stored answer still says
-			// truthfully that the model is not confirmed, and the next repeat reads again.
+			// The site answered slowly: the stored answer still says truthfully that the model is not confirmed, and the
+			// next repeat reads again. The read goes on in the background until its own 20 s budget ends; its answer is
+			// dropped.
 			return stored;
 		}
 	}
 
+	/// <summary>
+	/// How long a stored result's OData read waits for the environment's tenant lock before it gives up and answers
+	/// the stored result. Bounded, so that repeats sent while a long call (a compile, another batch) holds the lock do
+	/// not queue up checks that run one after another once it is free.
+	/// </summary>
+	internal TimeSpan StoredResultLockWait { get; set; } = TimeSpan.FromSeconds(10);
+
 	// Reads OData once more, under the tenant lock like the batch's own check, for a stored result's open entities.
+	// When the lock stays taken for StoredResultLockWait, the stored result is answered as it is.
 	private SchemaSyncResponse RecheckStoredODataModel(string environmentName, SchemaSyncResponse stored,
 		IReadOnlyList<ODataModelExpectation> recheck, Action<string> reportStage, CancellationToken cancellationToken) {
 		string tenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = environmentName });
+		object tenantLock = McpToolExecutionLock.GetLock(tenantKey);
+		McpToolExecutionLock.MarkInUse(tenantKey);
+		bool entered = false;
 		ODataModelFreshness? freshness;
-		lock (McpToolExecutionLock.GetLock(tenantKey)) {
-			McpToolExecutionLock.MarkInUse(tenantKey);
-			try {
-				freshness = RunODataModelCheck(environmentName, recheck, ODataModelCheckMode.SingleRound, reportStage,
-					cancellationToken);
+		try {
+			Monitor.TryEnter(tenantLock, StoredResultLockWait, ref entered);
+			if (!entered) {
+				logger.WriteWarning("The OData model was not read again: another call to this environment held it.");
+				return stored;
 			}
-			finally {
-				McpToolExecutionLock.MarkAvailable(tenantKey);
+			freshness = RunODataModelCheck(environmentName, recheck, ODataModelCheckMode.SingleRound, reportStage,
+				cancellationToken);
+		}
+		finally {
+			if (entered) {
+				Monitor.Exit(tenantLock);
 			}
+			McpToolExecutionLock.MarkAvailable(tenantKey);
 		}
 		if (freshness is null) {
 			return stored;

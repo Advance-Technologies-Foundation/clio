@@ -45,6 +45,8 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
 		settings.ProcessEnvironmentVariables[OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME"] = tempHome;
+		// The suite pins CLIO_HOME to a home every test shares; this test edits a journal record, so it gets its own.
+		settings.ProcessEnvironmentVariables["CLIO_HOME"] = tempHome;
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			$$"""
 			{
@@ -230,7 +232,15 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 				catch (ObjectDisposedException) when (_cancellationTokenSource.IsCancellationRequested) {
 					return;
 				}
-				await RespondAsync(context).ConfigureAwait(false);
+				try {
+					await RespondAsync(context).ConfigureAwait(false);
+				}
+				catch (HttpListenerException) {
+					// The client closed the connection; the next request is still served.
+				}
+				catch (IOException) {
+					// The same, reported by the response stream.
+				}
 			}
 		}
 

@@ -331,14 +331,12 @@ public sealed class SchemaSyncODataModelTests {
 		JsonSerializer.Serialize(second.ODataModel).Should().Be(JsonSerializer.Serialize(unverifiedOnly.ODataModel));
 	}
 
-	[Test]
-	[Description("APD-20112: an entity or column name in the stored record that is not an identifier never reaches the probe URL; the stored answer is given as it is.")]
-	public async Task SchemaSync_ShouldNotProbeANameFromTheRecord_ThatIsNotAnIdentifier() {
+	[TestCaseSource(nameof(UntrustedRecords))]
+	[Description("APD-20112: a stored record with an entry that is missing or names something that is not an identifier is not read at all, so nothing reaches the probe URL and a read of its valid part cannot report the model as confirmed; the stored answer is given as it is.")]
+	public async Task SchemaSync_ShouldNotReadTheODataModelAgain_WhenTheRecordHasAnUntrustedEntry(
+		IReadOnlyList<SchemaSyncODataEntity> notConfirmed) {
 		// Arrange
-		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [
-			new SchemaSyncODataEntity("UsrVehicle?$expand=x", ["UsrRating"]),
-			new SchemaSyncODataEntity("UsrOwner", ["UsrName&$top=1"])
-		]));
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: notConfirmed));
 
 		// Act
 		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
@@ -346,8 +344,58 @@ public sealed class SchemaSyncODataModelTests {
 
 		// Assert
 		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
-		response.Warnings.Should().Equal(stored.Warnings);
-		response.EarlierRun.Should().NotContain("read OData once more");
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "nothing was read, so nothing is confirmed");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	private static IEnumerable<TestCaseData> UntrustedRecords() {
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[
+			Vehicle(), new SchemaSyncODataEntity("UsrOwner?$expand=x", ["UsrName"])
+		]).SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntityNameIsNotAnIdentifier");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[
+			Vehicle(), new SchemaSyncODataEntity("UsrOwner", ["UsrName&$top=1"])
+		]).SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAColumnNameIsNotAnIdentifier");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[Vehicle(), null!])
+			.SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntryIsMissing");
+		yield return new TestCaseData((IReadOnlyList<SchemaSyncODataEntity>)[new SchemaSyncODataEntity("UsrOwner", null!)])
+			.SetName("SchemaSync_ShouldNotReadTheODataModelAgain_WhenAnEntryHasNoColumns");
+	}
+
+	[Test]
+	[Description("APD-20112: while another call holds the environment's tenant lock past the bounded wait, the stored answer is given without a read, so repeats sent during a long call do not queue up reads.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheTenantLockStaysTaken() {
+		// Arrange
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
+		tool.StoredResultLockWait = TimeSpan.FromMilliseconds(100);
+		object tenantLock = McpToolExecutionLock.GetLock("tenant-a");
+		using ManualResetEventSlim held = new(false);
+		using ManualResetEventSlim release = new(false);
+		Thread holder = new(() => {
+			lock (tenantLock) {
+				held.Set();
+				release.Wait(TimeSpan.FromSeconds(10));
+			}
+		});
+		holder.Start();
+		held.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue(because: "the other call must hold the lock first");
+
+		// Act
+		SchemaSyncResponse response;
+		try {
+			response = await tool.SchemaSync(CreateVehicle());
+		}
+		finally {
+			release.Set();
+			holder.Join(TimeSpan.FromSeconds(10));
+			McpToolExecutionLock.MarkAvailable("tenant-a");
+		}
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
 	}
 
 	[Test]
