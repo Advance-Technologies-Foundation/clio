@@ -1191,7 +1191,8 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		// either direction, so Ignore it instead of reporting a red that means "environment too old".
 		//
 		// Matched on the package's OWN refusal text (ProcessElementFactory: "Element type '<type>' is not
-		// supported yet"), not on "the create failed somehow". A bare exit-code gate swallows every other create
+		// supported yet" on an older package, "... is not one this builder creates" from the ENG-92722 QA round on),
+		// not on "the create failed somehow". A bare exit-code gate swallows every other create
 		// failure too - a malformed descriptor, an auth failure, a genuine regression in this very block - and
 		// reports each of them as "environment too old", so the test could never go red for the thing it exists
 		// to catch. The signal is the envelope's exit code, as ShouldHaveBuilt reads it: IsError is the
@@ -1201,7 +1202,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		// The process-designer lane, which installs the bundled package itself, fails it instead
 		// (McpE2E:RequireProcessBuilder): there the package is the one this branch ships.
 		bool elementTypeRejected = McpCommandExecutionParser.Extract(callResult).ExitCode != 0
-			&& createLog.Contains("is not supported yet")
+			&& (createLog.Contains("is not supported yet") || createLog.Contains("is not one this builder creates"))
 			&& createLog.Contains("changeAccessRights");
 		if (elementTypeRejected) {
 			ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(

@@ -683,7 +683,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The throw's own row is the positive control that the run's elements are logged. Pins the platform behaviour the guide warns about. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The throw's own row is the positive control that the run's elements are logged. Pins the platform behaviour the guide warns about, and the build's warning for this shape: a terminate end before any parallel join, which ends the WHOLE run, naming the throw and the wait. Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process: a terminate after a message throw ends the run before the waiting branch's step")]
 	[AllureDescription("Runs a throw that ends in a terminate beside a wait followed by a step, and checks the step never ran.")]
@@ -695,9 +695,11 @@ public sealed class IntermediateEventsToolE2ETests {
 		try {
 			string messageName = NewSignalName("RunTerminate");
 			string processName = NewProcessName("RunHandOverEnd");
-			await ArrangeProcessAsync(context, created, processName,
-				MessageHandOverDescriptor(processName, messageName, joined: false),
-				"the process whose throw branch ends in a terminate");
+			CallToolResult built = await CreateAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: false));
+			ShouldHaveBuilt(built, "the process whose throw branch ends in a terminate is an arrange step, so every "
+				+ "assertion below is about the wrong failure if it was not built");
+			string buildWarnings = WarningText(built);
 			JsonObject graph = await DescribeGraphAsync(context, processName);
 			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
 			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
@@ -718,13 +720,18 @@ public sealed class IntermediateEventsToolE2ETests {
 			followUpRows.Should().BeEmpty(
 				because: "the terminate ends the whole run before the waiting branch reaches its step - the silent loss "
 					+ "the guide warns about");
+			buildWarnings.Should().Contain("a terminate end, before any parallel join",
+					because: "the build warns about the shape whose waiting branch the run never finishes")
+				.And.Contain("ends the WHOLE run", because: "the warning says what the terminate does")
+				.And.Contain("Throw1", because: "the warning names the throw")
+				.And.Contain("Wait1", because: "the warning names the wait whose branch is lost");
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}
 	}
 
 	[Test]
-	[Description("TC-I-15: Run time: the same message hand-over with the throw's branch led into a parallel join instead of a terminate runs to Completed, and both the throw and the step after the wait ran: the join is the shape that keeps the waiting branch's work. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[Description("TC-I-15: Run time: the same message hand-over with the throw's branch led into a parallel join instead of a terminate runs to Completed, and both the throw and the step after the wait ran: the join is the shape that keeps the waiting branch's work, and its build draws no terminate warning. Ignored without McpE2E:AllowDestructiveMcpTests.")]
 	[AllureTag(RunProcessTool.ToolName)]
 	[AllureName("run-process: a message hand-over joined before the end runs both branches")]
 	[AllureDescription("Runs a throw and a wait followed by a step, both led into a parallel join, and checks both ran.")]
@@ -736,9 +743,11 @@ public sealed class IntermediateEventsToolE2ETests {
 		try {
 			string messageName = NewSignalName("RunJoin");
 			string processName = NewProcessName("RunHandOverJoin");
-			await ArrangeProcessAsync(context, created, processName,
-				MessageHandOverDescriptor(processName, messageName, joined: true),
-				"the process whose branches meet in a parallel join");
+			CallToolResult built = await CreateAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: true));
+			ShouldHaveBuilt(built, "the process whose branches meet in a parallel join is an arrange step, so every "
+				+ "assertion below is about the wrong failure if it was not built");
+			string buildWarnings = WarningText(built);
 			JsonObject graph = await DescribeGraphAsync(context, processName);
 			string throwUId = Text(Element(graph, "Throw1"), "uid")!;
 			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
@@ -756,6 +765,8 @@ public sealed class IntermediateEventsToolE2ETests {
 			throwRows.Should().Contain(CompletedStatusValue, because: "the throw's branch ran");
 			followUpRows.Should().Contain(CompletedStatusValue,
 				because: "with a join instead of a terminate the waiting branch runs its step after the message comes");
+			buildWarnings.Should().NotContain("before any parallel join",
+				because: "a throw that reaches a join is the safe shape and draws no terminate warning");
 		} finally {
 			await DeleteProcessesAsync(context, created);
 		}

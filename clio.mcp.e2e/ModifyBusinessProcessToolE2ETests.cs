@@ -1289,7 +1289,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	// coverage: the rebundle is the follow-up that makes these two tests meaningful. The process-designer lane,
 	// which installs the bundled package itself, fails it instead (McpE2E:RequireProcessBuilder).
 	// Matched on the package's OWN refusal text (ProcessElementFactory: "Element type '<type>' is not supported
-	// yet"), as the create fixture does, not on "the create failed somehow": a bare exit-code gate would report a
+	// yet" on an older package, "... is not one this builder creates" on a newer one), as the create fixture does, not on "the create failed somehow": a bare exit-code gate would report a
 	// malformed descriptor, an auth failure or a regression in this very block as the package predating the
 	// element, and on the lane that text is the failure text, which sends triage to a rebundle. The signal is the
 	// envelope's exit code, as ShouldHaveBuilt reads it: IsError is the transport's flag, which a refused command
@@ -1297,7 +1297,7 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 	private static void RequireBareElementCreated(CallToolResult built) {
 		string createLog = LogText(built);
 		bool elementTypeRejected = McpCommandExecutionParser.Extract(built).ExitCode != 0
-			&& createLog.Contains("is not supported yet")
+			&& (createLog.Contains("is not supported yet") || createLog.Contains("is not one this builder creates"))
 			&& createLog.Contains("changeAccessRights");
 		if (elementTypeRejected) {
 			ProcessDesignerE2ESupport.IgnoreUnlessProcessBuilderIsRequired(
