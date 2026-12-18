@@ -1,0 +1,74 @@
+# Test plan: Intermediate events (timer / signal / message) (ENG-92722), clio side
+
+**Spec**: [spec-eng-92722-intermediate-events.md](../prd/spec-eng-92722-intermediate-events.md)
+**ADR**: [adr-eng-92722-intermediate-events.md](../adr/adr-eng-92722-intermediate-events.md)
+
+The package's own unit tests (the five handlers, validation, block guards, describe round trips, designer-capture
+parity, flow-kind refusals, the signal-start regression) live in the crt-process-builder PR; this plan covers clio.
+
+## Budgets measured before writing (RK1)
+
+Measured on the branch base `c29daf907` (2026-12-16) by lowering each guard: create-business-process 35029 bytes,
+modify-business-process 34842, describe-business-process 34802 against the 35072-byte per-contract ceiling (43, 230
+and 270 bytes of headroom); the seven-contract bundle 18765 bytes on the wire against 19000 (235). The final figures
+are recorded in the comment of `ToolContractPayloadBudgetTests`.
+
+## Unit (clio.tests)
+
+Run per commit: `dotnet test clio.tests/clio.tests.csproj --filter "TestCategory=Unit&(Module=McpServer|Module=ProcessModel|Module=Command|Module=Common)"`.
+Before the PR opens and before it is marked ready: `--filter "TestCategory=Unit"` (the change spans more than three
+modules).
+
+| ID | What | Test |
+|---|---|---|
+| TC-U-01 | The five tokens and the five canvas data-ids resolve to their exact kind (`intermediateCatchEventTimer` to the catch timer, `intermediateThrowEvent` still the throw signal), never UNKNOWN | `ManagerMapResolveDataIdTests` |
+| TC-U-02 | The five blocks pass the key check on create, `addElement` and a partial `setElement` | `ProcessBlockKeyCheckTests` |
+| TC-U-03 | An unknown key in any of the five blocks or in `signalWait.recordId` is refused with its path and accepted keys | `ProcessBlockKeyCheckTests` |
+| TC-U-04 | A non-object block (`"timerWait": 120`) or `recordId` (`"recordId": "<guid>"`) is refused before sending, naming the path and the keys the object takes | `ProcessBlockKeyCheckTests` |
+| TC-U-05 | The key sets equal the members of the bundled server contracts (drift) | `ProcessBlockKeyCheckTests.KeySets_Should_EqualTheMembersOfTheBundledServerContracts` |
+| TC-U-06 | Describe reads the five members, keeps unknown members in each bag, leaves them null when absent | `ServerProcessDescriberTests` |
+| TC-U-07 | The digest keeps waits out of `startSignals` / `startTimers`; a wait is not a start for the parameter-binding warnings | `ProcessDigestTests`, `ProcessParameterBindingWarningsTests` |
+| TC-U-08 | create contract and prompt: type list, block clauses, safety sentence, guide pointer, floor clause naming the five tokens | `CreateBusinessProcessToolTests` |
+| TC-U-09 | modify contract and prompt: `addElement` / `setElement` block lists, safety sentence, `setSignal` / `setTimer` start-only, guide pointer; modify-as-new-version floor | `ModifyBusinessProcessToolTests`, `ModifyProcessAsNewVersionToolTests` |
+| TC-U-10 | describe contract and prompt: read-back clause for the five blocks and the pointer | `DescribeProcessToolTests` |
+| TC-U-11 | The guide pointer names a published, ungated guide | `WorkspaceTemplateGuidanceDriftTests` (green after the re-pin) |
+| TC-U-12 | validate-process-graph names the five kinds buildable; the not-buildable sentence keeps message starts and drops intermediate events | `ValidateProcessGraphToolTests` |
+| TC-U-13 | Per-contract ceiling and wire bundle hold, no ceiling raise; the short forms keep the safety sentence; the create call shape names the five blocks | `ToolContractPayloadBudgetTests`, `ToolContractShortFormTests` |
+| TC-U-14 | Floor literals name the cut on create, modify and modify-as-new-version | `ProcessDesignerRequiresPackageAttributeTests` |
+| TC-U-15 | Archive pins (SHA, version, stamps, producing commit, security counts); no CRLF entry | `BundledProcessBuilderPackageTests` |
+| TC-U-16 | The bundled archive declares the five build tokens and every block wire name clio sends or reads | `BundledProcessBuilderPackageTests` |
+| TC-U-17 | `curated-knowledge-names.json` names `process-intermediate-events` at the knowledge generation that publishes it | `WorkspaceTemplateGuidanceDriftTests` |
+| TC-U-18 | Round 2 (CrtProcessBuilder 1.6.6.275): `caption` passes the key check under `elementUpdate`; another element-level key is still refused, its pointer naming `caption`; a described `eventSubProcess` is a read-back field, reported as ignored | `ProcessBlockKeyCheckTests` |
+| TC-U-19 | Round 2: describe reads `eventSubProcess` (nested elements with `message` / `signal`, flows by nested name) and forwards it verbatim; the summary gives an event sub-process a `nested` count | `ServerProcessDescriberTests`, `ProcessDigestTests` |
+| TC-U-20 | Round 3 (CrtProcessBuilder 1.6.6.276): a flow inside `eventSubProcess` reads `kind` and, when set, `condition` and `label`; absent ones stay absent on the forwarded block; the bundled archive's `DescribeNestedFlow` carries all three | `ServerProcessDescriberTests`, `BundledProcessBuilderPackageTests` |
+| TC-U-21 | Round 4 (CrtProcessBuilder 1.6.6.277): a flow inside `eventSubProcess` reads `branchesOnActivityResult` (true, false, and absent on an older server, which stays absent); the bundled archive's `DescribeNestedFlow` carries it, and the describe prompt names it | `ServerProcessDescriberTests`, `BundledProcessBuilderPackageTests`, `DescribeProcessToolTests` |
+| TC-U-22 | Round 5 (CrtProcessBuilder 1.6.6.278): a timer with no wait of its own reads back as an empty `timerWait` `{}` - a block with every member absent, not null - and is forwarded as `{}`; create, `addElement` and `setElement` pass an empty block to the server as an empty object, unrefused and not folded to null; the describe prompt says it replays unchanged | `ServerProcessDescriberTests`, `ProcessBlockKeyCheckTests`, `CreateBusinessProcessServiceTests`, `ModifyBusinessProcessServiceTests`, `DescribeProcessToolTests` |
+
+## Integration (clio.mcp.e2e, category `McpE2E.ProcessDesigner`)
+
+Class `IntermediateEventsToolE2ETests`, `[NonParallelizable]`, strictly sequential schema writes. Every case builds
+its own `UsrClioBpIev<Case>E2e<guid>` processes and deletes them in `finally`; it skips with an explicit reason when
+the stand's CrtProcessBuilder is behind the floor. The run cases compile only through
+`ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync`, use short waits, cancel and delete in `finally`, and report
+the job state when they time out.
+
+| ID | What |
+|---|---|
+| TC-I-01 | create start -> `timerWait` 1 hour -> end; describe reports `buildType` and the block |
+| TC-I-02 | create start -> `signalWait` record (Contact modified, a tracked column, `recordId` from a parameter) -> end, and a custom-mode wait; describe round trip |
+| TC-I-03 | create start -> `signalThrow` (unique name) -> end; describe block; the environment-wide notice is present |
+| TC-I-04 | modify: insert a `timerWait` between two existing elements with the four-op recipe; describe order |
+| TC-I-05 | modify: `setElement` changes the wait and switches a signal mode; `setFilter` on the record wait; UId and name kept |
+| TC-I-06 | refusals, nothing saved: missing block, `0` seconds, `months`, blank or quoted name, record mode without `recordId`, `useBackgroundMode: false` on `timerWait`, `useBackgroundMode: true` on `signalThrow`, `recordId` sent as a string, a message start token, a `messageWait` with no incoming flow (on create the build's reachability check refuses it first; the V16 refusal itself is reached by a modify that removes the only flow into a wait) |
+| TC-I-07 | validate-process-graph classifies the tokens as intermediate; no UNKNOWN |
+| TC-I-08 | run, gated: a 20-second `timerWait` parks and completes after the wait plus scheduler lag |
+| TC-I-09 | run, gated: B waits on a custom signal, A throws it; B completes |
+| TC-I-10 | run, gated: parallel split -> `messageThrow "X"` on one branch, `messageWait "X"` first on the other -> join -> end; the instance completes, and a lone `messageWait` draws the pairing notice at build |
+| TC-I-11 | round 2: `setElement` renames a `timerWait` caption in place (trimmed; name and UId kept); the same caption beside a block change is no change; an empty caption and one made only of unstorable characters are refused with the package texts |
+| TC-I-12 | round 2, opt-in (`McpE2E:Sandbox:EventSubProcessProcessCode`): describe of a designer-built process with an event sub-process reports `eventSubProcess` - a message start naming its message, inner flows by nested name, each with its `kind` and `branchesOnActivityResult` - and no top-level flow touches a nested element. Read-only |
+| TC-I-13 | round 5: create with an empty `timerWait` builds a timer with no wait of its own and says so in a notice; describe reads it back as `{}`, and replaying that block with `setElement` changes nothing (UId kept); the same empty block on a timer with a wait is refused naming the element, and the wait stays |
+
+## Manual QA
+
+TC-01 to TC-16 of the ticket run on a writable NF stand (and the timer and custom-signal cases on a .NET 10 stand)
+with disposable processes; they are posted to Jira after the owner approves them.

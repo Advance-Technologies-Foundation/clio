@@ -553,6 +553,30 @@ public sealed class ToolContractPayloadBudgetTests {
 	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
 	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
 	// 230 and 289 bytes of headroom.
+	//
+	// ENG-92722 (2026-12-16, the five intermediate events timerWait, signalWait, signalThrow, messageWait and
+	// messageThrow) re-measured the base first by lowering the ceiling: create 35029, modify 34842, describe 34802 -
+	// describe had grown 19 bytes since the figure above with no re-measure recorded. It then named the five types and
+	// blocks: create's type list, one block clause with the process-intermediate-events pointer and the confirm-before-
+	// save sentence "A signalThrow reaches other processes: ask the user to confirm its name first." (owner decision
+	// Q3, a safety marker so the short form keeps it); modify's addElement and setElement block lists, the setElement
+	// pointer and the same sentence; describe's read-back clause with its pointer. Measured before paying: create 35320,
+	// modify 35117, describe 34991 - 248 and 45 bytes over, describe 81 under. Paid by SWAP, no ceiling raise: create's
+	// Approval clause lost its provenance ("this is the instruction on this element most likely to be got wrong
+	// because it was the advice given until CrtProcessBuilder 1.6.2.23" - the version stays, as the floor the refusal
+	// ships from, because ToolContractVersionLiterals needs one CrtProcessBuilder literal here), the corpus counts
+	// behind the flow-label percentages, the quotes of conditional, Positive, Negative, Canceled, Approved, Rejected,
+	// user, manager (three times), add, edit and recipient, and its readData arrows (' -> ', nine bytes on this encoder,
+	// became ' in ', ' to ' or ' - '); modify lost the quotes of expression (three times), object (twice), recordId
+	// (twice), approver (twice), role and manager, and 'user' <-> 'manager' became user/manager. Re-measured by
+	// lowering the ceiling: describe 34991, create 34970, modify 34947 - 81, 102 and 125 bytes of headroom. The
+	// process-timer-start pointer (+82 bytes, owner decision Q15) does not fit beside the floor clause that names the
+	// five tokens: it lands separately. The floor rise to 1.6.6.274 then named the five tokens in the create and modify
+	// floor clauses; re-measured by lowering the ceiling: create 35033, modify 35010, describe 34991 - 39, 62 and 81
+	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
+	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
+	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277 and 1.6.6.278 cuts moved only the floor literals, which keep their length.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -614,6 +638,13 @@ public sealed class ToolContractPayloadBudgetTests {
 	// ENG-108506 (2026-12-11) re-measured by lowering this guard: "creatioAi (callCreatioAi)" in the create call
 	// shape's block list, which is never cut, is in; its description text carries no safety marker, so no short form
 	// keeps it. 18765 bytes on the wire - 235 under this guard.
+	//
+	// ENG-92722 (2026-12-16) re-measured by lowering this guard: 18765 bytes on the base. "timerWait", "signalWait",
+	// "signalThrow", "messageWait" and "messageThrow" in the create call shape's block list, which is never cut, and
+	// the confirm-before-save sentence "A signalThrow reaches other processes: ask the user to confirm its name first."
+	// in create and modify, which both short forms keep for its safety marker, bring the bundle to 18991 bytes - 9
+	// under this guard. The sentence was worded short for this guard. The rest of its text carries no safety marker,
+	// so no short form keeps it. The next kept sentence or call-shape entry has to pay for itself here.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]
