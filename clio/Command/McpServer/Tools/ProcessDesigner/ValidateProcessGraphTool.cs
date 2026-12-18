@@ -297,7 +297,7 @@ public sealed record ValidateProcessGraphArgs(
 	string EnvironmentName,
 
 	[property: JsonPropertyName("nodes")]
-	[property: Description("The element nodes: [{name, type}] where name is the element handle (the schema element Name/string code) and type is the catalog data-id (e.g. startEvent, readDataUserTask, exclusiveGateway, endEvent).")]
+	[property: Description("The element nodes: [{name, type}] where name is the element handle and type is the catalog data-id (e.g. startEvent, endEvent).")]
 	List<ProcessGraphNodeArg> Nodes = null,
 
 	[property: JsonPropertyName("edges")]

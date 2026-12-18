@@ -758,8 +758,9 @@ public class RunProcessCommand(
 	// passes it. A way out to a parallel join is kept apart too, with the join's other ways in: the join writes no row
 	// until every branch into it has arrived (measured on a .NET 8 stand, CrtProcessBuilder 1.6.6.280), so its
 	// row shows the wait's branch went past, but a missing row may mean it waits on another branch. A join way in that
-	// itself comes from the wait, or out of a merge gateway's one flow, shows no arrival, so such a wait is only ever
-	// reported as possible, never named. Two message waits in
+	// shows no arrival - one out of a merge gateway's one flow, or one from the wait itself whose walk back finds
+	// nothing logged - cannot show the other branch is in, so that join leaves the wait reported as possible unless
+	// another way out of the wait proves it. Two message waits in
 	// a row with nothing logged between them cannot be told apart: the first is named, as nothing shows the run went
 	// past it.
 	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
@@ -801,7 +802,7 @@ public class RunProcessCommand(
 				.ToList();
 			List<JoinWayOut> joinOutgoing = waysOut
 				.Where(chain => !IsShared(chain, nodes, flows) && IsJoin(chain[^1], nodes, flows))
-				.Select(chain => JoinWayOut(chain, chain.Count > 1 ? chain[^2] : wait.UId, nodes, flows))
+				.Select(chain => BuildJoinWayOut(chain, chain.Count > 1 ? chain[^2] : wait.UId, nodes, flows))
 				.ToList();
 			Guid? runStart = incoming.Select(chain => chain[^1])
 				.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
@@ -870,7 +871,7 @@ public class RunProcessCommand(
 		&& flows.Count(flow => flow.TargetRefUId == uId) > 1;
 
 	// A way out that ends at a join, with the join's ways in other than the one from the wait's side.
-	private static JoinWayOut JoinWayOut(List<Guid> chain, Guid waitSide,
+	private static JoinWayOut BuildJoinWayOut(List<Guid> chain, Guid waitSide,
 		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
 		List<IReadOnlyList<Guid>> others = flows
 			.Where(flow => flow.TargetRefUId == chain[^1] && flow.SourceRefUId != waitSide)

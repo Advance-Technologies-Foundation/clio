@@ -590,6 +590,13 @@ public sealed class ToolContractPayloadBudgetTests {
 	// and modify's operations descriptions lost their "The process descriptor," / "The operations as" lead-ins, and
 	// modify's flow-label clause says "OMIT it to keep the label it has" in fewer words. Measured by lowering the
 	// ceiling: create 35052, modify 35033, describe 35053 - 20, 39 and 19 bytes of headroom.
+	// The final review of the round found that wording contradicting the prompts and the intermediate-events guide,
+	// which ask the user BEFORE the call and send the flag on the first call: the descriptions became "After a user
+	// yes to the signal reach, asked before or on refusal; never unasked." / "... stranding parked runs ..." and the
+	// sentence "A signalThrow reaches other processes: ask the user first.". Paid by SWAP: modify's formula clause
+	// lost "it is an expression" and a trailing "measured", and validate-process-graph's nodes field lost its handle
+	// gloss and two of its four example data-ids. Measured: create 35067, modify 35051, describe 35053 - 5, 21 and
+	// 19 bytes of headroom; the seven-contract wire bundle 18994 bytes (6 under 19000).
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result

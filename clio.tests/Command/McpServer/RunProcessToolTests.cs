@@ -2375,6 +2375,37 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A way out that reaches a parallel join through a message throw keeps the whole chain, and the join's other ways in leave out only the throw's flow, which is the wait's own side; a join way in that walks back through the split to the start event sets the way's run start.")]
+	public void FindMessageWaits_Should_Keep_A_Join_Way_Out_Through_A_Message_Throw_With_The_Run_Start() {
+		// Arrange
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(SplitUId, "ParallelGateway1", ParallelGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(ThrowAfterUId, "IntermediateThrowMessageEvent2", MessageThrowManagerItemUId),
+			Node(JoinUId, "ParallelGateway2", ParallelGatewayManagerItemUId),
+			Flow(StartUId, SplitUId),
+			Flow(SplitUId, ApprovalWaitUId),
+			Flow(SplitUId, JoinUId),
+			Flow(ApprovalWaitUId, ThrowAfterUId),
+			Flow(ThrowAfterUId, JoinUId)
+		];
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single();
+
+		// Assert
+		JoinWayOut way = wait.JoinOutgoing.Should().ContainSingle(because: "the throw leads on into the join").Subject;
+		way.Chain.Should().Equal([ThrowAfterUId, JoinUId],
+			because: "a message throw passes its one way in to its way out, so the walk goes on to the join");
+		way.OtherWaysIn.Should().ContainSingle(because: "the throw's flow is the wait's side and is left out")
+			.Which.Should().Equal([SplitUId, StartUId], because: "the split's flow walks back through the split to the start");
+		way.RunStart.Should().Be(StartUId, because: "that way in ends at the start event, which every run passes once");
+		wait.Outgoing.Should().BeEmpty(because: "the only way out ends at the join");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The message-wait read gets only what the response deadline leaves after the reserves for what still follows the wait, and is skipped when under a second is left; without a deadline it gets the usual request bound.")]
 	public void MessageWaitReadBudget_Should_Keep_The_Reserves_And_Skip_When_Too_Little_Is_Left() {
 		// Arrange
@@ -2491,7 +2522,7 @@ public sealed class RunProcessToolTests {
 	[Description("The worst-case last poll: the deadline cuts the wait to 3 s and the only poll blocks for its whole bound, past the wait's end by the poll reserve. The message-wait read after it still gets about 3 s, because the wait's reserve covers both the poll's overrun and the read.")]
 	public void TryRun_Should_Keep_The_Read_Its_Time_When_The_Last_Poll_Runs_Past_The_Wait() {
 		// Arrange
-		DateTimeOffset now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+		DateTimeOffset now = DateTimeOffset.UtcNow;
 		IProcessRunMonitor monitor = Substitute.For<IProcessRunMonitor>();
 		monitor.Read(RunningProcessId, Arg.Any<int>()).Returns(call => {
 			now = now.AddMilliseconds(call.ArgAt<int>(1));

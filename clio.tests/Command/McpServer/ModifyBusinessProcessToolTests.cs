@@ -87,7 +87,7 @@ public class ModifyBusinessProcessToolTests {
 			because: "setElement changes the five blocks in place");
 		description.Should().Contain("name=process-intermediate-events the wait and throw blocks",
 			because: "the setElement clause names the guide that owns the blocks");
-		description.Should().Contain("A signalThrow reaches other processes: ask the user when refused.",
+		description.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
 		prompt.Should().Contain("`setSignal` and `setTimer` serve the START events only",
 			because: "the start-event operations refuse a wait, so the prompt routes the wait to setElement");

@@ -750,9 +750,9 @@ public class CreateBusinessProcessToolTests {
 			because: "the element type list is where an agent learns which type tokens a build accepts");
 		toolDescription.Should().Contain("timerWait?, signalWait?, signalThrow?, messageWait?, messageThrow? (each on its own type only - get-guidance name=process-intermediate-events owns them)",
 			because: "the block clause names the five blocks and the guide that owns them");
-		toolDescription.Should().Contain("A signalThrow reaches other processes: ask the user when refused.",
+		toolDescription.Should().Contain("A signalThrow reaches other processes: ask the user first.",
 			because: "a thrown signal can start or resume processes the user never named, so the save waits for the user's confirmation");
-		ToolContractShortForm.SafetyDuty.IsMatch("A signalThrow reaches other processes: ask the user when refused.")
+		ToolContractShortForm.SafetyDuty.IsMatch("A signalThrow reaches other processes: ask the user first.")
 			.Should().BeTrue(because: "the sentence must carry a safety marker so the short contract keeps it");
 		prompt.Should().Contain("wait a fixed time (\"wait 2 days, then remind\") -> `timerWait`",
 			because: "the prompt routes a delay to the timer wait");

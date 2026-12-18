@@ -597,4 +597,37 @@ public sealed class ProcessRunMonitorTests {
 		released.Parked.Should().BeEmpty(because: "the join's row needs the wait's branch, so the run went past the wait");
 		released.Unconfirmed.Should().BeEmpty(because: "a departure is proven");
 	}
+
+	[Test]
+	[Description("A join's other way in that shows no arrival cannot prove the join waits on the wait's branch alone: one a choice takes (an empty chain) or one from another message wait (never logged) leaves the wait unconfirmed, while one that walks back to the run's start counts the one arrival every run makes and names it.")]
+	[TestCase("choice", false, TestName = "FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_When_The_Joins_Other_Way_In_Is_A_Choice")]
+	[TestCase("message-wait", false, TestName = "FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_When_The_Joins_Other_Way_In_Is_Another_Message_Wait")]
+	[TestCase("run-start", true, TestName = "FindParkedMessageWaits_Should_Count_The_Run_Start_As_An_Arrival_On_The_Joins_Other_Way_In")]
+	public void FindParkedMessageWaits_Should_Read_The_Joins_Other_Way_In_By_Its_Arrivals(string otherWayIn, bool named) {
+		// Arrange
+		(IReadOnlyList<Guid> chain, Guid? runStart) = otherWayIn switch {
+			"choice" => ((IReadOnlyList<Guid>)[], (Guid?)null),
+			"message-wait" => ([ThrowUId], null),
+			_ => ([SplitUId, StartUId], StartUId)
+		};
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [chain], runStart)]
+		};
+		List<(Guid, int?)> reachedTheWait = [(TaskUId, 2)];
+
+		// Act
+		MessageWaitReading reading = ProcessRunMonitor.FindParkedMessageWaits([wait], reachedTheWait);
+
+		// Assert
+		if (named) {
+			reading.Parked.Should().ContainSingle(
+				because: "every run passes its start once, so the other branch has arrived and the join waits on the wait");
+			reading.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		} else {
+			reading.Parked.Should().BeEmpty(
+				because: "nothing shows the other branch reached the join, so its missing row may wait on that branch");
+			reading.Unconfirmed.Should().Equal(["Wait for approval"],
+				because: "the run reached the wait and may still be parked on it");
+		}
+	}
 }
