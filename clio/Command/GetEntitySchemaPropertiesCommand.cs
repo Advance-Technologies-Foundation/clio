@@ -22,6 +22,12 @@ public class GetEntitySchemaPropertiesOptions : RemoteCommandOptions
 	/// </summary>
 	internal bool ResolveEffectiveLiveEditing { get; set; }
 
+	/// <summary>
+	/// Whether titles and descriptions are read in the connected user's profile culture; not a CLI option. It needs
+	/// options that name the environment, so internal callers that pass only a schema name leave it off.
+	/// </summary>
+	internal bool UseProfileCulture { get; set; }
+
 	[Option("package", Required = false, HelpText =
 		"Target package name. When omitted, returns the merged/effective schema with columns from ALL packages " +
 		"(including customizations made in other packages). When provided, returns only that package layer's slice.")]
@@ -73,6 +79,7 @@ public class GetEntitySchemaPropertiesCommand : Command<GetEntitySchemaPropertie
 	public override int Execute(GetEntitySchemaPropertiesOptions options) {
 		try {
 			options.ResolveEffectiveLiveEditing = true;
+			options.UseProfileCulture = true;
 			EntitySchemaPropertiesInfo properties = GetSchemaProperties(options);
 			WriteSchemaProperties(properties, string.IsNullOrWhiteSpace(options.Package));
 			return 0;

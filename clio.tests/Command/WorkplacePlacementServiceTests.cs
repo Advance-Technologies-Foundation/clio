@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using Clio.Command;
 using Clio.Common;
+using Clio.Package;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -40,6 +41,18 @@ public sealed class WorkplacePlacementServiceTests {
 		_resetter.BuildBrowserSessionNote(Arg.Any<EnvironmentSettings>()).Returns("browser note");
 		_sut = new WorkplacePlacementService(_env, _env, _packageResolver, _resetter,
 			Substitute.For<IApplicationClient>(), new EnvironmentSettings());
+	}
+
+	/// <summary>
+	/// The guard the fake's throwing DeleteBinding used to be: a test that does not expect a binding drop fails when
+	/// any path drops one.
+	/// </summary>
+	[TearDown]
+	public void TearDown() {
+		if (!_env.ExpectBindingDrops) {
+			_env.DeletedBindings.Should().BeEmpty(
+				because: "the placement tool drops a binding only after a move out of My applications that leaves the package nothing there");
+		}
 	}
 
 	private static WorkplacePlacementRequest Request(IReadOnlyList<string> roles = null, bool remove = true,
@@ -988,6 +1001,368 @@ public sealed class WorkplacePlacementServiceTests {
 	/// In-memory stand-in for the three workplace tables and the package bindings. Its binding service writes the
 	/// live row the way the real one does (insert by new Id, update by existing Id) and records the bound rows.
 	/// </summary>
+	[Test]
+	[Description("A move that leaves nothing of the package in My applications drops the package's bindings to that workplace and to its role grant; the workplace and the grant stay on the site.")]
+	public void Place_ShouldDropMyApplicationsBindings_WhenThePackagePlacesNothingThereAfterTheMove() {
+		// Arrange
+		_env.ExpectBindingDrops = true;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		Guid grantId = _env.SeedMyApplicationsBindings();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move and the release both succeed");
+		result.SourceBindings.Should().BeEquivalentTo([
+			new { BindingName = WorkplacePlacementService.MyApplicationsBindingName, Schema = "SysWorkplace",
+				Action = WorkplacePlacementService.SourceBindingDropped },
+			new { BindingName = FakeEnvironment.MyApplicationsGrantBindingName, Schema = "SysAdminUnitInWorkplace",
+				Action = WorkplacePlacementService.SourceBindingDropped }
+		], because: "installing the package must no longer bring the shared My applications workplace and its grant");
+		result.SourceBindings.Should().OnlyContain(binding => !string.IsNullOrWhiteSpace(binding.Reason),
+			because: "every dropped or kept binding says why");
+		_env.DeletedBindings.Should().BeEquivalentTo(
+			[WorkplacePlacementService.MyApplicationsBindingName, FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "only the two bindings to My applications leave the package");
+		_env.GetWorkplace(FakeEnvironment.MyApplicationsId).Should().NotBeNull(
+			because: "the shared workplace itself is never deleted");
+		_env.Grants.Should().Contain(grant => grant.Id == grantId && grant.WorkplaceId == FakeEnvironment.MyApplicationsId
+			&& grant.TargetId == FakeEnvironment.SystemAdministratorsId, because: "the site's grant is never touched");
+		_env.BoundRow("SysModuleInWorkplace_UsrOrders", result.Section.PlacementId).Should().NotBeNull(
+			because: "the moved placement still ships with the package");
+	}
+
+	[Test]
+	[Description("When another section of the package stays in My applications, the bindings to that workplace are kept and named with the reason.")]
+	public void Place_ShouldKeepMyApplicationsBindings_WhenAnotherSectionOfThePackageStaysThere() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		Guid otherRow = _env.SeedOtherSectionInMyApplications();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().HaveCount(2, because: "both bindings to My applications are reported");
+		result.SourceBindings.Should().OnlyContain(binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "the package still places a section in My applications, so it still needs the workplace");
+		result.SourceBindings.Should().OnlyContain(binding => binding.Reason.Contains(otherRow.ToString()),
+			because: "the reason names the placement that keeps them");
+		_env.DeletedBindings.Should().BeEmpty(because: "nothing is dropped while the package still uses the workplace");
+	}
+
+	[Test]
+	[Description("Without remove-from-my-applications the call keeps today's behaviour: no binding is looked at or dropped.")]
+	public void Place_ShouldLeaveMyApplicationsBindings_WhenRemoveFromMyApplicationsIsFalse() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(remove: false));
+
+		// Assert
+		result.SourceBindings.Should().BeEmpty(because: "the section stays in My applications too");
+		_env.DeletedBindings.Should().BeEmpty(because: "the flag is off");
+	}
+
+	[Test]
+	[Description("A binding that ships rows other than My applications or its grants is kept and named: dropping it would drop those rows from the package too.")]
+	public void Place_ShouldKeepABindingThatAlsoShipsOtherRows() {
+		// Arrange
+		_env.ExpectBindingDrops = true;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		Guid otherWorkplace = _env.SeedWorkplace("Invoices");
+		_env.Bindings[WorkplacePlacementService.MyApplicationsBindingName].Rows[otherWorkplace] =
+			new() { ["Id"] = otherWorkplace.ToString() };
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		WorkplacePlacementSourceBinding workplaceBinding = result.SourceBindings
+			.Single(binding => binding.Schema == "SysWorkplace");
+		workplaceBinding.Action.Should().Be(WorkplacePlacementService.SourceBindingKept,
+			because: "the binding also ships another workplace");
+		workplaceBinding.Reason.Should().Contain(otherWorkplace.ToString(), because: "the reason names the other row");
+		_env.DeletedBindings.Should().Equal([FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "the grant binding ships only the My applications grant, so it still goes");
+	}
+
+	[Test]
+	[Description("A re-run after the release finds nothing left to drop and changes nothing.")]
+	public void Place_ShouldDropNothing_WhenRunAgainAfterTheRelease() {
+		// Arrange
+		_env.ExpectBindingDrops = true;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_sut.Place(Request());
+		_env.DeletedBindings.Clear();
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().BeEmpty(because: "the package no longer ships any binding to My applications");
+		_env.DeletedBindings.Should().BeEmpty(because: "a re-run changes nothing");
+	}
+
+	[Test]
+	[Description("A failed binding drop is reported like any failed write: the drop is in 'written', and a re-run converges.")]
+	public void Place_ShouldReportTheFailedDrop_WhenDeletingABindingFails() {
+		// Arrange
+		_env.ExpectBindingDrops = true;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailDeleteBinding = true;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().Contain("Deleting SysWorkplace_MyApps failed", because: "the failing step is named");
+		result.Written.Should().ContainSingle(write => write.Action == WorkplacePlacementService.WriteBindingDropped
+			&& write.BindingName == WorkplacePlacementService.MyApplicationsBindingName,
+			because: "the started drop is listed with what is already on the environment");
+		_env.FailDeleteBinding = false;
+		WorkplacePlacementResult rerun = _sut.Place(Request());
+		rerun.Error.Should().BeNull(because: "the re-run converges");
+		_env.DeletedBindings.Should().BeEquivalentTo(
+			[WorkplacePlacementService.MyApplicationsBindingName, FakeEnvironment.MyApplicationsGrantBindingName],
+			because: "the re-run finishes the release");
+	}
+
+	[Test]
+	[Description("When one placement binding of the package cannot be read after others were, nothing is dropped: an unknown read never counts as 'nothing left in My applications' (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenAPlacementBindingCannotBeRead() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SeedOtherSectionInMyApplications();
+		_env.FailReadOfBinding = "SysModuleInWorkplace_UsrInvoices";
+		_env.OddReadsFrom = 2;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains("SysModuleInWorkplace_UsrInvoices could not be read"),
+			because: "both bindings are kept and the unreadable binding is named");
+		_env.DeletedBindings.Should().BeEmpty(because: "an unknown read must keep both bindings");
+		_env.Bindings.Should().ContainKeys([WorkplacePlacementService.MyApplicationsBindingName,
+			FakeEnvironment.MyApplicationsGrantBindingName], because: "both bindings stay in the package");
+	}
+
+	// The moved placement's binding answered by the real reader: odd shapes fail the read; a confirmed empty read
+	// parses but cannot show the moved row.
+	[TestCase("""{"success":true,"items":{"Id":"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11"}}""")]
+	[TestCase("""{"success":true,"items":"{\"Id\":\"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11\"}"}""")]
+	[TestCase("""{"success":true,"items":7}""")]
+	[TestCase("""{"success":true,"items":null}""")]
+	[TestCase("""{"success":true,"items":["x"]}""")]
+	[TestCase("""{"success":true,"items":"not json"}""")]
+	[TestCase("""{"success":true,"items":[]}""")]
+	[TestCase("""{"success":true}""")]
+	[Description("When only the release's read of the moved placement's binding cannot be confirmed, the move lands and both bindings are kept, with zero drops (APD-20804).")]
+	public void Place_ShouldKeepBothBindings_WhenOnlyTheReleaseReadCannotConfirmThePlacement(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 2;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "nothing may be dropped on a read that is not confirmed");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("""{"success":true,"items":{"Id":"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11"}}""")]
+	[TestCase("""{"success":true,"items":"{\"Id\":\"5f0c2a43-9c55-4c0e-9d0e-3d3c9a1d6b11\"}"}""")]
+	[TestCase("""{"success":true,"items":7}""")]
+	[TestCase("""{"success":true,"items":null}""")]
+	[TestCase("""{"success":true,"items":["x"]}""")]
+	[TestCase("""{"success":true,"items":"not json"}""")]
+	[Description("When every read of the moved placement's binding gets an odd shape, the move's own read fails and names the read; nothing is dropped (APD-20804).")]
+	public void Place_ShouldStopAndDropNothing_WhenEveryPlacementReadHasAnOddShape(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 1;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().Contain("GetBoundSchemaData", because: "the unreadable binding read is named");
+		result.SourceBindings.Should().BeNullOrEmpty(because: "the call stopped before the release");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("""{"success":true,"items":[]}""")]
+	[TestCase("""{"success":true}""")]
+	[Description("When every read of the moved placement's binding is a confirmed empty one, the move rebinds its row but the release cannot confirm it, so both bindings are kept (APD-20804).")]
+	public void Place_ShouldKeepBothBindings_WhenEveryPlacementReadIsConfirmedEmpty(string siteAnswer) {
+		// Arrange
+		_env.ExpectBindingDrops = false;
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrOrders"] = siteAnswer;
+		_env.OddReadsFrom = 1;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "an empty read is a valid read; the move lands");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "the read does not show the moved row, so nothing may be dropped");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("""{"items":"   "}""")]
+	[TestCase("""{"items":""}""")]
+	[Description("Another placement binding of the package that the real reader cannot confirm keeps both bindings (APD-20804): read as empty, it would hide a section still placed in My applications while the moved row is confirmed.")]
+	public void Place_ShouldDropNothing_WhenAnotherPlacementBindingIsBlankWithoutSuccess(string siteAnswer) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.SeedOtherSectionInMyApplications();
+		_env.SiteAnswers["SysModuleInWorkplace_UsrInvoices"] = siteAnswer;
+		_env.OddReadsFrom = 2;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; only the release is held back");
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains("SysModuleInWorkplace_UsrInvoices could not be read"),
+			because: "the unconfirmed binding is named and both are kept");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("SysModuleInWorkplace")]
+	[TestCase("SysWorkplace")]
+	[TestCase("SysAdminUnitInWorkplace")]
+	[Description("A binding list that may be incomplete (a nameless row, or the row limit reached) keeps both bindings and names why (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenABindingListIsIncomplete(string schema) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.IncompleteLists[schema] = $"1 of the package's {schema} bindings came back without a name";
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().HaveCount(2).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept && binding.Reason.Contains("without a name"),
+			because: "an incomplete list is an unknown read, and the reason says so");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[TestCase("SysModuleInWorkplace", 2)]
+	[TestCase("SysWorkplace", 1)]
+	[TestCase("SysAdminUnitInWorkplace", 1)]
+	[Description("A binding list that cannot be read after the move landed keeps every binding found, names why, and does not fail the move (APD-20804).")]
+	public void Place_ShouldKeepBindingsAndNotFail_WhenABindingListCannotBeRead(string schema, int found) {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailListOfSchemas.Add(schema);
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed; an unreadable list only holds the release back");
+		result.Workplace.Should().NotBeNull(because: "the answer reports the workplace the section moved to");
+		result.SourceBindings.Should().HaveCount(found).And.OnlyContain(binding =>
+			binding.Action == WorkplacePlacementService.SourceBindingKept
+			&& binding.Reason.Contains($"{schema} bindings could not be listed"),
+			because: "every binding found is kept and the unreadable list is named");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("A re-run that writes nothing still answers, without an error, when a binding list cannot be read: the failure never escapes the call (APD-20804).")]
+	public void Place_ShouldAnswerWithoutError_WhenABindingListCannotBeReadOnANoWriteRerun() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailListOfSchemas.Add("SysModuleInWorkplace");
+		_sut.Place(Request()).Error.Should().BeNull(because: "the first call moves the section");
+
+		// Act
+		WorkplacePlacementResult rerun = _sut.Place(Request());
+
+		// Assert
+		rerun.Error.Should().BeNull(because: "the re-run converges without an error");
+		rerun.Workplace.Should().NotBeNull(because: "the answer reports the workplace");
+		rerun.SourceBindings.Should().HaveCount(2).And.OnlyContain(
+			binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "both bindings stay while the list cannot be read");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("When no binding to My applications can be found because the reads failed, the answer warns and names the unreadable reads; nothing is dropped (APD-20804).")]
+	public void Place_ShouldWarn_WhenNoCandidateBindingIsFoundBecauseTheReadsFailed() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.FailReadOfBinding = WorkplacePlacementService.MyApplicationsBindingName;
+		_env.OddReadsFrom = 2;
+		_env.FailListOfSchemas.Add("SysAdminUnitInWorkplace");
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "the move landed");
+		result.SourceBindings.Should().BeEmpty(because: "no binding to My applications could be read");
+		result.Warnings.Should().Contain(warning => warning.Contains("could not be read")
+			&& warning.Contains($"binding {WorkplacePlacementService.MyApplicationsBindingName} could not be read")
+			&& warning.Contains("SysAdminUnitInWorkplace bindings could not be listed"),
+			because: "the warning names every read that failed");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
+	[Test]
+	[Description("A grant row whose workplace cannot be read makes the read unknown, so both bindings are kept (APD-20804).")]
+	public void Place_ShouldDropNothing_WhenAGrantRowHasNoReadableWorkplace() {
+		// Arrange
+		_env.SeedMyApplicationsPlacement(bindInPackage: true);
+		_env.SeedMyApplicationsBindings();
+		_env.Bindings[FakeEnvironment.MyApplicationsGrantBindingName].Rows[Guid.NewGuid()] =
+			new() { ["Id"] = Guid.NewGuid().ToString(), ["SysWorkplace"] = "" };
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.SourceBindings.Should().OnlyContain(binding => binding.Action == WorkplacePlacementService.SourceBindingKept,
+			because: "a grant whose workplace is unknown may be one on My applications");
+		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
@@ -1010,6 +1385,28 @@ public sealed class WorkplacePlacementServiceTests {
 			= new(StringComparer.OrdinalIgnoreCase);
 		internal string FailUpsertOfSchema { get; set; }
 		internal bool FailCreateBinding { get; set; }
+		internal bool FailDeleteBinding { get; set; }
+		internal List<string> DeletedBindings { get; } = [];
+		internal bool ExpectBindingDrops { get; set; }
+		internal string FailReadOfBinding { get; set; }
+
+		/// <summary>
+		/// The read of a binding from which <see cref="FailReadOfBinding"/> and <see cref="SiteAnswers"/> apply: 1 for
+		/// every read, 2 to let the move's own read pass and hit only the release's read after it.
+		/// </summary>
+		internal int OddReadsFrom { get; set; } = 1;
+		private readonly Dictionary<string, int> _readCounts = new(StringComparer.OrdinalIgnoreCase);
+		internal Dictionary<string, string> IncompleteLists { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>The schemas whose binding list (<see cref="ListBindingNames"/>) throws, as a site error would.</summary>
+		internal HashSet<string> FailListOfSchemas { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// Binding name -> the raw GetBoundSchemaData answer the site gives for it, parsed by the real
+		/// <see cref="PackageDataBindingWriter"/> instead of the fake's own rows.
+		/// </summary>
+		internal Dictionary<string, string> SiteAnswers { get; } = new(StringComparer.OrdinalIgnoreCase);
+		internal static readonly Guid SystemAdministratorsId = Guid.NewGuid();
 		internal List<string> ReadBindingPackages { get; } = [];
 		internal Dictionary<string, int> FindWorkplacesCalls { get; } = [];
 		internal int SectionPlacementReads { get; private set; }
@@ -1043,13 +1440,47 @@ public sealed class WorkplacePlacementServiceTests {
 			return rowId;
 		}
 
+		/// <summary>
+		/// Seeds what the server's app creation ships for <c>My applications</c> in the target package: the workplace
+		/// binding and the System administrators grant on it, the grant's workplace read back as the display read
+		/// renders a lookup.
+		/// </summary>
+		internal Guid SeedMyApplicationsBindings() {
+			Guid grantId = Guid.NewGuid();
+			Grants.Add(new WorkplaceJunctionRecord(grantId, MyApplicationsId, SystemAdministratorsId));
+			Bindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
+				[MyApplicationsId] = new() { ["Id"] = MyApplicationsId.ToString(), ["Name"] = "My applications" }
+			});
+			Bindings[MyApplicationsGrantBindingName] = ("SysAdminUnitInWorkplace", new() {
+				[grantId] = new() {
+					["Id"] = grantId.ToString(),
+					["SysWorkplace"] = $"My applications ({MyApplicationsId})",
+					["SysAdminUnit"] = $"System administrators ({SystemAdministratorsId})"
+				}
+			});
+			return grantId;
+		}
+
+		internal const string MyApplicationsGrantBindingName = "SysAdminUnitInWorkplace_MyApps";
+
+		/// <summary>Seeds another section of the package placed in <c>My applications</c> and bound there.</summary>
+		internal Guid SeedOtherSectionInMyApplications() {
+			Guid rowId = Guid.NewGuid();
+			Placements.Add(new WorkplaceJunctionRecord(rowId, MyApplicationsId, Guid.NewGuid()));
+			Bindings["SysModuleInWorkplace_UsrInvoices"] = ("SysModuleInWorkplace", new() {
+				[rowId] = new() { ["Id"] = rowId.ToString(), ["SysWorkplace"] = $"My applications ({MyApplicationsId})" }
+			});
+			return rowId;
+		}
+
 		internal void RenameMyApplications(string name, bool withBinding = true) {
 			WorkplaceRecord myApps = GetWorkplace(MyApplicationsId);
 			Workplaces[Workplaces.IndexOf(myApps)] = myApps with { Name = name };
 			if (!withBinding) {
 				return;
 			}
-			Bindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
+			// Shipped by another app's package, the way every create-app package ships it.
+			OtherPackageBindings[WorkplacePlacementService.MyApplicationsBindingName] = ("SysWorkplace", new() {
 				[MyApplicationsId] = new() { ["Id"] = MyApplicationsId.ToString() }
 			});
 		}
@@ -1092,7 +1523,7 @@ public sealed class WorkplacePlacementServiceTests {
 		public AdminUnitRecord GetAdminUnit(Guid id) => AdminUnits.FirstOrDefault(a => a.Id == id);
 
 		public IReadOnlyList<string> FindPackagesShippingBinding(string bindingName) =>
-			Bindings.ContainsKey(bindingName) ? [OtherPackage] : [];
+			OtherPackageBindings.ContainsKey(bindingName) ? [OtherPackage] : [];
 
 		public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
 			ShippingRowLookups++;
@@ -1106,6 +1537,12 @@ public sealed class WorkplacePlacementServiceTests {
 
 		public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) =>
 			Bindings.Where(b => b.Value.Schema == entitySchemaName).Select(b => b.Key).ToList();
+
+		public BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName) =>
+			FailListOfSchemas.Contains(entitySchemaName)
+				? throw new InvalidOperationException(
+					$"The read of the package's {entitySchemaName} bindings answered success without 'rows'.")
+				: new(FindBindingNames(packageUId, entitySchemaName), IncompleteLists.GetValueOrDefault(entitySchemaName));
 
 		public DataBindingResolution ResolveBinding(CreateDataBindingDbOptions options) =>
 			throw new NotSupportedException();
@@ -1172,11 +1609,46 @@ public sealed class WorkplacePlacementServiceTests {
 		public void RemoveRow(RemoveDataBindingRowDbOptions options) =>
 			throw new AssertionException("The placement tool must never delete a row.");
 
-		public int? DeleteBinding(DeleteDataBindingDbOptions options) =>
-			throw new AssertionException("The placement tool must never delete a binding.");
+		public int? DeleteBinding(DeleteDataBindingDbOptions options) {
+			options.Environment.Should().Be(Environment, because: "every binding call targets the caller's environment");
+			options.PackageName.Should().Be(Package, because: "only the target package's own bindings may be dropped");
+			if (FailDeleteBinding) {
+				throw new InvalidOperationException($"Deleting {options.BindingName} failed.");
+			}
+			// Like the real call: the binding goes, the rows it bound stay in their tables.
+			int rows = Bindings[options.BindingName].Rows.Count;
+			Bindings.Remove(options.BindingName);
+			DeletedBindings.Add(options.BindingName);
+			return rows;
+		}
+
+		private static BoundBindingProjection ReadThroughTheRealReader(string bindingName, string answer) {
+			IApplicationClient client = Substitute.For<IApplicationClient>();
+			client.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+				.Returns(answer);
+			IServiceUrlBuilder urls = Substitute.For<IServiceUrlBuilder>();
+			urls.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/GetBoundSchemaData");
+			PackageDataBindingWriter reader = new(client, urls, Substitute.For<IPackageTargetResolver>(),
+				Substitute.For<IDataBindingSchemaClient>(), Substitute.For<IFileDesignModeStateReader>(),
+				Substitute.For<ILogger>());
+			List<IReadOnlyDictionary<string, string>> rows = reader.FetchBoundRows(Guid.NewGuid())
+				.Select(row => (IReadOnlyDictionary<string, string>)row.ToDictionary(pair => pair.Key,
+					pair => pair.Value?.ToString() ?? string.Empty))
+				.ToList();
+			return new BoundBindingProjection(bindingName, "SysModuleInWorkplace", Guid.NewGuid(), rows);
+		}
 
 		public BoundBindingProjection ReadBinding(ReadDataBindingDbOptions options) {
 			ReadBindingPackages.Add(options.PackageName);
+			int read = _readCounts[options.BindingName] = _readCounts.GetValueOrDefault(options.BindingName) + 1;
+			bool odd = read >= OddReadsFrom;
+			if (odd && SiteAnswers.TryGetValue(options.BindingName, out string answer)) {
+				return ReadThroughTheRealReader(options.BindingName, answer);
+			}
+			if (odd && string.Equals(options.BindingName, FailReadOfBinding, StringComparison.OrdinalIgnoreCase)) {
+				throw new InvalidOperationException(
+					$"Reading the rows of data binding {options.BindingName} (GetBoundSchemaData) failed: 'items' is an object.");
+			}
 			var binding = options.PackageName == OtherPackage && OtherPackageBindings.ContainsKey(options.BindingName)
 				? OtherPackageBindings[options.BindingName]
 				: Bindings[options.BindingName];
