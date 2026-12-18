@@ -18,6 +18,8 @@ entity. In addition, an untyped DBNull parameter is rejected by the PostgreSQL e
 before the UPDATE with `Specify data type for parameter ... with null value`.
 
 **What breaks if you ignore it** — Successful SQL returns normally but the completion
-update fails, leaving the diagnostic record permanently pending. Mocks of DBExecutor
-do not enforce provider parameter typing or table constraints; validate the installed
-entity on a real disposable database.
+update fails, leaving the diagnostic record permanently pending. Verify that the
+same log row reaches completion on both reader success and failure. Releasing the reader's
+executor before that update does not guarantee that the provider will accept the log values.
+DBExecutor mocks do not enforce provider parameter typing or table constraints. Validate
+the installed entity on a disposable database.

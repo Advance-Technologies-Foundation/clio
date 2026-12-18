@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net472</TargetFramework>
+        <TargetFrameworks>net472;net10.0</TargetFrameworks>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
@@ -13,17 +13,32 @@
         </PackageReference>
         <PackageReference Include="CreatioMock" VersionOverride="8.0.1.1996"/>
         <PackageReference Include="CreatioTestFramework" VersionOverride="8.0.3.1759"/>
+        <!-- Mono resolves these CreatioSDK dependencies during test fixture setup. -->
+        <PackageReference Include="Creatio.Metrics.Abstractions" />
+        <PackageReference Include="HtmlAgilityPack" />
+        <!-- ClioGate opts out of transitive pinning. Keep SqlClient's Azure dependencies on patched versions. -->
+        <PackageReference Include="Azure.Identity" />
         <PackageReference Include="FluentAssertions"  />
         <PackageReference Include="Microsoft.NET.Test.Sdk" VersionOverride="17.7.2"/>
         <PackageReference Include="NUnit" VersionOverride="3.14.0"/>
         <PackageReference Include="NUnit3TestAdapter" VersionOverride="4.5.0"/>
         <PackageReference Include="System.Configuration.ConfigurationManager" VersionOverride="8.0.0" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" VersionOverride="8.0.0" />
-        <PackageReference Include="System.Collections.Immutable" VersionOverride="8.0.0" />
         <PackageReference Include="Terrasoft.ServiceModel" VersionOverride="1.0.0" />
         <PackageReference Include="Terrasoft.ServiceModel.Primitives" VersionOverride="1.0.0">
             <Private>False</Private>
         </PackageReference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'net472'">
+        <PackageReference Include="System.Collections.Immutable" VersionOverride="8.0.0" />
+        <PackageReference Include="System.Text.Json" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+        <!-- BaseService.UserConnection loads the System.ServiceModel facade. -->
+        <PackageReference Include="System.ServiceModel.Primitives" />
+        <PackageReference Include="System.Security.Cryptography.Xml" />
     </ItemGroup>
 
     <ItemGroup>
