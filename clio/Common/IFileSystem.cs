@@ -224,7 +224,8 @@ namespace Clio.Common
 		/// <param name="source">The path of the source directory to copy from.</param>
 		/// <param name="destination">The path of the destination directory to copy to.</param>
 		/// <param name="overwrite">If true, overwrites existing files in the destination; otherwise, skips existing files.</param>
-		/// <param name="filter">A function that determines whether a file should be included in the copy operation. Returns true to include the file, false to exclude it.</param>
+		/// <param name="filter">Applied to the direct children of <paramref name="source"/> only: returns true to EXCLUDE
+		/// the file or subdirectory, false to copy it. A copied subdirectory is copied whole, unfiltered.</param>
 		public void CopyDirectoryWithFilter(string source, string destination, bool overwrite,
 			Func<string, bool> filter); 
 
