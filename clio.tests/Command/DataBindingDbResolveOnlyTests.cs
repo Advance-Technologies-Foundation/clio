@@ -577,7 +577,7 @@ internal sealed class DataBindingDbResolveOnlyTests : BaseClioModuleTests {
 		// Assert
 		string message = string.Join(" ", real.Output.Select(output => output.Value));
 		message.Should().Contain(
-			"--rows item #1 repeats a key. Send each key once: an item takes only 'values', which holds every column value, "
+			"--rows item #1 repeats a key. Send each key once. An item takes only 'values', which holds every column value, "
 			+ "and an optional 'localizations', for example [{\"values\":{\"Name\":\"Row\"}}]. Nothing was written.",
 			because: "the caller needs the rule and the shape, as the other row refusals give them");
 		message.Should().NotContain("An item with the same key", because: "runtime exception text means nothing to the caller")
