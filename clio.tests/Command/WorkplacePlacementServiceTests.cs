@@ -1363,6 +1363,209 @@ public sealed class WorkplacePlacementServiceTests {
 		_env.DeletedBindings.Should().BeEmpty(because: "zero DeleteBinding calls");
 	}
 
+	private Guid SeedRole(string name, params PackageBindingRecord[] boundIn) {
+		Guid id = Guid.NewGuid();
+		_env.AdminUnits.Add(new AdminUnitRecord(id, name));
+		_env.RoleBindings[id] = [.. boundIn];
+		return id;
+	}
+
+	private void AssertNothingWritten() {
+		_env.Workplaces.Should().ContainSingle(because: "only My applications exists, no workplace was created");
+		_env.Grants.Should().BeEmpty(because: "no grant may be written before every role is known to be bindable");
+		_env.CreatedBindings.Should().BeEmpty(because: "no binding may be created, not even an empty one");
+		_env.Upserts.Should().BeEmpty(because: "the refusal comes before the first write");
+	}
+
+	[Test]
+	[Description("Refuses before any write a role bound only in a package the target does not depend on, naming that package and the dependency fix.")]
+	public void Place_ShouldRefuseBeforeAnyWrite_WhenRoleIsBoundOnlyOutsideTheDependencies() {
+		// Arrange
+		Guid roleId = SeedRole("Sales enterprise managers", new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org"));
+
+		// Act
+		Action act = () => _sut.Place(Request(["Sales enterprise managers"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage($"Nothing was written*'Sales enterprise managers' ({roleId})*'SalesEnterprise'*add-package-dependency*",
+				because: "the caller needs the role, the package that binds it and the fix");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Refuses before any write a live-only role that no package binds, telling the caller to bind it first or grant it by hand.")]
+	public void Place_ShouldRefuseBeforeAnyWrite_WhenRoleIsBoundInNoPackage() {
+		// Arrange
+		SeedRole("Field sales");
+
+		// Act
+		Action act = () => _sut.Place(Request(["Field sales"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage("Nothing was written*'Field sales'*bound in no package*live-only by hand (workplaces-details)*",
+				because: "a live-only role cannot ship as a grant until the role itself is bound");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Names every unbindable role in one refusal and leaves out the bindable one.")]
+	public void Place_ShouldListEveryUnbindableRole_WhenSeveralCannotBeBound() {
+		// Arrange
+		SeedRole("Field sales");
+		SeedRole("Sales enterprise managers", new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org"));
+
+		// Act
+		Action act = () => _sut.Place(Request(["Field sales", "Sales managers", "Sales enterprise managers"]));
+
+		// Assert
+		InvalidOperationException error = act.Should().Throw<InvalidOperationException>().Which;
+		error.Message.Should().Contain("'Field sales'").And.Contain("'Sales enterprise managers'",
+			because: "one call reports every role to fix, not the first one only");
+		error.Message.Should().NotContain("'Sales managers'", because: "a role bound in a dependency is fine");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Grants and binds a role bound in a package the target reaches only through another dependency.")]
+	public void Place_ShouldGrantRole_WhenRoleIsBoundInATransitiveDependency() {
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Error.Should().BeNull(because: "CrtBase is reached through CrtOrder");
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted, because: "the role is bindable");
+		_env.BoundRow("SysAdminUnitInWorkplace_Orders", result.Roles.Single().GrantId).Should().NotBeNull(
+			because: "the grant ships with the package");
+		_env.RoleBindingLookups.Should().Be(1, because: "one lookup answers which packages bind the role");
+		result.Warnings.Should().BeEmpty(because: "bindability was verified");
+	}
+
+	[Test]
+	[Description("Grants a role the target package binds itself, with no dependency involved.")]
+	public void Place_ShouldGrantRole_WhenTheTargetPackageBindsTheRole() {
+		// Arrange
+		_env.Dependencies.Clear();
+		SeedRole("App users", new PackageBindingRecord(Package, "SysAdminUnit_AppUsers"));
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(["App users"]));
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted,
+			because: "a role bound in the target package itself is bindable");
+	}
+
+	[Test]
+	[Description("Does not check a role whose grant another package already ships, since the call does not bind it.")]
+	public void Place_ShouldNotCheckRole_WhenAnotherPackageShipsItsGrant() {
+		// Arrange
+		Guid workplace = _env.SeedWorkplace(WorkplaceName);
+		Guid roleId = SeedRole("Field sales");
+		Guid grantId = Guid.NewGuid();
+		_env.Grants.Add(new WorkplaceJunctionRecord(grantId, workplace, roleId));
+		_env.OtherPackageBindings["SysAdminUnitInWorkplace_Orders"] = ("SysAdminUnitInWorkplace", new() {
+			[grantId] = new() { ["Id"] = grantId.ToString() }
+		});
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(["Field sales"], remove: false));
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionAlreadyGranted,
+			because: "the grant exists and stays with the package that ships it");
+		result.Roles.Single().BindingName.Should().BeNull(because: "it is not bound into the target package");
+		_env.RoleBindingLookups.Should().Be(0, because: "a grant that is not bound needs no bindable role");
+	}
+
+	[Test]
+	[Description("Does not check a role whose grant the target package already binds, so a re-run never refuses it.")]
+	public void Place_ShouldNotCheckRole_WhenTheTargetPackageAlreadyBindsItsGrant() {
+		// Arrange
+		_sut.Place(Request());
+		_env.RoleBindings.Clear();
+		int lookupsBefore = _env.RoleBindingLookups;
+
+		// Act
+		WorkplacePlacementResult second = _sut.Place(Request());
+
+		// Assert
+		second.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionAlreadyGranted,
+			because: "the grant from the first run is already bound");
+		_env.RoleBindingLookups.Should().Be(lookupsBefore, because: "an already bound grant is not checked again");
+	}
+
+	[Test]
+	[Description("Goes on with a warning when the package dependencies cannot be read.")]
+	public void Place_ShouldGrantWithWarning_WhenTheDependenciesCannotBeRead() {
+		// Arrange
+		_env.FailDependencyRead = true;
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted,
+			because: "a failed read must not block a placement");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("could not be verified")
+				&& warning.Contains("'Sales managers'") && warning.Contains("Reading SysPackageDependency failed."),
+			because: "the caller learns that bindability was not checked and why");
+	}
+
+	[Test]
+	[Description("Goes on with a warning when the only binding of the role in the reach cannot be parsed or read.")]
+	public void Place_ShouldGrantWithWarning_WhenTheRoleBindingCannotBeRead() {
+		// Arrange
+		_env.RoleBindings[FakeEnvironment.SalesManagersId] =
+			[new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles", Unverified: true)];
+		_env.FailReadOfBinding = "SysAdminUnit_Roles";
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted,
+			because: "an unknown answer is no reason to refuse");
+		result.Warnings.Should().ContainSingle(warning => warning.Contains("could not be verified")
+				&& warning.Contains("SysAdminUnit_Roles"),
+			because: "the caller learns which binding could not be read");
+	}
+
+	[Test]
+	[Description("Reads an unparseable role binding on its own and grants the role when the binding holds it.")]
+	public void Place_ShouldGrantRole_WhenAnUnparseableBindingHoldsTheRole() {
+		// Arrange
+		_env.RoleBindings[FakeEnvironment.SalesManagersId] =
+			[new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles", Unverified: true)];
+		_env.RoleBindingRows["SysAdminUnit_Roles"] = [FakeEnvironment.SalesManagersId];
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request());
+
+		// Assert
+		result.Roles.Single().Action.Should().Be(WorkplacePlacementService.ActionGranted, because: "the read confirms the role");
+		result.Warnings.Should().BeEmpty(because: "the per-binding read settled it");
+		_env.ReadBindingPackages.Should().Contain(FakeEnvironment.BasePackage, because: "the binding was read on its own");
+	}
+
+	[Test]
+	[Description("Refuses a role whose only binding in the reach is unparseable and, read on its own, does not hold it.")]
+	public void Place_ShouldRefuseRole_WhenAnUnparseableBindingDoesNotHoldIt() {
+		// Arrange
+		_env.RoleBindings[FakeEnvironment.SalesManagersId] =
+			[new PackageBindingRecord(FakeEnvironment.BasePackage, "SysAdminUnit_Roles", Unverified: true)];
+		_env.RoleBindingRows["SysAdminUnit_Roles"] = [Guid.NewGuid()];
+
+		// Act
+		Action act = () => _sut.Place(Request());
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>().WithMessage("*'Sales managers'*bound in no package*",
+			because: "the read proves the reach does not bind the role");
+		AssertNothingWritten();
+	}
+
 	private sealed class FakeEnvironment : IWorkplaceRepository, IDataBindingDbService {
 
 		internal const string OtherPackage = "UsrOtherApp";
@@ -1379,6 +1582,28 @@ public sealed class WorkplacePlacementServiceTests {
 		internal List<WorkplaceJunctionRecord> Placements { get; } = [];
 		internal List<WorkplaceJunctionRecord> Grants { get; } = [];
 		internal List<AdminUnitRecord> AdminUnits { get; } = [new(SalesManagersId, "Sales managers")];
+
+		internal const string BasePackage = "CrtBase";
+
+		/// <summary>
+		/// Role id -> the packages that bind its <c>SysAdminUnit</c> row; the default roles are bound in the base
+		/// package, which the target package reaches only through <see cref="Dependencies"/>' middle package.
+		/// </summary>
+		internal Dictionary<Guid, List<PackageBindingRecord>> RoleBindings { get; } = new() {
+			[SalesManagersId] = [new PackageBindingRecord(BasePackage, "SysAdminUnit_Roles")],
+			[SystemAdministratorsId] = [new PackageBindingRecord(BasePackage, "SysAdminUnit_Roles")]
+		};
+
+		internal List<PackageDependencyRecord> Dependencies { get; } = [
+			new(Package, "CrtOrder"),
+			new("CrtOrder", BasePackage)
+		];
+
+		internal bool FailDependencyRead { get; set; }
+		internal int RoleBindingLookups { get; private set; }
+
+		/// <summary>Binding name -> the rows the per-binding read returns for an unparseable role binding.</summary>
+		internal Dictionary<string, List<Guid>> RoleBindingRows { get; } = new(StringComparer.OrdinalIgnoreCase);
 		internal Dictionary<string, (string Schema, Dictionary<Guid, Dictionary<string, string>> Rows)> Bindings { get; }
 			= new(StringComparer.OrdinalIgnoreCase);
 		internal Dictionary<string, (string Schema, Dictionary<Guid, Dictionary<string, string>> Rows)> OtherPackageBindings { get; }
@@ -1525,7 +1750,16 @@ public sealed class WorkplacePlacementServiceTests {
 		public IReadOnlyList<string> FindPackagesShippingBinding(string bindingName) =>
 			OtherPackageBindings.ContainsKey(bindingName) ? [OtherPackage] : [];
 
+		public IReadOnlyList<PackageDependencyRecord> FindPackageDependencies() =>
+			FailDependencyRead
+				? throw new InvalidOperationException("Reading SysPackageDependency failed.")
+				: Dependencies;
+
 		public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
+			if (entitySchemaName == WorkplacePlacementService.AdminUnitSchema) {
+				RoleBindingLookups++;
+				return RoleBindings.GetValueOrDefault(rowId) ?? [];
+			}
 			ShippingRowLookups++;
 			return Bindings.Where(b => b.Value.Schema == entitySchemaName && b.Value.Rows.ContainsKey(rowId))
 				.Select(b => new PackageBindingRecord(Package, b.Key))
@@ -1640,6 +1874,11 @@ public sealed class WorkplacePlacementServiceTests {
 
 		public BoundBindingProjection ReadBinding(ReadDataBindingDbOptions options) {
 			ReadBindingPackages.Add(options.PackageName);
+			if (RoleBindingRows.TryGetValue(options.BindingName, out List<Guid> roleRows)) {
+				return new BoundBindingProjection(options.BindingName, WorkplacePlacementService.AdminUnitSchema,
+					Guid.NewGuid(), roleRows.Select(id => (IReadOnlyDictionary<string, string>)
+						new Dictionary<string, string> { ["Id"] = id.ToString() }).ToList());
+			}
 			int read = _readCounts[options.BindingName] = _readCounts.GetValueOrDefault(options.BindingName) + 1;
 			bool odd = read >= OddReadsFrom;
 			if (odd && SiteAnswers.TryGetValue(options.BindingName, out string answer)) {

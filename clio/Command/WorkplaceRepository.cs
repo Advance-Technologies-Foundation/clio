@@ -57,6 +57,11 @@ public sealed record BindingNameList(IReadOnlyList<string> Names, string Incompl
 
 public sealed record PackageBindingRecord(string PackageName, string BindingName, bool Unverified = false);
 
+/// <summary>One direct package dependency (<c>SysPackageDependency</c> row).</summary>
+/// <param name="PackageName">The package that depends.</param>
+/// <param name="DependsOnPackageName">The package it depends on.</param>
+public sealed record PackageDependencyRecord(string PackageName, string DependsOnPackageName);
+
 /// <summary>
 /// Read-only access to the navigation workplace tables (<c>SysWorkplace</c>, <c>SysModuleInWorkplace</c>,
 /// <c>SysAdminUnitInWorkplace</c>) and the lookups they reference, for one environment.
@@ -115,6 +120,10 @@ public interface IWorkplaceRepository {
 	/// <see cref="PackageBindingRecord.Unverified"/> set, never dropped.
 	/// </summary>
 	IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId);
+
+	/// <summary>Reads every direct package dependency of the environment in one query.</summary>
+	/// <exception cref="InvalidOperationException">The read failed or may have missed rows.</exception>
+	IReadOnlyList<PackageDependencyRecord> FindPackageDependencies();
 }
 
 /// <inheritdoc />
@@ -262,6 +271,29 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 			.Distinct()
 			.ToArray();
 	}
+
+	/// <inheritdoc />
+	public IReadOnlyList<PackageDependencyRecord> FindPackageDependencies() {
+		List<Dictionary<string, JsonElement>> rows = Select("SysPackageDependency",
+			[
+				new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
+				new SelectQueryHelper.SelectQueryColumnDefinition("DependOnPackage.Name", "DependsOnPackageName")
+			],
+			[], DependencyReadLimit);
+		if (rows.Count >= DependencyReadLimit) {
+			throw new InvalidOperationException(
+				$"The read of SysPackageDependency returned {rows.Count} rows, its limit, so it may have missed some.");
+		}
+		return rows
+			.Select(row => new PackageDependencyRecord(ReadString(row, PackageNameAlias),
+				ReadString(row, "DependsOnPackageName")))
+			.Where(dependency => !string.IsNullOrWhiteSpace(dependency.PackageName)
+				&& !string.IsNullOrWhiteSpace(dependency.DependsOnPackageName))
+			.ToArray();
+	}
+
+	/// <summary>The row limit of <see cref="FindPackageDependencies"/>; a read that returns this many rows may have more.</summary>
+	internal const int DependencyReadLimit = 50000;
 
 	/// <summary>
 	/// Whether the bound data of a binding (<c>SysPackageSchemaData.Data</c>: <c>{"PackageData":[{"Row":[...]}]}</c>)
