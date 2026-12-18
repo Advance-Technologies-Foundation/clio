@@ -19,7 +19,7 @@ rebuilds them: `cliogate/**` is compiled and tested only by the TeamCity build
 `.github/workflows/build.yml` no longer watches those paths at all, and neither that build nor the
 nuget release workflow ever runs the `compress` step.
 
-**Why it is this way** — the gate targets `net472` against a specific CreatioSDK, so the archive is
+**Why it is this way** — the gate builds for `net472` and `netstandard2.0` against a specific CreatioSDK, so the archive is
 produced once on a developer machine rather than per CI run.
 
 **What breaks if you ignore it** — every edit under `cliogate/Files/cs/**` that does not also
@@ -36,6 +36,9 @@ control. When shipping changed behavior, advance the package version and Modifie
 in `descriptor.json`, and keep the build script's package version and InfoCommand in sync.
 The assembly version in `version.txt` is independent; do not change it merely to match
 the package version (see `BundledPackages.cs`).
+
+The test targets (`net472` and `net10.0`) are test hosts. Inspect both `Files/Bin` and
+`Files/Bin/netstandard` in each archive to check which assemblies actually ship.
 
 Compare the archive's file list with the previous one as well. `build.ps1` packs with `--skip-pdb`,
 because the build leaves `cliogate.pdb` and the SqlClient SNI `.pdb` files in `Files/Bin`. Without the
