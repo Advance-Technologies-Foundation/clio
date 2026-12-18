@@ -43,6 +43,9 @@ public sealed class ODataModelOutOfDateErrorTests {
 		detail.Should().Contain("submit the same sync-schemas batch again, unchanged and without run-again",
 			because: "the batch journal answers the same batch with its stored result and reads OData again; run-again "
 				+ "would apply it again");
+		detail.Should().Contain("answer confirmed the model, so sending the batch again changes nothing",
+			because: "a stored answer that confirmed the model reads nothing again, so the hint must not send the agent "
+				+ "back to the batch after such an answer");
 		detail.Should().NotContain("Edm.Stream", because: "the select names no binary column; that hint sent the agent the wrong way");
 		detail.Should().NotContain("Terrasoft.Configuration", because: "only validated identifiers leave the server text");
 	}

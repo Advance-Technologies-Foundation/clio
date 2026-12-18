@@ -623,7 +623,8 @@ SQL or manual UI on a perceived client timeout.
 batch goes on in clio; the same batch sent again within 24 h is not applied again but answers the stored
 result (`earlier-run`, saying when it ran), or `outcome-unknown` when that run stopped without one; `run-again: true` applies it again on purpose. Before it answers it checks over OData that the OData model serves the
 schemas and columns the batch names: for at most 90 s after a change, with one read on a re-submit
-that changed nothing; an entity it cannot confirm or cannot check is named in a top-level `warnings`
+that changed nothing; a stored result reads OData once more only for what it left not confirmed or
+unreachable; an entity it cannot confirm or cannot check is named in a top-level `warnings`
 entry (see `clio/docs/commands/sync-schemas.md`).
 
 ### 3. Entity, Lookup, And Schema Design

@@ -50,8 +50,12 @@ One part of a stored result is not replayed as stored: the OData model check. Wh
 more for those entities, requests one more `RunODataBuild` while the model is still stale, and answers
 `odata-model` and `warnings` from that read; `earlier-run` then adds "Its OData model was not
 confirmed, so this call read OData once more". This is the recovery the OData warning names (see
-[OData model check](#odata-model-check)). When that read outlives the response deadline, the stored
-answer is given as it is.
+[OData model check](#odata-model-check)). When that read cannot answer (it outlives the response
+deadline, another call holds the environment for more than 10 s, or the check itself fails), the stored
+answer is given as it is. The read is not written back to the record: every repeat within the 24 hours
+reads again and answers from its own read, so a later repeat can report an entity `unreachable` that an
+earlier repeat confirmed. A stored result whose OData model was confirmed reads nothing again, so
+sending the batch again after such an answer changes nothing.
 
 When the clio process that ran the batch stopped before it recorded a result (for example, the MCP
 server was restarted), the repeated call applies nothing and answers:

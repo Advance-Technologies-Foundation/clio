@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -445,10 +446,64 @@ public sealed class SchemaSyncODataModelTests {
 		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
 	}
 
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("APD-20112: a fault in the repeated read, whether the check cannot be resolved or the read throws, gives the stored answer as it is, so its 'not confirmed… To rebuild' warning is not replaced by a connection warning.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheRepeatedReadFaults(bool faultInResolve) {
+		// Arrange
+		if (faultInResolve) {
+			_resolver.Resolve<IODataModelFreshnessCheck>(Arg.Any<EnvironmentOptions>())
+				.Returns(_ => throw new InvalidOperationException("the environment is not registered"));
+		}
+		else {
+			_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+					Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+				.Returns(_ => throw new HttpRequestException("connection refused"));
+		}
+		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(stored.ODataModel),
+			because: "a read that faulted confirms nothing and makes nothing unreachable that the stored result did not say");
+		response.Warnings.Should().Equal(stored.Warnings,
+			because: "the stored warning carries the recovery; a connection warning would send the agent after credentials");
+		response.Success.Should().BeTrue(because: "the stored schema operations succeeded");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read gave an answer");
+	}
+
+	[Test]
+	[Description("APD-20112: a stored result that left an entity not confirmed and a column unverified stays not confirmed after a read that serves every column, because a read cannot confirm a same-name retype; the unverified entry is kept.")]
+	public async Task SchemaSync_ShouldKeepTheModelNotConfirmed_WhenTheStoredResultAlsoLeftAnUnverifiedColumn() {
+		// Arrange
+		SchemaSyncODataModel model = StoredModel(notConfirmed: [Vehicle()],
+			unverified: [new SchemaSyncODataEntity("UsrVehicle", ["UsrColor"])]);
+		SchemaSyncResponse stored = StoredResult(model);
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_checked.Should().ContainSingle(because: "the not-confirmed entity is read again");
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])],
+			because: "an unverified column is not read: a read of the old model selects it too");
+		response.ODataModel!.NotConfirmed.Should().BeNull(because: "the read served the columns it was asked for");
+		response.ODataModel.Unverified.Should().BeEquivalentTo(model.Unverified,
+			because: "the stored unverified column is still unverified");
+		response.ODataModel.Confirmed.Should().BeFalse(
+			because: "an unverified column keeps the model not confirmed, whatever the read served");
+	}
+
 	[Test]
 	[Description("APD-20112: when the repeated read outlives the response deadline (another call holds the environment, or the site is slow), the stored answer is given: it still says the model is not confirmed.")]
 	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheRepeatedReadOutlivesTheDeadline() {
 		// Arrange
+		const string tenant = "tenant-read-past-deadline";
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenant);
 		using ManualResetEventSlim readGate = new(false);
 		using ManualResetEventSlim readStarted = new(false);
 		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
@@ -466,10 +521,21 @@ public sealed class SchemaSyncODataModelTests {
 		// Act
 		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
 		readGate.Set();
+		bool lockFreedAfterTheRead = await Task.Run(() => {
+			object tenantLock = McpToolExecutionLock.GetLock(tenant);
+			bool entered = Monitor.TryEnter(tenantLock, TimeSpan.FromSeconds(10));
+			if (entered) {
+				Monitor.Exit(tenantLock);
+			}
+			return entered;
+		});
 
 		// Assert
 		readStarted.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue(
 			because: "the stored result left the model not confirmed, so the read must have started");
+		lockFreedAfterTheRead.Should().BeTrue(
+			because: "the abandoned read must release the tenant lock when it ends, or every later call to the "
+				+ "environment would wait for it");
 		response.InProgress.Should().BeNull(because: "the batch is not running; only the read is late");
 		response.ODataModel!.Confirmed.Should().BeFalse(because: "the late read's answer is not used");
 		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
@@ -648,10 +714,10 @@ public sealed class SchemaSyncODataModelTests {
 	private static SchemaSyncODataEntity Vehicle() => new("UsrVehicle", ["UsrRating", "UsrOwnerId"]);
 
 	private static SchemaSyncODataModel StoredModel(IReadOnlyList<SchemaSyncODataEntity> notConfirmed,
-		IReadOnlyList<SchemaSyncODataEntity>? unreachable = null) =>
+		IReadOnlyList<SchemaSyncODataEntity>? unreachable = null, IReadOnlyList<SchemaSyncODataEntity>? unverified = null) =>
 		new() {
 			Confirmed = false, Checked = ["UsrVehicle", "UsrOwner"], NotConfirmed = notConfirmed, Unreachable = unreachable,
-			BuildStatus = "unavailable", RebuildReRequested = true, WaitedSeconds = 90
+			Unverified = unverified, BuildStatus = "unavailable", RebuildReRequested = true, WaitedSeconds = 90
 		};
 
 	private static SchemaSyncResponse StoredResult(SchemaSyncODataModel model) =>

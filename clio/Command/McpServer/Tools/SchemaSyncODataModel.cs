@@ -349,7 +349,7 @@ internal static class SchemaSyncODataExpectations {
 		}
 		List<SchemaSyncODataEntity?> open = [.. stored.NotConfirmed ?? [], .. stored.Unreachable ?? []];
 		return open.TrueForAll(IsTrustedEntry)
-			? [.. open.Select(entity => new ODataModelExpectation(entity!.Entity, entity.Columns))]
+			? [.. open.Select(entity => new ODataModelExpectation(entity.Entity, entity.Columns))]
 			: [];
 	}
 
