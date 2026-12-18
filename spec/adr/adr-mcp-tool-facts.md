@@ -78,10 +78,33 @@ for one value of one argument: an `action` of a composite tool, or a flag such a
 `effect`; a field it leaves out takes the tool's value, and the published entry carries every field resolved.
 `when-absent: true` marks the value a call gets when it leaves the argument out.
 
-A host matches an entry when the call's arguments carry `argument` with `value` (compared case-insensitively; a
-boolean as `true`/`false`), or leave `argument` out and the entry is `when-absent`. The argument is named as the
-caller writes it: inside `args` for a tool whose arguments are one args record. When several entries match, the
-host takes the widest value of each fact among them. When none matches, the tool's facts apply.
+Entries count only when the call's arguments are the ones the tool's input schema lists: each spelled exactly like
+that, sent once, and where the schema puts it (inside `args` for a tool whose arguments are one args record; for a call
+through `clio-run`, directly in `clio-run`'s `args`). With any other name or place, no entry counts, `when-absent` ones
+included, and the tool's facts apply. The rule is strict because clio binds such a call in different ways:
+
+- a member of an args record binds in any letter case, and `McpToolErrorFilter` wraps a call that sends no `args`, so
+  `odata-delete` with `Confirm: true` deletes;
+- a separate parameter binds only by its exact name and anything else is dropped without an error, so
+  `link-from-repository-by-environment` with `DryRun: true`, or with `dryRun` inside `args`, links for real.
+
+A host that follows the rule needs to know neither.
+
+An entry matches when the call carries `argument` with `value` (compared case-insensitively; a boolean as
+`true`/`false`), or leaves `argument` out and the entry is `when-absent`. When none matches, the tool's facts apply.
+When several match and one or more of them is a `read`, the call is a read and only the `read` entries count; otherwise
+all of them count. Among the entries that count, the host takes the widest value of each fact.
+
+A `read` entry therefore says more than the others: with this value the call writes nothing, whatever other arguments
+of the schema it sends. This is a published promise that later versions keep, so once the names are checked, one
+matching `read` entry is enough to clear a call. A value that writes nothing only together with another argument gets
+no `read` entry; when a tool changes so that a value can write, its entry goes.
+Declare one only where the command returns on the value before any write, or asks the site only to validate
+(the dynamic-case tools' `dry-run`). The one exception is `test-web-service-method` without `user-confirmed`: it still
+sends a GET to the external service, which the owner accepted (`adr-eng-105475-soap-web-service.md` D14).
+`McpToolFactsRuleTests` lists each `read` entry that has a wider entry on another argument beside it, so a new pair is
+reviewed. Up to 8.1.0.173 the rule was the widest of all matching entries; that made `set-object-rights` with
+`preview: true` a change, because the arguments it leaves out match too.
 
 Because an entry can only narrow, a host that ignores `by-argument` is never less careful than one that reads it.
 
@@ -132,7 +155,16 @@ every discovery call. A host asks for them once.
 
 - has no catalog entry, or an entry that leaves a field out or misspells a value; and the catalog has no entry
   for a tool clio does not serve;
-- has `readOnlyHint = true` but an effect other than `read`, or is a `destroy` with `destructiveHint = false`;
+- has `readOnlyHint = true` but an effect other than `read` or a host path it may write, or is a `destroy` with
+  `destructiveHint = false`;
+- has `readOnlyHint = false` while its facts say it only reads and writes no host path, unless it is one of the
+  named tools that hand out or drop a credential (`get-identity-assertion`, `get-browser-session`,
+  `clear-browser-session`), each listed with its reason (D9);
+- takes `confirm-value-rename` (a confirmed rename of a lookup value every record shares) with `destructiveHint = false`,
+  unless it is listed in `ConfirmedLiveOverwrites` with its reason (D9); a listed tool that no longer takes the
+  argument, is not a `change` or is marked destructive fails too;
+- leaves any of the four MCP hints unset: an absent hint is MCP's default, not a statement clio made. The values of
+  `idempotentHint` and `openWorldHint`, and `destructiveHint` on a `change`, are reviewed, not tested (D9);
 - is a `read` that rebuilds the environment or changes connections (at tool level or in an entry);
 - has an argument entry on an argument it does not take, a duplicate entry, two `when-absent` values for one
   argument, or an entry wider than the tool;
@@ -225,6 +257,40 @@ declaration names an argument the tool does not take, is made twice or both ways
 misspells its `kind` or `access`, or names an alternative other than `name` or `url`; and when a `not-host-paths`
 entry gives no `why`. The name pattern only catches a new look-alike. A path under another name (`logo`, `repo`,
 `name`) is found by reading the code, as all of them were: 85 host paths on 66 tools, 10 look-alikes.
+
+### D9. The MCP hints follow the facts; the facts are the mark for acting on this machine
+
+clio publishes the standard MCP hints on every tool, and its own facts; a host that runs clio for an agent reads both
+from the clio it pins, and keeps any name table of its own only as a cross-check. The MCP specification calls every hint a hint, to be trusted only from a trusted server: a host that
+pins clio trusts it.
+
+- **`readOnlyHint`** is MCP's "does not modify its environment": `true` exactly when the facts say `read` and no host
+  path may be written. A `get-...-to-file` tool, a `read` that writes the file its call names, is `false`. Three tools
+  are `false` though their facts say they only read: each hands out or drops a credential, which the facts do not count
+  (clio's own caches are not an effect): `get-identity-assertion` issues a signed assertion, `get-browser-session` signs
+  in and keeps the cookies, `clear-browser-session` deletes them. For these three the hint is the only signal: the
+  facts carry no credential field.
+- **`destructiveHint`** is clio's `(D)`: `true` for every `destroy`, and for a `change` that overwrites or replaces what
+  is on the environment (`update-page`, `sync-pages`); `false` for a `change` that only adds there (`odata-create`,
+  `create-schema`), and for a tool whose only overwrites are the files its call names or clio's connections
+  (`build-theme`, a `read` that rewrites its output folder; `reg-web-app`, a `change` that updates a registered
+  environment): those are in `host-paths` and `connections`.
+  It cannot tell a create from a delete; `effect` can.
+  One named exception: `modify-dynamic-case-as-new-version` adds an inactive case version and stays `false`, although
+  a confirmed stage value rename (`confirm-value-rename`) renames a lookup value for every record at once. The hint is
+  static, so `true` would put every call behind destructive consent, the dry run and the common add-only write
+  included, for an overwrite that the server refuses without the confirmation and that the description and the guide
+  say to confirm only after the user's yes (ENG-106400, owner's decision). `modify-business-process-as-new-version`
+  follows the same reasoning for a `setTracing` operation beside real edits, which switches tracing for the whole
+  family at once. The coverage test (D6) keeps the exception listed and true.
+- **`idempotentHint`** and **`openWorldHint`** are stated on every tool. clio reads a Creatio environment as a closed
+  domain (`openWorldHint=false`), and a tool that reaches outside clio and its environments as an open one, for example
+  a download or a fetch (`install-toolkit`, `update-knowledge`), a font probe (`build-theme`, `create-theme`), a web
+  service (`read-wsdl`, `test-web-service-method`), telemetry, and `clio-run`, which runs any tool.
+- **Reaching the machine** is in the facts: `scope: machine` for a call that reaches installed software, services,
+  local Creatio instances or clio itself (a read included; `effect` says whether it changes anything), and `host-paths` for the arguments that name a file or folder there, with the
+  access. A host reads them from `_meta["clio/facts"]` and `get-tool-contract` `detail=facts` (D3); no second mark is
+  added, so the two cannot disagree.
 
 ## Alternatives considered
 

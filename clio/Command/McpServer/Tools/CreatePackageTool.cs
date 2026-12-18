@@ -47,7 +47,7 @@ public sealed class CreatePackageTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("""
-				 Creates a new, empty, editable Creatio package.
+				 Creates an empty, editable package.
 				 It is the same operation as "Create package" in the Configuration section (PackageService.svc).
 				 Use it when the user asks for a separate package (for example to hold a migration's output
 				 or to extend out-of-the-box functionality); page and schema writes already resolve their own
@@ -65,7 +65,7 @@ public sealed class CreatePackageTool(
 				 exists but a later step failed, and error says which (dependencies not applied: add them with
 				 add-package-dependency; readback failed: check it with list-packages); null means the create
 				 request failed in transport and the outcome is unknown: check list-packages before retrying.
-				 Returns package-uid, package-name, maintainer, description, dependencies, install-type and
+				 Returns package-uid, package-name, maintainer, description, dependencies, install-type, type and
 				 editable. Not idempotent: a second call with the same name is refused as a duplicate.
 				 """)]
 	public CreatePackageResponse CreatePackage(

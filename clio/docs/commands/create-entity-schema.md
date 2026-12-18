@@ -147,6 +147,10 @@ clio create-entity-schema -e dev --package Custom --name UsrExternalVehicle --ti
 
 ## Notes
 
+- A new column's value is copied when a user copies a record, as in Creatio. Send
+"cloneable": false in the column JSON to switch that off. An auto-numbered column
+(default source Sequence) is not copied unless the JSON says "cloneable": true, and
+the primary key never is.
 - A schema name is required; a call without one fails before anything is
 sent to the server
 - An explicit --is-db-view requires designer readback. If it returns HTML,
@@ -167,7 +171,7 @@ schema is saved, naming the parent. Set "override": true on a JSON column
 to redirect that inherited Lookup to reference-schema-name instead of adding
 a column; the column stays inherited. An override may set only
 reference-schema-name (required) and title/caption/title-localizations; type,
-required, defaults and masked are refused. The parent must be virtual (for
+required, defaults, masked and cloneable are refused. The parent must be virtual (for
 example BaseItemInFolder), the schema must not replace its parent (no
 --extend-parent), and the target must be a non-virtual schema that inherits
 from the column's reference in the parent schema (for example ContactFolder, which
@@ -194,7 +198,10 @@ value-source can be Guid, enum alias (for example CurrentDateTime), or caption
 (for example Current Time and Date); values are normalized to Guid before save
 - For default-value-config source=Settings:
 value-source can be setting code, setting name, or setting id; values are
-normalized to setting code before save
+normalized to setting code before save. Decimal and currency columns of any
+precision accept Float (decimal) and Money (currency) settings, text columns
+except SecureText also accept Text settings, and other columns need a setting
+of their own type
 - For default-value-config source=Sequence (text columns only):
 set the static prefix via sequence-prefix (e.g. LN-) or a value mask
 ending with {0} (e.g. LN-{0} produces LN-00001), not both; masks with

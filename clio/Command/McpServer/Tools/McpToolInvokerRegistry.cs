@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Clio.Command.McpServer.Tools;
@@ -133,10 +137,7 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 		Type[] enabledToolTypes = McpFeatureToggleFilter.GetEnabledTypes(
 			assembly, typeof(McpServerToolTypeAttribute), featureToggleService.IsEnabled);
 
-		McpServerToolCreateOptions createOptions = new() {
-			Services = serviceProvider,
-			SerializerOptions = serializerOptions
-		};
+		McpServerToolCreateOptions createOptions = CreateToolOptions(serviceProvider, serializerOptions);
 
 		foreach (Type toolType in enabledToolTypes) {
 			foreach (MethodInfo method in EnumerateToolMethods(toolType)) {
@@ -171,7 +172,7 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 	// Static tool methods need no target; instance methods are constructed per call from the request's
 	// service provider (falling back to the registry's root provider), exactly as the SDK's WithTools
 	// registration does, so the tool runs against the correct per-call DI graph.
-	private static McpServerTool CreateTool(
+	internal static McpServerTool CreateTool(
 		MethodInfo method,
 		Type toolType,
 		IServiceProvider rootProvider,
@@ -186,7 +187,43 @@ public sealed class McpToolInvokerRegistry : IMcpToolInvokerRegistry {
 			createOptions);
 	}
 
-	private static IEnumerable<MethodInfo> EnumerateToolMethods(Type toolType) {
+	/// <summary>
+	/// The options every registry tool is created with. The SDK keeps the arguments it supplies itself out of the input
+	/// schema through a table keyed by <see cref="ParameterInfo"/> object, then builds the schema from a second
+	/// <see cref="MethodInfo.GetParameters"/> call. The runtime fills a method's parameter cache without a lock, so two
+	/// threads reading it for the first time together can get different objects, and the table then misses:
+	/// <c>server</c> and <c>requestContext</c> appeared as caller arguments. The schema filter here decides by type, which
+	/// does not depend on which objects a thread got.
+	/// </summary>
+	/// <param name="serviceProvider">The provider tools are resolved from.</param>
+	/// <param name="serializerOptions">Serializer options governing tool argument marshalling.</param>
+	/// <returns>The create options.</returns>
+	internal static McpServerToolCreateOptions CreateToolOptions(
+		IServiceProvider serviceProvider,
+		JsonSerializerOptions serializerOptions) {
+		IServiceProviderIsService services = serviceProvider.GetService<IServiceProviderIsService>();
+		return new() {
+			Services = serviceProvider,
+			SerializerOptions = serializerOptions,
+			SchemaCreateOptions = new AIJsonSchemaCreateOptions {
+				IncludeParameter = parameter => !IsSuppliedByHost(parameter, services)
+			}
+		};
+	}
+
+	// The same rule as the SDK's parameter binding (AIFunctionMcpServerTool, ModelContextProtocol 2.2.0): the request's own
+	// services, a registered service, or a keyed service.
+	private static bool IsSuppliedByHost(ParameterInfo parameter, IServiceProviderIsService services) {
+		Type type = parameter.ParameterType;
+		return type == typeof(global::ModelContextProtocol.Server.McpServer)
+			|| type == typeof(RequestContext<CallToolRequestParams>)
+			|| type == typeof(IProgress<ProgressNotificationValue>)
+			|| type == typeof(ClaimsPrincipal)
+			|| services?.IsService(type) == true
+			|| parameter.IsDefined(typeof(FromKeyedServicesAttribute), inherit: false);
+	}
+
+	internal static IEnumerable<MethodInfo> EnumerateToolMethods(Type toolType) {
 		// Sonar S3011: BindingFlags.NonPublic is a deliberate, required accessibility bypass — NOT a leak.
 		// This registry must enumerate EXACTLY the [McpServerTool] methods the SDK's own
 		// WithTools(IEnumerable<Type>) registers, otherwise a tool reachable via tools/call would be

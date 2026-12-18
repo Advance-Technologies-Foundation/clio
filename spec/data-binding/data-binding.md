@@ -72,7 +72,8 @@ Every column in the entity schema is represented as an object in the "Columns" a
 ```
 
 - ColumnUId maps 1 to 1 from json payload.
-- "IsForceUpdate": false, Always use false
+- "IsForceUpdate": false by default. It is true only for the columns named in `--force-update-columns`, or kept from
+  the descriptor being regenerated; a key column is never force-updated.
 - "IsKey": true, maps to "primaryColumnUId" in json payload,
 - ColumnName": "Id", maps to "name" in json payload.
 - DataTypeValueUId maps to "dataValueType" in json payload, you can
@@ -675,7 +676,8 @@ When you see "primaryColumnUId" then it maps to "IsKey": true, otherwise assume 
 
 
 - ColumnUId maps 1 to 1 from json payload.
-- "IsForceUpdate": false, Always use false
+- "IsForceUpdate": false by default. It is true only for the columns named in `--force-update-columns`, or kept from
+  the descriptor being regenerated; a key column is never force-updated.
 - ColumnName": "IsPersonal", maps to "name" in json payload.
 
 

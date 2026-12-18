@@ -488,7 +488,151 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		///     <c>{"request":{...}}</c> (WCF <c>BodyStyle = Wrapped</c>) and the answer is wrapped under
 		///     <c>ModifyCaseResult</c>; <c>validateOnly: true</c> plans without writing.
 		/// </summary>
-		ModifyCase = 130
+		ModifyCase = 130,
+
+		/// <summary>
+		///     Changes a dynamic case (DCM) as a NEW, inactive version of it via the ProcessDesignService package: the
+		///     family's active member is copied, the change is applied to the copy, and the copy is saved. The body is
+		///     <c>{"request":{...}}</c> (WCF <c>BodyStyle = Wrapped</c>) and the answer is wrapped under
+		///     <c>ModifyCaseAsNewVersionResult</c>; <c>validateOnly: true</c> plans without writing.
+		/// </summary>
+		ModifyCaseAsNewVersion = 131,
+
+		/// <summary>
+		///     Makes one member of a dynamic case's version family the active one via the ProcessDesignService package.
+		///     The body is <c>{"request":{...}}</c> (WCF <c>BodyStyle = Wrapped</c>) and the answer is wrapped under
+		///     <c>SetActiveCaseVersionResult</c>; <c>validateOnly: true</c> plans without writing.
+		/// </summary>
+		SetActiveCaseVersion = 132,
+
+		/// <summary>
+		///     Reads the security-events state of one SSO provider, by code, from the SsoSecurityEvents package
+		///     (Creatio 10.2+). Answers with the feature off too (<c>reason</c> <c>FeatureOff</c>).
+		/// </summary>
+		SsoSecurityEventsGetProviderState = 133,
+
+		/// <summary>
+		///     Turns security events on for one SSO provider, by code, as an operation: the site's card then says
+		///     the change came from Creatio support. Creates or reconciles the provider's stream.
+		/// </summary>
+		SsoSecurityEventsEnableEvents = 134,
+
+		/// <summary>
+		///     Turns security events off for one SSO provider, by code, as an operation, and disables the site's own
+		///     stream at the provider.
+		/// </summary>
+		SsoSecurityEventsDisableEvents = 135,
+
+		/// <summary>
+		///     Asks the provider for a verification event and optionally waits for it on the server (at most 60 s).
+		/// </summary>
+		SsoSecurityEventsSendTestEvent = 136,
+
+		/// <summary>
+		///     Stores a new site address for one SSO provider and optionally moves the site's own stream to it.
+		/// </summary>
+		SsoSecurityEventsSetSiteAddress = 137,
+
+		/// <summary>
+		///     Creates an SSO provider, or updates an existing one in place (same row id), by code.
+		/// </summary>
+		SsoSecurityEventsUpsertProvider = 138,
+
+		/// <summary>
+		///     Removes an SSO provider by code: its own stream at the provider first, unless the call is local only.
+		/// </summary>
+		SsoSecurityEventsRemoveProvider = 139,
+
+		/// <summary>
+		///     Lists the packages of an installed application (ApplicationPackagesService GetApplicationPackages).
+		/// </summary>
+		GetApplicationPackages = 140,
+
+		/// <summary>
+		///     Reads an entity schema by UId as the designer composes it (EntitySchemaDesignerService GetSchema);
+		///     with <c>useFullHierarchy</c> it is composed over every installed package, as the runtime sees it.
+		/// </summary>
+		GetEntitySchemaDesignSchema = 141,
+
+		/// <summary>
+		///     Uploads the .docx template of an MS Word printable (WordReporting <c>WordReportingDesignService</c>
+		///     <c>UploadReportTemplate</c>). The raw body is the file; with a <c>Content-Range</c> header the service reads
+		///     <c>reportId</c> and the file-upload parameters from the query string. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildUploadTemplateUrl"/>.
+		/// </summary>
+		UploadPrintableTemplate = 142,
+
+		/// <summary>
+		///     Base path of the .docx template download of an MS Word printable (WordReporting
+		///     <c>WordReportingDesignService</c> <c>DownloadReportTemplate/{reportId}</c>, a GET). Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildDownloadTemplateUrl"/>.
+		/// </summary>
+		DownloadPrintableTemplate = 143,
+
+		/// <summary>
+		///     Generates a report into the session (CrtNUI <c>ReportService</c> <c>CreateReport</c>, wrapped JSON). The
+		///     answer is the report key <c>ReportCacheKey_&lt;guid&gt;</c>, valid only in the same session.
+		/// </summary>
+		CreatePrintableReport = 144,
+
+		/// <summary>
+		///     Base path of the report download (CrtNUI <c>ReportService</c> <c>GetReportFile/{key}</c>, a GET). The read
+		///     consumes the key, so it is never retried. Build the URL with
+		///     <see cref="PrintableServiceRoutes.BuildGetReportFileUrl"/>.
+		/// </summary>
+		GetPrintableReportFile = 145,
+
+		/// <summary>
+		///     Rewrites the definition of an existing system setting (<c>UpdateSysSettingRequest</c>): name, code,
+		///     description, value type, reference schema and the three flags. Every column is written from the body,
+		///     so an omitted field is reset; the caller sends the full stored definition. Answers
+		///     <c>rowsAffected</c> 1 on success and 0 for an unknown id or a save that did not happen, with
+		///     <c>success: true</c> in both cases. Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		UpdateSysSettingDefinition = 146,
+
+		/// <summary>
+		///     Deletes system settings by id (<c>DeleteSysSettingRequest</c>, body <c>primaryColumnValues</c>). The
+		///     platform removes the definition, every value row and the access rights, and answers
+		///     <c>rowsAffected</c> with <c>success: true</c> whatever it deleted; a caller without
+		///     <c>CanManageSysSettings</c> gets 403 with <c>responseStatus.ErrorCode</c> <c>SecurityException</c>.
+		///     Never replayed: a second send of a delete that was committed answers <c>rowsAffected</c> 0.
+		/// </summary>
+		DeleteSysSetting = 147,
+
+		/// <summary>
+		///     Expires the system setting caches (definitions, values, admin units, rights) without changing data
+		///     (<c>ClearSysSettingsCacheRequest</c>, empty body). Requires <c>CanManageSysSettings</c>.
+		/// </summary>
+		ClearSysSettingsCache = 148,
+
+		/// <summary>
+		///     Starts a new Creatio.ai Sub-agent in a package (<c>CopilotIntentSchemaDesignerService.CreateNewSchema</c>):
+		///     answers an unsaved design schema with defaults and writes the schema's default operation rights at once,
+		///     before anything is saved. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentCreateNewSchema = 149,
+
+		/// <summary>
+		///     Reads a Creatio.ai Sub-agent as the designer edits it (<c>CopilotIntentSchemaDesignerService.GetSchema</c>).
+		///     For a Sub-agent in a foreign package it answers a new, unsaved replacement in the current package and
+		///     writes default rights for its UId. Requires <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentGetSchema = 150,
+
+		/// <summary>
+		///     Saves a whole Creatio.ai Sub-agent (<c>CopilotIntentSchemaDesignerService.SaveSchema</c>). Every member is
+		///     written from the body, so an omitted one is reset (mode to Chat, parameters removed). Requires
+		///     <c>CanManageSolution</c>.
+		/// </summary>
+		CopilotIntentSaveSchema = 151,
+
+		/// <summary>
+		///     The Call Creatio.ai element's Sub-agent list
+		///     (<c>CopilotIntentSchemaDesignerService.GetActiveApiCopilotIntentSchemas</c>): Workflows-mode Sub-agents the
+		///     user can select, keyed by caption. Fails for every user while two of them share a caption.
+		/// </summary>
+		CopilotIntentGetActiveApiSchemas = 152
 
 	}
 
@@ -594,8 +738,19 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.BuildCase, "/rest/ProcessDesignService/BuildCase"},
 		{KnownRoute.DescribeCase, "/rest/ProcessDesignService/DescribeCase"},
 		{KnownRoute.ModifyCase, "/rest/ProcessDesignService/ModifyCase"},
+		{KnownRoute.ModifyCaseAsNewVersion, "/rest/ProcessDesignService/ModifyCaseAsNewVersion"},
+		{KnownRoute.SetActiveCaseVersion, "/rest/ProcessDesignService/SetActiveCaseVersion"},
+		{KnownRoute.SsoSecurityEventsGetProviderState, "/rest/SsoSecurityEventsSettingsService/GetProviderState"},
+		{KnownRoute.SsoSecurityEventsEnableEvents, "/rest/SsoSecurityEventsSettingsService/EnableEvents"},
+		{KnownRoute.SsoSecurityEventsDisableEvents, "/rest/SsoSecurityEventsSettingsService/DisableEvents"},
+		{KnownRoute.SsoSecurityEventsSendTestEvent, "/rest/SsoSecurityEventsSettingsService/SendTestEvent"},
+		{KnownRoute.SsoSecurityEventsSetSiteAddress, "/rest/SsoSecurityEventsSettingsService/SetSiteAddress"},
+		{KnownRoute.SsoSecurityEventsUpsertProvider, "/rest/SsoSecurityEventsSettingsService/UpsertProvider"},
+		{KnownRoute.SsoSecurityEventsRemoveProvider, "/rest/SsoSecurityEventsSettingsService/RemoveProvider"},
 		{KnownRoute.CreatePackage, "ServiceModel/PackageService.svc/CreatePackage"},
 		{KnownRoute.CreatePackageInApp, "ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp"},
+		{KnownRoute.GetApplicationPackages, "ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages"},
+		{KnownRoute.GetEntitySchemaDesignSchema, "ServiceModel/EntitySchemaDesignerService.svc/GetSchema"},
 		{KnownRoute.GetConfigurationData, "/rest/ConfigurationDataService/GetData"},
 		{KnownRoute.LastCompilationResult, "api/ConfigurationStatus/GetLastCompilationResult"},
 		{KnownRoute.GetAvailableThemes, "ServiceModel/ThemeService.svc/GetAvailableThemes"},
@@ -632,6 +787,17 @@ public class ServiceUrlBuilder : IServiceUrlBuilder
 		{KnownRoute.DesignReady, "api/Probes/DesignReady"},
 		{KnownRoute.CancelProcessExecution, "ServiceModel/ProcessEngineService.svc/CancelExecution"},
 		{KnownRoute.GetEntityConnections, "/rest/EntityConnectionsService/GetConnections"},
+		{KnownRoute.UploadPrintableTemplate, "/rest/WordReportingDesignService/UploadReportTemplate"},
+		{KnownRoute.DownloadPrintableTemplate, "/rest/WordReportingDesignService/DownloadReportTemplate"},
+		{KnownRoute.CreatePrintableReport, "/rest/ReportService/CreateReport"},
+		{KnownRoute.GetPrintableReportFile, "/rest/ReportService/GetReportFile"},
+		{KnownRoute.UpdateSysSettingDefinition, "DataService/json/SyncReply/UpdateSysSettingRequest"},
+		{KnownRoute.DeleteSysSetting, "DataService/json/SyncReply/DeleteSysSettingRequest"},
+		{KnownRoute.ClearSysSettingsCache, "DataService/json/SyncReply/ClearSysSettingsCacheRequest"},
+		{KnownRoute.CopilotIntentCreateNewSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema"},
+		{KnownRoute.CopilotIntentGetSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema"},
+		{KnownRoute.CopilotIntentSaveSchema, "ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema"},
+		{KnownRoute.CopilotIntentGetActiveApiSchemas, "ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas"},
 	};
 
 	private EnvironmentSettings _environmentSettings;

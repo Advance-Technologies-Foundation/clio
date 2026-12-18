@@ -29,6 +29,8 @@ public static class CreateBusinessProcessPrompt {
 		 configure them, and except the three Process file tasks (`ObjectFileProcessingUserTask`,
 		 `ReportFileProcessingUserTask`, `ProcessFileProcessingUserTask`), which are built as a `fileProcessing` element;
 		 and except `WebServiceUserTask` (Call web service), which is built as a `webService` element;
+		 and except `SendChatMessageUserTask` (Send chat message), which is built as a `sendChatMessage` element;
+		 and except `ExecuteIntentUserTask` (Call Creatio.ai), which is built as a `callCreatioAi` element;
 		 (2) read `get-guidance name=process-modeling` for the full descriptor contract — element types, flows,
 		 parameters (incl. `typeFromElement` to copy an element parameter's exact type, and a constant `value`
 		 default), the `mappings` target/source contract (including `sourceColumn`, which takes ONE column of a
@@ -49,6 +51,11 @@ public static class CreateBusinessProcessPrompt {
 		 (`get-guidance name=process-multi-start`). Branches `mergeFrom` cannot merge - signal starts on different
 		 objects, a timer or message start, gateway branches after one start - each set the shared parameter with a
 		 `formulaTask` whose `formula.resultProcessParameter` names it (`get-guidance name=process-parameters`).
+		 To run the process on a schedule (once, or every so many minutes, hours, days or months, on weekdays, yearly,
+		 or by a Quartz cron), use a `timerStart` element with its `timer` block; the server builds the cron the
+		 designer stores, refuses a schedule that never fires, and says after the save whether the platform
+		 scheduled it. Several `timerStart`s, or one beside a Simple start, are allowed. A timer runs the process
+		 unattended on its schedule: save one only after the user confirms that schedule.
 		 To send an email, add a `sendEmail`
 		 element with an `email` block — `mode` (auto/manual), `sender`, `to`/`cc`/`bcc` recipients, `subject`, the
 		 message as EITHER an HTML custom-message `body` (`bodyFormat` `html` only) OR an existing email `template`
@@ -130,6 +137,32 @@ public static class CreateBusinessProcessPrompt {
 		 with item mappings. An unknown service or method is refused with the list to choose from; a service
 		 that is not registered cannot be called from here - tell the user to register it in Studio > Web
 		 services. Read `get-guidance name=process-web-service` before writing it - that guide owns the block.
+		 To send a chat message to a contact through a chat channel (OmnichannelMessaging), add a `sendChatMessage`
+		 element with a `chatMessage` block (`from` the channel, `to` ONE contact, `messageSource` with `template`
+		 (a message template of type "Chat template") or `message` (plain text), `ignoreErrors`, `columnValues` on
+		 the created chat) - not a generic `userTask` naming `SendChatMessageUserTask`, which is refused. A
+		 personalised text is a formula mapped onto the element's `Message` (a constant text goes in `message`, never in
+		 a raw mapping); read `SendStatus` and
+		 `SendStatusDetails` like any element output. Read `get-guidance name=process-send-chat-message` before
+		 writing it - that guide owns the block.
+		 To call a Creatio.ai Sub-agent (the designer's "Call Creatio.ai" element, CrtCopilot), add a `callCreatioAi`
+		 element with a `creatioAi` block (`agent` - the Sub-agent's code or caption - or `agentUId`, and `files`, the
+		 files handed to it) - not a generic `userTask` naming `ExecuteIntentUserTask`, which is refused. Only a
+		 Sub-agent of type Skill whose "Where to use" is Workflows and that is Active (or In development, for a user who may
+		 develop AI skills) can be called; an unknown one is refused with the
+		 candidates. The element's parameters come from the Sub-agent: bind its inputs with `mappings` onto the
+		 element, read its outputs and the fixed ones (`ResponseText`, `ExecutionStatus`, `ErrorMessage`, ...) like
+		 any element output, and branch on its status with `flows[].results` naming the status codes
+		 (`ExecutedSuccessfully`, `FailedToExecute`, ...). Read `get-guidance name=process-call-creatio-ai` before
+		 writing it - that guide owns the block.
+		 To pause or signal in the middle of a flow, add an intermediate event, each with the block named after its
+		 type: wait a fixed time ("wait 2 days, then remind") -> `timerWait`; wait until ONE known record changes, or
+		 until another process says so -> `signalWait` (record or custom mode); notify other processes ->
+		 `signalThrow`, which reaches every process listening for that name on the environment, so ask the user to
+		 confirm the name first; hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
+		 (a message never leaves its run). Running the WHOLE process on a schedule or on a record change is a start
+		 (`timerStart`, `signalStart`), not a wait. Read `get-guidance name=process-intermediate-events` before
+		 writing one - that guide owns the five blocks.
 		 A SUCCESSFUL build can still report caveats, and they arrive as `message-type: "Warning"` entries in
 		 `execution-log-messages` — there is no separate `warnings` field on the response, so looking for one
 		 and finding nothing is not evidence there were none.

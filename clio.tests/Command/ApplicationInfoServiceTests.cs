@@ -23,6 +23,7 @@ public sealed class ApplicationInfoServiceTests {
 	private IOwnedApplicationClient _applicationClient = null!;
 	private IServiceUrlBuilderFactory _serviceUrlBuilderFactory = null!;
 	private ISysSettingsManager _sysSettingsManager = null!;
+	private IAppTargetPackageResolver _appTargetPackageResolver = null!;
 	private ApplicationInfoService _sut = null!;
 	private EnvironmentSettings _environment = null!;
 
@@ -33,6 +34,7 @@ public sealed class ApplicationInfoServiceTests {
 		_applicationClient = Substitute.For<IOwnedApplicationClient>();
 		_serviceUrlBuilderFactory = new ServiceUrlBuilderFactory();
 		_sysSettingsManager = Substitute.For<ISysSettingsManager>();
+		_appTargetPackageResolver = Substitute.For<IAppTargetPackageResolver>();
 		_environment = new EnvironmentSettings {
 			Uri = "https://example.invalid",
 			Login = "Supervisor",
@@ -46,7 +48,8 @@ public sealed class ApplicationInfoServiceTests {
 			_settingsRepository,
 			_applicationClientFactory,
 			_serviceUrlBuilderFactory,
-			_ => _sysSettingsManager);
+			_ => _sysSettingsManager,
+			_appTargetPackageResolver);
 	}
 
 	[Test]
@@ -356,25 +359,97 @@ public sealed class ApplicationInfoServiceTests {
 	}
 
 	[Test]
-	[Description("Fails when the application packages response does not contain a primary package.")]
-	public void GetApplicationInfo_Should_Throw_When_Primary_Package_Is_Missing() {
+	[Description("ENG-107381: fails with an error naming both missing packages when the application has neither a primary package nor an editable current package.")]
+	public void GetApplicationInfo_ShouldThrowNamingBothPackages_WhenNoPrimaryAndNoEditableCurrentPackage() {
 		// Arrange
-		_applicationClient.ExecutePostRequest(
-				Arg.Is<string>(url => url.EndsWith("SelectQuery", StringComparison.Ordinal)),
-				Arg.Any<string>())
-			.Returns("""{"success":true,"rows":[{"Id":"app-uid","Code":"APP","Name":"App","Version":"1.0"}]}""");
-		_applicationClient.ExecutePostRequest(
-				Arg.Is<string>(url => url.EndsWith("GetApplicationPackages", StringComparison.Ordinal)),
-				Arg.Any<string>())
-			.Returns("""{"success":true,"packages":[{"uId":"pkg-uid","name":"PrimaryPkg","isApplicationPrimaryPackage":false}]}""");
+		ConfigureApplicationWithoutPrimaryPackage();
+		_appTargetPackageResolver.FindEditableCurrentPackage(Arg.Any<IApplicationClient>(),
+				Arg.Any<IServiceUrlBuilder>(), Arg.Any<ISysSettingsManager>(), "app-uid")
+			.Returns((AppPackageReference?)null);
 
 		// Act
 		Action action = () => _sut.GetApplicationInfo("sandbox", null, "APP");
 
 		// Assert
 		action.Should().Throw<InvalidOperationException>()
-			.WithMessage("*Primary package not found*",
-				because: "the tool relies on the package service to identify the application primary package");
+			.WithMessage("*'APP'*neither a primary package nor an editable current package*",
+				because: "an application without either package has nothing to read, and the error must say which two were missing");
+	}
+
+	[Test]
+	[Description("ENG-107381: an application without a primary package is read from its editable current package, and the result reports package-role 'current'.")]
+	public void GetApplicationInfo_ShouldReadEditableCurrentPackage_WhenApplicationHasNoPrimaryPackage() {
+		// Arrange
+		ConfigureApplicationWithoutPrimaryPackage();
+		_appTargetPackageResolver.FindEditableCurrentPackage(Arg.Any<IApplicationClient>(),
+				Arg.Any<IServiceUrlBuilder>(), Arg.Any<ISysSettingsManager>(), "app-uid")
+			.Returns(new AppPackageReference("current-uid", "UsrCurrentPkg"));
+
+		// Act
+		ApplicationInfoResult result = _sut.GetApplicationInfo("sandbox", null, "APP");
+
+		// Assert
+		result.PackageUId.Should().Be("current-uid",
+			because: "the editable current package replaces the missing primary package");
+		result.PackageName.Should().Be("UsrCurrentPkg",
+			because: "the editable current package replaces the missing primary package");
+		result.PackageRole.Should().Be(ApplicationInfoService.CurrentPackageRole,
+			because: "the result must say that the current package, not a primary one, was read");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Is<string>(url => url.EndsWith("SelectQuery", StringComparison.Ordinal)),
+			Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"SysSchema\"", StringComparison.Ordinal)
+				&& body.Contains("UsrCurrentPkg", StringComparison.Ordinal)));
+	}
+
+	[Test]
+	[Description("ENG-107381: an application with a primary package keeps reading it and reports package-role 'primary' without asking for the current package.")]
+	public void GetApplicationInfo_ShouldReportPrimaryRole_WhenApplicationHasPrimaryPackage() {
+		// Arrange
+		ConfigureHappyPathResponses();
+
+		// Act
+		ApplicationInfoResult result = _sut.GetApplicationInfo("sandbox", null, "APP");
+
+		// Assert
+		result.PackageRole.Should().Be(ApplicationInfoService.PrimaryPackageRole,
+			because: "the primary package is still the first choice");
+		_appTargetPackageResolver.DidNotReceiveWithAnyArgs().FindEditableCurrentPackage(
+			default!, default!, default!, default!);
+	}
+
+	[Test]
+	[Description("ENG-107381: the package-scoped overload reads entities and pages of the named package and never asks GetApplicationPackages which package is primary.")]
+	public void GetApplicationInfo_ShouldReadNamedPackage_WhenPackageIsExplicit() {
+		// Arrange
+		ConfigureHappyPathResponses();
+
+		// Act
+		ApplicationInfoResult result = _sut.GetApplicationInfo(_environment, null, "APP",
+			new AppPackageReference("named-uid", "UsrNamedPkg"));
+
+		// Assert
+		result.PackageName.Should().Be("UsrNamedPkg",
+			because: "an explicit package scope overrides the primary-package lookup");
+		result.PackageRole.Should().BeNull(
+			because: "a caller-named package is neither the primary nor the current role");
+		_applicationClient.DidNotReceive().ExecutePostRequest(
+			Arg.Is<string>(url => url.EndsWith("GetApplicationPackages", StringComparison.Ordinal)),
+			Arg.Any<string>());
+	}
+
+	private void ConfigureApplicationWithoutPrimaryPackage() {
+		_applicationClient.ExecutePostRequest(
+				Arg.Is<string>(url => url.EndsWith("SelectQuery", StringComparison.Ordinal)),
+				Arg.Any<string>())
+			.Returns("""{"success":true,"rows":[]}""");
+		_applicationClient.ExecutePostRequest(
+				Arg.Is<string>(url => url.EndsWith("SelectQuery", StringComparison.Ordinal)),
+				Arg.Is<string>(body => body.Contains("\"rootSchemaName\":\"SysInstalledApp\"", StringComparison.Ordinal)))
+			.Returns("""{"success":true,"rows":[{"Id":"app-uid","Code":"APP","Name":"App","Version":"1.0"}]}""");
+		_applicationClient.ExecutePostRequest(
+				Arg.Is<string>(url => url.EndsWith("GetApplicationPackages", StringComparison.Ordinal)),
+				Arg.Any<string>())
+			.Returns("""{"success":true,"packages":[{"uId":"pkg-uid","name":"WorkPkg","isApplicationPrimaryPackage":false}]}""");
 	}
 
 	[Test]

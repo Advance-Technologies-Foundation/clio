@@ -136,6 +136,10 @@ reference-schema-name; changing its name, type, or flags is rejected, and
 stops the batch on that operation. A reference override requires a virtual
 parent, a schema that does not replace its parent, and a non-virtual target
 that inherits from the column's reference in the parent schema
+- an added column is copied when a user copies a record, as in Creatio;
+"cloneable": false switches that off. A column added with a Sequence default
+(auto-number) is not copied unless "cloneable": true is sent. A modify keeps the
+stored value, so send "cloneable": false when you make a column auto-numbered
 - each operation may set usage-type (General, Advanced, or None; any column
 type); on modify the stored value is left unchanged when omitted
 - execution stops on the first failed operation
@@ -149,7 +153,10 @@ value-source can be Guid, enum alias, or caption; values are normalized
 to Guid before save
 - For default-value-config source=Settings:
 value-source can be setting code, setting name, or setting id; values are
-normalized to setting code before save
+normalized to setting code before save. Decimal and currency columns of any
+precision accept Float (decimal) and Money (currency) settings, text columns
+except SecureText also accept Text settings, and other columns need a setting
+of their own type
 - For default-value-config source=Sequence (text columns only):
 set the static prefix via sequence-prefix (e.g. LN-) or a value mask
 ending with {0} (e.g. LN-{0} produces LN-00001), not both; masks with

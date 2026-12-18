@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
 using Clio.Common;
@@ -68,6 +69,61 @@ public class DeleteSchemaToolTests {
 		resolvedCommand.CapturedOptions.Environment.Should().Be("docker_fix2");
 		resolvedCommand.CapturedOptions.Remote.Should().BeTrue();
 		resolvedCommand.CapturedOptions.WorkspacePath.Should().BeNull();
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The guarded-delete arguments schema-uid, package-name and checksum reach the command options unchanged.")]
+	public void DeleteSchema_Should_Forward_Guard_Arguments_To_Options() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		FakeDeleteSchemaCommand resolvedCommand = new();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<DeleteSchemaCommand>(Arg.Any<DeleteSchemaOptions>())
+			.Returns(resolvedCommand);
+		DeleteSchemaTool tool = new(new FakeDeleteSchemaCommand(), ConsoleLogger.Instance, commandResolver);
+
+		// Act
+		CommandExecutionResult result = tool.DeleteSchema(new DeleteSchemaArgs(
+			"UsrPageModule", "docker_fix2", null, true,
+			SchemaUId: "22222222-2222-2222-2222-222222222222", PackageName: "Custom", Checksum: "abc"));
+
+		// Assert
+		result.ExitCode.Should().Be(0, because: "the fake command succeeds");
+		resolvedCommand.CapturedOptions.SchemaUId.Should().Be("22222222-2222-2222-2222-222222222222",
+			because: "schema-uid must reach the identity precondition");
+		resolvedCommand.CapturedOptions.PackageName.Should().Be("Custom",
+			because: "package-name must reach the package precondition");
+		resolvedCommand.CapturedOptions.Checksum.Should().Be("abc",
+			because: "checksum must reach the checksum precondition");
+		resolvedCommand.CapturedOptions.HasDeleteGuard.Should().BeTrue(
+			because: "any of the three arguments turns the guarded path on");
+		ConsoleLogger.Instance.ClearMessages();
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A misspelled guard argument is refused before any command runs, instead of being dropped and leaving the delete unguarded.")]
+	public void DeleteSchema_ShouldRefuse_WhenGuardArgumentIsMisspelled() {
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		DeleteSchemaTool tool = new(new FakeDeleteSchemaCommand(), ConsoleLogger.Instance, commandResolver);
+		DeleteSchemaArgs args = new("UsrPageModule", "docker_fix2", null, true) {
+			ExtensionData = new Dictionary<string, System.Text.Json.JsonElement> {
+				["expected-checksum"] = System.Text.Json.JsonSerializer.SerializeToElement("abc")
+			}
+		};
+
+		// Act
+		CommandExecutionResult result = tool.DeleteSchema(args);
+
+		// Assert
+		result.ExitCode.Should().NotBe(0, because: "an unknown argument must fail the call");
+		result.Output.Should().Contain(message => message.Value.ToString().Contains("'expected-checksum' -> 'checksum'"),
+			because: "the error must name the correct argument");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<DeleteSchemaCommand>(default);
 		ConsoleLogger.Instance.ClearMessages();
 	}
 

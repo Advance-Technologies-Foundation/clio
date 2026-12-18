@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "handler-too-many-nested-functions",
+      "file": "page.js",
+      "line": 9,
+      "section": "handlers"
+    }
+  ]
+}

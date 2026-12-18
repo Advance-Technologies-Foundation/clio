@@ -39,6 +39,32 @@ public interface IApplicationInfoService
 	ApplicationInfoResult GetApplicationInfo(EnvironmentSettings environmentSettings, string? id, string? code);
 
 	/// <summary>
+	/// Loads application entity and page metadata scoped to an explicitly named package of the application,
+	/// instead of the primary / editable current package <see cref="GetApplicationInfo(string, string?, string?)"/>
+	/// picks. <c>create-app-section</c> uses it to snapshot the package a section lands in.
+	/// </summary>
+	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="id">Optional installed application identifier.</param>
+	/// <param name="code">Optional installed application code.</param>
+	/// <param name="package">The package to scope entities and pages to.</param>
+	/// <returns>Structured application information for that package; <c>PackageRole</c> is <see langword="null"/>.</returns>
+	ApplicationInfoResult GetApplicationInfo(string environmentName, string? id, string? code,
+		AppPackageReference package);
+
+	/// <summary>
+	/// Settings-based form of <see cref="GetApplicationInfo(string, string?, string?, AppPackageReference)"/>; never
+	/// consults <see cref="Clio.UserEnvironment.ISettingsRepository"/>.
+	/// </summary>
+	/// <param name="environmentSettings">The already-resolved environment settings; must not be <c>null</c>.</param>
+	/// <param name="id">Optional installed application identifier.</param>
+	/// <param name="code">Optional installed application code.</param>
+	/// <param name="package">The package to scope entities and pages to.</param>
+	/// <returns>Structured application information for that package; <c>PackageRole</c> is <see langword="null"/>.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="environmentSettings"/> is <c>null</c>.</exception>
+	ApplicationInfoResult GetApplicationInfo(EnvironmentSettings environmentSettings, string? id, string? code,
+		AppPackageReference package);
+
+	/// <summary>
 	/// Resolves the minimal application identity (Id, Code, Name, Version) without loading entities or pages.
 	/// </summary>
 	/// <param name="environmentName">Registered clio environment name.</param>
@@ -66,10 +92,18 @@ public sealed class ApplicationInfoService(
 	ISettingsRepository settingsRepository,
 	IApplicationClientFactory applicationClientFactory,
 	IServiceUrlBuilderFactory serviceUrlBuilderFactory,
-	Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory)
+	Func<EnvironmentSettings, ISysSettingsManager> sysSettingsManagerFactory,
+	IAppTargetPackageResolver appTargetPackageResolver)
 	: IApplicationInfoService
 {
 	private const string BaseObjectCaption = "Base object";
+
+	/// <summary><c>PackageRole</c> value when the application's primary package was read.</summary>
+	public const string PrimaryPackageRole = "primary";
+
+	/// <summary><c>PackageRole</c> value when the application has no primary package and its editable current
+	/// package was read instead.</summary>
+	public const string CurrentPackageRole = "current";
 
 	private static readonly JsonSerializerOptions JsonOptions = new()
 	{
@@ -109,6 +143,42 @@ public sealed class ApplicationInfoService(
 		return GetApplicationInfoCore(environmentSettings, id, code);
 	}
 
+	/// <inheritdoc />
+	public ApplicationInfoResult GetApplicationInfo(string environmentName, string? id, string? code,
+		AppPackageReference package)
+	{
+		if (string.IsNullOrWhiteSpace(environmentName))
+		{
+			throw new ArgumentException("Environment name is required.", nameof(environmentName));
+		}
+
+		EnsureApplicationIdentifier(id, code);
+		EnsurePackage(package);
+		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
+			?? throw new InvalidOperationException(
+				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
+		return GetApplicationInfoCore(environmentSettings, id, code, package);
+	}
+
+	/// <inheritdoc />
+	public ApplicationInfoResult GetApplicationInfo(EnvironmentSettings environmentSettings, string? id, string? code,
+		AppPackageReference package)
+	{
+		ArgumentNullException.ThrowIfNull(environmentSettings);
+		EnsureApplicationIdentifier(id, code);
+		EnsurePackage(package);
+		return GetApplicationInfoCore(environmentSettings, id, code, package);
+	}
+
+	private static void EnsurePackage(AppPackageReference package)
+	{
+		ArgumentNullException.ThrowIfNull(package);
+		if (string.IsNullOrWhiteSpace(package.UId) || string.IsNullOrWhiteSpace(package.Name))
+		{
+			throw new ArgumentException("Package UId and name are required.", nameof(package));
+		}
+	}
+
 	private static void EnsureApplicationIdentifier(string? id, string? code)
 	{
 		if (string.IsNullOrWhiteSpace(id) && string.IsNullOrWhiteSpace(code))
@@ -117,13 +187,17 @@ public sealed class ApplicationInfoService(
 		}
 	}
 
-	private ApplicationInfoResult GetApplicationInfoCore(EnvironmentSettings environmentSettings, string? id, string? code)
+	private ApplicationInfoResult GetApplicationInfoCore(EnvironmentSettings environmentSettings, string? id, string? code,
+		AppPackageReference? explicitPackage = null)
 	{
 		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
 		IServiceUrlBuilder serviceUrlBuilder = serviceUrlBuilderFactory.Create(environmentSettings);
+		ISysSettingsManager sysSettingsManager = sysSettingsManagerFactory(environmentSettings);
 
 		InstalledApplicationDto application = ResolveApplication(client, serviceUrlBuilder, id, code);
-		ApplicationPackageDto primaryPackage = GetPrimaryPackage(client, serviceUrlBuilder, application.Id);
+		(AppPackageReference primaryPackage, string? packageRole) = explicitPackage is null
+			? ResolveReadablePackage(client, serviceUrlBuilder, sysSettingsManager, application)
+			: (explicitPackage, null);
 		IReadOnlyList<ApplicationEntityRecordDto> entityRows =
 			GetApplicationEntities(client, serviceUrlBuilder, application.Id, primaryPackage.UId);
 		IReadOnlyList<ApplicationEntityInfoResult> entities = entityRows
@@ -139,7 +213,6 @@ public sealed class ApplicationInfoService(
 			.ThenBy(entity => entity.Name, StringComparer.OrdinalIgnoreCase)
 			.ToList();
 		IReadOnlyList<PageListItem> pages = GetApplicationPages(client, serviceUrlBuilder, primaryPackage.Name);
-		ISysSettingsManager sysSettingsManager = sysSettingsManagerFactory(environmentSettings);
 		string schemaNamePrefix = ReadSchemaNamePrefix(sysSettingsManager);
 
 		return new ApplicationInfoResult(
@@ -151,7 +224,38 @@ public sealed class ApplicationInfoService(
 			application.Name,
 			application.Code,
 			application.Version,
-			schemaNamePrefix);
+			schemaNamePrefix,
+			PackageRole: packageRole);
+	}
+
+	/// <summary>
+	/// The package get-app-info reads: the primary package, or, for an application without one, its editable
+	/// current package (ENG-107381).
+	/// </summary>
+	private (AppPackageReference Package, string Role) ResolveReadablePackage(
+		IApplicationClient client,
+		IServiceUrlBuilder serviceUrlBuilder,
+		ISysSettingsManager sysSettingsManager,
+		InstalledApplicationDto application)
+	{
+		ApplicationPackageDto? primaryPackage = GetPrimaryPackage(client, serviceUrlBuilder, application.Id);
+		if (primaryPackage is not null)
+		{
+			return (new AppPackageReference(primaryPackage.UId, primaryPackage.Name), PrimaryPackageRole);
+		}
+
+		AppPackageReference? currentPackage = appTargetPackageResolver.FindEditableCurrentPackage(
+			client, serviceUrlBuilder, sysSettingsManager, application.Id);
+		if (currentPackage is not null)
+		{
+			return (currentPackage, CurrentPackageRole);
+		}
+
+		string identifier = string.IsNullOrWhiteSpace(application.Code) ? application.Id : application.Code;
+		throw new InvalidOperationException(
+			$"Application '{identifier}' has neither a primary package nor an editable current package, so there is "
+			+ "no package to read its entities and pages from. Make an editable package the application's current "
+			+ "package in the Application Hub, then retry.");
 	}
 
 	private static string ReadSchemaNamePrefix(ISysSettingsManager sysSettingsManager) =>
@@ -217,12 +321,12 @@ public sealed class ApplicationInfoService(
 		throw new InvalidOperationException($"Application '{identifier}' not found.");
 	}
 
-	private static ApplicationPackageDto GetPrimaryPackage(
+	private static ApplicationPackageDto? GetPrimaryPackage(
 		IApplicationClient client,
 		IServiceUrlBuilder serviceUrlBuilder,
 		string applicationId)
 	{
-		string url = serviceUrlBuilder.Build("ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetApplicationPackages);
 		string responseJson = client.ExecutePostRequest(url, JsonSerializer.Serialize(applicationId));
 		ApplicationPackagesResponseDto response = Deserialize<ApplicationPackagesResponseDto>(
 			responseJson,
@@ -234,14 +338,7 @@ public sealed class ApplicationInfoService(
 				response.ErrorInfo?.Message ?? "Failed to load application packages.");
 		}
 
-		ApplicationPackageDto? primaryPackage = response.Packages
-			.FirstOrDefault(package => package.IsApplicationPrimaryPackage);
-		if (primaryPackage is null)
-		{
-			throw new InvalidOperationException("Primary package not found in response.");
-		}
-
-		return primaryPackage;
+		return response.Packages.FirstOrDefault(package => package.IsApplicationPrimaryPackage);
 	}
 
 	private static IReadOnlyList<ApplicationEntityRecordDto> GetApplicationEntities(
@@ -892,8 +989,9 @@ public sealed record InstalledAppSummary(string Id, string Code, string Name, st
 /// <summary>
 /// Structured application package and entity information returned by application MCP tools.
 /// </summary>
-/// <param name="PackageUId">Primary package identifier.</param>
-/// <param name="PackageName">Primary package name.</param>
+/// <param name="PackageUId">Identifier of the package the entities and pages were read from: the primary package, or
+/// the editable current package of an application without one (see <paramref name="PackageRole"/>).</param>
+/// <param name="PackageName">Name of that package.</param>
 /// <param name="Entities">Application entity details.</param>
 /// <param name="ApplicationId">Installed application identifier.</param>
 /// <param name="ApplicationName">Installed application display name.</param>
@@ -904,6 +1002,8 @@ public sealed record InstalledAppSummary(string Id, string Code, string Name, st
 /// navigation cache reset after <c>create-app</c>; <see langword="null"/> when there are none.</param>
 /// <param name="NextStep">What the caller does next when an open browser tab does not show the change, set by
 /// <c>create-app</c>; <see langword="null"/> for read results.</param>
+/// <param name="PackageRole">Which package was read: <c>primary</c>, or <c>current</c> when the application has no
+/// primary package; <see langword="null"/> when the caller named the package explicitly.</param>
 public sealed record ApplicationInfoResult(
 	string PackageUId,
 	string PackageName,
@@ -915,7 +1015,8 @@ public sealed record ApplicationInfoResult(
 	string? ApplicationVersion = null,
 	string? SchemaNamePrefix = null,
 	IReadOnlyList<string>? Warnings = null,
-	string? NextStep = null);
+	string? NextStep = null,
+	string? PackageRole = null);
 
 /// <summary>
 /// Structured entity information returned as part of application info results.

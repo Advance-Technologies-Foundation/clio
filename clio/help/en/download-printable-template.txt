@@ -1,0 +1,21 @@
+download-printable-template
+Save the .docx template of an MS Word printable to a new file.
+
+Usage:
+  clio download-printable-template --printable-id <guid> --file-name <path/file.docx> -e <environment>
+
+--printable-id  Required. Id of the MS Word printable (SysModuleReport.Id), a GUID.
+                list-printables prints it as templateId.
+--file-name     Required. Destination including filename, in an existing directory; must not exist.
+-e              Registered Creatio environment. Standard environment/authentication options apply.
+
+Never overwrites: an existing destination or a missing directory is refused before any
+request. The answer is read up to 50 MB.
+A printable with an empty template (no template, or not an MS Word printable) fails with
+an error naming the printable. An answer that does not start with the ZIP (PK) signature,
+for example a login page, is refused with its first 80 characters quoted; no file is written.
+Prints a JSON receipt with file-name (absolute path), byte-count, format (docx) and sha256,
+never the file content.
+
+MCP: download-printable-template through clio-run, with environment-name, printable-id
+and absolute file-name.

@@ -5,6 +5,8 @@ using System.Text.Json;
 using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
+using Clio.Common;
+using Clio.Project.NuGet;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -174,6 +176,83 @@ public sealed class ToolContractPayloadBudgetTests {
 	// -> "max 48 chars"; "it is in tools/list, call it directly, never through clio-run" -> "call it directly"
 	// (the next sentence names clio-run for the other lines); "Without (R), call it via clio-run" -> "No (R): call
 	// via clio-run". The resident sentence the toolkit mirrors and the (D) sentence are unchanged.
+	// get-column-rights, one more long-tail tool and line: measured 18733 with the purpose "Reads column
+	// permissions.", 45 over. Paid by its object-rights siblings, whose first sentences the 48-character cut
+	// truncated: get-object-rights -> "Reads object permissions.", set-object-rights -> "Changes object
+	// permissions."; the rest of each old first sentence is now their second. Measured 18681, 7 under; the object
+	// index above measured 50334, under its ceiling without a re-pin.
+	// set-column-rights, one more line with the purpose "Changes column permissions.": measured 18734, 46 over. Paid by
+	// its default-record-rights siblings, whose first sentences the cut truncated: set-default-record-rights ->
+	// "Changes default record rules.", apply-default-record-rights -> "Applies default record rules."; the rest of each
+	// old first sentence is now their second. Measured 18684, 4 under; the object index above measured 50238.
+	// modify-dynamic-case-as-new-version and set-active-dynamic-case-version, two more lines, measured 18838 (150
+	// over). Paid by the process-designer and dynamic-case lines, whose first sentences the 48-character cut
+	// truncated or which could say the same in fewer words; the rest of each old first sentence is now its second:
+	// create-dynamic-case, describe-dynamic-case, describe-business-process, list-user-tasks,
+	// modify-business-process-as-new-version, set-active-business-process-version and validate-process-graph.
+	// delete-pkg-remote (issue #1784), one more long-tail tool and line: measured 18755 with the purpose
+	// "Deletes a package from a Creatio environment.", 67 over. Paid by the legend, as the 73-step note above
+	// requires: the clio-run call shape {"command","args"} is gone (discoverable from clio-run's own contract)
+	// and "may delete or overwrite data" -> "may delete or overwrite"; the tool's purpose is the short
+	// "Deletes a package." (its name already says pkg and remote). The resident sentence the toolkit mirrors
+	// and the (D) sentence are unchanged. Both payments together: measured 18650, 38 under; the object index
+	// grows by the one new entry, still under its ceiling without a re-pin.
+	// upload-printable-template, download-printable-template and generate-printable (ENG-109311), three more lines,
+	// measured 18860 (172 over) with the list-printables description change. Paid by purpose lines, not the ceiling:
+	// the three new purposes are short ("Uploads a printable template.", "Saves a printable template.", "Generates a
+	// printable document."; an apostrophe costs 6 bytes, because the encoder escapes it), and first sentences that the
+	// 48-character cut truncated were shortened to fit it, the rest of each old first sentence moved to the next one:
+	// the data-binding family the same ticket changes (create-data-binding, create-data-binding-db,
+	// add-data-binding-row, remove-data-binding-row, remove-data-binding-row-db, upsert-data-binding-row-db,
+	// read-data-binding-db), list-printables, and the file-transfer siblings of the new tools
+	// (download-sys-setting-file, upload-file, upload-image, odata-read-to-file, execute-esq-to-file,
+	// get-component-info-to-file, get-request-info-to-file, list-entity-client-schemas-to-file). Measured 18686,
+	// 2 under; the object index above measured 49357, under its ceiling without a re-pin.
+	// bind-printable (ENG-109311 story 5), one more long-tail tool and line with the purpose "Binds printables to a
+	// package.": measured 18739, 51 over. Paid by first sentences that said the environment or the product twice, the
+	// tool name and the environment-name argument already saying it, with nothing else changed: restart-by-environment-name
+	// and restart-by-credentials ("Restarts a Creatio instance by ..." -> "Restarts Creatio by ..."), list-printables
+	// (" of an environment" dropped; its second sentence names the environment), create-package ("a new, empty,
+	// editable Creatio package" -> "an empty, editable package"), delete-schema ("a Creatio environment" -> "an
+	// environment"), generate-process-model ("a C# process model file" -> "a C# model file") and
+	// remove-package-dependency ("package dependencies" -> "dependencies"). Measured 18664, 24 under.
+	// download-package, one more long-tail tool and line with the purpose "Downloads packages as one zip.": measured
+	// 18703, 15 over. Paid by siblings whose first sentences the cut truncated; the rest of each old first sentence is
+	// now its second: download-configuration-by-environment -> "Downloads configuration from an environment.",
+	// download-configuration-by-build -> "Downloads configuration from a build.", download-sys-setting-file -> "Saves a
+	// Binary system setting to a file." Measured 18680, 8 under.
+	// Both lines meeting in one tree (ENG-109311 merged with download-package) measured 18704, 16 over. Paid by three
+	// ENG-109311 first sentences, nothing else changed: list-printables ("Lists the MS Word printables." -> "Lists Word
+	// printables."; its second sentence now says MS Word), generate-printable ("Generates a printable document." ->
+	// "Generates a printable."; the next sentence writes the document) and create-data-binding ("a local data binding" ->
+	// "a local binding", as its siblings say). Measured 18683, 5 under.
+	// resolve-column-types, one more long-tail tool and line with the purpose "Resolves column type texts.": measured
+	// 18735, 47 over. Paid by create-entity-schema -> "Creates an entity schema." and create-lookup -> "Creates a
+	// BaseLookup schema."; "directly in the target package", which the cut truncated, is now their second sentence.
+	// Measured 18686, 2 under.
+	// check-operation-rights, one more long-tail tool and line with the purpose "Checks own system operation rights."
+	// (own: the caller's rights, not a record's): measured 18748, 60 over. Paid by rights siblings whose first
+	// sentences the cut truncated; the rest of each old first sentence is now its second: get-record-rights ->
+	// "Reads record permissions.", set-record-rights -> "Changes record permissions.", check-theming-access ->
+	// "Checks theme rights and license." Measured 18686, 2 under.
+	// update-sys-setting-definition (ENG-108502), one more line: measured 18773, 85 over, its curated first sentence
+	// being cut at 48 characters. Paid by the sys-setting family's first sentences, each now a short lead with the old
+	// first sentence as the second: get-sys-setting ("Reads a system setting value and definition."), list-sys-settings
+	// ("Lists system settings."), create-sys-setting ("Creates a system setting."), update-sys-setting ("Sets a system
+	// setting value.") and the new tool ("Changes system setting properties."). Measured 18683, 5 under.
+	// delete-sys-setting (ENG-108501), one more line with the purpose "Deletes a setting.": measured 18738, 50 over.
+	// Paid by the same family, whose leads said "system setting" next to a tool name that already says sys-setting:
+	// "system " dropped from get-, list-, create-, update-sys-setting and update-sys-setting-definition, and
+	// download-sys-setting-file -> "Saves a Binary setting to disk.". Measured 18687, 1 under.
+	// create-sub-agent and modify-sub-agent, two more lines with the purposes "Creates a Workflows Sub-agent." and
+	// "Changes a Workflows Sub-agent.": measured 18796, 108 over. Paid by first sentences the cut truncated, the rest
+	// of each old first sentence now its second: link-from-repository-by-environment ("Links repository packages by
+	// environment."), link-from-repository-by-env-package-path ("... by path."), link-from-repository-unlocked ("Links
+	// unlocked repository packages.") and the update/delete entity/page business rules ("Updates entity business
+	// rules." and the like). Measured 18657, 31 under.
+	// get-sub-agent, one more line with the purpose "Reads Workflows Sub-agents.": measured 18702, 14 over. Paid by
+	// download-configuration-by-environment ("Downloads configuration from an environment." -> "Downloads
+	// configuration."), whose second sentence already names the registered environment. Measured 18682, 6 under.
 	private const int MaxToolIndexSerializedBytes = 73 * 256;
 
 	// Worst-case ceiling for ONE named full contract, measured as the SERIALIZED contract in UTF-8 bytes
@@ -424,6 +503,80 @@ public sealed class ToolContractPayloadBudgetTests {
 	// ENG-106247's approval outcome codes, whose wording added 5 bytes to create and 18 to modify: modify measured 35080,
 	// 8 bytes over. Paid by SWAP again: four em dashes in modify's formula and page clauses became ' - '. Re-measured by
 	// lowering the ceiling: create 35070, describe 35066, modify 35060 - 2, 6 and 12 bytes of headroom.
+	//
+	// ENG-96034 (2026-11-13, the Send chat message element) named, per owner decision Q10, only the type, the block and
+	// the guide pointer: create's type list ('|sendChatMessage'), its chatMessage? clause with the
+	// process-send-chat-message pointer and 'chatMessage, ' in its floor clause; modify's addElement and setElement
+	// lists, SendChatMessageUserTask among the generic-route refusals, the floor clause and the setElement pointer;
+	// describe's read-back clause with its pointer. Measured before paying: create 35225, describe 35211, modify 35197
+	// - 153, 139 and 125 bytes over. Paid by SWAP, no ceiling raise: thirty em dashes each in create and describe and
+	// twelve in modify became ' - ' (five bytes each); modify also lost the quotes of 'true' (three times, the
+	// literal a cleared condition is stored as) and of the setFlow field list (source, target, kind, condition,
+	// label), and create's clause its 'Send chat message; ' gloss. Re-measured by lowering the ceiling: create 35056,
+	// describe 35061, modify 35041 - 16, 11 and 31 bytes of headroom.
+	//
+	// ENG-91849 (2026-11-18, the Timer start element) named, per owner decision Q10, only the type, the block and
+	// setTimer - the guide pointer waits for the clio-knowledge release that publishes process-timer-start (a merge
+	// gate of the PR, not a follow-up): create's
+	// type list ('|timerStart'), 'timer?' among its element fields and 'timer, ' in its floor clause; modify's 'timer?'
+	// on addElement, the setTimer clause with the setElement refusal and 'timer, setTimer, ' in its floor clause;
+	// describe's read-back clause (storedCron, designerKind, scheduled). Measured before paying: create 35082, modify
+	// 35169, describe 35168 - 10, 97 and 96 bytes over. Paid by SWAP, no ceiling raise: five em dashes in create, nine in
+	// modify and five in describe became '-' (five bytes each); the ellipses of modify (six) and describe (three) became
+	// '...' (three bytes each); modify lost the quotes of 'op', 'element', 'filter', 'signal' and 'elementUpdate' (twelve
+	// bytes a pair), and describe those of 'modified', 'unversioned', 'Sequential', 'Parallel', 'X;Y', 'W;H' and
+	// 'expression'. A backtick is no cheaper than a quote: the default encoder escapes it too. Re-measured by lowering
+	// the ceiling: create 35057, describe 35050, modify 35046 - 15, 22 and 26 bytes of headroom.
+	// Gate 1 (same day) added to create and modify one confirm-before-save sentence, "A timerStart runs unattended: ask
+	// the user to confirm its schedule first." (74 bytes each, a safety marker so the short form keeps it), and to
+	// modify-business-process-as-new-version the failed-save timer clause. Paid by SWAP, no ceiling raise: create's
+	// last sixteen em dashes became '-' and its five ellipses '...', and it lost the quotes of 'object' (twice),
+	// 'expression' (twice), 'value' (twice), 'target', 'elementName', 'elementParameter' and 'targetProcessParameter';
+	// modify lost the quotes of every op-level key in its operation list (elementName, source, target, kind, condition,
+	// label, results, parameter, mapping, parameterName, parameterUpdate, connections, column, ...) - which also makes
+	// the list's notation consistent - and spells addElement and setTimer as shapes (element:{...}, timer:{...}).
+	// Re-measured by lowering the ceiling: describe 35050, create 34916, modify 34704 - 22, 156 and 368 bytes of
+	// headroom. RESERVED for the process-timer-start pointer: create's 'timer?' becomes 'timer? (timerStart elements
+	// only - get-guidance name=process-timer-start owns the block)', +82 bytes, leaving 74; modify's the same, leaving
+	// 286. Describe's pointer (about 35 bytes, 'name=process-timer-start owns it' in its read-back clause) does NOT fit
+	// its 22 bytes: it needs a swap of its own when it lands.
+	//
+	// ENG-108506 (2026-12-11, the Call Creatio.ai element) named, as ENG-96034 did, only the type, the block and the
+	// guide pointer: create's type list ('|callCreatioAi'), its creatioAi? clause with the process-call-creatio-ai
+	// pointer, 'creatioAi, ' in its floor clause and 'callCreatioAi' in its activity-result sentence; modify's
+	// addElement and setElement lists, ExecuteIntentUserTask among the generic-route refusals, the floor clause, the
+	// setElement pointer and 'callCreatioAi' in setFlowResults; describe's read-back clause with its pointer. Measured
+	// before paying: describe 35311, create 35251 - 239 and 179 bytes over. Paid by SWAP, no ceiling raise: describe's
+	// description lost all its backticks (44 pairs, twelve bytes a pair on this encoder - it now names members bare,
+	// as the rest of it already did); create's creatioAi? clause lost its 'the Sub-agent called and the files handed to
+	// it' gloss, its seven arrows became '->', and it lost the backticks of its eight label examples, the quotes of
+	// 'Open edit page', and the apostrophes of 'role' (twice), 'Running', 'Medium', 'user' and 'manager' (in the
+	// partial-update sentence). Re-measured by lowering the ceiling: create 35029, modify 34842, describe 34783 - 43,
+	// 230 and 289 bytes of headroom.
+	//
+	// ENG-92722 (2026-12-16, the five intermediate events timerWait, signalWait, signalThrow, messageWait and
+	// messageThrow) re-measured the base first by lowering the ceiling: create 35029, modify 34842, describe 34802 -
+	// describe had grown 19 bytes since the figure above with no re-measure recorded. It then named the five types and
+	// blocks: create's type list, one block clause with the process-intermediate-events pointer and the confirm-before-
+	// save sentence "A signalThrow reaches other processes: ask the user to confirm its name first." (owner decision
+	// Q3, a safety marker so the short form keeps it); modify's addElement and setElement block lists, the setElement
+	// pointer and the same sentence; describe's read-back clause with its pointer. Measured before paying: create 35320,
+	// modify 35117, describe 34991 - 248 and 45 bytes over, describe 81 under. Paid by SWAP, no ceiling raise: create's
+	// Approval clause lost its provenance ("this is the instruction on this element most likely to be got wrong
+	// because it was the advice given until CrtProcessBuilder 1.6.2.23" - the version stays, as the floor the refusal
+	// ships from, because ToolContractVersionLiterals needs one CrtProcessBuilder literal here), the corpus counts
+	// behind the flow-label percentages, the quotes of conditional, Positive, Negative, Canceled, Approved, Rejected,
+	// user, manager (three times), add, edit and recipient, and its readData arrows (' -> ', nine bytes on this encoder,
+	// became ' in ', ' to ' or ' - '); modify lost the quotes of expression (three times), object (twice), recordId
+	// (twice), approver (twice), role and manager, and 'user' <-> 'manager' became user/manager. Re-measured by
+	// lowering the ceiling: describe 34991, create 34970, modify 34947 - 81, 102 and 125 bytes of headroom. The
+	// process-timer-start pointer (+82 bytes, owner decision Q15) does not fit beside the floor clause that names the
+	// five tokens: it lands separately. The floor rise to 1.6.6.274 then named the five tokens in the create and modify
+	// floor clauses; re-measured by lowering the ceiling: create 35033, modify 35010, describe 34991 - 39, 62 and 81
+	// bytes of headroom. The wire bundle does not carry the floor clauses and stays at 18991.
+	// The 1.6.6.275 cut added caption to the modify elementUpdate list and to its floor clause, and the read-only
+	// eventSubProcess block to describe: describe 35053 (19 bytes of headroom), modify 35029 (43), create 35033 (39);
+	// the wire bundle still 18991. The 1.6.6.276, 1.6.6.277 and 1.6.6.278 cuts moved only the floor literals, which keep their length.
 	private const int MaxToolContractSerializedBytes = 137 * 256;
 
 	// The seven-process-contract bundle is measured as it goes ON THE WIRE - serialized with the MCP result
@@ -461,6 +614,37 @@ public sealed class ToolContractPayloadBudgetTests {
 	// shape's element shape, which is never cut, is the sentence the process-data-source-filters guide's gate quotes
 	// ("any of several lookup records is ONE condition with values"). It adds 61 bytes and brings the bundle to 18914
 	// bytes - 86 under this guard.
+	//
+	// ENG-96034 (2026-11-13) re-measured by lowering this guard: "chatMessage (sendChatMessage)" in the create call
+	// shape's block list, which is never cut, brings the bundle to 18881 bytes - 119 under this guard. Its description
+	// text carries no safety marker, so no short form keeps it. Merged with the ENG-105557 follow-up above
+	// (2026-11-17) and re-measured the same way: 18942 bytes - 58 under this guard.
+	//
+	// ENG-91849 (2026-11-18) re-measured by lowering this guard: "timer (timerStart)" in the create call shape's block
+	// list and "setTimer {elementName, timer}" in the modify operation list, both never cut and both required by the
+	// short-form drift test, brought the bundle to 18994 bytes; the description swaps above that fall in kept short-form
+	// text took it to 18990 - 10 under this guard. The next call-shape entry has to pay for itself here.
+	// Gate 1 (same day): the confirm-before-save sentence carries a safety marker, so create's and modify's short forms
+	// keep it - 19137 bytes as first worded, 137 over. Paid by SWAP: the sentence was shortened to "A timerStart runs
+	// unattended: ask the user to confirm its schedule first."; modify's "Name the OUTCOME ..., never repeat the
+	// condition" became "..., not the condition" (a naming hint the 'never' marker kept by accident, not a duty);
+	// modify's "Identify the process by name (schema code) or uid." was joined to the next sentence, so it no longer
+	// fills the lead (the call shape already names process-name | process-uid); and the em dashes of
+	// modify-business-process-as-new-version and set-active-business-process-version became '-' (two bytes each on the
+	// wire) - except the one in set-active's FIRST sentence, the compact-index purpose ClioRing reads. Re-measured by
+	// lowering this guard: 18996 bytes - 4 under it. The later process-timer-start pointer sits in
+	// field text no short form keeps, so it does not move this figure.
+	//
+	// ENG-108506 (2026-12-11) re-measured by lowering this guard: "creatioAi (callCreatioAi)" in the create call
+	// shape's block list, which is never cut, is in; its description text carries no safety marker, so no short form
+	// keeps it. 18765 bytes on the wire - 235 under this guard.
+	//
+	// ENG-92722 (2026-12-16) re-measured by lowering this guard: 18765 bytes on the base. "timerWait", "signalWait",
+	// "signalThrow", "messageWait" and "messageThrow" in the create call shape's block list, which is never cut, and
+	// the confirm-before-save sentence "A signalThrow reaches other processes: ask the user to confirm its name first."
+	// in create and modify, which both short forms keep for its safety marker, bring the bundle to 18991 bytes - 9
+	// under this guard. The sentence was worded short for this guard. The rest of its text carries no safety marker,
+	// so no short form keeps it. The next kept sentence or call-shape entry has to pay for itself here.
 	private const int MaxInlineWireReplyBytes = 19_000;
 
 	[Test]
@@ -607,6 +791,30 @@ public sealed class ToolContractPayloadBudgetTests {
 				+ "is the largest) rather than lower this margin");
 	}
 
+	// sync-schemas does not fit the budget whole, so its short form is the smallest reply it has: once that
+	// outgrows InlineReplyBudgetBytes there is nothing left to cut and the single-lookup guard fails in an
+	// unrelated PR.
+	private const int SyncSchemasContractHeadroomBytes = 1024;
+
+	[Test]
+	[Category("Unit")]
+	[Description("A default sync-schemas lookup, already in its short form, leaves at least 1024 bytes under the inline reply budget, so a new field does not push it over in an unrelated change.")]
+	public void GetToolContracts_ShouldKeepHeadroomUnderTheInlineBudget_ForSyncSchemas() {
+		// Arrange
+		ToolContractGetTool tool = BuildToolOverDefaultSurface();
+
+		// Act
+		ToolContractGetResponse reply = tool.GetToolContracts(new ToolContractGetArgs([SchemaSyncTool.ToolName]));
+		int bytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(reply));
+
+		// Assert
+		bytes.Should().BeLessThanOrEqualTo(ToolContractShortForm.InlineReplyBudgetBytes - SyncSchemasContractHeadroomBytes,
+			because: $"the sync-schemas reply is {bytes} bytes; keep at least {SyncSchemasContractHeadroomBytes} bytes under "
+				+ $"the {ToolContractShortForm.InlineReplyBudgetBytes}-byte budget, and shorten a description (the results and "
+				+ "resume-plan output fields are kept whole) or move reference text to docs/commands/sync-schemas.md rather "
+				+ "than lower this margin");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("The request measured in the CAADT transcripts - the seven process-designer contracts in ONE call, 34 KB for one of them in full - fits one inline reply by default, measured as it goes on the wire (ENG-100154, ENG-102797).")]
@@ -707,6 +915,23 @@ public sealed class ToolContractPayloadBudgetTests {
 			typeof(SchemaSyncTool).Assembly,
 			featureToggle,
 			JsonSerializerOptions.Default);
-		return new ToolContractGetTool(registry);
+		return new ToolContractGetTool(registry, bundledPackageCatalog: UnreadableBundledPackageCatalog());
+	}
+
+	// The install tools' contracts carry an `installs` field at serve time (ToolContractInstalls). It is measured
+	// at its largest: an unreadable archive, whose diagnosis names the full path clio expected it at.
+	private static IBundledPackageCatalog UnreadableBundledPackageCatalog() {
+		IBundledPackageCatalog catalog = Substitute.For<IBundledPackageCatalog>();
+		catalog.IsBundled(Arg.Any<string>()).Returns(true);
+		catalog.TryGetVersion(Arg.Any<string>(), out Arg.Any<PackageVersion>(), out Arg.Any<string>())
+			.Returns(call => {
+				string packageName = call.Arg<string>();
+				call[1] = null;
+				call[2] = $"This clio installation does not carry the bundled {packageName} archive - it was expected "
+					+ $"at '/home/a-fairly-long-user-name/.dotnet/tools/.store/clio/8.1.0.173/clio/8.1.0.173/tools/net10.0/any/{packageName}/{packageName}.gz'. "
+					+ "Reinstall or update clio itself.";
+				return false;
+			});
+		return catalog;
 	}
 }

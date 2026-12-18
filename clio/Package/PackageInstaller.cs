@@ -25,8 +25,6 @@
 
 		protected override string InstallUrl => @"/ServiceModel/PackageInstallerService.svc/InstallPackage";
 
-		protected override string BackupUrl => @"/ServiceModel/PackageInstallerService.svc/CreateBackup";
-
 		#endregion
 
 		#region Methods: Protected
@@ -51,8 +49,9 @@
 
 		public bool Install(string packagePath, EnvironmentSettings environmentSettings = null,
 				PackageInstallOptions packageInstallOptions = null, string reportPath = null,
-				bool createBackup = true)  {
-			return InternalInstall(packagePath, environmentSettings, packageInstallOptions, reportPath, createBackup);
+				bool createBackup = true, bool allowPackagesOnlyBackup = false) {
+			return InternalInstall(packagePath, environmentSettings, packageInstallOptions, reportPath, createBackup,
+				allowPackagesOnlyBackup);
 		}
 
 		#endregion

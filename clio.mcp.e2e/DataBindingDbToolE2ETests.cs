@@ -1,6 +1,8 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Allure.NUnit;
@@ -81,6 +83,44 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 	}
 
 	[Test]
+	[Description("resolve-only answers through MCP what the call would do with each row and writes nothing: the same binding does not exist afterwards.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureName("create-data-binding-db resolve-only answers the row decisions and creates no binding")]
+	[AllureDescription("Calls create-data-binding-db with resolve-only for a new Lookup row through the real clio MCP server, verifies the create decision with a null id, and verifies with read-data-binding-db that no binding was saved.")]
+	public async Task CreateDataBindingDb_Should_Write_Nothing_When_Resolve_Only() {
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string bindingName = $"UsrResolveE2E{arrangeContext.PackageName}";
+
+		// Act
+		CommandExecutionActResult result = await ActCommandAsync(
+			arrangeContext,
+			CreateDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = "Lookup",
+				["binding-name"] = bindingName,
+				["rows"] = $"[{{\"values\":{{\"Name\":\"{bindingName}\"}}}}]",
+				["resolve-only"] = true
+			});
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ReadDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName
+			});
+
+		// Assert
+		AssertToolCallSucceeded(result);
+		AssertCommandExitCode(result, 0, "a valid call resolves");
+		AssertOutputContains(result, "nothing was written", "the answer must say it is not the real call");
+		AssertCommandExitCode(readResult, 1, "resolve-only must not save the binding");
+	}
+
+	[Test]
 	[Description("Reports through MCP that a DB-first binding exists only in the database exactly when the environment is in file system development mode, naming pkg-to-file-system as the step that writes it into the package folder (GitHub #1747).")]
 	[AllureTag(CreateDbToolName)]
 	[AllureName("Create DB-first data binding reports the package folder gap only in file system mode")]
@@ -132,6 +172,141 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			AssertOutputDoesNotContain(result, $"Data/{bindingName}",
 				"with file system development mode off no package folder is named");
 		}
+	}
+
+	[Test]
+	[Description("Writes an existing DB-first binding to the workspace through create-data-binding with from-environment, reproducing the database binding UId and row instead of generating a new descriptor (ENG-106290).")]
+	[AllureTag(CreateDbToolName)]
+	[AllureTag(CreateDataBindingTool.CreateDataBindingToolName)]
+	[AllureName("create-data-binding from-environment writes one DB binding to disk with the database UId")]
+	[AllureDescription("Creates a DB-first Lookup binding with a known row Id through create-data-binding-db, reads its uId with read-data-binding-db, then calls create-data-binding with from-environment=true and no schema-name over the real MCP transport, and asserts that Data/<binding>/descriptor.json carries the database uId and data.json the row Id.")]
+	public async Task CreateDataBinding_Should_Write_Db_Binding_With_Database_UId_When_From_Environment() {
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string bindingName = $"UsrFromEnvE2E{arrangeContext.PackageName}";
+		string rowId = System.Guid.NewGuid().ToString();
+		CommandExecutionActResult createDbResult = await ActCommandAsync(
+			arrangeContext,
+			CreateDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = "Lookup",
+				["binding-name"] = bindingName,
+				["rows"] = $"[{{\"values\":{{\"Id\":\"{rowId}\",\"Name\":\"E2E from-environment row\"}}}}]"
+			});
+		AssertCommandExitCode(createDbResult, 0, "the DB binding must exist before it can be written to disk");
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ReadDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName
+			});
+		AssertCommandExitCode(readResult, 0, "read-data-binding-db reports the uId the descriptor must carry");
+		string databaseUId = System.Text.RegularExpressions.Regex.Match(
+				string.Join("\n", readResult.Execution.Output!.Select(message => message.Value?.ToString() ?? string.Empty)),
+				@"uId:\s+([0-9a-fA-F-]{36})")
+			.Groups[1].Value;
+		databaseUId.Should().NotBeEmpty(because: "read-data-binding-db prints the binding uId");
+
+		// Act
+		CommandExecutionActResult result = await ActCommandAsync(
+			arrangeContext,
+			CreateDataBindingTool.CreateDataBindingToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName,
+				["workspace-path"] = arrangeContext.WorkspacePath,
+				["from-environment"] = true
+			});
+
+		// Assert
+		AssertToolCallSucceeded(result);
+		AssertCommandExitCode(result, 0,
+			"from-environment needs no schema-name and writes the stored binding when it exists");
+		string bindingDirectoryPath = Path.Combine(
+			arrangeContext.WorkspacePath, "packages", arrangeContext.PackageName, "Data", bindingName);
+		string descriptorJson = await File.ReadAllTextAsync(Path.Combine(bindingDirectoryPath, "descriptor.json"));
+		descriptorJson.Should().ContainEquivalentOf(databaseUId,
+			because: "the folder must describe the database binding, not a newly generated one");
+		string dataJson = await File.ReadAllTextAsync(Path.Combine(bindingDirectoryPath, "data.json"));
+		dataJson.Should().ContainEquivalentOf(rowId, because: "data.json carries the stored row of the binding");
+	}
+
+	[Test]
+	[Description("Keeps the stored 'update on install' mark on a binding column when upsert-data-binding-row-db re-saves the binding, so a row upsert into a binding written by the case designer or the case tools does not stop an install from renaming the value on the target environment.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureTag(UpsertRowDbToolName)]
+	[AllureName("upsert-data-binding-row-db keeps the stored update-on-install mark")]
+	[AllureDescription("Creates a Lookup binding with one row through create-data-binding-db, marks its Name column 'update on install' in SysPackageSchemaDataColumn with odata-update (as the case tools do for a renamed stage value), upserts a second row with upsert-data-binding-row-db, and verifies with odata-read that the re-saved binding still marks Name and still keys on Id.")]
+	public async Task UpsertDataBindingRowDb_Should_Keep_Stored_Force_Update_Mark() {
+		// Arrange
+		await using DataBindingDbArrangeContext arrangeContext = await ArrangeAsync(requireEnvironment: true);
+		string bindingName = $"UsrForceKeepE2E{arrangeContext.PackageName}";
+		CommandExecutionActResult createResult = await ActCommandAsync(
+			arrangeContext,
+			CreateDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["schema-name"] = "Lookup",
+				["binding-name"] = bindingName,
+				["rows"] = $"[{{\"values\":{{\"Name\":\"E2E force keep {arrangeContext.PackageName}\"}}}}]"
+			});
+		AssertCommandExitCode(createResult, 0, "the binding must exist before its column is marked");
+		string registrationId = await ReadSingleIdAsync(arrangeContext, "SysPackageSchemaData", "Name", bindingName);
+		string nameColumnId = (await ReadBindingColumnAsync(arrangeContext, registrationId, "Name"))
+			.GetProperty("Id").GetString()!;
+		CommandExecutionActResult markResult = await ActCommandAsync(
+			arrangeContext,
+			ODataUpdateToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["entity"] = "SysPackageSchemaDataColumn",
+				["id"] = nameColumnId,
+				["data"] = new Dictionary<string, object?> { ["IsForceUpdate"] = true },
+				["confirm"] = true
+			});
+		ODataWriteResponse markResponse = EntitySchemaStructuredResultParser.Extract<ODataWriteResponse>(markResult.CallResult);
+		markResponse.Success.Should().BeTrue(
+			because: $"the Name column must be marked 'update on install' before the upsert. Error: {markResponse.Error}");
+
+		// Act
+		CommandExecutionActResult upsertResult = await ActCommandAsync(
+			arrangeContext,
+			UpsertRowDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName,
+				["values"] = $"{{\"Id\":\"{System.Guid.NewGuid()}\",\"Name\":\"E2E force keep second {arrangeContext.PackageName}\"}}"
+			});
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ReadDbToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["package-name"] = arrangeContext.PackageName,
+				["binding-name"] = bindingName
+			});
+		System.Text.Json.JsonElement nameColumn = await ReadBindingColumnAsync(arrangeContext, registrationId, "Name");
+		System.Text.Json.JsonElement idColumn = await ReadBindingColumnAsync(arrangeContext, registrationId, "Id");
+
+		// Assert
+		AssertToolCallSucceeded(upsertResult);
+		AssertCommandExitCode(upsertResult, 0, "upsert-data-binding-row-db should add the row and re-save the binding");
+		AssertCommandExitCode(readResult, 0, "read-data-binding-db must read the re-saved binding");
+		AssertOutputContains(readResult, "rows:    2",
+			"the upsert must have re-saved the binding with both rows, so the marks below come from that re-save");
+		nameColumn.GetProperty("Id").GetString().Should().NotBe(nameColumnId,
+			because: "SaveSchema rewrites the column rows, so the mark below was written by the re-save, not left over");
+		nameColumn.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(
+			because: "the re-save must keep the stored 'update on install' mark on Name");
+		idColumn.GetProperty("IsKey").GetBoolean().Should().BeTrue(
+			because: "the binding must still key on Id");
 	}
 
 	[Test]
@@ -626,6 +801,33 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			"the refused call must not leave a SysSettingsValue binding behind in the package");
 	}
 
+	/// <summary>Reads one stored column of a binding registration, with its key and "update on install" marks.</summary>
+	private static async Task<System.Text.Json.JsonElement> ReadBindingColumnAsync(
+		DataBindingDbArrangeContext arrangeContext, string registrationId, string columnName) {
+		CommandExecutionActResult readResult = await ActCommandAsync(
+			arrangeContext,
+			ODataReadToolName,
+			new Dictionary<string, object?> {
+				["environment-name"] = arrangeContext.EnvironmentName,
+				["entity"] = "SysPackageSchemaDataColumn",
+				["select"] = new[] { "Id", "ColumnName", "IsKey", "IsForceUpdate" },
+				["filters"] = new {
+					all = new object[] {
+						new { field = "SysPackageSchemaData/Id", op = "eq", value = registrationId },
+						new { field = "ColumnName", op = "eq", value = columnName }
+					}
+				},
+				["top"] = 2
+			});
+		ODataReadResponse response = EntitySchemaStructuredResultParser.Extract<ODataReadResponse>(readResult.CallResult);
+		response.Success.Should().BeTrue(
+			because: $"odata-read of the binding's {columnName} column must succeed. Error: {response.Error}");
+		System.Text.Json.JsonElement rows = response.Value!.Value;
+		rows.GetArrayLength().Should().Be(1,
+			because: $"the binding stores exactly one {columnName} column");
+		return rows[0];
+	}
+
 	private static async Task<string> ReadSingleIdAsync(
 		DataBindingDbArrangeContext arrangeContext, string entity, string field, string value) {
 		CommandExecutionActResult readResult = await ActCommandAsync(
@@ -867,5 +1069,218 @@ public sealed class DataBindingDbToolE2ETests : DataBindingDbFixtureBase {
 			"(?is)(invalid-parameter-type|an error occurred invoking|failed to deserialize argument|failed|must be a JSON object)",
 			because: "the diagnostic should describe a binding-layer failure whether it is raised natively, wrapped by the clio-run executor, or named as the required argument shape");
 	}
+
+	#region Printable File column (ENG-109311)
+
+	private const string PrintableSchema = "SysModuleReport";
+	private static readonly System.TimeSpan PrintableCaseTimeout = System.TimeSpan.FromMinutes(10);
+	private bool _printablesSwept;
+
+	[Test]
+	[Description("Binds a probe printable's File with create-data-binding-db, the row naming File with null, then re-saves the binding with no rows: read-data-binding-db still lists File with the template's size.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureTag(ReadDbToolName)]
+	[AllureName("create-data-binding-db keeps a stored File column on a re-save")]
+	public async Task CreateDataBindingDb_Should_Keep_File_On_A_Resave_Without_Rows() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid printableId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			string template = await CreateProbePrintableAsync(client, ledger, printableId, suffix, token);
+			CommandExecutionEnvelope created = await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, [printableId]), token);
+
+			// Act
+			CommandExecutionEnvelope resaved = await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, null), token);
+			CommandExecutionEnvelope read = await client.ReadBindingAsync(packageName, bindingName, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(created, 0, "File is bound with null and adopted from the live row");
+			PrintableProbeClient.AssertExitCode(resaved, 0, "a re-save with no rows keeps the binding's rows");
+			PrintableProbeClient.AssertExitCode(read, 0, "the binding must be readable");
+			PrintableProbeClient.BinarySize(read, printableId).Should().Be(new FileInfo(template).Length,
+				because: "the re-save keeps the stored File column, so the snapshot still holds the template");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("Marks File with force-update-columns, uploads another template and refreshes the binding: the snapshot's File value becomes the new template, its hash included, ModifiedOn advances at full precision, and a refresh of an unknown binding is refused.")]
+	[AllureTag(CreateDbToolName)]
+	[AllureName("create-data-binding-db --refresh re-snapshots a new template")]
+	public async Task CreateDataBindingDb_Should_Refresh_The_Snapshot_With_A_New_Template() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid printableId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			await CreateProbePrintableAsync(client, ledger, printableId, suffix, token);
+			Dictionary<string, object?> createArgs = PrintableBindingArgs(client, packageName, bindingName, [printableId]);
+			createArgs["force-update-columns"] = new[] { "File" };
+			PrintableProbeClient.AssertExitCode(await client.CallCommandAsync(CreateDbToolName, createArgs, token), 0,
+				"the binding with a force-updated File must be created");
+			string? modifiedBefore = await client.ReadBindingModifiedOnAsync(packageName, bindingName, token);
+			string newTemplate = PrintableProbeClient.WriteTemplateVariant(ledger, suffix, $"{bindingName} refreshed");
+			await client.UploadTemplateAsync(printableId, newTemplate, token);
+			Dictionary<string, object?> refreshArgs = PrintableBindingArgs(client, packageName, bindingName, null);
+			refreshArgs["refresh"] = true;
+			Dictionary<string, object?> unknownArgs = PrintableBindingArgs(client, packageName, $"{bindingName}Missing", null);
+			unknownArgs["refresh"] = true;
+
+			// Act
+			CommandExecutionEnvelope refreshed = await client.CallCommandAsync(CreateDbToolName, refreshArgs, token);
+			CommandExecutionEnvelope unknown = await client.CallCommandAsync(CreateDbToolName, unknownArgs, token);
+			string? modifiedAfter = await client.ReadBindingModifiedOnAsync(packageName, bindingName, token);
+			ExportedBinding exported = await client.ExportBindingAsync(ledger, packageName, bindingName, token);
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(refreshed, 0, "a refresh re-saves the binding as stored");
+			JsonElement file = PrintableProbeClient.DescriptorColumn(exported.Descriptor, "File");
+			file.GetProperty("IsForceUpdate").GetBoolean().Should().BeTrue(because: "the refresh keeps the stored mark");
+			string? value = PrintableProbeClient.ExportedValue(exported.Data, printableId,
+				file.GetProperty("ColumnUId").GetGuid());
+			value.Should().NotBeNull(because: "the snapshot holds the printable's File value");
+			System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Convert.FromBase64String(value!)))
+				.ToLowerInvariant().Should().Be(PrintableProbeClient.Sha256(newTemplate),
+					because: "the refresh snapshots the template uploaded after the binding was created");
+			modifiedBefore.Should().NotBeNull(because: "the binding exists before the refresh");
+			modifiedAfter.Should().NotBeNull(because: "the binding exists after the refresh");
+			System.DateTimeOffset.Parse(modifiedAfter!, CultureInfo.InvariantCulture).Should().BeAfter(
+				System.DateTimeOffset.Parse(modifiedBefore!, CultureInfo.InvariantCulture),
+				because: "the refresh saves the binding again, so ModifiedOn advances");
+			PrintableProbeClient.AssertExitCode(unknown, 1, "there is nothing to refresh in a binding that does not exist");
+			PrintableProbeClient.Text(unknown).Should().Contain("does not exist",
+				because: "the refusal says the binding is unknown");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	[Test]
+	[Description("A binding holds two probe printables with File. upsert-data-binding-row-db changes the first one's Caption: the binding still lists File for both, and the live template is unchanged. remove-data-binding-row-db on the second keeps File for the first and deletes the second printable's live row, as the tool does.")]
+	[AllureTag(UpsertRowDbToolName)]
+	[AllureTag(RemoveRowDbToolName)]
+	[AllureName("upsert and remove row keep a stored File column")]
+	public async Task UpsertAndRemoveRowDb_Should_Keep_File_Of_The_Other_Rows() {
+		// Arrange
+		PrintableProbeClient client = await StartPrintableCaseAsync();
+		using CancellationTokenSource cancellation = new(PrintableCaseTimeout);
+		CancellationToken token = cancellation.Token;
+		ProbeLedger ledger = new();
+		string suffix = System.Guid.NewGuid().ToString("N")[..8];
+		System.Guid firstId = System.Guid.NewGuid();
+		System.Guid secondId = System.Guid.NewGuid();
+		string bindingName = $"{PrintableProbeClient.Prefix}{suffix}";
+		try {
+			string packageName = await client.CreateProbePackageAsync(ledger, suffix, token);
+			string template = await CreateProbePrintableAsync(client, ledger, firstId, $"{suffix}A", token);
+			await CreateProbePrintableAsync(client, ledger, secondId, $"{suffix}B", token);
+			PrintableProbeClient.AssertExitCode(await client.CallCommandAsync(CreateDbToolName,
+				PrintableBindingArgs(client, packageName, bindingName, [firstId, secondId]), token), 0,
+				"the binding of two printables with File must be created");
+			long templateSize = new FileInfo(template).Length;
+			string downloaded = PrintableProbeClient.NewTempPath(ledger, suffix, ".docx");
+
+			// Act
+			CommandExecutionEnvelope upserted = await client.CallCommandAsync(UpsertRowDbToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["package-name"] = packageName,
+					["binding-name"] = bindingName,
+					["values"] = JsonSerializer.Serialize(new Dictionary<string, object?> {
+						["Id"] = firstId, ["Caption"] = $"{bindingName}Renamed"
+					})
+				}, token);
+			CommandExecutionEnvelope afterUpsert = await client.ReadBindingAsync(packageName, bindingName, token);
+			CommandExecutionEnvelope download = await client.CallCommandAsync(DownloadPrintableTemplateTool.ToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["printable-id"] = firstId.ToString(),
+					["file-name"] = downloaded
+				}, token);
+			CommandExecutionEnvelope removed = await client.CallCommandAsync(RemoveRowDbToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = client.EnvironmentName,
+					["package-name"] = packageName,
+					["binding-name"] = bindingName,
+					["key-value"] = secondId.ToString()
+				}, token);
+			CommandExecutionEnvelope afterRemove = await client.ReadBindingAsync(packageName, bindingName, token);
+			string? secondLive = await client.ReadFirstIdAsync(PrintableSchema, "Id", secondId.ToString(), token);
+			if (secondLive is null) {
+				ledger.Printables.Remove(secondId);
+			}
+
+			// Assert
+			PrintableProbeClient.AssertExitCode(upserted, 0, "the Caption of the first printable must be updated");
+			PrintableProbeClient.AssertExitCode(afterUpsert, 0, "the binding must be readable after the upsert");
+			PrintableProbeClient.BinarySize(afterUpsert, firstId).Should().Be(templateSize,
+				because: "an upsert of a non-binary column keeps the stored File of the row it changes");
+			PrintableProbeClient.BinarySize(afterUpsert, secondId).Should().Be(templateSize,
+				because: "an upsert keeps the stored File of the other rows");
+			PrintableProbeClient.AssertExitCode(download, 0, "the live template must be downloadable");
+			PrintableProbeClient.Sha256(downloaded).Should().Be(PrintableProbeClient.Sha256(template),
+				because: "the DB path never writes a binary value, so the live template is unchanged");
+			PrintableProbeClient.AssertExitCode(removed, 0, "the second row must be removed from the binding");
+			PrintableProbeClient.AssertExitCode(afterRemove, 0, "the binding must be readable after the removal");
+			PrintableProbeClient.BinarySize(afterRemove, firstId).Should().Be(templateSize,
+				because: "removing another row keeps the stored File of the first");
+			PrintableProbeClient.Text(afterRemove).Should().NotContain($"Id={secondId}",
+				because: "the removed row is no longer bound");
+			secondLive.Should().BeNull(because: "remove-data-binding-row-db also deletes the live record");
+		} finally {
+			await client.CleanupAsync(ledger);
+		}
+	}
+
+	private async Task<PrintableProbeClient> StartPrintableCaseAsync() {
+		PrintableProbeClient client = await PrintableProbeClient.StartAsync(Session, "DB-first printable binding E2E",
+			sweep: !_printablesSwept);
+		_printablesSwept = true;
+		return client;
+	}
+
+	/// <summary>Creates a probe printable of Contact with the committed template and returns the template's path.</summary>
+	private static async Task<string> CreateProbePrintableAsync(PrintableProbeClient client, ProbeLedger ledger,
+		System.Guid printableId, string suffix, CancellationToken token) {
+		string contactEntityId = await client.ReadContactEntityIdAsync(token);
+		await client.CreatePrintableAsync(printableId, $"{PrintableProbeClient.Prefix}{suffix}", contactEntityId, token);
+		ledger.Printables.Add(printableId);
+		string template = PrintableProbeClient.CopyTemplate(ledger, suffix);
+		await client.UploadTemplateAsync(printableId, template, token);
+		return template;
+	}
+
+	/// <summary>The create-data-binding-db arguments of a SysModuleReport binding; each row binds File with null.</summary>
+	private static Dictionary<string, object?> PrintableBindingArgs(PrintableProbeClient client, string packageName,
+		string bindingName, IReadOnlyList<System.Guid>? printableIds) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = client.EnvironmentName,
+			["package-name"] = packageName,
+			["schema-name"] = PrintableSchema,
+			["binding-name"] = bindingName
+		};
+		if (printableIds is not null) {
+			args["rows"] = JsonSerializer.Serialize(printableIds.Select(id => new Dictionary<string, object?> {
+				["values"] = new Dictionary<string, object?> { ["Id"] = id, ["File"] = null }
+			}));
+		}
+		return args;
+	}
+
+	#endregion
 
 }

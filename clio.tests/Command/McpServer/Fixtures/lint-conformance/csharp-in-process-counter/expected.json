@@ -1,0 +1,12 @@
+{
+  "prefix": "Usr",
+  "findings": [
+    {
+      "rule": "csharp-in-process-counter",
+      "file": "UsrOrderNumber.cs",
+      "line": 11,
+      "section": "schema",
+      "data": { "advisory": false, "guard": "lock" }
+    }
+  ]
+}

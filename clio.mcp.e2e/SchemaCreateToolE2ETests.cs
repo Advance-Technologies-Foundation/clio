@@ -315,6 +315,47 @@ public sealed class SchemaCreateToolE2ETests : McpContractFixtureBase {
 		}
 	}
 
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("create-schema and update-schema save a body that uses System.Web and return a csharp-netframework-api warning (ENG-108584 AC-1, AC-5).")]
+	[AllureTag(ToolName)]
+	[AllureTag(SchemaUpdateTool.ToolName)]
+	[AllureName("create-schema and update-schema return C# lint warnings and still save")]
+	public async Task SaveSchema_ShouldReturnLintWarning_AndSave_WhenBodyUsesSystemWeb() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var context = Arrange(TimeSpan.FromMinutes(5));
+		string schemaName = $"UsrLint{Guid.NewGuid():N}";
+		string body = "using System.Web;" + Environment.NewLine
+			+ $"namespace Terrasoft.Configuration {{ public class {schemaName} {{ }} }}" + Environment.NewLine;
+
+		// Act
+		CallToolResult createResult = await AllureApi.Step("Create schema with a System.Web body", () => context.Session.CallToolAsync(ToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+				["schema-name"] = schemaName, ["package-name"] = PackageName, ["body"] = body,
+				["environment-name"] = environmentName
+			} }, context.CancellationTokenSource.Token));
+		SourceCodeSchemaCreateResponse created = EntitySchemaStructuredResultParser.Extract<SourceCodeSchemaCreateResponse>(createResult);
+		CallToolResult updateResult = await AllureApi.Step("Update schema with the same body", () => context.Session.CallToolAsync(
+			SchemaUpdateTool.ToolName,
+			new Dictionary<string, object?> { ["args"] = new Dictionary<string, object?> {
+				["schema-name"] = schemaName, ["body"] = body, ["environment-name"] = environmentName
+			} }, context.CancellationTokenSource.Token));
+		SourceCodeSchemaUpdateResponse updated = EntitySchemaStructuredResultParser.Extract<SourceCodeSchemaUpdateResponse>(updateResult);
+
+		// Assert
+		AllureApi.Step("Creation succeeds", () => created.Success.Should().BeTrue(
+			because: $"a lint finding is a warning and never blocks the create: {created.Error}"));
+		AllureApi.Step("Creation warns", () => created.Warnings.Should().Contain(w => w.Contains(CSharpSchemaLinter.RuleNetFrameworkApi),
+			because: "System.Web does not compile on .NET 8 and the save says so"));
+		AllureApi.Step("Update succeeds", () => updated.Success.Should().BeTrue(
+			because: $"a lint finding is a warning and never blocks the update: {updated.Error}"));
+		AllureApi.Step("Update warns", () => updated.Warnings.Should().Contain(w => w.Contains(CSharpSchemaLinter.RuleNetFrameworkApi),
+			because: "update-schema runs the same lint as create-schema"));
+	}
+
 	private static async Task<string> ResolveReachableEnvironmentAsync(McpE2ESettings settings) {
 		// The opt-in is consulted BEFORE the environment is resolved, so neither a clio process nor the
 		// stand is reached while it is off. Every caller is a sandbox test that creates a real schema on

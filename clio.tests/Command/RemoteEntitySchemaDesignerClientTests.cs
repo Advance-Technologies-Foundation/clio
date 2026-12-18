@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Net.Http;
 using Clio.Command;
 using Clio.Command.EntitySchemaDesigner;
@@ -28,7 +28,80 @@ internal class RemoteEntitySchemaDesignerClientTests
 			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc");
 		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignItem)
 			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchemaDesignItem");
+		_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema)
+			.Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
 		_client = new RemoteEntitySchemaDesignerClient(_applicationClient, new JsonConverter(), _serviceUrlBuilder);
+	}
+
+	[Test]
+	[Description("Posts one best-effort GetSchema request by schema UId with useFullHierarchy and maps the live-editing flag and the full-hierarchy marker from the answer.")]
+	public void TryGetFullHierarchyLiveEditing_PostsFullHierarchyRequestAndMapsTheAnswer() {
+		// Arrange
+		Guid schemaUId = Guid.Parse("25d7c1ab-1de0-4501-b402-02e0e5a72d6e");
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("{\"success\":true,\"schema\":{\"name\":\"Account\",\"useLiveEditing\":true,\"useFullHierarchy\":true,\"isFullHierarchyDesignSchema\":true,\"columns\":[]}}");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(schemaUId, new RemoteCommandOptions());
+
+		// Assert
+		response!.Schema.UseLiveEditing.Should().BeTrue(because: "useLiveEditing from the answer must reach the caller");
+		response.Schema.IsFullHierarchyDesignSchema.Should().BeTrue(
+			because: "the full-hierarchy marker decides whether a false answer can be trusted");
+		_applicationClient.Received(1).ExecutePostRequest(
+			"http://local/ServiceModel/EntitySchemaDesignerService.svc/GetSchema",
+			Arg.Is<string>(body => IsFullHierarchyRequestFor(body, schemaUId)),
+			RemoteEntitySchemaDesignerClient.FullHierarchyLiveEditingTimeoutMilliseconds,
+			1,
+			Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("Uses the caller's timeout for the best-effort GetSchema request when it is shorter than the 20-second ceiling.")]
+	public void TryGetFullHierarchyLiveEditing_UsesCallerTimeout_WhenShorterThanCeiling() {
+		// Arrange
+		const int callerTimeoutMilliseconds = 5_000;
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("{\"success\":true,\"schema\":{\"name\":\"Account\",\"useLiveEditing\":false,\"isFullHierarchyDesignSchema\":true,\"columns\":[]}}");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(Guid.NewGuid(),
+				new RemoteCommandOptions { TimeOut = callerTimeoutMilliseconds });
+
+		// Assert
+		response.Should().NotBeNull(because: "a JSON answer must be returned to the caller");
+		_applicationClient.Received(1).ExecutePostRequest(
+			Arg.Any<string>(),
+			Arg.Any<string>(),
+			callerTimeoutMilliseconds,
+			1,
+			Arg.Any<int>());
+	}
+
+	private static bool IsFullHierarchyRequestFor(string body, Guid schemaUId) {
+		Newtonsoft.Json.Linq.JObject request = Newtonsoft.Json.Linq.JObject.Parse(body);
+		return request.Value<string>("schemaUId") == schemaUId.ToString()
+			&& request.Value<bool>("useFullHierarchy");
+	}
+
+	[Test]
+	[Description("Returns null instead of throwing when the GetSchema endpoint answers with an HTML page.")]
+	public void TryGetFullHierarchyLiveEditing_ReturnsNull_WhenServerAnswersWithMarkup() {
+		// Arrange
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns("<html><body>Request Error</body></html>");
+
+		// Act
+		Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>? response =
+			_client.TryGetFullHierarchyLiveEditing(Guid.NewGuid(), new RemoteCommandOptions());
+
+		// Assert
+		response.Should().BeNull(because: "a site that cannot answer the full-hierarchy read leaves the flag unknown");
 	}
 
 	[Test]
@@ -594,5 +667,41 @@ internal class RemoteEntitySchemaDesignerClientTests
 		// Assert
 		result.Should().Be(LookupRecordExistence.NotFound,
 			because: "a null rows array must be treated as no record found, not throw a NullReferenceException");
+	}
+
+	[TestCase("<html><body>502 Bad Gateway</body></html>", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithAPage")]
+	[TestCase("", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithAnEmptyBody")]
+	[TestCase("{\"message\":\"Endpoint request timed out\"}", TestName = "Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithTheJsonOfAGateway")]
+	[Description("GH-2121 review: an answer without a verdict leaves only a write's outcome unknown; a read changed nothing, whatever came back.")]
+	public void Designer_ShouldTellAReadFromAWrite_WhenAnsweredWithoutAVerdict(string answer) {
+		// Arrange
+		_applicationClient.ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+			Arg.Any<int>())
+			.Returns(answer);
+		_serviceUrlBuilder.Build(Arg.Any<string>()).Returns("http://local/ServiceModel/EntitySchemaDesignerService.svc");
+
+		// Act
+		Exception read = Catch(() => _client.GetSchemaDesignItem(new GetSchemaDesignItemRequestDto { Name = "UsrFoo" },
+			new RemoteCommandOptions()));
+		Exception write = Catch(() => _client.SaveSchema(new EntityDesignSchemaDto { Name = "UsrFoo" },
+			new RemoteCommandOptions()));
+
+		// Assert
+		read.Should().NotBeNull(because: "the read did not succeed");
+		Clio.Common.ObjectRights.ObjectRightsSupport.LeavesOutcomeUnknown(read).Should().BeFalse(
+			because: "a read changes nothing on the site");
+		write.Should().NotBeNull(because: "the save did not succeed");
+		Clio.Common.ObjectRights.ObjectRightsSupport.LeavesOutcomeUnknown(write).Should().BeTrue(
+			because: "a gateway can answer after the service received the save");
+	}
+
+	private static Exception Catch(Action act) {
+		try {
+			act();
+			return null;
+		}
+		catch (Exception exception) {
+			return exception;
+		}
 	}
 }

@@ -98,6 +98,12 @@ internal sealed record DataBindingLocalizationPlan(
 	/// <summary>Returns the site's spelling of <paramref name="culture"/> (<c>ru-ru</c> → <c>ru-RU</c>).</summary>
 	public string ToSiteCultureName(string culture) =>
 		CultureNames is not null && CultureNames.TryGetValue(culture, out string? siteName) ? siteName : culture;
+
+	/// <summary>The cultures, as the site spells them, and the columns a row's translations are written to.</summary>
+	public IEnumerable<(string Culture, IReadOnlyList<string> Columns)> ColumnsByCulture(
+		DataBindingRowLocalization localization) =>
+		localization.Cultures.Select(culture =>
+			(ToSiteCultureName(culture.Key), (IReadOnlyList<string>)culture.Value.Keys.ToList()));
 }
 
 /// <summary>
@@ -148,6 +154,7 @@ internal sealed class DataBindingDbLocalizer(
 	IApplicationClient applicationClient,
 	IServiceUrlBuilder serviceUrlBuilder,
 	ICreatioCultureCatalog cultureCatalog,
+	IPrimaryCultureReader primaryCultureReader,
 	IRemoteEntitySchemaDesignerClient designerClient,
 	ICurrentUserCultureResolverFactory cultureResolverFactory,
 	EnvironmentSettings environmentSettings) : IDataBindingDbLocalizer {
@@ -156,11 +163,6 @@ internal sealed class DataBindingDbLocalizer(
 	private const int LocalizableStringDataValueType = 19;
 
 	private const string CultureNameAlias = "CultureName";
-
-	private const string PrimaryCultureSettingCode = "PrimaryCulture";
-
-	/// <summary>The culture the platform falls back to when <c>PrimaryCulture</c> has no value.</summary>
-	private const string PlatformFallbackCulture = "en-US";
 
 	/// <summary>Maximum length of the fixed-size runtime text types; the other text types are not limited.</summary>
 	private static readonly IReadOnlyDictionary<int, int> TextLengthByDataValueType = new Dictionary<int, int> {
@@ -196,56 +198,12 @@ internal sealed class DataBindingDbLocalizer(
 				+ $"be read ({profileCulture.FailureReason}).");
 		}
 
-		(string? defaultCulture, string? defaultCultureFailureReason) = ReadDefaultCulture();
+		(string? defaultCulture, string? defaultCultureFailureReason) = primaryCultureReader.Read();
 		return new DataBindingLocalizationPlan(
 			profileCulture.Culture,
 			cultureNames,
 			defaultCulture ?? DataBindingLocalizationPlan.UnknownDefaultCulture,
 			defaultCultureFailureReason);
-	}
-
-	/// <summary>
-	/// Reads the site's default culture the way the platform resolves it: the All-employees value of the
-	/// <c>PrimaryCulture</c> system setting, or <c>en-US</c> when the setting has no value.
-	/// </summary>
-	/// <returns>The culture name, or <see langword="null"/> with the reason when it could not be read (for example no
-	/// read access to system settings); verification then reports a culture without a localization row as not
-	/// verifiable.</returns>
-	private (string? Culture, string? FailureReason) ReadDefaultCulture() {
-		try {
-			JsonArray settingRows = ReadRows(
-				ServiceUrlBuilder.KnownRoute.Select,
-				"SelectQuery",
-				SelectQueryHelper.BuildSelectQuery(
-					"SysSettingsValue",
-					[new SelectQueryHelper.SelectQueryColumnDefinition("GuidValue", "GuidValue")],
-					[
-						new SelectQueryHelper.SelectQueryFilterDefinition(
-							"SysSettings.Code", PrimaryCultureSettingCode, SelectQueryHelper.TextDataValueType),
-						new SelectQueryHelper.SelectQueryFilterDefinition(
-							"SysAdminUnit", SysAdminUnitIds.AllEmployees.ToString(), SelectQueryHelper.GuidDataValueType)
-					]));
-			string? cultureId = settingRows.FirstOrDefault()?["GuidValue"]?.GetValue<string>();
-			if (string.IsNullOrEmpty(cultureId) || (Guid.TryParse(cultureId, out Guid id) && id == Guid.Empty)) {
-				return (PlatformFallbackCulture, null);
-			}
-
-			JsonArray cultureRows = ReadRows(
-				ServiceUrlBuilder.KnownRoute.Select,
-				"SelectQuery",
-				SelectQueryHelper.BuildSelectQuery(
-					"SysCulture",
-					[new SelectQueryHelper.SelectQueryColumnDefinition("Name", "Name")],
-					[new SelectQueryHelper.SelectQueryFilterDefinition("Id", cultureId, SelectQueryHelper.GuidDataValueType)]));
-			// A setting that points at a culture this user cannot read leaves the default unknown, not en-US.
-			string? cultureName = cultureRows.FirstOrDefault()?["Name"]?.GetValue<string>();
-			return cultureName is null
-				? (null, $"{PrimaryCultureSettingCode} points at culture '{cultureId}', which the connected user cannot read")
-				: (cultureName, null);
-		}
-		catch (Exception exception) when (exception is not OperationCanceledException) {
-			return (null, exception.Message);
-		}
 	}
 
 	/// <inheritdoc />
@@ -270,8 +228,8 @@ internal sealed class DataBindingDbLocalizer(
 					ReadValues(schemaName, rowId, columns, useLocalization: true);
 				WriteRow(plan, schemaName, rowId, localization, columns, profileValues);
 				int firstWrite = written.Count;
-				written.AddRange(localization.Cultures.Select(culture => new DataBindingLocalizationWrite(
-					rowId, localization.RowLabel, plan.ToSiteCultureName(culture.Key), culture.Value.Keys.ToList())));
+				written.AddRange(plan.ColumnsByCulture(localization).Select(culture => new DataBindingLocalizationWrite(
+					rowId, localization.RowLabel, culture.Culture, culture.Columns)));
 				RowVerification verification = VerifyRow(plan, schemaName, rowId, localization, columns);
 				mismatches.AddRange(verification.Mismatches);
 				MarkUnverified(written, firstWrite, verification.UnverifiedCultures, plan);
@@ -410,8 +368,8 @@ internal sealed class DataBindingDbLocalizer(
 		JsonObject query = JsonSerializer.SerializeToNode(SelectQueryHelper.BuildSelectQuery(
 			schemaName,
 			columns.Select(column => new SelectQueryHelper.SelectQueryColumnDefinition(column, column)).ToList(),
-			[new SelectQueryHelper.SelectQueryFilterDefinition("Id", rowId, SelectQueryHelper.GuidDataValueType)])).AsObject();
-		query["useLocalization"] = useLocalization;
+			[new SelectQueryHelper.SelectQueryFilterDefinition("Id", rowId, SelectQueryHelper.GuidDataValueType)],
+			useLocalization: useLocalization)).AsObject();
 		JsonArray rows = ReadRows(ServiceUrlBuilder.KnownRoute.Select, "SelectQuery", query);
 		JsonObject? row = rows.FirstOrDefault() as JsonObject
 			?? throw new InvalidOperationException($"Record '{rowId}' of '{schemaName}' was not found.");

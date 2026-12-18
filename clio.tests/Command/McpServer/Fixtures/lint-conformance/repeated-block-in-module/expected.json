@@ -1,0 +1,20 @@
+{
+  "findings": [
+    {
+      "rule": "repeated-block-in-module",
+      "file": "module.js",
+      "line": 2,
+      "section": "module",
+      "data": {
+        "functions": [
+          "readContacts",
+          "readOrders"
+        ],
+        "lines": [
+          2,
+          14
+        ]
+      }
+    }
+  ]
+}

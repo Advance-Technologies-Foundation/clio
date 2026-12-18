@@ -197,6 +197,87 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("An ordinary Guid column that becomes the key, because the old key is removed, stops being copied.")]
+	public void ModifyColumn_TurnsTheCopyFlagOff_WhenAColumnBecomesTheKey() {
+		// Arrange
+		EntitySchemaColumnDto newKey = CreateGuidColumn("UsrKey", NameColumnUId);
+		newKey.IsValueCloneable = true;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), newKey]);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.ModifyColumn(new ModifyEntitySchemaColumnOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", Action = "remove", ColumnName = "Id"
+		});
+
+		// Assert
+		_savedSchema.PrimaryColumn.Name.Should().Be("UsrKey", because: "the remaining Guid column becomes the key");
+		_savedSchema.Columns.Single().IsValueCloneable.Should().BeFalse(
+			because: "a copied primary key would collide with the original record");
+	}
+
+	[TestCase(false, null, false, false)]
+	[TestCase(true, null, true, true)]
+	[TestCase(true, false, false, false)]
+	[TestCase(false, true, false, true)]
+	[Description("A modify keeps the stored copy flag unless the call names it, also when the new default would make a new column uncopied.")]
+	public void ModifyColumn_KeepsTheStoredCopyFlag_UnlessRequested(bool stored, bool? requested, bool autoNumbered,
+		bool expected) {
+		// Arrange
+		EntitySchemaColumnDto column = CreateTextColumn("UsrField", NameColumnUId);
+		column.IsValueCloneable = stored;
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "modify",
+			ColumnName = "UsrField",
+			Title = "Renamed",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(saved => saved.UId == NameColumnUId).IsValueCloneable.Should().Be(expected,
+			because: "the default for a new column must not touch one that already exists");
+	}
+
+	[TestCase(null, false, true)]
+	[TestCase(false, false, false)]
+	[TestCase(null, true, false)]
+	[TestCase(true, true, true)]
+	[Description("An added column keeps Creatio's default, a value that is copied with the record, unless the call says otherwise; an auto-numbered one is not copied unless asked.")]
+	public void ModifyColumn_SetsTheCopyFlagOfAnAddedColumn(bool? requested, bool autoNumbered, bool expected) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			Action = "add",
+			ColumnName = "UsrField",
+			Type = "Text",
+			Cloneable = requested,
+			DefaultValueConfig = autoNumbered
+				? new EntitySchemaDefaultValueConfig { Source = "Sequence", SequencePrefix = "R-", SequenceNumberOfChars = 5 }
+				: null
+		};
+
+		// Act
+		_manager.ModifyColumn(options);
+
+		// Assert
+		_savedSchema.Columns.Single(column => column.Name == "UsrField").IsValueCloneable.Should().Be(expected,
+			because: "the designer service stores the flag as it is sent, so it must be right here");
+	}
+
+	[Test]
 	[Description("REFUSES an add whose column name already exists on the COMPILED schema but not in this package's layer of it: another package contributes it, and a duplicate member breaks code generation for that schema across the whole environment rather than only for this package.")]
 	public void ModifyColumn_RefusesAdd_WhenAnotherPackageAlreadyContributesTheName() {
 		// Arrange — this package's design layer knows only Id; the merged runtime schema carries UsrColumn40
@@ -1072,29 +1153,145 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
-	[Description("Reads/displays column captions using the host locale, not the resolved profile culture (Mi-3, READ path).")]
-	public void GetColumnProperties_ShouldUseHostLocale_WhenReadingColumns() {
-		// Arrange — column has both en-US and uk-UA captions; the host locale is uk-UA.
-		using CultureScope cultureScope = new("uk-UA");
+	[Description("A package-layer column read takes the title and description from the connected user's profile culture, not from the machine that runs clio.")]
+	public void GetColumnProperties_ShouldUseProfileCulture_WhenHostLocaleDiffers() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupProfileCulture("uk-UA");
 		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
-		nameColumn.Caption = [
-			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "en-US", Value = "Name EN" },
-			new Clio.Command.EntitySchemaDesigner.LocalizableStringDto { CultureName = "uk-UA", Value = "Імʼя" }
-		];
+		nameColumn.Caption = CreateTranslations("Name");
+		nameColumn.Description = CreateTranslations("Hint");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
+		SetupLoadedSchema();
+		GetEntitySchemaColumnPropertiesOptions options = new() {
+			Environment = "dev", Package = "UsrPkg", SchemaName = "UsrVehicle", ColumnName = "Name"
+		};
+
+		// Act
+		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(options);
+
+		// Assert
+		result.Title.Should().Be("Name uk-UA",
+			because: "the title must be the one the connected user sees on the site");
+		result.Description.Should().Be("Hint uk-UA",
+			because: "the description must not be in another language than the title");
+		_captionCultureResolver.Received(1).ResolveEffectiveCulture(options, null);
+	}
+
+	[Test]
+	[Description("A package-layer column read skips blank translations at every fallback step, as the merged read does.")]
+	public void GetColumnProperties_ShouldSkipBlankTitles_WhenFallingBack(
+		[Values(false, true)] bool englishIsBlank) {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
+		nameColumn.Caption = CreateTranslations("Name");
+		nameColumn.Caption.Single(caption => caption.CultureName == "uk-UA").Value = " ";
+		if (englishIsBlank) {
+			nameColumn.Caption.Single(caption => caption.CultureName == "en-US").Value = "";
+		}
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
 		SetupLoadedSchema();
 
 		// Act
 		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
-			Package = "UsrPkg",
-			SchemaName = "UsrVehicle",
-			ColumnName = "Name"
+			Package = "UsrPkg", SchemaName = "UsrVehicle", ColumnName = "Name"
 		});
 
 		// Assert
-		result.Title.Should().Be("Імʼя",
-			because: "READ/display paths format output for the operator's console using the host locale (Mi-3), not the profile culture");
+		result.Title.Should().Be(englishIsBlank ? "Name de-DE" : "Name en-US",
+			because: "a blank translation tells the caller nothing, so the next culture that has a title is used");
 	}
+
+	[Test]
+	[Description("A merged column read asks the runtime reader for the connected user's profile culture.")]
+	public void GetColumnProperties_ShouldReadProfileCulture_WhenPackageIsOmitted() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "uk-UA").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
+			SchemaName = "Account", ColumnName = "UsrColumn40"
+		});
+
+		// Assert
+		result.Title.Should().Be("Contract",
+			because: "the title must come from the read made in the profile culture");
+	}
+
+	[Test]
+	[Description("A package-layer schema read takes every title and description from the profile culture when the caller opts in.")]
+	public void GetSchemaProperties_ShouldUseProfileCulture_WhenPackageReadOptsIn() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupProfileCulture("uk-UA");
+		SetupTranslatedSchema();
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseProfileCulture = true
+		});
+
+		// Assert
+		result.Title.Should().Be("Vehicle uk-UA", because: "the object title must follow the profile culture");
+		result.Columns!.Single(column => column.Name == "Name").Title.Should().Be("Name uk-UA",
+			because: "column titles must be in the same language as the object title");
+	}
+
+	[Test]
+	[Description("A merged schema read passes the profile culture and the caller's timeout to the runtime reader when the caller opts in.")]
+	public void GetSchemaProperties_ShouldReadProfileCulture_WhenMergedReadOptsIn() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_runtimeEntitySchemaReader.GetByName("Account", 10000, "uk-UA").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", UseProfileCulture = true, RuntimeReadTimeoutMilliseconds = 10000
+		});
+
+		// Assert
+		result.Name.Should().Be("Account", because: "the result must come from the read made in the profile culture");
+	}
+
+	[Test]
+	[Description("A schema read that does not opt in never resolves the profile culture, because its options may name no environment.")]
+	public void GetSchemaProperties_ShouldNotResolveProfileCulture_WhenCallerDoesNotOptIn() {
+		// Arrange
+		using CultureScope cultureScope = new("de-DE");
+		SetupTranslatedSchema();
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+
+		// Act
+		EntitySchemaPropertiesInfo layer = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle"
+		});
+		_manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions { SchemaName = "Account" });
+
+		// Assert
+		layer.Title.Should().Be("Vehicle de-DE", because: "internal callers keep reading the host culture");
+		_captionCultureResolver.DidNotReceiveWithAnyArgs().ResolveEffectiveCulture(default!, default);
+	}
+
+	private void SetupProfileCulture(string cultureName) =>
+		_captionCultureResolver.ResolveEffectiveCulture(Arg.Any<EnvironmentOptions>(), Arg.Any<string?>())
+			.Returns(cultureName);
+
+	private void SetupTranslatedSchema() {
+		EntitySchemaColumnDto nameColumn = CreateTextColumn("Name", NameColumnUId);
+		nameColumn.Caption = CreateTranslations("Name");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), nameColumn]);
+		_loadedSchema.Caption = CreateTranslations("Vehicle");
+		SetupLoadedSchema();
+	}
+
+	private static List<Clio.Command.EntitySchemaDesigner.LocalizableStringDto> CreateTranslations(string text) =>
+		new[] { "en-US", "uk-UA", "de-DE" }
+			.Select(culture => new Clio.Command.EntitySchemaDesigner.LocalizableStringDto {
+				CultureName = culture, Value = $"{text} {culture}"
+			})
+			.ToList();
 
 	[Test]
 	[Description("GetColumnProperties throws the enriched error when the schema is unavailable — the read path surfaces the diagnostic without any side effects (ENG-91314).")]
@@ -1300,6 +1497,35 @@ internal class RemoteEntitySchemaColumnManagerTests
 			because: "the effective-culture (uk-UA) caption override must be applied and pass readback verification");
 		EntitySchemaDesignerSupport.GetLocalizableValue(inheritedColumn.Caption, "en-US").Should().Be("Description",
 			because: "the en-US localization must also be persisted");
+	}
+
+	[Test]
+	[Description("An inherited-caption override fails when the written culture reads back blank, even if the en-US caption equals the requested one.")]
+	public void ModifyColumn_ShouldFail_WhenWrittenCultureReadsBackBlank() {
+		// Arrange
+		SetupProfileCulture("uk-UA");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [CreateTextColumn("Symptoms", NameColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.When(client => client.SaveSchema(Arg.Any<EntityDesignSchemaDto>(),
+				Arg.Any<Clio.Command.RemoteCommandOptions>()))
+			.Do(call => call.ArgAt<EntityDesignSchemaDto>(0).InheritedColumns
+				.Single(column => column.Name == "Symptoms").Caption
+				.Single(caption => caption.CultureName == "uk-UA").Value = "");
+		ModifyEntitySchemaColumnOptions options = new() {
+			Package = "UsrPkg", SchemaName = "UsrTickets", Action = "modify", ColumnName = "Symptoms",
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+				["en-US"] = "Опис", ["uk-UA"] = "Опис"
+			}
+		};
+
+		// Act
+		Action act = () => _manager.ModifyColumn(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(
+				because: "the en-US caption must not stand in for a uk-UA caption that was not saved")
+			.WithMessage("*was not persisted*");
 	}
 
 	[Test]
@@ -2195,7 +2421,209 @@ internal class RemoteEntitySchemaColumnManagerTests
 		result.UseDenyRecordRights.Should().BeNull(
 			because: "use-deny-record-rights is not exposed by the by-name runtime endpoint, so it must be null rather than a plausible false");
 		result.UseLiveEditing.Should().BeNull(
-			because: "use-live-editing is not exposed by the by-name runtime endpoint, so it must be null rather than a plausible false");
+			because: "a caller that did not ask for the effective live-editing flag must not get a guessed value");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[TestCase(true, true, true)]
+	[TestCase(false, true, false)]
+	[TestCase(true, false, null)]
+	[Description("Resolves the effective Enable live data update flag from one full-hierarchy designer read of the runtime schema UId, and trusts neither answer without the full-hierarchy confirmation.")]
+	public void GetSchemaProperties_ResolvesEffectiveLiveEditing_WhenMergedReadRequestsIt(bool useLiveEditing,
+		bool isFullHierarchy, bool? expected) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto {
+					UseLiveEditing = useLiveEditing, IsFullHierarchyDesignSchema = isFullHierarchy
+				}
+			});
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().Be(expected,
+			because: "a dependent package layer switches the flag off for the runtime, so a layer-only answer proves neither value and only the full-hierarchy confirmation makes it the effective one");
+		_designerClient.Received(1).TryGetFullHierarchyLiveEditing(AccountSchemaUId,
+			Arg.Any<Clio.Command.RemoteCommandOptions>());
+	}
+
+	[Test]
+	[Description("Reports unknown (null) instead of false when the site answers false without composing the full hierarchy, as it does with Feature-AutoAddPackageDependencies off.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenSiteDidNotComposeFullHierarchy() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto { UseLiveEditing = false, IsFullHierarchyDesignSchema = false }
+			});
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a layer-only answer can differ from the value the runtime composes, so reporting it would be a silently wrong value");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read answers with markup.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyReadReturnsMarkup() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns((Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto>?)null);
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a site that cannot answer the extra read leaves the flag unknown, never false");
+		result.Columns.Should().NotBeEmpty(
+			because: "the merged read itself must still succeed when the extra read is unavailable");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read fails.")]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyReadFails() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new InvalidOperationException("GetSchema failed: access denied."));
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a failed extra read must degrade the flag to unknown instead of failing the whole merged read");
+		result.Name.Should().Be("Account",
+			because: "the merged read result must still be returned");
+	}
+
+	[Test]
+	[Description("Keeps the merged read successful and reports unknown live editing when the full-hierarchy read times out or the transport fails.")]
+	[TestCaseSource(nameof(FullHierarchyTransportFailures))]
+	public void GetSchemaProperties_ReportsNullLiveEditing_WhenFullHierarchyTransportFails(Exception failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(
+			because: "a timed-out or unreachable extra read leaves the flag unknown instead of failing the merged read");
+		result.Columns.Should().NotBeEmpty(because: "the merged columns must still be returned");
+	}
+
+	[Test]
+	[Description("Does not swallow an aggregate from the full-hierarchy read that wraps an expired session or a failure outside the best-effort set.")]
+	[TestCaseSource(nameof(FullHierarchyAggregatesThatMustPropagate))]
+	public void GetSchemaProperties_Throws_WhenFullHierarchyAggregateHoldsNonBestEffortFailure(AggregateException failure) {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw failure);
+
+		// Act
+		Action act = () => _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<AggregateException>(
+			because: "an aggregate is degraded to an unknown flag only when every inner failure is a best-effort read failure");
+	}
+
+	private static IEnumerable<TestCaseData> FullHierarchyAggregatesThatMustPropagate() {
+		yield return new TestCaseData(new AggregateException(
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionAlone");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("ExpiredSessionMixedWithTimeout");
+		yield return new TestCaseData(new AggregateException(
+				new System.Threading.Tasks.TaskCanceledException("The request timed out."),
+				new NotSupportedException("Unexpected failure.")))
+			.SetArgDisplayNames("NonBestEffortFailureMixedWithTimeout");
+	}
+
+	private static IEnumerable<Exception> FullHierarchyTransportFailures() {
+		yield return new System.Threading.Tasks.TaskCanceledException("The request timed out.");
+		yield return new HttpRequestException("Connection refused.");
+		yield return new AggregateException(new System.Threading.Tasks.TaskCanceledException("The request timed out."));
+	}
+
+	[Test]
+	[Description("Skips the full-hierarchy read and reports unknown live editing when the runtime read returned no schema UId.")]
+	public void GetSchemaProperties_SkipsFullHierarchyRead_WhenRuntimeSchemaUIdIsEmpty() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema() with { UId = Guid.Empty });
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		result.UseLiveEditing.Should().BeNull(because: "without a schema UId there is nothing to read the full hierarchy for");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[Test]
+	[Description("Does not swallow an expired session during the full-hierarchy read.")]
+	public void GetSchemaProperties_Throws_WhenFullHierarchyReadFindsExpiredSession() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_designerClient.TryGetFullHierarchyLiveEditing(AccountSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new SessionExpiredServiceResponseException("Session expired."));
+
+		// Act
+		Action act = () => _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account", ResolveEffectiveLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<SessionExpiredServiceResponseException>(
+			because: "an authentication failure is not an unknown flag and must reach the caller");
+	}
+
+	[Test]
+	[Description("Never makes the full-hierarchy read on a package-scoped read, which returns the layer's own flag.")]
+	public void GetSchemaProperties_DoesNotReadFullHierarchy_WhenPackageIsSupplied() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = true;
+		SetupLoadedSchema();
+		GetEntitySchemaPropertiesOptions options = new() {
+			SchemaName = "UsrVehicle", Package = "UsrPkg", ResolveEffectiveLiveEditing = true
+		};
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(options);
+
+		// Assert
+		result.UseLiveEditing.Should().BeTrue(because: "a package-scoped read reports the layer's own flag");
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
 	}
 
 	[Test]
@@ -2395,7 +2823,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Returns rich merged runtime column metadata and explicit unknowns when package is omitted.")]
 	public void GetColumnProperties_ReturnsMergedRuntimeColumn_WhenPackageIsOmitted() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
 		_lookupDefaultDisplayValueResolver
 			.Resolve("Contract", Arg.Any<Guid>(), Arg.Any<RemoteCommandOptions>())
 			.Returns(new LookupDefaultResolution("Annual contract", null));
@@ -2431,7 +2859,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Normalizes a merged runtime None default to null, matching package-scoped column read semantics.")]
 	public void GetColumnProperties_ReturnsNullDefaultSource_WhenMergedRuntimeDefaultIsNone() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
 			AccountSchemaUId, "Account", PrimaryColumnUId: MergedNameColumnUId,
 			PrimaryDisplayColumnName: null, PrimaryDisplayColumnUId: null, Columns: [
 				new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
@@ -2455,7 +2883,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Reports a clear merged-schema failure when an omitted-package read cannot find the requested column.")]
 	public void GetColumnProperties_Throws_WhenMergedColumnIsMissing() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
 
 		// Act
 		Action act = () => _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
@@ -2702,7 +3130,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 		};
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
 		SetupLoadedSchema();
-		_runtimeEntitySchemaReader.GetByName("Account").Returns(CreateMergedRuntimeSchema() with {
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema() with {
 			Columns = [new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
 				NameColumnUId, "UsrDefault", "Default", null, dataValueType, false, false, null,
 				DefaultValue: new Clio.Common.EntitySchema.RuntimeEntitySchemaDefaultValueResult(
@@ -3297,6 +3725,32 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("ENG-90714 review: the merged read passes the runtime color column through to primary-color-column-name, and the CLI prints it.")]
+	public void PrintSchemaProperties_ShouldReportMergedPrimaryColorColumn_WhenPackageIsOmitted() {
+		// Arrange
+		_runtimeEntitySchemaReader.GetByName("Account")
+			.Returns(CreateMergedRuntimeSchema() with { PrimaryColorColumnName = "UsrColor" });
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account"
+		});
+		_manager.PrintSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			SchemaName = "Account"
+		});
+
+		// Assert
+		result.PrimaryColorColumnName.Should().Be("UsrColor",
+			because: "the merged read must not drop the color column the runtime schema reports");
+		List<string> loggedMessages = _logger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteInfo))
+			.Select(call => (string)call.GetArguments()[0]!)
+			.ToList();
+		loggedMessages.Should().Contain("Primary color column: UsrColor",
+			because: "the CLI summary must show the color column next to the primary-display column");
+	}
+
+	[Test]
 	[Description("Renders the synthetic merged package label and the unresolved parent placeholder when the package is omitted.")]
 	public void PrintSchemaProperties_RendersMergedLabel_WhenPackageIsOmitted() {
 		// Arrange
@@ -3583,6 +4037,155 @@ internal class RemoteEntitySchemaColumnManagerTests
 	}
 
 	[Test]
+	[Description("ENG-90714: sets the color column to an own Color-typed column resolved by name; it is a designer property, so no OData rebuild is requested.")]
+	public void SetSchemaProperties_ShouldSetPrimaryColorColumn_WhenColumnIsOwnColor() {
+		// Arrange
+		EntitySchemaColumnDto colorColumn = CreateColorColumn("UsrColor", CodeColumnUId);
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId),
+			CreateTextColumn("Name", NameColumnUId), colorColumn]);
+		SetupLoadedSchema();
+		var options = new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			PrimaryColorColumn = "usrcolor"
+		};
+
+		// Act
+		_manager.SetSchemaProperties(options);
+
+		// Assert
+		_savedSchema.PrimaryColorColumn.Should().NotBeNull(
+			because: "the resolved Color column should be assigned as the schema color column");
+		_savedSchema.PrimaryColorColumn!.UId.Should().Be(CodeColumnUId,
+			because: "the designer links the color column by the column object it is given, so it must be the schema's own column");
+		_savedSchema.PrimaryDisplayColumn!.Name.Should().Be("Name",
+			because: "setting the color column must not disturb the primary-display column");
+		PublishedChanges().Should().Equal(
+			[("UsrVehicle", "schema properties were saved", ODataContractImpact.Unchanged)],
+			because: "the color column is a designer-level property absent from the OData contract");
+	}
+
+	[Test]
+	[Description("ENG-90714: an inherited Color-typed column is a valid color column.")]
+	public void SetSchemaProperties_ShouldSetPrimaryColorColumn_WhenColumnIsInherited() {
+		// Arrange
+		EntitySchemaColumnDto colorColumn = CreateColorColumn("StatusColor", CodeColumnUId);
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [colorColumn], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		var options = new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			PrimaryColorColumn = "StatusColor"
+		};
+
+		// Act
+		_manager.SetSchemaProperties(options);
+
+		// Assert
+		_savedSchema.PrimaryColorColumn!.Name.Should().Be("StatusColor",
+			because: "a replacing object colors its records from a Color column it inherits as well as from its own");
+	}
+
+	[Test]
+	[Description("ENG-90714: a text column, even one NAMED Color (as on CaseStatus and ActivityCategory), colors nothing on the platform, so it is refused before any save.")]
+	public void SetSchemaProperties_ShouldThrow_WhenColorColumnIsNotColorTyped() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId),
+			CreateTextColumn("Color", CodeColumnUId)]);
+		SetupLoadedSchema();
+		var options = new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			PrimaryColorColumn = "Color"
+		};
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage("*'Color'*is of type 'Text*not 'Color'*",
+				because: "the refusal must name the column and state that its type is not Color");
+		_designerClient.DidNotReceive().SaveSchema(Arg.Any<EntityDesignSchemaDto>(),
+			Arg.Any<Clio.Command.RemoteCommandOptions>());
+	}
+
+	[Test]
+	[Description("ENG-90714: naming a color column absent from the schema is refused before any save.")]
+	public void SetSchemaProperties_ShouldThrow_WhenColorColumnNotFound() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		var options = new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			PrimaryColorColumn = "UsrColor"
+		};
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage("*was not found in schema*",
+				because: "a missing color column must be rejected with the same message as a missing display column");
+		_designerClient.DidNotReceive().SaveSchema(Arg.Any<EntityDesignSchemaDto>(),
+			Arg.Any<Clio.Command.RemoteCommandOptions>());
+	}
+
+	[Test]
+	[Description("ENG-90714: a target that does not persist the color column reference is reported as an error, not a silent success.")]
+	public void SetSchemaProperties_ShouldThrow_WhenReadbackDoesNotReflectPrimaryColorColumn() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId),
+			CreateColorColumn("UsrColor", CodeColumnUId)]);
+		_designerClient.SaveSchema(Arg.Any<EntityDesignSchemaDto>(), Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(callInfo => {
+				_savedSchema = callInfo.ArgAt<EntityDesignSchemaDto>(0);
+				_savedSchema.PrimaryColorColumn = null;
+				return new Clio.Command.EntitySchemaDesigner.SaveDesignItemDesignerResponse {
+					Success = true,
+					SchemaUId = _savedSchema.UId
+				};
+			});
+		SetupLoadedSchema();
+		var options = new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle",
+			PrimaryColorColumn = "UsrColor"
+		};
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(options);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage("Color column 'UsrColor' was not persisted*",
+				because: "only the readback proves the designer stored the color column reference");
+	}
+
+	[Test]
+	[Description("ENG-90714: the package-scoped read reports the schema's color column as primary-color-column-name.")]
+	public void GetSchemaProperties_ShouldReportPrimaryColorColumn_WhenPackageIsSupplied() {
+		// Arrange
+		EntitySchemaColumnDto colorColumn = CreateColorColumn("UsrColor", CodeColumnUId);
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), colorColumn]);
+		_loadedSchema.PrimaryColorColumn = colorColumn;
+		SetupLoadedSchema();
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg",
+			SchemaName = "UsrVehicle"
+		});
+
+		// Assert
+		result.PrimaryColorColumnName.Should().Be("UsrColor",
+			because: "the agent decides whether a lookup can be colored from the reported color column");
+	}
+
+	[Test]
 	[Description("A caption-only save leaves the existing primary-display column alone. HasAnyPropertyToSet made SetSchemaProperties reachable with no --primary-display-column at all, and the request DTO carries the whole schema: if the caption path ever stopped preserving the loaded PrimaryDisplayColumn, a rename would silently clear the column the list view is built on, on a published write.")]
 	public void SetSchemaProperties_ShouldKeepThePrimaryDisplayColumn_WhenOnlyTheCaptionChanges() {
 		// Arrange
@@ -3765,6 +4368,240 @@ internal class RemoteEntitySchemaColumnManagerTests
 		// Assert
 		act.Should().Throw<EntitySchemaDesignerException>(because: "a silently ignored flag is not a successful update")
 			.WithMessage("*Database-view flag was not persisted*", because: "the failure must identify the property that failed readback");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Saves either explicit live data update value and returns it in the package-scoped read.")]
+	public void SetSchemaProperties_ShouldPersistUseLiveEditing_WhenSupplied(bool requested) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = !requested;
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = requested
+		});
+
+		// Assert
+		_savedSchema.UseLiveEditing.Should().Be(requested,
+			because: "the designer save must carry the explicit boolean value");
+		_logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteInfo))
+			.Select(call => call.GetArguments().FirstOrDefault()).Should()
+			.Contain($"Enable live data update set to '{requested}' for schema 'UsrVehicle'.",
+				because: "the command must report the verified flag update");
+	}
+
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("Preserves the current live data update flag when another schema property is supplied on its own.")]
+	public void SetSchemaProperties_ShouldPreserveUseLiveEditing_WhenOmitted(bool current) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = current;
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", IsDBView = true
+		});
+
+		// Assert
+		_savedSchema.UseLiveEditing.Should().Be(current,
+			because: "changing a different property must preserve either value of the designer flag");
+	}
+
+	private Guid DesignSchemaUId => _loadedSchema.UId;
+
+	private void ArrangeLiveEditingSwitchOffSchema() {
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		_loadedSchema.UseLiveEditing = true;
+		SetupLoadedSchema();
+	}
+
+	private IEnumerable<string> WrittenWarnings() =>
+		_logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ILogger.WriteWarning))
+			.Select(call => call.GetArguments().FirstOrDefault() as string);
+
+	private void ArrangeEffectiveLiveEditing(bool useLiveEditing, bool isFullHierarchy) =>
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto {
+					UseLiveEditing = useLiveEditing, IsFullHierarchyDesignSchema = isFullHierarchy
+				}
+			});
+
+	[Test]
+	[Description("Warns that a saved false did not reach the runtime when the effective value read back after the write is still true, which is what a layer outside the dependency chain of the package holding true produces.")]
+	public void SetSchemaProperties_ShouldWarn_WhenSwitchingLiveEditingOffLeavesTheEffectiveValueOn() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing: true, isFullHierarchy: true);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().ContainSingle(warning => warning.Contains("UsrVehicle")
+				&& warning.Contains("the value the runtime uses is still true"),
+			because: "a write that persisted but changed nothing the runtime sees must say so instead of reporting a plain success");
+	}
+
+	[Test]
+	[Description("Uses the reloaded schema's UId to check effective live editing after saving false.")]
+	public void SetSchemaProperties_ShouldWarnUsingReloadedSchemaUId_WhenTheUIdChangesAfterSave() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		EntityDesignSchemaDto reloadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		reloadedSchema.UId = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+				Success = true,
+				Schema = _savedSchema is null ? _loadedSchema : reloadedSchema
+			});
+		_designerClient.TryGetFullHierarchyLiveEditing(reloadedSchema.UId, Arg.Any<RemoteCommandOptions>())
+			.Returns(new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntitySchemaLiveEditingDto> {
+				Success = true,
+				Schema = new EntitySchemaLiveEditingDto { UseLiveEditing = true, IsFullHierarchyDesignSchema = true }
+			});
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().ContainSingle(warning => warning.Contains("the value the runtime uses is still true"),
+			because: "only the reloaded schema's UId returns a full-hierarchy result showing live editing is still on");
+	}
+
+	[Test]
+	[Description("Stays silent when the effective value read back after switching the flag off is false, so the write did reach the runtime.")]
+	public void SetSchemaProperties_ShouldNotWarn_WhenSwitchingLiveEditingOffTakesEffect() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing: false, isFullHierarchy: true);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().BeEmpty(
+			because: "a write the runtime followed is an ordinary success");
+	}
+
+	[TestCase(true, false, TestName = "SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(SiteDidNotComposeTheFullHierarchy)")]
+	[TestCase(false, false, TestName = "SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(LayerOnlyFalse)")]
+	[Description("Claims nothing about the effect of the write when the site did not confirm it composed the full hierarchy, because the value read back then proves neither outcome.")]
+	public void SetSchemaProperties_ShouldNotWarn_WhenEffectiveLiveEditingIsUnknown(bool useLiveEditing,
+		bool isFullHierarchy) {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		ArrangeEffectiveLiveEditing(useLiveEditing, isFullHierarchy);
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		WrittenWarnings().Should().BeEmpty(
+			because: "an unknown effective value is no evidence that the write had no effect");
+	}
+
+	[Test]
+	[Description("Keeps the write successful and warns about nothing when the effective read after switching the flag off fails.")]
+	public void SetSchemaProperties_ShouldNotFail_WhenTheEffectiveReadAfterSwitchingLiveEditingOffFails() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new HttpRequestException("Connection refused."));
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the extra read is best effort and a write that persisted must not be reported as failed");
+		WrittenWarnings().Should().BeEmpty(
+			because: "a read that did not answer says nothing about the effect of the write");
+	}
+
+	[Test]
+	[Description("Keeps the write successful when the effective read after switching the flag off finds an expired session, because the save and the publish already happened.")]
+	public void SetSchemaProperties_ShouldNotFail_WhenTheEffectiveReadAfterSwitchingLiveEditingOffFindsAnExpiredSession() {
+		// Arrange
+		ArrangeLiveEditingSwitchOffSchema();
+		_designerClient.TryGetFullHierarchyLiveEditing(DesignSchemaUId, Arg.Any<Clio.Command.RemoteCommandOptions>())
+			.Returns(_ => throw new SessionExpiredServiceResponseException("Session expired."));
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = false
+		});
+
+		// Assert
+		act.Should().NotThrow(
+			because: "the write has already persisted and published, so a failure of the extra read must not turn it into a reported failure");
+		WrittenWarnings().Should().BeEmpty(
+			because: "a read that did not answer says nothing about the effect of the write");
+	}
+
+	[TestCase(true, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(SwitchedOn)")]
+	[TestCase(null, TestName = "SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(Omitted)")]
+	[Description("Spends no designer request on the effective value when the write does not switch Enable live data update off, because only that direction can silently miss the runtime.")]
+	public void SetSchemaProperties_ShouldNotReadTheEffectiveValue_WhenTheFlagIsNotSwitchedOff(bool? useLiveEditing) {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+
+		// Act
+		_manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = useLiveEditing, IsDBView = true
+		});
+
+		// Assert
+		_designerClient.DidNotReceiveWithAnyArgs().TryGetFullHierarchyLiveEditing(default, default);
+	}
+
+	[Test]
+	[Description("Rejects a successful designer response when reloading the schema returns a different live data update value.")]
+	public void SetSchemaProperties_ShouldThrow_WhenUseLiveEditingDoesNotPersist() {
+		// Arrange
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+			inheritedColumns: [], primaryDisplayColumn: null);
+		SetupLoadedSchema();
+		_designerClient.TryGetSchemaDesignItem(Arg.Any<GetSchemaDesignItemRequestDto>(), Arg.Any<RemoteCommandOptions>())
+			.Returns(_ => new Clio.Command.EntitySchemaDesigner.DesignerResponse<EntityDesignSchemaDto> {
+				Success = true,
+				Schema = _savedSchema is null
+					? _loadedSchema
+					: CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)],
+						inheritedColumns: [], primaryDisplayColumn: null)
+			});
+
+		// Act
+		Action act = () => _manager.SetSchemaProperties(new SetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle", UseLiveEditing = true
+		});
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>(
+				because: "a successful save response is insufficient if the designer reload disagrees")
+			.WithMessage("*Enable live data update was not persisted*",
+				because: "the error must name the property that failed verification");
 	}
 
 	[Test]
@@ -4358,6 +5195,12 @@ internal class RemoteEntitySchemaColumnManagerTests
 				Value = name
 			}]
 		};
+	}
+
+	private static EntitySchemaColumnDto CreateColorColumn(string name, Guid uId) {
+		EntitySchemaColumnDto column = CreateTextColumn(name, uId);
+		column.DataValueType = 18;
+		return column;
 	}
 
 	private static EntitySchemaColumnDto CreateTextColumn(string name, Guid uId) {

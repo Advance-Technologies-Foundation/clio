@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "function-too-long",
+      "file": "page.js",
+      "line": 9,
+      "section": "handlers"
+    }
+  ]
+}

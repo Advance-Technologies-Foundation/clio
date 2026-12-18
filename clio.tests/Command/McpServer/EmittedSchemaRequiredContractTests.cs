@@ -160,33 +160,31 @@ public sealed class EmittedSchemaRequiredContractTests {
 
 	/// <summary>
 	/// Tools whose curated <c>required</c> deliberately says MORE than the emitted schema does, with the
-	/// reason. The list is exhaustive and deliberately tiny: every other disagreement is a defect.
+	/// reason. The list is exhaustive and deliberately tiny: every other disagreement is a defect. Empty since
+	/// get-guidance stopped listing 'name' as required: a host that enforces the contract refused the catalog call
+	/// (no name) that the tool answers.
 	/// </summary>
 	private static readonly Dictionary<string, string> CuratedStricterThanEmittedByDesign = new() {
-		["get-guidance"] = "'name' is the documented routing key, but the record parameter is nullable so that a " +
-			"legacy-alias payload (topic/guide/article via [JsonExtensionData]) reaches the tool and is resolved " +
-			"as the name, and an omitted name comes back as the guide catalog instead of an SDK binding error. " +
-			"The curated contract states the requirement the caller has to satisfy; the emitted schema " +
-			"states what the binder accepts."
 	};
 
 	[Test]
 	[Category("Unit")]
-	[Description("Every resident tool's curated required set matches the required set its emitted schema advertises, because the two surfaces are read by the same agent — get-tool-contract to plan the call and tools/list to validate it — and a disagreement makes one of them a documented lie (issue #965).")]
-	public void CuratedContracts_Should_AgreeWithEmittedSchema_ForResidentTools() {
+	[Description("Every curated tool's required set matches the required set its emitted schema advertises, resident or not, because get-tool-contract is how an agent or gateway plans and checks the call, the emitted schema is the args record clio binds, and a disagreement makes the contract a documented lie (issue #965; create-app demanded a template-code its record defaults to AppFreedomUI).")]
+	public void CuratedContracts_Should_AgreeWithEmittedSchema_ForEveryCuratedTool() {
 		// Arrange
 		McpToolInvokerRegistry registry = EmittedSchemaProbe.BuildProductionRegistry();
-		// Scope is the RESIDENT surface on purpose: those are the tools whose emitted schema a strict
-		// client actually validates a payload against, because they ship in tools/list. A long-tail tool is
-		// dispatched through clio-run, so it is clio-run's schema — not its own — that gates the payload.
-		string[] curatedResidentTools = [.. registry.ToolNames
-			.Where(McpCoreToolProfile.IsResident)
+		// Every curated tool, not only the resident ones: a long-tail tool is reached through clio-run, and an
+		// agent or gateway that plans or checks the call from get-tool-contract must see the set the tool's own
+		// args record requires, no more and no less. McpToolErrorFilter does NOT enforce that inner set: it
+		// reads the protocol schema's top-level required, which for an args-record tool is ["args"], and
+		// clio-run always supplies args - so this comparison, not the filter, is what keeps the two in step.
+		string[] curatedTools = [.. registry.ToolNames
 			.Where(ToolContractCatalog.CuratedToolNames.Contains)
 			.OrderBy(name => name, StringComparer.Ordinal)];
 
 		// Act
 		List<string> disagreements = [];
-		foreach (string toolName in curatedResidentTools) {
+		foreach (string toolName in curatedTools) {
 			ToolContractDefinition curated = ToolContractCatalog
 				.GetContracts([toolName], registry).Tools.Single();
 			using JsonDocument emitted = EmittedSchemaProbe.EmittedInputSchema(toolName);
@@ -204,13 +202,17 @@ public sealed class EmittedSchemaRequiredContractTests {
 		}
 
 		// Assert
-		disagreements.Should().BeEmpty(
+		string.Join(Environment.NewLine, disagreements).Should().BeEmpty(
 			because: "this is the comparison that was missing: the emitted-schema guards above pass while a " +
 				"curated contract still demands a field the tool's own description tells the caller to omit, " +
 				"which is how get-entity-schema-properties kept asking for package-name and denying every " +
 				"agent the merged, all-packages column view");
-		curatedResidentTools.Length.Should().BeGreaterThan(1,
-			because: "the comparison must cover a real population of resident curated tools, not an empty one");
+		curatedTools.Length.Should().BeGreaterThan(1,
+			because: "the comparison must cover a real population of curated tools, not an empty one");
+		curatedTools.Should().Contain(ApplicationCreateTool.ApplicationCreateToolName,
+			because: "create-app is a long-tail tool, and the guard must reach past the resident surface to cover it");
+		curatedTools.Should().Contain(tool => !McpCoreToolProfile.IsResident(tool),
+			because: "a scope that quietly shrinks back to resident tools would let a long-tail contract drift again");
 	}
 
 	[Test]
@@ -236,6 +238,27 @@ public sealed class EmittedSchemaRequiredContractTests {
 				"package-name that switches the tool from 49 own columns to 0");
 		curated.InputSchema.Properties.Should().Contain(field => field.Name == "package-name",
 			because: "the single-package-layer read stays available, it is simply no longer mandatory");
+		curated.Description.Should().ContainAll(new[] { "use-live-editing", "package-name" },
+			because: "the discovery contract must name the effective use-live-editing of the merged view and the package-name switch");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The setter advertises use-live-editing under its kebab-case name without requiring it in the emitted MCP schema.")]
+	public void SetEntitySchemaProperties_Should_AdvertiseUseLiveEditing_AsOptional() {
+		// Arrange
+		const string argumentName = "use-live-editing";
+		using JsonDocument emitted =
+			EmittedSchemaProbe.EmittedInputSchema(SetEntitySchemaPropertiesTool.SetEntitySchemaPropertiesToolName);
+
+		// Act
+		JsonElement argsSchema = EmittedSchemaProbe.EffectiveArgumentSchema(emitted.RootElement);
+
+		// Assert
+		EmittedSchemaProbe.Advertises(argsSchema, argumentName).Should().BeTrue(
+			because: "the emitted contract must expose the same kebab-case name as the CLI");
+		EmittedSchemaProbe.RequiredNames(argsSchema).Should().NotContain(argumentName,
+			because: "older clients must be able to set other properties without specifying live data update");
 	}
 
 	[Test]

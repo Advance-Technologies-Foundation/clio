@@ -180,27 +180,199 @@ public sealed class SchemaConvergenceServiceTests {
 			because: "no lookup columns may be planned against a wrong-kind schema");
 	}
 
-	[Test]
+	[TestCase(true)]
+	[TestCase(false)]
 	[Category("Unit")]
-	[Description("Surfaces a requested column present with a different type to ColumnsToModify and classifies the schema as Reconcile, not Collision.")]
-	public void Classify_ShouldSurfaceColumnAsModify_WhenColumnTypeDiffersInTargetPackage() {
+	[Description("A create that names an existing column with another type is a collision that changes nothing: every such column is named with both types, and the missing column is not added either.")]
+	public void Classify_ShouldReturnCollisionWithoutDelta_WhenExistingColumnsHaveAnotherType(bool isLookup) {
 		// Arrange
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
-		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
-		FakeProperties(resolver, Properties(Column("UsrExtra", "Text")));
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", isLookup ? "BaseLookup" : "BaseEntity")]);
+		FakeProperties(resolver, Properties(Column("UsrCode", "Integer"), Column("UsrNote", "MaxSizeText"), Column("UsrSame", "Boolean")));
 		SchemaConvergenceService service = new(resolver);
-		SchemaConvergenceTarget target = LookupTarget(RequestedColumn("UsrExtra", "Integer"));
+		SchemaConvergenceTarget target = LookupTarget(RequestedColumn("UsrCode", "Text"), RequestedColumn("UsrNote", "text50"),
+			RequestedColumn("UsrSame", "boolean"), RequestedColumn("UsrNew", "Text")) with {
+			IsLookup = isLookup, RequestedParentSchemaName = isLookup ? "BaseLookup" : "BaseEntity"
+		};
 
 		// Act
 		SchemaConvergencePlan plan = service.Classify(target);
 
 		// Assert
-		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Reconcile,
-			because: "a per-column type difference is a reconcilable modify, not a whole-schema collision");
-		plan.ColumnsToModify.Should().ContainSingle(operation => operation.ResolveColumnName() == "UsrExtra",
-			because: "the differing column must be surfaced to the modify delta for the Story-2 write path");
-		plan.ColumnsToAdd.Should().BeEmpty(
-			because: "the column already exists, so it is not an add");
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Collision,
+			because: "a create must not change the type of an existing column");
+		plan.ColumnsToModify.Should().BeEmpty(because: "a type change needs an explicit modify");
+		plan.ColumnsToAdd.Should().BeEmpty(because: "a refused create changes nothing, the missing column included");
+		plan.CollisionPackageName.Should().BeNull(because: "the package of the schema is the requested one; only columns collide");
+		plan.Error.Should().Contain("'UsrCode' exists as 'Integer' but was requested as 'Text'",
+			because: "the caller needs the type now and the one asked for");
+		plan.Error.Should().Contain("'UsrNote' exists as 'MaxSizeText' but was requested as 'text50'",
+			because: "every colliding column is named, not only the first");
+		plan.Error.Should().NotContain("UsrSame", because: "a column of the same type does not collide");
+		plan.Error.Should().Contain("'modify'", because: "the caller has to learn how to change a type on purpose");
+	}
+
+	[TestCase("text50", "ShortText")]
+	[TestCase("phoneNumber", "PhoneNumber")]
+	[TestCase("phoneNumber", "42")]
+	[TestCase("Money", "Currency2")]
+	[TestCase("Date", "DateTime")]
+	[TestCase("Date", "8")]
+	[TestCase("Time", "9")]
+	[Category("Unit")]
+	[Description("A create that names the type of an existing column in other words is satisfied, so a repeated create never collides with its own columns.")]
+	public void Classify_ShouldReturnAlreadySatisfied_WhenTypeIsTheSameInOtherWords(string requested, string readBack) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeProperties(resolver, Properties(Column("UsrExtra", readBack)));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrExtra", requested)));
+
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: $"'{requested}' and '{readBack}' name the same type");
+	}
+
+	[TestCase(" UsrDocument ", "File", "File", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("UsrDocument", "File", "File", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("UsrDocument", "File", "Binary", SchemaConvergenceOutcome.Collision)]
+	[TestCase("UsrDocument", "Binary", "Binary", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("UsrDocument", "Binary", "File", SchemaConvergenceOutcome.Collision)]
+	[TestCase("UsrDocument", "Text", "File", SchemaConvergenceOutcome.Collision)]
+	[Category("Unit")]
+	[Description("The merged read reports File and Binary alike as Binary, so the type of such a column comes from the package's own schema.")]
+	public void Classify_ShouldCompareTheStoredType_WhenColumnIsFileOrBinary(string name, string requested, string stored,
+		SchemaConvergenceOutcome expected) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeMergedAndPackageProperties(resolver, Properties(Column("UsrDocument", "Binary")),
+			Properties(Column("UsrDocument", stored)));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn(name, requested)));
+
+		// Assert
+		plan.Outcome.Should().Be(expected, because: $"the column is stored as {stored} and was requested as {requested}");
+		if (expected == SchemaConvergenceOutcome.Collision) {
+			plan.Error.Should().Contain($"'UsrDocument' exists as '{stored}' but was requested as '{requested}'",
+				because: "the message must name the stored type, not the one the merged read shows");
+		}
+	}
+
+	[TestCase("Text", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("Integer", SchemaConvergenceOutcome.Collision)]
+	[Category("Unit")]
+	[Description("A column name with a stray space names the existing column: a create saves the trimmed name, so a repeated one must find it instead of adding a second column.")]
+	public void Classify_ShouldFindTheColumn_WhenRequestedNameHasStraySpace(string requested, SchemaConvergenceOutcome expected) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeProperties(resolver, Properties(Column("UsrExtra", "Text")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrExtra ", requested)));
+
+		// Assert
+		plan.Outcome.Should().Be(expected, because: "the space is not part of the column's name");
+		plan.ColumnsToAdd.Should().BeEmpty(because: "the column exists");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The package's own schema is read under the package's real name, so a stray space in the request doesn't fail a repeated create.")]
+	public void Classify_ShouldReadTheRealPackage_WhenRequestedPackageHasStraySpace() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeMergedAndPackageProperties(resolver, Properties(Column("UsrDocument", "Binary")),
+			Properties(Column("UsrDocument", "File")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(
+			LookupTarget(RequestedColumn("UsrDocument", "Binary")) with { PackageName = TargetPackage + " " });
+
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Collision,
+			because: "only the read of the real package shows that the column is a File");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A File column the package's own schema does not show is left alone: clio can't tell its type, so it claims no collision and changes nothing.")]
+	public void Classify_ShouldReturnAlreadySatisfied_WhenStoredTypeOfFileColumnIsUnknown() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeMergedAndPackageProperties(resolver, Properties(Column("UsrDocument", "Binary")), Properties());
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrDocument", "File")));
+
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "the merged read can't tell File from Binary, so it is no proof of another type");
+		plan.ColumnsToModify.Should().BeEmpty(because: "an unknown type must not be overwritten");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A type clio doesn't write reads back as its number; the collision names it, because the number says nothing to a caller.")]
+	public void Classify_ShouldNameThePlatformType_WhenTypeReadsBackAsNumber() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeProperties(resolver, Properties(Column("UsrDay", "8")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(RequestedColumn("UsrDay", "Text")));
+
+		// Assert
+		plan.Error.Should().Contain("'UsrDay' exists as 'Date' but was requested as 'Text'", because: "8 is the platform's Date");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The package's own schema is read only when a File or Binary column is compared.")]
+	public void Classify_ShouldReadColumnsOnce_WhenNoFileOrBinaryColumnIsCompared() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver,
+			Properties(Column("UsrExtra", "Text"), Column("UsrDocument", "Binary")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		service.Classify(LookupTarget(RequestedColumn("UsrExtra", "Text"), RequestedColumn("UsrNewFile", "File")));
+
+		// Assert
+		properties.Received(1).GetSchemaProperties(Arg.Any<GetEntitySchemaPropertiesOptions>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A type collision refuses the whole create, the redirect of an inherited lookup in the same request included.")]
+	public void Classify_ShouldNotRedirectOverride_WhenAnotherColumnHasAnotherType() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
+		FakeProperties(resolver, Properties(InheritedLookup("Type", "OldType"), Column("UsrCode", "Integer")));
+		SchemaConvergenceService service = new(resolver);
+
+		// Act
+		SchemaConvergencePlan plan = service.Classify(LookupTarget(OverrideColumn("Type", "NewType"), RequestedColumn("UsrCode", "Text")));
+
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.Collision, because: "UsrCode has another type");
+		plan.ColumnsToModify.Should().BeEmpty(because: "a refused create changes nothing");
 	}
 
 	[Test]
@@ -308,30 +480,6 @@ public sealed class SchemaConvergenceServiceTests {
 			because: "the caller's schema already exists in the target package, so it must be reconciled, not treated as a cross-package collision");
 		plan.ColumnsToAdd.Should().ContainSingle(column => column.ResolveName() == "UsrExtra",
 			because: "the missing column must be added to the target-package schema");
-	}
-
-	[Test]
-	[Category("Unit")]
-	[Description("Classifies a same-package column whose requested type token (phoneNumber) matches the server's divergent raw-ordinal friendly read-back ('42') as AlreadySatisfied, not Reconcile (ordinal-normalized comparison guards replay idempotency).")]
-	public void Classify_ShouldReturnAlreadySatisfied_WhenColumnTypeTokenMatchesFriendlyReadbackName() {
-		// Arrange
-		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
-		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseLookup")]);
-		// phoneNumber (ordinal 42) is read back with the raw-ordinal friendly name "42".
-		FakeProperties(resolver, Properties(Column("UsrPhone", "42")));
-		SchemaConvergenceService service = new(resolver);
-		SchemaConvergenceTarget target = LookupTarget(RequestedColumn("UsrPhone", "phoneNumber"));
-
-		// Act
-		SchemaConvergencePlan plan = service.Classify(target);
-
-		// Assert
-		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
-			because: "phoneNumber and its '42' read-back denote the same DataValueType, so nothing must be reconciled");
-		plan.ColumnsToModify.Should().BeEmpty(
-			because: "a byte-different but type-equivalent read-back must not be surfaced as a spurious modify");
-		plan.ColumnsToAdd.Should().BeEmpty(
-			because: "the column already exists");
 	}
 
 	[Test]
@@ -625,6 +773,14 @@ public sealed class SchemaConvergenceServiceTests {
 		command.GetSchemaProperties(Arg.Any<GetEntitySchemaPropertiesOptions>()).Returns(properties);
 		resolver.Resolve<GetEntitySchemaPropertiesCommand>(Arg.Any<EnvironmentOptions>()).Returns(command);
 		return command;
+	}
+
+	// The merged read names no package; the read of the package's own schema does.
+	private static void FakeMergedAndPackageProperties(IToolCommandResolver resolver,
+		EntitySchemaPropertiesInfo merged, EntitySchemaPropertiesInfo package) {
+		GetEntitySchemaPropertiesCommand command = FakeProperties(resolver, merged);
+		command.GetSchemaProperties(Arg.Is<GetEntitySchemaPropertiesOptions>(options => options.Package == TargetPackage))
+			.Returns(package);
 	}
 
 	private static EntitySchemaPropertiesInfo Properties(params EntitySchemaPropertyColumnInfo[] columns) {

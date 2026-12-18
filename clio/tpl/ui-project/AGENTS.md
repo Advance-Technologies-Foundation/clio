@@ -1,6 +1,12 @@
 ## Remote Module Reference Guides
 
-**MANDATORY:** Read and follow these guides before working on any task related to Creatio Freedom UI integrations with remote modules:
+**MANDATORY:** For any custom (remote) component work, first call `get-guidance name=custom-components`
+through the clio MCP server. It holds the rule for picking guides by Creatio version, the rule that
+platform controls (`crt-*`, for example the Freedom UI checkbox) cannot be used in a component's own
+template, and the browser check that the component's colours and fonts come from the `--crt-*` tokens
+of the target version.
+
+Then read and follow these guides before working on any task related to Creatio Freedom UI integrations with remote modules:
 
 Runtime components: node_modules\@creatio-devkit\common\AI_GUIDES_INDEX.md
 Design-time components (if relevant): node_modules\@creatio\interface-designer\AI_GUIDES_INDEX.md

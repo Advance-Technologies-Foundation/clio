@@ -437,6 +437,8 @@ public sealed class ToolContractShortFormTests {
 	[TestCase("modify-business-process-as-new-version", "permanent")]
 	[TestCase("create-business-process", "get an explicit yes")]
 	[TestCase("modify-business-process", "get an explicit yes")]
+	[TestCase("create-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
+	[TestCase("modify-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
 	[TestCase("update-page", "never retry on a warning")]
 	[TestCase("update-page", "ONLY after the user explicitly confirms")]
 	[TestCase("get-page", "never point it at")]
@@ -731,7 +733,7 @@ public sealed class ToolContractShortFormTests {
 		string[] shaped = [.. ToolContractShortForm.ModifyOperationShape.Select(LeadingWireName)];
 
 		// Assert
-		accepted.Should().Contain("setTracing",
+		accepted.Should().Contain("setTimer",
 			because: "anti-vacuity: the server vocabulary was read, and it carries the newest operation");
 		shaped.Should().BeEquivalentTo(accepted,
 			because: "the short contract is how an agent learns the operations without a 33 KB detail=full read; "
@@ -758,7 +760,7 @@ public sealed class ToolContractShortFormTests {
 		];
 
 		// Assert
-		members.Should().Contain("enabled",
+		members.Should().Contain("timer",
 			because: "anti-vacuity: the operation descriptor was read, and it carries the newest operation's field");
 		shaped.Should().BeEquivalentTo(members,
 			because: "an operation field missing from the shape is one an agent can only find in detail=full, and a "
@@ -766,7 +768,7 @@ public sealed class ToolContractShortFormTests {
 	}
 
 	[TestCase("BuildProcessRequest", "isTracing")]
-	[TestCase("ProcessElementDescriptor", "scriptTask")]
+	[TestCase("ProcessElementDescriptor", "timer")]
 	[TestCase("ProcessFlowDescriptor", "results")]
 	[TestCase("ProcessParameterDescriptor", "mergeFrom")]
 	[TestCase("ProcessMappingDescriptor", "sourceColumn")]
@@ -983,5 +985,23 @@ public sealed class ToolContractShortFormTests {
 			featureToggle,
 			JsonSerializerOptions.Default);
 		return new ToolContractGetTool(registry);
+	}
+
+	[Test]
+	[Description("The short form of create-data-binding-db still shows the values wrapper of a row, because a bare {column:value} row is refused.")]
+	public void Shorten_ShouldKeepTheRowShape_WhenCreateDataBindingDbIsShortened() {
+		// Arrange
+		ToolContractDefinition full = new ToolContractGetTool()
+			.GetToolContracts(new ToolContractGetArgs([CreateDataBindingDbTool.CreateDataBindingDbToolName])).Tools!.Single();
+
+		// Act
+		ToolContractDefinition shortForm = ToolContractShortForm.Shorten(full, destructive: true);
+
+		// Assert
+		string fullRows = full.InputSchema.Properties.Single(field => field.Name == "rows").Description;
+		string rows = shortForm.InputSchema.Properties.Single(field => field.Name == "rows").Description;
+		rows.Length.Should().BeLessThan(fullRows.Length, because: "the case under test is a shortened field");
+		rows.Should().Contain("{\"values\":{\"<column>\":<value>}}",
+			because: "the examples are dropped too, so nothing else shows the row shape");
 	}
 }

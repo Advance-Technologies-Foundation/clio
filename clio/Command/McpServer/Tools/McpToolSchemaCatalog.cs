@@ -40,6 +40,23 @@ internal static class McpToolSchemaCatalog {
 	/// </summary>
 	internal static IReadOnlyCollection<string> RegisteredToolNames => RegisteredToolNamesCache.Value;
 
+	private static readonly Lazy<IReadOnlyDictionary<string, MethodInfo>> ToolMethods = new(BuildToolMethods);
+
+	/// <summary>Finds the method that implements <paramref name="toolName"/>, whether or not the tool is enabled.</summary>
+	internal static bool TryGetToolMethod(string toolName, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out MethodInfo? method) =>
+		ToolMethods.Value.TryGetValue(toolName, out method);
+
+	private static IReadOnlyDictionary<string, MethodInfo> BuildToolMethods() {
+		Dictionary<string, MethodInfo> methods = new(StringComparer.OrdinalIgnoreCase);
+		foreach (MethodInfo method in EnumerateToolMethods(typeof(McpToolSchemaCatalog).Assembly)) {
+			string? toolName = method.GetCustomAttribute<McpServerToolAttribute>()?.Name;
+			if (!string.IsNullOrWhiteSpace(toolName)) {
+				methods.TryAdd(toolName, method);
+			}
+		}
+		return methods;
+	}
+
 	/// <summary>
 	/// Tries to synthesize a contract from a registered tool's own input schema.
 	/// </summary>

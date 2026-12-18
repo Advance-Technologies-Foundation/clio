@@ -93,9 +93,11 @@ internal static class ToolContractShortForm {
 	/// beside it, since that pairing is what a caller cannot guess.
 	/// </summary>
 	internal static readonly IReadOnlyList<string> CreateElementBlockShape = [
-		"signal (signalStart)", "readData", "changeData", "addData", "deleteData", "accessRights (changeAccessRights)",
+		"signal (signalStart)", "timer (timerStart)", "readData", "changeData", "addData", "deleteData", "accessRights (changeAccessRights)",
 		"email (sendEmail)", "performer (performTask)", "approval", "openEditPage", "preconfiguredPage",
-		"formula (formulaTask)", "subProcess", "scriptTask", "fileProcessing", "webService"
+		"formula (formulaTask)", "subProcess", "scriptTask", "fileProcessing", "webService",
+		"chatMessage (sendChatMessage)", "creatioAi (callCreatioAi)", "timerWait", "signalWait",
+		"signalThrow", "messageWait", "messageThrow"
 	];
 
 	/// <summary>The flow fields: every member of the bundled server's flow descriptor, under the drift test.</summary>
@@ -140,6 +142,7 @@ internal static class ToolContractShortForm {
 		"setFilter {elementName, filter}",
 		"clearFilter {elementName}",
 		"setSignal {elementName, signal}",
+		"setTimer {elementName, timer}",
 		"setElement {elementName, elementUpdate}",
 		"setConnections {elementName, connections}",
 		"clearConnections {elementName, connections}",

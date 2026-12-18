@@ -168,6 +168,10 @@ internal sealed class CreatioClientTransport : ICreatioClientTransport {
 		Client.DownloadFile(url, filePath, requestData);
 
 	/// <inheritdoc />
+	public void DownloadFile(string url, string filePath, string requestData, int requestTimeout) =>
+		Client.DownloadFile(url, filePath, requestData, requestTimeout);
+
+	/// <inheritdoc />
 	public Task<HttpResponseMessage> DownloadFileByGetBoundedAsync(string url, string filePath, long maxBytes,
 			int requestTimeout, CancellationToken cancellationToken) =>
 		Client.DownloadFileByGetBoundedAsync(url, filePath, maxBytes, requestTimeout, cancellationToken);
@@ -176,6 +180,11 @@ internal sealed class CreatioClientTransport : ICreatioClientTransport {
 	public string ExecuteDeleteRequest(string url, string requestData, int requestTimeout, int maxAttempts,
 		int delaySec) =>
 		Client.ExecuteDeleteRequest(url, requestData, requestTimeout, maxAttempts, delaySec);
+
+	/// <inheritdoc />
+	public Task<HttpResponseMessage> ExecuteDeleteRequestAsync(string url, string requestData, int requestTimeout,
+		int maxAttempts, int delaySec, CancellationToken cancellationToken) =>
+		Client.ExecuteDeleteRequestAsync(url, requestData, requestTimeout, maxAttempts, delaySec, cancellationToken);
 
 	/// <inheritdoc />
 	public string ExecuteGetRequest(string url, int requestTimeout, int maxAttempts, int delaySec) =>
@@ -190,6 +199,11 @@ internal sealed class CreatioClientTransport : ICreatioClientTransport {
 	public string ExecutePatchRequest(string url, string requestData, int requestTimeout, int maxAttempts,
 		int delaySec) =>
 		Client.ExecutePatchRequest(url, requestData, requestTimeout, maxAttempts, delaySec);
+
+	/// <inheritdoc />
+	public Task<HttpResponseMessage> ExecutePatchRequestAsync(string url, string requestData, int requestTimeout,
+		int maxAttempts, int delaySec, CancellationToken cancellationToken) =>
+		Client.ExecutePatchRequestAsync(url, requestData, requestTimeout, maxAttempts, delaySec, cancellationToken);
 
 	/// <inheritdoc />
 	public string ExecutePostRequest(string url, string requestData, int requestTimeout, int maxAttempts,

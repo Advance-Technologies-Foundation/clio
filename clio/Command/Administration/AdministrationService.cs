@@ -26,7 +26,7 @@ public sealed partial class AdministrationService(IAdministrationClient client) 
 		"Id", "Name", SysAdminUnitTypeValueColumn, ParentRoleColumn, ActiveColumn, ContactColumn, ConnectionTypeColumn,
 		"SynchronizeWithLDAP", "ForceChangePassword"
 	];
-	private static readonly Guid SystemAdministrators = Guid.Parse("83a43ebc-f36b-1410-298d-001e8c82bcad");
+	private static readonly Guid SystemAdministrators = SysAdminUnitIds.SystemAdministrators;
 
 	/// <inheritdoc />
 	public JsonElement ListUnits(Guid? id, string name, int? type, int offset, int limit, bool? rolesOnly = null) {
@@ -52,7 +52,7 @@ public sealed partial class AdministrationService(IAdministrationClient client) 
 		}
 		JsonElement existing = ListUnits(id, null, null, 0, 1);
 		if (existing.GetArrayLength() != 0) {
-			throw new ArgumentException("The role ID already exists. Read it and use update explicitly.");
+			throw new AdministrationConflictException("The role ID already exists. Read it and use update explicitly.");
 		}
 		JsonElement parent = GetUnit(parentId);
 		ValidateParent(parent, type);

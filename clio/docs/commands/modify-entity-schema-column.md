@@ -77,7 +77,9 @@ ImageLookup ("Image link") type. The binary Image type does not work with crt.Im
 --reference-schema             Lookup reference schema name (not used for ImageLookup)
 --required                     Set required flag
 --indexed                      Set indexed flag
---cloneable                    Set make-copy flag
+--cloneable                    Copy the value when a user copies a record. When omitted on add:
+true, as in Creatio, or false for a Sequence default (auto-number);
+on modify the stored value stays
 --track-changes                Set update-change-log flag
 --default-value-source         Legacy default value shorthand: Const or None
 --default-value                Legacy constant default value shorthand
@@ -167,7 +169,10 @@ value-source can be Guid, enum alias, or caption; values are normalized
 to Guid before save
 - For default-value-config source=Settings:
 value-source can be setting code, setting name, or setting id; values are
-normalized to setting code before save
+normalized to setting code before save. Decimal and currency columns of any
+precision accept Float (decimal) and Money (currency) settings, text columns
+except SecureText also accept Text settings, and other columns need a setting
+of their own type
 - For default-value-config source=Sequence (text columns only):
 set the static prefix via sequence-prefix (e.g. LN-) or a value mask
 ending with {0} (e.g. LN-{0} produces LN-00001), not both; masks with

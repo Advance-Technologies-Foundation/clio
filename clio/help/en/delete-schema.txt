@@ -50,12 +50,34 @@ DESCRIPTION
     reported as deleted and a warning lists every folder left behind; remove
     them by hand. Outside file system mode no files are touched.
 
+    Guarded delete (--schema-uid, --package-name, --checksum)
+    Pass any of these to delete only the exact layer you mean, and only while it
+    is unchanged, for example when an agent compensates a schema it created.
+    Every precondition is checked before anything is deleted:
+        --schema-uid     the layer must have this UId (schema-uid-mismatch)
+        --package-name   the layer must be stored in this package
+                         (package-mismatch)
+        (both)           exactly one layer must remain (ambiguous-target)
+        --checksum       the layer's SysSchema checksum must still equal this
+                         value (checksum-mismatch); a checksum that is empty or
+                         cannot be read refuses the delete as well
+                         (checksum-unavailable), because a delete cannot be
+                         undone. Items that are not schemas (SQL scripts, data,
+                         assemblies) have no checksum: omit --checksum for them.
+    A refusal fails the command with
+    "Delete refused (conflict: <reason>): ... Nothing was deleted." An option
+    passed with an empty value is refused too. The checksum is read just before
+    the delete, in a separate request, so a change made between the two is not
+    detected. Without these options the first layer with the name is deleted, as
+    before.
+
     Database objects
     Deleting an entity schema removes its metadata only. Its database table,
     columns and data are not dropped, and the result line says so.
 
 SYNOPSIS
     clio delete-schema <SCHEMA_NAME> -e <ENVIRONMENT_NAME> [--remote] [--ep <SITE_FOLDER>]
+        [--schema-uid <UID>] [--package-name <PACKAGE>] [--checksum <CHECKSUM>]
 
 OPTIONS
     Schema name (pos. 0)    Schema name to delete
@@ -66,6 +88,14 @@ OPTIONS
     --ep                    Site root folder of the environment. Overrides the
                             registered EnvironmentPath when clio looks for the
                             package folder in file system mode
+
+    --schema-uid            Delete only the layer with this UId; refuse otherwise
+
+    --package-name          Delete only the layer stored in this package; refuse
+                            otherwise
+
+    --checksum              Expected SysSchema checksum; refuse when the stored
+                            checksum differs, is empty or cannot be read
 
     --Environment       -e  Environment name
 
@@ -88,6 +118,10 @@ EXAMPLE
     clio delete-schema UsrLegacyHelper --remote -e docker_fix2
         delete UsrLegacyHelper directly from the remote environment (no workspace
         needed)
+
+    clio delete-schema UsrPageModule --remote -e docker_fix2 --schema-uid 2d3946f3-28d5-4560-bb34-f13d14572e96 --package-name UsrApp --checksum 5f1c0e8a
+        delete the UsrPageModule layer with that UId in package UsrApp, only
+        while its checksum is still 5f1c0e8a
 
     clio delete-schema UsrOldLookup --remote -e local_fsm --ep C:\inetpub\wwwroot\local_fsm
         in file system mode, also remove Schemas/UsrOldLookup/ and

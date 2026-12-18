@@ -195,6 +195,21 @@ public sealed class ApplicationCreateTool(
 			string effectiveTemplateCode = string.IsNullOrWhiteSpace(args.TemplateCode) ? "AppFreedomUI" : args.TemplateCode.Trim();
 			ApplicationOptionalTemplateData? optionalTemplateData = ApplicationToolHelper.ParseOptionalTemplateData(args.OptionalTemplateDataJson);
 			EnvironmentOptions options = new() { Environment = args.EnvironmentName };
+			if (args.ResolveOnly == true) {
+				// Same validation as the real call (above and in the service), then the service's own name/code
+				// resolution with the site's SchemaNamePrefix. No Data Forge probe and no write.
+				ResolvedCreationIdentity identity = ExecuteWithCleanLog(options, () =>
+					applicationCreateService.ResolveIdentity(
+						_commandResolver.Resolve<EnvironmentSettings>(options),
+						new ApplicationCreateRequest(args.Name, args.Code, args.Description, effectiveTemplateCode,
+							args.IconId, args.IconBackground, args.ClientTypeId, optionalTemplateData, args.WithMobilePages)));
+				return new ApplicationContextResponse(
+					true,
+					SchemaNamePrefix: identity.SchemaNamePrefix,
+					NextStep: ResolveOnlyNextStep,
+					ResolvedCode: identity.Code,
+					ResolvedName: identity.Name);
+			}
 			// ExecuteWithCleanLog(options, ...) — the OPTIONS-AWARE overload — keys the execution lock and
 			// the session-container in-flight guard off THIS call's tenant (FR-05), not the shared fallback.
 			// It runs INSIDE the heartbeat work delegate so the lock is held on the worker thread for the
@@ -243,6 +258,9 @@ public sealed class ApplicationCreateTool(
 		}
 	}
 
+	internal const string ResolveOnlyNextStep =
+		"resolve-only: nothing was created. Send the same call without resolve-only to create it.";
+
 	private static readonly string[] KnownTemplates = [
 		"AppFreedomUI", "AppFreedomUIv2", "AppWithHomePage", "EmptyApp"
 	];
@@ -267,6 +285,8 @@ public sealed class ApplicationCreateTool(
 			// The leading sentence is the refusal create-app always gave; the mini-contract only follows it.
 			throw new ArgumentException($"{missing[0]} is required. {ToolMiniContract.ForCreateApp(missing)}");
 		}
+
+		ApplicationCreateService.EnsureNameLength(args.Name);
 
 		string effectiveTemplate = string.IsNullOrWhiteSpace(args.TemplateCode) ? "AppFreedomUI" : args.TemplateCode.Trim();
 		if (!KnownTemplates.Contains(effectiveTemplate, StringComparer.OrdinalIgnoreCase)) {
@@ -349,7 +369,7 @@ public sealed class ApplicationSectionCreateTool(
 		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.None,
 		StartsOperation = true)]
-	[Description("Creates a section inside an existing application in Creatio through backend MCP and returns structured section, entity, and page readback data. Long-running: streams notifications/progress while working and, once the MCP response deadline passes (45 s by default, less than one insert takes), answers in-progress as below; do not retry on a perceived timeout. Create sections in one app SEQUENTIALLY — do not fan out parallel create-app-section calls against the same app; each insert takes ~90-100 s and overlapping inserts contend server-side. clio serializes creations per app in-process and auto-retries a detail-less InsertQuery rejection (error-class=contention) once with verification, but you should still create one section at a time. If the response is bounded by a deadline before the work finishes it returns error-class=creatio-timeout with section-created=in-progress: the section is still being created server-side — do NOT retry create-app-section (that would duplicate it) and do NOT fall back to create-page; instead poll list-app-sections / get-app-info until the section and its <Code>_ListPage / <Code>_FormPage appear. On failure the response carries error-class (transport | creatio-timeout | server-error | contention), section-created (true | false | unknown | in-progress), and retry-guidance — follow that guidance instead of blind retries. Then clears the menu cache of clio's own server session; a failed clear is reported in `warnings` of a completed answer, not as a failure (an in-progress answer cannot report it). Other sessions keep the old menu: an open browser tab refreshes only if its websocket was connected at the moment of the change, so a success and an in-progress answer also return `next-step`, the call to run inside a tab that still shows the old menu after a reload. Never clear Redis for this.")]
+	[Description("Creates a section inside an existing application in Creatio through backend MCP and returns structured section, entity, and page readback data. Long-running: streams notifications/progress while working and, once the MCP response deadline passes (45 s by default, less than one insert takes), answers in-progress as below; do not retry on a perceived timeout. Create sections in one app SEQUENTIALLY — do not fan out parallel create-app-section calls against the same app; each insert takes ~90-100 s and overlapping inserts contend server-side. clio serializes creations per app in-process and auto-retries a detail-less InsertQuery rejection (error-class=contention) once with verification, but you should still create one section at a time. If the response is bounded by a deadline before the work finishes it returns error-class=creatio-timeout with section-created=in-progress: the section is still being created server-side — do NOT retry create-app-section (that would duplicate it) and do NOT fall back to create-page; instead poll list-app-sections / get-app-info until the section and its <Code>_ListPage / <Code>_FormPage appear. On failure the response carries error-class (transport | creatio-timeout | server-error | contention), section-created (true | false | unknown | in-progress), and retry-guidance — follow that guidance instead of blind retries. Then clears the menu cache of clio's own server session; a failed clear is reported in `warnings` of a completed answer, not as a failure (an in-progress answer cannot report it). Other sessions keep the old menu: an open browser tab refreshes only if its websocket was connected at the moment of the change, so a success and an in-progress answer also return `next-step`, the call to run inside a tab that still shows the old menu after a reload. Never clear Redis for this. Creatio chooses the application's current package for the section. Read `warnings` for a new package, a mismatch with the requested package, or an unconfirmed landing package. An unconfirmed package is reported from the prediction when available. Otherwise `package-u-id` / `package-name` are empty and the create still succeeds. Pass optional `package-name` to require a package: clio checks the prediction again before submitting the insert and refuses a mismatch or an uncertain prediction. clio never switches the current package.")]
 	public async Task<ApplicationSectionContextResponse> ApplicationSectionCreate(
 		[Description("Parameters: environment-name, application-code, caption (required); description, entity-schema-name, code, icon-background, with-mobile-pages (optional). entity-schema-name must reference an existing object (validated before creation); several sections may target the same object, so reuse is allowed. The section code is generated from the caption; a non-Latin caption (for example 'Контакти') cannot produce a valid Latin code, so pass an explicit code such as code='Contacts'. If the object does not exist, creation fails with a 'does not exist' error; a detail-less InsertQuery rejection is classified error-class=contention — the server gives no detail, so it may be parallel creation OR a server-side rejection; clio verifies and auto-retries once, so create sections sequentially, run list-app-sections to confirm absence, and if a single sequential create still fails treat it as a server-side issue (check clio healthcheck / server logs).")]
 		[Required]
@@ -368,6 +388,21 @@ public sealed class ApplicationSectionCreateTool(
 					server: null, args.IconBackground, args.Caption, cancellationToken).ConfigureAwait(false);
 			}
 			EnvironmentOptions options = new() { Environment = args.EnvironmentName };
+			if (args.ResolveOnly == true) {
+				// Same validation as the real call (above and in the service), then the service's own section-code
+				// resolution with the site's SchemaNamePrefix. The application is not looked up and nothing is written.
+				ResolvedCreationIdentity identity = ExecuteWithCleanLog(options, () =>
+					applicationSectionCreateService.ResolveSectionIdentity(
+						_commandResolver.Resolve<EnvironmentSettings>(options),
+						new ApplicationSectionCreateRequest(args.ApplicationCode, args.Caption, args.Description,
+							args.EntitySchemaName, args.WithMobilePages, resolvedIconBackground, args.CaptionCulture,
+							args.Code, args.PackageName)));
+				return new ApplicationSectionContextResponse(
+					true,
+					NextStep: ApplicationCreateTool.ResolveOnlyNextStep,
+					ResolvedCode: identity.Code,
+					SchemaNamePrefix: identity.SchemaNamePrefix);
+			}
 			// ExecuteWithCleanLog(options, ...) — the OPTIONS-AWARE overload — keys the execution lock and
 			// the session-container in-flight guard off THIS call's tenant (FR-05), not the shared fallback.
 			// It runs INSIDE the heartbeat work delegate so the lock is held on the worker thread for the
@@ -400,7 +435,8 @@ public sealed class ApplicationSectionCreateTool(
 								args.WithMobilePages,
 								resolvedIconBackground,
 								args.CaptionCulture,
-								args.Code),
+								args.Code,
+								args.PackageName),
 							BackgroundInsertTimeoutMs,
 							BackgroundReadbackTimeoutMs,
 							enableContentionRetry: true,

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Abstractions;
 using System.Linq;
@@ -307,15 +308,24 @@ public class PageBaselineStoreTests {
 	// A file system whose meta.json reads fine but whose writes always fail — the shape of a full disk,
 	// a read-only checkout, or a permission change under the workspace.
 	private static IFileSystem CreateWriteFailingFileSystem(string metaContent, string failureMessage) {
-		MockFileSystem pathSource = new();
+		// The real meta.json sits in a mock file system, so the link and regular-file checks see what a disk would
+		// show; only the writes are made to fail.
+		MockFileSystem pathSource = new(new Dictionary<string, MockFileData> {
+			[MetaPath] = new(metaContent)
+		});
 		IFileSystem fileSystem = Substitute.For<IFileSystem>();
 		fileSystem.Path.Returns(pathSource.Path);
+		fileSystem.Directory.Returns(pathSource.Directory);
+		fileSystem.FileInfo.Returns(pathSource.FileInfo);
+		fileSystem.DirectoryInfo.Returns(pathSource.DirectoryInfo);
 		IFile file = Substitute.For<IFile>();
 		fileSystem.File.Returns(file);
 		file.Exists(MetaPath).Returns(true);
 		file.ReadAllText(MetaPath).Returns(metaContent);
 		file.When(f => f.WriteAllText(Arg.Any<string>(), Arg.Any<string>()))
 			.Do(_ => throw new IOException(failureMessage));
+		file.Open(Arg.Any<string>(), Arg.Any<FileMode>(), Arg.Any<FileAccess>())
+			.Returns(_ => throw new IOException(failureMessage));
 		return fileSystem;
 	}
 

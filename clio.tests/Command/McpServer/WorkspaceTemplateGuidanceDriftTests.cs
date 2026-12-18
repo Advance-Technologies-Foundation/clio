@@ -240,6 +240,11 @@ public sealed class WorkspaceTemplateGuidanceDriftTests {
 			["core-rules", "routing", "configuration-webservice", "configuration-webservice-tests"],
 			because: "the workspace template must retain its mandatory core/routing guidance and route " +
 				"configuration web-service implementation and tests to their canonical live articles");
+		referencesByTemplate["tpl/ui-project/AGENTS.md"].Should().Contain("custom-components",
+			because: "a UI project must route custom component work through the clio guide (version rule, " +
+				"platform-control rule, verification) before the devkit guides it points at");
+		referencesByTemplate["tpl/ui-project-Empty/AGENTS.md"].Should().Contain("custom-components",
+			because: "the empty UI project template must route custom component work the same way as the full one");
 		unresolved.Should().BeEmpty(
 			because: "shipped templates are frozen into user workspaces, so every guidance name they use must " +
 				"resolve in the curated knowledge catalog with the default feature-toggle state — a name that " +

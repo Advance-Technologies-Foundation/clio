@@ -63,6 +63,76 @@ public sealed class ComponentRegistryClientTests {
 	}
 
 	[Test]
+	[Description("The cache-only read returns the cached version, stale or fresh, and never touches the network")]
+	public async Task TryGetCachedAsync_ReturnsCachedVersion_WithoutNetwork() {
+		// Arrange
+		FakeRegistryCacheStore cache = new();
+		cache.Seed("8.2.1", SamplePayload, isFresh: false);
+		FakeHttpHandler handler = new();
+		handler.EnqueueAlways(HttpStatusCode.OK, SamplePayload);
+		ComponentRegistryClient client = CreateClient(cache, handler);
+
+		// Act
+		ComponentRegistryFetchResult? result = await client.TryGetCachedAsync("8.2.1");
+
+		// Assert
+		result.Should().NotBeNull(because: "the version is cached, even if stale");
+		result!.ResolvedVersion.Should().Be("8.2.1", because: "the cache-only read never substitutes another version");
+		result.Source.Should().Be(ComponentRegistrySource.FileCache, because: "the bytes come from the cache");
+		handler.Requests.Should().BeEmpty(because: "the offline read schedules no refresh and calls no CDN");
+	}
+
+	[Test]
+	[Description("The cache-only read returns null for an uncached version, even when latest is cached and the CDN would answer")]
+	public async Task TryGetCachedAsync_ReturnsNull_WhenVersionIsNotCached() {
+		// Arrange
+		FakeRegistryCacheStore cache = new();
+		cache.Seed("latest", SamplePayload, isFresh: true);
+		FakeHttpHandler handler = new();
+		handler.EnqueueAlways(HttpStatusCode.OK, SamplePayload);
+		ComponentRegistryClient client = CreateClient(cache, handler);
+
+		// Act
+		ComponentRegistryFetchResult? result = await client.TryGetCachedAsync("8.2.1");
+
+		// Assert
+		result.Should().BeNull(because: "neither the CDN nor the cached latest may stand in for 8.2.1");
+		handler.Requests.Should().BeEmpty(because: "the offline read never calls the CDN");
+	}
+
+	[TestCase(true, TestName = "version cached: the cached bytes")]
+	[TestCase(false, TestName = "version not cached: nothing")]
+	[Description("The cache-only read ignores the version-less local override, so its bytes are never labelled with the requested version")]
+	public async Task TryGetCachedAsync_IgnoresLocalOverride(bool versionCached) {
+		// Arrange
+		const string overridePath = "/tmp/local-override.json";
+		const string cachedPayload = "[ { \"componentType\": \"crt.Cached\", \"category\": \"display\", \"properties\": {} } ]";
+		MockFileSystem fs = new();
+		fs.AddFile(overridePath, new MockFileData(SamplePayload));
+		FakeRegistryCacheStore cache = new();
+		if (versionCached) {
+			cache.Seed("8.2.1", cachedPayload, isFresh: true);
+		}
+		FakeHttpHandler handler = new();
+		ComponentRegistryClient client = CreateClient(cache, handler, fileSystem: fs);
+		using EnvironmentVariableScope envScope = new(ComponentRegistryClient.LocalFileEnvironmentVariable, overridePath);
+
+		// Act
+		ComponentRegistryFetchResult? result = await client.TryGetCachedAsync("8.2.1");
+
+		// Assert
+		handler.Requests.Should().BeEmpty(because: "the cache-only read never calls the CDN");
+		if (!versionCached) {
+			result.Should().BeNull(because: "the override names no version, so it cannot stand in for 8.2.1");
+			return;
+		}
+		result.Should().NotBeNull(because: "8.2.1 is in the file cache");
+		result!.Source.Should().Be(ComponentRegistrySource.FileCache, because: "the exact-version cache is read, not the override");
+		using StreamReader reader = new(result.Content);
+		(await reader.ReadToEndAsync()).Should().Be(cachedPayload, because: "the bytes are the cached 8.2.1 file");
+	}
+
+	[Test]
 	[Description("On a cold cache the client downloads from the CDN, caches it, and reports source=Cdn.")]
 	public async Task GetAsync_Downloads_From_Cdn_When_Cache_Missing() {
 		// Arrange

@@ -155,5 +155,13 @@ internal sealed class SandboxSettings {
 	/// </summary>
 	public string? ClassicEntityDefaultSectionSchema { get; set; } = "ContactSectionV2";
 
+	/// <summary>
+	/// Code of a process on the sandbox that holds an event sub-process drawn in the designer, read by the
+	/// intermediate event e2e to prove describe reports its inside (<c>eventSubProcess</c>). OPT-IN (the test self-ignores
+	/// when unset): create and modify cannot build an event sub-process, so the fixture has to be drawn by hand on the
+	/// stand, and the test only reads it. Set through <c>McpE2E__Sandbox__EventSubProcessProcessCode</c>.
+	/// </summary>
+	public string? EventSubProcessProcessCode { get; set; }
+
 	public string SeedKeyPrefix { get; set; } = "clio-mcp-e2e";
 }

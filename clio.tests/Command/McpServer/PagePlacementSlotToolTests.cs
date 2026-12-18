@@ -24,7 +24,8 @@ public sealed class PagePlacementSlotToolTests {
 		Substitute.For<IMobileComponentInfoCatalog>(),
 		Substitute.For<IComponentInfoCatalog>(),
 		new MockFileSystem(),
-		new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		new PageDataSourceReferenceValidator(new PageSchemaBodyParser()),
+		TestDocumentedRequests.Unavailable());
 
 	[TestCase(true)]
 	[TestCase(false)]

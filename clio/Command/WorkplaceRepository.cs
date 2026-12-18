@@ -50,6 +50,11 @@ public sealed record AdminUnitRecord(Guid Id, string Name);
 /// <param name="Unverified">
 /// The bound data could not be parsed, so whether the binding ships the row is unknown; read the binding to decide.
 /// </param>
+/// <summary>The data bindings a package ships for one entity schema, as a strict read.</summary>
+/// <param name="Names">The names read, distinct.</param>
+/// <param name="Incomplete">Why the list may miss a binding; null when it is complete.</param>
+public sealed record BindingNameList(IReadOnlyList<string> Names, string Incomplete);
+
 public sealed record PackageBindingRecord(string PackageName, string BindingName, bool Unverified = false);
 
 /// <summary>
@@ -93,6 +98,13 @@ public interface IWorkplaceRepository {
 	/// </summary>
 	IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName);
 
+	/// <summary>
+	/// Lists the package's data bindings for an entity schema like <see cref="FindBindingNames"/>, but never drops
+	/// a row: a row without a name, or a read that fills the row limit, makes the list incomplete
+	/// (<see cref="BindingNameList.Incomplete"/>), for a caller that may only act on a complete list.
+	/// </summary>
+	BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName);
+
 	/// <summary>Lists the names of the packages that ship a data binding with the given name.</summary>
 	IReadOnlyList<string> FindPackagesShippingBinding(string bindingName);
 
@@ -111,9 +123,6 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	private const string IdColumn = "Id";
 	private const string PackageNameAlias = "PackageName";
-
-	/// <summary>The <c>BaseEntity.Id</c> column UId, which every bound row carries its key under.</summary>
-	private const string IdColumnUId = "ae0e45ca-c495-4fe7-a39d-3ab7278e1617";
 
 	/// <summary>
 	/// Platform-seeded client type ids, used when the name does not match because the profile culture translates
@@ -191,9 +200,32 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 			.FirstOrDefault();
 	}
 
+	/// <summary>The row limit of <see cref="ListBindingNames"/>; a read that returns this many rows may have more.</summary>
+	internal const int BindingNameReadLimit = 10000;
+
+	private const string PackageSchemaDataSchema = "SysPackageSchemaData";
+
 	/// <inheritdoc />
+	public BindingNameList ListBindingNames(Guid packageUId, string entitySchemaName) {
+		List<Dictionary<string, JsonElement>> rows = Select(PackageSchemaDataSchema, [Column("Name")],
+			[GuidFilter("SysPackage.UId", packageUId), TextFilter("SysSchema.Name", entitySchemaName)],
+			BindingNameReadLimit);
+		List<string> names = rows.Select(row => ReadString(row, "Name")).ToList();
+		int nameless = names.Count(string.IsNullOrWhiteSpace);
+		string incomplete = null;
+		if (rows.Count >= BindingNameReadLimit) {
+			incomplete = $"the read of the package's {entitySchemaName} bindings returned {rows.Count} rows, its limit, " +
+				"so it may have missed some";
+		} else if (nameless > 0) {
+			incomplete = $"{nameless} of the package's {entitySchemaName} bindings came back without a name";
+		}
+		return new BindingNameList(
+			names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+			incomplete);
+	}
+
 	public IReadOnlyList<string> FindBindingNames(Guid packageUId, string entitySchemaName) {
-		return Select("SysPackageSchemaData", [Column("Name")],
+		return Select(PackageSchemaDataSchema, [Column("Name")],
 				[GuidFilter("SysPackage.UId", packageUId), TextFilter("SysSchema.Name", entitySchemaName)])
 			.Select(row => ReadString(row, "Name"))
 			.Where(name => !string.IsNullOrWhiteSpace(name))
@@ -203,7 +235,7 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	/// <inheritdoc />
 	public IReadOnlyList<string> FindPackagesShippingBinding(string bindingName) {
-		return Select("SysPackageSchemaData",
+		return Select(PackageSchemaDataSchema,
 				[new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias)],
 				[TextFilter("Name", bindingName)])
 			.Select(row => ReadString(row, PackageNameAlias))
@@ -214,7 +246,7 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	/// <inheritdoc />
 	public IReadOnlyList<PackageBindingRecord> FindBindingsShippingRow(string entitySchemaName, Guid rowId) {
-		return Select("SysPackageSchemaData",
+		return Select(PackageSchemaDataSchema,
 				[
 					new SelectQueryHelper.SelectQueryColumnDefinition("SysPackage.Name", PackageNameAlias),
 					Column("Name"),
@@ -237,50 +269,8 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 	/// JSON text; base64 text is decoded first.
 	/// </summary>
 	/// <returns>Whether the row is shipped; null when the data is missing or cannot be parsed.</returns>
-	internal static bool? BindingDataShipsRow(string data, Guid rowId) {
-		string json = DecodeBindingData(data);
-		if (json is null) {
-			return null;
-		}
-		try {
-			using JsonDocument document = JsonDocument.Parse(json);
-			if (!document.RootElement.TryGetProperty("PackageData", out JsonElement packageData)
-				|| packageData.ValueKind != JsonValueKind.Array) {
-				return null;
-			}
-			return packageData.EnumerateArray()
-				.Where(item => item.ValueKind == JsonValueKind.Object
-					&& item.TryGetProperty("Row", out JsonElement cells) && cells.ValueKind == JsonValueKind.Array)
-				.SelectMany(item => item.GetProperty("Row").EnumerateArray())
-				.Any(cell => IsIdCell(cell, rowId));
-		}
-		catch (JsonException) {
-			return null;
-		}
-	}
-
-	private static bool IsIdCell(JsonElement cell, Guid rowId) =>
-		cell.ValueKind == JsonValueKind.Object
-		&& cell.TryGetProperty("SchemaColumnUId", out JsonElement columnUId)
-		&& string.Equals(columnUId.ToString(), IdColumnUId, StringComparison.OrdinalIgnoreCase)
-		&& cell.TryGetProperty("Value", out JsonElement value)
-		&& Guid.TryParse(value.ToString(), out Guid id) && id == rowId;
-
-	private static string DecodeBindingData(string data) {
-		if (string.IsNullOrWhiteSpace(data)) {
-			return null;
-		}
-		string trimmed = data.Trim().TrimStart('\uFEFF').TrimStart();
-		if (trimmed.StartsWith('{')) {
-			return trimmed;
-		}
-		try {
-			return System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(trimmed)).TrimStart('\uFEFF');
-		}
-		catch (FormatException) {
-			return null;
-		}
-	}
+	internal static bool? BindingDataShipsRow(string data, Guid rowId) =>
+		PackageBindingData.AnyRow(data, cells => cells.Any(cell => PackageBindingData.IsIdCell(cell, rowId)));
 
 	private IReadOnlyList<WorkplaceJunctionRecord> SelectJunction(string schemaName, string targetColumn,
 		SelectQueryHelper.SelectQueryFilterDefinition filter) {
@@ -315,10 +305,13 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 	private List<Dictionary<string, JsonElement>> Select(string schemaName,
 		IReadOnlyList<SelectQueryHelper.SelectQueryColumnDefinition> columns,
-		IReadOnlyList<SelectQueryHelper.SelectQueryFilterDefinition> filters) {
+		IReadOnlyList<SelectQueryHelper.SelectQueryFilterDefinition> filters, int rowCount = BindingNameReadLimit) {
 		RowsResponse response = SelectQueryHelper.ExecuteSelectQuery<RowsResponse>(applicationClient,
-			serviceUrlBuilder, SelectQueryHelper.BuildSelectQuery(schemaName, columns, filters));
-		return response.Rows ?? [];
+			serviceUrlBuilder, SelectQueryHelper.BuildSelectQuery(schemaName, columns, filters, rowCount));
+		// A confirmed answer without 'rows' says nothing about the rows: read as none, it would let a caller drop a
+		// binding the package still needs (APD-20804).
+		return response.Rows ?? throw new InvalidOperationException(
+			$"Reading {schemaName} returned success without a 'rows' list, so its rows are unknown.");
 	}
 
 	private static SelectQueryHelper.SelectQueryColumnDefinition Column(string name) => new(name, name);
@@ -350,7 +343,8 @@ internal sealed class WorkplaceRepository(IApplicationClient applicationClient, 
 
 
 	private sealed class RowsResponse : SelectQueryHelper.SelectQueryResponseBaseDto {
+		// No default: a confirmed answer without "rows" must stay distinguishable from one with no rows.
 		[JsonPropertyName("rows")]
-		public List<Dictionary<string, JsonElement>> Rows { get; init; } = [];
+		public List<Dictionary<string, JsonElement>> Rows { get; init; }
 	}
 }

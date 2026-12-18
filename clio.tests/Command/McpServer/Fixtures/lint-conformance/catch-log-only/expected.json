@@ -1,0 +1,10 @@
+{
+  "findings": [
+    {
+      "rule": "catch-log-only",
+      "file": "page.js",
+      "line": 12,
+      "section": "handlers"
+    }
+  ]
+}

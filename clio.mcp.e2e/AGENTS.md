@@ -24,11 +24,15 @@ developer-local so they never run automatically: `[Category("LocalOnly")]` + `[E
 `[Category("McpE2E.Manual")]` + a `TeamCityRunGuard.IsRunningUnderTeamCity()` `Assert.Ignore` guard.
 Members today: `UninstallCreatioWarningE2ETests`, `DbHubLifecycleWarningE2ETests`,
 `DataBindingDbColorSchemaE2ETests`, `DeleteSchemaToolE2ETests`, `ObjectRightsSandboxE2ETests`, and the two compiling fixtures `UserTaskUnlimitedTextToolE2ETests` and
-`ScriptTaskCompileLifecycleE2ETests` (a compile reloads the runtime for every user). Their deterministic contract is covered off-stand by unit tests
+`ScriptTaskCompileLifecycleE2ETests` (a compile reloads the runtime for every user), and `SysSettingsDeleteLocalOnlyE2ETests` (it locks a scratch package with cliogate, and a clio session that saw it locked keeps refusing its binding). Their deterministic contract is covered off-stand by unit tests
 (`CreatioUninstallerTestFixture`, `AppPoolProfileCleanerTests`, and `SchemaTestFixture` +
 `DataBindingDbCommandTests` for the Color mapping); `McpFixturePolicyTests` enforces the attribute
 invariant and `TeamCityRunGuardTests` covers the guard's runtime behavior. When adding another
-destructive lifecycle fixture, follow the same marking.
+destructive lifecycle fixture, follow the same marking. The one exception is
+`ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync`: it compiles a process by name only when a locally built core
+refuses its first run as not published, and ignores the test under TeamCity or GitHub Actions instead.
+
+A test never sends a confirmed `delete-sys-setting` (`confirm: true`, or `--confirm` on the CLI) for a product setting: a product setting is only previewed. Scratch settings start with `UsrMcpE2E`, and their teardown goes through `SysSettingScratchCleanup`, which refuses any other code.
 
 Publishing configuration counts as a destructive lifecycle even when nothing is uninstalled.
 `create-entity-schema` returns as soon as it has started the **asynchronous, global OData rebuild**, and

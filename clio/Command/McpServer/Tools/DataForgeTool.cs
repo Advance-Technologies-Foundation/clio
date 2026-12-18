@@ -369,7 +369,7 @@ public sealed record DataForgeGetTableColumnsArgs(
 	[property: JsonPropertyName("table-name")] string? TableName) : DataForgeConnectionArgsBase;
 
 public sealed record DataForgeContextArgs(
-	[property: JsonPropertyName("requirement-summary")] string? RequirementSummary,
+	[property: JsonPropertyName("requirement-summary")] string? RequirementSummary = null,
 	[property: JsonPropertyName("candidate-terms")] IReadOnlyList<string>? CandidateTerms = null,
 	[property: JsonPropertyName("lookup-hints")] IReadOnlyList<string>? LookupHints = null,
 	[property: JsonPropertyName("relation-pairs")] IReadOnlyList<DataForgeRelationPairArgs>? RelationPairs = null) : DataForgeConnectionArgsBase;

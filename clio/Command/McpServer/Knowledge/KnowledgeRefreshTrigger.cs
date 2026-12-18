@@ -49,7 +49,7 @@ namespace Clio.Command.McpServer.Knowledge;
 /// </para>
 /// <para>
 /// The refresh itself is cheap in the overwhelmingly common case. An artifact transport compares the
-/// published revision against the active one and stops at <c>NoCandidate</c> — one conditional metadata
+/// published revision against the active one and stops at <c>NoCandidate</c> — one metadata
 /// request, no download, no signature check, no generation switch — and that outcome is what records
 /// the publisher-check stamp. The bundle is fetched only when the publisher really moved.
 /// </para>

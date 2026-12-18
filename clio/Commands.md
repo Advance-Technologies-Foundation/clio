@@ -108,6 +108,11 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`set-file-content-storage-connection-string`](docs/commands/set-file-content-storage-connection-string.md) - Set the connection string of a file content storage, `set-fcs-connection-string`
 <a id="download-sys-setting-file"></a>
 - [`download-sys-setting-file`](docs/commands/download-sys-setting-file.md) - Save a Binary system setting's exact bytes to a required destination filename.
+<a id="delete-sys-setting"></a>
+<a id="delete-syssetting"></a>
+- [`delete-sys-setting`](docs/commands/delete-sys-setting.md) - Delete a system setting with all its values, after a preview and a confirmation, `delete-syssetting`
+<a id="update-sys-setting-definition"></a>
+- [`update-sys-setting-definition`](docs/commands/update-sys-setting-definition.md) - Change the name, description, caching or personal flag of an existing system setting, never its value.
 
 <a id="set-syssetting"></a>
 <a id="get-syssetting"></a>
@@ -345,6 +350,12 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`create-user-task-page`](docs/commands/create-user-task-page.md) - Create and associate a Classic user-task parameter page in a workspace
 <a id="add-user-task"></a>
 - [`add-user-task`](docs/commands/add-user-task.md) - Create a user task schema in a workspace package
+<a id="create-sub-agent"></a>
+- [`create-sub-agent`](docs/commands/create-sub-agent.md) - Create a Workflows-mode Creatio.ai Sub-agent in a writable package
+<a id="modify-sub-agent"></a>
+- [`modify-sub-agent`](docs/commands/modify-sub-agent.md) - Change a Workflows-mode Creatio.ai Sub-agent and list the processes that call it
+<a id="get-sub-agent"></a>
+- [`get-sub-agent`](docs/commands/get-sub-agent.md) - Read a Workflows-mode Creatio.ai Sub-agent by code, or list Sub-agents
 <a id="alm-deploy"></a>
 <a id="deploy"></a>
 - [`alm-deploy`](docs/commands/alm-deploy.md) - Deploy a package to Creatio, `deploy`
@@ -410,7 +421,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="find-entity-schema"></a>
 - [`find-entity-schema`](docs/commands/find-entity-schema.md) - Find entity schemas in a Creatio environment by name, pattern, or UId
 <a id="get-entity-schema-properties"></a>
-- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema (`--required-only` filters required columns; omit `--package` for the merged all-packages view, including custom columns from other packages)
+- [`get-entity-schema-properties`](docs/commands/get-entity-schema-properties.md) - Get properties from a remote Creatio entity schema. Omit `--package` to discover columns across all packages. Merged mode reports the effective `use-live-editing`; supply `--package` to read one layer. Use `--required-only` to filter required columns.
 <a id="get-entity-connections"></a>
 <a id="entity-connections-get"></a>
 - [`get-entity-connections`](docs/commands/get-entity-connections.md) - Read an object's Connections (ordered lookup columns shown by the Freedom UI Connections component), `entity-connections-get`
@@ -419,7 +430,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="set-entity-connections"></a>
 - [`update-entity-connections`](docs/commands/update-entity-connections.md) - Set an object's Connections to a full ordered list of lookup columns (writes the EntityConnections add-on), `entity-connections-set`, `set-entity-connections`
 <a id="set-entity-schema-properties"></a>
-- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties (the database-view flag, primary-display column, and schema caption per culture via `--title` / `--title-localizations`) on a remote Creatio entity schema
+- [`set-entity-schema-properties`](docs/commands/set-entity-schema-properties.md) - Set schema-level properties on a remote Creatio entity schema, including the database-view flag, Enable live data update (`--use-live-editing`), primary-display and color columns, and localized captions. A `--use-live-editing false` that provably did not reach the runtime is reported as a warning.
 <a id="get-process-signature"></a>
 <a id="gps"></a>
 - [`get-process-signature`](docs/commands/get-process-signature.md) - Read the parameter signature (codes, types, direction) of a Creatio business process, `gps`
@@ -485,7 +496,7 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`list-entity-client-schemas`](docs/commands/list-entity-client-schemas.md) - Resolve the Classic page-role graph (sections, edit pages, mini pages) of an entity, `migration-unit-resolve`
 <a id="list-pages"></a>
 <a id="page-list"></a>
-- [`list-pages`](docs/commands/list-pages.md) - List Freedom UI pages, `page-list`
+- [`list-pages`](docs/commands/list-pages.md) - List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details), `page-list`
 <a id="update-client-unit-schema"></a>
 <a id="client-unit-schema-update"></a>
 - [`update-client-unit-schema`](docs/commands/update-client-unit-schema.md) - Update the raw body of a client unit schema, `client-unit-schema-update`
@@ -494,6 +505,8 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`update-page`](docs/commands/update-page.md) - Update Freedom UI page body and en-US resource values; validates parent references and warns to capture workspace resources before pushing. MCP page lint also warns about code removed by Designer saves and rejects direct calls to factory helpers; use client modules in SCHEMA_DEPS, `page-update`
 <a id="localize-page"></a>
 - [`localize-page`](docs/commands/localize-page.md) - Add or update translations of a Freedom UI page's captions in one culture without changing other cultures; report-only when no values are supplied
+<a id="lint-page"></a>
+- [`lint-page`](docs/commands/lint-page.md) - Lint a Freedom UI page body, its client modules and C# source-code schemas offline, with no environment, and print every finding as JSON with its stable rule id and data
 <a id="create-page"></a>
 <a id="page-create"></a>
 - [`create-page`](docs/commands/create-page.md) - Create a new Freedom UI page from a supported template, `page-create`
@@ -685,6 +698,16 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 - [`upload-file`](docs/commands/upload-file.md) - Upload a local file into a file entity, attach it to a record and print the file id
 <a id="upload-image"></a>
 - [`upload-image`](docs/commands/upload-image.md) - Upload a local image to an environment and print its image id
+<a id="list-printables"></a>
+- [`list-printables`](docs/commands/list-printables.md) - List the MS Word printables of an environment with their ids (templateId)
+<a id="upload-printable-template"></a>
+- [`upload-printable-template`](docs/commands/upload-printable-template.md) - Upload a .docx file as the template of an MS Word printable
+<a id="download-printable-template"></a>
+- [`download-printable-template`](docs/commands/download-printable-template.md) - Save the .docx template of an MS Word printable to a new file
+<a id="generate-printable"></a>
+- [`generate-printable`](docs/commands/generate-printable.md) - Generate an MS Word printable for one record and save the .docx or .pdf to a new file
+<a id="bind-printable"></a>
+- [`bind-printable`](docs/commands/bind-printable.md) - Bind MS Word printables, their table parts and templates into a package (destructive)
 
 ## Record rights
 
@@ -696,10 +719,16 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 ## Object rights
 
 <a id="set-object-rights"></a>
-- [`set-object-rights`](docs/commands/set-object-rights.md) - Grant or revoke object operation permissions (read/create/edit/delete) for one role on one object, move or remove that role's row (`--position`, `--above`, `--remove-row`), or turn the object's operation permissions on or off (destructive); binds the object's rows to a package (`--package`) so they install with it
+- [`set-object-rights`](docs/commands/set-object-rights.md) - Grant or revoke object operation permissions (read/create/edit/delete) for one role on one object, make the granted operations that role's alone (`--exclusive`), move or remove that role's row (`--position`, `--above`, `--remove-row`), or turn the object's operation permissions on or off (destructive); binds the object's rows to a package (`--package`) so they install with it
 
 <a id="get-object-rights"></a>
 - [`get-object-rights`](docs/commands/get-object-rights.md) - Read object operation permissions (read/create/edit/delete per role, in priority order) and record permissions (the switch and the default record rules) for an object and, optionally, its connected objects
+
+<a id="get-column-rights"></a>
+- [`get-column-rights`](docs/commands/get-column-rights.md) - Read column permissions (whether they are on for an object and, per column, every role's access level denied/read/edit in stored position order)
+
+<a id="set-column-rights"></a>
+- [`set-column-rights`](docs/commands/set-column-rights.md) - Set one role's access (denied/read/edit) to one column of one object, move or remove that role's row (`--position`, `--remove-row`), or turn the object's column permissions on or off (destructive); written to the environment only, not bound to a package
 
 <a id="set-default-record-rights"></a>
 - [`set-default-record-rights`](docs/commands/set-default-record-rights.md) - Turn record permissions on/off for one object and grant or revoke one of its default record rules (destructive)
@@ -786,6 +815,20 @@ Use `clio help` for the terminal overview and `clio <command> --help` for comman
 <a id="register-sso-provider"></a>
 <a id="sso-register-provider"></a>
 - [`register-sso-provider`](docs/commands/register-sso-provider.md) - Register a new OIDC SSO provider in Creatio, `sso-register-provider`
+<a id="get-sso-security-events"></a>
+- [`get-sso-security-events`](docs/commands/get-sso-security-events.md) - Read the security events state of an SSO provider
+<a id="enable-sso-security-events"></a>
+- [`enable-sso-security-events`](docs/commands/enable-sso-security-events.md) - Turn security events on for an SSO provider; the card records it as a Creatio support change
+<a id="disable-sso-security-events"></a>
+- [`disable-sso-security-events`](docs/commands/disable-sso-security-events.md) - Turn security events off for an SSO provider; the card records it as a Creatio support change
+<a id="send-sso-security-test-event"></a>
+- [`send-sso-security-test-event`](docs/commands/send-sso-security-test-event.md) - Ask the provider for a security events test event and optionally wait for it
+<a id="set-sso-security-events-address"></a>
+- [`set-sso-security-events-address`](docs/commands/set-sso-security-events-address.md) - Store a new site address for the security events of an SSO provider and optionally move its stream
+<a id="update-sso-provider"></a>
+- [`update-sso-provider`](docs/commands/update-sso-provider.md) - Update an SSO provider in place, keeping its row and its security events stream
+<a id="remove-sso-provider"></a>
+- [`remove-sso-provider`](docs/commands/remove-sso-provider.md) - Remove an SSO provider and its security events stream
 
 ### Connecting through a support access grant
 

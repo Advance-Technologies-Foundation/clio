@@ -459,6 +459,57 @@ public sealed class ApplicationToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("ENG-107381: maps the optional MCP package-name argument into the section-create request so the service can refuse a package the platform would not use.")]
+	public void ApplicationSectionCreate_ShouldForwardPackageName_WhenPackageNameIsProvided() {
+		// Arrange
+		IApplicationSectionCreateService applicationSectionCreateService = Substitute.For<IApplicationSectionCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>()).Returns(resolvedSettings);
+		applicationSectionCreateService.CreateSection(resolvedSettings, Arg.Any<ApplicationSectionCreateRequest>(),
+				Arg.Any<int?>(), Arg.Any<int?>(), Arg.Any<bool>(), Arg.Any<Action<string>>())
+			.Returns(_ => throw new InvalidOperationException("refused: package 'Work' is not the current package"));
+		ApplicationSectionCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationSectionCreateService);
+
+		// Act
+		ApplicationSectionContextResponse result = tool.ApplicationSectionCreate(new ApplicationSectionCreateArgs(
+			ApplicationCode: "Packages",
+			Caption: "Orders",
+			EnvironmentName: "sandbox",
+			PackageName: "Work"), null, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+
+		// Assert
+		applicationSectionCreateService.Received(1).CreateSection(
+			resolvedSettings,
+			Arg.Is<ApplicationSectionCreateRequest>(request => request.PackageName == "Work"),
+			Arg.Any<int?>(),
+			Arg.Any<int?>(),
+			Arg.Any<bool>(),
+			Arg.Any<Action<string>>());
+		result.Success.Should().BeFalse(because: "the service refusal must surface as a failed envelope");
+		result.Error.Should().Contain("'Work'", because: "the refusal message is passed through verbatim");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("ENG-107381: the get-app-info envelope carries package-role, so a caller can tell a primary package from the current-package fallback.")]
+	public void ApplicationToolResultMapper_ShouldMapPackageRole_WhenApplicationInfoHasRole() {
+		// Arrange
+		ApplicationInfoResult info = new("cur-uid", "UsrCurrent", [], [], "app-id", "Packages", "Packages", "1.0",
+			PackageRole: ApplicationInfoService.CurrentPackageRole);
+
+		// Act
+		ApplicationContextResponse response = ApplicationToolResultMapper.Map(info);
+		string json = System.Text.Json.JsonSerializer.Serialize(response);
+
+		// Assert
+		response.PackageRole.Should().Be("current", because: "the role is mapped from the application info result");
+		json.Should().Contain("\"package-role\":\"current\"", because: "the MCP field is kebab-case");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Returns a structured error envelope when section-create omits application-code.")]
 	public void ApplicationSectionCreate_Should_Return_Error_When_ApplicationCode_Is_Missing() {
 		// Arrange
@@ -1427,6 +1478,146 @@ public sealed class ApplicationToolTests {
 			because: "the MCP server should see the core-required create fields as required");
 		propertiesStillRequired.Should().BeEmpty(
 			because: "description and optional extension fields should remain optional in the MCP contract");
+	}
+
+	[TestCase("ab")]
+	[TestCase(101)]
+	[Category("Unit")]
+	[Description("create-app refuses a name outside Creatio's 3-100 character range before the Data Forge probe and before the create service, so the caller learns the rule without any site call.")]
+	public async Task ApplicationCreate_Should_Reject_Name_Outside_Creatio_Length_Range_Before_Any_Site_Call(object name) {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox",
+			Name: name is int length ? new string('a', length) : (string)name,
+			Code: "UsrCodexApp"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "Creatio refuses such a name, so clio must not send it");
+		result.Error.Should().Match("*3 to 100 characters*",
+			because: "the refusal must state the range the caller has to meet");
+		commandResolver.DidNotReceiveWithAnyArgs().Resolve<EnvironmentSettings>(default!);
+		enrichmentService.DidNotReceiveWithAnyArgs().Enrich(default!, default!, default);
+		applicationCreateService.DidNotReceiveWithAnyArgs()
+			.CreateApplication(default(EnvironmentSettings)!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app with resolve-only=true answers the code from the create service's own resolution and creates nothing: no Data Forge probe and no CreateApplication call.")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Return_The_Resolved_Code_Without_Creating() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IApplicationCreateEnrichmentService enrichmentService = Substitute.For<IApplicationCreateEnrichmentService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(
+				Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
+			.Returns(resolvedSettings);
+		applicationCreateService.ResolveIdentity(resolvedSettings, Arg.Any<ApplicationCreateRequest>())
+			.Returns(new ResolvedCreationIdentity("UsrCodexApp", "Usr", "Codex App"));
+		ApplicationCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationCreateService, enrichmentService);
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "Codex App", Code: "codex app", ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a resolvable request answers with its code");
+		result.ResolvedCode.Should().Be("UsrCodexApp", because: "the code comes from the service's resolution");
+		result.ResolvedName.Should().Be("Codex App", because: "the resolved name is returned with it");
+		result.SchemaNamePrefix.Should().Be("Usr", because: "the answer names the prefix it was resolved with");
+		result.ApplicationId.Should().BeNull(because: "nothing was created, so there is no application identity");
+		result.NextStep.Should().Contain("nothing was created", because: "the answer must not read as a creation");
+		applicationCreateService.Received(1).ResolveIdentity(resolvedSettings,
+			Arg.Is<ApplicationCreateRequest>(request => request.Name == "Codex App" && request.Code == "codex app"));
+		applicationCreateService.DidNotReceiveWithAnyArgs().CreateApplication(default(EnvironmentSettings)!, default!);
+		enrichmentService.DidNotReceiveWithAnyArgs().Enrich(default!, default!, default);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app with resolve-only=true still runs the real call's pre-site validation, so a name outside 3-100 is refused without resolving anything.")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Keep_The_Real_Call_Validation() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
+			Substitute.For<IApplicationCreateEnrichmentService>());
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "ab", Code: "UsrCodexApp", ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the real call would refuse this name");
+		result.Error.Should().Match("*3 to 100 characters*", because: "the refusal is the real call's refusal");
+		applicationCreateService.DidNotReceiveWithAnyArgs().ResolveIdentity(default!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app with resolve-only=true answers the service's refusal as a failure envelope carrying its message (PR #2082 review).")]
+	public async Task ApplicationCreate_ResolveOnly_Should_Answer_The_Service_Refusal() {
+		// Arrange
+		IApplicationCreateService applicationCreateService = Substitute.For<IApplicationCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<EnvironmentSettings>(Arg.Any<EnvironmentOptions>())
+			.Returns(new EnvironmentSettings { Uri = "https://sandbox.example.com" });
+		applicationCreateService.ResolveIdentity(Arg.Any<EnvironmentSettings>(), Arg.Any<ApplicationCreateRequest>())
+			.Returns(_ => throw new ArgumentException("icon-background '#123456' is not a Freedom UI palette color."));
+		ApplicationCreateTool tool = new(Substitute.For<ILogger>(), commandResolver, applicationCreateService,
+			Substitute.For<IApplicationCreateEnrichmentService>());
+
+		// Act
+		ApplicationContextResponse result = await tool.ApplicationCreate(new ApplicationCreateArgs(
+			EnvironmentName: "sandbox", Name: "Codex App", Code: "UsrCodexApp", IconBackground: "#123456",
+			ResolveOnly: true), null!, null!);
+
+		// Assert
+		result.Success.Should().BeFalse(because: "the service refused the request");
+		result.Error.Should().Contain("is not a Freedom UI palette color", because: "the refusal message reaches the caller");
+		result.ResolvedCode.Should().BeNull(because: "a refused request has no resolved code");
+		applicationCreateService.DidNotReceiveWithAnyArgs().CreateApplication(default(EnvironmentSettings)!, default!);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("create-app-section with resolve-only=true answers the code from the section service's own resolution and creates nothing.")]
+	public void ApplicationSectionCreate_ResolveOnly_Should_Return_The_Resolved_Code_Without_Creating() {
+		// Arrange
+		IApplicationSectionCreateService applicationSectionCreateService = Substitute.For<IApplicationSectionCreateService>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		EnvironmentSettings resolvedSettings = new() { Uri = "https://sandbox.example.com" };
+		commandResolver.Resolve<EnvironmentSettings>(
+				Arg.Is<EnvironmentOptions>(options => options.Environment == "sandbox"))
+			.Returns(resolvedSettings);
+		applicationSectionCreateService.ResolveSectionIdentity(resolvedSettings, Arg.Any<ApplicationSectionCreateRequest>())
+			.Returns(new ResolvedCreationIdentity("UsrOrderItems", "Usr"));
+		ApplicationSectionCreateTool tool = new(
+			Substitute.For<ILogger>(), commandResolver, applicationSectionCreateService);
+
+		// Act
+		ApplicationSectionContextResponse result = tool.ApplicationSectionCreate(new ApplicationSectionCreateArgs(
+			ApplicationCode: "UsrOrdersApp", Caption: "Order items", EnvironmentName: "sandbox", ResolveOnly: true),
+			null!, null!, System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+
+		// Assert
+		result.Success.Should().BeTrue(because: "a resolvable request answers with its code");
+		result.ResolvedCode.Should().Be("UsrOrderItems", because: "the code comes from the service's resolution");
+		result.SchemaNamePrefix.Should().Be("Usr", because: "the answer names the prefix it was resolved with");
+		result.Section.Should().BeNull(because: "nothing was created");
+		applicationSectionCreateService.Received(1).ResolveSectionIdentity(resolvedSettings,
+			Arg.Is<ApplicationSectionCreateRequest>(request => request.Caption == "Order items"));
+		applicationSectionCreateService.DidNotReceiveWithAnyArgs().CreateSection(
+			default(EnvironmentSettings)!, default!, default, default, default, default);
 	}
 
 	[Test]

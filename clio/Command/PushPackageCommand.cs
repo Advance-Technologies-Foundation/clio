@@ -87,6 +87,13 @@
 		[Option("skip-backup", Required = false, HelpText = "Skip package backup before install when explicitly set to true")]
 		public bool? SkipBackup { get; set; }
 
+		[Option("allow-packages-only-backup", Required = false,
+			HelpText = "When explicitly set to true and Creatio refuses the app-aware backup with ValidateException, "
+				+ "as it does for an archive whose packages carry more than one app's descriptor, back up the "
+				+ "packages only and install. restore-configuration cannot put those apps' installed-app records back "
+				+ "from that backup")]
+		public bool? AllowPackagesOnlyBackup { get; set; }
+
 		#endregion
 
 	}
@@ -164,7 +171,7 @@
 					? InstallMarketplaceApplications(options, packageInstallOptions, createBackup,
 						failedMarketplaceIds)
 					: _packageInstaller.Install(options.Name, _environmentSettings, packageInstallOptions,
-						options.ReportPath, createBackup);
+						options.ReportPath, createBackup, options.AllowPackagesOnlyBackup == true);
 				if (options.ForceCompilation && success) {
 					CompileConfigurationOptions compileOptions = CreateFromPushPkgOptions(options);
 					success &= _compileConfigurationCommand.Execute(compileOptions) == 0;
@@ -213,7 +220,7 @@
 					fullPath = await _marketplace.GetFileByIdAsync(marketplaceId);
 				}).Wait();
 				bool loopSuccess = _packageInstaller.Install(fullPath, _environmentSettings,
-					packageInstallOptions, options.ReportPath, createBackup);
+					packageInstallOptions, options.ReportPath, createBackup, options.AllowPackagesOnlyBackup == true);
 				if (loopSuccess) {
 					_logger.WriteLine($"Done installing app by id: {marketplaceId}");
 				} else {

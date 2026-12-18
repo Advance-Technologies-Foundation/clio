@@ -15,10 +15,13 @@ public sealed class ManagerMapResolveDataIdTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ResolveDataId maps every start-event data-id to its matching start EventType.")]
+	[Description("ResolveDataId maps every start-event data-id, and the Timer start's build token in both spellings (TC-U-01), to its matching start EventType - never Unknown, which validate-process-graph would report as an error on a graph the server builds.")]
 	[TestCase("startEvent", ManagerMap.EventType.StartEvent)]
 	[TestCase("startEventSignal", ManagerMap.EventType.StartSignalEvent)]
 	[TestCase("startEventTimer", ManagerMap.EventType.StartTimer)]
+	// The Timer start's build/describe token (ENG-91849): it does not begin with the designer's "startEvent" prefix.
+	[TestCase("timerStart", ManagerMap.EventType.StartTimer)]
+	[TestCase("timerstart", ManagerMap.EventType.StartTimer)]
 	[TestCase("startEventMessage", ManagerMap.EventType.StartMessageEvent)]
 	public void ResolveDataId_ShouldReturnStartEventType_WhenStartDataId(string dataId, ManagerMap.EventType expected) {
 		// Act
@@ -27,6 +30,25 @@ public sealed class ManagerMapResolveDataIdTests {
 		// Assert
 		actual.Should().Be(expected,
 			because: "start-event data-ids must classify as their concrete start EventType for rule R1");
+	}
+
+	[Category("Unit")]
+	[Description("ResolveRuntimeType maps the start-event runtime classes describe reports in 'type' to their start EventType, and anything else to Unknown, so an element described with no buildType - a message start from CrtProcessBuilder 1.6.6.187 - is still recognised as a start (TC-U-12).")]
+	[TestCase("ProcessSchemaStartEvent", ManagerMap.EventType.StartEvent)]
+	[TestCase("ProcessSchemaStartSignalEvent", ManagerMap.EventType.StartSignalEvent)]
+	[TestCase("ProcessSchemaStartTimerEvent", ManagerMap.EventType.StartTimer)]
+	[TestCase("ProcessSchemaStartMessageEvent", ManagerMap.EventType.StartMessageEvent)]
+	[TestCase("ProcessSchemaUserTask", ManagerMap.EventType.Unknown)]
+	[TestCase("ProcessSchemaIntermediateCatchMessageEvent", ManagerMap.EventType.Unknown)]
+	[TestCase(null, ManagerMap.EventType.Unknown)]
+	public void ResolveRuntimeType_ShouldReturnTheStartEventType_OnlyForStartClasses(string runtimeType,
+		ManagerMap.EventType expected) {
+		// Act
+		ManagerMap.EventType actual = ManagerMap.ResolveRuntimeType(runtimeType);
+
+		// Assert
+		actual.Should().Be(expected,
+			because: "only the start-event classes are mapped; the fallback must not turn another element into a start");
 	}
 
 	[Test]
@@ -83,6 +105,16 @@ public sealed class ManagerMapResolveDataIdTests {
 	[TestCase("objectFileProcessingUserTask", ManagerMap.EventType.UserTask)]
 	[TestCase("processFileProcessingUserTask", ManagerMap.EventType.UserTask)]
 	[TestCase("reportFileProcessingUserTask", ManagerMap.EventType.UserTask)]
+	// The Send chat message element's build token (ENG-96034): it does not end in "usertask" either; its data-id
+	// SendChatMessageUserTask classifies through the fallback arm.
+	[TestCase("sendChatMessage", ManagerMap.EventType.UserTask)]
+	[TestCase("sendchatmessage", ManagerMap.EventType.UserTask)]
+	[TestCase("sendChatMessageUserTask", ManagerMap.EventType.UserTask)]
+	// The Call Creatio.ai element's build token (ENG-108506): it does not end in "usertask" either; its data-id
+	// ExecuteIntentUserTask classifies through the fallback arm.
+	[TestCase("callCreatioAi", ManagerMap.EventType.UserTask)]
+	[TestCase("callcreatioai", ManagerMap.EventType.UserTask)]
+	[TestCase("executeIntentUserTask", ManagerMap.EventType.UserTask)]
 	[TestCase("eventSubProcessExpanded", ManagerMap.EventType.EventSubProcess)]
 	public void ResolveDataId_ShouldReturnActivityEventType_WhenActivityDataId(string dataId, ManagerMap.EventType expected) {
 		// Act
@@ -111,18 +143,35 @@ public sealed class ManagerMapResolveDataIdTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ResolveDataId maps intermediate catch/throw event prefixes to the corresponding intermediate EventType.")]
+	[Description("ResolveDataId maps every intermediate event data-id and build token to its exact intermediate EventType: the five buildable kinds by an exact arm, in both spellings, and the remaining catch/throw ids (the throw signal's SDK palette id, any other catch id) by the coarse prefix arms.")]
 	[TestCase("intermediateCatchEventSignal", ManagerMap.EventType.IntermediateCatchSignalEvent)]
-	[TestCase("intermediateCatchEventTimer", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("signalWait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("signalwait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("intermediateCatchEventTimer", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("timerWait", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("timerwait", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("intermediateCatchEventMessage", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("messageWait", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("messagewait", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("intermediateThrowEventSignal", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("signalThrow", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("signalthrow", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("intermediateThrowEventMessage", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	[TestCase("messageThrow", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	[TestCase("messagethrow", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	// The throw signal's SDK palette id carries no kind suffix and stays on the prefix arm.
 	[TestCase("intermediateThrowEvent", ManagerMap.EventType.IntermediateThrowSignalEvent)]
-	[TestCase("intermediateThrowEventMessage", ManagerMap.EventType.IntermediateThrowSignalEvent)]
-	public void ResolveDataId_ShouldReturnIntermediateEventType_WhenIntermediatePrefix(string dataId, ManagerMap.EventType expected) {
+	// Any other id with the catch prefix (a variant the builder never builds) still falls to the prefix arm.
+	[TestCase("intermediateCatchEventOther", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	public void ResolveDataId_ShouldReturnTheExactIntermediateEventType(string dataId, ManagerMap.EventType expected) {
 		// Act
 		ManagerMap.EventType actual = ManagerMap.ResolveDataId(dataId);
 
 		// Assert
 		actual.Should().Be(expected,
-			because: "intermediate catch/throw prefixes must classify as an intermediate EventType for rule R10");
+			because: "an intermediate token or data-id must classify as its exact intermediate EventType, so a catch timer is never read as a catch signal");
+		ManagerMap.ResolveRole(actual).Should().Be(ManagerMap.ProcessElementRole.Intermediate,
+			because: "every intermediate kind keeps the Intermediate role that rule R10 and the reachability rules read");
 	}
 
 	[Test]

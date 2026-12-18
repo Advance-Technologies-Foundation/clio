@@ -63,7 +63,6 @@ clio/Command/ConfigureWorkspaceCommand.cs
 clio/Command/CreateInfrastructure.cs
 clio/Command/CustomizeDataProtection.cs
 clio/Command/DeleteInfrastructureCommand.cs
-clio/Command/DeletePackageCommand.cs
 clio/Command/DeployAppCommand.cs
 clio/Command/DeployInfrastructureCommand.cs
 clio/Command/DistributeLicenseCommand.cs
@@ -84,7 +83,6 @@ clio/Command/Link2RepoCommand.cs
 clio/Command/LinkCoreSrcCommand.cs
 clio/Command/LinkPackageStoreCommand.cs
 clio/Command/ListenCommand.cs
-clio/Command/LockPackageCommand.cs
 clio/Command/McpServer/Knowledge/KnowledgeResourceDiscoveryFilter.cs
 clio/Command/MergeWorkspacesCommand.cs
 clio/Command/MockDataCommand.cs
@@ -126,6 +124,8 @@ clio/Command/ScenarioRunnerCommand.cs
 clio/Command/SetFileContentStorageConnectionStringCommand.cs
 clio/Command/ShowDiffEnvironmentsCommand.cs
 clio/Command/ShowLocalEnvironmentsCommand.cs
+clio/Command/SsoSecurityEventsCommand.cs
+clio/Command/SsoSecurityEventsCommands.cs
 clio/Command/SwitchNugetToDllCommand.cs
 clio/Command/SyncDbHubCommand.cs
 clio/Command/TurnFarmModeCommand.cs
@@ -150,16 +150,12 @@ clio/Common/PropsBuilder.cs
 clio/Common/ResolvedDynamicallyAttribute.cs
 clio/Common/ScenarioHandlers/UpdateIISSitePhysicalPath.cs
 clio/Common/SkillRepositoryResolver.cs
-clio/Common/Skills/AgentCliRunner.cs
 clio/Common/Skills/Agents/ClaudeAgent.cs
 clio/Common/Skills/Agents/CodexAgent.cs
-clio/Common/Skills/Agents/CopilotAgent.cs
 clio/Common/Skills/Agents/CursorAgent.cs
-clio/Common/Skills/Agents/MarketplaceAgentBase.cs
 clio/Common/Skills/CodexTomlConfigEditor.cs
 clio/Common/Skills/CursorPluginRuntimeInstaller.cs
 clio/Common/Skills/CursorRuleWriter.cs
-clio/Common/Skills/IAgentCliRunner.cs
 clio/Common/Skills/ICodexTomlConfigEditor.cs
 clio/Common/Skills/ICursorPluginRuntimeInstaller.cs
 clio/Common/Skills/ICursorRuleWriter.cs

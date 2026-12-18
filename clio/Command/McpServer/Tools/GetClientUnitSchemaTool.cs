@@ -34,6 +34,9 @@ public sealed class GetClientUnitSchemaTool(
 		"Read the JavaScript body and metadata of a client unit schema from a remote Creatio environment. " +
 		"Use before update-client-unit-schema to inspect current content. A schema name that exists in several " +
 		"packages resolves deterministically to the top (most-derived) layer. " +
+		"Returns the layer's `schemaUId`, `packageUId` and `checksum`; pass `checksum` (and `schemaUId` as " +
+		"target-schema-uid) unchanged to update-client-unit-schema so it refuses the write if the layer changed since " +
+		"this read. " +
 		"Pass full-hierarchy=true to ALSO return the localizable strings merged across the whole inheritance/package " +
 		"chain (with parentSchemaUId provenance); the body still reflects this schema's own top layer (the view is " +
 		"not folded). " +

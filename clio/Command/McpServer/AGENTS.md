@@ -540,12 +540,12 @@ Consumer rules that differ from the component catalog — do not "unify" them aw
   the per-request docs and the `when-to-use-requests` guide route agents to them. The
   agent-facing hard rule (carried by the guide and every probe description): fill such
   values ONLY from the probe result; never invent them; on empty/ambiguous results ask
-  the user. NOTE the two probes differ on provenance, NOT on what they read (both are read-only
-  built-in-DataService reads): `list-printables` was born with ENG-93187 as an MCP-only probe (no
-  registered CLI verb, no `help`/`docs`, no purpose outside crt.PrintablesRequest wiring), while
-  `get-process-signature` is a pre-existing GA command the request catalog merely REUSES: a
-  registered, documented standalone CLI verb (`Program.cs` verb table + dispatch, aliases `gps`,
-  its own `help`/`docs`).
+  the user. Both probes are read-only built-in-DataService reads and both are registered,
+  documented CLI verbs (`Program.cs` verb table + dispatch, their own `help`/`docs`):
+  `list-printables` started with ENG-93187 as an MCP-only probe and became a public verb with
+  `--entity-name` in ENG-109311, where its `templateId` is also the `printable-id` of the printable
+  template commands; `get-process-signature` (alias `gps`) is a pre-existing GA command the request
+  catalog merely REUSES.
 
 ### Snapshot guard against silent data loss
 

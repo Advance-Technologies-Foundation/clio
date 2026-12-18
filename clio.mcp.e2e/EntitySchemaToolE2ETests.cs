@@ -39,6 +39,7 @@ namespace Clio.Mcp.E2E;
 public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 	private const string CurrentDateTimeSystemValueUId = "d7c295d3-3146-4ee1-ac49-3a7bd0edc45d";
 	private const string TextDefaultSettingCode = "UsrEntitySchemaE2EDefaultText";
+	private const string DecimalDefaultSettingCode = "UsrEntitySchemaE2EDefaultDecimal";
 	private const string CreateToolName = CreateEntitySchemaTool.CreateEntitySchemaToolName;
 	private const string CreateLookupToolName = CreateLookupTool.CreateLookupToolName;
 	private const string UpdateToolName = UpdateEntitySchemaTool.UpdateEntitySchemaToolName;
@@ -208,6 +209,140 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		AssertCommandSucceeded(setResult, "set-entity-schema-properties should persist the primary-display column");
 		schemaProperties.PrimaryDisplayColumnName.Should().Be(displayColumnName,
 			because: "get-entity-schema-properties must report the column set via set-entity-schema-properties");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("ENG-90714: sets a Color-typed column as the schema color column through set-entity-schema-properties and verifies get-entity-schema-properties reports it as primary-color-column-name.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(SetSchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureName("Set entity schema properties sets the color column and reads it back")]
+	[AllureDescription("Creates a sandbox schema, adds a Color column, sets it as the color column Freedom UI colors records from, and verifies both the package-scoped and the merged readback report it.")]
+	public async Task SetEntitySchemaProperties_Should_Set_Primary_Color_Column_And_Read_It_Back() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+		const string colorColumnName = "UsrValueColor";
+		CommandExecutionEnvelope addColumnResult = McpCommandExecutionParser.Extract(
+			await CallModifyEntitySchemaColumnAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				"add",
+				colorColumnName,
+				arrangeContext.CancellationTokenSource.Token,
+				type: "Color",
+				titleLocalizations: BuildLocalizations("Value color")));
+
+		// Act
+		CommandExecutionEnvelope setResult = McpCommandExecutionParser.Extract(
+			await CallSetEntitySchemaPropertiesAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				arrangeContext.CancellationTokenSource.Token,
+				primaryColorColumn: colorColumnName));
+		EntitySchemaPropertiesInfo schemaProperties = await ActGetSchemaPropertiesAsync(arrangeContext);
+		EntitySchemaPropertiesInfo mergedSchemaProperties = EntitySchemaStructuredResultParser
+			.Extract<EntitySchemaPropertiesInfo>(await CallGetSchemaPropertiesAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				null,
+				arrangeContext.SchemaName,
+				arrangeContext.CancellationTokenSource.Token));
+
+		// Assert
+		AssertCommandSucceeded(addColumnResult, "the Color column should be added before it is set as the color column");
+		AssertCommandSucceeded(setResult, "set-entity-schema-properties should persist the color column");
+		schemaProperties.PrimaryColorColumnName.Should().Be(colorColumnName,
+			because: "the package-scoped read must report the color column set via set-entity-schema-properties");
+		mergedSchemaProperties.PrimaryColorColumnName.Should().Be(colorColumnName,
+			because: "the merged runtime read must expose the same color column; a null here means the runtime payload field name differs from primaryColorColumnName/primaryColorColumnUId");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Toggles Enable live data update through MCP, verifies package-scoped readback, and checks that the merged read reports the same effective value.")]
+	[AllureTag(SetSchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureName("Set entity schema properties toggles Enable live data update")]
+	[AllureDescription("Changes only use-live-editing on a sandbox schema and reads the new value back from its package layer.")]
+	public async Task SetEntitySchemaProperties_Should_ReportUseLiveEditing_WhenReadWithPackage() {
+		// Arrange
+		await using EntitySchemaArrangeContext context = await ArrangeSharedSchemaAsync();
+		EntitySchemaPropertiesInfo before = await ActGetSchemaPropertiesAsync(context);
+		bool requested = before.UseLiveEditing != true;
+
+		// Act
+		CallToolResult setResult = await AllureApi.Step("Set only the live data update flag", () =>
+			CallSetEntitySchemaPropertiesAsync(context.Session, context.EnvironmentName, context.PackageName,
+				context.SchemaName, context.CancellationTokenSource.Token, useLiveEditing: requested));
+		EntitySchemaPropertiesInfo after = await ActGetSchemaPropertiesAsync(context);
+		EntitySchemaPropertiesInfo merged = await AllureApi.Step("Read the merged schema without a package", async () =>
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+				await CallGetSchemaPropertiesAsync(context.Session, context.EnvironmentName, null,
+					context.SchemaName, context.CancellationTokenSource.Token)));
+
+		// Assert
+		AllureApi.Step("Verify the setter succeeded over MCP", () =>
+			setResult.IsError.Should().NotBeTrue(because: "a valid flag-only call must succeed at the MCP boundary"));
+		CommandExecutionEnvelope execution = McpCommandExecutionParser.Extract(setResult);
+		AssertCommandSucceeded(execution, "the flag-only update must save and verify successfully");
+		AssertIncludesInfoMessage(execution, "the setter must report the update");
+		AssertNoLiveEditingNoEffectWarning(execution);
+		AllureApi.Step("Verify the package-scoped read returns the saved flag", () =>
+			after.UseLiveEditing.Should().Be(requested, because: "the designer must return the changed value"));
+		AllureApi.Step("Verify the merged read reports the effective flag", () =>
+			merged.UseLiveEditing.Should().NotBe(!requested,
+				because: "the fixture schema has a single package layer, so the effective value is the one just saved where the site composes the full package hierarchy, and unknown elsewhere"));
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("ENG-90714: refuses a text column as the color column, because the platform colors records only from a Color-typed column.")]
+	[AllureTag(SetSchemaToolName)]
+	[AllureName("Set entity schema properties refuses a non-Color color column")]
+	[AllureDescription("Creates a sandbox schema, adds a text column, and verifies set-entity-schema-properties refuses it as the color column without changing the schema.")]
+	public async Task SetEntitySchemaProperties_Should_Refuse_Non_Color_Primary_Color_Column() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+		const string textColumnName = "UsrHexText";
+		CommandExecutionEnvelope addColumnResult = McpCommandExecutionParser.Extract(
+			await CallModifyEntitySchemaColumnAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				"add",
+				textColumnName,
+				arrangeContext.CancellationTokenSource.Token,
+				type: "Text",
+				titleLocalizations: BuildLocalizations("Hex text")));
+
+		// Act
+		CommandExecutionEnvelope setResult = McpCommandExecutionParser.Extract(
+			await CallSetEntitySchemaPropertiesAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				arrangeContext.CancellationTokenSource.Token,
+				primaryColorColumn: textColumnName));
+		EntitySchemaPropertiesInfo schemaProperties = await ActGetSchemaPropertiesAsync(arrangeContext);
+
+		// Assert
+		AssertCommandSucceeded(addColumnResult, "the text column should be added before the refusal is exercised");
+		setResult.ExitCode.Should().Be(1,
+			because: "a text column holding hex codes colors nothing, so it must be refused as the color column");
+		setResult.Output.Should().Contain(message =>
+				message.Value != null
+				&& message.Value.Contains($"Column '{textColumnName}'", StringComparison.Ordinal)
+				&& message.Value.Contains("not 'Color'", StringComparison.Ordinal),
+			because: "the failure must be the type refusal, not a transport or argument error");
+		schemaProperties.PrimaryColorColumnName.Should().BeNull(
+			because: "the sandbox schema had no color column and the refused column must not have been saved as one");
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -552,6 +687,7 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		// Act
 		CommandExecutionEnvelope createResult = await ActCreateLookupAsync(arrangeContext);
 		EntitySchemaPropertiesInfo schemaProperties = await ActGetSchemaPropertiesAsync(arrangeContext);
+		EntitySchemaColumnPropertiesInfo customColumn = await ActGetColumnPropertiesAsync(arrangeContext, arrangeContext.LookupColumnName);
 		LookupRegistrationSnapshot registrationSnapshot = LookupRegistrationProbe.Read(
 			arrangeContext.EnvironmentName,
 			arrangeContext.PackageName,
@@ -580,6 +716,7 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& column.Source == "own"
 				&& column.Type == "Integer",
 			because: "create-lookup should still allow explicit custom columns beyond the inherited BaseLookup fields");
+		customColumn.Cloneable.Should().BeFalse(because: "create-lookup must apply cloneable=false to the custom column");
 		registrationSnapshot.LookupRowCount.Should().Be(1,
 			because: "create-lookup should register the schema exactly once in the Lookup entity");
 		registrationSnapshot.LookupRowTitle.Should().Be("Order status",
@@ -801,6 +938,40 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 	}
 
 	[Category("McpE2E.Sandbox")]
+	[TestCase("Decimal2", "Float", "UsrRate")]
+	[TestCase("Currency2", "Currency2", "UsrAmount")]
+	[Description("Applies a decimal system setting as the default of decimal and currency columns and verifies the setting code and the column type on readback.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Modify entity schema column applies a decimal setting default to numeric columns")]
+	[AllureDescription("Creates a sandbox entity schema through the real MCP server, adds a numeric column whose default comes from a decimal system setting, and verifies the readback keeps the column type and exposes the setting code.")]
+	public async Task ModifyEntitySchemaColumn_Should_Apply_Decimal_Setting_Default_To_Numeric_Column(
+		string columnType, string readBackType, string columnName) {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+
+		// Act
+		CommandExecutionEnvelope addResult = await ActAddColumnWithDecimalSettingDefaultAsync(
+			arrangeContext, columnName, columnType);
+		EntitySchemaColumnPropertiesInfo columnProperties = await ActGetColumnPropertiesAsync(arrangeContext, columnName);
+
+		// Assert
+		AssertCommandSucceeded(addResult,
+			$"modify-entity-schema-column should accept a decimal setting as the default of a {columnType} column");
+		AssertIncludesInfoMessage(addResult,
+			"successful structured settings mutations should emit progress output");
+		columnProperties.Type.Should().Be(readBackType,
+			because: "taking the default from a setting should not change the column type");
+		columnProperties.DefaultValueConfig.Should().NotBeNull(
+			because: "the saved settings default should be returned on readback");
+		columnProperties.DefaultValueConfig!.Source.Should().Be("Settings",
+			because: "the default should be saved as a settings default");
+		columnProperties.DefaultValueConfig.ResolvedValueSource.Should().Be(DecimalDefaultSettingCode,
+			because: "the saved default should point at the requested setting");
+	}
+
+	[Category("McpE2E.Sandbox")]
 	[Test]
 	[Description("Applies a Sequence default with a masked value 'LN-{0}' through modify-entity-schema-column and verifies the static prefix (LN-) is persisted and read back instead of being silently dropped (ENG-93375).")]
 	[AllureTag(CreateToolName)]
@@ -1018,6 +1189,67 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			"modify-entity-schema-column should succeed when changing only the title");
 		afterUnrelatedModify.UsageType.Should().Be("None",
 			because: "a modify that does not supply usage-type must preserve the stored value — proving the load carries usageType and it is not silently reset to General");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Creates a schema with a plain column, a column that switches copying off and an auto-numbered column, and reads the copy flag of each back.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Create entity schema applies the copy default and the cloneable option")]
+	[AllureDescription("Uses the real MCP server to call create-entity-schema with three columns and verifies through get-entity-schema-column-properties that the plain one is copied with the record, while the one with cloneable=false and the one with a Sequence default are not.")]
+	public async Task CreateEntitySchema_Should_Apply_Copy_Default_And_Cloneable_Through_Mcp() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSandboxPackageAsync();
+
+		// Act
+		CommandExecutionEnvelope createResult = McpCommandExecutionParser.Extract(await CallCreateEntitySchemaAsync(
+			arrangeContext.Session, arrangeContext.EnvironmentName, arrangeContext.PackageName, arrangeContext.SchemaName,
+			arrangeContext.CancellationTokenSource.Token, columns: [
+				new() { ["name"] = "UsrPlain", ["type"] = "Text" },
+				new() { ["name"] = "UsrNotCopied", ["type"] = "Text", ["cloneable"] = false },
+				new() {
+					["name"] = "UsrNumber", ["type"] = "Text",
+					["default-value-config"] = new Dictionary<string, object?> {
+						["source"] = "Sequence", ["sequence-prefix"] = "R-", ["sequence-number-of-chars"] = 5
+					}
+				}
+			]));
+		AssertCommandSucceeded(createResult, "create-entity-schema should accept the cloneable option");
+		EntitySchemaColumnPropertiesInfo plain = await ActGetColumnPropertiesAsync(arrangeContext, "UsrPlain");
+		EntitySchemaColumnPropertiesInfo notCopied = await ActGetColumnPropertiesAsync(arrangeContext, "UsrNotCopied");
+		EntitySchemaColumnPropertiesInfo number = await ActGetColumnPropertiesAsync(arrangeContext, "UsrNumber");
+
+		// Assert
+		plain.Cloneable.Should().BeTrue(because: "a new column is copied with its record in Creatio");
+		notCopied.Cloneable.Should().BeFalse(because: "the call switched copying off");
+		number.Cloneable.Should().BeFalse(because: "a copied record must not repeat the number of the original");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("Adds a column without the cloneable option through modify-entity-schema-column, reads it back as copied with the record, then modifies only the title and verifies the flag is unchanged.")]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Modify entity schema column keeps Creatio's copy default through MCP")]
+	[AllureDescription("Uses the real MCP server to add a column without cloneable, verifies the structured readback reports cloneable=true as Creatio's own designer does, then changes only the title and verifies the value stays.")]
+	public async Task ModifyEntitySchemaColumn_Should_Copy_A_New_Column_By_Default_Through_Mcp() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSharedSchemaAsync();
+		const string copiedColumnName = "UsrCopiedByDefault";
+
+		// Act
+		CommandExecutionEnvelope addResult = await ActAddColumnWithUsageTypeAsync(arrangeContext, copiedColumnName, "General");
+		EntitySchemaColumnPropertiesInfo afterAdd = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+		CommandExecutionEnvelope modifyResult = await ActModifyColumnTitleOnlyAsync(arrangeContext, copiedColumnName, "Copied renamed");
+		EntitySchemaColumnPropertiesInfo afterModify = await ActGetColumnPropertiesAsync(arrangeContext, copiedColumnName);
+
+		// Assert
+		AssertCommandSucceeded(addResult, "modify-entity-schema-column should add a column without the cloneable option");
+		afterAdd.Cloneable.Should().BeTrue(
+			because: "a new column is copied with its record in Creatio unless the call switches that off");
+		AssertCommandSucceeded(modifyResult, "modify-entity-schema-column should succeed when changing only the title");
+		afterModify.Cloneable.Should().BeTrue(because: "a modify that does not name cloneable keeps the stored value");
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -1436,10 +1668,10 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("Returns structured schema search results that already include package-name for follow-up MCP calls.")]
+	[Description("Returns structured schema search results that already include package-name and title for follow-up MCP calls.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema returns structured package ownership")]
-	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, and schema-name fields so agents do not need a follow-up list-packages call.")]
+	[AllureDescription("Uses the real MCP server to call find-entity-schema against the configured sandbox environment and verifies the structured response already contains package-name, package-maintainer, schema-name, and title fields so agents do not need a follow-up list-packages call.")]
 	public async Task FindEntitySchema_Should_Return_Structured_Package_Ownership() {
 		// Arrange
 		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
@@ -1462,6 +1694,44 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				&& !string.IsNullOrWhiteSpace(result.PackageName)
 				&& result.PackageMaintainer != null,
 			because: "find-entity-schema should return package-name and package-maintainer directly so callers can chain follow-up MCP requests without list-packages");
+		results.Should().Contain(result =>
+				string.Equals(result.SchemaName, "Contact", StringComparison.OrdinalIgnoreCase)
+				&& !string.IsNullOrWhiteSpace(result.Title),
+			because: "the search must return the object's title, so callers do not need get-entity-schema-properties for it");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("The search and both properties tools read titles in the same culture over the real MCP server.")]
+	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureTag(ReadColumnToolName)]
+	[AllureName("Entity schema tools agree on titles")]
+	[AllureDescription("Reads the Contact title with find-entity-schema and get-entity-schema-properties, and the Contact.Name column title with both properties tools, each for the CrtCoreBase layer, and verifies that the titles are equal.")]
+	public async Task EntitySchemaTools_ShouldReturnTheSameTitle_WhenReadingOneLayer() {
+		// Arrange
+		const string packageName = "CrtCoreBase";
+		await using SandboxFindEntitySchemaArrangeContext arrangeContext = await ArrangeSandboxFindEntitySchemaAsync();
+		CancellationToken cancellationToken = arrangeContext.CancellationTokenSource.Token;
+
+		// Act
+		EntitySchemaSearchResult[] layers = EntitySchemaStructuredResultParser.Extract<EntitySchemaSearchResult[]>(
+			await CallFindEntitySchemaAsync(arrangeContext.Session, arrangeContext.EnvironmentName,
+				schemaName: "Contact", cancellationToken: cancellationToken));
+		EntitySchemaPropertiesInfo schema = EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+			await CallGetSchemaPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+				"Contact", cancellationToken));
+		EntitySchemaColumnPropertiesInfo column =
+			EntitySchemaStructuredResultParser.Extract<EntitySchemaColumnPropertiesInfo>(
+				await CallGetColumnPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, packageName,
+					"Contact", "Name", cancellationToken));
+
+		// Assert
+		schema.Title.Should().NotBeNullOrWhiteSpace(because: "Contact has a title on every Creatio site");
+		layers.Single(layer => layer.PackageName == packageName).Title.Should().Be(schema.Title,
+			because: "both tools must answer in the connected user's culture");
+		column.Title.Should().Be(schema.Columns!.Single(candidate => candidate.Name == "Name").Title,
+			because: "the column tool must use the same culture as the schema tool");
 	}
 
 	[Category("McpE2E.Sandbox")]
@@ -1611,11 +1881,19 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		await AddPackageAsync(settings, workspacePath, packageName, cancellationToken);
 		await PushWorkspaceAsync(settings, workspacePath, environmentName, packageName, cancellationToken);
 		await ClioCliCommandRunner.WaitForEnvironmentRecoveryAsync(settings, environmentName, cancellationToken);
-		await EnsureTextSysSettingAsync(
+		await EnsureSysSettingAsync(
 			settings,
 			environmentName,
 			TextDefaultSettingCode,
 			"Entity schema MCP E2E default",
+			"Text",
+			cancellationToken);
+		await EnsureSysSettingAsync(
+			settings,
+			environmentName,
+			DecimalDefaultSettingCode,
+			"1.5",
+			"Decimal",
 			cancellationToken);
 
 		_sharedRootDirectory = rootDirectory;
@@ -1726,7 +2004,8 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 					new Dictionary<string, object?> {
 						["name"] = arrangeContext.LookupColumnName,
 						["type"] = "Integer",
-						["title-localizations"] = BuildLocalizations("Sort order")
+						["title-localizations"] = BuildLocalizations("Sort order"),
+						["cloneable"] = false
 					}
 				]);
 			return McpCommandExecutionParser.Extract(callResult);
@@ -1811,6 +2090,26 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 				type: "Text",
 				titleLocalizations: BuildLocalizations("Title"),
 				defaultValueConfig: BuildSettingsDefaultValueConfig(TextDefaultSettingCode));
+			return McpCommandExecutionParser.Extract(callResult);
+		});
+	}
+
+	private static async Task<CommandExecutionEnvelope> ActAddColumnWithDecimalSettingDefaultAsync(
+		EntitySchemaArrangeContext arrangeContext,
+		string columnName,
+		string columnType) {
+		return await AllureApi.Step("Act by invoking modify-entity-schema-column through MCP for a decimal setting default", async () => {
+			CallToolResult callResult = await CallModifyEntitySchemaColumnAsync(
+				arrangeContext.Session,
+				arrangeContext.EnvironmentName,
+				arrangeContext.PackageName,
+				arrangeContext.SchemaName,
+				"add",
+				columnName,
+				arrangeContext.CancellationTokenSource.Token,
+				type: columnType,
+				titleLocalizations: BuildLocalizations(columnName),
+				defaultValueConfig: BuildSettingsDefaultValueConfig(DecimalDefaultSettingCode));
 			return McpCommandExecutionParser.Extract(callResult);
 		});
 	}
@@ -2205,7 +2504,9 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		string schemaName,
 		CancellationToken cancellationToken,
 		string? primaryDisplayColumn = null,
-		IReadOnlyDictionary<string, string>? titleLocalizations = null, bool? isDBView = null) {
+		IReadOnlyDictionary<string, string>? titleLocalizations = null, bool? isDBView = null,
+		string? primaryColorColumn = null,
+		bool? useLiveEditing = null) {
 		IReadOnlyCollection<string> reachableToolNames = await session.ListReachableToolNamesAsync(cancellationToken);
 		reachableToolNames.Should().Contain(SetEntitySchemaPropertiesTool.SetEntitySchemaPropertiesToolName,
 			because: "the set-entity-schema-properties MCP tool must be discoverable via the get-tool-contract compact index before the end-to-end call can be executed");
@@ -2218,8 +2519,14 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 		if (!string.IsNullOrWhiteSpace(primaryDisplayColumn)) {
 			args["primary-display-column"] = primaryDisplayColumn;
 		}
+		if (!string.IsNullOrWhiteSpace(primaryColorColumn)) {
+			args["primary-color-column"] = primaryColorColumn;
+		}
 		if (isDBView.HasValue) {
 			args["is-db-view"] = isDBView.Value;
+		}
+		if (useLiveEditing.HasValue) {
+			args["use-live-editing"] = useLiveEditing.Value;
 		}
 		if (titleLocalizations is { Count: > 0 }) {
 			args["title-localizations"] = titleLocalizations;
@@ -2332,6 +2639,15 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			? "(none reported)"
 			: execution.LogFilePath!;
 		return $"{separator}Execution log:{separator}{diagnostics}{separator}Log file: {logFile}";
+	}
+
+	[AllureStep("Assert no live-data-update no-effect warning")]
+	private static void AssertNoLiveEditingNoEffectWarning(CommandExecutionEnvelope execution) {
+		execution.Output?.Should().NotContain(
+			message => message.MessageType == LogDecoratorType.Warning
+				&& message.Value != null
+				&& message.Value.Contains("the value the runtime uses is still true"),
+			because: "the sandbox schema is written in the package that owns it, so the write reaches the runtime and the no-effect warning must stay unraised");
 	}
 
 	[AllureStep("Assert execution includes Info message")]
@@ -2664,15 +2980,16 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 			cancellationToken: cancellationToken);
 	}
 
-	private static async Task EnsureTextSysSettingAsync(
+	private static async Task EnsureSysSettingAsync(
 		McpE2ESettings settings,
 		string environmentName,
 		string code,
 		string value,
+		string valueTypeName,
 		CancellationToken cancellationToken) {
 		await ClioCliCommandRunner.RunAndAssertSuccessAsync(
 			settings,
-			["set-syssetting", code, value, "Text", "-e", environmentName],
+			["set-syssetting", code, value, valueTypeName, "-e", environmentName],
 			cancellationToken: cancellationToken);
 	}
 

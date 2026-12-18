@@ -66,6 +66,8 @@ public sealed class McpToolFactsCoverageTests {
 		  "zz-facts-hint-contradiction-tool": {"effect": "destroy", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
 		  "zz-facts-wide-argument-tool": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none",
 		    "by-argument": [{"argument": "mode", "value": "wipe", "effect": "destroy"}, {"argument": "missing", "value": "x", "effect": "read"}]},
+		  "zz-facts-answer-only-tool": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none",
+		    "by-argument": [{"argument": "dry-run", "value": "true", "effect": "read"}]},
 		  "zz-facts-host-path-declared-tool": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none",
 		    "host-paths": [{"argument": "outputFile", "kind": "file", "access": "write"}, {"argument": "source", "kind": "folder", "access": "read", "list": true, "or": "name"}],
 		    "not-host-paths": [{"argument": "filePath", "why": "a path inside a package on the environment"}]},
@@ -75,6 +77,11 @@ public sealed class McpToolFactsCoverageTests {
 		    "not-host-paths": [{"argument": "both", "why": "declared both ways"}, {"argument": "zipFile"}, {"argument": "absent", "why": "not an argument"}]},
 		  "zz-facts-host-path-partial-tool": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none",
 		    "host-paths": [{"argument": "outputFile", "kind": "file"}, {"argument": "source", "kind": "archive", "access": "read"}]},
+		  "zz-facts-hint-careless-read-tool": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
+		  "zz-facts-hint-quiet-rename-tool": {"effect": "change", "rebuilds-environment": false, "scope": "environment", "connections": "none"},
+		  "zz-facts-hint-read-only-writer-tool": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none",
+		    "host-paths": [{"argument": "outputFile", "kind": "file", "access": "write"}]},
+		  "zz-facts-hint-unset-tool": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"},
 		  "zz-facts-stale-entry": {"effect": "read", "rebuilds-environment": false, "scope": "local", "connections": "none"}
 		}
 		""";
@@ -125,15 +132,72 @@ public sealed class McpToolFactsCoverageTests {
 		return failures;
 	}
 
+	/// <summary>
+	/// Tools whose readOnlyHint is false although their facts say they only read and write no host path, each with why
+	/// the hint stays the more careful one. Each hands out or drops a credential, which the facts do not count as an
+	/// effect (clio's own caches are not one), so a host that trusts the hint asks first.
+	/// </summary>
+	private static readonly IReadOnlyDictionary<string, string> CarefulReadOnlyHints = new Dictionary<string, string>(StringComparer.Ordinal) {
+		["get-identity-assertion"] = "it issues a signed identity assertion for the signed-in user: a credential, though nothing is changed",
+		["get-browser-session"] = "it signs in to the environment and keeps the session's cookies in clio's own cache: a credential",
+		["clear-browser-session"] = "it deletes the cached browser session from clio's own cache: the next call signs in again"
+	};
+
+	/// <summary>
+	/// Arguments whose confirmation lets a call overwrite data the environment shares at once: a call that passes one
+	/// renames a lookup value for every record that holds it. A tool that takes one is destructiveHint=true, the
+	/// (D) marker, unless it is listed in <see cref="ConfirmedLiveOverwrites"/>.
+	/// </summary>
+	private static readonly IReadOnlyList<string> LiveOverwriteArguments = ["confirm-value-rename"];
+
+	/// <summary>
+	/// Tools that take a <see cref="LiveOverwriteArguments"/> argument and stay destructiveHint=false, each with why
+	/// (ADR adr-mcp-tool-facts D9). The hint is static, so true would put every call behind destructive consent,
+	/// the dry run and the common add-only write included, for an overwrite only an explicit confirmation reaches.
+	/// </summary>
+	internal static readonly IReadOnlyDictionary<string, string> ConfirmedLiveOverwrites = new Dictionary<string, string>(StringComparer.Ordinal) {
+		["modify-dynamic-case-as-new-version"] = "it adds an inactive case version; the one overwrite is a stage value "
+			+ "rename, refused by the server without confirm-value-rename, which the description and the guide say to send "
+			+ "only after the user's yes to a rename that acts at once for every record (owner's decision, adr-mcp-tool-facts D9)"
+	};
+
 	private static IEnumerable<string> FindHintFailures(string name, McpServerTool tool, McpToolFacts facts) {
-		bool? readOnlyHint = tool.ProtocolTool.Annotations?.ReadOnlyHint;
-		bool? destructiveHint = tool.ProtocolTool.Annotations?.DestructiveHint;
+		ModelContextProtocol.Protocol.ToolAnnotations annotations = tool.ProtocolTool.Annotations;
+		bool? readOnlyHint = annotations?.ReadOnlyHint;
+		bool? destructiveHint = annotations?.DestructiveHint;
+		// An absent hint means MCP's default (read-only false, destructive true, idempotent false, open world true),
+		// which is clio's statement only by accident: every tool states all four.
+		string[] unset = [.. new (string Hint, bool? Value)[] {
+				("readOnlyHint", readOnlyHint), ("destructiveHint", destructiveHint),
+				("idempotentHint", annotations?.IdempotentHint), ("openWorldHint", annotations?.OpenWorldHint)
+			}.Where(hint => hint.Value is null).Select(hint => hint.Hint)];
+		if (unset.Length > 0) {
+			yield return $"Tool '{name}' leaves {string.Join(", ", unset)} unset: an absent hint is MCP's default, not clio's statement.";
+		}
+		// MCP's readOnlyHint is "does not modify its environment": no change on the site and no file written on this
+		// machine. The facts say both, so the hint must agree with them in either direction.
+		string writtenHostPath = facts.HostPaths
+			.Where(path => path.Access != McpHostPathAccess.Read)
+			.Select(path => path.Argument)
+			.FirstOrDefault();
+		bool onlyReads = facts.Effect == McpToolEffect.Read && writtenHostPath is null;
 		if (readOnlyHint == true && facts.Effect != McpToolEffect.Read) {
 			yield return $"Tool '{name}' is readOnlyHint=true but its effect is {McpToolFacts.Name(facts.Effect)}.";
+		}
+		if (readOnlyHint == true && writtenHostPath is not null) {
+			yield return $"Tool '{name}' is readOnlyHint=true but may write host path '{writtenHostPath}'.";
+		}
+		if (readOnlyHint == false && onlyReads && !CarefulReadOnlyHints.ContainsKey(name)) {
+			yield return $"Tool '{name}' is readOnlyHint=false but its facts say it only reads and writes no host path: the facts miss what it changes, or the hint is wrong.";
 		}
 		// An absent destructiveHint means true in MCP, so only an explicit false contradicts a destroy.
 		if (facts.Effect == McpToolEffect.Destroy && destructiveHint == false) {
 			yield return $"Tool '{name}' is destroy but destructiveHint=false: the (D) marker would under-report it.";
+		}
+		string liveOverwrite = LiveOverwriteArguments.FirstOrDefault(ReadArgumentNames(tool.ProtocolTool.InputSchema).Contains);
+		if (liveOverwrite is not null && destructiveHint == false && !ConfirmedLiveOverwrites.ContainsKey(name)) {
+			yield return $"Tool '{name}' takes '{liveOverwrite}', which overwrites shared data at once, but is destructiveHint=false: "
+				+ "mark it destructive, or list it in ConfirmedLiveOverwrites with why (ADR adr-mcp-tool-facts D9).";
 		}
 	}
 
@@ -151,8 +215,17 @@ public sealed class McpToolFactsCoverageTests {
 		}
 	}
 
+	/// <summary>Arguments that make a call only answer what it would do, so true is a read on every tool.</summary>
+	private static readonly IReadOnlyList<string> AnswerOnlyArguments = ["resolve-only", "dry-run", "dryRun", "preview"];
+
 	private static IEnumerable<string> FindArgumentFailures(string name, McpServerTool tool, McpToolFacts facts) {
 		HashSet<string> arguments = ReadArgumentNames(tool.ProtocolTool.InputSchema);
+		foreach (string argument in AnswerOnlyArguments.Where(arguments.Contains)) {
+			if (facts.Effect != McpToolEffect.Read && !facts.ByArgument.Any(entry => entry.Argument == argument
+				&& entry.Value == "true" && entry.Effect == McpToolEffect.Read)) {
+				yield return $"Tool '{name}' takes '{argument}' but has no by-argument entry saying {argument}=true is a read: a host would ask for approval of a call that changes nothing.";
+			}
+		}
 		HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
 		HashSet<string> absentDefaults = new(StringComparer.Ordinal);
 		foreach (McpToolArgumentFacts entry in facts.ByArgument) {
@@ -264,6 +337,34 @@ public sealed class McpToolFactsCoverageTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("Every listed exception to the live-overwrite rule is still true: the tool is served, takes the confirmation argument, is a change, and is destructiveHint=false; a stale entry would excuse a tool that no longer needs it.")]
+	public void ConfirmedLiveOverwrites_ShouldNameServedNonDestructiveChanges_ThatTakeTheConfirmation() {
+		// Arrange
+		Dictionary<string, (McpServerTool Tool, McpToolFacts Facts)> served = ReadCatalog()
+			.ToDictionary(entry => entry.Name, entry => (entry.Tool, entry.Facts), StringComparer.Ordinal);
+
+		// Act
+		List<string> stale = [];
+		foreach (string name in ConfirmedLiveOverwrites.Keys) {
+			if (!served.TryGetValue(name, out (McpServerTool Tool, McpToolFacts Facts) entry)) {
+				stale.Add($"'{name}' is not served");
+				continue;
+			}
+			if (!LiveOverwriteArguments.Any(ReadArgumentNames(entry.Tool.ProtocolTool.InputSchema).Contains)) {
+				stale.Add($"'{name}' takes no live-overwrite confirmation");
+			}
+			if (entry.Facts?.Effect != McpToolEffect.Change || entry.Tool.ProtocolTool.Annotations?.DestructiveHint != false) {
+				stale.Add($"'{name}' is not a non-destructive change");
+			}
+		}
+
+		// Assert
+		ConfirmedLiveOverwrites.Should().NotBeEmpty(because: "the list records the one exception the facts ADR names");
+		stale.Should().BeEmpty(because: "an exception that no longer holds must be removed, not kept as a silent excuse");
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("The checking routine has teeth: over synthetic tools it reports a missing declaration, a partial one, a " +
 		"destroy marked non-destructive, a read-only hint on a change, and argument entries that are unknown or wider than " +
 		"the tool, and stays silent about a correct tool.")]
@@ -297,6 +398,74 @@ public sealed class McpToolFactsCoverageTests {
 			because: "an entry must only narrow, so a host that ignores entries is never less careful than one that reads them");
 		failures.Should().NotContain(failure => failure.Contains(DeclaredFixtureTool.ToolName, StringComparison.Ordinal),
 			because: "a correct declaration is not a failure, otherwise the routine would prove nothing");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The MCP hint check has teeth: over synthetic tools it reports a readOnlyHint=false on a tool whose facts " +
+		"say it only reads, a readOnlyHint=true on a tool that writes a file on this machine, and hints left unset, and stays " +
+		"silent about a tool whose hints agree with its facts.")]
+	public void FactsRoutine_ShouldReportHintsThatDisagreeWithFacts_WhenRunOverSyntheticTools() {
+		// Arrange
+		IReadOnlyList<(string Name, McpServerTool Tool, McpToolFacts Facts)> synthetic = ReadSynthetic(
+			typeof(CarelessReadFixtureTool),
+			typeof(ReadOnlyWriterFixtureTool),
+			typeof(UnsetHintsFixtureTool),
+			typeof(HostPathDeclaredFixtureTool),
+			typeof(QuietRenameFixtureTool));
+
+		// Act
+		IReadOnlyList<string> failures = FindFactsFailures(synthetic);
+
+		// Assert
+		synthetic.Should().HaveCount(5, because: "every synthetic tool must be discovered, or this proof is itself vacuous");
+		failures.Should().ContainSingle(failure => failure.Contains(QuietRenameFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("takes 'confirm-value-rename', which overwrites shared data at once, but is destructiveHint=false",
+				because: "a confirmed rename overwrites a value every record shares, which the (D) marker exists to show");
+		failures.Should().ContainSingle(failure => failure.Contains(CarelessReadFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("readOnlyHint=false but its facts say it only reads",
+				because: "a host that trusts the hint would ask before a call that changes nothing, or the facts hide a change");
+		failures.Should().ContainSingle(failure => failure.Contains(ReadOnlyWriterFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("readOnlyHint=true but may write host path 'outputFile'",
+				because: "a file written on this machine modifies its environment, which MCP's read-only hint denies");
+		failures.Should().ContainSingle(failure => failure.Contains(UnsetHintsFixtureTool.ToolName, StringComparison.Ordinal))
+			.Which.Should().Contain("destructiveHint, idempotentHint, openWorldHint unset",
+				because: "an absent hint is MCP's default, which clio never chose");
+		failures.Should().NotContain(failure => failure.Contains(HostPathDeclaredFixtureTool.ToolName, StringComparison.Ordinal),
+			because: "a tool that writes a host path and is not read-only agrees with its facts");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Over a synthetic tool the routine reports an answer-only argument (preview) without a read entry, and stays silent about the one that has it (dry-run).")]
+	public void FactsRoutine_ShouldReportAnAnswerOnlyArgument_WithoutAReadEntry() {
+		// Arrange
+		IReadOnlyList<(string Name, McpServerTool Tool, McpToolFacts Facts)> synthetic = ReadSynthetic(typeof(AnswerOnlyFixtureTool));
+
+		// Act
+		IReadOnlyList<string> failures = FindFactsFailures(synthetic);
+
+		// Assert
+		failures.Should().ContainSingle(because: "only one of its two answer-only arguments is undeclared")
+			.Which.Should().Contain("takes 'preview' but has no by-argument entry",
+				because: "a host would ask for approval of a call that changes nothing");
+	}
+
+	[TestCase("create-app")]
+	[TestCase("create-app-section")]
+	[TestCase("create-business-process")]
+	[Category("Unit")]
+	[Description("A resolve-only=true call of the create tools is a read that neither builds nor restarts the environment, although the real call of two of them does.")]
+	public void ResolveOnly_ShouldBeAReadWithoutARebuild(string toolName) {
+		// Act
+		McpToolFacts facts = McpToolFactsReader.Declared[toolName];
+
+		// Assert
+		McpToolArgumentFacts entry = facts.ByArgument.Should().ContainSingle(
+			candidate => candidate.Argument == "resolve-only" && candidate.Value == "true",
+			because: "resolve-only writes nothing, so a host needs no change approval for it").Which;
+		entry.Effect.Should().Be(McpToolEffect.Read, because: "the call only reads");
+		entry.EnvironmentImpact.Should().Be(McpToolEnvironmentImpact.None, because: "a call that writes nothing builds nothing");
 	}
 
 	[Test]
@@ -349,7 +518,8 @@ public sealed class McpToolFactsCoverageTests {
 		// Act
 		IReadOnlyList<string> failures = FindStaleEntries(catalog.Keys, [DeclaredFixtureTool.ToolName, PartialFixtureTool.ToolName,
 			HintContradictionFixtureTool.ToolName, WideArgumentFixtureTool.ToolName, HostPathDeclaredFixtureTool.ToolName,
-			HostPathDefectFixtureTool.ToolName, HostPathPartialFixtureTool.ToolName]);
+			HostPathDefectFixtureTool.ToolName, HostPathPartialFixtureTool.ToolName, CarelessReadFixtureTool.ToolName,
+			ReadOnlyWriterFixtureTool.ToolName, UnsetHintsFixtureTool.ToolName, QuietRenameFixtureTool.ToolName, AnswerOnlyFixtureTool.ToolName]);
 
 		// Assert
 		failures.Should().ContainSingle(because: "only the stale entry names a tool that is not served")
@@ -376,7 +546,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class HostPathDeclaredFixtureTool {
 		internal const string ToolName = "zz-facts-host-path-declared-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool that declares its host paths, one under a name that does not read like a path, and its look-alike.")]
 		public static string Run(string outputFile, string source, string filePath) => outputFile + source + filePath;
 	}
@@ -385,7 +555,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class HostPathDefectFixtureTool {
 		internal const string ToolName = "zz-facts-host-path-defect-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool with an undeclared path-like argument and host-path declarations that are unknown, doubled, contradictory or unexplained.")]
 		public static string Run(string outputFile, string both, string twice, string zipFile) => outputFile + both + twice + zipFile;
 	}
@@ -394,7 +564,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class HostPathPartialFixtureTool {
 		internal const string ToolName = "zz-facts-host-path-partial-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool whose host paths leave out an access and misspell a kind.")]
 		public static string Run(string outputFile, string source) => outputFile + source;
 	}
@@ -403,7 +573,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class DeclaredFixtureTool {
 		internal const string ToolName = "zz-facts-declared-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Correctly declared synthetic tool.")]
 		public static string Run(string action) => action;
 	}
@@ -412,7 +582,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class UndeclaredFixtureTool {
 		internal const string ToolName = "zz-facts-undeclared-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool with no catalog entry.")]
 		public static string Run() => "undeclared";
 	}
@@ -421,7 +591,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class PartialFixtureTool {
 		internal const string ToolName = "zz-facts-partial-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool that leaves Connections out.")]
 		public static string Run() => "partial";
 	}
@@ -430,7 +600,7 @@ public sealed class McpToolFactsCoverageTests {
 	private static class HintContradictionFixtureTool {
 		internal const string ToolName = "zz-facts-hint-contradiction-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic destroy whose hint says it is not destructive.")]
 		public static string Run() => "contradiction";
 	}
@@ -439,8 +609,60 @@ public sealed class McpToolFactsCoverageTests {
 	private static class WideArgumentFixtureTool {
 		internal const string ToolName = "zz-facts-wide-argument-tool";
 
-		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false)]
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
 		[System.ComponentModel.Description("Synthetic tool whose argument entries are unknown or wider than the tool.")]
 		public static string Run(string mode) => mode;
+	}
+
+	[McpServerToolType]
+	private static class AnswerOnlyFixtureTool {
+		internal const string ToolName = "zz-facts-answer-only-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool with two answer-only arguments, one of them undeclared.")]
+		public static string Run(AnswerOnlyFixtureArgs args) => $"{args.DryRun}{args.Preview}";
+	}
+
+	private sealed record AnswerOnlyFixtureArgs(
+		[property: System.Text.Json.Serialization.JsonPropertyName("dry-run")] bool? DryRun,
+		[property: System.Text.Json.Serialization.JsonPropertyName("preview")] bool? Preview);
+
+	[McpServerToolType]
+	private static class QuietRenameFixtureTool {
+		internal const string ToolName = "zz-facts-hint-quiet-rename-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool that takes a live-overwrite confirmation but is not marked destructive.")]
+		public static string Run(QuietRenameArgs args) => args.ConfirmValueRename.ToString();
+	}
+
+	private sealed record QuietRenameArgs(
+		[property: System.Text.Json.Serialization.JsonPropertyName("confirm-value-rename")] bool ConfirmValueRename = false);
+
+	[McpServerToolType]
+	private static class CarelessReadFixtureTool {
+		internal const string ToolName = "zz-facts-hint-careless-read-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic tool whose facts say it only reads, while its hint says it changes something.")]
+		public static string Run() => "careless";
+	}
+
+	[McpServerToolType]
+	private static class ReadOnlyWriterFixtureTool {
+		internal const string ToolName = "zz-facts-hint-read-only-writer-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+		[System.ComponentModel.Description("Synthetic read-only tool that writes a file on this machine.")]
+		public static string Run(string outputFile) => outputFile;
+	}
+
+	[McpServerToolType]
+	private static class UnsetHintsFixtureTool {
+		internal const string ToolName = "zz-facts-hint-unset-tool";
+
+		[McpServerTool(Name = ToolName, ReadOnly = true)]
+		[System.ComponentModel.Description("Synthetic tool that states only its read-only hint.")]
+		public static string Run() => "unset";
 	}
 }

@@ -308,9 +308,37 @@ namespace Clio.Command;
 // Raised to 1.6.6.162 by ENG-105557: `values` on a filter condition (several records of one lookup column, one In
 // condition). For the same reason as mergeFrom: a 1.6.6.153 server refuses the undeclared FilterConditionDescriptor
 // key in a message that does not say an update cures it, and this clio's contract names it.
+// Raised to 1.6.6.186 by ENG-96034 for the Send chat message element: the `sendChatMessage` element type and its
+// `chatMessage` block. An older server from 1.6.6.136 refuses both as undeclared keys, in a message that does not say an
+// update cures it; the literal turns that into the install hint before anything is sent. 1.6.6.173 is another branch's
+// cut (ENG-106378), never this work; 1.6.6.174 to 1.6.6.177 and 1.6.6.180 were cuts of this work that were never
+// released, and 1.6.6.178, 1.6.6.179 and 1.6.6.181 to 1.6.6.185 were cut on the dynamic-case branches; this cut
+// includes 1.6.6.185 (master bundles it).
+// Raised to 1.6.6.187 by ENG-91849 for the Timer start element: the `timerStart` element type, its `timer` block and the
+// `setTimer` operation. An older server from 1.6.6.136 refuses all three as undeclared keys, in a message that does not
+// say an update cures it; the literal turns that into the install hint before anything is sent. This cut includes
+// 1.6.6.186 (master bundles it).
+// Raised to 1.6.6.268 by ENG-108506 for the Call Creatio.ai (Sub-agent) element: the `callCreatioAi` element type and its
+// `creatioAi` block. An older server refuses both as undeclared keys, in a message that does not say an update cures it;
+// the literal turns that into the install hint before anything is sent. This cut includes 1.6.6.264 (master bundles it).
+// Raised to 1.6.6.274 by ENG-92722 for the five intermediate events: the timerWait, signalWait, signalThrow,
+// messageWait and messageThrow element types and their blocks. An older server refuses them as undeclared keys or
+// unsupported types, in a message that does not say an update cures it; the literal turns that into the install hint
+// before anything is sent. This cut includes 1.6.6.272 (master bundles it).
+// Raised to 1.6.6.275 by ENG-92722 with modify, which advertises setElement's in-place caption: an older server refuses
+// elementUpdate.caption as an undeclared key, in a message that does not say an update cures it. Create advertises
+// nothing new at 1.6.6.275; it moves so the three process write commands keep one floor and one install hint.
+// Raised to 1.6.6.276 by ENG-92722 for the intermediate-event review fixes (a duplicate message name refused across every level, a dropped record-wait filter reported): an older server saves a second messageWait on a message name an
+// event sub-process already catches, and drops a record wait's filter without saying so.
+// Raised to 1.6.6.277 by ENG-92722 for the review minors: the duplicate message-name refusal counts only the
+// elements the generator turns into a case, so a top-level message start no longer blocks a wait of its name (an
+// older server refuses that wait), and each flow inside an event sub-process reports branchesOnActivityResult.
+// Raised to 1.6.6.278 by ENG-92722 for the timer read-back: a timer with no wait of its own (a stored zero that a
+// script assigns) reads back as an empty timerWait block, which create, addElement and setElement accept; an older
+// server reads it back as a zero wait and then refuses that wait when it is sent back.
 // ModifyBusinessProcessOptions and ModifyProcessAsNewVersionOptions take the same floor for these same reasons and
 // point here instead of repeating them.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.162",
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>
@@ -318,6 +346,12 @@ public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 
 	/// <summary>Overrides the target package from the descriptor (the package the process is created in).</summary>
 	public string PackageName { get; set; } = string.Empty;
+
+	/// <summary>
+	/// Runs every check the build runs before BuildProcess - the descriptor's keys, the preconfigured pages, the
+	/// package floor - and stops there: nothing is written.
+	/// </summary>
+	public bool ResolveOnly { get; set; }
 }
 
 /// <summary>
@@ -331,7 +365,21 @@ public interface ICreateBusinessProcessService {
 	/// <param name="request">Build request (descriptor JSON content + optional overrides).</param>
 	/// <returns>Structured build result with the created schema identity.</returns>
 	CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request);
+
+	/// <summary>
+	/// Runs the checks <see cref="BuildProcess"/> runs before its one write, and stops there: the descriptor's keys
+	/// and the preconfigured pages (site reads only). A refusal is the one the build would give before sending.
+	/// </summary>
+	/// <param name="environmentName">Registered clio environment name.</param>
+	/// <param name="request">Build request (descriptor JSON content + optional overrides).</param>
+	/// <returns>The process name and package the build would send.</returns>
+	CreateBusinessProcessResolution ResolveProcess(string environmentName, CreateBusinessProcessRequest request);
 }
+
+/// <summary>What a resolve-only call checked: the process name and package the build would send.</summary>
+/// <param name="Name">The descriptor's process name.</param>
+/// <param name="PackageName">The package the process would be created in.</param>
+public sealed record CreateBusinessProcessResolution(string Name, string PackageName);
 
 /// <summary>
 /// Default ProcessDesignService-backed implementation of <see cref="ICreateBusinessProcessService"/>.
@@ -349,7 +397,17 @@ public sealed class CreateBusinessProcessService(
 	};
 
 	/// <inheritdoc />
-	public CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request) {
+	public CreateBusinessProcessResolution ResolveProcess(string environmentName, CreateBusinessProcessRequest request) {
+		JsonObject descriptor = PrepareDescriptor(environmentName, request, out _);
+		return new CreateBusinessProcessResolution(ReadText(descriptor, "name"), ReadText(descriptor, "packageName"));
+	}
+
+	private static string ReadText(JsonObject descriptor, string key) =>
+		descriptor[key] is JsonValue value && value.TryGetValue(out string text) ? text : null;
+
+	// Every step before the one write, shared by the build and resolve-only, so a resolve-only refusal is the build's.
+	private JsonObject PrepareDescriptor(string environmentName, CreateBusinessProcessRequest request,
+			out EnvironmentSettings environmentSettings) {
 		if (string.IsNullOrWhiteSpace(environmentName)) {
 			throw new ArgumentException("Environment name is required.", nameof(environmentName));
 		}
@@ -359,7 +417,7 @@ public sealed class CreateBusinessProcessService(
 			throw new ArgumentException("Process descriptor content is required.", nameof(request));
 		}
 
-		EnvironmentSettings environmentSettings = settingsRepository.FindEnvironment(environmentName)
+		environmentSettings = settingsRepository.FindEnvironment(environmentName)
 			?? throw new InvalidOperationException(
 				EnvironmentNotFoundError.Build(environmentName, settingsRepository));
 		JsonObject descriptor = ParseDescriptor(request.DescriptorJson);
@@ -382,13 +440,39 @@ public sealed class CreateBusinessProcessService(
 			logger.WriteWarning(pageWarning);
 		}
 
+		return descriptor;
+	}
+
+	public CreateBusinessProcessResult BuildProcess(string environmentName, CreateBusinessProcessRequest request) {
+		JsonObject descriptor = PrepareDescriptor(environmentName, request, out EnvironmentSettings environmentSettings);
 		using IOwnedApplicationClient client = applicationClientFactory.CreateOwnedEnvironmentClient(environmentSettings);
 		string url = serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.BuildProcess, environmentSettings);
 		// ProcessDesignService uses BodyStyle=Wrapped: the descriptor is wrapped under a "request" property.
 		string requestBody = new JsonObject { ["request"] = descriptor }.ToJsonString();
 		logger.WriteInfo($"Building process '{descriptor["name"]}' on '{environmentName}'...");
 
-		string responseBody = client.ExecutePostRequest(url, requestBody);
+		SiteHttpResponse answer = SiteCall.Post(client, url, requestBody, maxAttempts: BuildProcessAttempts);
+		if (answer.IsRefusedWithoutProcessing) {
+			// Before the envelope is parsed: such an answer has no envelope (its body is empty, a page or plain text),
+			// and a refusal status with no answer of the application proves BuildProcess did not run.
+			SiteResponseCapture.RecordRefusalOfSoleWrite(answer, BuildProcessAttempts);
+			throw new InvalidOperationException($"The environment refused BuildProcess without processing it (HTTP "
+				+ $"{answer.StatusCode}), so the process was NOT created. Check the request's method, size, URL and media type.");
+		}
+		try {
+			return ReadBuildProcessAnswer(answer.Body);
+		}
+		catch (InvalidOperationException) {
+			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
+			SiteResponseCapture.RecordRefusal(answer);
+			throw;
+		}
+	}
+
+	// BuildProcess is sent once and never retried: a retry after a timeout could create the process twice.
+	private const int BuildProcessAttempts = 1;
+
+	private static CreateBusinessProcessResult ReadBuildProcessAnswer(string responseBody) {
 		// The response is parsed inside a try, for the reason ParseOperations just below parses the REQUEST inside
 		// one: a body that is not this envelope makes JsonSerializer throw a message built for a developer — a
 		// .NET type name and a byte offset — and this one reaches an agent, which cannot act on it. Worse, it
@@ -492,6 +576,19 @@ public class CreateBusinessProcessCommand(
 
 			if (string.IsNullOrWhiteSpace(options.DescriptorJson)) {
 				throw new InvalidOperationException("A process descriptor is required.");
+			}
+
+			if (options.ResolveOnly) {
+				CreateBusinessProcessResolution resolution = createBusinessProcessService.ResolveProcess(
+					options.Environment,
+					new CreateBusinessProcessRequest(options.DescriptorJson, options.PackageName));
+				logger.WriteInfo($"Resolve-only: process '{resolution.Name}' (package '{resolution.PackageName}') "
+					+ "passed every check the build runs before sending; BuildProcess was not called and nothing was "
+					+ "written.");
+				foreach (string warning in ProcessParameterBindingWarnings.ForDescriptor(options.DescriptorJson)) {
+					logger.WriteWarning(warning);
+				}
+				return 0;
 			}
 
 			CreateBusinessProcessResult result = createBusinessProcessService.BuildProcess(

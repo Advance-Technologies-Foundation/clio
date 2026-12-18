@@ -186,6 +186,36 @@ public sealed class DataBindingToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("Refuses a legacy camelCase environment argument on create-data-binding with the exact rename, before any file is written.")]
+	public void CreateDataBinding_Should_Refuse_A_Legacy_Environment_Argument() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		CreateDataBindingTool tool = new(
+			Container.GetRequiredService<CreateDataBindingCommand>(),
+			Container.GetRequiredService<ILogger>(),
+			commandResolver,
+			Container.GetRequiredService<IDataBindingTemplateCatalog>());
+		CreateDataBindingArgs args = new(PackageName: _packageName, WorkspacePath: _workspaceRoot, SchemaName: "SysSettings") {
+			ExtensionData = new Dictionary<string, System.Text.Json.JsonElement> {
+				["environmentName"] = System.Text.Json.JsonSerializer.SerializeToElement("dev")
+			}
+		};
+
+		Dictionary<string, string> before = _mockFileSystem.AllFiles
+			.ToDictionary(path => path, path => _mockFileSystem.File.ReadAllText(path));
+
+		// Act
+		CommandExecutionResult result = tool.CreateDataBinding(args);
+
+		// Assert
+		result.ExitCode.Should().Be(1, because: "a legacy argument name is a caller-actionable validation error");
+		result.Output.Should().Contain(message => message.Value.ToString()!.Contains("'environmentName' -> 'environment-name'"),
+			because: "the failure must name the exact rename that fixes the call");
+		_mockFileSystem.AllFiles.ToDictionary(path => path, path => _mockFileSystem.File.ReadAllText(path))
+			.Should().BeEquivalentTo(before, because: "a refused call writes nothing");
+	}
+
+	[Test]
 	[Description("Creates a templated binding through the MCP wrapper without requiring environment-based command resolution and auto-generates the GUID primary key when the initial values omit it.")]
 	public void CreateDataBinding_Should_Create_Files_Offline_For_Templated_Schema() {
 		// Arrange
@@ -315,6 +345,40 @@ public sealed class DataBindingToolTests : BaseClioModuleTests {
 		commandResolver.Received(1).Resolve<CreateDataBindingCommand>(Arg.Is<EnvironmentOptions>(options =>
 			options.Environment == "dev"));
 		_applicationClient.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[TestCase("SysSettings")]
+	[TestCase(null)]
+	[Category("Unit")]
+	[Description("Routes from-environment through the environment-aware command for a templated schema and without schema-name, and passes the flag and the schema through (ENG-106290).")]
+	public void CreateDataBinding_ShouldResolveEnvironmentCommand_WhenFromEnvironmentIsTrue(string? schemaName) {
+		// Arrange
+		CreateDataBindingCommand resolvedCommand = Container.GetRequiredService<CreateDataBindingCommand>();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<CreateDataBindingCommand>(Arg.Any<EnvironmentOptions>()).Returns(resolvedCommand);
+		CreateDataBindingTool tool = new(
+			Container.GetRequiredService<CreateDataBindingCommand>(),
+			Container.GetRequiredService<ILogger>(),
+			commandResolver,
+			Container.GetRequiredService<IDataBindingTemplateCatalog>());
+
+		// Act
+		tool.CreateDataBinding(new CreateDataBindingArgs(
+			EnvironmentName: "dev",
+			PackageName: _packageName,
+			WorkspacePath: _workspaceRoot,
+			SchemaName: schemaName,
+			BindingName: "SysSettings_Custom",
+			FromEnvironment: true));
+
+		// Assert
+		commandResolver.Received(1).Resolve<CreateDataBindingCommand>(Arg.Is<EnvironmentOptions>(options =>
+			options.Environment == "dev"
+			&& ((CreateDataBindingOptions)options).FromEnvironment
+			&& ((CreateDataBindingOptions)options).BindingName == "SysSettings_Custom"
+			&& ((CreateDataBindingOptions)options).SchemaName == (schemaName ?? string.Empty)));
+		// The offline path never resolves an environment; reaching the resolver proves from-environment skipped the
+		// built-in SysSettings template.
 	}
 
 	[Test]

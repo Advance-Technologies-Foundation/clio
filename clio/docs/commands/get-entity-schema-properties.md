@@ -35,6 +35,20 @@ There are two modes, selected by the presence of `--package`:
   layer's slice plus **every** schema-level field (parent schema name, indexes,
   SSP availability, and the other schema flags).
 
+Merged mode reports the effective `use-live-editing` (**Enable live data update**),
+the value the runtime uses, at the cost of one extra designer read
+(`EntitySchemaDesignerService.svc/GetSchema` with `useFullHierarchy`). A package layer
+switches the flag off only when it depends on the package that holds `true`; written
+anywhere else, `false` persists in that layer and changes nothing the runtime sees
+(measured on Creatio 10.2.1166 and 10.3.1314, 2026-12-09). The merged value is `null`,
+displayed as `<unknown: the site did not return the full-hierarchy value>` in the CLI,
+when that read fails or the site does not confirm it composed the full package hierarchy
+(`Feature-AutoAddPackageDependencies` off) — an answer without that confirmation is
+trusted in neither direction.
+
+When you supply `--package`, `use-live-editing` reports the selected layer as its own
+dependencies see it, which can differ from the effective value in either direction.
+
 This is the canonical verification path after create-entity-schema.
 Structured output includes `virtual`, which is `true` when the schema has no physical database table.
 
@@ -63,7 +77,7 @@ clio get-entity-schema-properties -e dev --schema-name Account
 # Read only required columns
 clio get-entity-schema-properties -e dev --schema-name Contact --required-only
 
-# Read a single package layer's slice
+# Read a single package layer's slice (its own use-live-editing, not the effective value)
 clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehicle
 ```
 
@@ -76,6 +90,10 @@ clio get-entity-schema-properties -e dev --package Custom --schema-name UsrVehic
   with a list of valid fields. Use `get-tool-contract` for the current input schema.
 
 - output is human-readable text, not JSON
+- titles and descriptions are in the connected user's profile culture, then `en-US`, then any
+  culture that has a value; when the profile culture cannot be read, `en-US` is used
+- in a culture the object is not translated to, the platform can return the parent's title
+  (for example the one of `BaseEntity`); `find-entity-schema` returns the object's own title
 - the report includes own and inherited column counts plus grouped column lists
 - structured and MCP consumers should read the nested data.columns collection
 from the schema summary object
@@ -92,9 +110,15 @@ from the schema summary object
   the by-name runtime endpoint and are emitted as `null` in this mode (so a
   programmatic consumer can distinguish "unavailable" from a genuine value rather
   than reading a misleading `false`/`0`): `parent-schema-name`, `indexes-count`,
-  `ssp-available`, `use-record-deactivation`, `use-deny-record-rights`, and
-  `use-live-editing`.
+  `ssp-available`, `use-record-deactivation`, and `use-deny-record-rights`.
   Supply `--package` to read those authoritative values from a single package layer
+  `use-live-editing` is resolved separately (see above).
+- the color column (`primary-color-column-name`; CLI: `Primary color column:`) is the
+  `Color`-typed column Freedom UI colors records from, for example lookup values; `null`
+  when the schema has none. In the merged view it comes from the runtime schema and has not
+  yet been verified on a stand, so a `null` there is not proof of absence:
+  read it with `--package` for the authoritative value. Set it with
+  `set-entity-schema-properties --primary-color-column`.
 
 ## Reporting Bugs
 

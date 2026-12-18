@@ -21,9 +21,10 @@ public sealed class ManageUserTool(ManageUserCommand command, ILogger logger, IT
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = InspectToolName, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
 	[Description("Inspect user administration. Actions: list, lock-status. Read get-guidance name=administration before interpreting inheritance, managers, passwords, licenses or access rules.")]
-	public CommandExecutionResult Inspect([Required, Description("Environment and exact action parameters.")] ManageUserArgs args) {
+	public ManageUserExecutionResult Inspect([Required, Description("Environment and exact action parameters.")] ManageUserArgs args) {
 		if (args.Action is not ("list" or "lock-status")) {
-			return CommandExecutionResult.FromValidationError("This inspection tool accepts only: list, lock-status.");
+			return ManageUserExecutionResult.FromArgumentError(
+				CommandExecutionResult.FromValidationError("This inspection tool accepts only: list, lock-status."));
 		}
 		return Execute(args, false);
 	}
@@ -35,21 +36,24 @@ public sealed class ManageUserTool(ManageUserCommand command, ILogger logger, IT
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
 	[Description("Manage user administration through native Creatio services. Create and password actions require Creatio 10.1.585.0 or newer because older native services may log passwords, and take the new password by reference: password-file (preferred) or password-env, as the host provides; never the password itself. Read get-guidance name=administration first. Mutations verify persisted state; inspect after a failure before retrying because partial changes may exist.")]
-	public CommandExecutionResult Manage([Required, Description("Environment and exact action parameters.")] ManageUserArgs args) => Execute(args, true);
+	public ManageUserExecutionResult Manage([Required, Description("Environment and exact action parameters.")] ManageUserArgs args) => Execute(args, true);
 
-	private CommandExecutionResult Execute(ManageUserArgs args, bool confirm) {
+	private ManageUserExecutionResult Execute(ManageUserArgs args, bool confirm) {
 		// Checked before the environment is resolved, so a malformed reference is refused without reaching a site and
 		// without repeating the value, which may be a secret pasted by mistake.
 		if (args.PasswordFile is not null) {
 			if (args.PasswordEnvironmentVariable is not null) {
-				return CommandExecutionResult.FromValidationError(ManageUserCommand.BothReferencesMessage);
+				return ManageUserExecutionResult.FromArgumentError(
+					CommandExecutionResult.FromValidationError(ManageUserCommand.BothReferencesMessage));
 			}
 			if (!ClioSecretFileReader.IsValidName(args.PasswordFile)) {
-				return CommandExecutionResult.FromValidationError(ClioSecretFileReader.InvalidNameMessage("password-file"));
+				return ManageUserExecutionResult.FromArgumentError(
+					CommandExecutionResult.FromValidationError(ClioSecretFileReader.InvalidNameMessage("password-file")));
 			}
 		}
+		ManageUserCommand ran = null;
 		try {
-			return InternalExecute<ManageUserCommand>(new ManageUserOptions {
+			CommandExecutionResult result = InternalExecute<ManageUserCommand>(new ManageUserOptions {
 				Environment = args.EnvironmentName,
 				Action = args.Action,
 				Id = args.Id,
@@ -63,9 +67,11 @@ public sealed class ManageUserTool(ManageUserCommand command, ILogger logger, IT
 				Offset = args.Offset,
 				Limit = args.Limit,
 				Confirm = confirm
-			});
+			}, command => ran = command);
+			return ManageUserExecutionResult.From(result, ran);
 		} catch (Exception) {
-			return CommandExecutionResult.FromValidationError("Administration execution failed. Check the environment and permissions; inspect state before retrying.");
+			return ManageUserExecutionResult.FromFailure(CommandExecutionResult.FromValidationError(
+				"Administration execution failed. Check the environment and permissions; inspect state before retrying."));
 		}
 	}
 }

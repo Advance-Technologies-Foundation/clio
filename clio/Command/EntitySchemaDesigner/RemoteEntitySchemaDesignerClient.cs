@@ -17,6 +17,16 @@ internal interface IRemoteEntitySchemaDesignerClient
 	BoolResponse CheckUniqueSchemaName(string managerName, string schemaName, Guid excludeUId, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto> GetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
 	DesignerResponse<EntityDesignSchemaDto>? TryGetSchemaDesignItem(GetSchemaDesignItemRequestDto request, RemoteCommandOptions options);
+
+	/// <summary>
+	/// Reads the Enable live data update flag of an entity schema composed over the full package hierarchy,
+	/// the composition the runtime uses.
+	/// </summary>
+	/// <param name="schemaUId">UId of the schema, as the by-name runtime read returns it.</param>
+	/// <param name="options">Remote command options identifying the target environment.</param>
+	/// <returns>The answer, or <see langword="null"/> when the server answers with markup instead of JSON.</returns>
+	/// <remarks>Best effort: one attempt, with the timeout capped at 20 seconds.</remarks>
+	DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId, RemoteCommandOptions options);
 	SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options);
 	BaseResponse SaveSchemaDbStructure(Guid schemaUId, RemoteCommandOptions options);
 
@@ -28,7 +38,10 @@ internal interface IRemoteEntitySchemaDesignerClient
 	/// build on legacy instances or an incremental configuration build plus an
 	/// <c>EntitySchemaManager</c> refresh on modern ones.
 	/// </summary>
-	BaseResponse PublishConfigurationChanges(RemoteCommandOptions options);
+	/// <param name="options">Remote command options identifying the target environment.</param>
+	/// <param name="timeoutMilliseconds">The publish request's timeout; <see langword="null"/> keeps the 60-minute
+	/// default a configuration build needs. A caller with its own time limit passes what is left of it.</param>
+	BaseResponse PublishConfigurationChanges(RemoteCommandOptions options, int? timeoutMilliseconds = null);
 
 	/// <summary>
 	/// Requests a rebuild of the OData entities assembly so a freshly published schema becomes reachable
@@ -93,26 +106,26 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 	public DesignerResponse<EntityDesignSchemaDto> CreateNewSchema(CreateEntitySchemaRequestDto request,
 		RemoteCommandOptions options) {
 		return Post<CreateEntitySchemaRequestDto, DesignerResponse<EntityDesignSchemaDto>>("CreateNewSchema", request,
-			options);
+			options, write: true);
 	}
 
 	public AvailableEntitySchemasResponse GetAvailableParentSchemas(GetAvailableSchemasRequestDto request,
 		RemoteCommandOptions options) {
 		return Post<GetAvailableSchemasRequestDto, AvailableEntitySchemasResponse>("GetAvailableParentSchemas",
-			request, options);
+			request, options, recordRefusal: false);
 	}
 
 	public AvailableEntitySchemasResponse GetAvailableReferenceSchemas(GetAvailableSchemasRequestDto request,
 		RemoteCommandOptions options) {
 		return Post<GetAvailableSchemasRequestDto, AvailableEntitySchemasResponse>("GetAvailableReferenceSchemas",
-			request, options);
+			request, options, recordRefusal: false);
 	}
 
 	public DesignerResponse<EntityDesignSchemaDto> AssignParentSchema(
 		AssignParentSchemaRequestDto<EntityDesignSchemaDto> request,
 		RemoteCommandOptions options) {
 		return Post<AssignParentSchemaRequestDto<EntityDesignSchemaDto>, DesignerResponse<EntityDesignSchemaDto>>(
-			"AssignParentSchema", request, options);
+			"AssignParentSchema", request, options, write: true);
 	}
 
 	public BoolResponse CheckUniqueSchemaName(string managerName, string schemaName, Guid excludeUId,
@@ -121,7 +134,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			managerName,
 			schemaName,
 			excludeUId
-		}, options);
+		}, options, recordRefusal: false);
 	}
 
 	public DesignerResponse<EntityDesignSchemaDto> GetSchemaDesignItem(GetSchemaDesignItemRequestDto request,
@@ -140,8 +153,27 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			options, "GetSchemaDesignItem");
 	}
 
+	public DesignerResponse<EntitySchemaLiveEditingDto>? TryGetFullHierarchyLiveEditing(Guid schemaUId,
+		RemoteCommandOptions options) {
+		string url = _serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema);
+		GetEntitySchemaDesignSchemaRequestDto request = new() {
+			SchemaUId = schemaUId,
+			UseFullHierarchy = true,
+			Cultures = [EntitySchemaDesignerSupport.DefaultCultureName]
+		};
+		// Best effort: one attempt under a short ceiling. This read runs after the merged runtime read and adds up to
+		// 20 s to it; it is not aware of the caller's remaining budget (the MCP read deadline), so the ceiling keeps
+		// that extra cost small for a field the caller can live without.
+		return TryPostToUrl<GetEntitySchemaDesignSchemaRequestDto, DesignerResponse<EntitySchemaLiveEditingDto>>(url,
+			request, options, "GetSchema", maxAttempts: 1,
+			timeoutMilliseconds: Math.Min(options.TimeOut, FullHierarchyLiveEditingTimeoutMilliseconds));
+	}
+
+	/// <summary>Ceiling for the best-effort full-hierarchy read; ~1 s on a 10.2 stand for Contact.</summary>
+	internal const int FullHierarchyLiveEditingTimeoutMilliseconds = 20_000;
+
 	public SaveDesignItemDesignerResponse SaveSchema(EntityDesignSchemaDto schema, RemoteCommandOptions options) {
-		return Post<EntityDesignSchemaDto, SaveDesignItemDesignerResponse>("SaveSchema", schema, options);
+		return Post<EntityDesignSchemaDto, SaveDesignItemDesignerResponse>("SaveSchema", schema, options, write: true);
 	}
 
 	public BaseResponse SaveSchemaDbStructure(Guid schemaUId, RemoteCommandOptions options) {
@@ -151,10 +183,11 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				SaveSchemaDbStructure = [schemaUId]
 			},
 			options,
-			"SaveSchemaDbStructure");
+			"SaveSchemaDbStructure",
+			write: true);
 	}
 
-	public BaseResponse PublishConfigurationChanges(RemoteCommandOptions options) {
+	public BaseResponse PublishConfigurationChanges(RemoteCommandOptions options, int? timeoutMilliseconds = null) {
 		// Build POST is non-idempotent: retrying a timed-out build may stack concurrent full compiles.
 		// One attempt, no retries (maxAttempts: 1), regardless of the command-level defaults. The value is
 		// the total attempt count (minimum 1), so 1 issues exactly one request with no retry.
@@ -164,10 +197,11 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				BuildWorkspace = true,
 				BuildChangedConfiguration = true
 			},
-			PublishConfigurationTimeoutMs,
+			timeoutMilliseconds ?? PublishConfigurationTimeoutMs,
 			maxAttempts: 1,
 			options.RetryDelay,
-			"PublishConfigurationChanges");
+			"PublishConfigurationChanges",
+			write: true);
 	}
 
 	public BaseResponse RunODataBuild(RemoteCommandOptions options) {
@@ -177,7 +211,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		string url = $"{_serviceUrlBuilder.Build(WorkspaceExplorerServicePath)}/RunODataBuild";
 		// RunODataBuild takes no parameters; the server accepts an empty JSON body, so an empty object ("{}") is posted.
 		return PostToUrl<object, BaseResponse>(url, new object(), options.TimeOut, maxAttempts: 1, options.RetryDelay,
-			"RunODataBuild");
+			"RunODataBuild", write: true);
 	}
 
 	public bool? TryGetIsODataBuildRunning(RemoteCommandOptions options) {
@@ -197,7 +231,8 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				UId = schemaUId
 			},
 			options,
-			"GetRuntimeEntitySchema");
+			"GetRuntimeEntitySchema",
+			recordRefusal: false);
 	}
 
 	public IReadOnlyList<SystemValueLookupValueDto> GetSystemValues(Guid dataValueTypeUId, RemoteCommandOptions options) {
@@ -206,7 +241,8 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			new {
 				dataValueTypeUId
 			},
-			options);
+			options,
+			recordRefusal: false);
 		return response.Items ?? [];
 	}
 
@@ -231,7 +267,8 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
 			query,
 			options,
-			"SelectQuery(SysSettings)");
+			"SelectQuery(SysSettings)",
+			recordRefusal: false);
 		return response.Rows ?? [];
 	}
 
@@ -254,7 +291,8 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				_serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select),
 				query,
 				options,
-				$"SelectQuery({schemaName})");
+				$"SelectQuery({schemaName})",
+				recordRefusal: false);
 			return (response.Rows?.Length ?? 0) > 0 ? LookupRecordExistence.Exists : LookupRecordExistence.NotFound;
 		} catch (Exception ex) when (ex is InvalidOperationException
 				or System.Net.Http.HttpRequestException
@@ -268,39 +306,55 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		}
 	}
 
-	private TResponse Post<TRequest, TResponse>(string methodName, TRequest request, RemoteCommandOptions options)
+	// recordRefusal: false for a read whose failure a caller may tolerate (a lookup probe, a catalog read, a retried
+	// read). Its refusal must not be reported as the site's answer to a later step that fails for another reason -
+	// for example a save that then gets no HTTP response at all.
+	// write: true for a request that changes the site. Only a write's answer without a verdict leaves its outcome
+	// unknown; on a read nothing was changed, whatever came back.
+	private TResponse Post<TRequest, TResponse>(string methodName, TRequest request, RemoteCommandOptions options,
+		bool recordRefusal = true, bool write = false)
 		where TRequest : class
 		where TResponse : BaseResponse {
 		string url = BuildDesignerMethodUrl(methodName);
-		return PostToUrl<TRequest, TResponse>(url, request, options, methodName);
+		return PostToUrl<TRequest, TResponse>(url, request, options, methodName, recordRefusal, write);
 	}
 
 	private TResponse PostToUrl<TRequest, TResponse>(string url, TRequest request, RemoteCommandOptions options,
-		string methodName)
+		string methodName, bool recordRefusal = true, bool write = false)
 		where TRequest : class
 		where TResponse : BaseResponse {
 		return PostToUrl<TRequest, TResponse>(url, request, options.TimeOut, options.MaxAttempts, options.RetryDelay,
-			methodName);
+			methodName, recordRefusal, write);
 	}
 
 	private TResponse PostToUrl<TRequest, TResponse>(string url, TRequest request, int timeoutMs, int maxAttempts,
-		int retryDelay, string methodName)
+		int retryDelay, string methodName, bool recordRefusal = true, bool write = false)
 		where TRequest : class
 		where TResponse : BaseResponse {
 		string requestBody = request == null ? "{}" : _jsonConverter.SerializeObject(request);
-		string rawResponse = _applicationClient.ExecutePostRequest(url, requestBody, timeoutMs, maxAttempts, retryDelay);
-		TResponse response = DeserializeResponse<TResponse>(methodName, url, rawResponse);
-		return EnsureSuccess(response, methodName);
+		SiteHttpResponse answer = SiteCall.Post(_applicationClient, url, requestBody, timeoutMs, maxAttempts,
+			retryDelay);
+		try {
+			bool outcomeUnknown = write && !answer.IsRefusedWithoutProcessing;
+			TResponse response = DeserializeResponse<TResponse>(methodName, url, answer.Body, outcomeUnknown);
+			return EnsureSuccess(response, methodName, answer.Body, outcomeUnknown);
+		}
+		catch (Exception) when (recordRefusal) {
+			// Every throw above is this answer failing the call, so it is what the tool reports as the site's.
+			// The probing TryPostToUrl below records nothing, for the same reason as recordRefusal: false.
+			SiteResponseCapture.RecordRefusal(answer);
+			throw;
+		}
 	}
 
 	// maxAttempts: null keeps the command-level default; pass an explicit value for a non-idempotent or
 	// throwaway request that must not be retried.
 	private TResponse? TryPostToUrl<TRequest, TResponse>(string url, TRequest request, RemoteCommandOptions options,
-		string methodName, int? maxAttempts = null)
+		string methodName, int? maxAttempts = null, int? timeoutMilliseconds = null)
 		where TRequest : class
 		where TResponse : BaseResponse {
 		string requestBody = request == null ? "{}" : _jsonConverter.SerializeObject(request);
-		string rawResponse = _applicationClient.ExecutePostRequest(url, requestBody, options.TimeOut,
+		string rawResponse = _applicationClient.ExecutePostRequest(url, requestBody, timeoutMilliseconds ?? options.TimeOut,
 			maxAttempts ?? options.MaxAttempts, options.RetryDelay);
 		// The session check runs BEFORE the markup gate on purpose. A login page is markup, so without this
 		// the caller would receive null - the same value that means "this server cannot answer that" - and
@@ -311,7 +365,7 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 			return null;
 		}
 		TResponse response = DeserializeResponse<TResponse>(methodName, url, rawResponse);
-		return EnsureSuccess(response, methodName);
+		return EnsureSuccess(response, methodName, rawResponse, outcomeUnknown: false);
 	}
 
 	/// <summary>
@@ -329,8 +383,11 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 	/// <param name="methodName">Designer method the body came from, used to open the error message.</param>
 	/// <param name="url">Endpoint the body came from, included so the caller can tell which request failed.</param>
 	/// <param name="rawResponse">Raw response body as returned by the application client.</param>
+	/// <param name="outcomeUnknown">Whether a body that is no service response leaves the outcome unknown: the request
+	/// was a write, and its status does not show a refusal without processing.</param>
 	/// <returns>The deserialized designer response.</returns>
-	private TResponse DeserializeResponse<TResponse>(string methodName, string url, string rawResponse)
+	private TResponse DeserializeResponse<TResponse>(string methodName, string url, string rawResponse,
+		bool outcomeUnknown = false)
 		where TResponse : BaseResponse {
 		// Checked against the RAW body, before any parse attempt: IsSessionExpiredResponse also recognises the
 		// JSON 401 fault envelope, which deserializes cleanly into TResponse and would otherwise reach the
@@ -338,7 +395,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		ThrowIfSessionExpired(methodName, url, rawResponse);
 		if (string.IsNullOrWhiteSpace(rawResponse)) {
 			throw new NonJsonServiceResponseException(
-				ServiceResponseJsonGuard.BuildEmptyBodyMessage(methodName, url));
+				ServiceResponseJsonGuard.BuildEmptyBodyMessage(methodName, url)) {
+				LeavesOutcomeUnknown = outcomeUnknown
+			};
 		}
 		try {
 			return _jsonConverter.DeserializeObject<TResponse>(rawResponse);
@@ -347,7 +406,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				// NonJsonServiceResponseException (not a plain InvalidOperationException): its message is marked
 				// authoritative, so the MCP boundary surfaces this classified text instead of unwrapping to the
 				// raw parser message of the inner exception (ENG-93365).
-				throw new NonJsonServiceResponseException(BuildMarkupResponseMessage(methodName, url), rawException);
+				throw new NonJsonServiceResponseException(BuildMarkupResponseMessage(methodName, url), rawException) {
+					LeavesOutcomeUnknown = outcomeUnknown
+				};
 			}
 			string correctedJson = _jsonConverter.CorrectJson(rawResponse);
 			try {
@@ -359,7 +420,9 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 				// to a kilobyte of unredacted response body straight into an agent transcript.
 				throw new NonJsonServiceResponseException(
 					ServiceResponseJsonGuard.BuildNonJsonMessage(methodName, url, rawResponse, correctedException),
-					correctedException);
+					correctedException) {
+					LeavesOutcomeUnknown = outcomeUnknown
+				};
 			}
 		}
 	}
@@ -415,13 +478,20 @@ internal sealed class RemoteEntitySchemaDesignerClient : IRemoteEntitySchemaDesi
 		return $"{baseUrl}/{methodName}";
 	}
 
-	private static TResponse EnsureSuccess<TResponse>(TResponse response, string methodName)
+	private static TResponse EnsureSuccess<TResponse>(TResponse response, string methodName, string rawResponse,
+		bool outcomeUnknown)
 		where TResponse : BaseResponse {
 		if (response == null) {
-			throw new InvalidOperationException($"{methodName} returned an empty response.");
+			string empty = $"{methodName} returned an empty response.";
+			throw outcomeUnknown ? new NoServiceVerdictException(empty) : new InvalidOperationException(empty);
 		}
 
 		if (!response.Success) {
+			if (outcomeUnknown && !DataServiceResponse.StatesSuccess(rawResponse)) {
+				// JSON that is not the service's: a gateway can answer {"message": "..."} for a request it passed on.
+				throw new NoServiceVerdictException(
+					$"{methodName} was answered without saying whether it succeeded, so its outcome is unknown.");
+			}
 			throw new InvalidOperationException(
 				string.IsNullOrWhiteSpace(response.ErrorInfo?.Message)
 					? $"{methodName} failed."

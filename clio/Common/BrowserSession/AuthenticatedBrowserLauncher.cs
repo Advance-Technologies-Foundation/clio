@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.WebSockets;
@@ -19,12 +20,18 @@ public sealed class AuthenticatedBrowserLauncher : IAuthenticatedBrowserLauncher
 	// short budget here fails fast on a broken launch instead of hanging for another 20s.
 	private const int PageTargetPollAttempts = 16;
 	private const int PollDelayMs = 250;
+	// Backoff for re-reading the storageState while another clio process replaces it (see
+	// ReadStorageStateAsync): 10 ms per attempt, capped at 50 ms.
+	private const int StorageStateReadBackoffStepMs = 10;
+	private const int StorageStateReadBackoffCapMs = 50;
+	private static readonly TimeSpan DefaultStorageStateReadRetryWindow = TimeSpan.FromSeconds(2);
 
 	private readonly IChromiumLocator _chromiumLocator;
 	private readonly IProcessExecutor _processExecutor;
 	private readonly IFileSystem _fileSystem;
 	private readonly IHttpClientFactory _httpClientFactory;
 	private readonly ILogger _logger;
+	private readonly TimeSpan _storageStateReadRetryWindow;
 
 	/// <summary>Initializes the launcher with the collaborators needed to start a browser and drive CDP.</summary>
 	/// <param name="chromiumLocator">Locates the browser executable.</param>
@@ -33,12 +40,22 @@ public sealed class AuthenticatedBrowserLauncher : IAuthenticatedBrowserLauncher
 	/// <param name="httpClientFactory">Creates the HTTP client used for the local DevTools JSON endpoint.</param>
 	/// <param name="logger">Diagnostics sink (cookie NAMES only — never values).</param>
 	public AuthenticatedBrowserLauncher(IChromiumLocator chromiumLocator, IProcessExecutor processExecutor,
-		IFileSystem fileSystem, IHttpClientFactory httpClientFactory, ILogger logger) {
+		IFileSystem fileSystem, IHttpClientFactory httpClientFactory, ILogger logger)
+		: this(chromiumLocator, processExecutor, fileSystem, httpClientFactory, logger,
+			DefaultStorageStateReadRetryWindow) {
+	}
+
+	// Test seam: the storageState read-retry window. Internal, so the DI container (public constructors
+	// only) keeps resolving the public one.
+	internal AuthenticatedBrowserLauncher(IChromiumLocator chromiumLocator, IProcessExecutor processExecutor,
+		IFileSystem fileSystem, IHttpClientFactory httpClientFactory, ILogger logger,
+		TimeSpan storageStateReadRetryWindow) {
 		_chromiumLocator = chromiumLocator;
 		_processExecutor = processExecutor;
 		_fileSystem = fileSystem;
 		_httpClientFactory = httpClientFactory;
 		_logger = logger;
+		_storageStateReadRetryWindow = storageStateReadRetryWindow;
 	}
 
 	/// <inheritdoc />
@@ -48,7 +65,8 @@ public sealed class AuthenticatedBrowserLauncher : IAuthenticatedBrowserLauncher
 		// Throws ChromiumNotFoundException, which the command turns into the canonical AC-04 error —
 		// it must never silently fall back to an unauthenticated launch.
 		string browserPath = _chromiumLocator.Locate();
-		IReadOnlyList<BrowserCookie> cookies = StorageStateJson.ParseCookies(_fileSystem.ReadAllText(storageStatePath));
+		IReadOnlyList<BrowserCookie> cookies = StorageStateJson.ParseCookies(
+			await ReadStorageStateAsync(storageStatePath, ct).ConfigureAwait(false));
 
 		// Best-effort: remove profiles left behind by earlier runs before creating a new one, so these
 		// temp directories do not accumulate unbounded. Profiles still locked by a browser that is open
@@ -126,6 +144,38 @@ public sealed class AuthenticatedBrowserLauncher : IAuthenticatedBrowserLauncher
 		string baseUri = env.Uri.TrimEnd('/');
 		return baseUri + (env.IsNetCore ? "/Shell/" : "/0/Shell/");
 	}
+
+	// Reads the cached storageState, riding out the moment another clio process replaces it.
+	//
+	// BrowserSessionCache.Write publishes the session with an atomic replace. On WINDOWS that replace
+	// leaves the destination briefly delete-pending, and opening a delete-pending file fails with
+	// ERROR_ACCESS_DENIED — UnauthorizedAccessException, which is NOT an IOException — or with a
+	// sharing violation (IOException) while the replacing handle is open. The window is short, so a
+	// bounded retry rides it out. GitHub issue #2040: the e2e reader TC-E-902 hit exactly this on a
+	// Windows runner. On Unix rename(2) never denies a reader, so the first attempt always succeeds.
+	//
+	// The retry is bounded by a deadline and screens the exception: only the two shapes a contending
+	// handle produces are retried. A missing file, a too-long path or any other derived IOException is a
+	// real error and fails at once; the last refusal propagates unchanged so a genuine ACL problem still
+	// surfaces.
+	private async Task<string> ReadStorageStateAsync(string storageStatePath, CancellationToken ct) {
+		long startedAt = Stopwatch.GetTimestamp();
+		int attempt = 1;
+		while (true) {
+			try {
+				return _fileSystem.ReadAllText(storageStatePath);
+			}
+			catch (Exception e) when (IsTransientReadRefusal(e)
+				&& Stopwatch.GetElapsedTime(startedAt) < _storageStateReadRetryWindow) {
+				int delay = Math.Min(StorageStateReadBackoffStepMs * attempt, StorageStateReadBackoffCapMs);
+				await Task.Delay(delay, ct).ConfigureAwait(false);
+				attempt++;
+			}
+		}
+	}
+
+	private static bool IsTransientReadRefusal(Exception e) =>
+		e is UnauthorizedAccessException || e.GetType() == typeof(IOException);
 
 	// Best-effort removal of profile directories from earlier --authenticated runs. Failures (a profile
 	// still locked by an open browser on Windows, or a permissions issue) are swallowed per directory so

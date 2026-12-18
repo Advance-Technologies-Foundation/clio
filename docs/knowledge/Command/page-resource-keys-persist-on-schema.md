@@ -7,7 +7,8 @@ applies-to:
   - clio/Command/McpServer/Tools/PageSyncTool.cs
   - clio/Command/SchemaValidationService.cs
   - clio/Command/ResourceStringHelper.cs
-ticket: GH-1320, GH-1464, GH-1740
+  - clio/Command/PageResourceRemoval.cs
+ticket: GH-1320, GH-1464, GH-1740, ENG-108459
 date: 2026-09-12
 ---
 
@@ -22,6 +23,9 @@ existing entry before adding anything and updates only explicitly supplied en-US
 preserving declaration identity and other cultures. Re-sending a key answers
 `resourcesRegistered: 0`; when the re-sent value differs from the stored en-US value, the save
 also answers `resourcesUpdated: 1`.
+Omitting a key from `resources`, or restoring an older body, therefore never removes it; the only way
+to drop a registration is the checksum-guarded `remove-resources` argument (ENG-108459, see
+`guarded-delete-fails-closed-unlike-update-page.md`).
 
 The label-resource validators (`ValidateInsertedFieldSelfConsistency`,
 `ValidateStandardFieldBindings`) only see the submitted body and the `resources` argument. Both are

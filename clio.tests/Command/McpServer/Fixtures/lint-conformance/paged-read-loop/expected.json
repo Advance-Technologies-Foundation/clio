@@ -1,0 +1,14 @@
+{
+  "findings": [
+    {
+      "rule": "paged-read-loop",
+      "file": "module.js",
+      "line": 5,
+      "section": "module",
+      "data": {
+        "function": "total",
+        "inLoop": true
+      }
+    }
+  ]
+}

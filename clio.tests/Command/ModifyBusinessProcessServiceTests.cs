@@ -75,6 +75,33 @@ public sealed class ModifyBusinessProcessServiceTests {
 	}
 
 	[Test]
+	[Description("Posts an empty timerWait block on addElement and on setElement as an empty object, never dropped or turned into null: on setElement a null block means 'no change' and on addElement a missing one is refused, while the server decides what an empty one means (a timer with no wait of its own).")]
+	public void ModifyProcess_ShouldPassAnEmptyTimerWaitBlockThrough_AsAnEmptyObject() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		string posted = null;
+		client.ExecutePostRequest(ModifyUrl, Arg.Do<string>(body => posted = body)).Returns(
+			"{\"ModifyProcessResult\":{\"success\":true,\"schemaName\":\"UsrProc\",\"appliedOperations\":2}}");
+		ModifyBusinessProcessService service = CreateService(client);
+		const string operations = "[{\"op\":\"addElement\",\"element\":{\"name\":\"Wait1\",\"type\":\"timerWait\","
+			+ "\"timerWait\":{}}},{\"op\":\"setElement\",\"elementName\":\"Wait2\",\"elementUpdate\":{\"timerWait\":{}}}]";
+
+		// Act
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, operations));
+
+		// Assert
+		posted.Should().NotBeNull(because: "an empty timerWait block is not refused before sending");
+		JsonArray sent = Wrapped(posted)["operations"]!.AsArray();
+		JsonNode added = sent[0]!["element"]!["timerWait"];
+		JsonNode updated = sent[1]!["elementUpdate"]!["timerWait"];
+		added.Should().BeOfType<JsonObject>(because: "addElement's block arrives as an object; what was posted: {0}", posted);
+		added!.AsObject().Count.Should().Be(0, because: "addElement's block arrives empty, with nothing added to it");
+		updated.Should().BeOfType<JsonObject>(because: "setElement's block arrives as an object, not as the null that "
+			+ "means no change; what was posted: {0}", posted);
+		updated!.AsObject().Count.Should().Be(0, because: "setElement's block arrives empty, with nothing added to it");
+	}
+
+	[Test]
 	[Description("confirmLayoutChange is posted on EVERY edit, false included. The server reads an absent "
 		+ "member as a caller built before the layout gate existed - one that cannot answer a refusal - and "
 		+ "applies the edit rather than blocking it. Sending the member only when true would therefore put "

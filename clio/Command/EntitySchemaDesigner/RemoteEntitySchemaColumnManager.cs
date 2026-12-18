@@ -201,6 +201,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (options.IsDBView.HasValue) {
 			schema.IsDBView = options.IsDBView.Value;
 		}
+		if (options.UseLiveEditing.HasValue) {
+			schema.UseLiveEditing = options.UseLiveEditing.Value;
+		}
 		string requestedColumnName = string.IsNullOrWhiteSpace(options.PrimaryDisplayColumn)
 			? null
 			: options.PrimaryDisplayColumn.Trim();
@@ -209,6 +212,12 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			// column is matched by the column's uId object, NOT a legacy flat primaryDisplayColumnUId).
 			(EntitySchemaColumnDto targetColumn, _) = FindColumnForRead(schema, requestedColumnName);
 			schema.PrimaryDisplayColumn = targetColumn;
+		}
+		string requestedColorColumnName = string.IsNullOrWhiteSpace(options.PrimaryColorColumn)
+			? null
+			: options.PrimaryColorColumn.Trim();
+		if (requestedColorColumnName != null) {
+			schema.PrimaryColorColumn = ResolveColorColumn(schema, requestedColorColumnName);
 		}
 		// The culture is resolved LAZILY: only a scalar --title needs a culture to anchor to, and resolving
 		// it eagerly would add a profile-culture lookup (a remote call) to the pre-existing
@@ -225,23 +234,24 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			schema, package, options, "schema properties were saved", ODataContractImpact.Unchanged);
 		// The server performs no validation and silently no-ops if a target version expects the legacy
 		// primaryDisplayColumnUId; verify the readback so that silent no-op becomes a clear failure.
-		if (requestedColumnName != null && !string.Equals(reloadedSchema.PrimaryDisplayColumn?.Name,
-			requestedColumnName, StringComparison.OrdinalIgnoreCase)) {
-			throw new EntitySchemaDesignerException(
-				$"Primary-display column '{requestedColumnName}' was not persisted for schema '{schema.Name}'. " +
-				"The target environment may not support setting the primary-display column through this API.");
-		}
+		EnsureColumnReferencePersisted(requestedColumnName, reloadedSchema.PrimaryDisplayColumn,
+			"Primary-display column", "primary-display column", schema.Name);
+		// Same silent no-op risk as the primary-display column: the designer accepts the payload whether or not
+		// the target persists the reference, so only the readback proves the color column changed.
+		EnsureColumnReferencePersisted(requestedColorColumnName, reloadedSchema.PrimaryColorColumn,
+			"Color column", "color column", schema.Name);
 		VerifySchemaCaption(reloadedSchema, requestedTitles, options.SchemaName);
-		if (options.IsDBView.HasValue) {
-			if (reloadedSchema.IsDBView != options.IsDBView.Value) {
-				throw new EntitySchemaDesignerException(
-					$"Database-view flag was not persisted for schema '{schema.Name}'.");
-			}
-			_logger.WriteInfo($"Database-view flag set to '{options.IsDBView.Value}' for schema '{schema.Name}'.");
-		}
+		VerifySchemaFlagPersisted(options.IsDBView, reloadedSchema.IsDBView, "Database-view flag", schema.Name);
+		VerifySchemaFlagPersisted(options.UseLiveEditing, reloadedSchema.UseLiveEditing,
+			"Enable live data update", schema.Name);
+		WarnWhenLiveEditingSwitchOffHasNoEffect(options.UseLiveEditing, reloadedSchema.UId, schema.Name, options);
 		if (requestedColumnName != null) {
 			_logger.WriteInfo(
 				$"Primary-display column set to '{requestedColumnName}' for schema '{options.SchemaName}'.");
+		}
+		if (requestedColorColumnName != null) {
+			_logger.WriteInfo(
+				$"Color column set to '{reloadedSchema.PrimaryColorColumn.Name}' for schema '{options.SchemaName}'.");
 		}
 		// ApplySchemaCaption returns ReadOnlyDictionary.Empty, never null (Sonar S1168), so a null-coalesce
 		// here was a dead branch that also allocated on every caption-less save.
@@ -249,6 +259,46 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			_logger.WriteInfo(
 				$"Schema caption set to '{localization.Value}' ({localization.Key}) for schema '{options.SchemaName}'.");
 		}
+	}
+
+	/// <summary>
+	/// Warns when a request to switch Enable live data update off persisted into the written layer while the value
+	/// the runtime uses stayed on.
+	/// </summary>
+	/// <remarks>
+	/// Only a layer that depends on the package holding <see langword="true"/> switches the flag off for the
+	/// runtime; writing <see langword="false"/> in a layer outside that dependency chain persists and still
+	/// changes nothing the runtime sees (reproduced on Creatio 10.2.1166 and 10.3.1314 on 2026-12-09). The claim
+	/// is therefore made only from the effective value read back after the write, never from the written layer
+	/// alone: an unknown effective value warns about nothing, and a failure of that read leaves the write
+	/// successful.
+	/// </remarks>
+	private void WarnWhenLiveEditingSwitchOffHasNoEffect(bool? requested, Guid schemaUId, string schemaName,
+		RemoteCommandOptions options) {
+		if (requested != false
+			|| ReadEffectiveUseLiveEditing(schemaUId, options, _ => true) != true) {
+			return;
+		}
+		_logger.WriteWarning(
+			$"Enable live data update was saved as false for schema '{schemaName}', but the value the runtime uses "
+			+ "is still true: a package layer switches the flag off only when it depends on the package that holds "
+			+ "true. Write it from a package that depends on that one, or read the effective value with "
+			+ "get-entity-schema-properties without --package.");
+	}
+
+	/// <summary>
+	/// Verifies that a requested schema-level flag survived the save, then reports it. The designer accepts the
+	/// payload whether or not the target persists the flag, so only the readback proves the change.
+	/// </summary>
+	private void VerifySchemaFlagPersisted(bool? requested, bool persisted, string flagCaption, string schemaName) {
+		if (!requested.HasValue) {
+			return;
+		}
+		if (persisted != requested.Value) {
+			throw new EntitySchemaDesignerException(
+				$"{flagCaption} was not persisted for schema '{schemaName}'.");
+		}
+		_logger.WriteInfo($"{flagCaption} set to '{requested.Value}' for schema '{schemaName}'.");
 	}
 
 	/// <summary>
@@ -298,6 +348,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// Confirms the requested caption survived the round-trip, so an environment that silently ignores the
 	/// caption fails loudly instead of reporting success on an unchanged schema.
 	/// </summary>
+	/// <summary>
+	/// Fails when a requested schema-level column reference did not survive the save: the designer accepts the
+	/// payload whether or not the target persists it, so only the readback proves the change.
+	/// </summary>
+	private static void EnsureColumnReferencePersisted(string requestedColumnName,
+		EntitySchemaColumnDto persistedColumn, string referenceLabel, string referenceNoun, string schemaName) {
+		if (requestedColumnName == null || string.Equals(persistedColumn?.Name, requestedColumnName,
+			StringComparison.OrdinalIgnoreCase)) {
+			return;
+		}
+		throw new EntitySchemaDesignerException(
+			$"{referenceLabel} '{requestedColumnName}' was not persisted for schema '{schemaName}'. " +
+			$"The target environment may not support setting the {referenceNoun} through this API.");
+	}
+
 	private static void VerifySchemaCaption(EntityDesignSchemaDto reloadedSchema,
 		IReadOnlyDictionary<string, string> requestedTitles, string schemaName) {
 		if (requestedTitles is not { Count: > 0 }) {
@@ -318,6 +383,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 	}
 
+	private string ResolveProfileCulture(EnvironmentOptions options) =>
+		_captionCultureResolver.ResolveEffectiveCulture(options, captionCultureOverride: null);
+
 	public EntitySchemaColumnPropertiesInfo GetColumnProperties(GetEntitySchemaColumnPropertiesOptions options) {
 		ArgumentNullException.ThrowIfNull(options);
 		if (string.IsNullOrWhiteSpace(options.Package)) {
@@ -326,7 +394,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		PackageInfo package = ResolvePackage(options.Package);
 		EntityDesignSchemaDto schema = LoadSchema(options.SchemaName, package.Descriptor.UId, package.Descriptor.Name, options, DependencyDiagnosis.Report);
 		(EntitySchemaColumnDto column, string source) = FindColumnForRead(schema, options.ColumnName);
-		string cultureName = EntitySchemaDesignerSupport.GetCurrentCultureName();
+		string cultureName = ResolveProfileCulture(options);
 		EntitySchemaDefaultValueConfig? defaultValueConfig = EntitySchemaDesignerSupport.CreateDefaultValueConfig(
 			column.DefValue);
 		defaultValueConfig = EnrichLookupConstDefaultValue(defaultValueConfig, column, options);
@@ -372,7 +440,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			throw new EntitySchemaDesignerException("Column name is required.");
 		}
 
-		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim());
+		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
+			cultureName: ResolveProfileCulture(options));
 		RuntimeEntitySchemaColumnResult? runtimeColumn = schema.Columns.FirstOrDefault(column =>
 			string.Equals(column.Name, options.ColumnName.Trim(), StringComparison.OrdinalIgnoreCase));
 		if (runtimeColumn is null) {
@@ -542,7 +611,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 		PackageInfo package = ResolvePackage(options.Package);
 		EntityDesignSchemaDto schema = LoadSchema(options.SchemaName, package.Descriptor.UId, package.Descriptor.Name, options, DependencyDiagnosis.Report);
-		string cultureName = EntitySchemaDesignerSupport.GetCurrentCultureName();
+		string cultureName = options.UseProfileCulture
+			? ResolveProfileCulture(options)
+			: EntitySchemaDesignerSupport.GetCurrentCultureName();
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
 		List<EntitySchemaColumnDto> inheritedColumns = schema.InheritedColumns?.ToList() ?? [];
 		List<EntitySchemaPropertyColumnInfo> columns = ownColumns
@@ -572,7 +643,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			schema.AdministratedByRecords,
 			schema.UseDenyRecordRights,
 			schema.UseLiveEditing,
-			columns);
+			columns,
+			schema.PrimaryColorColumn?.Name);
 	}
 
 	/// <summary>
@@ -587,8 +659,10 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// fields are not exposed by the by-name runtime endpoint and are therefore reported as <c>null</c> in this
 	/// mode so a caller can distinguish "unavailable" from a genuine value: <c>parent-schema-name</c> (only the
 	/// parent UId is available), <c>indexes-count</c>, <c>ssp-available</c>, <c>use-record-deactivation</c>,
-	/// <c>use-deny-record-rights</c> and <c>use-live-editing</c>. Supply a package to read those authoritative
-	/// schema-level values from a single package layer.
+	/// <c>use-deny-record-rights</c>. Supply a package to read those authoritative schema-level values from a
+	/// single package layer. <c>use-live-editing</c> is resolved by one extra full-hierarchy designer read when
+	/// <see cref="GetEntitySchemaPropertiesOptions.ResolveEffectiveLiveEditing"/> is set, and is <c>null</c>
+	/// otherwise or when that read cannot prove the value.
 	/// Note that <c>own-column-count</c>/<c>inherited-column-count</c> and each column's <c>source</c> are derived
 	/// here from runtime parent-entity-schema inheritance (the <c>IsInherited</c> flag), whereas the single-package
 	/// path splits on package-layer ownership. The two splits are NOT comparable across modes.
@@ -597,7 +671,8 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (string.IsNullOrWhiteSpace(options.SchemaName)) {
 			throw new EntitySchemaDesignerException("Schema name is required.");
 		}
-		RuntimeEntitySchemaResult runtimeSchema = ReadMergedRuntimeSchema(options.SchemaName.Trim(), options.RuntimeReadTimeoutMilliseconds);
+		RuntimeEntitySchemaResult runtimeSchema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
+			options.RuntimeReadTimeoutMilliseconds, options.UseProfileCulture ? ResolveProfileCulture(options) : null);
 		List<EntitySchemaPropertyColumnInfo> columns = runtimeSchema.Columns
 			.Select(MapRuntimePropertyColumn)
 			.ToList();
@@ -629,8 +704,54 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			AdministratedByColumns: runtimeSchema.AdministratedByColumns,
 			AdministratedByRecords: runtimeSchema.AdministratedByRecords,
 			UseDenyRecordRights: null,
-			UseLiveEditing: null,
-			Columns: columns);
+			UseLiveEditing: options.ResolveEffectiveLiveEditing
+				? ResolveEffectiveUseLiveEditing(runtimeSchema.UId, options)
+				: null,
+			Columns: columns,
+			PrimaryColorColumnName: runtimeSchema.PrimaryColorColumnName);
+	}
+
+	/// <summary>
+	/// Resolves the Enable live data update flag the runtime uses, from one designer read of the schema composed
+	/// over the full package hierarchy.
+	/// </summary>
+	/// <remarks>
+	/// A package layer that depends on the package holding <see langword="true"/> turns the flag off for the
+	/// runtime; a layer that does not depend on it leaves the flag on whatever it writes. Reproduced on Creatio
+	/// 10.2.1166 and 10.3.1314 on 2026-12-09. Neither answer is therefore final on its own, so the value is
+	/// trusted only when the site confirms it composed the full hierarchy. A site with
+	/// <c>Feature-AutoAddPackageDependencies</c> off answers with the requested layer alone, which can differ
+	/// from the runtime value in both directions. Any failure of this extra read returns <see langword="null"/>
+	/// ("unknown") so the merged read itself still succeeds; an expired session is not swallowed.
+	/// </remarks>
+	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) =>
+		ReadEffectiveUseLiveEditing(schemaUId, options, IsBestEffortReadFailure);
+
+	/// <summary>
+	/// Performs the full-hierarchy read behind <see cref="ResolveEffectiveUseLiveEditing"/>, degrading to
+	/// <see langword="null"/> ("unknown") for every failure <paramref name="isRecoverable"/> admits.
+	/// </summary>
+	/// <param name="isRecoverable">
+	/// The caller's policy. A read taken before anything changed admits only the best-effort transport and parse
+	/// failures, so an expired session still reaches the caller. A read taken after a write that already persisted
+	/// and published admits everything: reporting that write as failed is worse than an unknown effective value.
+	/// </param>
+	private bool? ReadEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options,
+		Func<Exception, bool> isRecoverable) {
+		if (schemaUId == Guid.Empty) {
+			return null;
+		}
+		try {
+			EntitySchemaLiveEditingDto? schema =
+				_entitySchemaDesignerClient.TryGetFullHierarchyLiveEditing(schemaUId, options)?.Schema;
+			if (schema == null) {
+				return null;
+			}
+			return schema.IsFullHierarchyDesignSchema ? schema.UseLiveEditing : null;
+		} catch (Exception exception) when (isRecoverable(exception)) {
+			_logger.WriteDebug($"Effective Enable live data update could not be read: {exception.Message}");
+			return null;
+		}
 	}
 
 	/// <summary>
@@ -644,8 +765,13 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// <see cref="JsonException"/>). The MCP <c>get-entity-schema-properties</c> tool calls this path directly
 	/// without the <c>BaseTool</c> catch-all, so all realistic failure types are normalized here.
 	/// </remarks>
-	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null) {
+	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null,
+		string? cultureName = null) {
 		try {
+			if (cultureName is not null) {
+				return _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds ?? System.Threading.Timeout.Infinite,
+					cultureName);
+			}
 			return timeoutMilliseconds.HasValue
 				? _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds.Value)
 				: _runtimeEntitySchemaReader.GetByName(schemaName);
@@ -655,6 +781,21 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or TaskCanceledException) {
 			throw new EntitySchemaDesignerException(exception.Message, exception);
 		}
+	}
+
+	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
+	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
+	private static bool IsBestEffortReadFailure(Exception exception) {
+		if (exception is AggregateException aggregate) {
+			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
+			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);
+		}
+		return exception is not SessionExpiredServiceResponseException
+			and (InvalidOperationException
+				or HttpRequestException
+				or TaskCanceledException
+				or JsonException
+				or Newtonsoft.Json.JsonException);
 	}
 
 	private static EntitySchemaPropertyColumnInfo MapRuntimePropertyColumn(RuntimeEntitySchemaColumnResult column) {
@@ -681,6 +822,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		WriteInfo($"Extend parent: {FormatBoolean(schema.ExtendParent)}");
 		WriteInfo($"Primary column: {FormatText(schema.PrimaryColumnName)}");
 		WriteInfo($"Primary display column: {FormatText(schema.PrimaryDisplayColumnName)}");
+		WriteInfo($"Primary color column: {FormatText(schema.PrimaryColorColumnName)}");
 		WriteInfo($"Own columns: {schema.OwnColumnCount}");
 		WriteInfo($"Inherited columns: {schema.InheritedColumnCount}");
 		WriteInfo($"Indexes: {FormatNullableCount(schema.IndexesCount)}");
@@ -730,7 +872,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				effectiveCultureName),
 			RequirementType = MapRequirementType(options.Required),
 			Indexed = options.Indexed ?? false,
-			IsValueCloneable = options.Cloneable ?? false,
 			IsTrackChangesInDB = options.TrackChanges ?? false,
 			MultiLineText = options.MultilineText ?? false,
 			LocalizableText = options.LocalizableText ?? false,
@@ -761,6 +902,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 
 		ApplyDefaultValue(column, options, preserveWhenUnspecified: false, options);
+		column.IsValueCloneable = EntitySchemaDesignerSupport.ResolveNewColumnCloneable(options.Cloneable, column.DefValue);
 		ApplyUsageType(column, options);
 
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
@@ -972,9 +1114,15 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		List<EntitySchemaColumnDto> ownColumns = schema.Columns?.ToList() ?? [];
 		ownColumns.RemoveAll(item => item.UId == column.UId);
 		schema.Columns = ownColumns;
+		bool wasPrimaryColumn = schema.PrimaryColumn?.UId == column.UId;
 		List<EntitySchemaColumnDto> remainingColumns = GetAllColumns(schema);
 		schema.PrimaryColumn = ReplaceReferencedColumn(schema.PrimaryColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsGuidType()), requiredReferenceName: "Primary column");
+		EntitySchemaColumnDto newKey = ownColumns.Find(item => item.UId == schema.PrimaryColumn?.UId);
+		if (wasPrimaryColumn && newKey != null) {
+			// An ordinary column that becomes the key stops being copied, as in an object created with that key.
+			newKey.IsValueCloneable = false;
+		}
 		schema.PrimaryDisplayColumn = ReplaceReferencedColumn(schema.PrimaryDisplayColumn, column,
 			remainingColumns.FirstOrDefault(item => item.IsTextType()));
 		schema.PrimaryImageColumn = ReplaceReferencedColumn(schema.PrimaryImageColumn, column, null);
@@ -1133,6 +1281,23 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 
 		throw new EntitySchemaDesignerException(
 			$"Column '{columnName}' was not found in schema '{schema.Name}'.");
+	}
+
+	/// <summary>
+	/// Resolves the requested color column (own, then inherited) and refuses a column whose type is not
+	/// <c>Color</c>. The platform colors records only from a <c>Color</c>-typed column; a text column that merely
+	/// holds hex codes (out-of-the-box lookups such as <c>CaseStatus</c> and <c>ActivityCategory</c> have a text
+	/// column NAMED <c>Color</c>) would be saved without complaint and color nothing.
+	/// </summary>
+	private EntitySchemaColumnDto ResolveColorColumn(EntityDesignSchemaDto schema, string columnName) {
+		(EntitySchemaColumnDto column, _) = FindColumnForRead(schema, columnName);
+		if (column.DataValueType != EntitySchemaDesignerSupport.SupportedDataValueTypes["color"]) {
+			throw new EntitySchemaDesignerException(
+				$"Column '{column.Name}' of schema '{schema.Name}' is of type " +
+				$"'{EntitySchemaDesignerSupport.GetFriendlyTypeName(column.DataValueType)}', not 'Color'. " +
+				"The color column must be of type Color; add one with modify-entity-schema-column (type Color) first.");
+		}
+		return column;
 	}
 
 	private (EntitySchemaColumnDto Column, string Source) FindColumnForRead(EntityDesignSchemaDto schema, string columnName) {
@@ -1365,7 +1530,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 				throw new NonJsonServiceResponseException(
 					BuildSchemaUnavailableMessage(schemaName, packageName, resolution,
 						SummariseTransportFailure(nonJsonException), diagnosis),
-					nonJsonException);
+					nonJsonException) {
+					LeavesOutcomeUnknown = nonJsonException.LeavesOutcomeUnknown
+				};
 			}
 		}
 		// The same enriched text on the OTHER "unavailable" shape: a well-formed envelope whose schema is null.
@@ -1780,8 +1947,12 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		if (expectedCaption == null) {
 			return;
 		}
-		string actualCaption = EntitySchemaDesignerSupport.GetLocalizableValue(
-			reloadedColumn.Caption, effectiveCultureName);
+		// A stored entry of the written culture is compared even when blank: falling back to en-US would hide a
+		// caption that was not saved.
+		LocalizableStringDto writtenEntry = EntitySchemaDesignerSupport.FindCulture(reloadedColumn.Caption, effectiveCultureName);
+		string actualCaption = writtenEntry is not null
+			? writtenEntry.Value
+			: EntitySchemaDesignerSupport.GetLocalizableValue(reloadedColumn.Caption, effectiveCultureName);
 		if (!string.Equals(actualCaption, expectedCaption, StringComparison.Ordinal)) {
 			throw new EntitySchemaDesignerException(
 				$"Caption override for inherited column '{options.ColumnName}' was not persisted " +

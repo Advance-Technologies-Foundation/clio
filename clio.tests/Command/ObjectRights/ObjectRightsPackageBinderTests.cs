@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ObjectRights;
 using Clio.Common;
+using Clio.Package;
 using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
@@ -344,6 +345,142 @@ public class ObjectRightsPackageBinderTests {
 		// Assert
 		result.Status.Should().Be(ObjectRightsBindingStatus.Failed, because: "the save was rejected");
 		result.Error.Should().Contain("SaveSchema failed", because: "the reason reaches the caller");
+	}
+
+	private const string ErrorPage = "<html><body>504 Gateway Time-out</body></html>";
+
+	// The binder over the real writer: only the HTTP answer to the binding write is made up.
+	private ObjectRightsPackageBinder BinderAnswered(int status, string body) {
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		client.ExecutePostRequest(default, default, default, default, default).ReturnsForAnyArgs(call =>
+			_client.ExecutePostRequest(call.ArgAt<string>(0), call.ArgAt<string>(1), call.ArgAt<int>(2),
+				call.ArgAt<int>(3), call.ArgAt<int>(4)));
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(status, body));
+		IServiceUrlBuilder urlBuilder = Substitute.For<IServiceUrlBuilder>();
+		urlBuilder.Build(Arg.Any<ServiceUrlBuilder.KnownRoute>()).Returns("http://host/0/other");
+		urlBuilder.Build(ServiceUrlBuilder.KnownRoute.Select).Returns(SelectUrl);
+		IDataBindingSchemaClient schemaClient = Substitute.For<IDataBindingSchemaClient>();
+		schemaClient.Fetch(ObjectRightsPackageBinder.RightsSchema).Returns(new DataBindingSchema(Guid.NewGuid(),
+			ObjectRightsPackageBinder.RightsSchema, Guid.NewGuid(), ObjectRightsPackageBinder.BoundColumns
+				.Select(name => new DataBindingSchemaColumn(Guid.NewGuid(), name, 0, null)).ToList()));
+		return new ObjectRightsPackageBinder(client, urlBuilder, new PackageDataBindingWriter(client, urlBuilder,
+			_resolver, schemaClient, Substitute.For<IFileDesignModeStateReader>(), Substitute.For<ILogger>()), _resolver);
+	}
+
+	[TestCase(504, ErrorPage, false)]
+	[TestCase(504, ErrorPage, true)]
+	[TestCase(502, "", false)]
+	[TestCase(502, "", true)]
+	[TestCase(500, """{"Message":"An error has occurred."}""", false)]
+	[TestCase(500, """{"Message":"An error has occurred."}""", true)]
+	[TestCase(403, ErrorPage, false)]
+	[TestCase(200, ErrorPage, false)]
+	[TestCase(200, "1", false)]
+	[TestCase(200, """{"success":"maybe"}""", false)]
+	[Description("A save or a delete of the binding answered without a verdict of the service (a gateway's page, an empty error, JSON without success) is not reported as a failure: the site may have carried it out.")]
+	public void Bind_ShouldReturnUnconfirmed_WhenTheAnswerCarriesNoVerdict(int status, string body, bool delete) {
+		// Arrange
+		if (delete) {
+			StoredRows();
+			Bindings((OtherBindingUId, "SysEntitySchemaOperationRight_UsrFoo", "UsrApp"));
+		}
+
+		// Act
+		ObjectRightsBindingResult result = BinderAnswered(status, body).Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Unconfirmed, because: "nothing says what the site did");
+		result.Error.Should().Contain(delete ? "DeletePackageSchemaDataRequest" : "SaveSchema",
+			because: "the write itself got the answer");
+	}
+
+	[TestCase(200, """{"success":false,"errorInfo":{"message":"Access denied"}}""", false)]
+	[TestCase(500, """{"success":false,"errorInfo":{"message":"Access denied"}}""", true)]
+	[TestCase(413, "", false)]
+	[Description("A refusal of the service, and a request refused for its shape before any processing, are failures: the binding was not written.")]
+	public void Bind_ShouldReturnFailure_WhenTheAnswerIsAVerdict(int status, string body, bool delete) {
+		// Arrange
+		if (delete) {
+			StoredRows();
+			Bindings((OtherBindingUId, "SysEntitySchemaOperationRight_UsrFoo", "UsrApp"));
+		}
+
+		// Act
+		ObjectRightsBindingResult result = BinderAnswered(status, body).Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Failed, because: "the site refused the write");
+		result.Error.Should().Contain(delete ? "DeletePackageSchemaDataRequest" : "SaveSchema",
+			because: "the write itself was refused, not a read before it");
+	}
+
+	[Test]
+	[Description("A binding made by hand that cannot be read refuses the call and is named with its package: that is what a user needs to repair or delete it.")]
+	public void ResolveTarget_ShouldNameTheBinding_WhenItsRowsCannotBeRead() {
+		// Arrange
+		Bindings((OtherBindingUId, "UsrHandMadeRights", "UsrOther"));
+		_writer.FetchBoundRows(OtherBindingUId, Arg.Any<CreatioRequestOptions>())
+			.Returns(_ => throw new InvalidOperationException("GetBoundSchemaData failed"));
+
+		// Act
+		ObjectRightsBindingTarget target = _binder.ResolveTarget("UsrFoo", SchemaUId, null, null);
+
+		// Assert
+		target.Refused.Should().BeTrue(because: "the binding may hold the object's rows");
+		target.Refusal.Should().Contain("'UsrHandMadeRights'", because: "the binding is named")
+			.And.Contain("'UsrOther'", because: "its package is named")
+			.And.Contain("GetBoundSchemaData failed", because: "the reason reaches the caller");
+	}
+
+	[Test]
+	[Description("A binding write that got no answer is not reported as a failure: the binding may hold the rows.")]
+	public void Bind_ShouldReturnUnconfirmed_WhenTheSaveGotNoAnswer() {
+		// Arrange
+		_writer.When(w => w.SaveBinding(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
+				Arg.Any<DataBindingColumnPolicy>()))
+			.Do(_ => throw new TimeoutException("late"));
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Unconfirmed, because: "the site may have saved it");
+	}
+
+	[TestCase(false, ObjectRightsBindingStatus.Failed, TestName = "Bind_ShouldReturnFailure_WhenAReadInsideTheSaveGetsAPage")]
+	[TestCase(true, ObjectRightsBindingStatus.Unconfirmed, TestName = "Bind_ShouldReturnUnconfirmed_WhenTheWriteGetsAPage")]
+	[Description("GH-2121 review: an error page on the read the save makes first settles that nothing was written; only a page that answered the write leaves it unconfirmed.")]
+	public void Bind_ShouldTellAReadPageFromAWritePage(bool answeredTheWrite, ObjectRightsBindingStatus expected) {
+		// Arrange
+		_writer.When(w => w.SaveBinding(Arg.Any<PackageRef>(), Arg.Any<string>(), Arg.Any<string>(),
+				Arg.Any<DataBindingDbSchema>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<Guid?>(),
+				Arg.Any<DataBindingColumnPolicy>()))
+			// A read raises the exception as it is; only a raiser that knows the page answered a write marks it.
+			.Do(_ => throw (answeredTheWrite
+				? new NonJsonServiceResponseException("an HTML page instead of JSON") { LeavesOutcomeUnknown = true }
+				: new NonJsonServiceResponseException("an HTML page instead of JSON")));
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(expected, because: "only a write can have been applied");
+	}
+
+	[Test]
+	[Description("A timeout before the write was sent is a failure: the binding was not touched.")]
+	public void Bind_ShouldReturnFailure_WhenAReadBeforeTheSaveTimesOut() {
+		// Arrange
+		_writer.FindBinding(AppPackageUId, Arg.Any<string>()).Returns(_ => throw new TimeoutException("late"));
+
+		// Act
+		ObjectRightsBindingResult result = _binder.Bind(Target(), "UsrFoo", SchemaUId);
+
+		// Assert
+		result.Status.Should().Be(ObjectRightsBindingStatus.Failed, because: "nothing was sent");
 	}
 
 	[Test]

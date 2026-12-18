@@ -133,6 +133,42 @@ public sealed class PageBaselineGuardTests {
 	}
 
 	[Test]
+	[Description("ENG-108457 review: on the selector-free path an absence baseline carries the design package get-page recorded, in canonical form, so a require-checksum save can refuse a different destination.")]
+	public void TryArm_ShouldCarryTheRecordedDesignPackage_WhenTheBaselineRecordedNoEditableSchema() {
+		// Arrange
+		AddMetaWithBaseline("dev", null, editableExists: false,
+			designPackageUId: "{0F3C1D2E-AAAA-BBBB-CCCC-1234567890AB}");
+		PageUpdateOptions options = CreateOptions("dev");
+
+		// Act
+		(_, bool armed, _) = _guard.TryArm(options, OutputDirectory);
+
+		// Assert
+		armed.Should().BeTrue(because: "an absence baseline for the same environment arms the check");
+		options.ExpectedSchemaAbsent.Should().BeTrue(because: "the baseline recorded no editable schema");
+		options.ExpectedSchemaAbsentDesignPackageUId.Should().Be("0f3c1d2e-aaaa-bbbb-cccc-1234567890ab",
+			because: "the absence marker must be bound to the package it was recorded for");
+	}
+
+	[Test]
+	[Description("ENG-108457 review: an absence baseline whose recorded design package is missing or not a GUID carries no package, so a require-checksum save refuses it instead of trusting it for any destination.")]
+	[TestCase(null)]
+	[TestCase("not-a-guid")]
+	public void TryArm_ShouldCarryNoDesignPackage_WhenTheRecordedDesignPackageIsNotAGuid(string recorded) {
+		// Arrange
+		AddMetaWithBaseline("dev", null, editableExists: false, designPackageUId: recorded);
+		PageUpdateOptions options = CreateOptions("dev");
+
+		// Act
+		_guard.TryArm(options, OutputDirectory);
+
+		// Assert
+		options.ExpectedSchemaAbsent.Should().BeTrue(because: "the default path still arms the absence marker");
+		options.ExpectedSchemaAbsentDesignPackageUId.Should().BeNull(
+			because: "only a recorded GUID can bind the absence marker to a package");
+	}
+
+	[Test]
 	[Description("TryArm must NOT arm when the baseline was captured against a different environment.")]
 	public void TryArm_ShouldNotArm_WhenBaselineEnvironmentDiffers() {
 		// Arrange
@@ -1254,6 +1290,45 @@ public sealed class PageBaselineGuardTests {
 		// Assert
 		warning.Should().Contain("did not run", because: "the selector save is unchecked");
 		failedSaveWarning.Should().BeNull(because: "the did-not-run warning was the only one, and no write proceeded");
+	}
+
+	[Test]
+	[Description("ENG-109662: a guarded create (parent-*) with no baseline is checked against the replaced layer, so it gets no did-not-run warning.")]
+	public void TryArm_ShouldNotWarnDidNotRun_ForAGuardedCreate() {
+		// Arrange
+		PageUpdateOptions options = CreateOptions("dev");
+		options.TargetPackageUId = "99999999-8888-7777-6666-555555555555";
+		options.ParentSchemaUId = SchemaUId;
+		options.ParentPackageName = "CrtBase";
+		options.ParentChecksum = "parent-sum";
+
+		// Act
+		(_, _, string warning) = _guard.TryArm(options, OutputDirectory);
+
+		// Assert
+		warning.Should().BeNull(because: "the guarded create is not unchecked: its parent check governs the save");
+	}
+
+	[Test]
+	[Description("ENG-109662: a successful guarded create into another target than the get-page baseline describes must not be reported as NOT checked.")]
+	public void ForSaveOutcome_ShouldNotReportAGuardedCreateAsUnchecked_WhenTheBaselineDescribesAnotherTarget() {
+		// Arrange
+		AddMetaWithBaseline("dev", "abc");
+		PageUpdateOptions options = CreateOptions("dev");
+		options.TargetPackageUId = "99999999-8888-7777-6666-555555555555";
+		options.ParentSchemaUId = SchemaUId;
+		options.ParentPackageName = "CrtBase";
+		options.ParentChecksum = "parent-sum";
+		(_, _, string warning) = _guard.TryArm(options, OutputDirectory);
+		options.ConflictCheckApplied = true;
+		options.ResolvedWriteTarget = "a new replacing schema";
+
+		// Act
+		string outcome = PageBaselineGuard.ForSaveOutcome(warning, options, saveSucceeded: true);
+
+		// Assert
+		(outcome ?? string.Empty).Should().NotContain("NOT checked",
+			because: "the save was checked against the replaced layer (conflictGuarantee parent-checked)");
 	}
 
 	[Test]

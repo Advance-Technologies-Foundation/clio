@@ -26,6 +26,28 @@ DESCRIPTION
     By default clio creates web and mobile pages. Set --with-mobile-pages false
     when the new section must stay web-only.
 
+    Creatio always creates the section, its pages and its data bindings in the
+    application's CURRENT package, which is not necessarily its primary
+    package: an editable package linked as current, else the single editable
+    primary package, else the single editable package; with no editable
+    package the platform creates a new one. The output reports the package the
+    section landed in (read from its SysModuleEntity_<Code> data binding).
+    If the binding cannot be found, the command succeeds with a warning and
+    reports the predicted package when available. Otherwise the package
+    fields are empty and entity and page readback is omitted. The command
+    also warns when Creatio created a new package. Applications without a
+    primary package are supported.
+
+    To require a package, pass --package-name. clio predicts the package the
+    platform will use without changing anything; when that is not the named
+    package, or the outcome cannot be predicted (several editable candidates,
+    or a new package would be created), the command refuses before any change
+    and names the package the platform would use. clio never changes the
+    application's current package: make the package current in the
+    Application Hub first. clio checks the prediction again just before the
+    insert. Creatio chooses the package server-side, so a later switch can
+    still result in a landing-package warning.
+
     After the section is created, clio clears the menu cache (module
     structure, workplaces, sections) of its own Creatio session, so the new
     section appears in the menu that session reads without clearing Redis.
@@ -88,6 +110,10 @@ OPTIONS
                                      localized server-side under the user's
                                      profile.
 
+    --package-name                   Package the section must land in.
+                                     Refused before any change when it is not
+                                     the application's current package.
+
     --Environment            -e      Environment name. Required.
 
 EXAMPLE
@@ -99,6 +125,9 @@ EXAMPLE
 
     clio create-app-section --application-code UsrSalesApp --caption "Visits" --with-mobile-pages false -e dev
         create a web-only section and let clio choose icon metadata automatically
+
+    clio create-app-section --application-code Packages --caption "Orders" --package-name UsrOrders -e dev
+        create a section only if UsrOrders is the package Creatio will use; refuse otherwise
 
 TIMEOUT AND FAILURE DIAGNOSTICS
     The section insert runs under a finite budget of 90 seconds. The default is
@@ -173,6 +202,13 @@ TROUBLESHOOTING
         environment. Object names are case-sensitive. Verify the name, or
         omit --entity-schema-name to create a new object. clio checks this
         before creating the section.
+
+    "... cannot be created in package ..."
+        --package-name named a package that is not the application's current
+        package (or the platform would pick among several packages, or create
+        a new one). Nothing was created. Make the package current in the
+        Application Hub, or omit --package-name to accept the package named in
+        the message.
 
     "Section code ... is invalid ..."
         The value passed via --code is not a Latin identifier. Section codes

@@ -27,6 +27,8 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 	// A form page every Creatio product ships (CrtUIv2, Studio included); add mode needs no record, so the read-only check changes nothing.
 	private const string TaskFormPage = "Tasks_FormPage";
 
+	private const string TaskListPage = "Tasks_ListPage";
+
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
 	[Description("page-smoke is discoverable through the get-tool-contract index and advertised as destructive, because its click can delete or change records.")]
@@ -63,8 +65,53 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		response.GetProperty("success").GetBoolean().Should().BeFalse(because: "the page name is not a schema name");
-		response.GetProperty("error").GetString().Should().Contain("page must be a Freedom UI form page schema name",
+		response.GetProperty("error").GetString().Should().Contain("page must be a Freedom UI page schema name",
 			because: "the refusal names the rule");
+	}
+
+	[Test]
+	[Category("McpE2E.NoEnvironment")]
+	[Description("An explicit list mode with a record id is refused through clio-run before any environment or browser is touched, because a list page takes no record.")]
+	[AllureTag(ToolName)]
+	[AllureName("page-smoke refuses a record with an explicit list mode")]
+	public async Task PageSmoke_Should_Refuse_A_Record_With_An_Explicit_List_Mode() {
+		// Arrange
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+
+		// Act
+		JsonElement response = await RunAsync(arrange, new Dictionary<string, object?> {
+			["environment-name"] = "no-such-environment",
+			["page"] = TaskListPage,
+			["mode"] = "list",
+			["record-id"] = "00000000-0000-0000-0000-000000000001"
+		});
+
+		// Assert
+		response.GetProperty("success").GetBoolean().Should().BeFalse(because: "a list page takes no record");
+		response.GetProperty("error").GetString().Should().Contain("record-id applies only to a form page",
+			because: "the refusal names the rule");
+	}
+
+	[Test]
+	[Category("McpE2E.NoEnvironment")]
+	[Description("A mode other than form or list is refused through clio-run before any environment or browser is touched, so a typo never opens the wrong route.")]
+	[AllureTag(ToolName)]
+	[AllureName("page-smoke refuses an unknown mode")]
+	public async Task PageSmoke_Should_Refuse_An_Unknown_Mode() {
+		// Arrange
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+
+		// Act
+		JsonElement response = await RunAsync(arrange, new Dictionary<string, object?> {
+			["environment-name"] = "no-such-environment",
+			["page"] = TaskFormPage,
+			["mode"] = "grid"
+		});
+
+		// Assert
+		response.GetProperty("success").GetBoolean().Should().BeFalse(because: "grid is not a page kind");
+		response.GetProperty("error").GetString().Should().Contain("mode must be form or list.",
+			because: "the refusal names the two page kinds");
 	}
 
 	// A page with the Freedom UI DOM contract page-smoke reads (crt-root, the page outlet, named crt-* controls, a hidden
@@ -156,7 +203,7 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
-	[Description("ENG-103287: with no browser decision, page-smoke (in a worker, through clio-run) refuses with browser-consent-required and the question with its choices, without touching the environment; the user's 'no' is then remembered across calls.")]
+	[Description("ENG-103287: with no browser decision, page-smoke (in a worker, through clio-run) refuses with browser-consent-required and the question with its choices, before any browser starts (with no mode given, the page kind is looked up first); the user's 'no' is then remembered across calls.")]
 	[AllureTag(ToolName)]
 	[AllureName("page-smoke asks before it uses or downloads a browser, and remembers no")]
 	public async Task PageSmoke_Should_Ask_For_A_Browser_And_Remember_No() {
@@ -271,6 +318,38 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 			because: "console errors are always answered");
 		response.ToString().Should().NotContain("BPMCSRF", because: "no cookie reaches the reply");
 		response.ToString().Length.Should().BeLessThan(20_000, because: "the reply stays under the spill line");
+	}
+
+	[Test]
+	[Category("McpE2E.Sandbox")]
+	[Description("A Freedom UI list page opens on its section route with mode list and no record, reports ready with its buttons, and names the mode it used.")]
+	[AllureTag(ToolName)]
+	[AllureName("page-smoke reads a Freedom UI list page")]
+	public async Task PageSmoke_Should_Read_A_List_Page() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ReachableSandboxEnvironment.ResolveConfiguredOrIgnoreAsync(settings,
+			"page-smoke MCP E2E requires the configured sandbox environment to be set and reachable.");
+		await using ArrangeContext arrange = Arrange(TimeSpan.FromMinutes(5));
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = environmentName,
+			["page"] = TaskListPage,
+			["timeout"] = 45
+		};
+		await AnswerTheBrowserQuestionAsync(args, null, probe => RunAsync(arrange, probe));
+
+		// Act
+		JsonElement response = await RunAsync(arrange, args);
+
+		// Assert
+		response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
+		response.GetProperty("ready").GetBoolean().Should().BeTrue(because: "the list page reached the ready state");
+		response.GetProperty("mode").GetString().Should().Be("list", because: "the list page is opened as a list, and the reply says so");
+		response.GetProperty("url").GetString().Should().Be("/0/Shell/#Section/" + TaskListPage,
+			because: "a list page is opened on its section route");
+		response.GetProperty("buttons").GetArrayLength().Should().BeGreaterThan(0, because: "a list page has buttons");
+		response.ToString().Should().NotContain("BPMCSRF", because: "no cookie reaches the reply");
 	}
 
 	[Test]

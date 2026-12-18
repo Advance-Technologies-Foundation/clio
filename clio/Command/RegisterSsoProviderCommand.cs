@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Clio.Common;
 using CommandLine;
@@ -45,6 +46,34 @@ public class RegisterSsoProviderOptions : IdentityCommandOptions
 	[Option("logout-url", Required = false, HelpText = "End-session endpoint URL for single logout (must be https://)")]
 	public string LogoutUrl { get; set; }
 
+	/// <summary>
+	///     Turns on Just-In-Time provisioning of employees for the provider. Sent to the server only
+	///     when set; never sent as <c>false</c>, so the server default applies when omitted.
+	/// </summary>
+	[Option("use-jit", Required = false, Default = false,
+		HelpText = "Turn on Just-In-Time provisioning of employees (company users) for this provider: "
+			+ "a user who signs in through it is created or updated in Creatio without administrator approval. "
+			+ "When omitted the flag is not sent and the server default applies")]
+	public bool UseJit { get; set; }
+
+	/// <summary>
+	///     Turns on Just-In-Time provisioning of external (portal) users for the provider. Sent to the
+	///     server only when set; never sent as <c>false</c>, so the server default applies when omitted.
+	/// </summary>
+	[Option("ssp-use-jit", Required = false, Default = false,
+		HelpText = "Turn on Just-In-Time provisioning of external (portal) users for this provider: "
+			+ "a portal user who signs in through it is created or updated in Creatio without administrator approval. "
+			+ "When omitted the flag is not sent and the server default applies")]
+	public bool SspUseJit { get; set; }
+
+	/// <summary>
+	///     Command-line tokens that belong to no option. The command has no positional arguments, so
+	///     any token here is a mistake, most often a value written after a switch such as
+	///     <c>--use-jit false</c>.
+	/// </summary>
+	[Value(0, Hidden = true, Required = false)]
+	public IEnumerable<string> UnexpectedArguments { get; set; }
+
 }
 
 #endregion
@@ -77,6 +106,7 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 
 	/// <inheritdoc />
 	protected override string GetRequestData(RegisterSsoProviderOptions options) {
+		RejectUnexpectedArguments(options);
 		if (!string.IsNullOrEmpty(options.OidcClientSecret) && !string.IsNullOrEmpty(options.OidcClientSecretFile)) {
 			throw new InvalidOperationException(
 				"--oidc-client-secret and --oidc-client-secret-file are mutually exclusive.");
@@ -84,7 +114,7 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		string secret = ResolveClientSecret(options);
 		// Server contract is camelCase; only non-empty optional fields are sent so the server
 		// applies its own defaults (e.g. the standard discovery path) for omitted values.
-		Dictionary<string, string> payload = new() {
+		Dictionary<string, object> payload = new() {
 			["code"] = options.Code,
 			["name"] = options.Name,
 			["url"] = options.Url,
@@ -99,7 +129,42 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		if (!string.IsNullOrEmpty(options.LogoutUrl)) {
 			payload["logoutUrl"] = options.LogoutUrl;
 		}
+		// The JIT flags are sent only when switched on and never as false: an explicit false would
+		// override the default the server picks for the provider (for example for identity-v3), and
+		// leaving the fields out keeps a server that does not know them working.
+		if (options.UseJit) {
+			payload["useJit"] = true;
+		}
+		if (options.SspUseJit) {
+			payload["sspUseJit"] = true;
+		}
 		return JsonSerializer.Serialize(payload);
+	}
+
+	private static readonly HashSet<string> SwitchValueLiterals =
+		new(StringComparer.OrdinalIgnoreCase) { "true", "false", "0", "1", "yes", "no", "on", "off" };
+
+	// Without the catch-all the parser would drop a token after a switch, so "--use-jit false" would
+	// switch JIT on while the operator asked for off. Refusing the run is the only reading that cannot
+	// open provisioning by mistake.
+	private static void RejectUnexpectedArguments(RegisterSsoProviderOptions options) {
+		string[] unexpected = options.UnexpectedArguments?.ToArray() ?? [];
+		if (unexpected.Length == 0) {
+			return;
+		}
+		// Only on/off literals are echoed: any other stray token may be a piece of an unquoted secret,
+		// and the error goes to logs.
+		string[] shown = unexpected.Where(SwitchValueLiterals.Contains).Select(argument => $"'{argument}'").ToArray();
+		int hidden = unexpected.Length - shown.Length;
+		List<string> parts = [..shown];
+		if (hidden > 0) {
+			parts.Add($"{hidden} not shown");
+		}
+		throw new InvalidOperationException(
+			$"Unexpected argument(s) that belong to no option: {string.Join(", ", parts)}. "
+			+ "register-sso-provider takes no positional arguments, and its switches (such as --use-jit "
+			+ "and --ssp-use-jit) take no value: pass a switch to turn it on, omit it to keep the default. "
+			+ "The provider was NOT registered.");
 	}
 
 	/// <summary>
@@ -143,14 +208,8 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 			}
 			return;
 		}
-		// A successful registration returns a JSON object describing the provider.
 		if (IsJsonObject(response)) {
-			if (options.Format == IdentityOutputFormat.Json) {
-				Logger.WriteLine(IdentityOutput.Pretty(response));
-			}
-			else {
-				Logger.WriteInfo($"Registered SSO provider: {options.Code}");
-			}
+			ProceedObjectResponse(response, options);
 			return;
 		}
 		// Not a JSON object. A bare JSON string (e.g. "SsoProvider with Code 'x' already exists.") is a
@@ -170,6 +229,33 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
 	}
 
+	/// <summary>
+	///     Handles a JSON object response. A successful registration returns the provider: an object
+	///     with its id (id, code and name; the casing depends on the Creatio runtime). Any other
+	///     object is a refusal. A .NET Framework site, for example, answers a failed validation with
+	///     <c>{"Message":"OIDC discovery endpoint is not reachable."}</c>.
+	/// </summary>
+	private void ProceedObjectResponse(string response, RegisterSsoProviderOptions options) {
+		bool registered = DescribesProvider(response);
+		if (!registered) {
+			CommandSuccess = false;
+		}
+		if (options.Format == IdentityOutputFormat.Json) {
+			Logger.WriteLine(IdentityOutput.Pretty(response));
+			return;
+		}
+		if (registered) {
+			Logger.WriteInfo($"Registered SSO provider: {options.Code}");
+			return;
+		}
+		if (TryGetObjectMessage(response, out string refusal)) {
+			Logger.WriteError(refusal);
+			return;
+		}
+		Logger.WriteError("The server response does not describe a provider; the provider was NOT registered.");
+		Logger.WriteError($"Response (first 500 chars): {Truncate(response, 500)}");
+	}
+
 	private static bool IsJsonObject(string raw) {
 		try {
 			using JsonDocument document = JsonDocument.Parse(raw);
@@ -178,6 +264,41 @@ public class RegisterSsoProviderCommand : RemoteCommand<RegisterSsoProviderOptio
 		catch (JsonException) {
 			return false;
 		}
+	}
+
+	/// <summary>
+	///     Tells whether a JSON object is a registered provider: it has a non-empty <c>id</c>.
+	///     The name is matched without regard to case, because the casing depends on the Creatio runtime.
+	/// </summary>
+	private static bool DescribesProvider(string rawObject) {
+		using JsonDocument document = JsonDocument.Parse(rawObject);
+		foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+			if (!string.Equals(property.Name, "id", StringComparison.OrdinalIgnoreCase)) {
+				continue;
+			}
+			if (property.Value.ValueKind == JsonValueKind.String) {
+				return !string.IsNullOrWhiteSpace(property.Value.GetString());
+			}
+			return property.Value.ValueKind == JsonValueKind.Number;
+		}
+		return false;
+	}
+
+	/// <summary>
+	///     Reads the first non-empty string <c>message</c> of a JSON object, whatever its casing.
+	/// </summary>
+	private static bool TryGetObjectMessage(string rawObject, out string message) {
+		message = null;
+		using JsonDocument document = JsonDocument.Parse(rawObject);
+		foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+			if (string.Equals(property.Name, "message", StringComparison.OrdinalIgnoreCase)
+				&& property.Value.ValueKind == JsonValueKind.String
+				&& !string.IsNullOrWhiteSpace(property.Value.GetString())) {
+				message = property.Value.GetString();
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static bool TryGetJsonStringMessage(string raw, out string message) {

@@ -33,9 +33,11 @@ namespace Clio.Mcp.E2E;
 /// listed as a typo - describe -> modify keeps working (decision Q4 of the package spec). It echoes the BLOCK, not the
 /// whole element: clio's own pre-send check (<c>ProcessBlockKeyCheck</c>, ENG-103085) refuses element-level describe
 /// fields in an elementUpdate before anything is sent, so a whole-element echo never reaches the server.</para>
-/// <para>The written-elsewhere case sends a process parameter carrying a decoded binding (<c>sourceElement</c>) in a
-/// create descriptor's <c>parameters</c>, which the pre-send check does not walk, so the refusal it asserts is the
-/// server's.</para>
+/// <para>The two create cases (a flow's <c>lable</c>, a parameter carrying a decoded binding in <c>sourceElement</c>)
+/// are refused by clio's own pre-send check, which walks the whole create descriptor - top level, flows, parameters,
+/// mappings, usings - since create-business-process gained resolve-only: nothing reaches the server, and the
+/// refusal names the path and the key that was meant, as the server's did. The modify cases still assert the
+/// server's refusal.</para>
 /// <para><c>lable</c> on a flow and on a <c>setFlow</c> operation are the misspellings the ENG-95244 stand probe
 /// measured (the operation used to answer "1 operation(s) applied" and change nothing); <c>tpye</c> is the parameter
 /// case of the package's own unit tests. Every process a test builds is deleted in <c>finally</c>; a test whose
@@ -55,9 +57,10 @@ public sealed class ProcessRequestUnknownKeyE2ETests {
 	private const string MinimumPackageVersion = "1.6.6.136";
 	private const string Subject = "unknown request keys";
 	private const string Refused = "The request was refused and nothing was saved";
+	private const string NothingSent = "Nothing was sent";
 
 	[Test]
-	[Description("Over the real MCP path, a create descriptor carrying flows[0].lable is refused by CrtProcessBuilder with the path and 'label', and no process is created: describe cannot find it afterwards.")]
+	[Description("Over the real MCP path, a create descriptor carrying flows[0].lable is refused by clio before sending, with the path and 'label', and no process is created: describe cannot find it afterwards.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process is refused for an undeclared descriptor key and creates nothing")]
 	public async Task CreateBusinessProcess_Should_BeRefused_WhenADescriptorCarriesAnUndeclaredKey() {
@@ -76,9 +79,9 @@ public sealed class ProcessRequestUnknownKeyE2ETests {
 
 			// Assert
 			string output = OutputOf(execution);
-			execution.ExitCode.Should().Be(1, because: "the server refuses a request with an undeclared key");
-			output.Should().Contain(Refused, because: "the caller must learn that nothing happened");
-			output.Should().Contain("flows[0].lable - did you mean 'label'?",
+			execution.ExitCode.Should().Be(1, because: "clio refuses a request with an undeclared key before sending");
+			output.Should().Contain(NothingSent, because: "the caller must learn that nothing happened");
+			output.Should().Contain("'flows[0].lable' is not a key of the 'flows' block - did you mean 'label'?",
 				because: "the refusal names the path and the key that was meant");
 			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
 				because: "a refused build creates no process at all");
@@ -88,7 +91,7 @@ public sealed class ProcessRequestUnknownKeyE2ETests {
 	}
 
 	[Test]
-	[Description("Over the real MCP path, a create descriptor whose process parameter carries a decoded binding (sourceElement + sourceElementParameter, what describe reports) is refused by CrtProcessBuilder with the pointer to a mapping on targetProcessParameter - a field a write takes elsewhere is refused when it carries a value, not saved without it - and no process is created.")]
+	[Description("Over the real MCP path, a create descriptor whose process parameter carries a decoded binding (sourceElement + sourceElementParameter, what describe reports) is refused by clio before sending, with the pointer to a mapping on targetProcessParameter - a field a write takes elsewhere is refused when it carries a value, not saved without it - and no process is created.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process is refused for a parameter binding sent where a write does not take it")]
 	public async Task CreateBusinessProcess_Should_BeRefusedWithAPointer_WhenAParameterCarriesABinding() {
@@ -108,7 +111,7 @@ public sealed class ProcessRequestUnknownKeyE2ETests {
 			// Assert
 			string output = OutputOf(execution);
 			execution.ExitCode.Should().Be(1, because: "the binding would be dropped from the saved parameter");
-			output.Should().Contain(Refused, because: "the caller must learn that nothing happened");
+			output.Should().Contain(NothingSent, because: "the caller must learn that nothing happened");
 			output.Should().Contain("targetProcessParameter",
 				because: "the refusal says the binding is written as a mapping on the parameter");
 			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.IO;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Clio.Common;
 using ModelContextProtocol.Server;
@@ -32,22 +34,29 @@ public class CreateDataBindingTool(
 		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
-	[Description("Creates or regenerates a package data binding from a built-in template or a runtime entity schema.")]
+	[Description("Creates or regenerates a package data binding from a built-in template or a runtime entity schema, or with from-environment writes one existing DB binding to disk exactly as the platform package export does. Without values (template mode) a column of a type a binding cannot carry is skipped with a warning; a binary column (Binary, File) takes its type from the designer schema and its value as base64 or a workspace file.")]
 	public CommandExecutionResult CreateDataBinding(
 		[Description("create-data-binding parameters")]
 		[Required]
 		CreateDataBindingArgs args) {
+		string? aliasError = McpToolArgumentSupport.BuildLegacyAliasError(
+			args.ExtensionData, McpToolArgumentSupport.EnvironmentNameAliases, ".", CreateDataBindingArgs.ValidArguments);
+		if (!string.IsNullOrWhiteSpace(aliasError)) {
+			return CommandExecutionResult.FromValidationError(aliasError);
+		}
 		CreateDataBindingOptions options = new() {
 			Environment = args.EnvironmentName,
 			PackageName = args.PackageName,
-			SchemaName = args.SchemaName,
+			SchemaName = args.SchemaName ?? string.Empty,
 			BindingName = args.BindingName,
 			InstallType = args.InstallType ?? 0,
 			ValuesJson = args.ValuesJson,
 			LocalizationsJson = args.LocalizationsJson,
+			FromEnvironment = args.FromEnvironment ?? false,
+			ForceUpdateColumns = ForceUpdateColumnsArgument.ToOption(args.ForceUpdateColumns),
 			WorkspacePath = DataBindingToolPathValidator.ValidateWorkspacePath(args.WorkspacePath)
 		};
-		return templateCatalog.HasTemplate(args.SchemaName)
+		return !options.FromEnvironment && templateCatalog.HasTemplate(options.SchemaName)
 			? InternalExecute(options)
 			: InternalExecute<CreateDataBindingCommand>(options);
 	}
@@ -162,15 +171,14 @@ public sealed record CreateDataBindingArgs(
 	[property: Required]
 	string PackageName,
 
-	[property: JsonPropertyName("schema-name")]
-	[property: Description("Entity schema name used to build the binding descriptor. The built-in offline template currently includes SysSettings.")]
-	[property: Required]
-	string SchemaName,
-
 	[property: JsonPropertyName("workspace-path")]
 	[property: Description("Absolute workspace root containing .clio/workspaceSettings.json, not the package directory. The package is resolved under packages/<package-name> beneath that root.")]
 	[property: Required]
 	string WorkspacePath,
+
+	[property: JsonPropertyName("schema-name")]
+	[property: Description("Entity schema name used to build the binding descriptor. The built-in offline template currently includes SysSettings. Required unless from-environment is true; with it, it must match the binding's schema.")]
+	string? SchemaName = null,
 
 	[property: JsonPropertyName("binding-name")]
 	[property: Description("Optional binding folder name; defaults to <schema>. A plain folder name under the package Data folder, without path separators or '..'")]
@@ -181,16 +189,32 @@ public sealed record CreateDataBindingArgs(
 	int? InstallType = null,
 
 	[property: JsonPropertyName("values")]
-	[property: Description("Optional JSON object keyed by column name for the initial row. If the GUID primary key is omitted or null, create-data-binding generates it automatically. For lookup and image-reference columns, pass either a scalar value or an object like {\"value\":\"...\",\"displayValue\":\"...\"}; if displayValue is omitted, create-data-binding resolves it from Creatio when runtime lookup data is available. For image-content columns, pass either an existing base64 string or a local file path inside the workspace and clio will encode that file; a path outside the workspace or through a symbolic link is refused.")]
+	[property: Description("Optional JSON object keyed by column name for the initial row. If the GUID primary key is omitted or null, create-data-binding generates it automatically. For lookup and image-reference columns, pass either a scalar value or an object like {\"value\":\"...\",\"displayValue\":\"...\"}; if displayValue is omitted, create-data-binding resolves it from Creatio when runtime lookup data is available. For image-content and binary (Binary, File) columns, pass either an existing base64 string or a local file path inside the workspace and clio will encode that file; a path outside the workspace, through a symbolic link, or to a missing file is refused.")]
 	string? ValuesJson = null,
 
 	[property: JsonPropertyName("localizations")]
 	[property: Description("Optional JSON object keyed by culture name (for example en-US) then column name. Columns may appear only here; they are included in the descriptor without inventing base values. Input validation failures preserve existing binding files.")]
 	string? LocalizationsJson = null,
 	[property: JsonPropertyName("environment-name")]
-	[property: Description("Optional Creatio environment name used only when the schema is not covered by a built-in offline template")]
-	string? EnvironmentName = null
-);
+	[property: Description("Optional Creatio environment name used only when the schema is not covered by a built-in offline template, and required with from-environment")]
+	string? EnvironmentName = null,
+
+	[property: JsonPropertyName("from-environment")]
+	[property: Description("When true, writes the existing DB binding binding-name of package-name from environment-name to disk exactly as the platform package export does: the DB binding UId, its columns, its stored rows and every culture's Localization file. Replaces only that binding folder, unlike pkg-to-file-system, which exports the whole environment. Cannot be combined with values or localizations.")]
+	bool? FromEnvironment = null,
+
+	[property: JsonPropertyName("force-update-columns")]
+	[property: Description(ForceUpdateColumnsArgument.Description + " The stored marks are those of the existing "
+		+ "descriptor.json. Cannot be combined with from-environment.")]
+	IReadOnlyList<string>? ForceUpdateColumns = null
+) {
+	internal const string ValidArguments = "Valid: package-name, workspace-path, schema-name, binding-name, install-type, "
+		+ "values, localizations, environment-name, from-environment, force-update-columns.";
+
+	/// <summary>Arguments the call named that the tool does not declare; refused with a rename hint.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>add-data-binding-row</c> MCP tool.

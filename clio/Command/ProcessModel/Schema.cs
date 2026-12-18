@@ -333,6 +333,21 @@ public class FlowElement{
 
 	[JsonPropertyName("schemaUId")]
 	public Guid? SchemaUId { get; set; }
+
+	/// <summary>
+	/// A Formula element's formula, stored on the element itself rather than in a parameter (measured on a Formula
+	/// element built by create-business-process). Kept as raw JSON so an element whose <c>body</c> is not a string
+	/// cannot fail the whole schema read.
+	/// </summary>
+	[JsonPropertyName("body")]
+	public JsonElement? Body { get; set; }
+
+	/// <summary>
+	/// The elements nested in this one: an event sub-process (and an embedded sub-process) keeps its own flow
+	/// elements, and the schema serializes them here rather than in the top-level list.
+	/// </summary>
+	[JsonPropertyName("flowElements")]
+	public List<FlowElement>? FlowElements { get; set; }
 }
 
 public class FlowElementParameter{
@@ -469,6 +484,12 @@ public static class DataValueTypeMap{
 		{} when dataValueTypeUId == Float4DataValueTypeUId => typeof(float),
 		{} when dataValueTypeUId == Float8DataValueTypeUId => typeof(float),
 		{} when dataValueTypeUId == MoneyDataValueTypeUId => typeof(decimal),
+		//Plain decimal, not float: the data-binding value converter matches typeof(decimal) exactly, and the
+		//platform keeps these as decimal columns. They resolved to object before.
+		{} when dataValueTypeUId == Float0DataValueTypeUId => typeof(decimal),
+		{} when dataValueTypeUId == Money0DataValueTypeUId => typeof(decimal),
+		{} when dataValueTypeUId == Money1DataValueTypeUId => typeof(decimal),
+		{} when dataValueTypeUId == Money3DataValueTypeUId => typeof(decimal),
 		{} when dataValueTypeUId == LookupDataValueTypeUId => typeof(Guid),
 		{} when dataValueTypeUId == GuidDataValueTypeUId => typeof(Guid),
 		{} when dataValueTypeUId == DateDataValueTypeUId => typeof(DateOnly),
@@ -481,9 +502,15 @@ public static class DataValueTypeMap{
 	/// <summary>
 	/// Resolves a Creatio runtime <c>dataValueType</c> integer to the corresponding data-value-type identifier.
 	/// </summary>
+	/// <remarks>
+	/// The numbers follow the platform's <c>Terrasoft.Core.Entities.Filters.DataValueType</c> enum. Runtime 13 (Blob)
+	/// cannot tell a File column from a Binary one, so it maps to Binary here; a caller that knows better (the
+	/// designer schema, or the type a binding already stores) supplies the File identifier itself.
+	/// </remarks>
 	/// <param name="runtimeDataValueType">The Creatio runtime data-value-type integer.</param>
 	/// <returns>The corresponding data-value-type unique identifier.</returns>
-	/// <exception cref="InvalidOperationException">Thrown when the runtime data-value type is not supported.</exception>
+	/// <exception cref="InvalidOperationException">Thrown when the runtime data-value type is not supported; the
+	/// message names the reason for the types a binding refuses on purpose.</exception>
 	public static Guid FromRuntimeValueType(int runtimeDataValueType) => runtimeDataValueType switch {
 		0 => GuidDataValueTypeUId,
 		1 => TextDataValueTypeUId,
@@ -495,30 +522,53 @@ public static class DataValueTypeMap{
 		9 => TimeDataValueTypeUId,
 		10 => LookupDataValueTypeUId,
 		12 => BooleanDataValueTypeUId,
+		13 => BinaryDataValueTypeUId,
+		14 => ImageContentDataValueTypeUId,
+		16 => ImageReferenceDataValueTypeUId,
 		18 => ColorDataValueTypeUId,
-		13 => ImageContentDataValueTypeUId,
-		14 => ImageReferenceDataValueTypeUId,
-		26 => LongTextDataValueTypeUId,
 		27 => ShortTextDataValueTypeUId,
 		28 => MediumTextDataValueTypeUId,
 		29 => MaxSizeTextDataValueTypeUId,
 		30 => LongTextDataValueTypeUId,
-		43 => RichTextDataValueTypeUId,
-		31 => SecureTextDataValueTypeUId,
-		32 => HashTextDataValueTypeUId,
-		33 => DbObjectNameDataValueTypeUId,
-		37 => Float1DataValueTypeUId,
-		38 => Float2DataValueTypeUId,
-		39 => Float3DataValueTypeUId,
-		40 => Float4DataValueTypeUId,
-		41 => Float8DataValueTypeUId,
+		31 => Float1DataValueTypeUId,
+		32 => Float2DataValueTypeUId,
+		33 => Float3DataValueTypeUId,
+		34 => Float4DataValueTypeUId,
+		40 => Float8DataValueTypeUId,
 		42 => PhoneTextDataValueTypeUId,
+		43 => RichTextDataValueTypeUId,
 		44 => WebTextDataValueTypeUId,
 		45 => EmailTextDataValueTypeUId,
-		46 => CompositeObjectListDataValueTypeUId,
+		47 => Float0DataValueTypeUId,
+		48 => Money0DataValueTypeUId,
+		49 => Money1DataValueTypeUId,
+		50 => Money3DataValueTypeUId,
+		23 => throw new InvalidOperationException(
+			"Runtime dataValueType '23' (HashText) is not supported for data-binding generation: a hash is never "
+			+ "shipped in a package."),
+		24 => throw new InvalidOperationException(
+			"Runtime dataValueType '24' (SecureText) is not supported for data-binding generation: a secret value is "
+			+ "never shipped in a package."),
+		39 => throw new InvalidOperationException(
+			"Runtime dataValueType '39' (CompositeObjectList) is not supported for data-binding generation: it is not "
+			+ "a stored column value."),
 		var _ => throw new InvalidOperationException(
 			$"Runtime dataValueType '{runtimeDataValueType}' is not supported for data-binding generation.")
 	};
+
+	/// <summary>The data-value-type identifier of a File column (runtime 13 with designer type File).</summary>
+	internal static Guid FileDataValueTypeUIdValue => FileDataValueTypeUId;
+
+	/// <summary>The data-value-type identifier of a Binary column, the default for runtime 13.</summary>
+	internal static Guid BinaryDataValueTypeUIdValue => BinaryDataValueTypeUId;
+
+	/// <summary>
+	/// True for the binary data types, Binary and File. A binding carries their value as a base64 string, but they are
+	/// not string-like: <see cref="Resolve"/> keeps reporting <see cref="object"/> for them, so process models and
+	/// signatures are not affected, and they never join localization rows.
+	/// </summary>
+	internal static bool IsBinary(Guid dataValueTypeUId) =>
+		dataValueTypeUId == BinaryDataValueTypeUId || dataValueTypeUId == FileDataValueTypeUId;
 
 	internal static bool IsImageContent(Guid dataValueTypeUId) => dataValueTypeUId == ImageContentDataValueTypeUId;
 
@@ -607,11 +657,6 @@ public static class DataValueTypeMap{
 	private static readonly Guid HashTextDataValueTypeUId  = new ("{ECBCCE18-2A17-4ead-829A-9D02FA9578A4}");
 
 	/// <summary>
-	/// DbObjectName data value type Id.
-	/// </summary>
-	private static readonly Guid DbObjectNameDataValueTypeUId  = new ("{0EAAA70F-2A5A-444e-BDF1-98B37895C820}");
-
-	/// <summary>
 	/// Localizable string data value type Id.
 	/// </summary>
 	private static readonly Guid LocalizableStringDataValueTypeUId  =
@@ -681,6 +726,31 @@ public static class DataValueTypeMap{
 	/// Binary data value type Id.
 	/// </summary>
 	private static readonly Guid BinaryDataValueTypeUId  = new ("{B7342B7A-5DDE-40de-AA7C-24D2A57B3202}");
+
+	/// <summary>
+	/// File data value type Id. The runtime reports a File column as Blob (13); only the designer tells it apart.
+	/// </summary>
+	private static readonly Guid FileDataValueTypeUId  = new ("{BA40CFC5-F554-4C26-8F57-1BB29CF43C4E}");
+
+	/// <summary>
+	/// Float0 data value type Id.
+	/// </summary>
+	private static readonly Guid Float0DataValueTypeUId  = new ("{60532CFD-8645-4A54-BE81-BEF507AA2339}");
+
+	/// <summary>
+	/// Money0 data value type Id.
+	/// </summary>
+	private static readonly Guid Money0DataValueTypeUId  = new ("{6CC9CBE3-A486-4ED3-BEA6-5C96F36D77FF}");
+
+	/// <summary>
+	/// Money1 data value type Id.
+	/// </summary>
+	private static readonly Guid Money1DataValueTypeUId  = new ("{8842ED44-069A-4FAE-B1A2-EE17384689EB}");
+
+	/// <summary>
+	/// Money3 data value type Id.
+	/// </summary>
+	private static readonly Guid Money3DataValueTypeUId  = new ("{85FF33CE-D57D-4197-9E9B-C2DCB1CFC35E}");
 
 	/// <summary>
 	/// Time data value type Id.
@@ -1111,7 +1181,9 @@ public static class ManagerMap{
 		return id switch {
 			"startevent" => EventType.StartEvent,
 			"starteventsignal" or "signalstart" => EventType.StartSignalEvent,
-			"starteventtimer" => EventType.StartTimer,
+			// "timerstart" is the Timer start's build/describe token (ENG-91849, CrtProcessBuilder 1.6.6.187). Every start
+			// token is an exact match here (no prefix arm covers starts), so it needs its own entry, as "signalstart" does.
+			"starteventtimer" or "timerstart" => EventType.StartTimer,
 			"starteventmessage" => EventType.StartMessageEvent,
 			"endevent" => EventType.EndEvent,
 			"exclusivegateway" => EventType.ExclusiveGateway,
@@ -1145,9 +1217,23 @@ public static class ManagerMap{
 			// CrtProcessBuilder 1.6.6.103 builds both and describe emits the token, never the alias. A
 			// descriptor carries a token, not a data-id; the three data-ids (Object/Process/ReportFileProcessingUserTask) end
 			// in the suffix and need no entry.
+			// "sendchatmessage" is the Send chat message element's build token (ENG-96034); its data-id
+			// SendChatMessageUserTask ends in the suffix and needs no entry.
+			// "callcreatioai" is the Call Creatio.ai (Sub-agent) element's build token (ENG-108506); its data-id
+			// ExecuteIntentUserTask ends in the suffix and needs no entry.
 			"usertask" or "performtask" or "sendemail" or "approval" or "openeditpage" or "readdata"
 					or "changedata" or "adddata" or "changeaccessrights" or "preconfiguredpage"
-					or "fileprocessing" or "processfile" => EventType.UserTask,
+					or "fileprocessing" or "processfile" or "sendchatmessage" or "callcreatioai" => EventType.UserTask,
+			// The five intermediate event kinds CrtProcessBuilder builds (ENG-92722): each build token and its canvas
+			// data-id resolve to the EXACT kind, ahead of the two coarse prefix arms below, so a catch timer or a catch
+			// message is never read as a catch signal, nor a throw message as a throw signal. "intermediatethrowevent"
+			// (the SDK palette id of the throw signal, with no suffix) and the boundary / non-interrupting ids still fall
+			// to the prefix arms.
+			"intermediatecatcheventtimer" or "timerwait" => EventType.IntermediateCatchTimerEvent,
+			"intermediatecatcheventsignal" or "signalwait" => EventType.IntermediateCatchSignalEvent,
+			"intermediatecatcheventmessage" or "messagewait" => EventType.IntermediateCatchMessageEvent,
+			"intermediatethroweventsignal" or "signalthrow" => EventType.IntermediateThrowSignalEvent,
+			"intermediatethroweventmessage" or "messagethrow" => EventType.IntermediateThrowMessageEvent,
 			var i when i.StartsWith("intermediatecatchevent", StringComparison.Ordinal) => EventType.IntermediateCatchSignalEvent,
 			var i when i.StartsWith("intermediatethrowevent", StringComparison.Ordinal) => EventType.IntermediateThrowSignalEvent,
 			// every system/user action element ends with the "usertask" suffix and is an activity.
@@ -1155,6 +1241,28 @@ public static class ManagerMap{
 			_ => EventType.Unknown
 		};
 	}
+
+	/// <summary>
+	/// Maps a described element's runtime class name (<c>describe-business-process</c>'s <c>type</c>, for example
+	/// <c>ProcessSchemaStartMessageEvent</c>) to its start <see cref="EventType"/>, for an element the server reports
+	/// with no <c>buildType</c>.
+	/// </summary>
+	/// <remarks>
+	/// Only the start-event classes are mapped; anything else is <see cref="EventType.Unknown"/>. From CrtProcessBuilder
+	/// 1.6.6.187 the plain-start handler claims only the exact plain start, so a message start - which the package does
+	/// not build - is described with no <c>buildType</c> at all (ENG-91849, Q7). Without this fallback a caller that
+	/// decides "is a start" from the build token would stop counting a message start as one.
+	/// </remarks>
+	/// <param name="runtimeType">The element's runtime class name. <see langword="null"/>/empty is allowed.</param>
+	/// <returns>The matching start <see cref="EventType"/>, or <see cref="EventType.Unknown"/>.</returns>
+	public static EventType ResolveRuntimeType(string runtimeType) =>
+		runtimeType?.Trim() switch {
+			"ProcessSchemaStartEvent" => EventType.StartEvent,
+			"ProcessSchemaStartSignalEvent" => EventType.StartSignalEvent,
+			"ProcessSchemaStartTimerEvent" => EventType.StartTimer,
+			"ProcessSchemaStartMessageEvent" => EventType.StartMessageEvent,
+			_ => EventType.Unknown
+		};
 
 	/// <summary>
 	/// Collapses an <see cref="EventType"/> into the coarse <see cref="ProcessElementRole"/> the

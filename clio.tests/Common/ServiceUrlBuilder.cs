@@ -200,6 +200,32 @@ internal class ServiceUrlBuilderCommandTests
 			// ENG-101678: get/update-entity-connections read the effective Connections list of an object.
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.GetEntityConnections, "https://localhost/0/rest/EntityConnectionsService/GetConnections");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.GetEntityConnections, "https://localhost/rest/EntityConnectionsService/GetConnections");
+			// The printable template services: WordReporting designer upload/download and the CrtNUI report service.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.UploadPrintableTemplate, "https://localhost/0/rest/WordReportingDesignService/UploadReportTemplate");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.UploadPrintableTemplate, "https://localhost/rest/WordReportingDesignService/UploadReportTemplate");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.DownloadPrintableTemplate, "https://localhost/0/rest/WordReportingDesignService/DownloadReportTemplate");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.DownloadPrintableTemplate, "https://localhost/rest/WordReportingDesignService/DownloadReportTemplate");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CreatePrintableReport, "https://localhost/0/rest/ReportService/CreateReport");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CreatePrintableReport, "https://localhost/rest/ReportService/CreateReport");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.GetPrintableReportFile, "https://localhost/0/rest/ReportService/GetReportFile");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.GetPrintableReportFile, "https://localhost/rest/ReportService/GetReportFile");
+			// ENG-108502: the sys-setting definition write.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition, "https://localhost/0/DataService/json/SyncReply/UpdateSysSettingRequest");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition, "https://localhost/DataService/json/SyncReply/UpdateSysSettingRequest");
+			// ENG-108501: the sys-setting delete and the sys-settings cache clear.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.DeleteSysSetting, "https://localhost/0/DataService/json/SyncReply/DeleteSysSettingRequest");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.DeleteSysSetting, "https://localhost/DataService/json/SyncReply/DeleteSysSettingRequest");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/0/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache, "https://localhost/DataService/json/SyncReply/ClearSysSettingsCacheRequest");
+			// ENG-110188: the Creatio.ai Sub-agent designer.
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/CreateNewSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/SaveSchema");
+			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas, "https://localhost/0/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas");
+			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas, "https://localhost/ServiceModel/CopilotIntentSchemaDesignerService.svc/GetActiveApiCopilotIntentSchemas");
 			yield return new(false, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/0/DataService/json/SyncReply/BatchQuery");
 			yield return new(true, "https://localhost", ServiceUrlBuilder.KnownRoute.BatchQuery, "https://localhost/DataService/json/SyncReply/BatchQuery");
 			// ENG-90576 (localize-page): page designer schema read/save and the post-save script-cache reset.
@@ -260,6 +286,18 @@ internal class ServiceUrlBuilderCommandTests
 			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
 				ServiceUrlBuilder.KnownRoute.CreatePackageInApp,
 				"https://localhost/ServiceModel/ApplicationPackagesService.svc/CreatePackageInApp");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/0/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetApplicationPackages,
+				"https://localhost/ServiceModel/ApplicationPackagesService.svc/GetApplicationPackages");
+			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/0/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
+			yield return new TestCaseDataWithKnownRoutes(true, "https://localhost",
+				ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema,
+				"https://localhost/ServiceModel/EntitySchemaDesignerService.svc/GetSchema");
 			yield return new TestCaseDataWithKnownRoutes(false, "https://localhost",
 				ServiceUrlBuilder.KnownRoute.GetConfigurationData,
 				"https://localhost/0/rest/ConfigurationDataService/GetData");
@@ -370,6 +408,20 @@ internal class ServiceUrlBuilderCommandTests
 			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
 				ServiceUrlBuilder.KnownRoute.ModifyCase,
 				"http://localhost/rest/ProcessDesignService/ModifyCase");
+			// modify-dynamic-case-as-new-version and set-active-dynamic-case-version post here; a wrong path answers 404
+			// and reads as a package that predates the operations.
+			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.ModifyCaseAsNewVersion,
+				"http://localhost/0/rest/ProcessDesignService/ModifyCaseAsNewVersion");
+			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.ModifyCaseAsNewVersion,
+				"http://localhost/rest/ProcessDesignService/ModifyCaseAsNewVersion");
+			yield return new TestCaseDataWithKnownRoutes(false, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.SetActiveCaseVersion,
+				"http://localhost/0/rest/ProcessDesignService/SetActiveCaseVersion");
+			yield return new TestCaseDataWithKnownRoutes(true, "http://localhost",
+				ServiceUrlBuilder.KnownRoute.SetActiveCaseVersion,
+				"http://localhost/rest/ProcessDesignService/SetActiveCaseVersion");
 		}
 	}
 
@@ -464,6 +516,167 @@ internal class ServiceUrlBuilderCommandTests
 	}
 
 	
+	[Test]
+	[Description("The printable routes continue the KnownRoute sequence after GetEntitySchemaDesignSchema.")]
+	public void PrintableRoutes_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.GetEntitySchemaDesignSchema;
+
+		// Act
+		int[] printable = [
+			(int)ServiceUrlBuilder.KnownRoute.UploadPrintableTemplate,
+			(int)ServiceUrlBuilder.KnownRoute.DownloadPrintableTemplate,
+			(int)ServiceUrlBuilder.KnownRoute.CreatePrintableReport,
+			(int)ServiceUrlBuilder.KnownRoute.GetPrintableReportFile
+		];
+
+		// Assert
+		printable.Should().Equal([last + 1, last + 2, last + 3, last + 4],
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+	}
+
+	[Test]
+	[Description("The sys-setting definition route continues the KnownRoute sequence after GetPrintableReportFile.")]
+	public void UpdateSysSettingDefinitionRoute_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.GetPrintableReportFile;
+
+		// Act
+		int actual = (int)ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition;
+
+		// Assert
+		actual.Should().Be(last + 1,
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+	}
+
+	[Test]
+	[Description("The sys-setting delete and cache-clear routes continue the KnownRoute sequence after UpdateSysSettingDefinition.")]
+	public void DeleteSysSettingRoutes_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.UpdateSysSettingDefinition;
+
+		// Act
+		int delete = (int)ServiceUrlBuilder.KnownRoute.DeleteSysSetting;
+		int clearCache = (int)ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache;
+
+		// Assert
+		delete.Should().Be(last + 1,
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+		clearCache.Should().Be(last + 2,
+			because: "the cache-clear route follows the delete route in the same sequence");
+	}
+
+	[Test]
+	[Description("The four Sub-agent designer routes continue the KnownRoute sequence after ClearSysSettingsCache.")]
+	public void CopilotIntentRoutes_Should_Continue_The_Sequence() {
+		// Arrange
+		int last = (int)ServiceUrlBuilder.KnownRoute.ClearSysSettingsCache;
+
+		// Act
+		int[] routes = [
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentCreateNewSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentGetSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentSaveSchema,
+			(int)ServiceUrlBuilder.KnownRoute.CopilotIntentGetActiveApiSchemas
+		];
+
+		// Assert
+		routes.Should().Equal([last + 1, last + 2, last + 3, last + 4],
+			because: "a new KnownRoute continues the numeric sequence and never reuses a value");
+	}
+
+	[TestCase(false, "https://localhost/0/rest/WordReportingDesignService/DownloadReportTemplate/0a1b2c3d-0000-4000-8000-000000000001")]
+	[TestCase(true, "https://localhost/rest/WordReportingDesignService/DownloadReportTemplate/0a1b2c3d-0000-4000-8000-000000000001")]
+	[Description("The template download URL appends the parsed printable id to the base path for both runtimes.")]
+	public void PrintableDownloadUrl_Should_Append_The_Id(bool isNetCore, string expected) {
+		// Arrange
+		ServiceUrlBuilder sut = new(new EnvironmentSettings { Uri = "https://localhost", IsNetCore = isNetCore });
+
+		// Act
+		string actual = PrintableServiceRoutes.BuildDownloadTemplateUrl(sut, " 0A1B2C3D-0000-4000-8000-000000000001 ");
+
+		// Assert
+		actual.Should().Be(expected, because: "the id is validated as a GUID and written in its canonical form");
+	}
+
+	[TestCase("not-a-guid")]
+	[TestCase("00000000-0000-0000-0000-000000000000")]
+	[TestCase("0a1b2c3d-0000-4000-8000-000000000001/../x")]
+	[TestCase("")]
+	[TestCase(null)]
+	[Description("A printable id that is not a non-empty GUID is refused before any URL is built.")]
+	public void PrintableUrls_Should_Refuse_A_Non_Guid_Id(string printableId) {
+		// Arrange
+		ServiceUrlBuilder sut = new(new EnvironmentSettings { Uri = "https://localhost" });
+
+		// Act
+		Action download = () => PrintableServiceRoutes.BuildDownloadTemplateUrl(sut, printableId);
+		Action upload = () => PrintableServiceRoutes.BuildUploadTemplateUrl(sut, printableId, Guid.NewGuid(), "a.docx", 1);
+
+		// Assert
+		download.Should().Throw<ArgumentException>(because: "only a GUID may reach the download path")
+			.WithMessage("*printable-id must be a GUID*");
+		upload.Should().Throw<ArgumentException>(because: "only a GUID may reach the upload query");
+	}
+
+	[Test]
+	[Description("The upload URL carries the printable designer's query shape with the file name escaped.")]
+	public void PrintableUploadUrl_Should_Carry_The_Designer_Query() {
+		// Arrange
+		ServiceUrlBuilder sut = new(new EnvironmentSettings { Uri = "https://localhost", IsNetCore = true });
+		Guid fileId = Guid.Parse("11111111-2222-4333-8444-555555555555");
+
+		// Act
+		string actual = PrintableServiceRoutes.BuildUploadTemplateUrl(sut, "0a1b2c3d-0000-4000-8000-000000000001",
+			fileId, "Contact card & co.docx", 1234);
+
+		// Assert
+		actual.Should().Be("https://localhost/rest/WordReportingDesignService/UploadReportTemplate"
+			+ "?reportId=0a1b2c3d-0000-4000-8000-000000000001&fileId=11111111-2222-4333-8444-555555555555"
+			+ "&entitySchemaName=SysReportTemplate&columnName=File&parentColumnName=Id"
+			+ "&parentColumnValue=11111111-2222-4333-8444-555555555555"
+			+ "&mimeType=application%2Fvnd.openxmlformats-officedocument.wordprocessingml.document"
+			+ "&maxFileSizeSysSettingsName=FileImportMaxFileSize"
+			+ "&additionalParams=%7B%22ReportId%22%3A%220a1b2c3d-0000-4000-8000-000000000001%22%7D"
+			+ "&fileName=Contact%20card%20%26%20co.docx"
+			+ "&totalFileLength=1234",
+			because: "the service reads the report id and the file-upload parameters from the query, and keys the temporary file row by the file id");
+	}
+
+	[Test]
+	[Description("A report key of the expected shape is URL-escaped onto the report download path.")]
+	public void PrintableReportUrl_Should_Accept_A_Report_Key() {
+		// Arrange
+		ServiceUrlBuilder sut = new(new EnvironmentSettings { Uri = "https://localhost" });
+
+		// Act
+		string actual = PrintableServiceRoutes.BuildGetReportFileUrl(sut,
+			"ReportCacheKey_0a1b2c3d-0000-4000-8000-000000000001");
+
+		// Assert
+		actual.Should().Be(
+			"https://localhost/0/rest/ReportService/GetReportFile/ReportCacheKey_0a1b2c3d-0000-4000-8000-000000000001",
+			because: "a valid key is appended to the GetReportFile base path");
+	}
+
+	[TestCase("ReportCacheKey_not-a-guid")]
+	[TestCase("ReportCacheKey_0a1b2c3d-0000-4000-8000-000000000001/../x")]
+	[TestCase("OtherKey_0a1b2c3d-0000-4000-8000-000000000001")]
+	[TestCase("<html>")]
+	[TestCase("")]
+	[TestCase(null)]
+	[Description("A report key that is not ReportCacheKey_ plus a GUID is refused before the report URL is built.")]
+	public void PrintableReportUrl_Should_Refuse_A_Malformed_Key(string reportKey) {
+		// Arrange
+		ServiceUrlBuilder sut = new(new EnvironmentSettings { Uri = "https://localhost" });
+
+		// Act
+		Action act = () => PrintableServiceRoutes.BuildGetReportFileUrl(sut, reportKey);
+
+		// Assert
+		act.Should().Throw<ArgumentException>(because: "only a key of the report service's shape may reach the URL");
+	}
+
 	[Test]
 	public void AllEnumsHaveRoutes(){
 		ServiceUrlBuilder sut = new (new EnvironmentSettings());

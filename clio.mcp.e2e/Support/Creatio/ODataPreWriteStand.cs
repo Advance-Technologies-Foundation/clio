@@ -121,13 +121,20 @@ internal sealed class ODataPreWriteStand : IAsyncDisposable {
 	/// <param name="row">Field/value map sent as the only element of the <c>rows</c> argument.</param>
 	/// <returns>The raw MCP tool result.</returns>
 	public Task<CallToolResult> CreateAsync(string entity, Dictionary<string, object?> row) =>
+		CreateManyAsync(entity, [row]);
+
+	/// <summary>Calls <c>odata-create</c> through MCP with several rows in one batch.</summary>
+	/// <param name="entity">The OData entity set name.</param>
+	/// <param name="rows">The rows to create, in order.</param>
+	/// <returns>The MCP tool result.</returns>
+	public Task<CallToolResult> CreateManyAsync(string entity, IReadOnlyList<Dictionary<string, object?>> rows) =>
 		Session.CallToolAsync(
 			Clio.Command.McpServer.Tools.ODataCreateTool.ToolName,
 			new Dictionary<string, object?> {
 				["args"] = new Dictionary<string, object?> {
 					["environment-name"] = EnvironmentName,
 					["entity"] = entity,
-					["rows"] = new List<Dictionary<string, object?>> { row }
+					["rows"] = rows.ToList()
 				}
 			},
 			CancellationToken);

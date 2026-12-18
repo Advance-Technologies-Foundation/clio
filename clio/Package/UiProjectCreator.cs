@@ -30,7 +30,8 @@ namespace Clio.Package
 		/// <param name="isEmpty">Whether to use the empty UI project template.</param>
 		/// <param name="creatioVersion">
 		/// Optional Creatio version used to select the template. An omitted version, or one at or above the
-		/// lowest version the current templates target, selects the current template; an older version
+		/// lowest version the current templates target, selects the current template; 10.1 and later also raise
+		/// <c>@creatio-devkit/common</c> and <c>@creatio/interface-designer</c> to <c>^0.1001.0</c>; an older version
 		/// selects the closest legacy template under <c>tpl/ui/&lt;version&gt;</c>. The selected template and
 		/// the <c>@creatio-devkit/common</c> range it declares are reported through the logger.
 		/// </param>
@@ -90,6 +91,14 @@ namespace Clio.Package
 		private const string FullTemplateFolderName = "ui-project";
 		private const string EmptyTemplateFolderName = "ui-project-Empty";
 
+		/// <summary>
+		/// Overlay laid over the current template for Creatio 10.1 and later: the template's
+		/// <c>package.json</c> and <c>package-lock.json</c> with <c>@creatio-devkit/common</c> and
+		/// <c>@creatio/interface-designer</c> raised to <c>^0.1001.0</c>. Both current templates declare the
+		/// same dependencies, so one overlay serves both.
+		/// </summary>
+		private const string Devkit1001OverlayFolderName = "ui-project-devkit-0.1001";
+
 		/// <summary>Template group that holds the legacy per-version snapshots (<c>tpl/ui/&lt;version&gt;</c>).</summary>
 		private const string LegacyTemplateGroup = "ui";
 		private const string PackageJsonFileName = "package.json";
@@ -100,6 +109,8 @@ namespace Clio.Package
 			"Creatio version '{0}' is not supported: the oldest UI project template targets Creatio {1}.";
 		private const string CurrentTemplateReportMessage =
 			"UI project template: {0} (current template, targets Creatio {1} and later); requested Creatio version: {2}; {3}: {4}.";
+		private const string Devkit1001TemplateReportMessage =
+			"UI project template: {0} with {1} (current template, devkit 0.1001 line for Creatio {2} and later); requested Creatio version: {3}; {4}: {5}.";
 		private const string LegacyTemplateReportMessage =
 			"UI project template: {0}/{1}/{2} (legacy template for Creatio {1}); requested Creatio version: {3}; {4}: {5}.";
 		private const string NotSpecifiedValue = "not specified";
@@ -122,12 +133,21 @@ namespace Clio.Package
 		/// Lowest Creatio version the current templates (<c>tpl/ui-project</c>, <c>tpl/ui-project-Empty</c>)
 		/// target. They implement the lazy remote-entry contract (<c>RemoteEntryDefinition</c>), which the host
 		/// supports since Creatio 8.3.4. The templates share nothing with the host (<c>shared: {}</c>): the remote
-		/// bundles its own Angular and <c>@creatio-devkit/common</c> 0.1000.x, so the floor depends only on that
+		/// bundles its own Angular and <c>@creatio-devkit/common</c> (0.1000.x, or 0.1001.x for Creatio 10.1+), so the floor depends only on that
 		/// contract (checked on Creatio 8.3.4.2753 and 10.2.565). The snapshots under
 		/// <c>tpl/ui/&lt;version&gt;</c> serve only Creatio versions below this one, so a newer requested
 		/// version (10.x included) must never fall back to them.
 		/// </summary>
 		private static readonly Version CurrentTemplateMinimumCreatioVersion = new(8, 3, 4);
+
+		/// <summary>
+		/// Lowest Creatio version that gets the <see cref="Devkit1001OverlayFolderName"/> overlay. The
+		/// <c>@creatio-devkit/common</c> 0.1001 line is built from the Creatio 10.1 branch and is the first
+		/// one that ships <c>REMOTE_COMPONENT_STYLING_AI_GUIDE.md</c> and <c>DESIGN_TOKENS_AI_GUIDE.md</c>;
+		/// its token catalog describes the 10.x token set. Creatio 8.3.4 and 10.0 keep the template's
+		/// 0.1000.x line, and a 0.x caret range never reaches 0.1001.0 on its own.
+		/// </summary>
+		private static readonly Version Devkit1001MinimumCreatioVersion = new(10, 1);
 
 		private readonly EnvironmentSettings _environmentSettings;
 		private readonly IWorkspace _workspace;
@@ -311,13 +331,14 @@ namespace Clio.Package
 				innerException);
 
 		/// <summary>
-		/// Resolves the legacy template snapshot for <paramref name="creatioVersion"/>, or <see langword="null"/>
-		/// when the current template applies (no version, or a version at or above
-		/// <see cref="CurrentTemplateMinimumCreatioVersion"/>).
+		/// Resolves which template serves <paramref name="creatioVersion"/>: the current template (no version, or
+		/// a version at or above <see cref="CurrentTemplateMinimumCreatioVersion"/>), the current template with
+		/// the <see cref="Devkit1001OverlayFolderName"/> overlay (a version at or above
+		/// <see cref="Devkit1001MinimumCreatioVersion"/>), or the closest legacy snapshot.
 		/// </summary>
-		private Version ResolveLegacyTemplateVersion(string creatioVersion) {
+		private TemplateSelection ResolveTemplate(string creatioVersion) {
 			if (string.IsNullOrWhiteSpace(creatioVersion)) {
-				return null;
+				return new TemplateSelection(null, false);
 			}
 			if (!Version.TryParse(creatioVersion.Trim(), out Version requestedVersion)) {
 				// No paramName: the message is printed as-is by the CLI, where the option is --version.
@@ -325,7 +346,7 @@ namespace Clio.Package
 					InvalidCreatioVersionMessage, creatioVersion));
 			}
 			if (requestedVersion >= CurrentTemplateMinimumCreatioVersion) {
-				return null;
+				return new TemplateSelection(null, requestedVersion >= Devkit1001MinimumCreatioVersion);
 			}
 			List<Version> legacyVersions = _templateProvider.GetTemplateDirectories(LegacyTemplateGroup)
 				.Select(Path.GetFileName)
@@ -338,7 +359,7 @@ namespace Clio.Package
 				throw new ArgumentException(string.Format(CultureInfo.InvariantCulture,
 					UnsupportedCreatioVersionMessage, creatioVersion, oldestVersion));
 			}
-			return compatibleVersion;
+			return new TemplateSelection(compatibleVersion, false);
 		}
 
 		/// <summary>
@@ -346,14 +367,21 @@ namespace Clio.Package
 		/// so a caller that asked for a specific Creatio version sees the mapping instead of only "Done".
 		/// </summary>
 		private void ReportSelectedTemplate(string projectName, string templateFolderName, string creatioVersion,
-			Version legacyTemplateVersion) {
+			TemplateSelection selection) {
 			string requestedVersion = string.IsNullOrWhiteSpace(creatioVersion) ? NotSpecifiedValue : creatioVersion.Trim();
 			string devkitRange = ReadDeclaredDevkitRange(Path.Combine(ProjectsPath, projectName, PackageJsonFileName));
-			string message = legacyTemplateVersion is null
-				? string.Format(CultureInfo.InvariantCulture, CurrentTemplateReportMessage, templateFolderName,
-					CurrentTemplateMinimumCreatioVersion, requestedVersion, DevkitPackageName, devkitRange)
-				: string.Format(CultureInfo.InvariantCulture, LegacyTemplateReportMessage, LegacyTemplateGroup,
-					legacyTemplateVersion, templateFolderName, requestedVersion, DevkitPackageName, devkitRange);
+			string message;
+			if (selection.LegacyVersion is not null) {
+				message = string.Format(CultureInfo.InvariantCulture, LegacyTemplateReportMessage, LegacyTemplateGroup,
+					selection.LegacyVersion, templateFolderName, requestedVersion, DevkitPackageName, devkitRange);
+			} else if (selection.UseDevkit1001Overlay) {
+				message = string.Format(CultureInfo.InvariantCulture, Devkit1001TemplateReportMessage,
+					templateFolderName, Devkit1001OverlayFolderName, Devkit1001MinimumCreatioVersion, requestedVersion,
+					DevkitPackageName, devkitRange);
+			} else {
+				message = string.Format(CultureInfo.InvariantCulture, CurrentTemplateReportMessage, templateFolderName,
+					CurrentTemplateMinimumCreatioVersion, requestedVersion, DevkitPackageName, devkitRange);
+			}
 			_logger.WriteInfo(message);
 		}
 
@@ -384,17 +412,22 @@ namespace Clio.Package
 		}
 
 		private string CreateProject(string projectName, string packageName, string vendorPrefix, bool isEmpty,
-			Version legacyTemplateVersion) {
+			TemplateSelection selection) {
 			_fileSystem.CreateDirectoryIfNotExists(ProjectsPath);
 			string projectPath = Path.Combine(ProjectsPath, projectName);
 			string stagingPath = Path.Combine(ProjectsPath, $".{projectName}.{Guid.NewGuid():N}.tmp");
 			string templateFolderName = isEmpty ? EmptyTemplateFolderName : FullTemplateFolderName;
 			try {
-				if (legacyTemplateVersion is null) {
+				if (selection.LegacyVersion is null) {
 					_templateProvider.CopyTemplateFolder(templateFolderName, stagingPath);
 				} else {
 					_templateProvider.CopyTemplateFolder(templateFolderName, stagingPath,
-						legacyTemplateVersion.ToString(), LegacyTemplateGroup);
+						selection.LegacyVersion.ToString(), LegacyTemplateGroup);
+				}
+				if (selection.UseDevkit1001Overlay) {
+					// overrideFolder: false keeps the template just copied and replaces only the overlay's files.
+					_templateProvider.CopyTemplateFolder(Devkit1001OverlayFolderName, stagingPath, string.Empty,
+						string.Empty, false);
 				}
 				UpdateTemplateInfo(stagingPath, projectName, packageName, vendorPrefix);
 				_fileSystem.GetDirectoryInfo(stagingPath).MoveTo(projectPath);
@@ -493,7 +526,7 @@ namespace Clio.Package
 			CheckProjectDoesNotExist(projectName);
 			// Resolve the template before any package is created or downloaded, so an invalid or
 			// unsupported version fails without leaving a half-scaffolded workspace behind.
-			Version legacyTemplateVersion = ResolveLegacyTemplateVersion(creatioVersion);
+			TemplateSelection templateSelection = ResolveTemplate(creatioVersion);
 			if (ReuseLocalPackageIfValid(packageName)) {
 				_workspace.AddPackageIfNeeded(packageName);
 			} else {
@@ -506,10 +539,19 @@ namespace Clio.Package
 					CreatePackage(packageName);
 				}
 			}
-			string templateFolderName = CreateProject(projectName, packageName, vendorPrefix, isEmpty, legacyTemplateVersion);
+			string templateFolderName = CreateProject(projectName, packageName, vendorPrefix, isEmpty, templateSelection);
 			IntegrateEsprojIntoSolution(projectName, packageName);
-			ReportSelectedTemplate(projectName, templateFolderName, creatioVersion, legacyTemplateVersion);
+			ReportSelectedTemplate(projectName, templateFolderName, creatioVersion, templateSelection);
 		}
+
+		#endregion
+
+		#region Records: Private
+
+		/// <summary>Template chosen for a requested Creatio version.</summary>
+		/// <param name="LegacyVersion">Legacy snapshot under <c>tpl/ui/&lt;version&gt;</c>, or <see langword="null"/> for the current template.</param>
+		/// <param name="UseDevkit1001Overlay">Whether the devkit 0.1001 overlay is laid over the current template.</param>
+		private sealed record TemplateSelection(Version LegacyVersion, bool UseDevkit1001Overlay);
 
 		#endregion
 

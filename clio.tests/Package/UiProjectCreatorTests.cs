@@ -436,6 +436,33 @@ public class UiProjectCreatorTests {
 	}
 
 	[Test]
+	[Description("Deletes the staging directory, leaves no project folder and keeps the original failure when the devkit 0.1001 overlay copy fails for Creatio 10.1.")]
+	public void Create_ShouldCleanStagingDirectory_WhenDevkitOverlayCopyFails() {
+		// Arrange
+		const string failureMessage = "overlay copy failed";
+		string projectPath = Path.Combine(RootPath, "projects", ProjectName);
+		string stagingPath = null;
+		_templateProvider.When(provider => provider.CopyTemplateFolder(
+			"ui-project", Arg.Any<string>(), string.Empty, string.Empty))
+			.Do(call => stagingPath = call.ArgAt<string>(1));
+		_templateProvider.When(provider => provider.CopyTemplateFolder(
+			"ui-project-devkit-0.1001", Arg.Any<string>(), string.Empty, string.Empty, false))
+			.Do(_ => throw new IOException(failureMessage));
+		_fileSystem.ExistsDirectory(Arg.Is<string>(path => path.EndsWith(".tmp"))).Returns(true);
+
+		// Act
+		Action act = () => _creator.Create(ProjectName, PackageName, VendorPrefix, false, "10.1.0", _ => false);
+
+		// Assert
+		act.Should().Throw<IOException>(because: "a failed overlay copy must reach the caller instead of producing a half-built project")
+			.WithMessage(failureMessage);
+		stagingPath.Should().NotBeNull(because: "the current template must be copied into an owned staging directory before the overlay");
+		_fileSystem.Received(1).DeleteDirectory(stagingPath, true);
+		_stagingDirectory.DidNotReceive().MoveTo(Arg.Any<string>());
+		_fileSystem.DidNotReceive().DeleteDirectory(projectPath, true);
+	}
+
+	[Test]
 	[Description("Writes a version-less .esproj wrapper next to the Angular project with the bundle " +
 		"output folder pointing into the Creatio package.")]
 	public void Create_Should_Write_Esproj_File() {
@@ -519,11 +546,14 @@ public class UiProjectCreatorTests {
 	}
 
 	[TestCase("10.0.0")]
-	[TestCase("10.2.414.0")]
+	[TestCase("10.0.999.9")]
 	[TestCase("8.3.4")]
+	[TestCase("8.3.4.2753")]
 	[TestCase(" 10.0 ")]
-	[Description("Uses the current template for a Creatio version at or above the version it targets, instead of falling back to a legacy snapshot.")]
-	public void Create_ShouldUseCurrentTemplate_WhenCreatioVersionIsAtLeastCurrentTemplateMinimum(string creatioVersion) {
+	[TestCase("")]
+	[Description("Uses the current template without the devkit 0.1001 overlay for Creatio 8.3.4 and 10.0, or when no version is given, instead of falling back to a legacy snapshot.")]
+	public void Create_ShouldUseCurrentTemplateWithoutDevkit1001Overlay_WhenCreatioVersionIsBelow10Point1(
+		string creatioVersion) {
 		// Arrange
 
 		// Act
@@ -535,6 +565,35 @@ public class UiProjectCreatorTests {
 		_templateProvider.DidNotReceive().CopyTemplateFolder(
 			Arg.Any<string>(), Arg.Any<string>(), Arg.Is<string>(version => !string.IsNullOrEmpty(version)),
 			Arg.Any<string>(), Arg.Any<bool>());
+		_templateProvider.DidNotReceive().CopyTemplateFolder(
+			"ui-project-devkit-0.1001", Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<bool>());
+		_templateProvider.DidNotReceive().GetTemplateDirectories(Arg.Any<string>());
+	}
+
+	[TestCase("10.1", true)]
+	[TestCase("10.1.0", false)]
+	[TestCase("10.2.414.0", true)]
+	[TestCase(" 11.0 ", false)]
+	[Description("Lays the devkit 0.1001 overlay over the current template, keeping the files already copied, for Creatio 10.1 and later.")]
+	public void Create_ShouldLayDevkit1001OverlayOverCurrentTemplate_WhenCreatioVersionIs10Point1OrLater(
+		string creatioVersion, bool isEmpty) {
+		// Arrange
+		string templateFolderName = isEmpty ? "ui-project-Empty" : "ui-project";
+		string stagingPath = null;
+		_templateProvider.When(provider => provider.CopyTemplateFolder(
+				templateFolderName, Arg.Any<string>(), string.Empty, string.Empty))
+			.Do(call => stagingPath = call.ArgAt<string>(1));
+
+		// Act
+		_creator.Create(ProjectName, PackageName, VendorPrefix, isEmpty, creatioVersion, _ => false);
+
+		// Assert
+		stagingPath.Should().EndWith(".tmp", because: "the current template must still be copied into the staging folder first");
+		Received.InOrder(() => {
+			_templateProvider.CopyTemplateFolder(templateFolderName, stagingPath, string.Empty, string.Empty);
+			_templateProvider.CopyTemplateFolder("ui-project-devkit-0.1001", stagingPath, string.Empty, string.Empty,
+				false);
+		});
 		_templateProvider.DidNotReceive().GetTemplateDirectories(Arg.Any<string>());
 	}
 
@@ -648,6 +707,22 @@ public class UiProjectCreatorTests {
 			"UI project template: ui-project-Empty (current template, targets Creatio 8.3.4 and later); "
 			+ "requested Creatio version: 10.0.0; @creatio-devkit/common: ^0.834.0.",
 			because: "a version of 8.3.4 or later must select and report the current template with its SDK range");
+	}
+
+	[Test]
+	[Description("Reports the devkit 0.1001 overlay and the raised @creatio-devkit/common range for Creatio 10.1 and later.")]
+	public void Create_ShouldReportDevkit1001OverlayAndDevkitRange_WhenCreatioVersionIs10Point1OrLater() {
+		// Arrange
+		StubGeneratedPackageJson("^0.1001.0");
+
+		// Act
+		_creator.Create(ProjectName, PackageName, VendorPrefix, false, "10.1.0", _ => false);
+
+		// Assert
+		LoggedInfoMessages().Should().ContainSingle().Which.Should().Be(
+			"UI project template: ui-project with ui-project-devkit-0.1001 (current template, devkit 0.1001 line for "
+			+ "Creatio 10.1 and later); requested Creatio version: 10.1.0; @creatio-devkit/common: ^0.1001.0.",
+			because: "the caller must see that a 10.1+ project got the devkit line that ships the styling and token guides");
 	}
 
 	[Test]

@@ -49,6 +49,17 @@ public sealed class AdministrationClientTests : BaseClioModuleTests {
 			.Which.ToString().Should().NotContain("secret-marker", because: "server text may contain credentials");
 	}
 
+	[TestCase("{\"UpdateOrCreateUserResult\":\"Password secret-marker is too weak\"}", AdministrationResponseKind.ErrorString)]
+	[TestCase("{\"SaveRoleResult\":\"{\\\"success\\\":false,\\\"message\\\":\\\"secret-marker\\\"}\"}", AdministrationResponseKind.SuccessObject)]
+	[Description("A refusal Creatio answers (an error string, success false) is an AdministrationRefusedException, so manage-user can answer site-refused, and its text is not kept.")]
+	public void Post_ReportsASiteRefusalAsItsOwnType(string response, AdministrationResponseKind kind) {
+		Reply(response);
+		string property = response.Contains("UpdateOrCreateUserResult") ? "UpdateOrCreateUserResult" : "SaveRoleResult";
+		Action action = () => _client.Post(ServiceUrlBuilder.KnownRoute.AdministrationSaveUser, property, new { }, kind);
+		action.Should().Throw<AdministrationRefusedException>(because: "the site answered with a refusal")
+			.Which.ToString().Should().NotContain("secret-marker", because: "server text may contain credentials");
+	}
+
 	[Test]
 	[Description("Accepts encoded native success and explicitly disables transport retries.")]
 	public void Post_AcceptsSuccessWithoutRetry() {

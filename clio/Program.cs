@@ -67,6 +67,16 @@ internal class Program {
 		typeof(DeveloperModeOptions),
 		typeof(SysSettingsOptions),
 		typeof(DownloadSysSettingFileOptions),
+		typeof(UpdateSysSettingDefinitionOptions),
+		typeof(DeleteSysSettingOptions),
+		typeof(CreateSubAgentOptions),
+		typeof(ModifySubAgentOptions),
+		typeof(GetSubAgentOptions),
+		typeof(UploadPrintableTemplateOptions),
+		typeof(DownloadPrintableTemplateOptions),
+		typeof(GeneratePrintableOptions),
+		typeof(ListPrintablesOptions),
+		typeof(BindPrintableOptions),
 		typeof(FeatureOptions),
 		typeof(SetFileContentStorageConnectionStringOptions),
 		typeof(PingAppOptions),
@@ -153,6 +163,7 @@ internal class Program {
 		typeof(GetPageHierarchyOptions),
 		typeof(PageUpdateOptions),
 		typeof(LocalizePageOptions),
+		typeof(LintPageOptions),
 		typeof(PageCreateOptions),
 		typeof(CreateRelatedPageAddonOptions),
 		typeof(GetRelatedPageAddonOptions),
@@ -264,6 +275,8 @@ internal class Program {
 		typeof(Command.ObjectRights.SetDefaultRecordRightsOptions),
 		typeof(Command.ObjectRights.ApplyDefaultRecordRightsOptions),
 		typeof(Command.ObjectRights.GetObjectRightsOptions),
+		typeof(Command.ObjectRights.GetColumnRightsOptions),
+		typeof(Command.ObjectRights.SetColumnRightsOptions),
 		typeof(Command.Administration.ManageUserOptions),
 		typeof(Command.Administration.ManageRoleOptions),
 		typeof(Command.Administration.ManageAccessOptions),
@@ -308,6 +321,13 @@ internal class Program {
 		typeof(RegenerateIdentitySigningKeyOptions),
 		typeof(CheckAuthCodeFlowOptions),
 		typeof(RegisterSsoProviderOptions),
+		typeof(GetSsoSecurityEventsOptions),
+		typeof(EnableSsoSecurityEventsOptions),
+		typeof(DisableSsoSecurityEventsOptions),
+		typeof(SendSsoSecurityTestEventOptions),
+		typeof(SetSsoSecurityEventsAddressOptions),
+		typeof(UpdateSsoProviderOptions),
+		typeof(RemoveSsoProviderOptions),
 		typeof(DeleteDataBindingDbOptions),
 
 
@@ -365,20 +385,24 @@ internal class Program {
 			result = normalizedArgs;
 		}
 
-		result = NormalizeEntityColumnArgs(result);
+		result = MergeRepeatedSequenceOption(result, "create-entity-schema", "--column");
+		result = MergeRepeatedSequenceOption(result, "lint-page", "--module");
+		result = MergeRepeatedSequenceOption(result, "lint-page", "--schema");
 		result = NormalizeGetSysSettingArgs(result);
 		return NormalizeJsonFlagArgs(result);
 	}
 
-	// CommandLineSDK rejects repeated sequence option names too. Gather complete --column
-	// groups before parsing, retaining payload tokens verbatim and leaving malformed groups
-	// to the parser so a missing value cannot silently create an incomplete schema.
-	private static string[] NormalizeEntityColumnArgs(string[] args) {
-		if (args.Length < 2 || args[0] != "create-entity-schema") {
+	// CommandLineSDK rejects a repeated option name, sequence options included. Gather every group of
+	// <option> (`create-entity-schema --column`, `lint-page --module`) into one before parsing, retaining
+	// the values verbatim and leaving malformed groups to the parser so a missing value cannot silently drop
+	// input (an incomplete schema, an unlinted module).
+	private static string[] MergeRepeatedSequenceOption(string[] args, string verb, string option) {
+		if (args.Length < 2 || args[0] != verb) {
 			return args;
 		}
+		string inlinePrefix = option + "=";
 		List<string> output = [];
-		List<string> columns = [];
+		List<string> values = [];
 		int insertionIndex = -1;
 		int groups = 0;
 		int index = 0;
@@ -388,32 +412,32 @@ internal class Program {
 				output.AddRange(args.Skip(index));
 				break;
 			}
-			if (token != "--column" && !token.StartsWith("--column=", StringComparison.Ordinal)) {
+			if (token != option && !token.StartsWith(inlinePrefix, StringComparison.Ordinal)) {
 				output.Add(token);
 				index++;
 				continue;
 			}
 			insertionIndex = insertionIndex < 0 ? output.Count : insertionIndex;
 			groups++;
-			List<string> group = ReadColumnGroup(args, ref index);
+			List<string> group = ReadOptionGroup(args, inlinePrefix, ref index);
 			if (group.Count == 0 || group.Any(string.IsNullOrWhiteSpace)) {
 				return args;
 			}
-			columns.AddRange(group);
+			values.AddRange(group);
 		}
 		if (groups < 2) {
 			return args;
 		}
-		output.Insert(insertionIndex, "--column");
-		output.InsertRange(insertionIndex + 1, columns);
+		output.Insert(insertionIndex, option);
+		output.InsertRange(insertionIndex + 1, values);
 		return output.ToArray();
 	}
 
-	private static List<string> ReadColumnGroup(string[] args, ref int index) {
+	private static List<string> ReadOptionGroup(string[] args, string inlinePrefix, ref int index) {
 		string token = args[index++];
 		List<string> values = [];
-		if (token.StartsWith("--column=", StringComparison.Ordinal)) {
-			values.Add(token["--column=".Length..]);
+		if (token.StartsWith(inlinePrefix, StringComparison.Ordinal)) {
+			values.Add(token[inlinePrefix.Length..]);
 		}
 		while (index < args.Length && !args[index].StartsWith("-", StringComparison.Ordinal)) {
 			values.Add(args[index++]);
@@ -546,6 +570,8 @@ internal class Program {
 			Command.ObjectRights.SetDefaultRecordRightsOptions opts => Resolve<Command.ObjectRights.SetDefaultRecordRightsCommand>(opts).Execute(opts),
 			Command.ObjectRights.ApplyDefaultRecordRightsOptions opts => Resolve<Command.ObjectRights.ApplyDefaultRecordRightsCommand>(opts).Execute(opts),
 			Command.ObjectRights.GetObjectRightsOptions opts => Resolve<Command.ObjectRights.GetObjectRightsCommand>(opts).Execute(opts),
+			Command.ObjectRights.GetColumnRightsOptions opts => Resolve<Command.ObjectRights.GetColumnRightsCommand>(opts).Execute(opts),
+			Command.ObjectRights.SetColumnRightsOptions opts => Resolve<Command.ObjectRights.SetColumnRightsCommand>(opts).Execute(opts),
 			Command.Administration.ManageUserOptions opts => Resolve<Command.Administration.ManageUserCommand>(opts).Execute(opts),
 			Command.Administration.ManageRoleOptions opts => Resolve<Command.Administration.ManageRoleCommand>(opts).Execute(opts),
 			Command.Administration.ManageAccessOptions opts => Resolve<Command.Administration.ManageAccessCommand>(opts).Execute(opts),
@@ -603,6 +629,16 @@ internal class Program {
 			DeveloperModeOptions opts => SetDeveloperMode(opts),
 			SysSettingsOptions opts => Resolve<SysSettingsCommand>(opts).Execute(opts),
 			DownloadSysSettingFileOptions opts => Resolve<DownloadSysSettingFileCommand>(opts).Execute(opts),
+			UpdateSysSettingDefinitionOptions opts => Resolve<UpdateSysSettingDefinitionCommand>(opts).Execute(opts),
+			DeleteSysSettingOptions opts => Resolve<DeleteSysSettingCommand>(opts).Execute(opts),
+			CreateSubAgentOptions opts => Resolve<CreateSubAgentCommand>(opts).Execute(opts),
+			ModifySubAgentOptions opts => Resolve<ModifySubAgentCommand>(opts).Execute(opts),
+			GetSubAgentOptions opts => Resolve<GetSubAgentCommand>(opts).Execute(opts),
+			UploadPrintableTemplateOptions opts => Resolve<UploadPrintableTemplateCommand>(opts).Execute(opts),
+			DownloadPrintableTemplateOptions opts => Resolve<DownloadPrintableTemplateCommand>(opts).Execute(opts),
+			GeneratePrintableOptions opts => Resolve<GeneratePrintableCommand>(opts).Execute(opts),
+			ListPrintablesOptions opts => Resolve<ListPrintablesCommand>(opts).Execute(opts),
+			BindPrintableOptions opts => Resolve<BindPrintableCommand>(opts).Execute(opts),
 			FeatureOptions opts => Resolve<FeatureCommand>(opts).Execute(opts),
 			SetFileContentStorageConnectionStringOptions opts =>
 				Resolve<SetFileContentStorageConnectionStringCommand>(opts).Execute(opts),
@@ -790,6 +826,7 @@ internal class Program {
 			GetPageHierarchyOptions opts => Resolve<GetPageHierarchyCommand>(opts).Execute(opts),
 			PageUpdateOptions opts => Resolve<PageUpdateCommand>(opts).Execute(opts),
 			LocalizePageOptions opts => Resolve<LocalizePageCommand>(opts).Execute(opts),
+			LintPageOptions opts => Resolve<LintPageCommand>().Execute(opts),
 			PageListOptions opts => Resolve<PageListCommand>(opts).Execute(opts),
 			QuizCommandOptions opts => Resolve<QuizCommand>().Execute(opts),
 			GenerateSourceCodeOptions opts => Resolve<GenerateSourceCodeCommand>(opts).Execute(opts),
@@ -802,6 +839,13 @@ internal class Program {
 			RegenerateIdentitySigningKeyOptions opts => Resolve<RegenerateIdentitySigningKeyCommand>(opts).Execute(opts),
 			CheckAuthCodeFlowOptions opts => Resolve<CheckAuthCodeFlowCommand>(opts).Execute(opts),
 			RegisterSsoProviderOptions opts => Resolve<RegisterSsoProviderCommand>(opts).Execute(opts),
+			GetSsoSecurityEventsOptions opts => Resolve<GetSsoSecurityEventsCommand>(opts).Execute(opts),
+			EnableSsoSecurityEventsOptions opts => Resolve<EnableSsoSecurityEventsCommand>(opts).Execute(opts),
+			DisableSsoSecurityEventsOptions opts => Resolve<DisableSsoSecurityEventsCommand>(opts).Execute(opts),
+			SendSsoSecurityTestEventOptions opts => Resolve<SendSsoSecurityTestEventCommand>(opts).Execute(opts),
+			SetSsoSecurityEventsAddressOptions opts => Resolve<SetSsoSecurityEventsAddressCommand>(opts).Execute(opts),
+			UpdateSsoProviderOptions opts => Resolve<UpdateSsoProviderCommand>(opts).Execute(opts),
+			RemoveSsoProviderOptions opts => Resolve<RemoveSsoProviderCommand>(opts).Execute(opts),
 			var _ => 1
 		};
 	};
@@ -1140,7 +1184,9 @@ internal class Program {
 					}
 				} while (again);
 				Thread.Sleep(1000);
-				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData, 60000);
+				// The archive is ready, but a large one still takes longer than a minute to transfer.
+				client.DownloadFile(DownloadExistsPackageZipUrl, destinationPath, requestData,
+					CreatioClientAdapter.FileDownloadTimeoutMilliseconds);
 			}
 			Console.WriteLine("Download packages ({0}) completed.", packageName);
 		}
@@ -1856,6 +1902,9 @@ internal class Program {
 			|| string.Equals(first, "delete-toolkit", StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(first, "delete-skill", StringComparison.OrdinalIgnoreCase)
 			|| string.Equals(first, "autoupdate", StringComparison.OrdinalIgnoreCase)
+			// lint-page is an offline command: a startup update would reach the publisher and could replace the
+			// request guide its `undocumented-platform-api` rule reads in the middle of a lint run.
+			|| string.Equals(first, "lint-page", StringComparison.OrdinalIgnoreCase)
 			// The MCP verbs by NAME as well as through IsMcpServerMode above. That static is set from
 			// Main; a host or test boundary that calls ExecuteCommands / RunStartupUpdateCheck directly
 			// never sets it, and a worker replacing its own binaries mid-session is exactly the failure

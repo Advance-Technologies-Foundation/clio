@@ -574,7 +574,7 @@ public sealed class ProcessBlockKeyCheckTests {
 		string operations = """
 			[
 			  { "op": "addElement", "element": { "name": "Mail", "type": "sendEmail", "email": { "to": [ { "value": "a@b.c", "name": "A" } ] } } },
-			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "caption": "New" } }
+			  { "op": "setElement", "elementName": "Mail", "elementUpdate": { "lane": "Lane2" } }
 			]
 			""";
 
@@ -584,8 +584,45 @@ public sealed class ProcessBlockKeyCheckTests {
 		// Assert
 		result.Error.Should().Contain("'element.email.to[0].name' is not a key of the 'recipient' block. Accepted",
 			because: "a recipient's name is not the element's name, so no element-level pointer is given");
-		result.Error.Should().Contain("'elementUpdate.caption' is not a key of the 'elementUpdate' block - 'caption' is set when the element is added",
+		result.Error.Should().Contain("'elementUpdate.lane' is not a key of the 'elementUpdate' block - 'lane' is set when the element is added",
 			because: "setElement cannot change an element-level key and says so");
+		result.Error.Should().Contain("elementUpdate carries caption, useBackgroundMode and the configuration blocks only",
+			because: "the pointer names what setElement does change, the caption among it");
+	}
+
+	[Test]
+	[Description("setElement takes a caption under elementUpdate: the element is renamed in place, so the key is not refused.")]
+	public void Check_Should_AcceptCaption_UnderElementUpdate() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "caption": "Wait for the reply" } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "caption is a key of elementUpdate");
+		result.IgnoredReadBacks.Should().BeEmpty(because: "caption is written, not a read-back field");
+	}
+
+	[Test]
+	[Description("A described event sub-process fed back into addElement reports its read-only eventSubProcess member as ignored instead of refusing it.")]
+	public void Check_Should_TolerateEventSubProcess_AsReadBack() {
+		// Arrange
+		string operations = """
+			[ { "op": "addElement", "element": { "name": "Sub1", "type": "ProcessSchemaEventSubProcess",
+			    "eventSubProcess": { "elements": [ { "name": "MsgStart", "type": "ProcessSchemaStartMessageEvent",
+			      "message": "Reply" } ], "flows": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "eventSubProcess is a describe-only member, ignored rather than refused");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("element.eventSubProcess", because: "the ignored member is named");
 	}
 
 	[Test]
@@ -836,6 +873,643 @@ public sealed class ProcessBlockKeyCheckTests {
 		act.Should().NotThrow(because: "describe-only members are tolerated, never refused");
 		ProcessBlockKeyCheck.Check(operations).IgnoredReadBacks.Should().ContainSingle(
 			because: "the check still knows which members it tolerated, though Enforce no longer writes them anywhere");
+	}
+
+	[Test]
+	[Description("A Send chat message element carrying a valid chatMessage block - from and to in the shared value-source shape, messageSource, template or message, ignoreErrors and columnValues - passes clean on a create element, an addElement element and a setElement update, a partial one included, so clio does not refuse the block before the server reads it.")]
+	public void Check_Should_AcceptTheChatMessageBlock_OnEveryRoute() {
+		// Arrange
+		const string block = """
+			{ "from": { "expression": "[#SysSettings.UsrSupportChatChannel<Guid>#]" },
+			  "to": { "sourceElement": "ReadCase", "sourceElementParameter": "ResultEntity", "sourceColumn": "Contact" },
+			  "messageSource": "template", "template": "Creating new case from chat", "ignoreErrors": true,
+			  "columnValues": [ { "column": "Case", "processParameter": "CaseId" } ] }
+			""";
+		string element = $$"""{ "name": "Chat1", "type": "sendChatMessage", "chatMessage": {{block}} }""";
+		string operations = $$"""
+			[ { "op": "addElement", "element": { "name": "Chat2", "type": "sendChatMessage", "chatMessage": {{block}} } },
+			  { "op": "setElement", "elementName": "Chat1", "elementUpdate": { "chatMessage": {{block}} } },
+			  { "op": "setElement", "elementName": "Chat1", "elementUpdate": { "chatMessage": { "messageSource": "custom", "message": "Your appointment is confirmed.", "columnValues": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the block, its value sources and its column values is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same block, and a setElement may send only the members it changes");
+	}
+
+	[TestCase("body", "the chat text is 'message'")]
+	[TestCase("channel", "the channel the message is sent from is 'from'")]
+	[TestCase("contact", "the contact the message is sent to is 'to'")]
+	[TestCase("Message", "keys are case-sensitive: write 'message'")]
+	[Description("An unknown key in the chatMessage block is refused before sending, naming the element, the key path and the block's accepted keys, and pointing a Send email habit (body) or a designer label (channel, contact) at the member that sets it - instead of the server refusing it, or an older one dropping it and saving a different message than the caller described.")]
+	public void Check_Should_RefuseAnUnknownChatMessageKey_NamingItsPathAndPointer(string key, string pointer) {
+		// Arrange
+		string element = $$"""{ "name": "Chat1", "type": "sendChatMessage", "chatMessage": { "from": { "value": "Support Telegram" }, "{{key}}": "x" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Chat1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'chatMessage.{key}'", because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(pointer, because: "the refusal points at the member the caller meant");
+		result.Error.Should().Contain("Accepted chatMessage keys: from, to, messageSource, template, message, ignoreErrors, columnValues",
+			because: "the refusal says what the block accepts");
+	}
+
+	[Test]
+	[Description("An unknown key inside a chatMessage value source or column value is refused naming its own path and its own set - a columnValues entry is labelled as such, not as the changeData 'values entry' it shares a contract with.")]
+	public void Check_Should_RefuseAnUnknownKeyInsideAChatMessageValueSourceOrColumnValue() {
+		// Arrange
+		string element = """
+			{ "name": "Chat1", "type": "sendChatMessage", "chatMessage": {
+			    "to": { "processParameter": "ContactId", "parameter": "x" },
+			    "columnValues": [ { "column": "Case", "processParameter": "CaseId", "values": [] } ] } }
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("'chatMessage.to.parameter' is not a key of the 'value source' block",
+			because: "a value-source key is checked against the shared value-source vocabulary");
+		result.Error.Should().Contain("'chatMessage.columnValues[0].values' is not a key of the 'columnValues entry' block",
+			because: "a column value is named for the block member it sits in");
+	}
+
+	[TestCase("to", """[ { "processParameter": "ContactA" }, { "processParameter": "ContactB" } ]""", "sends to ONE contact")]
+	[TestCase("from", """[ { "value": "Support Telegram" } ]""", "sends from ONE channel")]
+	[Description("A list in chatMessage.to or chatMessage.from is refused before sending with the one-value hint, naming its path: the element sends to one contact (and the refusal says how to reach several) from one channel. The server would bind the list as an unknown key and refuse it too; clio says so first and covers from as well.")]
+	public void Check_Should_RefuseAListInAChatMessageValueSource_WithTheOneValueHint(string member, string list,
+		string hint) {
+		// Arrange
+		string element = $$"""{ "name": "Chat1", "type": "sendChatMessage", "chatMessage": { "{{member}}": {{list}} } }""";
+		string operations = $$"""[ { "op": "setElement", "elementName": "Chat1", "elementUpdate": { "chatMessage": { "{{member}}": {{list}} } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		create.Error.Should().Contain($"'chatMessage.{member}' is a list, but it takes ONE value-source object",
+			because: "the refusal names the member and the one shape it takes");
+		create.Error.Should().Contain(hint, because: "the refusal says the element takes one value");
+		modify.Error.Should().Contain($"'elementUpdate.chatMessage.{member}' is a list",
+			because: "a setElement is checked the same way");
+	}
+
+	[Test]
+	[Description("A bare string in chatMessage.to is refused before sending and the refusal shows the value-source object it belongs in, because the server's serializer cannot read a string where it expects an object.")]
+	public void Check_Should_RefuseABareStringInAChatMessageValueSource() {
+		// Arrange
+		string element = """{ "name": "Chat1", "type": "sendChatMessage", "chatMessage": { "to": "ContactId" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("'chatMessage.to' is \"ContactId\", which the server cannot read",
+			because: "the refusal names the member and the value sent");
+		result.Error.Should().Contain("\"to\": {\"value\": \"ContactId\"}",
+			because: "the refusal shows the object shape the value belongs in");
+	}
+
+	[Test]
+	[Description("A described chatMessage block fed back unchanged - the replay rule describe states - keeps building: templateName, outputs and issues are describe-only, so they are listed as ignored read-backs, never refused, and a value source's display is tolerated the same way.")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedChatMessageBlock() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Chat1", "elementUpdate": { "chatMessage": {
+			    "from": { "value": "6f2b2f4e-3c1a-4b0e-9a55-5f7e6a1d1b11", "display": "Support Telegram" },
+			    "to": { "processParameter": "ContactId" }, "messageSource": "template",
+			    "template": "[#Lookup.93030575-f70f-4041-902e-c4badaf62c63.0b3e2a52-1d3f-4c5e-8a7f-1b2c3d4e5f60#]",
+			    "templateName": "Creating new case from chat", "ignoreErrors": false, "columnValues": [],
+			    "outputs": [ "SendStatus", "SendStatusDetails" ], "issues": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("chatMessage.templateName", because: "the template name is describe-only")
+			.And.Contain("chatMessage.outputs", because: "the outputs list is describe-only")
+			.And.Contain("chatMessage.issues", because: "the issues are describe-only")
+			.And.Contain("chatMessage.from.display", because: "a value source's display is describe-only");
+	}
+
+	[Test]
+	[Description("A Call Creatio.ai element carrying a valid creatioAi block - agent or agentUId, files entries in each source shape, resync on setElement - passes clean on a create element, an addElement element and a setElement update, so clio does not refuse the block before the server reads it.")]
+	public void Check_Should_AcceptTheCreatioAiBlock_OnEveryRoute() {
+		// Arrange
+		const string block = """
+			{ "agent": "UsrContractChecker",
+			  "files": [ { "sourceElement": "ReadFiles", "sourceElementParameter": "ObjectFiles" },
+			             { "processParameter": "ContractFile" }, { "expression": "[#ContractFiles#]" } ] }
+			""";
+		string element = $$"""{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": {{block}} }""";
+		string operations = $$"""
+			[ { "op": "addElement", "element": { "name": "Ai2", "type": "callCreatioAi", "creatioAi": { "agentUId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } } },
+			  { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {{block}} } },
+			  { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": { "resync": true, "files": [] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the block and of its files entries is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same block, and a setElement may send only the members it changes");
+	}
+
+	[TestCase("skill", "name the Sub-agent in 'agent'")]
+	[TestCase("intent", "name the Sub-agent in 'agent'")]
+	[TestCase("attachments", "the files handed to the Sub-agent are 'files'")]
+	[TestCase("Agent", "keys are case-sensitive: write 'agent'")]
+	[Description("An unknown key in the creatioAi block is refused before sending, naming the element, the key path and the block's accepted keys, and pointing a platform word (skill, intent) or a Send email habit (attachments) at the member that sets it.")]
+	public void Check_Should_RefuseAnUnknownCreatioAiKey_NamingItsPathAndPointer(string key, string pointer) {
+		// Arrange
+		string element = $$"""{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": { "agent": "UsrContractChecker", "{{key}}": "x" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Ai1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'creatioAi.{key}'", because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(pointer, because: "the refusal points at the member the caller meant");
+		result.Error.Should().Contain("Accepted creatioAi keys: agent, agentUId, files, resync",
+			because: "the refusal says what the block accepts");
+	}
+
+	[Test]
+	[Description("creatioAi.files sent as one object, or with an entry that is not an object, is refused before sending on create and setElement: the server's contract reads a list of objects there and fails the whole request otherwise, so the refusal says nothing was sent, names the member and shows the array shape.")]
+	public void Check_Should_RefuseAWrongCreatioAiFilesShape_BeforeSending() {
+		// Arrange
+		string element = """{ "name": "Ai1", "type": "callCreatioAi", "creatioAi": { "agent": "UsrA", "files": { "processParameter": "ContractFile" } } }""";
+		string operations = """[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": { "files": [ { "processParameter": "ContractFile" }, "ContractFile" ] } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		create.Error.Should().Contain("'creatioAi.files' takes a LIST of files slot entries, so a single object",
+			because: "the refusal names the member and the shape it takes");
+		create.Error.Should().Contain("\"files\": [", because: "the refusal shows the array shape");
+		modify.Error.Should().Contain("'elementUpdate.creatioAi.files[1]' is not an object",
+			because: "each wrong entry is named by its index");
+		modify.Error.Should().Contain("Each files slot entry is an object naming one source",
+			because: "the refusal names the entry kind of this block, not the email attachment");
+	}
+
+	[Test]
+	[Description("The five intermediate event blocks - timerWait in each source shape, signalWait in custom and record mode with every recordId source, signalThrow, messageWait and messageThrow - pass clean on a create element, an addElement element and a setElement update, so clio does not refuse a block the server reads.")]
+	public void Check_Should_AcceptTheIntermediateEventBlocks_OnEveryRoute() {
+		// Arrange
+		string[] elements = [
+			"""{ "name": "Wait1", "type": "timerWait", "timerWait": { "value": 2, "unit": "minutes" } }""",
+			"""{ "name": "Wait2", "type": "timerWait", "timerWait": { "processParameter": "DelaySeconds" } }""",
+			"""{ "name": "Wait3", "type": "timerWait", "timerWait": { "sourceElement": "Calc", "sourceElementParameter": "Seconds" } }""",
+			"""{ "name": "Wait4", "type": "timerWait", "timerWait": { "expression": "[#DelaySeconds#] * 60" } }""",
+			"""{ "name": "Sync", "type": "signalWait", "signalWait": { "name": "UsrSyncFinished" } }""",
+			"""
+			{ "name": "Onboarded", "type": "signalWait", "useBackgroundMode": true,
+			  "signalWait": { "entity": "Account", "on": "modified", "changedColumns": [ "UsrOnboarded" ],
+			                  "recordId": { "processParameter": "AccountId" } },
+			  "filter": { "object": "Account", "conditions": [ { "column": "UsrOnboarded", "comparison": "equal", "value": "true" } ] } }
+			""",
+			"""{ "name": "Gone", "type": "signalWait", "signalWait": { "entity": "Account", "on": "deleted", "recordId": { "value": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } } }""",
+			"""{ "name": "Announce", "type": "signalThrow", "signalThrow": { "name": "UsrSyncFinished" } }""",
+			"""{ "name": "AwaitReply", "type": "messageWait", "messageWait": { "name": "Recalculated" } }""",
+			"""{ "name": "AskRecalc", "type": "messageThrow", "messageThrow": { "name": "Recalculate" } }"""
+		];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Wait5", "type": "timerWait", "timerWait": { "value": 1, "unit": "hours" } } },
+			  { "op": "setElement", "elementName": "Wait5", "elementUpdate": { "timerWait": { "value": 30, "unit": "seconds" } } },
+			  { "op": "setElement", "elementName": "Sync", "elementUpdate": { "signalWait": { "entity": "Contact",
+			      "recordId": { "sourceElement": "ReadContact", "sourceElementParameter": "ResultEntity", "sourceColumn": "Id" } } } },
+			  { "op": "setElement", "elementName": "Announce", "elementUpdate": { "useBackgroundMode": false, "signalThrow": { "name": "UsrDone" } } },
+			  { "op": "setElement", "elementName": "AwaitReply", "elementUpdate": { "messageWait": { "name": "Done" } } },
+			  { "op": "setElement", "elementName": "AskRecalc", "elementUpdate": { "messageThrow": { "name": "Go" } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the five blocks and of the record wait's recordId is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement carry the same five blocks");
+	}
+
+	[Test]
+	[Description("An empty timerWait block - what describe reads back for a timer with no wait of its own - passes clean on a create element, an addElement element and a setElement update, so describe's block replays unchanged and the server, not clio, decides what it means on each route.")]
+	public void Check_Should_AcceptAnEmptyTimerWaitBlock_OnEveryRoute() {
+		// Arrange
+		string[] elements = ["""{ "name": "Wait1", "type": "timerWait", "timerWait": { } }"""];
+		const string operations = """
+			[ { "op": "addElement", "element": { "name": "Wait2", "type": "timerWait", "timerWait": { } } },
+			  { "op": "setElement", "elementName": "Wait1", "elementUpdate": { "timerWait": { } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(elements);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "an empty block carries no key to refuse and is one object, the shape the server reads");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setElement take the same empty block");
+	}
+
+	[TestCase("timerWait", """{ "value": 2, "units": "minutes" }""", "units", "Accepted timerWait keys: value, unit, processParameter, sourceElement, sourceElementParameter, expression")]
+	[TestCase("timerWait", """{ "seconds": 120 }""", "seconds", "a wait is 'value' with 'unit'")]
+	[TestCase("signalWait", """{ "message": "UsrSyncFinished" }""", "message", "a custom signal's name is 'name'")]
+	[TestCase("signalWait", """{ "entity": "Account", "recordId": { "processParameter": "AccountId" }, "filter": {} }""", "filter", "the element-level 'filter'")]
+	[TestCase("signalThrow", """{ "signal": "UsrSyncFinished" }""", "signal", "the signalThrow name is 'name'")]
+	[TestCase("messageWait", """{ "message": "Done" }""", "message", "the messageWait name is 'name'")]
+	[TestCase("messageThrow", """{ "Name": "Go" }""", "Name", "keys are case-sensitive: write 'name'")]
+	[Description("An unknown key in an intermediate event block is refused before sending, naming the element, the key path, the block's accepted keys or a pointer to the member the caller meant.")]
+	public void Check_Should_RefuseAnUnknownIntermediateEventKey_NamingItsPath(string block, string body, string key,
+			string expected) {
+		// Arrange
+		string element = $$"""{ "name": "Ev1", "type": "{{block}}", "{{block}}": {{body}} }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Ev1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'{block}.{key}'", because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(expected, because: "the refusal says what the block takes or where the key belongs");
+	}
+
+	[Test]
+	[Description("An unknown key inside a record wait's recordId is refused naming its nested path and the value-source keys.")]
+	public void Check_Should_RefuseAnUnknownSignalWaitRecordIdKey_NamingItsNestedPath() {
+		// Arrange
+		const string element = """{ "name": "Onboarded", "type": "signalWait", "signalWait": { "entity": "Account", "recordId": { "parameter": "AccountId" } } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().Contain("'signalWait.recordId.parameter'", because: "the refusal names the nested key path");
+		result.Error.Should().Contain("processParameter", because: "the refusal lists the value-source keys recordId takes");
+	}
+
+	[TestCase("""{ "name": "Wait1", "type": "timerWait", "timerWait": 120 }""", "'timerWait' is 120", "\"timerWait\": {\"value\": 2, \"unit\": \"minutes\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalWait", "signalWait": { "entity": "Account", "recordId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c" } }""", "'signalWait.recordId' is \"8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c\"", "{\"value\": \"<record id>\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalWait", "signalWait": "UsrSyncFinished" }""", "'signalWait' is \"UsrSyncFinished\"", "\"signalWait\": {\"name\": \"UsrSyncFinished\"}")]
+	[TestCase("""{ "name": "Ev", "type": "signalThrow", "signalThrow": "UsrSyncFinished" }""", "'signalThrow' is \"UsrSyncFinished\"", "\"signalThrow\": {\"name\": \"...\"}")]
+	[TestCase("""{ "name": "Ev", "type": "messageWait", "messageWait": [ "Done" ] }""", "'messageWait' is [\"Done\"]", "\"messageWait\": {\"name\": \"...\"}")]
+	[TestCase("""{ "name": "Ev", "type": "messageThrow", "messageThrow": true }""", "'messageThrow' is true", "\"messageThrow\": {\"name\": \"...\"}")]
+	[Description("An intermediate event block, or a record wait's recordId, sent as a bare value is refused before sending: the server's contract reads ONE object there and fails the whole request otherwise, so the refusal says nothing was sent, names the path, lists the keys the object takes and shows an example.")]
+	public void Check_Should_RefuseANonObjectIntermediateEventBlock_BeforeSending(string element, string path, string example) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(path, because: "the refusal names the path and echoes what was sent");
+		result.Error.Should().Contain("it takes ONE object with the keys", because: "the refusal names the shape and lists its keys");
+		result.Error.Should().Contain(example, because: "the refusal shows the object shape to send");
+	}
+
+	[TestCase("""{ "value": "2 minutes" }""", "'timerWait.value' is \"2 minutes\"", "whole number")]
+	[TestCase("""{ "value": 1.5, "unit": "hours" }""", "'timerWait.value' is 1.5", "whole number")]
+	[TestCase("""{ "value": 2, "unit": [ "minutes" ] }""", "'timerWait.unit' is [\"minutes\"]", "ONE string, not a list")]
+	[Description("A timerWait member the server cannot read - a value that is not a whole number, a unit sent as a list - is refused before sending, naming the member path, because it fails the whole request.")]
+	public void Check_Should_RefuseAnUnreadableTimerWaitMember_BeforeSending(string body, string path, string expected) {
+		// Arrange
+		string element = $$"""{ "name": "Wait1", "type": "timerWait", "timerWait": {{body}} }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(path, because: "the refusal names the member and echoes its value");
+		result.Error.Should().Contain(expected, because: "the refusal says what the member takes");
+	}
+
+	[Test]
+	[Description("A record wait's changedColumns sent as one string, or with a nested object, is refused before sending on setElement, naming the member: the server reads a list of column names there.")]
+	public void Check_Should_RefuseAWrongSignalWaitChangedColumnsShape_BeforeSending() {
+		// Arrange
+		const string operations = """
+			[ { "op": "setElement", "elementName": "Ev", "elementUpdate": { "signalWait": { "entity": "Account", "changedColumns": "Name", "recordId": { "processParameter": "AccountId" } } } },
+			  { "op": "setElement", "elementName": "Ev2", "elementUpdate": { "signalWait": { "entity": "Account", "changedColumns": [ { "column": "Name" } ], "recordId": { "processParameter": "AccountId" } } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().Contain("'elementUpdate.signalWait.changedColumns' is \"Name\"",
+			because: "a single string is refused naming the member");
+		result.Error.Should().Contain("LIST of column names", because: "the refusal names the shape it takes");
+		result.Error.Should().Contain("every entry of 'elementUpdate.signalWait.changedColumns' is one column name",
+			because: "a nested object in the list is refused too");
+	}
+
+	[Test]
+	[Description("A described signalWait block fed back unchanged keeps building: the watched object's schema UId and the record source's display text are describe-only, so they are listed as ignored read-backs, never refused.")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedSignalWaitBlock() {
+		// Arrange
+		const string operations = """
+			[ { "op": "setElement", "elementName": "Onboarded", "elementUpdate": { "signalWait": {
+			    "entity": "Account", "entitySchemaUId": "25d7c1ab-1de0-4501-b402-02e0e5a72d6e", "on": "modified",
+			    "changedColumns": [ "UsrOnboarded" ], "recordId": { "processParameter": "AccountId", "display": "Account Id" } } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("signalWait.entitySchemaUId", because: "the object's schema UId is describe-only")
+			.And.Contain("signalWait.recordId.display", because: "the record source's display text is describe-only");
+	}
+
+	[TestCase("signal", "a signal WAIT is changed by sending its 'signalWait' block here")]
+	[TestCase("timer", "a timer WAIT is changed by sending its 'timerWait' block here")]
+	[Description("A start's signal or timer block sent in a setElement update is refused with a pointer that also names the intermediate event block, so an agent changing a wait is sent to signalWait or timerWait rather than to setSignal or setTimer.")]
+	public void Check_Should_PointASetElementSignalOrTimerAtTheWaitBlock(string key, string pointer) {
+		// Arrange
+		string operations = $$"""[ { "op": "setElement", "elementName": "Ev", "elementUpdate": { "{{key}}": { } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(pointer, because: "the pointer names the in-place block of the intermediate kind too");
+	}
+
+	[Test]
+	[Description("A described creatioAi block fed back unchanged - the replay rule describe states - keeps building: the Sub-agent's identity, its parameters, the status codes, the drift and a files entry's slot, binding levels and issues are describe-only, so they are listed as ignored read-backs, never refused.")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedCreatioAiBlock() {
+		// Arrange
+		string operations = """
+			[ { "op": "setElement", "elementName": "Ai1", "elementUpdate": { "creatioAi": {
+			    "agent": "UsrContractChecker", "agentUId": "8a3c7b0e-1d2f-4e5a-9b6c-7d8e9f0a1b2c",
+			    "agentCaption": "Contract checker", "agentType": "Skill", "agentMode": "Workflows", "agentStatus": "Active",
+			    "found": true, "selectable": true, "inputs": [ { "name": "ContractText", "type": "Text", "bound": true } ],
+			    "outputs": [ "ExecutionStatus", "Summary" ], "results": [ "ExecutedSuccessfully" ], "inSync": false,
+			    "drift": { "missing": [ "Language" ], "extra": [], "retyped": [], "restamped": [] }, "foreign": [],
+			    "files": [ { "processParameter": "ContractFile", "slot": "Files1", "bindingLevels": "itemOnly", "issues": null } ] } } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("creatioAi.agentCaption", because: "the Sub-agent's caption is describe-only")
+			.And.Contain("creatioAi.inputs", because: "the generated inputs are describe-only")
+			.And.Contain("(and 7 more)",
+				because: "the results, inSync, drift, foreign and each files entry's slot, bindingLevels and issues are counted too");
+	}
+
+	[Test]
+	[Description("A timerStart element carrying a timer block - a structured kind with its nested weekday, and a cron kind with its window, zone and misfire flag - passes clean on a create element, an addElement element and a setTimer operation, so clio does not refuse the block before the server reads it (TC-U-02).")]
+	public void Check_Should_AcceptTheTimerBlock_OnEveryRoute() {
+		// Arrange
+		const string monthly = """
+			{ "schedule": "month", "every": 1, "at": "08:30", "weekday": { "position": "third", "day": "wed" },
+			  "start": "2090-01-01T00:00", "end": "2091-01-01T00:00", "timeZone": "FLE Standard Time",
+			  "repeatOnMisfire": false }
+			""";
+		const string other = """
+			{ "schedule": "cron", "cron": "0 15 10 ? * MON-FRI", "timeZone": "UTC" }
+			""";
+		string element = $$"""{ "name": "Timer1", "type": "timerStart", "timer": {{monthly}} }""";
+		string operations = $$"""
+			[ { "op": "addElement", "element": { "name": "Timer2", "type": "timerStart", "timer": {{other}} } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "week", "daysOfWeek": [ "mon", "fri" ], "at": "02:30" } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "end": null, "dayOfMonth": "last", "fromHour": 9, "toHour": 18, "workday": "first", "month": 3 } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every key of the timer block and of its weekday is a server contract member");
+		modify.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "addElement and setTimer carry the same block, and clio checks keys only, never which kind takes which field");
+	}
+
+	[TestCase("cronExpression", "a Quartz cron is 'cron'")]
+	[TestCase("interval", "a repeat step is 'every'")]
+	[TestCase("timezone", "keys are case-sensitive: write 'timeZone'")]
+	[Description("An unknown key in the timer block is refused before sending, naming the element, the key path and the block's accepted keys, and pointing a common misspelling at the member that sets it (TC-U-03).")]
+	public void Check_Should_RefuseAnUnknownTimerKey_NamingItsPath(string key, string pointer) {
+		// Arrange
+		string element = $$"""{ "name": "Timer1", "type": "timerStart", "timer": { "schedule": "day", "{{key}}": "x" } }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain("'Timer1'", because: "the refusal names the element");
+		result.Error.Should().Contain($"'timer.{key}' is not a key of the 'timer' block",
+			because: "the refusal names the key path inside the block");
+		result.Error.Should().Contain(pointer, because: "the refusal points at the member the caller meant");
+		result.Error.Should().Contain("Accepted timer keys: schedule, every, at, fromHour, toHour, daysOfWeek, dayOfMonth, "
+			+ "weekday, workday, month, cron, start, end, timeZone, repeatOnMisfire",
+			because: "the refusal says what the block accepts");
+	}
+
+	[Test]
+	[Description("An unknown key inside timer.weekday is refused under the weekday's own label and accepted keys, on create and on setTimer (TC-U-04).")]
+	public void Check_Should_RefuseAnUnknownKeyInsideTheTimerWeekday() {
+		// Arrange
+		string element = """{ "name": "Timer1", "type": "timerStart", "timer": { "schedule": "month", "weekday": { "position": "first", "weekday": "mon" } } }""";
+		string operations = """[ { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "year", "month": 5, "weekday": { "nth": 2, "day": "sun" } } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult create = CheckElements(element);
+		ProcessBlockKeyCheckResult modify = CheckOperations(operations);
+
+		// Assert
+		create.Error.Should().Contain("'timer.weekday.weekday' is not a key of the 'weekday' block",
+			because: "a weekday key is checked against the weekday's own set");
+		create.Error.Should().Contain("Accepted weekday keys: position, day", because: "the refusal names that set");
+		modify.Error.Should().Contain("operations[0] (setTimer 'Timer1'): 'timer.weekday.nth' is not a key of the 'weekday' block",
+			because: "a setTimer payload is walked into the nested weekday as well");
+	}
+
+	[Test]
+	[Description("A described timer block fed back unchanged keeps building: storedCron, designerKind and scheduled are describe-only, so they are listed as ignored read-backs, never refused, on addElement and on setTimer, and the scheduled object is not walked (TC-U-05).")]
+	public void Check_Should_TolerateTheReadBackFields_OfADescribedTimerBlock() {
+		// Arrange
+		const string described = """
+			{ "schedule": "cron", "cron": "0 0 8 ? * 2", "timeZone": "UTC", "repeatOnMisfire": false,
+			  "storedCron": "0 0 8 ? * 2", "designerKind": "week",
+			  "scheduled": { "state": "scheduled", "nextFireTimeUtc": "2090-01-02T08:00:00Z" } }
+			""";
+		string operations = $$"""
+			[ { "op": "addElement", "element": { "name": "Timer2", "type": "timerStart", "timer": {{described}} } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": {{described}} } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().BeNull(because: "the read-back members are derived on describe and harmless to ignore");
+		result.IgnoredReadBacks.Should().ContainSingle(because: "the ignored fields are listed in one summary line")
+			.Which.Should().Contain("element.timer.storedCron", because: "the stored cron is describe-only")
+			.And.Contain("element.timer.designerKind", because: "the stored kind is describe-only")
+			.And.Contain("timer.scheduled", because: "the scheduler state is describe-only")
+			.And.Contain("operations[1] (setTimer 'Timer1'): timer.storedCron",
+				because: "the setTimer route lists its own read-backs, not only the addElement ones")
+			.And.NotContain("scheduled.state", because: "a read-back object is tolerated whole, not walked");
+	}
+
+	[Test]
+	[Description("A setTimer operation's timer payload is walked, op case-insensitively, while its own op, elementName and timer keys pass; a setTimer without a timer object has nothing to walk and is left to the server (TC-U-06).")]
+	public void Check_Should_WalkTheSetTimerOp() {
+		// Arrange
+		string valid = """[ { "op": "setTimer", "elementName": "Timer1", "timer": { "timeZone": "UTC" } }, { "op": "setTimer", "elementName": "Timer1" } ]""";
+		string invalid = """[ { "op": "SETTIMER", "elementName": "Timer1", "timer": { "schedule": "day", "frequency": "daily" } } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult accepted = CheckOperations(valid);
+		ProcessBlockKeyCheckResult refused = CheckOperations(invalid);
+
+		// Assert
+		accepted.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "op, elementName and timer are the setTimer operation's keys and a lone timeZone is a declared member");
+		refused.Error.Should().Contain("operations[0] (SETTIMER 'Timer1'): 'timer.frequency' is not a key of the 'timer' block",
+			because: "the setTimer payload is checked like the create block, op case-insensitively");
+	}
+
+	[TestCase("""{ "timer": { "schedule": "day" } }""")]
+	[TestCase("""{ "useBackgroundMode": true, "timer": {} }""")]
+	[Description("setElement with a timer key is refused before sending and pointed at the setTimer operation, the way a setElement signal is pointed at setSignal - the server refuses it too, saying to use setTimer (TC-U-06).")]
+	public void Check_Should_PointSetElementTimerToSetTimer(string update) {
+		// Arrange
+		string operations = $$"""[ { "op": "setElement", "elementName": "Timer1", "elementUpdate": {{update}} } ]""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().Contain("'elementUpdate.timer' is not a key of the 'elementUpdate' block",
+			because: "elementUpdate does not declare the timer block");
+		result.Error.Should().Contain("""{"op":"setTimer","elementName":...,"timer":{...}}""",
+			because: "the refusal names the operation that changes a timer start's schedule");
+	}
+
+	[TestCase("""[ { "schedule": "day" } ]""", "'timer' is [{\"schedule\":\"day\"}], which the server cannot read: it takes ONE timer object")]
+	[TestCase("\"day\"", "'timer' is \"day\", which the server cannot read: it takes ONE timer object")]
+	[TestCase("""{ "schedule": "month", "weekday": "wed" }""", "'timer.weekday' is \"wed\", which the server cannot read: it takes ONE object")]
+	[TestCase("""{ "schedule": "month", "weekday": [ { "position": "first", "day": "mon" } ] }""", "'timer.weekday' is [")]
+	[TestCase("""{ "schedule": "week", "daysOfWeek": "mon" }""", "'timer.daysOfWeek' is \"mon\", which the server cannot read: it takes a LIST of day names")]
+	[TestCase("""{ "schedule": "week", "daysOfWeek": [ "mon", 2 ] }""", "every entry of 'timer.daysOfWeek' is one day name as a string (\"sun\" ... \"sat\"); the server refuses any other entry as an unknown day name")]
+	[TestCase("""{ "schedule": "minute", "every": 1.5 }""", "'timer.every' is 1.5, which the server cannot read: it takes a whole number")]
+	[TestCase("""{ "schedule": "minute", "fromHour": "abc" }""", "'timer.fromHour' is \"abc\", which the server cannot read: it takes a whole number")]
+	[TestCase("""{ "schedule": "minute", "every": "1.5" }""", "'timer.every' is \"1.5\", which the server cannot read: it takes a whole number")]
+	[TestCase("""{ "schedule": "hour", "toHour": 1e10 }""", "'timer.toHour' is 1e10, which the server cannot read: it takes a whole number")]
+	[TestCase("""{ "schedule": "year", "month": true }""", "'timer.month' is true, which the server cannot read: it takes a whole number")]
+	[TestCase("""{ "schedule": "month", "dayOfMonth": 15.5 }""", "'timer.dayOfMonth' is 15.5: it takes a day number (1..31) or \"last\", and the server refuses anything else")]
+	[TestCase("""{ "schedule": "month", "dayOfMonth": true }""", "'timer.dayOfMonth' is true: it takes a day number (1..31) or \"last\", and the server refuses anything else")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "repeatOnMisfire": "yes" }""", "'timer.repeatOnMisfire' is \"yes\", which the server cannot read: it takes true or false")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "repeatOnMisfire": "True" }""", "'timer.repeatOnMisfire' is \"True\", which the server cannot read: it takes true or false")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "repeatOnMisfire": [ true ] }""", "'timer.repeatOnMisfire' is [true], which the server cannot read: it takes true or false")]
+	[TestCase("""{ "schedule": "month", "weekday": { "position": [ "third" ], "day": "wed" } }""", "'timer.weekday.position' is [\"third\"], which the server cannot read: it takes ONE string, not a list")]
+	[TestCase("""{ "schedule": "month", "weekday": { "position": "third", "day": { "name": "wed" } } }""", "'timer.weekday.day' is {\"name\":\"wed\"}, which the server cannot read: it takes ONE string, not an object")]
+	[TestCase("""{ "schedule": "month", "dayOfMonth": [ 1, 15 ] }""", "'timer.dayOfMonth' is [1,15], which the server cannot read")]
+	[TestCase("""{ "schedule": "day", "at": [ "08:00", "17:00" ] }""", "'timer.at' is [\"08:00\",\"17:00\"], which the server cannot read: it takes ONE string, not a list")]
+	[TestCase("""{ "schedule": "cron", "cron": { "expression": "0 0 8 * * ?" } }""", "'timer.cron' is {\"expression\":\"0 0 8 * * ?\"}, which the server cannot read: it takes ONE string, not an object")]
+	[TestCase("""{ "schedule": [ "day" ], "at": "08:00" }""", "'timer.schedule' is [\"day\"], which the server cannot read: it takes ONE string, not a list")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "start": [ "2026-01-01" ] }""", "'timer.start' is [\"2026-01-01\"], which the server cannot read: it takes ONE string, not a list")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "end": { "date": "2026-12-31" } }""", "'timer.end' is {\"date\":\"2026-12-31\"}, which the server cannot read: it takes ONE string, not an object")]
+	[TestCase("""{ "schedule": "day", "at": "08:00", "timeZone": [ "UTC" ] }""", "'timer.timeZone' is [\"UTC\"], which the server cannot read: it takes ONE string, not a list")]
+	[TestCase("""{ "schedule": "month", "workday": { "position": "first" } }""", "'timer.workday' is {\"position\":\"first\"}, which the server cannot read: it takes ONE string, not an object")]
+	[Description("A timer block of a shape the server's serializer cannot read - not one object, a scalar or list weekday or a list or object inside it, a daysOfWeek that is not a list of strings, an every/fromHour/toHour/month that is fractional, out of range, boolean or a string that is not a number, a repeatOnMisfire that is not a boolean, a number or \"true\"/\"false\", a list or object in a string member (schedule, at, cron, start, end, timeZone, workday) - is refused before sending with its path, instead of failing the whole request on the server; a dayOfMonth scalar that is neither a whole number nor a string is refused too, by the server's own rule.")]
+	public void Check_Should_RefuseATimerShapeTheServerCannotRead(string timerJson, string expected) {
+		// Arrange
+		string element = $$"""{ "name": "Timer1", "type": "timerStart", "timer": {{timerJson}} }""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckElements(element);
+
+		// Assert
+		result.Error.Should().StartWith("Nothing was sent", because: "the refusal is clio's own, before anything is posted");
+		result.Error.Should().Contain(expected, because: "the refusal names the member, what was sent and the shape it takes");
+	}
+
+	[Test]
+	[Description("The setTimer route refuses the same timer shapes: a timer that is not an object, and a wrong-shaped member inside it, each named with the operation.")]
+	public void Check_Should_RefuseATimerShape_OnTheSetTimerOp() {
+		// Arrange
+		string operations = """
+			[ { "op": "setTimer", "elementName": "Timer1", "timer": [ { "schedule": "day" } ] },
+			  { "op": "setTimer", "elementName": "Timer2", "timer": { "schedule": "week", "daysOfWeek": "fri" } } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Error.Should().Contain("operations[0] (setTimer 'Timer1'): 'timer' is [",
+			because: "a list where the operation takes one timer object is refused with the operation named");
+		result.Error.Should().Contain("operations[1] (setTimer 'Timer2'): 'timer.daysOfWeek' is \"fri\"",
+			because: "a wrong-shaped member inside a setTimer timer is refused with its path");
+	}
+
+	[Test]
+	[Description("The shapes the server reads pass the shape guard (DataContractJsonSerializer, measured on net472 and net8.0): a whole-number or string dayOfMonth, whole-number every/fromHour/toHour/month also as a quoted number (\"5\", \"5.0\", \"1e1\", 9.0), a repeatOnMisfire boolean, number or \"true\"/\"false\", a weekday object, a daysOfWeek list of strings, string schedule members, and null members.")]
+	public void Check_Should_AcceptTheTimerShapesTheServerReads() {
+		// Arrange
+		string operations = """
+			[ { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "month", "dayOfMonth": 15, "every": 2 } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "month", "dayOfMonth": "last", "weekday": null } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "minute", "every": 5, "fromHour": 9, "toHour": 18 } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "minute", "every": "5", "fromHour": "9", "toHour": " 18 " } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "minute", "every": "5.0", "fromHour": 9.0, "toHour": "1e1" } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "day", "at": "08:00", "repeatOnMisfire": "false" } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "day", "at": "08:00", "repeatOnMisfire": 1 } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "year", "month": "3", "dayOfMonth": "1", "at": "08:00", "start": "2026-01-01", "end": null, "timeZone": "UTC" } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "cron", "cron": "0 0 8 * * ?" } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "year", "month": 3, "weekday": { "position": "first", "day": "mon" } } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": { "schedule": "week", "daysOfWeek": [ "mon" ], "every": null } },
+			  { "op": "setTimer", "elementName": "Timer1", "timer": null } ]
+			""";
+
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations(operations);
+
+		// Assert
+		result.Should().BeSameAs(ProcessBlockKeyCheckResult.Clean,
+			because: "every member has a shape the server's serializer reads, and the schedule rules are the server's");
 	}
 
 	[Test]

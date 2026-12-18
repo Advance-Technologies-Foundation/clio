@@ -1,0 +1,19 @@
+{
+  "prefix": "Usr",
+  "findings": [
+    {
+      "rule": "csharp-netframework-api",
+      "file": "UsrRequestInfo.cs",
+      "line": 2,
+      "section": "schema",
+      "data": { "api": "System.Web" }
+    },
+    {
+      "rule": "csharp-netframework-api",
+      "file": "UsrRequestInfo.cs",
+      "line": 13,
+      "section": "schema",
+      "data": { "api": "HttpContext.Current" }
+    }
+  ]
+}

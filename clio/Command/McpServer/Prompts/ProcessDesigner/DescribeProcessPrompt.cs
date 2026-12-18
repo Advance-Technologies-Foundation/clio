@@ -30,14 +30,15 @@ public static class DescribeProcessPrompt {
 
 		1. Call `describe-business-process` with `environment-name` and exactly one of `process-name` /
 		   `process-uid` / `process-caption`. It returns a STRUCTURED graph: `elements`
-		   (name, uid, caption, type, buildType, userTaskName, parameters; `signal` for a signal start, and a
+		   (name, uid, caption, type, buildType, userTaskName, parameters; `signal` for a signal start, `timer` for a
+		   timer start, and a
 		   configuration block for a configured element - `email`, `readData`, `changeData`, `addData`,
 		   `deleteData`, `openEditPage`),
 		   `flows` (name, source, target, kind, `label`, `geometry`, and on a branch its `condition` plus
 		   `branchesOnActivityResult`, `results` and `resultsActivity`), and process `parameters` (a merged one
 		   reports `mergeFrom` instead of its formula, and replays as is) — not raw
 		   metadata. A graph whose reply would exceed 18000 bytes comes back as `mode: summary` (elements, flows as
-		   `from -> to`, start signals, parameters - a merged one with its `mergeFrom` - version, checksum) unless you
+		   `from -> to`, start signals, start timers, parameters - a merged one with its `mergeFrom` - version, checksum) unless you
 		   pass `mode: full`; ask
 		   `element: <name>` for one element in full, which is usually what a narration step needs.
 		   Each element also carries its diagram placement as `position` (the shape's TOP-LEFT corner) and
@@ -78,6 +79,59 @@ public static class DescribeProcessPrompt {
 		   differs from the service's spelling makes the block a retarget, not a no-op: it regenerates the element's
 		   parameters and drops their input bindings, or is refused while anything reads them.
 		   `get-guidance name=process-web-service` owns the block.
+		   A `sendChatMessage` element (the designer's "Send chat message") carries its `chatMessage` block: `from`
+		   (the channel) and `to` (the contact) in the shared value-source shape, `messageSource`, `template` (the
+		   stored macro; `templateName` names it) or `message` (custom mode only - in template mode the designer's
+		   copy of the template body is not reported), `ignoreErrors` (`false` means a failed send stops the process;
+		   absent when the flag is bound to a parameter or a formula), `columnValues` set on the created chat, `outputs` (`SendStatus` - `Sent` or `Error` -
+		   and `SendStatusDetails`, listed even when unmapped) and `issues` (what is left unconfigured). The block
+		   resubmits unchanged: `templateName`, `outputs`, `issues` and each value source's `display` are describe-only,
+		   ignored with a warning.
+		   Ignore the `MessageType` and `Contact` entries `connections` may list for it and never replay them:
+		   `setConnections` refuses this task. `get-guidance name=process-send-chat-message` owns the block.
+		   A `callCreatioAi` element (the designer's "Call Creatio.ai") carries its `creatioAi` block: `agent` (the
+		   Sub-agent's code, or the raw stored UId when it no longer resolves) and `agentUId`, `files` (each slot's
+		   source in the write shape plus the describe-only `slot`, `bindingLevels` and `issues`), and the
+		   describe-only `agentCaption`, `agentType`, `agentMode`, `agentStatus`, `found`, `selectable`, `inputs`
+		   (each with whether it is bound), `outputs`, `results` (the status codes a branch takes), `inSync` with
+		   `drift` (what a re-sync would change; a tagged parameter the Sub-agent does not declare is in `drift.extra`;
+		   `drift.restamped` names declared parameters another process stamped, whose inputs the run time does
+		   not send until a re-sync re-stamps them, so `inSync` is false while it is non-empty)
+		   and `foreign` (untagged parameters the Sub-agent does not declare - every untagged one when the Sub-agent is
+		   not found or cannot be read; an input among them is still sent at run time). A parameter whose name the
+		   Sub-agent declares is in neither, whatever its tag: a re-sync adopts it.
+		   `inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read.
+		   To resubmit the block, drop the describe-only members (sent back, they are ignored and named in a warning).
+		   While `inSync` is false, the same `agent` sent back on a drifted element re-syncs it under the
+		   `resync: true` reader guard (refused while something reads a parameter the re-sync removes or retypes);
+		   to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
+		   removes or retypes, and is otherwise skipped with a notice.
+		   A `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
+		   to keep such slots omit `files` - a list without that entry removes the slot (refused while something
+		   reads that slot - then omit `files`), so tell the user first.
+		   While `inSync` is absent, resubmitting the block changes only `files` (and binds `CopilotRootSessionId`)
+		   and reports that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
+		   without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
+		   `get-guidance name=process-call-creatio-ai` owns the block.
+		   An intermediate event carries the block named after its type: `timerWait` (`value` with `unit`, or ONE
+		   source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -
+		   send it back unchanged), `signalWait` (`name` for a custom signal, or `entity`, `on`, `changedColumns` and
+		   `recordId` for a record wait, plus the describe-only `entitySchemaUId` and `recordId.display`), and
+		   `signalThrow`, `messageWait`, `messageThrow` (`name`). A wait is not a start: it is never listed in
+		   `startSignals` or `startTimers`. `get-guidance name=process-intermediate-events` owns the five blocks.
+		   A `timerStart` element (the designer's "Start timer") carries its `timer` block in the write shape plus the
+		   describe-only `storedCron` (the cron as stored), `designerKind` (the stored kind, only when the cron does
+		   not match it) and `scheduled`: `state` is `scheduled` with `nextFireTimeUtc`, or why the platform will not
+		   run it - `processDisabled`, `notActiveVersion` (with the active version's next run), `staleTrigger` (a
+		   re-save fixes it), `noJob` or `schedulerUnavailable`. Report a timer that is saved but not scheduled, by
+		   its state: under `processDisabled` or `noJob` it never fires; under `staleTrigger` the stored trigger still
+		   fires on its old schedule until a re-save; under `notActiveVersion` the active version runs its own timer.
+		   A message start has no `buildType`: it is read-only here.
+		   An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,
+		   `buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`
+		   between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`
+		   and `label`, as on a top-level flow.
+		   The summary gives only their count (`nested`); `element=<name>` gives the block.
 		   A `sendEmail` element's `email.attachments` lists one entry per attachment row, in the write shape of
 		   `email.attachments` plus the describe-only `slot`, `bindingLevels` and `issues`: narrate which files each
 		   row attaches, and read its `issues`, which name a row that fails or surprises at run time.

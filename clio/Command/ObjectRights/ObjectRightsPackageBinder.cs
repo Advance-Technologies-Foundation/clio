@@ -26,13 +26,19 @@ public sealed record ExistingObjectRightsBinding(string BindingName, string Pack
 /// <param name="Existing">A binding of these rows found in another package or under another name; the call then
 /// writes no second one.</param>
 /// <param name="Refusal">Why nothing may be written; <see langword="null"/> when the target is usable.</param>
+/// <param name="OwnBindingHere">The object's own binding already lives in <paramref name="PackageName"/>, which is why
+/// a call that names no package uses it.</param>
+/// <param name="BasePackageLocked">No package was named and the schema's own package is locked, so the rows go to the
+/// CurrentPackageId package instead.</param>
 public sealed record ObjectRightsBindingTarget(
 	string PackageName,
 	Guid PackageUId,
 	string BindingName,
 	IReadOnlyList<string> SchemaPackages,
 	ExistingObjectRightsBinding Existing = null,
-	string Refusal = null) {
+	string Refusal = null,
+	bool OwnBindingHere = false,
+	bool BasePackageLocked = false) {
 
 	/// <summary>Whether the binding may be written.</summary>
 	public bool Refused => Refusal is not null;
@@ -58,7 +64,9 @@ public enum ObjectRightsBindingStatus {
 	/// <summary>The rows are bound in another binding, which was left as it is.</summary>
 	LeftToExisting,
 	/// <summary>The binding could not be written.</summary>
-	Failed
+	Failed,
+	/// <summary>The write was sent and the site gave no verdict, so the binding may or may not hold the rows.</summary>
+	Unconfirmed
 }
 
 /// <summary>The outcome of binding the object's operation permission rows.</summary>
@@ -188,8 +196,13 @@ internal sealed class ObjectRightsPackageBinder(
 			}
 			ExistingObjectRightsBinding existing = FindOtherBinding(bindings, schemaUId, package.PackageName, bindingName,
 				requestOptions);
+			bool ownBindingHere = bindings.Any(row =>
+				string.Equals(row.Name, bindingName, StringComparison.OrdinalIgnoreCase)
+				&& string.Equals(row.PackageName, package.PackageName, StringComparison.OrdinalIgnoreCase));
+			bool basePackageLocked = !named && ownElsewhere is null
+				&& !string.Equals(package.PackageName, basePackage, StringComparison.OrdinalIgnoreCase);
 			return new ObjectRightsBindingTarget(package.PackageName, package.PackageUId, bindingName, schemaPackages,
-				existing);
+				existing, OwnBindingHere: ownBindingHere, BasePackageLocked: basePackageLocked);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
 			return ObjectRightsBindingTarget.Refuse("the package to bind the operation permissions to could not be read: "
 				+ ObjectRightsSupport.DisplayFailure(ex));
@@ -201,6 +214,7 @@ internal sealed class ObjectRightsPackageBinder(
 		if (target.Existing is not null) {
 			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.LeftToExisting);
 		}
+		bool writing = false;
 		try {
 			IReadOnlyList<Guid> rowIds = ReadStoredRowIds(schemaUId, null);
 			PackageRef package = new(target.PackageUId, target.PackageName);
@@ -217,18 +231,25 @@ internal sealed class ObjectRightsPackageBinder(
 				if (binding is null) {
 					return new ObjectRightsBindingResult(ObjectRightsBindingStatus.NothingToBind);
 				}
+				writing = true;
 				bindingWriter.DeleteBinding(package, target.BindingName);
 				return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Removed);
 			}
 			DataBindingDbSchema schema = bindingWriter.ProjectSchema(RightsSchema, BoundColumns);
+			writing = true;
 			bindingWriter.SaveBinding(package, target.BindingName, RightsSchema, schema,
 				rowIds.Select(id => id.ToString()).ToArray(), binding?.UId, ColumnPolicy);
 			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Written, rowIds.Count);
 		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
-			return new ObjectRightsBindingResult(ObjectRightsBindingStatus.Failed,
+			return new ObjectRightsBindingResult(
+				writing && HasNoVerdict(ex) ? ObjectRightsBindingStatus.Unconfirmed : ObjectRightsBindingStatus.Failed,
 				Error: ObjectRightsSupport.DisplayFailure(ex));
 		}
 	}
+
+	// No answer came, or the answer does not say what the service did (a gateway's error page).
+	private static bool HasNoVerdict(Exception exception) =>
+		ObjectRightsSupport.LeavesOutcomeUnknown(exception);
 
 	// The editable package the binding goes to, or a refusal. A locked base package of a product object falls back to
 	// the CurrentPackageId package; a named package or an existing own binding is never replaced.
@@ -270,14 +291,8 @@ internal sealed class ObjectRightsPackageBinder(
 
 	// A read bounded by the call's options when it has them; after the save the binding reads run unbounded.
 	private T Select<T>(object query, CreatioRequestOptions requestOptions)
-		where T : SelectQueryHelper.SelectQueryResponseBaseDto {
-		if (requestOptions is null) {
-			return SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query);
-		}
-		CreatioRequestOptions send = requestOptions.ForNextRequest();
-		return SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query, send.TimeOut,
-			send.MaxAttempts, send.RetryDelay);
-	}
+		where T : SelectQueryHelper.SelectQueryResponseBaseDto =>
+		SelectQueryHelper.ExecuteSelectQuery<T>(applicationClient, serviceUrlBuilder, query, requestOptions);
 
 	private IReadOnlyList<SchemaLayerRow> ReadSchemaLayers(string schemaName, CreatioRequestOptions requestOptions) {
 		SchemaLayerResponse response = Select<SchemaLayerResponse>(SelectQueryHelper.BuildSelectQuery("SysSchema",
@@ -350,8 +365,9 @@ internal sealed class ObjectRightsPackageBinder(
 			return null;
 		}
 		HashSet<Guid> rowIds = ReadStoredRowIds(schemaUId, requestOptions).ToHashSet();
-		BindingRow holder = byHand.FirstOrDefault(row => bindingWriter.FetchBoundRows(row.UId, requestOptions).Any(bound =>
-			ReadGuid(bound, SubjectSchemaUIdColumn) == schemaUId || rowIds.Contains(ReadGuid(bound, "Id"))));
+		BindingRow holder = byHand.FirstOrDefault(row =>
+			ReadBoundRows(bindingWriter, row.UId, row.Name, row.PackageName, requestOptions).Any(bound =>
+				ReadGuid(bound, SubjectSchemaUIdColumn) == schemaUId || rowIds.Contains(ReadGuid(bound, "Id"))));
 		return holder is null ? null : new ExistingObjectRightsBinding(holder.Name, holder.PackageName);
 	}
 
@@ -385,8 +401,19 @@ internal sealed class ObjectRightsPackageBinder(
 		return names;
 	}
 
+	// Reads a binding's rows; a failure names the binding and its package, which is what repairing or deleting it takes.
+	internal static IReadOnlyList<Dictionary<string, JsonNode>> ReadBoundRows(IPackageDataBindingWriter bindingWriter,
+		Guid bindingUId, string bindingName, string packageName, CreatioRequestOptions requestOptions) {
+		try {
+			return bindingWriter.FetchBoundRows(bindingUId, requestOptions);
+		} catch (Exception ex) when (ObjectRightsSupport.IsServiceFailure(ex)) {
+			throw new InvalidOperationException($"data binding '{ObjectRightsSupport.Display(bindingName)}' of package "
+				+ $"'{ObjectRightsSupport.Display(packageName)}' could not be read: {ObjectRightsSupport.DisplayFailure(ex)}", ex);
+		}
+	}
+
 	// A bound value is a plain value, or a lookup object carrying it under "value".
-	private static Guid ReadGuid(IReadOnlyDictionary<string, JsonNode> row, string column) {
+	internal static Guid ReadGuid(IReadOnlyDictionary<string, JsonNode> row, string column) {
 		JsonNode node = row.FirstOrDefault(pair => string.Equals(pair.Key, column, StringComparison.OrdinalIgnoreCase))
 			.Value;
 		if (node is JsonObject lookup) {

@@ -64,6 +64,7 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"assert-infrastructure",
 		"check-auth-code-flow",
 		"check-settings-health",
+		"check-operation-rights",
 		"check-theming-access",
 		"compile-status",
 		"dataforge-context",
@@ -104,6 +105,7 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"get-process-page-facts",
 		"get-process-signature",
 		"get-object-rights",
+		"get-column-rights",
 		"get-record-rights",
 		"get-related-page-addon",
 		"get-page-modal-size",
@@ -111,6 +113,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		"get-schema-name-prefix",
 		// Reads merged metadata and bounded configuration rows; never enrolls participants or changes sequences.
 		"get-sequence-context",
+		// Reads Sub-agents through DataService only; never calls the Sub-agent designer, whose GetSchema writes rights.
+		"get-sub-agent",
 		"get-sys-setting",
 		"get-target-package",
 		"get-telemetry-consent",
@@ -151,6 +155,8 @@ public sealed class DurableInvocationGateCompletenessTests {
 		// Reads a WSDL (local files, or downloaded by the platform's WSDL endpoint, which saves nothing) and returns
 		// register-web-service arguments; it saves no service.
 		"read-wsdl",
+		// Translates caller-supplied column type texts in memory; touches no file, setting or site.
+		"resolve-column-types",
 		"resolve-oauth-system-user",
 		"restart-status",
 		"show-passing-infrastructure",

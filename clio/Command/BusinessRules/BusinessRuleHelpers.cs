@@ -107,6 +107,28 @@ internal static class BusinessRuleHelpers {
 	internal static bool IsDateTimeDataValueType(string dataValueTypeName) =>
 		CreatioDataValueType.IsDateTime(dataValueTypeName);
 
+	internal static bool IsLookupDataValueType(string dataValueTypeName) =>
+		string.Equals(dataValueTypeName, LookupDataValueTypeName, StringComparison.Ordinal);
+
+	/// <summary>
+	/// Decides whether a <c>Const</c> set-values value asks for the target attribute to be cleared.
+	/// </summary>
+	/// <remarks>
+	/// An omitted <c>value</c> and an explicit JSON <c>null</c> are one input: a JSON null binds a
+	/// <c>JsonElement?</c> property to C# <c>null</c>, so the two spellings cannot be told apart and both
+	/// mean clear. The all-zeros GUID counts only against a Lookup target, where no record can carry it;
+	/// against a text target it stays an ordinary constant.
+	/// </remarks>
+	internal static bool IsEmptySetValueConstant(JsonElement? value, string targetDataValueTypeName) =>
+		value is null
+		|| value.Value.ValueKind == JsonValueKind.Null
+		|| (IsLookupDataValueType(targetDataValueTypeName) && IsEmptyGuidValue(value.Value));
+
+	internal static bool IsEmptyGuidValue(JsonElement value) =>
+		value.ValueKind == JsonValueKind.String
+		&& Guid.TryParse(value.GetString(), out Guid recordId)
+		&& recordId == Guid.Empty;
+
 	internal static bool IsRelationalDataValueType(string dataValueTypeName) =>
 		IsNumericDataValueType(dataValueTypeName) || IsDateTimeDataValueType(dataValueTypeName);
 

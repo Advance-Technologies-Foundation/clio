@@ -190,6 +190,122 @@ internal sealed class EntitySchemaDefaultValueSourceResolverTests
 			because: "readback should expose stable setting codes for resolved defaults");
 	}
 
+	[TestCase(5, "Float")]
+	[TestCase(6, "Float")]
+	[TestCase(31, "Float")]
+	[TestCase(32, "Float")]
+	[TestCase(33, "Float")]
+	[TestCase(34, "Float")]
+	[TestCase(40, "Float")]
+	[TestCase(47, "Float")]
+	[TestCase(48, "Float")]
+	[TestCase(49, "Float")]
+	[TestCase(50, "Float")]
+	[TestCase(5, "Money")]
+	[TestCase(6, "Money")]
+	[TestCase(31, "Money")]
+	[TestCase(32, "Money")]
+	[TestCase(33, "Money")]
+	[TestCase(34, "Money")]
+	[TestCase(40, "Money")]
+	[TestCase(47, "Money")]
+	[TestCase(48, "Money")]
+	[TestCase(49, "Money")]
+	[TestCase(50, "Money")]
+	[TestCase(8, "Date")]
+	[TestCase(9, "Time")]
+	[TestCase(0, "Guid")]
+	[TestCase(1, "Text")]
+	[TestCase(4, "Integer")]
+	[TestCase(7, "DateTime")]
+	[TestCase(10, "Lookup")]
+	[TestCase(12, "Boolean")]
+	[TestCase(24, "SecureText")]
+	[TestCase(27, "ShortText")]
+	[TestCase(27, "Text")]
+	[TestCase(28, "MediumText")]
+	[TestCase(28, "Text")]
+	[TestCase(29, "MaxSizeText")]
+	[TestCase(29, "Text")]
+	[TestCase(30, "LongText")]
+	[TestCase(30, "Text")]
+	[TestCase(42, "Text")]
+	[TestCase(43, "Text")]
+	[TestCase(44, "Text")]
+	[TestCase(45, "Text")]
+	[Description("Accepts a Settings default whose setting is stored under a value type name compatible with the column type.")]
+	public void Resolve_Settings_Should_Accept_Setting_Of_Compatible_Stored_Type(int dataValueType, string storedTypeName) {
+		// Arrange
+		ArrangeStoredSetting("UsrDefault", storedTypeName);
+
+		// Act
+		EntitySchemaDefaultValueConfig result = ResolveSettingsDefault("UsrDefault", dataValueType);
+
+		// Assert
+		result.ResolvedValueSource.Should().Be("UsrDefault",
+			because: $"a column of dataValueType {dataValueType} can take its default from a {storedTypeName} setting");
+	}
+
+	[TestCase(32, "Integer", "Float, Money")]
+	[TestCase(6, "Text", "Float, Money")]
+	[TestCase(4, "Float", "Integer")]
+	[TestCase(8, "DateTime", "Date")]
+	[TestCase(9, "DateTime", "Time")]
+	[Description("Refuses a setting of an incompatible type and names the setting types the column accepts when no compatible setting exists.")]
+	public void Resolve_Settings_Should_Name_Accepted_Types_When_No_Compatible_Setting_Exists(
+		int dataValueType, string storedTypeName, string acceptedTypes) {
+		// Arrange
+		ArrangeStoredSetting("UsrDefault", storedTypeName);
+
+		// Act
+		Action act = () => ResolveSettingsDefault("UsrDefault", dataValueType);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage($"Column 'UsrColumn' *value type: {acceptedTypes}.*",
+				because: "the caller needs the accepted setting types to pick or create a usable setting");
+	}
+
+	[TestCase("UsrCount")]
+	[TestCase("33333333-3333-3333-3333-333333333333")]
+	[Description("Names the accepted setting types when compatible settings exist but the requested one is not among them.")]
+	public void Resolve_Settings_Should_Name_Accepted_Types_When_Requested_Setting_Is_Not_Compatible(string valueSource) {
+		// Arrange
+		ArrangeStoredSetting("UsrRate", "Float");
+
+		// Act
+		Action act = () => ResolveSettingsDefault(valueSource, dataValueType: 32);
+
+		// Assert
+		act.Should().Throw<EntitySchemaDesignerException>()
+			.WithMessage($"*'{valueSource}'*value type: Float, Money.*",
+				because: "a setting of another type is reported as not found, so the message must say which types are searched");
+	}
+
+	private void ArrangeStoredSetting(string code, string storedTypeName) {
+		_designerClient.GetSysSettingsByValueTypeName(Arg.Any<string>(), Arg.Any<RemoteCommandOptions>())
+			.Returns([]);
+		_designerClient.GetSysSettingsByValueTypeName(storedTypeName, Arg.Any<RemoteCommandOptions>())
+			.Returns([
+				new SysSettingsSelectQueryRowDto {
+					Id = Guid.Parse("11111111-1111-1111-1111-111111111111"),
+					Code = code,
+					Name = "Default value",
+					ValueTypeName = storedTypeName
+				}
+			]);
+	}
+
+	private EntitySchemaDefaultValueConfig ResolveSettingsDefault(string valueSource, int dataValueType) =>
+		_resolver.Resolve(
+			new EntitySchemaDefaultValueConfig {
+				Source = "Settings",
+				ValueSource = valueSource
+			},
+			dataValueType,
+			context: "Column 'UsrColumn'",
+			options: new RemoteCommandOptions());
+
 	[Test]
 	[Description("Fails with explicit disambiguation guidance when a setting name matches multiple records.")]
 	public void Resolve_SettingsName_Should_Throw_When_Ambiguous() {

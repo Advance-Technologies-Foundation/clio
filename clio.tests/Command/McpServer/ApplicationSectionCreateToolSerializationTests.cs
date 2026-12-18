@@ -166,6 +166,10 @@ public sealed class ApplicationSectionCreateToolSerializationTests {
 			int? readbackTimeoutMsOverride = null, bool enableContentionRetry = false, Action<string>? reportStage = null) =>
 			throw new NotSupportedException("The create-app-section MCP tool uses the settings-based overload only.");
 
+		public ResolvedCreationIdentity ResolveSectionIdentity(EnvironmentSettings environmentSettings,
+			ApplicationSectionCreateRequest request) =>
+			throw new NotSupportedException("The concurrency probe only exercises section creation.");
+
 		private void RecordMax(int candidate) {
 			int previous;
 			do {

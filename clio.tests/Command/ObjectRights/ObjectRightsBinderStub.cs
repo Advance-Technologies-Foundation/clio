@@ -16,6 +16,29 @@ internal static class ObjectRightsBinderStub {
 		new(PackageName, Guid.Parse("5a1c4f3e-0000-4000-8000-000000000001"),
 			ObjectRightsPackageBinder.BindingNameOf(schemaName), [PackageName]);
 
+	/// <summary>A write lease that is always granted, for the tests that are not about it.</summary>
+	internal static Clio.Common.ObjectRights.IAdministratedObjectWriteLease Lease() {
+		Clio.Common.ObjectRights.IAdministratedObjectWriteLease lease =
+			Substitute.For<Clio.Common.ObjectRights.IAdministratedObjectWriteLease>();
+		lease.Acquire(default).ReturnsForAnyArgs(_ => Substitute.For<IDisposable>());
+		return lease;
+	}
+
+	/// <summary>A switch store whose every write finds the value already stored, for the tests that are not about it.</summary>
+	internal static IOperationPermissionsSwitchStore SwitchStore() {
+		IOperationPermissionsSwitchStore store = Substitute.For<IOperationPermissionsSwitchStore>();
+		store.Write(default, default, default, default, default, default).ReturnsForAnyArgs(
+			new OperationPermissionsSwitchResult(OperationPermissionsSwitchStatus.AlreadyStored));
+		return store;
+	}
+
+	/// <summary>A finder that answers these roles as carried by no package; none by default.</summary>
+	internal static IUnboundRoleFinder UnboundRoles(params UnboundRole[] roles) {
+		IUnboundRoleFinder finder = Substitute.For<IUnboundRoleFinder>();
+		finder.Find(default, default).ReturnsForAnyArgs(new UnboundRolesResult(roles));
+		return finder;
+	}
+
 	internal static IObjectRightsPackageBinder Binding() {
 		IObjectRightsPackageBinder binder = Substitute.For<IObjectRightsPackageBinder>();
 		binder.ResolveTarget(default, default, default, default).ReturnsForAnyArgs(call => Target((string)call[0]));

@@ -81,6 +81,8 @@ get-record-rights:get-record-rights
 set-record-rights:set-record-rights
 set-object-rights:set-object-rights
 get-object-rights:get-object-rights
+get-column-rights:get-column-rights
+set-column-rights:set-column-rights
 set-default-record-rights:set-default-record-rights
 apply-default-record-rights:apply-default-record-rights
 list-themes:list-themes,get-themes
@@ -91,6 +93,11 @@ delete-theme:delete-theme
 set-user-theme:set-user-theme,apply-user-theme
 upload-file:upload-file
 upload-image:upload-image
+list-printables:list-printables
+upload-printable-template:upload-printable-template
+download-printable-template:download-printable-template
+generate-printable:generate-printable
+bind-printable:bind-printable
 set-background-image:set-background-image
 set-logo:set-logo
 get-build-info:get-build-info,bi,buildinfo
@@ -174,6 +181,7 @@ list-entity-client-schemas:list-entity-client-schemas,migration-unit-resolve
 list-pages:list-pages,page-list
 update-page:update-page,page-update
 localize-page:localize-page
+lint-page:lint-page
 create-page:create-page,page-create
 list-page-templates:list-page-templates,page-templates,page-templates-list
 create-related-page-addon:create-related-page-addon,related-page-addon,set-related-pages
@@ -212,6 +220,11 @@ set-fsm-config:set-fsm-config,fsmc,sfsmc
 set-pkg-version:set-pkg-version,spv
 set-syssetting:set-syssetting,get-syssetting,ss,sys-setting,syssetting
 download-sys-setting-file:download-sys-setting-file
+update-sys-setting-definition:update-sys-setting-definition
+delete-sys-setting:delete-sys-setting,delete-syssetting
+create-sub-agent:create-sub-agent
+modify-sub-agent:modify-sub-agent
+get-sub-agent:get-sub-agent
 set-webservice-url:set-webservice-url,swu,webservice
 show-diff:show-diff,compare,diff
 show-local-envs:show-local-envs,localenvs
@@ -248,6 +261,13 @@ login:login,signin
 logout:logout,signout
 auth-status:auth-status,whoami
 register-sso-provider:register-sso-provider,sso-register-provider
+get-sso-security-events:get-sso-security-events
+enable-sso-security-events:enable-sso-security-events
+disable-sso-security-events:disable-sso-security-events
+send-sso-security-test-event:send-sso-security-test-event
+set-sso-security-events-address:set-sso-security-events-address
+update-sso-provider:update-sso-provider
+remove-sso-provider:remove-sso-provider
 manage-user:manage-user
 manage-role:manage-role
 manage-access:manage-access

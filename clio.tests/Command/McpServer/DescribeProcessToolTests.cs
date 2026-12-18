@@ -188,7 +188,7 @@ public sealed class DescribeProcessToolTests {
 			because: "an agent told the graph is not the running one needs the field that addresses the one that is");
 		description.Description.Should().Contain("versionReadWarning",
 			because: "the description must name where the reason for absent version facts is reported");
-		description.Description.Should().Contain("never 'unversioned'",
+		description.Description.Should().Contain("never unversioned",
 			because: "reading absent version fields as 'this process has no versions' reproduces the ENG-94374 defect with the fields in place");
 		description.Description.Should().Contain("FAMILY state",
 			because: "a family entry's enabled flag is per-family, and an agent that reads it per-version reports the wrong thing");
@@ -350,6 +350,58 @@ public sealed class DescribeProcessToolTests {
 	}
 
 	/// <summary>
+	/// The creatioAi replay rules every agent-facing surface states, as NORMALIZED prose (see
+	/// <see cref="NormalizeProse"/>), each with why it has to be there. The capability map spreads them over its
+	/// describe and modify entries, so each phrase is looked up in the whole surface.
+	/// </summary>
+	private static readonly (string Phrase, string Why)[] CreatioAiReplayRules = [
+		("drop the describe-only members (sent back, they are ignored and named in a warning)",
+			"a replayed describe-only member is ignored with a warning, and the agent has to know to drop it"),
+		("the same agent sent back on a drifted element",
+			"a same-agent resend on a drifted element re-syncs it under the reader guard"),
+		("to avoid that refusal send files alone - the incidental re-sync then runs only if nothing reads what it "
+			+ "removes or retypes, and is otherwise skipped with a notice",
+			"a files-only block is the way around the reader guard, and its re-sync can still be skipped"),
+		("a files entry with no source member (an empty slot, or a designer formula on the collection) is refused",
+			"the server refuses a source-less entry, so the agent must not send one back"),
+		("a list without that entry removes the slot (refused while something reads that slot - then omit files",
+			"the server refuses to remove a slot something reads, so omitting files is then the only way to keep it"),
+		("changes only files (and binds copilotrootsessionid",
+			"with the Sub-agent not found or unreadable the replay is a files-only edit, not a refusal"),
+		("a block with no agent means the element calls no sub-agent",
+			"an element that calls no Sub-agent describes no agent"),
+		("without files its replay is refused (\"specifies nothing to change\") - select a sub-agent with agent",
+			"the server refuses a no-agent replay that names nothing to change")
+	];
+
+	private const string DescribePromptSurface = "describe-business-process prompt";
+	private const string ModifyPromptSurface = "modify-business-process prompt";
+
+	[TestCase("docs/McpCapabilityMap.md")]
+	[TestCase("clio/Command/ProcessModel/IProcessDescriber.cs")]
+	[TestCase(DescribePromptSurface)]
+	[TestCase(ModifyPromptSurface)]
+	[Category("Unit")]
+	[Description("Every agent-facing surface that documents the creatioAi block - the capability map, the XML docs on the describe DTO and the describe and modify prompts - states the same replay rules: drop the describe-only members, a same-agent resend on a drifted element is guarded and files alone avoids that, a source-less files entry is refused and dropping it is refused while something reads the slot, a missing or unreadable Sub-agent makes the replay a files-only edit, and a block with no agent needs files or a Sub-agent. The phrases are matched against prose NORMALIZED for XML tags, markdown and line breaks, so a re-wrap cannot break the check and a surface that drifts from the others fails it.")]
+	public void CreatioAiReplayRules_ShouldBeStatedOnEveryAgentFacingSurface_WhenRead(string surface) {
+		// Arrange
+		string text = surface switch {
+			DescribePromptSurface => DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev"),
+			ModifyPromptSurface => ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess"),
+			_ => ReadRepositoryText(surface)
+		};
+
+		// Act
+		string prose = NormalizeProse(text);
+
+		// Assert
+		foreach ((string phrase, string why) in CreatioAiReplayRules) {
+			prose.Should().Contain(phrase,
+				because: $"{surface} is agent-facing and must carry the same creatioAi replay rule as the other surfaces: {why}");
+		}
+	}
+
+	/// <summary>
 	/// Flattens agent-facing prose so a phrase is found however the file happens to wrap or mark it up: XML doc
 	/// comment markers and tags, markdown code spans and emphasis are dropped, every whitespace run - line
 	/// breaks included - becomes one space, and the text is lower-cased.
@@ -479,6 +531,139 @@ public sealed class DescribeProcessToolTests {
 			because: "the prompt narrates the attachments the contract reports");
 		prompt.Should().Contain("`email.attachments` plus the describe-only `slot`, `bindingLevels` and `issues`: narrate which files each",
 			because: "the prompt must match the contract on the describe-only members");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract names the timer block a timer start reads back with its describe-only storedCron, designerKind and scheduled, and the prompt explains the scheduler states, the startTimers summary list and the message start that reports no buildType (TC-U-15); the contract carries no schedule vocabulary (Q10).")]
+	public void DescribeProcess_ShouldDocumentTheTimerBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a timerStart timer block (storedCron, designerKind and scheduled, the scheduler state, are describe-only)",
+			because: "the contract names the block and its describe-only members");
+		prompt.Should().Contain("A `timerStart` element (the designer's \"Start timer\") carries its `timer` block",
+			because: "the prompt lists every configuration block the tool reports");
+		prompt.Should().Contain("`processDisabled`, `notActiveVersion`",
+			because: "the prompt names why the platform will not run a saved timer");
+		prompt.Should().Contain("start signals, start timers, parameters",
+			because: "the summary mode lists timer starts");
+		prompt.Should().Contain("A message start has no `buildType`: it is read-only here.",
+			because: "the message-start describe changed with this package (Q7)");
+		foreach (string member in new[] { "daysOfWeek", "repeatOnMisfire", "fromHour", "toHour", "dayOfMonth", "workday", "weekday" }) {
+			toolText.Should().NotContain(member,
+				because: "the contract names the block and its read-backs only; the schedule vocabulary is the guide's (Q10)");
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract and its prompt name the chatMessage block a Send chat message element reads back: the block replays in its write shape and templateName, outputs and issues are describe-only; the prompt says a constant ignoreErrors is reported (absent when bound), both outputs are listed even unmapped, template mode reports no message, and the connections entries describe lists for the task must never be replayed (setConnections refuses it).")]
+	public void DescribeProcess_ShouldDocumentTheChatMessageBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a sendChatMessage element's chatMessage block (templateName, outputs and issues are describe-only; name=process-send-chat-message owns it)",
+			because: "the contract names the block, its describe-only members and the guide that owns it");
+		prompt.Should().Contain("A `sendChatMessage` element (the designer's \"Send chat message\") carries its `chatMessage` block",
+			because: "the prompt lists every configuration block the tool reports");
+		prompt.Should().Contain("`ignoreErrors` (`false` means a failed send stops the process;",
+			because: "an unset chat element stops the process on a failed send, unlike Send email");
+		prompt.Should().Contain("and `SendStatusDetails`, listed even when unmapped)",
+			because: "the outputs carry no direction, so the generic parameters list would hide them");
+		prompt.Should().Contain("`setConnections` refuses this task.",
+			because: "a replayed connections entry for the chat task aborts the edit (Q17)");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract and its prompt name the five intermediate event blocks a described wait or throw reads back, which of their members are describe-only, and the guide that owns them; the prompt says a wait is never listed among the starts and that an empty timerWait is a timer with no wait of its own that replays unchanged.")]
+	public void DescribeProcess_ShouldDocumentTheIntermediateEventBlocks_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("the timerWait, signalWait, signalThrow, messageWait and messageThrow blocks (signalWait entitySchemaUId and recordId.display are describe-only; name=process-intermediate-events owns them)",
+			because: "the contract names the five blocks, the members a write does not take back and the guide that owns them");
+		prompt.Should().Contain("plus the describe-only `entitySchemaUId` and `recordId.display`",
+			because: "the prompt says which read-back members to drop before a replay");
+		prompt.Should().Contain("source giving seconds; an empty block is a timer with no wait of its own, whose offset a script assigns -",
+			because: "an empty timerWait read-back must not be mistaken for a broken block or dropped before a replay");
+		prompt.Should().Contain("A wait is not a start: it is never listed in",
+			because: "a wait must not be mistaken for a trigger of the process");
+		prompt.Should().Contain("`get-guidance name=process-intermediate-events` owns the five blocks.",
+			because: "the prompt routes the blocks to the guide that owns them");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract and its prompt name the read-only eventSubProcess block of an event sub-process: its nested elements and the flows between them, kept out of the top-level flows; the prompt says an inner flow carries kind, condition and label, and the summary gives only their count and element=<name> gives the block.")]
+	public void DescribeProcess_ShouldDocumentTheEventSubProcessBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a read-only eventSubProcess {elements, flows} (not in flows)",
+			because: "the contract names the block and says its flows are not among the top-level flows");
+		prompt.Should().Contain("An event sub-process carries the read-only `eventSubProcess` block: its nested `elements` (`name`, `type`,",
+			because: "the prompt names the block and the members of a nested element");
+		prompt.Should().Contain("`buildType`, `caption`, and `message` or `signal` on a message or custom signal event) and the `flows`",
+			because: "the prompt says which nested elements carry a message or signal name");
+		prompt.Should().Contain("between them by nested name, each with its `kind`, its `branchesOnActivityResult` and, when set, its `condition`",
+			because: "an inner flow reads back kind, the activity-result flag, condition and label as a top-level flow does");
+		prompt.Should().Contain("The summary gives only their count (`nested`); `element=<name>` gives the block.",
+			because: "the summary does not list nested elements, so the prompt says how to read them");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("The describe contract and its prompt name the creatioAi block a Call Creatio.ai element reads back: agent, agentUId and files replay, the Sub-agent's identity, its parameters, the status codes and the drift are describe-only, inSync is null - an absent member - when the Sub-agent is not found or cannot be read, and resubmitting the block then changes only files; the prompt says to drop the describe-only members, that a same-agent resend on a drifted element is guarded and how files alone avoids that, that a source-less files entry is refused and omitting it removes the slot unless something reads that slot, and that a block with no agent needs files or a Sub-agent.")]
+	public void DescribeProcess_ShouldDocumentTheCreatioAiBlock_WhenToolContractIsRead() {
+		// Arrange
+		string toolText = ReadDescribeToolDescription();
+
+		// Act
+		string prompt = DescribeProcessPrompt.DescribeProcessGuidance("UsrProcess_493d4c9", "dev");
+
+		// Assert
+		toolText.Should().Contain("a callCreatioAi element's creatioAi block (agent, agentUId and files replay;",
+			because: "the contract names the block and which members a write takes back");
+		toolText.Should().Contain("name=process-call-creatio-ai owns it)",
+			because: "the contract routes the block to the guide that owns it");
+		prompt.Should().Contain("A `callCreatioAi` element (the designer's \"Call Creatio.ai\") carries its `creatioAi` block",
+			because: "the prompt lists every configuration block the tool reports");
+		prompt.Should().Contain("`inSync` is null - absent from the output - when the Sub-agent is not found or cannot be read",
+			because: "a missing or unreadable Sub-agent is unknown, not out of sync, and the member is then omitted");
+		prompt.Should().Contain("While `inSync` is absent, resubmitting the block changes only `files`",
+			because: "sending back the block of a missing or unreadable Sub-agent is a files-only edit, not a refusal");
+		prompt.Should().Contain("without `files` its replay is refused (\"specifies nothing to change\") - select a Sub-agent with `agent`.",
+			because: "an element that calls no Sub-agent describes no agent, and the server refuses a replay that names nothing to change");
+		prompt.Should().Contain("To resubmit the block, drop the describe-only members (sent back, they are ignored and named in a warning).",
+			because: "the resubmit advice must agree with the guide, which drops every describe-only member");
+		prompt.Should().Contain("While `inSync` is false, the same `agent` sent back on a drifted element re-syncs it under the",
+			because: "a resend of the same Sub-agent on a drifted element is guarded like resync: true");
+		prompt.Should().Contain("to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it",
+			because: "a files-only block avoids the refusal but still re-syncs when nothing reads what the re-sync changes");
+		prompt.Should().Contain("to keep such slots omit `files` - a list without that entry removes the slot (refused while something",
+			because: "dropping a source-less entry from the list removes a working designer slot");
+		prompt.Should().Contain("reads that slot - then omit `files`), so tell the user first.",
+			because: "the server refuses to remove a slot something reads, so omitting files is then the only way to keep it");
+		prompt.Should().Contain("`results` (the status codes a branch takes)",
+			because: "the codes are what setFlowResults and flows[].results take");
 	}
 
 	[Test]

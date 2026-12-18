@@ -34,8 +34,8 @@ public class UploadImageTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false),
-	 Description("Upload a local image file (png, jpg, jpeg, gif, bmp, webp, or svg) to a registered environment " +
-		"and return the created image-id. Additive only — each call stores a new image, nothing is overwritten. " +
+	 Description("Uploads a local image file. It stores a png, jpg, jpeg, gif, bmp, webp, or svg file in a registered " +
+		"environment and returns the created image-id. Additive only — each call stores a new image, nothing is overwritten. " +
 		"Requires forms-auth credentials on the environment (login/password). Returns { success, image-id, error? }. " +
 		"To set the uploaded image as the shell background, call set-background-image; " +
 		"for the full branding flow read get-guidance branding first.")]

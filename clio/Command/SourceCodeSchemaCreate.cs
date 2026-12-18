@@ -1,5 +1,6 @@
 namespace Clio.Command {
 	using System;
+	using System.Collections.Generic;
 	using Clio.Common;
 	using CommandLine;
 	using Newtonsoft.Json;
@@ -39,6 +40,20 @@ namespace Clio.Command {
 		public string PackageUId { get; set; }
 		public string Caption { get; set; }
 		public string Error { get; set; }
+
+		/// <summary>
+		/// Gets or sets the lint findings of the saved body (the rules of <c>lint-page --schema</c>), one formatted line each;
+		/// null when there are none (an empty list is stored as null), and then omitted from the JSON. They never fail the
+		/// save.
+		/// </summary>
+		[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+		[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+		public IReadOnlyList<string> Warnings {
+			get => _warnings;
+			set => _warnings = value is { Count: > 0 } ? value : null;
+		}
+
+		private IReadOnlyList<string> _warnings;
 	}
 
 	public class SourceCodeSchemaCreateCommand : Command<SourceCodeSchemaCreateOptions> {
@@ -49,16 +64,19 @@ namespace Clio.Command {
 		private readonly IServiceUrlBuilder _serviceUrlBuilder;
 		private readonly ILogger _logger;
 		private readonly Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver _captionCultureResolver;
+		private readonly ICSharpSchemaSaveLint _saveLint;
 
 		public SourceCodeSchemaCreateCommand(
 			IApplicationClient applicationClient,
 			IServiceUrlBuilder serviceUrlBuilder,
 			ILogger logger,
-			Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver captionCultureResolver) {
+			Clio.Command.EntitySchemaDesigner.ICaptionCultureResolver captionCultureResolver,
+			ICSharpSchemaSaveLint saveLint) {
 			_applicationClient = applicationClient;
 			_serviceUrlBuilder = serviceUrlBuilder;
 			_logger = logger;
 			_captionCultureResolver = captionCultureResolver;
+			_saveLint = saveLint;
 		}
 
 		public bool TryCreate(SourceCodeSchemaCreateOptions options, out SourceCodeSchemaCreateResponse response) {
@@ -103,6 +121,9 @@ namespace Clio.Command {
 					LogFailure(response.Error);
 					return false;
 				}
+				// Linted before CreateNewSchema: it needs only the name and body, so its prefix read (bounded) or a cancellation
+				// never lands between the server-side create and the save of the body.
+				IReadOnlyList<string> warnings = _saveLint.Lint(options.SchemaName, body);
 				string caption = string.IsNullOrWhiteSpace(options.Caption) ? options.SchemaName : options.Caption.Trim();
 				LogStep(ref stepNumber, totalSteps, $"Creating schema '{options.SchemaName}' in package '{options.PackageName}'");
 				(JObject schema, string createError) = SchemaDesignerHelper.CreateNewSchema(
@@ -124,7 +145,8 @@ namespace Clio.Command {
 						Success = false,
 						Error = outcomeUnknown
 							? $"{saveError} {SchemaDesignerHelper.SaveOutcomeUnknownNote}"
-							: saveError
+							: saveError,
+						Warnings = warnings
 					};
 					LogFailure(response.Error);
 					return false;
@@ -137,7 +159,8 @@ namespace Clio.Command {
 					SchemaUId = schemaUId,
 					PackageName = options.PackageName,
 					PackageUId = packageUId,
-					Caption = caption
+					Caption = caption,
+					Warnings = warnings
 				};
 				return true;
 			} catch (Exception ex) {

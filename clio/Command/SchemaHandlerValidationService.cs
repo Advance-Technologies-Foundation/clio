@@ -15,7 +15,7 @@ internal static class SchemaHandlerValidationService
 	private const string RequestPropertyName = "request";
 	private const string HandlerPropertyName = "handler";
 	private const string HandlerGuidanceRecoveryHint =
-		"Read get-guidance with name `page-schema-handlers` and reuse the canonical clio handler examples before rewriting this handler.";
+		"Read get-guidance with name `page-schema-handlers-context` and reuse the canonical clio handler examples before rewriting this handler.";
 	private static readonly TimeSpan ForbiddenHandlerApiRegexTimeout = TimeSpan.FromSeconds(1);
 	private static readonly ForbiddenHandlerApiRule[] ForbiddenHandlerApiRules = [
 		new(

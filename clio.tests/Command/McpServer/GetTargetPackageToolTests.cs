@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Text.Json;
@@ -161,17 +162,116 @@ public class GetTargetPackageToolTests {
 		response.Success.Should().BeFalse(because: "there is no environment to read");
 		response.Error.Should().Contain("environment-name",
 			because: "the message must name the argument the caller has to add");
+		response.ResolutionFailed.Should().BeNull(
+			because: "a missing argument is not a failed read of the environment, so the agent must not retry the same call");
+	}
+
+	[TestCase("package-name")]
+	[TestCase("packageName")]
+	[TestCase("package_name")]
+	[TestCase("PackageName")]
+	[Category("Unit")]
+	[Description("Accepts a spelling of package-name, the key the tool returns itself, as package and reports the canonical name in a warning instead of refusing the call.")]
+	public void GetTargetPackage_ShouldAcceptPackageNameAsPackage_WithAWarning(string synonym) {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
+			ExtensionData = new() { [synonym] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(
+			because: "package-name is the key this tool returns and create-business-process takes, so it has one meaning");
+		resolvedCommand.CapturedOptions.PackageName.Should().Be(PackageName,
+			because: "the synonym must name the package that is checked, not fall back to the environment's current package");
+		response.PackageName.Should().Be(PackageName, because: "the resolved package is still returned as package-name");
+		response.Warnings.Should().ContainSingle(
+			because: "the agent must learn the canonical argument name without the call failing").Which.Should()
+			.Be($"Argument '{synonym}' was accepted as 'package'; use 'package' in future calls.",
+				because: "the warning follows the wording describe-business-process uses for an accepted synonym");
 	}
 
 	[Test]
 	[Category("Unit")]
-	[Description("Rejects a camelCase package argument with a rename hint instead of silently resolving the environment's current package.")]
-	public void GetTargetPackage_ShouldRejectALegacyAlias_WithARenameHint() {
+	[Description("Omits the warnings field on an ordinary call, so a canonical call answers exactly as before.")]
+	public void GetTargetPackage_ShouldOmitWarnings_WhenTheCallUsesCanonicalArguments() {
 		// Arrange
 		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(
 			new GetTargetPackageResponse { Success = true, PackageName = PackageName }));
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(
+			new GetTargetPackageArgs(EnvironmentName: EnvironmentName, Package: PackageName));
+
+		// Assert
+		response.Warnings.Should().BeNull(because: "there is nothing to note about a canonical call");
+		JsonSerializer.Serialize(response).Should().NotContain("warnings",
+			because: "the wire shape of a canonical call must not change");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses package and package-name sent together without classifying the refusal as a failed read of the environment.")]
+	public void GetTargetPackage_ShouldRefusePackageAndPackageNameTogether_AsAnArgumentError() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName, Package: PackageName) {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse("\"OtherPkg\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "two values for one argument have no single reading");
+		response.ResolutionFailed.Should().BeNull(
+			because: "the environment was never asked, and resolutionFailed=false would tell the agent to retry the same call");
+		response.Error.Should().Contain("send only 'package'", because: "the refusal must say how to fix the call");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a contradictory call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses two spellings of package-name sent together, since neither can be preferred without guessing.")]
+	public void GetTargetPackage_ShouldRefuseTwoPackageNameSpellings_AsAnArgumentError() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
 		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
-			ExtensionData = new() { ["packageName"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+			ExtensionData = new() {
+				["packageName"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement,
+				["package_name"] = JsonDocument.Parse("\"OtherPkg\"").RootElement
+			}
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "two values for one argument have no single reading");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("send it once", because: "the refusal must say how to fix the call");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a contradictory call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses a blank package-name instead of accepting it, because a blank package resolves the environment's current package, not the one the caller meant to name.")]
+	public void GetTargetPackage_ShouldRefuseABlankPackageName_AsAnArgumentError() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse("\"  \"").RootElement }
 		};
 
 		// Act
@@ -179,15 +279,234 @@ public class GetTargetPackageToolTests {
 
 		// Assert
 		response.Success.Should().BeFalse(
-			because: "silently ignoring the misspelled argument would resolve a different package than the caller asked about");
-		response.Error.Should().Contain("package",
-			because: "the hint must name the canonical argument");
+			because: "accepting a blank synonym would report a checked package while resolving the current one");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("is blank", because: "the refusal must say what is wrong with the value");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a refused call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps the accepted-synonym warning on a definitive resolution failure, so the agent still learns the canonical name.")]
+	public void GetTargetPackage_ShouldKeepThePackageNameWarning_OnAResolutionFailure() {
+		// Arrange
+		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(new GetTargetPackageResponse {
+			Success = false,
+			ResolutionFailed = true,
+			Error = "Package 'UsrBrandingPkg' is locked, so it cannot receive design-time writes."
+		}));
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.ResolutionFailed.Should().BeTrue(because: "the environment answered that the package cannot be used");
+		response.Warnings.Should().ContainSingle(because: "the synonym was accepted even though the package is unusable")
+			.Which.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps the accepted-synonym warning when a later argument check refuses the call, so the agent fixes both in one retry.")]
+	public void GetTargetPackage_ShouldKeepThePackageNameWarning_WhenEnvironmentNameIsMissing() {
+		// Arrange
+		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }));
+		GetTargetPackageArgs args = new() {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Error.Should().Contain("environment-name", because: "the missing argument is what refused the call");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Warnings.Should().ContainSingle(because: "the accepted synonym is still worth reporting")
+			.Which.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses a package-name that is not text without classifying the refusal as a failed read of the environment.")]
+	public void GetTargetPackage_ShouldRefuseANonTextPackageName_AsAnArgumentError() {
+		// Arrange
+		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }));
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse("42").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a package is named by text");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("as text", because: "the refusal must say what the value has to be");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses an unknown argument without classifying the refusal as a failed read of the environment, and names the valid arguments.")]
+	public void GetTargetPackage_ShouldRefuseAnUnknownArgument_AsAnArgumentError() {
+		// Arrange
+		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }));
+		GetTargetPackageArgs args = new(EnvironmentName: EnvironmentName) {
+			ExtensionData = new() { ["pkg"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "silently ignoring the unknown argument would resolve a different package than the caller asked about");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("Valid: environment-name, package.", because: "the refusal must name the valid arguments");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps an environment-name rename hint an argument error rather than a failed read of the environment.")]
+	public void GetTargetPackage_ShouldRefuseAnEnvironmentNameAlias_AsAnArgumentError() {
+		// Arrange
+		GetTargetPackageTool tool = CreateTool(new FakeGetTargetPackageCommand(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }));
+		GetTargetPackageArgs args = new() {
+			ExtensionData = new() { ["environmentName"] = JsonDocument.Parse($"\"{EnvironmentName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Error.Should().Contain("'environmentName' -> 'environment-name'",
+			because: "environment-name spellings stay rename hints, as on every other tool");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+	}
+
+	[TestCase("")]
+	[TestCase("   ")]
+	[Category("Unit")]
+	[Description("Refuses a blank package instead of resolving the environment's current package, because only an omitted package means the current package and a blank one is the same mistake as a blank package-name.")]
+	public void GetTargetPackage_ShouldRefuseABlankPackage_AsAnArgumentError(string blank) {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(
+			new GetTargetPackageArgs(EnvironmentName: EnvironmentName, Package: blank));
+
+		// Assert
+		response.Success.Should().BeFalse(
+			because: "resolving the current package for a blank name would report a package the caller did not name");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		response.Error.Should().Contain("'package' is blank", because: "the refusal must say what is wrong with the value");
+		response.Error.Should().Contain("omit 'package'", because: "the refusal must say how to ask for the current package");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a refused call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Refuses a call without the args wrapper as an argument error instead of throwing.")]
+	public void GetTargetPackage_ShouldRefuseAMissingArgsWrapper_AsAnArgumentError() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName });
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(null!);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "there is nothing to resolve without arguments");
+		response.Error.Should().Contain("args is required", because: "the refusal must name what is missing");
+		response.ResolutionFailed.Should().BeNull(because: "an argument refusal is not a failed read of the environment");
+		resolvedCommand.CapturedOptions.Should().BeNull(because: "nothing is resolved for a refused call");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Omits resolutionFailed when environment-name names no registered environment, because the same call fails the same way on every retry, and keeps the accepted-synonym warning.")]
+	public void GetTargetPackage_ShouldRefuseAnUnregisteredEnvironment_AsAnArgumentError() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
+			.Returns(_ => throw new EnvironmentResolutionException("Environment with key 'nowhere' not found."));
+		GetTargetPackageTool tool = CreateTool(commandResolver);
+		GetTargetPackageArgs args = new(EnvironmentName: "nowhere") {
+			ExtensionData = new() { ["package-name"] = JsonDocument.Parse($"\"{PackageName}\"").RootElement }
+		};
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "an unregistered environment cannot be read");
+		response.ResolutionFailed.Should().BeNull(
+			because: "resolutionFailed=false would tell the agent to retry a call that fails the same way every time");
+		response.Error.Should().Contain("'nowhere' not found", because: "the resolver's message says how to fix the call");
+		response.Warnings.Should().ContainSingle(because: "the accepted synonym is still worth reporting")
+			.Which.Should().Contain("was accepted as 'package'", because: "the warning names the canonical argument");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps a failure other than an unresolvable environment non-definitive, so the agent retries instead of fixing arguments that are correct.")]
+	public void GetTargetPackage_ShouldKeepAnUnexpectedFailureNonDefinitive() {
+		// Arrange
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
+			.Returns(_ => throw new InvalidOperationException("The session container is being rebuilt."));
+		GetTargetPackageTool tool = CreateTool(commandResolver);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(new GetTargetPackageArgs(EnvironmentName: EnvironmentName));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the command could not run");
+		response.ResolutionFailed.Should().BeFalse(
+			because: "the environment was never asked, so the agent must not report that no target package exists");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("Keeps an EnvironmentResolutionException thrown from inside the executor non-definitive instead of reporting it as an argument refusal, because the call's own environment-name did resolve; only the resolution step is split off.")]
+	public void GetTargetPackage_ShouldNotTreatAnExecutorEnvironmentResolutionFailure_AsAnArgumentRefusal() {
+		// Arrange
+		FakeGetTargetPackageCommand resolvedCommand = new(
+			new GetTargetPackageResponse { Success = true, PackageName = PackageName }) {
+			ThrowOnRun = new EnvironmentResolutionException("Environment with key 'second' not found.")
+		};
+		GetTargetPackageTool tool = CreateTool(resolvedCommand);
+
+		// Act
+		GetTargetPackageResponse response = tool.GetTargetPackage(new GetTargetPackageArgs(EnvironmentName: EnvironmentName));
+
+		// Assert
+		resolvedCommand.CapturedOptions.Should().NotBeNull(
+			because: "the call's own environment resolved, so the executor ran and threw");
+		response.Success.Should().BeFalse(because: "the executor failed");
+		response.ResolutionFailed.Should().BeFalse(
+			because: "a failure inside the executor goes to onFailure, not to the argument-refusal callback");
+		response.Error.Should().Contain("'second' not found", because: "the executor's redacted message is relayed");
 	}
 
 	private static GetTargetPackageTool CreateTool(FakeGetTargetPackageCommand resolvedCommand) {
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<GetTargetPackageCommand>(Arg.Any<GetTargetPackageOptions>())
 			.Returns(resolvedCommand);
+		return CreateTool(commandResolver);
+	}
+
+	private static GetTargetPackageTool CreateTool(IToolCommandResolver commandResolver) {
 		return new GetTargetPackageTool(
 			new FakeGetTargetPackageCommand(new GetTargetPackageResponse { Success = true, PackageName = PackageName }),
 			ConsoleLogger.Instance,
@@ -205,9 +524,15 @@ public class GetTargetPackageToolTests {
 
 		public GetTargetPackageOptions CapturedOptions { get; private set; }
 
+		// Thrown from inside the executor, after the call's own environment resolved.
+		public Exception ThrowOnRun { get; init; }
+
 		public override bool TryGetTargetPackage(
 			GetTargetPackageOptions options, out GetTargetPackageResponse response) {
 			CapturedOptions = options;
+			if (ThrowOnRun is not null) {
+				throw ThrowOnRun;
+			}
 			response = _response;
 			return _response.Success;
 		}

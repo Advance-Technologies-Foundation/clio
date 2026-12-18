@@ -29,7 +29,8 @@ public sealed class SchemaSyncTool(
 	ISchemaConvergenceService convergenceService,
 	ISchemaEnrichmentService? enrichmentService = null,
 	IRetryDelay? retryDelay = null,
-	TimeSpan? maxCumulativeRetryDelay = null) {
+	TimeSpan? maxCumulativeRetryDelay = null,
+	ISchemaSyncBatchJournal? batchJournal = null) {
 
 	internal const string ToolName = "sync-schemas";
 
@@ -90,13 +91,25 @@ public sealed class SchemaSyncTool(
 	private readonly TimeSpan _maxCumulativeRetryDelay = maxCumulativeRetryDelay ?? DefaultMaxCumulativeRetryDelay;
 
 	/// <summary>
+	/// Test seam for the response deadline; <see langword="null"/> in production, where
+	/// <see cref="McpProgressHeartbeat.DefaultResponseDeadline"/> applies.
+	/// </summary>
+	internal TimeSpan? ResponseDeadlineOverride { get; set; }
+
+	/// <summary>
+	/// Rough time one schema operation holds the call: its publish takes 25-45 s, and the OData build gate in front of
+	/// it can add more. Used only to tell an IN PROGRESS caller how long to wait.
+	/// </summary>
+	private static readonly TimeSpan EstimatedOperationDuration = TimeSpan.FromSeconds(45);
+
+	/// <summary>
 	/// Executes a batch of schema operations in a single MCP call.
 	/// </summary>
 	[McpToolExecution(
 		Location = McpToolExecutionLocation.Worker,
 		Lifetime = McpToolExecutionLifetime.PerCall,
 		OperationFamily = McpToolOperationFamily.None,
-		BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
+		BudgetPolicy = McpToolBudgetPolicy.ParentKillExtended,
 		RequiresClientRequests = McpToolClientRequests.Progress,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true,
@@ -111,6 +124,7 @@ public sealed class SchemaSyncTool(
 		"Reduces MCP round-trips and lock overhead compared to individual tool calls. " +
 		"Stops on first failure because subsequent operations may depend on earlier ones. " +
 		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. " +
+		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify'. So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
 		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe for rows without a 'Name' (a stable-Id, no-Name row PK-conflicts on replay). " +
 		"Transient network failures (DNS resolution, connection reset/refused, timeouts, gateway errors) are retried per operation " +
 		"(up to 3 attempts with short backoff) before the operation is failed. " +
@@ -124,24 +138,223 @@ public sealed class SchemaSyncTool(
 		"A column read with a default carries default-value-config — send it back as-is to re-apply the default, " +
 		"or set source: None to remove it; create-entity/create-lookup columns and update-operations also accept " +
 		"default-value-config (Const value = the stable lookup record GUID) or the legacy default-value-source + default-value shorthand. " +
-		"Long-running: streams notifications/progress (a per-operation stage marker before each op) while " +
-		"working — await completion and do not retry on a perceived timeout.")]
+		"Long-running: streams notifications/progress (a per-operation stage marker before each op); do not retry on a perceived timeout. " +
+		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more, unchanged. " +
+		"The same batch sent again within 24 h is not applied again: it answers the stored result ('earlier-run' says when it ran), or 'outcome-unknown' if that run stopped without one; run-again: true applies it again on purpose. " +
+		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change, one read on a re-submit. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
 		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
 		[Required] SchemaSyncArgs args,
 		global::ModelContextProtocol.Server.McpServer server,
 		RequestContext<CallToolRequestParams> requestContext,
 		CancellationToken cancellationToken = default) {
-		// Heartbeat-only overload (no RunWithProgressAndDeadlineAsync): sync-schemas returns per-operation
-		// results and has no single "in-progress, poll" envelope. It executes stop-on-first-failure under
-		// McpToolExecutionLock and each operation is individually bounded, so the deadline/background-
-		// continuation contract used by create-app-section does not map cleanly here.
-		return await McpProgressHeartbeat.RunWithProgressAsync(
+		// Heartbeat AND response deadline, like compile-creatio, create-app-section and set-object-rights. Each
+		// publish takes 25-45 s and the batch ends with the OData model check (up to 90 s, APD-20112), while Claude
+		// Code desktop drops a call after 60 s and restarts the server on its next call, which would kill the work.
+		// So past the deadline the call answers IN PROGRESS and the batch goes on in clio under the per-tenant lock;
+		// the documented recovery is a verbatim re-submit, which replays as already-satisfied and still checks the
+		// OData model: the probes come from the batch's operations, not from the lost reply. A re-submit changes
+		// nothing OData sees, so it reads OData once and answers within the deadline.
+		// The batch journal makes that re-submit safe for rows without a key (GH-2118): the same batch, sent again
+		// before a caller received its result, waits for the first run and answers its result instead of applying
+		// the batch again.
+		TaskCompletionSource<SchemaSyncBatchOutcome> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		SchemaSyncBatchTurn? turn = null;
+		if (batchJournal is not null && args?.Operations is not null) {
+			try {
+				string target = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = args.EnvironmentName });
+				turn = batchJournal.Begin(args, target, () => ended.Task);
+			}
+			catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
+				// The journal is a safeguard for a re-submit, not a condition of the batch: without it the batch runs
+				// as before, and the note says that a re-submit may apply it again.
+				logger.WriteWarning(
+					$"sync-schemas could not record the batch, so sending it again may apply it again: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+			}
+		}
+		if (turn is null) {
+			try {
+				return await RunWithDeadline(args, server, requestContext,
+					reportStage => ExecuteBatch(args, reportStage, cancellationToken), cancellationToken)
+					.ConfigureAwait(false);
+			} catch (McpResponseDeadlineExceededException) {
+				return InProgressResponse(args, journaled: false);
+			}
+		}
+		return turn.Kind switch {
+			SchemaSyncBatchTurnKind.Run => await RunJournaled(args, turn, ended, server, requestContext,
+				cancellationToken).ConfigureAwait(false),
+			SchemaSyncBatchTurnKind.JoinRun => await JoinRun(args, turn, cancellationToken).ConfigureAwait(false),
+			SchemaSyncBatchTurnKind.WaitForOtherProcess => await WaitForOtherProcess(args, turn, cancellationToken)
+				.ConfigureAwait(false),
+			_ => Answer(args, turn)
+		};
+	}
+
+
+
+	/// <summary>Whether this instance keeps batches in the journal; false only where a test builds it without one.</summary>
+	internal bool KeepsBatchJournal => batchJournal is not null;
+
+	private TimeSpan ResponseDeadline => ResponseDeadlineOverride ?? McpProgressHeartbeat.DefaultResponseDeadline;
+
+	private Task<SchemaSyncResponse> RunWithDeadline(SchemaSyncArgs args,
+		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
+		Func<Action<string>, SchemaSyncResponse> work, CancellationToken cancellationToken) =>
+		McpProgressHeartbeat.RunWithProgressAndDeadlineAsync(
 			server,
 			requestContext?.Params?.ProgressToken,
 			ToolName,
-			reportStage => ExecuteBatch(args, reportStage, cancellationToken),
-			cancellationToken).ConfigureAwait(false);
+			work,
+			deadline: ResponseDeadlineOverride,
+			cancellationToken: cancellationToken);
+
+	private SchemaSyncResponse InProgressResponse(SchemaSyncArgs args, bool journaled = true) =>
+		new() { Success = false, InProgress = BuildInProgressNote(args, ResponseDeadline, journaled) };
+
+	// This call runs the batch. Its result is received here when the batch ends before the deadline; otherwise the
+	// journal keeps it for the same batch sent again.
+	private async Task<SchemaSyncResponse> RunJournaled(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		TaskCompletionSource<SchemaSyncBatchOutcome> ended, global::ModelContextProtocol.Server.McpServer server,
+		RequestContext<CallToolRequestParams> requestContext, CancellationToken cancellationToken) {
+		SchemaSyncResponse response;
+		try {
+			response = await RunWithDeadline(args, server, requestContext, reportStage => {
+				try {
+					SchemaSyncResponse result = ExecuteBatch(args, reportStage, cancellationToken);
+					ended.TrySetResult(new SchemaSyncBatchOutcome(result, null));
+					return result;
+				}
+				catch (Exception exception) {
+					ended.TrySetResult(new SchemaSyncBatchOutcome(null, exception));
+					throw;
+				}
+			}, cancellationToken).ConfigureAwait(false);
+		}
+		catch (McpResponseDeadlineExceededException) {
+			return InProgressResponse(args);
+		}
+		catch (Exception) when (ended.Task.IsCompleted) {
+			// The batch threw: this caller gets the error, and the record says the outcome is unknown.
+			await turn.Run!.ConfigureAwait(false);
+			throw;
+		}
+		// The record keeps the result, so a retry after a lost answer gets it instead of applying the batch again.
+		await turn.Run!.ConfigureAwait(false);
+		return response;
+	}
+
+	// This clio process runs the same batch: wait for that run up to the deadline.
+	private async Task<SchemaSyncResponse> JoinRun(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		CancellationToken cancellationToken) {
+		Task<SchemaSyncBatchOutcome> run = turn.Run!;
+		using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		Task ended = await Task.WhenAny(run, Task.Delay(ResponseDeadline, wait.Token)).ConfigureAwait(false);
+		if (ended != run) {
+			cancellationToken.ThrowIfCancellationRequested();
+			return InProgressResponse(args);
+		}
+		await wait.CancelAsync().ConfigureAwait(false);
+		SchemaSyncBatchOutcome outcome = await run.ConfigureAwait(false);
+		// Every call that joined while the run went on answers its result: all of them were sent before it ended.
+		return outcome.Response is not null
+			? WithEarlierRun(outcome.Response, startedUtc: null, finishedUtc: null)
+			: OutcomeUnknownResponse(args, null, outcome.Failure);
+	}
+
+	// Another clio process runs the same batch: read its record until it ends, the process stops or the deadline.
+	private async Task<SchemaSyncResponse> WaitForOtherProcess(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		CancellationToken cancellationToken) {
+		System.Diagnostics.Stopwatch waited = System.Diagnostics.Stopwatch.StartNew();
+		while (waited.Elapsed < ResponseDeadline) {
+			await Task.Delay(OtherProcessPollInterval, cancellationToken).ConfigureAwait(false);
+			SchemaSyncBatchTurn now;
+			try {
+				now = batchJournal!.Poll(turn.Key);
+			}
+			catch (Exception exception) when (!McpExceptionPolicy.IsUnrecoverable(exception)) {
+				logger.WriteWarning(
+					$"sync-schemas could not read the batch's record: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+				break;
+			}
+			if (now.Kind != SchemaSyncBatchTurnKind.WaitForOtherProcess) {
+				return Answer(args, now);
+			}
+		}
+		return InProgressResponse(args);
+	}
+
+	/// <summary>How often a call reads the record of a batch another clio process runs.</summary>
+	internal TimeSpan OtherProcessPollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+	private static SchemaSyncResponse Answer(SchemaSyncArgs args, SchemaSyncBatchTurn turn) =>
+		turn.Kind switch {
+			SchemaSyncBatchTurnKind.Result when turn.Response is not null =>
+				WithEarlierRun(turn.Response, turn.StartedUtc, turn.FinishedUtc),
+			_ => OutcomeUnknownResponse(args, turn.StartedUtc, null)
+		};
+
+	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc,
+		DateTime? finishedUtc) {
+		string when = (startedUtc, finishedUtc) switch {
+			({ } started, { } finished) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC, finished {finished:yyyy-MM-dd HH:mm:ss} UTC)",
+			({ } started, null) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC)",
+			_ => " (this call waited for it)"
+		};
+		return new SchemaSyncResponse {
+			Success = response.Success,
+			Results = response.Results,
+			ResumePlan = response.ResumePlan,
+			DataForge = response.DataForge,
+			ODataModel = response.ODataModel,
+			Warnings = response.Warnings,
+			EarlierRun = $"ALREADY RAN — this same batch already ran{when}; this is its stored result, and this call "
+				+ "applied nothing. To apply the same batch again on purpose, send it with run-again: true."
+		};
+	}
+
+	/// <summary>The answer of a batch whose earlier run stopped without a result: nothing is applied.</summary>
+	/// <param name="args">The call's arguments.</param>
+	/// <param name="startedUtc">When the earlier run started, when known.</param>
+	/// <param name="failure">What stopped the earlier run, when this process saw it.</param>
+	internal static SchemaSyncResponse OutcomeUnknownResponse(SchemaSyncArgs args, DateTime? startedUtc,
+		Exception? failure) {
+		string started = startedUtc is { } at ? $" at {at:yyyy-MM-dd HH:mm:ss} UTC" : string.Empty;
+		string cause = failure is null
+			? "it stopped before it recorded a result (the clio process that ran it ended, for example when the MCP server was restarted, or the run failed)"
+			: $"it stopped with an error before it reported a result: {SensitiveErrorTextRedactor.Redact(failure.Message)}";
+		return new SchemaSyncResponse {
+			Success = false,
+			OutcomeUnknown = $"OUTCOME UNKNOWN — the same sync-schemas batch on '{args.EnvironmentName}' started{started}, "
+				+ $"and {cause}. Some of its operations may be applied, including seed-data rows. This call applied "
+				+ "nothing. Read what the batch names before sending it again (get-entity-schema-properties for the "
+				+ "schemas, a data read for seed-data rows). Sending the same batch again answers this note; to run it "
+				+ "again, leave out what is already there or send it with run-again: true, which inserts again the "
+				+ "seed-data rows that have neither a Name nor an Id."
+		};
+	}
+
+	/// <summary>The answer of a batch still running when the response deadline passes.</summary>
+	/// <param name="args">The call's arguments.</param>
+	/// <param name="deadline">The response deadline that passed.</param>
+	/// <param name="journaled">Whether the batch journal keeps this run, so that the same batch is not applied again.</param>
+	internal static string BuildInProgressNote(SchemaSyncArgs args, TimeSpan deadline, bool journaled = true) {
+		int operationCount = args.Operations?.Count() ?? 0;
+		int waitSeconds = (int)Math.Ceiling(
+			(EstimatedOperationDuration * Math.Max(1, operationCount) + ODataModelFreshnessCheck.Budget).TotalSeconds);
+		return $"IN PROGRESS — sync-schemas on '{args.EnvironmentName}' is still running: it applies {operationCount} "
+			+ "schema operation(s) (each publish takes 25-45 s) and then checks, for up to "
+			+ $"{ODataModelFreshnessCheck.Budget.TotalSeconds:0} s, that the OData model serves the changed columns. "
+			+ $"This call answered at its response deadline of {deadline.TotalSeconds:0} s so the client does not drop "
+			+ "it; nothing is confirmed yet, and the work goes on in clio. Until it finishes, every clio call to this "
+			+ $"environment waits. Wait about {waitSeconds} s, then submit the same batch once more"
+			+ (journaled
+				? ", unchanged: it is not applied again; the call waits for this run and answers its result, with every "
+					+ "operation's result, odata-model and any OData warning. A changed batch is a new run; do not set "
+					+ "run-again for this re-submit."
+				: ": the schema operations already applied replay as already-satisfied, it reads OData once without "
+					+ "waiting, and the reply carries every operation's result, odata-model and any OData warning. Leave "
+					+ "out seed-data rows that have neither a Name nor an Id: they would be inserted again.");
 	}
 
 	/// <summary>
@@ -215,6 +428,7 @@ public sealed class SchemaSyncTool(
 		}
 		int total = operations.Count;
 		var state = new BatchExecutionState();
+		(SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) oDataCheck = (null, null);
 		// FR-05: serialize on the per-tenant lock keyed by the environment the batch's schema commands
 		// resolve under, so different tenants run concurrently instead of behind one global lock.
 		string tenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = args.EnvironmentName });
@@ -233,6 +447,9 @@ public sealed class SchemaSyncTool(
 						break;
 					}
 				}
+				// Still inside the tenant lock: no other call can publish and re-queue a build mid-check. Runs after
+				// a mid-batch abort too, for the operations that succeeded; a rejected payload touches nothing.
+				oDataCheck = CheckODataModel(args.EnvironmentName, state.OData, reportStage, cancellationToken);
 			} finally {
 				logger.ClearMessages();
 				logger.PreserveMessages = previousPreserveMessages;
@@ -243,8 +460,77 @@ public sealed class SchemaSyncTool(
 			Success = state.Results.Count > 0 && state.Results.All(r => r.Success),
 			Results = state.Results,
 			ResumePlan = BuildResumePlan(operations, state),
-			DataForge = dataForge
+			DataForge = dataForge,
+			ODataModel = oDataCheck.Model,
+			Warnings = oDataCheck.Warnings
 		};
+	}
+
+	/// <summary>
+	/// Confirms that OData serves what the batch's successful operations name, and words what it could not confirm
+	/// as top-level warnings (APD-20112). Only a call whose own operations changed the OData model polls (up to the
+	/// budget); a call that changed nothing OData sees - a re-submit - reads OData once and answers at once. The
+	/// schema operations' own success is not touched: they are saved and published, and failing them would send the
+	/// caller into a replay that cannot rebuild OData any faster.
+	/// </summary>
+	private (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) CheckODataModel(
+		string environmentName, SchemaSyncODataBatch batch, Action<string> reportStage,
+		CancellationToken cancellationToken) {
+		IReadOnlyList<ODataModelExpectation> expectations = batch.BuildExpectations();
+		IReadOnlyList<SchemaSyncODataEntity> unverified = batch.BuildUnverified();
+		ODataModelFreshness nothingProbed = new(true, [], [], null, false, TimeSpan.Zero, false,
+			ODataModelCheckMode.SingleRound);
+		if (expectations.Count == 0) {
+			return unverified.Count == 0
+				? (null, null)
+				: (SchemaSyncODataExpectations.ToModel(expectations, nothingProbed, unverified), null);
+		}
+		ODataModelCheckMode mode = batch.ChangedModel ? ODataModelCheckMode.Poll : ODataModelCheckMode.SingleRound;
+		ODataModelFreshness? freshness;
+		try {
+			IODataModelFreshnessCheck check = commandResolver.Resolve<IODataModelFreshnessCheck>(
+				new EnvironmentOptions { Environment = environmentName });
+			freshness = check?.WaitUntilFresh(expectations, mode, reportStage, cancellationToken);
+		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+			throw;
+		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
+			logger.WriteWarning($"The OData model check could not run: {SensitiveErrorTextRedactor.Redact(ex.Message)}");
+			freshness = new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode);
+		}
+		if (freshness is null) {
+			return (null, null);
+		}
+		List<string> warnings = [
+			.. freshness.NotConfirmed.Select(e => SchemaSyncODataExpectations.BuildNotConfirmedWarning(e, freshness)),
+			.. freshness.Unreachable.Select(SchemaSyncODataExpectations.BuildUnreachableWarning)
+		];
+		return (SchemaSyncODataExpectations.ToModel(expectations, freshness, unverified),
+			warnings.Count == 0 ? null : warnings);
+	}
+
+	/// <summary>
+	/// The OData change of a create-lookup/create-entity that converged: Id and every requested column must be
+	/// served, and the inherited lookups a reconcile redirected cannot be confirmed by a read. A virtual or DB-view
+	/// entity is not probed (its read goes to a provider or a separately provisioned view, so a failed read would
+	/// not mean a stale model).
+	/// </summary>
+	/// <param name="op">The operation.</param>
+	/// <param name="operationName">create-lookup or create-entity.</param>
+	/// <param name="changingPlan">The first plan of this call that created or reconciled the schema; null when every
+	/// attempt found it already satisfied.</param>
+	private static SchemaSyncODataChange? BuildCreateODataChange(SchemaSyncOperation op, string operationName,
+		SchemaConvergencePlan? changingPlan) {
+		if (string.Equals(operationName, CreateEntityOperationName, StringComparison.Ordinal)
+			&& (op.IsVirtual || op.IsDBView == true)) {
+			return null;
+		}
+		IEnumerable<string> redirected = changingPlan?.Outcome == SchemaConvergenceOutcome.Reconcile
+			? changingPlan.ColumnsToModify
+				.Where(m => string.IsNullOrWhiteSpace(m.NewName) && SchemaSyncODataExpectations.ChangesContract(m))
+				.Select(m => m.ResolveColumnName()?.Trim()).OfType<string>()
+			: [];
+		return SchemaSyncODataExpectations.ForCreate(op.SchemaName, changingPlan is not null,
+			(op.Columns ?? []).Select(c => (c.ResolveName(), c.ResolveType())), redirected);
 	}
 
 	/// <summary>
@@ -276,6 +562,9 @@ public sealed class SchemaSyncTool(
 		SchemaSyncOperationResult result =
 			Classify(ExecuteOperation(op, ctx.Args, index, ctx.TenantKey, ctx.RetryBudget), index);
 		ctx.State.Results.Add(result);
+		if (result.Success && result.ODataChange is not null) {
+			ctx.State.OData.Add(result.ODataChange);
+		}
 		if (!result.Success) {
 			// An operation whose `type` never bound to a dispatch arm (legacy `operation` key, missing or
 			// invalid `type`) fails HERE rather than in the Try* chain above, but it is the same class of
@@ -681,18 +970,9 @@ public sealed class SchemaSyncTool(
 		string parentSchemaName, bool extendParent, string operationName, string tenantKey, RetryBudget retryBudget) {
 		try {
 			string context = $"{operationName} operation for schema '{op.SchemaName}'";
-			if (extendParent && !string.IsNullOrWhiteSpace(parentSchemaName)
-				&& !string.Equals(op.SchemaName, parentSchemaName, StringComparison.OrdinalIgnoreCase)) {
-				throw new InvalidOperationException(CreateEntitySchemaOptions.ReplacementNameMismatchMessage);
-			}
-			IReadOnlyDictionary<string, string> titleLocalizations = EntitySchemaLocalizationContract.RequireTitleLocalizations(
-				op.TitleLocalizations,
-				op.LegacyTitle,
-				context);
 			bool isLookup = string.Equals(operationName, CreateLookupOperationName, StringComparison.Ordinal);
-			if (isLookup) {
-				ModelingGuardrails.EnsureLookupColumnsDoNotShadowInheritedBaseLookupColumns(op.Columns);
-			}
+			IReadOnlyDictionary<string, string> titleLocalizations =
+				ValidateCreateRequest(op, parentSchemaName, extendParent, isLookup, context);
 
 			// Run the FULL convergent operation (classify → apply) inside the transient-network-retry wrapper
 			// (ENG-93374/ENG-93807). Every attempt — including the FIRST — starts by reading the current server
@@ -706,18 +986,17 @@ public sealed class SchemaSyncTool(
 			// `already-satisfied`/`reconciled`) instead of failing on a spurious "already exists". Classifying is
 			// side-effect-free, so it cannot duplicate a mutation, and a Collision observed on any read fails fast
 			// (it is not a transient fault, so the loop never spins on it).
-			IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns =
-				op.Columns as IReadOnlyList<CreateEntitySchemaColumnArgs> ?? op.Columns?.ToList() ?? [];
-			SchemaConvergenceTarget target = new(
-				args.EnvironmentName, args.PackageName, op.SchemaName,
-				isLookup ? "BaseLookup" : parentSchemaName, isLookup, extendParent, requestedColumns,
-				isLookup ? null : op.IsDBView);
+			SchemaConvergenceTarget target = BuildConvergenceTarget(op, args, parentSchemaName, extendParent, isLookup);
 			SchemaConvergencePlan? currentPlan = null;
+			// Kept across attempts: a retry that re-classifies an applied create as already-satisfied still changed
+			// the OData model on the earlier attempt.
+			SchemaConvergencePlan? changingPlan = null;
 			OperationExecution execution = RunAttempts(() => {
 				currentPlan = convergenceService.Classify(target);
+				changingPlan = FirstChangingPlan(changingPlan, currentPlan);
 				if (currentPlan.Outcome == SchemaConvergenceOutcome.Collision) {
-					// Durable collision (cross-package or incompatible parent/kind), whether surfaced on the first
-					// read or a retry re-classify: return the distinct message-less CollisionExitCode so RunAttempts
+					// Durable collision (cross-package, incompatible parent/kind, or an existing column of another
+					// type), whether surfaced on the first read or a retry re-classify: return the distinct message-less CollisionExitCode so RunAttempts
 					// fails fast without retrying (a collision is not a transient fault). The structured collision
 					// result (success:false + outcome:collision + collision-info) is built after the loop from the
 					// captured currentPlan by BuildCollisionResult, keeping one contract shape for every collision.
@@ -726,35 +1005,87 @@ public sealed class SchemaSyncTool(
 				return ApplyConvergencePlan(currentPlan, op, args, parentSchemaName, extendParent, operationName, titleLocalizations);
 			}, retryBudget);
 
-			if (execution.ExitCode == CollisionExitCode && execution.CaughtException is null) {
+			if (IsCollision(execution)) {
 				return BuildCollisionResult(operationName, op.SchemaName, currentPlan, tenantKey);
 			}
+			bool converged = execution.ExitCode == 0 && execution.CaughtException is null;
 
 			// FR-02: ensure the Lookups registration on EVERY successful create-lookup path (created,
 			// reconciled, already-satisfied) — the registration service is idempotent by name, so this is
 			// safe to run on an already-existing schema whose registration might still be missing. Retried on
 			// its OWN scope so a registration flap never re-runs the (already applied) create/reconcile.
-			if (execution.ExitCode == 0 && execution.CaughtException is null && isLookup) {
-				OperationExecution registration = RunAttempts(() => {
-					ILookupRegistrationService registrationService =
-						commandResolver.Resolve<ILookupRegistrationService>(new EnvironmentOptions { Environment = args.EnvironmentName });
-					registrationService.EnsureLookupRegistration(
-						args.PackageName,
-						op.SchemaName,
-						EntitySchemaLocalizationContract.GetDefaultTitle(titleLocalizations, context));
-					return 0;
-				}, retryBudget);
-				execution = execution.Append(registration);
+			if (converged && isLookup) {
+				execution = execution.Append(
+					EnsureLookupRegistration(op, args, titleLocalizations, context, retryBudget));
 			}
 
-			return FinalizeResult(operationName, op.SchemaName, execution, tenantKey,
-				outcome: execution.ExitCode == 0 && execution.CaughtException is null ? MapOutcome(currentPlan.Outcome) : null);
+			bool succeeded = execution.ExitCode == 0 && execution.CaughtException is null;
+			SchemaSyncOperationResult result = FinalizeResult(operationName, op.SchemaName, execution, tenantKey,
+				outcome: succeeded ? MapOutcome(currentPlan.Outcome) : null);
+			if (converged) {
+				result.ODataChange = BuildCreateODataChange(op, operationName, changingPlan);
+			}
+			return result;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			// Deterministic option-building failures (localization/guardrail validation) are not network
 			// faults and are never retried — surface them exactly as before.
 			return BuildDeterministicFailureResult(operationName, op.SchemaName, ex, tenantKey);
 		}
 	}
+
+	/// <summary>The convergence target of a create-lookup/create-entity: a lookup always extends BaseLookup.</summary>
+	private static SchemaConvergenceTarget BuildConvergenceTarget(SchemaSyncOperation op, SchemaSyncArgs args,
+		string parentSchemaName, bool extendParent, bool isLookup) {
+		IReadOnlyList<CreateEntitySchemaColumnArgs> requestedColumns =
+			op.Columns as IReadOnlyList<CreateEntitySchemaColumnArgs> ?? op.Columns?.ToList() ?? [];
+		return isLookup
+			? new SchemaConvergenceTarget(args.EnvironmentName, args.PackageName, op.SchemaName, "BaseLookup", true,
+				extendParent, requestedColumns, null)
+			: new SchemaConvergenceTarget(args.EnvironmentName, args.PackageName, op.SchemaName, parentSchemaName,
+				false, extendParent, requestedColumns, op.IsDBView);
+	}
+
+	/// <summary>The first plan of this call that creates or reconciles the schema; kept once found.</summary>
+	private static SchemaConvergencePlan? FirstChangingPlan(SchemaConvergencePlan? found, SchemaConvergencePlan plan) =>
+		found ?? (plan.Outcome is SchemaConvergenceOutcome.Create or SchemaConvergenceOutcome.Reconcile ? plan : null);
+
+	/// <summary>Whether an attempt loop ended on a durable collision rather than a fault.</summary>
+	private static bool IsCollision(OperationExecution execution) =>
+		execution.ExitCode == CollisionExitCode && execution.CaughtException is null;
+
+	/// <summary>
+	/// The deterministic checks of a create-lookup/create-entity before any server call: a replacement must keep the
+	/// parent's name, the title localizations must be valid, and a lookup's columns must not shadow BaseLookup's.
+	/// Throws on a violation; returns the validated title localizations.
+	/// </summary>
+	private static IReadOnlyDictionary<string, string> ValidateCreateRequest(SchemaSyncOperation op,
+		string parentSchemaName, bool extendParent, bool isLookup, string context) {
+		if (extendParent && !string.IsNullOrWhiteSpace(parentSchemaName)
+			&& !string.Equals(op.SchemaName, parentSchemaName, StringComparison.OrdinalIgnoreCase)) {
+			throw new InvalidOperationException(CreateEntitySchemaOptions.ReplacementNameMismatchMessage);
+		}
+		IReadOnlyDictionary<string, string> titleLocalizations = EntitySchemaLocalizationContract.RequireTitleLocalizations(
+			op.TitleLocalizations,
+			op.LegacyTitle,
+			context);
+		if (isLookup) {
+			ModelingGuardrails.EnsureLookupColumnsDoNotShadowInheritedBaseLookupColumns(op.Columns);
+		}
+		return titleLocalizations;
+	}
+
+	/// <summary>The Lookups registration step of a create-lookup, retried on its own scope.</summary>
+	private OperationExecution EnsureLookupRegistration(SchemaSyncOperation op, SchemaSyncArgs args,
+		IReadOnlyDictionary<string, string> titleLocalizations, string context, RetryBudget retryBudget) =>
+		RunAttempts(() => {
+			ILookupRegistrationService registrationService =
+				commandResolver.Resolve<ILookupRegistrationService>(new EnvironmentOptions { Environment = args.EnvironmentName });
+			registrationService.EnsureLookupRegistration(
+				args.PackageName,
+				op.SchemaName,
+				EntitySchemaLocalizationContract.GetDefaultTitle(titleLocalizations, context));
+			return 0;
+		}, retryBudget);
 
 	/// <summary>
 	/// Builds the failure result for a deterministic (non-transient, never-retried) exception on an operation
@@ -774,7 +1105,7 @@ public sealed class SchemaSyncTool(
 
 	// Builds the structured collision result shared by the pre-emptive collision gate and the retry
 	// re-classify path: success:false, outcome:collision, the user-friendly error, and collision-info naming
-	// the owning package (when the classifier resolved one). Keeps both paths on one contract shape.
+	// the owning package (none when only columns collide). Keeps both paths on one contract shape.
 	private SchemaSyncOperationResult BuildCollisionResult(
 		string operationName, string schemaName, SchemaConvergencePlan plan, string tenantKey) {
 		// Defense in depth: the classifier composes plan.Error from schema/package identifiers only, so there is
@@ -821,9 +1152,8 @@ public sealed class SchemaSyncTool(
 				return createCommand.Execute(createOptions);
 			case SchemaConvergenceOutcome.Reconcile:
 				// Apply the full reconcile delta in a single UpdateEntitySchemaCommand batch: the missing
-				// columns as additive add operations plus the per-column modify operations the classifier
-				// surfaced for a present-but-different column (the modify write path converges the existing
-				// column's type here). CreateEntitySchemaCommand is never invoked here — it is create-only.
+				// columns as additive add operations plus the redirects of inherited lookups the request overrides.
+				// CreateEntitySchemaCommand is never invoked here — it is create-only.
 				List<UpdateEntitySchemaOperationArgs> reconcileOperations = [
 					.. plan.ColumnsToAdd.Select(CoerceColumnToAddOperation),
 					.. plan.ColumnsToModify
@@ -870,19 +1200,27 @@ public sealed class SchemaSyncTool(
 			// transient-network-retry wrapper (ENG-93374). On a retry the columns are RE-READ: a
 			// transient/lost-response flap on the add/modify may have applied server-side, so the re-read
 			// recomputes an empty delta and the op converges IN-CALL to already-satisfied instead of failing on
-			// a spurious duplicate-add. The happy path still issues a single column read (attempt 1); the extra
-			// read happens only on the exception/retry path, and re-reading is side-effect-free.
+			// a spurious duplicate-add. The happy path issues a single column read (attempt 1),
+			// and a second one of the package only to tell File from Binary; re-reading is side-effect-free.
 			// FR-04/FR-05/FR-06: add-if-absent, modify-if-different, remove→ensure-absent, and drop an
 			// already-satisfied add. Columns not named in the request are never touched (no delete-unlisted full
 			// reconcile — AC-07/OQ-02). Emit only the resulting delta.
 			string? updateOutcome = null;
 			List<ColumnTypeCollision> collisions = [];
+			bool changedODataModel = false;
+			IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo>? columnsBeforeChange = null;
 			OperationExecution execution = RunAttempts(() => {
 				IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> existingColumns =
 					convergenceService.ReadColumns(args.EnvironmentName, op.SchemaName);
+				columnsBeforeChange ??= existingColumns;
 				collisions.Clear();
+				IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo> comparableColumns =
+					FileColumnTypes.WithStoredTypes(existingColumns,
+						requestedOperations.Where(operation => IsAddAction(operation.Action))
+							.Select(operation => (operation.ResolveColumnName(), operation.ResolveType())),
+						() => convergenceService.ReadPackageColumns(args.EnvironmentName, args.PackageName, op.SchemaName));
 				IReadOnlyList<UpdateEntitySchemaOperationArgs> delta =
-					ReconcileUpdateOperations(requestedOperations, existingColumns, collisions);
+					ReconcileUpdateOperations(requestedOperations, comparableColumns, collisions);
 				if (collisions.Count > 0) {
 					// A durable per-column collision: an add names a present column of a different type
 					// (ENG-93807 review). Like the schema-level collision, this is not a transient fault, so
@@ -900,6 +1238,8 @@ public sealed class SchemaSyncTool(
 					return 0;
 				}
 				updateOutcome = ReconciledOutcome;
+				// Kept across attempts like the create path: a retry that finds the delta applied still changed OData.
+				changedODataModel |= delta.Any(SchemaSyncODataExpectations.ChangesContract);
 				UpdateEntitySchemaOptions options = new() {
 					Environment = args.EnvironmentName,
 					Package = args.PackageName,
@@ -911,19 +1251,45 @@ public sealed class SchemaSyncTool(
 			if (execution.ExitCode == CollisionExitCode && execution.CaughtException is null) {
 				return BuildColumnCollisionResult(op.SchemaName, collisions, tenantKey);
 			}
-			return FinalizeResult(UpdateEntityOperationName, op.SchemaName, execution, tenantKey,
-				outcome: execution.ExitCode == 0 && execution.CaughtException is null ? updateOutcome : null);
+			bool converged = execution.ExitCode == 0 && execution.CaughtException is null;
+			SchemaSyncOperationResult result = FinalizeResult(UpdateEntityOperationName, op.SchemaName, execution,
+				tenantKey, outcome: converged ? updateOutcome : null);
+			if (converged) {
+				result.ODataChange = BuildUpdateODataChange(op.SchemaName, requestedOperations, changedODataModel,
+					columnsBeforeChange);
+			}
+			return result;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			return BuildDeterministicFailureResult(UpdateEntityOperationName, op.SchemaName, ex, tenantKey);
 		}
 	}
 
 	/// <summary>
-	/// A requested <c>add</c> that names an already-present column whose type differs from the request. The
-	/// add is not rewritten into a type-changing modify; it is surfaced so the caller sees that the "add a new
-	/// column" intent did not match reality (ENG-93807 review).
+	/// The OData change of an update-entity that converged, derived from the REQUESTED operations so that a replay
+	/// whose delta is empty still checks the same columns. A column's own type comes from the server's columns as
+	/// read before the change (a renamed lookup keeps its <c>&lt;Name&gt;Id</c> form).
 	/// </summary>
-	private sealed record ColumnTypeCollision(string ColumnName, string? ExistingType, string? RequestedType);
+	private static SchemaSyncODataChange BuildUpdateODataChange(string schemaName,
+		IReadOnlyList<UpdateEntitySchemaOperationArgs> requestedOperations, bool changedModel,
+		IReadOnlyDictionary<string, EntitySchemaPropertyColumnInfo>? columnsBeforeChange) {
+		string? ExistingType(UpdateEntitySchemaOperationArgs operation) {
+			if (columnsBeforeChange is null) {
+				return null;
+			}
+			foreach (string? name in new[] { operation.ResolveColumnName(), operation.NewName }) {
+				if (!string.IsNullOrWhiteSpace(name)
+					&& columnsBeforeChange.TryGetValue(name.Trim(), out EntitySchemaPropertyColumnInfo? existing)) {
+					return existing.Type;
+				}
+			}
+			return null;
+		}
+		return new SchemaSyncODataChange(schemaName, changedModel, [
+			.. requestedOperations
+				.Select(operation => SchemaSyncODataExpectations.ToColumnStep(operation, ExistingType(operation)))
+				.OfType<SchemaSyncODataColumnStep>()
+		]);
+	}
 
 	/// <summary>
 	/// Builds the structured result for one or more per-column type collisions: <c>success:false</c>,
@@ -933,10 +1299,8 @@ public sealed class SchemaSyncTool(
 	/// </summary>
 	private SchemaSyncOperationResult BuildColumnCollisionResult(
 		string schemaName, IReadOnlyList<ColumnTypeCollision> collisions, string tenantKey) {
-		string details = string.Join("; ", collisions.Select(collision =>
-			$"'{collision.ColumnName}' exists as '{collision.ExistingType}' but was requested as '{collision.RequestedType}'"));
 		string error = SensitiveErrorTextRedactor.Redact(
-			$"Column collision on schema '{schemaName}': {details}. "
+			$"Column collision on schema '{schemaName}': {ColumnTypeCollision.Describe(collisions)}. "
 			+ "An 'add' never changes an existing column's type — send an explicit 'modify' action to converge "
 			+ "the type, or use a different column name.");
 		return new SchemaSyncOperationResult {
@@ -958,10 +1322,9 @@ public sealed class SchemaSyncTool(
 	/// <paramref name="collisions"/>) when the type differs — an add is never rewritten into a type-changing
 	/// <c>modify</c>, so a different pre-existing column that happens to own the name is surfaced instead of
 	/// being silently mutated (ENG-93807 review). Changing a present column's type therefore requires an
-	/// explicit <c>modify</c> action, including in the <c>columns</c> add-batch round-trip (FR-04). Note the
-	/// deliberate asymmetry with the <c>create-entity</c> reconcile path, where
-	/// <see cref="SchemaConvergencePlan.ColumnsToModify"/> still converges a type divergence: that path is
-	/// scoped to the whole-schema ensure contract and is unchanged here. The add/columns shape reconciles by
+	/// explicit <c>modify</c> action, including in the <c>columns</c> add-batch round-trip (FR-04). A
+	/// <c>create-entity</c> or <c>create-lookup</c> follows the same rule
+	/// (<see cref="SchemaConvergenceOutcome.Collision"/>). The add/columns shape reconciles by
 	/// TYPE only: a present column with a matching type is
 	/// treated as satisfied, so any non-type attribute change (required, reference-schema, flags, caption)
 	/// must be sent as an explicit <c>modify</c> op, which is forwarded unconditionally (the column read does
@@ -1012,7 +1375,7 @@ public sealed class SchemaSyncTool(
 		UpdateEntitySchemaOperationArgs operation,
 		Dictionary<string, string?> columnTypes,
 		List<ColumnTypeCollision> collisions) {
-		string? columnName = operation.ResolveColumnName();
+		string? columnName = operation.ResolveColumnName()?.Trim();
 		if (string.IsNullOrWhiteSpace(columnName)) {
 			// Forward unchanged so the downstream serializer surfaces the missing-column-name error as before.
 			return operation;
@@ -1057,6 +1420,10 @@ public sealed class SchemaSyncTool(
 			}
 			columnTypes[columnName] = operation.ResolveType();
 			return operation;
+		}
+		if (isModify && !string.IsNullOrWhiteSpace(operation.ResolveType())) {
+			// An equivalent type can still be written as another one: Date on a real Date column is saved as DateTime.
+			columnTypes[columnName] = operation.ResolveType();
 		}
 		// Present, matching type: the add/columns shape reconciles by TYPE only, so a caller changing a
 		// non-type attribute (required/reference/flags/caption) must use an explicit modify — forward that
@@ -1107,6 +1474,7 @@ public sealed class SchemaSyncTool(
 			IsRequired: column.ResolveRequired(),
 			DefaultValue: column.DefaultValue,
 			DefaultValueSource: column.DefaultValueSource,
+			Cloneable: column.Cloneable,
 			Masked: column.Masked) {
 			LegacyTitle = column.LegacyTitle,
 			LegacyCaption = column.LegacyCaption,
@@ -1179,13 +1547,22 @@ public sealed class SchemaSyncTool(
 			logger.ClearMessages();
 			int exitCode = 1;
 			Exception? caught = null;
-			try {
-				exitCode = attempt();
-			} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
-				caught = ex;
+			// A capture of this attempt's own, so the result reports what the site answered to this operation
+			// and never to an earlier one in the batch.
+			SiteResponse? siteResponse;
+			using (SiteResponseCapture.Scope attemptSiteResponse = SiteResponseCapture.Begin()) {
+				try {
+					exitCode = attempt();
+				} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
+					caught = ex;
+				}
+				siteResponse = attemptSiteResponse.Last;
 			}
 			IReadOnlyList<LogMessage> rawMessages = logger.FlushAndSnapshotMessages(clearMessages: true);
 			bool failed = caught is not null || exitCode != 0;
+			if (!failed) {
+				siteResponse = null;
+			}
 			bool transient = retryable && failed && (caught is not null
 				? TransientNetworkFailureClassifier.IsTransient(caught)
 				: TransientNetworkFailureClassifier.IsTransientErrorMessage(TryGetLastErrorMessage(rawMessages)));
@@ -1200,7 +1577,7 @@ public sealed class SchemaSyncTool(
 						$"sync-schemas: transient network failure on attempt {attempts}/{MaxAttempts}; batch retry budget exhausted, failing fast."));
 					var exhausted = new List<LogMessage>(retryNotes);
 					exhausted.AddRange(rawMessages);
-					return new OperationExecution(exitCode, caught, exhausted, attempts);
+					return new OperationExecution(exitCode, caught, exhausted, attempts, siteResponse);
 				}
 				retryNotes.Add(new InfoMessage(
 					$"sync-schemas: transient network failure on attempt {attempts}/{MaxAttempts}; retrying in {backoff.TotalSeconds:0.#}s."));
@@ -1209,7 +1586,7 @@ public sealed class SchemaSyncTool(
 			}
 			var combined = new List<LogMessage>(retryNotes);
 			combined.AddRange(rawMessages);
-			return new OperationExecution(exitCode, caught, combined, attempts);
+			return new OperationExecution(exitCode, caught, combined, attempts, siteResponse);
 		}
 	}
 
@@ -1229,6 +1606,8 @@ public sealed class SchemaSyncTool(
 				Success = false,
 				Status = FailedStatus,
 				Error = SensitiveErrorTextRedactor.Redact(execution.CaughtException.Message),
+				SiteResponse = execution.SiteResponse,
+				Diagnostic = UnprovenSiteRefusal(execution.SiteResponse),
 				Messages = messages,
 				Attempts = attempts
 			};
@@ -1242,9 +1621,16 @@ public sealed class SchemaSyncTool(
 			Outcome = success ? outcome : null,
 			Messages = messages,
 			Error = BuildOperationError(operationName, execution.ExitCode, messages),
+			SiteResponse = success ? null : execution.SiteResponse,
+			Diagnostic = success ? null : UnprovenSiteRefusal(execution.SiteResponse),
 			Attempts = attempts
 		};
 	}
+
+	// An operation sends several writes (create, save, DDL, publish, registration, seed rows) and may be retried,
+	// so a refusal never proves it applied nothing: the diagnostic beside its site response says unknown.
+	private static DataWriteDiagnostic? UnprovenSiteRefusal(SiteResponse? siteResponse) =>
+		siteResponse is null ? null : DataWriteDiagnostic.ForSiteRefusal(null, false);
 
 	private static string? TryGetLastErrorMessage(IReadOnlyList<LogMessage> messages) =>
 		messages
@@ -1372,6 +1758,9 @@ public sealed class SchemaSyncTool(
 
 		public List<(int Index, SchemaSyncOperation Operation)> DeferredSeedOperations { get; } = [];
 
+		/// <summary>What the successful operations name for the OData check, in batch order.</summary>
+		public SchemaSyncODataBatch OData { get; } = new();
+
 		/// <summary>
 		/// Records the stop-on-first-failure abort point and the operation shape to resubmit for it.
 		/// </summary>
@@ -1453,7 +1842,8 @@ public sealed class SchemaSyncTool(
 		int ExitCode,
 		Exception? CaughtException,
 		IReadOnlyList<LogMessage> Messages,
-		int Attempts) {
+		int Attempts,
+		SiteResponse? SiteResponse = null) {
 
 		/// <summary>
 		/// Combines a follow-up execution (e.g. lookup registration after a successful create) into this
@@ -1463,7 +1853,8 @@ public sealed class SchemaSyncTool(
 		public OperationExecution Append(OperationExecution next) {
 			var messages = new List<LogMessage>(Messages);
 			messages.AddRange(next.Messages);
-			return new OperationExecution(next.ExitCode, next.CaughtException, messages, Math.Max(Attempts, next.Attempts));
+			return new OperationExecution(next.ExitCode, next.CaughtException, messages, Math.Max(Attempts, next.Attempts),
+				next.SiteResponse);
 		}
 	}
 }
@@ -1494,6 +1885,15 @@ public sealed record SchemaSyncArgs(
 	/// </summary>
 	[JsonExtensionData]
 	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+
+	/// <summary>
+	/// Runs the batch again on purpose although the same batch already ran in the last 24 hours. Without it, the same
+	/// batch answers the stored result of that run and applies nothing (GH-2118).
+	/// </summary>
+	[JsonPropertyName("run-again")]
+	[Description("true to apply the same batch again on purpose; by default a batch that already ran in the last 24 hours answers its stored result ('earlier-run') and applies nothing")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public bool? RunAgain { get; init; }
 }
 
 /// <summary>
@@ -1555,7 +1955,9 @@ public sealed record SchemaSyncOperation(
 	public bool? IsDBView { get; init; }
 
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[JsonExtensionData]
@@ -1603,6 +2005,46 @@ public sealed class SchemaSyncResponse {
 	[JsonPropertyName("dataforge")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public ApplicationDataForgeResult? DataForge { get; init; }
+
+	/// <summary>
+	/// Whether OData already serves the entities and columns the batch changed (APD-20112). Absent when the batch
+	/// changed nothing OData exposes and no earlier change is still unconfirmed.
+	/// </summary>
+	[JsonPropertyName("odata-model")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public SchemaSyncODataModel? ODataModel { get; init; }
+
+	/// <summary>
+	/// Top-level warnings: one per entity whose OData model is not confirmed. <c>success</c> still describes the
+	/// schema operations, which are saved and published.
+	/// </summary>
+	[JsonPropertyName("warnings")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<string>? Warnings { get; init; }
+
+	/// <summary>
+	/// Set when the call answered at its response deadline while the batch goes on in clio: what is running and
+	/// what to do. <c>success</c> is false and <c>results</c> is empty, because nothing is confirmed yet.
+	/// </summary>
+	[JsonPropertyName("in-progress")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? InProgress { get; init; }
+
+	/// <summary>
+	/// Set when this answer is the result of the same batch sent earlier, which no caller had received: the call did
+	/// not apply the batch again (GH-2118).
+	/// </summary>
+	[JsonPropertyName("earlier-run")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? EarlierRun { get; init; }
+
+	/// <summary>
+	/// Set when the same batch was started earlier and its run stopped without a result: which operations it applied is
+	/// unknown, and this call applied nothing (GH-2118). <c>success</c> is false and <c>results</c> is empty.
+	/// </summary>
+	[JsonPropertyName("outcome-unknown")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? OutcomeUnknown { get; init; }
 }
 
 /// <summary>
@@ -1641,6 +2083,10 @@ public sealed record SchemaSyncResumeFailure(
 /// Result of a single operation within a <c>sync-schemas</c> batch.
 /// </summary>
 public sealed class SchemaSyncOperationResult {
+
+	/// <summary>What this operation names for the OData model check; never serialized.</summary>
+	[JsonIgnore]
+	internal SchemaSyncODataChange? ODataChange { get; set; }
 
 	[JsonPropertyName("type")]
 	public string Type { get; init; }
@@ -1686,6 +2132,18 @@ public sealed class SchemaSyncOperationResult {
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string? Error { get; init; }
+
+	/// <summary>What the site itself answered to this failed operation; see <see cref="Clio.Common.SiteResponse"/>.</summary>
+	[JsonPropertyName("site-response")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[System.ComponentModel.Description("What the Creatio site itself answered to this failed operation: status, and its own message and code when the body carries them. Absent on success and when no HTTP response exists.")]
+	public SiteResponse? SiteResponse { get; init; }
+
+	/// <summary>Beside <see cref="SiteResponse"/>: the operation's side effect, always unknown.</summary>
+	[JsonPropertyName("diagnostic")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[System.ComponentModel.Description("Present beside site-response. side-effect is always unknown here: an operation sends several writes and may be retried, so a refusal does not prove nothing was applied. Read back before re-running it.")]
+	public DataWriteDiagnostic? Diagnostic { get; init; }
 
 	[JsonPropertyName("messages")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

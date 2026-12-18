@@ -605,6 +605,53 @@ public class RightManagementServiceClientTests {
 		error.Should().Contain("no rights to save", because: "a failed save is reported with the service's reason");
 	}
 
+	[TestCase(413, false, TestName = "Save_ShouldBeRefused_WhenA413PageRefusesItWithoutProcessing")]
+	[TestCase(504, true, TestName = "Save_ShouldBePossiblyApplied_WhenA504PageAnswersIt")]
+	[Description("GH-2121 review: the save keeps the status, so a page that refuses the request without processing it settles that nothing was saved, and a gateway's 5xx page does not.")]
+	public void Save_ShouldReadTheStatus_WhenAnsweredWithAPage(int status, bool outcomeUnknown) {
+		// Arrange
+		string select = $"{{\"success\":true,\"rows\":[{{\"UId\":\"{SchemaUId}\"}}]}}";
+		string Answer(string url) => url == SelectUrl ? select : AdministeredObject("x");
+		IApplicationClient keeping = Substitute.For<IApplicationClient, IStatusPreservingApplicationClient>();
+		keeping.ExecutePostRequest(default, default, default, default, default)
+			.ReturnsForAnyArgs(call => Answer(call.ArgAt<string>(0)));
+		((IStatusPreservingApplicationClient)keeping).SendKeepingStatus(default, default, default, default, default,
+				default, default)
+			.ReturnsForAnyArgs(call => call.ArgAt<string>(1) == SaveUrl
+				? new SiteHttpResponse(status, "<html><body>Error</body></html>")
+				: new SiteHttpResponse(200, Answer(call.ArgAt<string>(1))));
+		RightManagementServiceClient client = new(keeping, _urlBuilder);
+		ObjectRightsInfo read = client.GetObjectRights("UsrFoo", new CreatioRequestOptions());
+
+		// Act
+		ObjectRightsSaveResult save = client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "the save did not succeed");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a refusal without processing settles the outcome");
+	}
+
+	[TestCase("<html><body>504 Gateway Time-out</body></html>", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnErrorPage")]
+	[TestCase("", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithAnEmptyBody")]
+	[TestCase("{\"message\":\"Endpoint request timed out\"}", true, TestName = "Save_ShouldBePossiblyApplied_WhenAnsweredWithTheJsonOfAGateway")]
+	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"no rights\"}}", false, TestName = "Save_ShouldBeRefused_WhenTheServiceRefuses")]
+	[TestCase("{\"Message\":\"Authentication failed.\",\"StackTrace\":null,\"ExceptionType\":\"System.InvalidOperationException\"}", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheJsonSignInFault")]
+	[TestCase("<html><head><title>Login</title></head><body><script src=\"/Login/NuiLogin.aspx\"></script></body></html>", false, TestName = "Save_ShouldBeRefused_WhenAnsweredWithTheSignInPage")]
+	[Description("GH-2121: a save answered without a verdict of the service may have been applied; a refusal and the sign-in page settle that it was not.")]
+	public void Save_ShouldSayWhetherItMayBeApplied_WhenTheAnswerIsNotASuccess(string answer, bool outcomeUnknown) {
+		// Arrange
+		GetReturns(AdministeredObject("x"));
+		ObjectRightsInfo read = Read();
+		Post(SaveUrl).Returns(answer);
+
+		// Act
+		ObjectRightsSaveResult save = _client.Save(read.Snapshot, read.State, new CreatioRequestOptions());
+
+		// Assert
+		save.Error.Should().NotBeNullOrWhiteSpace(because: "a failed save must never look like a successful one");
+		save.OutcomeUnknown.Should().Be(outcomeUnknown, because: "only a verdict of the service settles the outcome");
+	}
+
 	[TestCase("{\"success\":false,\"errorInfo\":{\"message\":\"\"}}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureMessageIsEmpty")]
 	[TestCase("{\"success\":false}", TestName = "ObjectRights_ShouldReportFallback_WhenFailureHasNoErrorInfo")]
 	[Description("A service failure without a message is still reported with a non-empty reason, on the save and on the read: an empty string would read as 'no error'.")]
@@ -945,6 +992,124 @@ public class RightManagementServiceClientTests {
 		// Assert
 		result.Succeeded.Should().BeFalse(because: "the plan does not match the rows read");
 		_savedPayload.Should().BeNull(because: "nothing is sent");
+	}
+
+	[Test]
+	[Description("QA-045: SaveRows sends the planned rows as the complete list in planned order — a rewritten row keeps its read node and id with its position and four flags replaced, a row with no source is added without an id — and sends the switch ON.")]
+	public void SaveRows_ShouldRewriteOrderAndOperationsAndSwitch_WhenExclusiveGrantIsSaved() {
+		// Arrange
+		GetReturns(ObjectWithRows(false, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] {
+			new RoleOperationRights(Grantee, "HR advisers", 0, true, true, true, true),
+			new RoleOperationRights(Employees, "All employees", 1, false, false, false, false)
+		});
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeTrue(because: "the service acknowledged the save");
+		SavedObject().GetProperty("administratedByOperations").GetBoolean().Should().BeTrue(
+			because: "the plan turns operation permissions on");
+		JsonElement[] rows = SavedRows();
+		rows.Should().HaveCount(2, because: "the list sent is the list stored");
+		IsRowOf(rows[0], Grantee).Should().BeTrue(because: "the grantee's row is first");
+		rows[0].TryGetProperty("id", out _).Should().BeFalse(because: "a new row has no id");
+		rows[0].GetProperty("position").GetInt32().Should().Be(0, because: "it decides first");
+		rows[1].GetProperty("id").GetString().Should().Be("r0", because: "the All employees row is the read node");
+		rows[1].GetProperty("position").GetInt32().Should().Be(1, because: "it moves below the grantee");
+		new[] { "canRead", "canAppend", "canEdit", "canDelete" }
+			.Select(field => rows[1].GetProperty(field).GetBoolean())
+			.Should().AllBeEquivalentTo(false, because: "the named operations are cleared on it");
+		SavedObject().GetProperty("entitySchemaRecordDefRights").ValueKind.Should().Be(JsonValueKind.Null,
+			because: "the record rules are untouched");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("SaveRows matches two identical rows read to two distinct read nodes, each used once, so both are sent with their own ids and none is dropped or sent twice.")]
+	public void SaveRows_ShouldSendEachIdenticalRowOnce_WhenTwoRowsReadAreIdentical() {
+		// Arrange
+		string twin(string id) => "{\"id\":\"" + id + "\",\"position\":1,\"canRead\":true,\"canAppend\":false,"
+			+ "\"canEdit\":false,\"canDelete\":false,\"sysAdminUnit\":{\"id\":\"" + Grantee + "\"}}";
+		GetReturns(ObjectWithRows(true, twin("a"), twin("b")));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] {
+			read.Roles[0] with { Position = 0, CanEdit = true }, read.Roles[1] with { Position = 1 }
+		});
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new[] { read.Roles[0], read.Roles[1] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeTrue(because: "both sources are rows read");
+		JsonElement[] rows = SavedRows();
+		rows.Select(row => row.GetProperty("id").GetString()).Should().Equal(["a", "b"],
+			because: "each identical source takes the next unused read node, in position order");
+		rows.Select(row => row.GetProperty("position").GetInt32()).Should().Equal([0, 1],
+			because: "the planned positions are written");
+		rows[0].GetProperty("canEdit").GetBoolean().Should().BeTrue(because: "the first row's planned flags are written");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("SaveRows rewrites a read row that carried no position: it is matched to its read node and sent with the planned position.")]
+	public void SaveRows_ShouldWriteThePlannedPosition_WhenTheReadRowHasNoPosition() {
+		// Arrange
+		GetReturns(ObjectWithRows(true, "{\"id\":\"np\",\"canRead\":true,\"canAppend\":true,\"canEdit\":true,"
+			+ "\"canDelete\":true,\"sysAdminUnit\":{\"id\":\"" + Employees + "\"}}"));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] {
+			new RoleOperationRights(Grantee, "HR advisers", 0, true, false, false, false),
+			read.Roles[0] with { Position = 1, CanRead = false }
+		});
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new RoleOperationRights[] { null, read.Roles[0] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeTrue(because: "the row read is the source");
+		JsonElement[] rows = SavedRows();
+		rows[1].GetProperty("id").GetString().Should().Be("np", because: "the read node is reused");
+		rows[1].GetProperty("position").GetInt32().Should().Be(1, because: "the planned position is added to the node");
+		rows[1].GetProperty("canRead").GetBoolean().Should().BeFalse(because: "the named operation is cleared");
+	}
+
+	[Test]
+	[Description("SaveRows refuses a source that is not one of the rows read, and sends nothing.")]
+	public void SaveRows_ShouldSendNothing_WhenASourceIsNotARowRead() {
+		// Arrange
+		GetReturns(ObjectWithRows(true, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		ObjectRightsState after = new(true, new[] { read.Roles[0] with { CanDelete = false } });
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot, after,
+			new[] { read.Roles[0] with { CanRead = false } }, new CreatioRequestOptions());
+
+		// Assert
+		result.Succeeded.Should().BeFalse(because: "the source does not match the rows read");
+		_savedPayload.Should().BeNull(because: "nothing is sent");
+	}
+
+	[Test]
+	[Description("SaveRows returns the service's in-band success:false as the save error.")]
+	public void SaveRows_ShouldReturnTheServiceError_WhenTheSaveIsRefused() {
+		// Arrange
+		GetReturns(ObjectWithRows(false, FlagRow(Employees, 0, true, true, true, true)));
+		ObjectRightsInfo read = Read();
+		Post(SaveUrl).Returns("{\"success\":false,\"errorInfo\":{\"message\":\"Access denied\"}}");
+
+		// Act
+		ObjectRightsSaveResult result = _client.SaveRows(read.Snapshot,
+			new ObjectRightsState(true, new[] { read.Roles[0] }), new[] { read.Roles[0] }, new CreatioRequestOptions());
+
+		// Assert
+		result.Error.Should().Contain("Access denied", because: "an in-band refusal fails the save");
 	}
 
 	[Test]

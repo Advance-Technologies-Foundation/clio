@@ -143,7 +143,7 @@ Commands:
   list-knowledge-sources                      List all configured knowledge sources, including disabled sources
   list-packages                               List packages in a Creatio environment, get-pkg-list, packages
   list-page-templates                         List Freedom UI page templates available for create-page, page-templates, page-templates-list
-  list-pages                                  List Freedom UI page schemas in a Creatio environment, page-list
+  list-pages                                  List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details) in a Creatio environment, page-list
   list-themes                                 List the custom Creatio themes available on the target environment, get-themes
   listen                                      Stream Creatio log events over WebSocket
   lock-package                                Lock a package in Creatio, lp

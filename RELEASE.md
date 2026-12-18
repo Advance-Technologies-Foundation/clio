@@ -132,6 +132,18 @@ without having tested most of the code. The selection lives in `.github/scripts/
 by `clio.tests/ReleaseWorkflow/ReleaseBuildRunSelectorTests.cs`, which fails if the selector accepts a non-master
 or non-push run.
 
+If the current `master` commit has no eligible run, check the exact SHA in GitHub Actions:
+
+```sh
+git fetch origin master &&
+  gh run list --workflow build.yml --event push --branch master --commit "$(git rev-parse origin/master)"
+```
+
+If GitHub never created a run, merge the next approved change through the normal PR process
+and use the resulting `master` commit after its push build succeeds. If an eligible run
+exists but failed due to a transient runner problem, rerun it and verify the result for
+the same SHA before tagging.
+
 **Decision (issue #1573): integration coverage relies on pre-merge evidence (option A).** `build.yml` runs the
 `Integration` category only on `pull_request` (its unit shards exclude it), so a green master `Build` does not
 re-prove integration tests on the tagged commit. The evidence is the pull-request run before merge: the

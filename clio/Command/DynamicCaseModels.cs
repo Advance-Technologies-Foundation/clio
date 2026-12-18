@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Clio.Command;
@@ -115,6 +116,12 @@ public sealed record DynamicCaseStageItem(string Value) {
 
 	/// <summary>False for a final stage that ends the case unsuccessfully; <see langword="null"/> when not named.</summary>
 	public bool? Successful { get; init; }
+
+	/// <summary>The stage's whole step list as JSON, sent as it is; <see langword="null"/> keeps the steps.</summary>
+	public string Steps { get; init; }
+
+	/// <summary><c>none</c>, <c>afterRequired</c> or <c>afterAll</c>; <see langword="null"/> keeps the stored one.</summary>
+	public string TransitionType { get; init; }
 }
 
 /// <summary>
@@ -254,9 +261,19 @@ public sealed class DynamicCaseStage {
 	[JsonPropertyName("isFinal")]
 	public bool? IsFinal { get; init; }
 
-	/// <summary>The stage holds steps (process elements), so removing it is refused.</summary>
+	/// <summary>The stage holds steps. A removed stage takes its steps and their conditions with it (diff.steps names the
+	/// steps); the removal is refused when a step condition still moves records to it after the change
+	/// (stage-is-condition-target, <see cref="IsConditionTarget"/>).</summary>
 	[JsonPropertyName("hasSteps")]
 	public bool? HasSteps { get; init; }
+
+	/// <summary>The stage's steps as the package describes them; absent from an older package.</summary>
+	[JsonPropertyName("steps")]
+	public JsonElement? Steps { get; init; }
+
+	/// <summary>When the case moves on from the stage by itself; absent from an older package.</summary>
+	[JsonPropertyName("transitionType")]
+	public string TransitionType { get; init; }
 
 	/// <summary>A step condition moves the case to this stage, so removing it is refused.</summary>
 	[JsonPropertyName("isConditionTarget")]
@@ -265,6 +282,13 @@ public sealed class DynamicCaseStage {
 	/// <summary>Running cases that sit in this stage now; absent where it was not read.</summary>
 	[JsonPropertyName("runningInstances")]
 	public int? RunningInstances { get; init; }
+
+	/// <summary>
+	/// The records whose stage column holds this stage's value, finished cases included (a record in a final stage
+	/// has one); for a filtered case only the records it is for. Absent where it was not read.
+	/// </summary>
+	[JsonPropertyName("records")]
+	public int? Records { get; init; }
 }
 
 /// <summary>One value of a case filter: the lookup value's Id and the display value the filter stores with it.</summary>
@@ -375,15 +399,24 @@ public sealed class BuildCaseCaseInfo {
 	/// <summary>Which new records start the case; absent for a case without a filter, which starts for every record.</summary>
 	[JsonPropertyName("filter")]
 	public DynamicCaseFilter Filter { get; init; }
+
+	/// <summary>
+	/// The members of the case's version family, the case itself included; absent for a case that is the only member
+	/// of its family, and from a package before the version operations.
+	/// </summary>
+	[JsonPropertyName("versions")]
+	public List<CaseVersionMemberInfo> Versions { get; init; }
 }
 
 /// <summary>The settings row and the link row a case needs; the same shape in the server answer and the result.</summary>
 public sealed class DynamicCaseSettings {
-	/// <summary><c>created</c>, <c>reused</c> or <c>planned</c>; the undo order depends on it.</summary>
+	/// <summary><c>created</c>, <c>reused</c> or <c>planned</c>; the undo order depends on it. On a
+	/// <c>modify-dynamic-case</c> column change: <c>changed</c>, <c>planned</c> (a dry run, and a refusal awaiting the
+	/// user's yes) or <c>unchanged</c>.</summary>
 	[JsonPropertyName("status")]
 	public string Status { get; init; }
 
-	/// <summary>The <c>SysDcmSettings</c> row Id.</summary>
+	/// <summary>The <c>SysDcmSettings</c> row Id; on a column change, the object-form row.</summary>
 	[JsonPropertyName("sysDcmSettingsId")]
 	public string SysDcmSettingsId { get; init; }
 
@@ -391,7 +424,10 @@ public sealed class DynamicCaseSettings {
 	[JsonPropertyName("sysDcmSchemaInSettingsId")]
 	public string SysDcmSchemaInSettingsId { get; init; }
 
-	/// <summary>The package-data bindings the call wrote, by name.</summary>
+	/// <summary>
+	/// The package-data bindings the call wrote, by name. For a dry run, it lists the bindings the call will attempt;
+	/// a forecast note may expect one to be refused.
+	/// </summary>
 	[JsonPropertyName("bindings")]
 	public List<string> Bindings { get; init; }
 
@@ -402,6 +438,37 @@ public sealed class DynamicCaseSettings {
 	/// <summary>True when the call sets the filter column on a row that had none (planned, on a dry run).</summary>
 	[JsonPropertyName("filterColumnSet")]
 	public bool? FilterColumnSet { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column before the call; absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("previousStageColumnName")]
+	public string PreviousStageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the object's stage column after the call (as it would be, on a
+	/// dry run); absent elsewhere.
+	/// </summary>
+	[JsonPropertyName("stageColumnName")]
+	public string StageColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the filter column before the call; absent when the row named
+	/// none, and outside a column change. Present with <see cref="FilterColumnName"/> absent means it was cleared.
+	/// </summary>
+	[JsonPropertyName("previousFilterColumnName")]
+	public string PreviousFilterColumnName { get; init; }
+
+	/// <summary>
+	/// <c>modify-dynamic-case</c> column change only: the portal (SSP) twin rows written together with
+	/// <see cref="SysDcmSettingsId"/>, the object-form row; absent when the object has none.
+	/// </summary>
+	[JsonPropertyName("sspSysDcmSettingsIds")]
+	public List<string> SspSysDcmSettingsIds { get; init; }
+
+	/// <summary>Any other member the package reports on the settings, passed through as it came.</summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement> ExtensionData { get; init; }
 }
 
 /// <summary>What one written artifact needs before it takes effect.</summary>
@@ -591,6 +658,13 @@ public sealed class DynamicCaseInfo {
 	/// <summary>The case designer link; only for a case that exists.</summary>
 	[JsonPropertyName("designerUrl")]
 	public string DesignerUrl { get; init; }
+
+	/// <summary>
+	/// The members of the case's version family, the case itself included, each with its designer link; absent for a
+	/// case that is the only member of its family.
+	/// </summary>
+	[JsonPropertyName("versions")]
+	public List<DynamicCaseVersionMember> Versions { get; init; }
 }
 
 /// <summary>The package dependencies the case needs and what this call did about them.</summary>

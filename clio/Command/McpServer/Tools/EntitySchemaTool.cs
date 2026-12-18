@@ -270,6 +270,7 @@ public sealed class CreateEntitySchemaTool(
 		spec["default-value"] = column.DefaultValue;
 		spec["default-value-config"] = column.DefaultValueConfig;
 		spec["masked"] = column.Masked;
+		spec["cloneable"] = column.Cloneable;
 		return JsonSerializer.Serialize(spec);
 	}
 }
@@ -357,6 +358,9 @@ public sealed class CreateLookupTool : BaseTool<CreateEntitySchemaOptions> {
 				string tenantKey = ResolveTenantLockKey(options);
 				bool previousPreserveMessages = _logger.PreserveMessages;
 				_logger.PreserveMessages = true;
+				// Self-captured like the log above: the site's answer to a failed create or registration is
+				// reported on this tool's own result, as RunCommandUnderHeldLock does for the other tools.
+				using SiteResponseCapture.Scope siteResponses = SiteResponseCapture.Begin();
 				try {
 					CreateEntitySchemaCommand resolvedCommand = ResolveCommand<CreateEntitySchemaCommand>(options);
 					exitCode = resolvedCommand.Execute(options);
@@ -370,7 +374,10 @@ public sealed class CreateLookupTool : BaseTool<CreateEntitySchemaOptions> {
 						exitCode,
 						[.. McpPassthroughRedaction.SanitizeAndRedact([.. _logger.FlushAndSnapshotMessages(clearMessages: true)], tenantKey)],
 						null,
-						dataForge);
+						dataForge) {
+						SiteResponse = exitCode == 0 ? null : siteResponses.Last,
+						Diagnostic = exitCode == 0 ? null : siteResponses.LastDiagnostic
+					};
 					return returnResult;
 				}
 				catch (Exception exception) {
@@ -379,7 +386,10 @@ public sealed class CreateLookupTool : BaseTool<CreateEntitySchemaOptions> {
 						exitCode > 0 ? exitCode : 1,
 						logMessages,
 						null,
-						dataForge);
+						dataForge) {
+						SiteResponse = siteResponses.Last,
+						Diagnostic = siteResponses.LastDiagnostic
+					};
 					return returnResult;
 				}
 				finally {
@@ -513,14 +523,15 @@ public sealed class UpdateEntitySchemaTool(
 		// Checked before the localization contract, which uses the column name as its caption fallback and
 		// would otherwise fail first and blame the caption. `column-name` is optional in the emitted schema on
 		// purpose so its `name` alias stays usable, so this is where "at least one of the two" is enforced.
-		ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
+		string columnName =
+			ColumnIdentityContract.RequireColumnIdentity(operation.ResolveColumnName(), context, nameof(operation));
 		IReadOnlyDictionary<string, string>? titleLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationTitleLocalizations(
 				operation.Action,
 				operation.TitleLocalizations,
 				operation.LegacyTitle,
 				operation.LegacyCaption,
-				operation.ResolveColumnName(),
+				columnName,
 				context);
 		IReadOnlyDictionary<string, string>? descriptionLocalizations =
 			EntitySchemaLocalizationContract.NormalizeMutationDescriptionLocalizations(
@@ -530,7 +541,7 @@ public sealed class UpdateEntitySchemaTool(
 				context);
 		return new Dictionary<string, object?> {
 			["action"] = operation.Action,
-			["column-name"] = operation.ResolveColumnName(),
+			["column-name"] = columnName,
 			["new-name"] = operation.NewName,
 			["type"] = operation.ResolveType(),
 			[CreateEntitySchemaTool.TitleLocalizationsArgument] = titleLocalizations,
@@ -583,9 +594,10 @@ public sealed class GetEntitySchemaPropertiesTool(
 	[Description("Returns structured properties for a remote Creatio entity schema. "
 		+ "Omit package-name for the MERGED/EFFECTIVE view (columns from all packages) — use this for column discovery; "
 		+ "an empty column list from a single-package read does NOT prove a column is absent. "
-		+ "Supply package-name to inspect one package layer and to read schema-level fields that the merged view returns as null "
-		+ "(parent-schema-name, indexes-count, ssp-available, use-record-deactivation, use-deny-record-rights, use-live-editing). "
-		+ "The result always includes virtual so callers can verify whether the schema has a physical database table. "
+		+ "Merged view: effective use-live-editing (null = unknown). "
+		+ "Supply package-name to read parent-schema-name, indexes-count, "
+		+ "ssp-available, use-record-deactivation and use-deny-record-rights, all null in the merged view, "
+		+ "and the authoritative primary-color-column-name (merged may miss it). virtual=true means no database table. "
 		+ "Set required-only=true to return only columns marked required in schema metadata; column counts remain unfiltered. "
 		+ "This does not evaluate dynamic business rules or whether a required column has a default value.")]
 	public EntitySchemaPropertiesInfo GetEntitySchemaProperties(
@@ -600,7 +612,9 @@ public sealed class GetEntitySchemaPropertiesTool(
 			Environment = args.EnvironmentName,
 			Package = args.PackageName,
 			SchemaName = args.SchemaName,
-			RequiredOnly = args.RequiredOnly
+			RequiredOnly = args.RequiredOnly,
+			ResolveEffectiveLiveEditing = true,
+			UseProfileCulture = true
 		};
 
 		GetEntitySchemaPropertiesCommand resolvedCommand = ResolveCommand<GetEntitySchemaPropertiesCommand>(options);
@@ -620,7 +634,16 @@ public sealed class SetEntitySchemaPropertiesTool(
 	internal const string SetEntitySchemaPropertiesToolName = "set-entity-schema-properties";
 
 	/// <summary>
-	/// Sets schema-level properties (currently the primary-display column) on a remote entity schema.
+	/// The MCP arguments that count as a property to set, at least one of which a call must supply
+	/// (<see cref="SetEntitySchemaPropertiesOptions.HasAnyPropertyToSet"/>; a non-empty title-localizations map).
+	/// get-tool-contract advertises them as the tool's any-of, so the contract states the rule the command enforces.
+	/// </summary>
+	internal static readonly IReadOnlyList<string> SettablePropertyNames = [
+		"primary-display-column", "primary-color-column", "title-localizations", "is-db-view", "use-live-editing"
+	];
+
+	/// <summary>
+	/// Sets schema-level properties on a remote entity schema.
 	/// </summary>
 	[McpServerTool(Name = SetEntitySchemaPropertiesToolName, ReadOnly = false, Destructive = true,
 		Idempotent = true, OpenWorld = false)]
@@ -632,23 +655,41 @@ public sealed class SetEntitySchemaPropertiesTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description("Sets schema-level properties on a remote Creatio entity schema: primary-display-column (the own or "
-		+ "inherited column, resolved by name, shown as the record's display value in lookups and links) and "
-		+ "title-localizations (the SCHEMA caption, per culture). The ONLY way to rename an existing schema's caption "
+		+ "inherited column, resolved by name, shown as the record's display value in lookups and links), "
+		+ "primary-color-column (the own or inherited Color-typed column Freedom UI colors records from, e.g. lookup "
+		+ "values; a non-Color column is refused) and title-localizations (the SCHEMA caption, per culture). The ONLY way to rename an existing schema's caption "
 		+ "— update-entity-schema is per-COLUMN — which is what fixes a duplicate caption breaking a "
-		+ "[#Lookup.<Caption>.<Value>#] process macro. Also accepts is-db-view to map to a separately provisioned SQL view; it does not convert tables or change is-virtual. Saved and published; these properties do not appear in the OData "
+		+ "[#Lookup.<Caption>.<Value>#] process macro. Also accepts is-db-view to map to a separately provisioned SQL view; it does not convert tables or change is-virtual. "
+		+ "Set use-live-editing for Enable live data update, which makes open pages automatically reread their record when it changes; "
+		+ "it writes only the selected package layer. A layer switches the flag off for the runtime only when it depends "
+		+ "on the package that holds true. Elsewhere, false persists without changing the runtime value. "
+		+ "clio reads back the effective value and warns if it is still true. "
+		+ "Saved and published; these properties do not appear in the OData "
 		+ "contract, so setting them never triggers an OData entities rebuild. The write is verified by readback — a "
 		+ "target that does not persist the value is reported as an error rather than a silent no-op. "
-		+ "Read the values back with get-entity-schema-properties.")]
+		+ "Read the values back with get-entity-schema-properties and package-name.")]
 	public CommandExecutionResult SetEntitySchemaProperties(
-		[Description("Parameters: environment-name, package-name, schema-name (all required); primary-display-column, title-localizations, and is-db-view optional, one required")] [Required]
+		[Description("Required: environment-name, package-name, schema-name. Supply at least one of primary-display-column, primary-color-column, title-localizations, is-db-view or use-live-editing.")] [Required]
 		SetEntitySchemaPropertiesArgs args) {
 		try {
+			// This tool is not resident, so no call reaches it through the flat-argument classifier, and the
+			// serializer would otherwise drop a misspelled key (e.g. primary-colour-column) while the remaining
+			// properties are saved and published - a success report on a write that ignored part of the request.
+			string? argumentError = McpToolArgumentSupport.BuildUnknownArgumentError(
+				args.ExtensionData,
+				$"Valid: environment-name, package-name, schema-name, {string.Join(", ", SettablePropertyNames)}. "
+				+ "Nothing was saved.");
+			if (argumentError is not null) {
+				throw new ArgumentException(argumentError);
+			}
 			SetEntitySchemaPropertiesOptions options = new() {
 				Environment = args.EnvironmentName,
 				Package = args.PackageName,
 				SchemaName = args.SchemaName,
 				PrimaryDisplayColumn = args.PrimaryDisplayColumn,
+				PrimaryColorColumn = args.PrimaryColorColumn,
 				IsDBView = args.IsDBView,
+				UseLiveEditing = args.UseLiveEditing,
 				ParsedTitleLocalizations = args.TitleLocalizations is { Count: > 0 }
 					? args.TitleLocalizations
 					: null
@@ -684,7 +725,7 @@ public sealed class FindEntitySchemaTool(
 		RequiresClientRequests = McpToolClientRequests.None,
 		SharedFileResource = McpToolSharedFileResource.None)]
 	[Description(
-		"Finds Creatio entity schemas without a package name. Returns schema, package, maintainer, and parent. "
+		"Finds entity schemas without a package name. Returns schema, package, maintainer, parent, title. "
 		+ "Empty pattern results get one broader check; capped checks fail. Use package-name in follow-ups. "
 		+ "Select by exact schema-name, substring search-pattern, or uid.")]
 	public IReadOnlyList<EntitySchemaSearchResult> FindEntitySchema(
@@ -891,7 +932,9 @@ public abstract record EntitySchemaCreateArgsBase(
 	IEnumerable<CreateEntitySchemaColumnArgs>? Columns = null
 ) {
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption-culture")]
@@ -1038,11 +1081,15 @@ public sealed record CreateEntitySchemaColumnArgs(
 	string? ReferenceSchemaName = null
 ) {
 	[property: JsonPropertyName("title")]
-	[property: Description("Legacy scalar title. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar title, read as the en-US title when title-localizations has no en-US value. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when title-localizations has no en-US value; title-localizations wins.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption")]
-	[property: Description("Legacy scalar caption alias. Not accepted by MCP. Use title-localizations instead.")]
+	[property: Description("Legacy scalar caption, read as the en-US title when neither title-localizations nor title gives one. Prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read as the en-US title when neither title-localizations nor title gives one.")]
 	public string? LegacyCaption { get; init; }
 
 	[property: JsonPropertyName("required")]
@@ -1068,6 +1115,10 @@ public sealed record CreateEntitySchemaColumnArgs(
 	[property: Description("Optional masked flag. Allowed for Text and SecureText columns.")]
 	public bool? Masked { get; init; }
 
+	[property: JsonPropertyName("cloneable")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). A primary key is never copied.")]
+	public bool? Cloneable { get; init; }
+
 	/// <summary>
 	/// Gets whether this entry overrides a lookup column inherited from the parent schema instead of adding a
 	/// new column.
@@ -1077,7 +1128,7 @@ public sealed record CreateEntitySchemaColumnArgs(
 						  Set to true to redirect a Lookup column inherited from the parent schema to another reference
 						  schema instead of adding a new column (e.g. Folder of a BaseItemInFolder child -> ContactFolder).
 						  Send only name, override, reference-schema-name and optionally title-localizations; type,
-						  required, defaults and masked are refused. The parent must be virtual, the schema must not
+						  required, defaults, masked and cloneable are refused. The parent must be virtual, the schema must not
 						  replace its parent, and the target must be a non-virtual schema that inherits from the column's
 						  reference in the parent schema. Omitted or false: a name that matches an inherited column is refused.
 						  """)]
@@ -1089,6 +1140,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("data-value-type")]
 	[property: Description("Alias for type. Accepts the get-app-info read shape (which reports the column type as 'data-value-type').")]
+	[property: McpArgumentAlias("type", McpArgumentAliasAttribute.Accepted,
+		"Read as type; type wins when both are sent.")]
 	public string? DataValueTypeAlias { get; init; }
 
 	/// <summary>
@@ -1097,6 +1150,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("reference-schema")]
 	[property: Description("Alias for reference-schema-name. Accepts the get-app-info read shape (which reports the lookup reference as 'reference-schema').")]
+	[property: McpArgumentAlias("reference-schema-name", McpArgumentAliasAttribute.Accepted,
+		"Read as reference-schema-name; reference-schema-name wins when both are sent.")]
 	public string? ReferenceSchemaAlias { get; init; }
 
 	/// <summary>
@@ -1121,6 +1176,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("is-required")]
 	[property: Description("Alias for required. Accepts the 'is-required' spelling agents commonly send.")]
+	[property: McpArgumentAlias("required", McpArgumentAliasAttribute.Accepted,
+		"Read as required; required wins when both are sent.")]
 	public bool? IsRequiredAlias { get; init; }
 
 	/// <summary>
@@ -1138,6 +1195,8 @@ public sealed record CreateEntitySchemaColumnArgs(
 	/// </summary>
 	[property: JsonPropertyName("column-name")]
 	[property: Description("Alias for name. Accepts the get-tool-contract column identity field 'column-name'.")]
+	[property: McpArgumentAlias("name", McpArgumentAliasAttribute.Accepted,
+		"Read as name; name wins when both are sent.")]
 	public string? ColumnNameAlias { get; init; }
 
 	/// <summary>
@@ -1232,7 +1291,7 @@ public abstract record ColumnModificationArgsBase(
 	bool? Indexed = null,
 
 	[property: JsonPropertyName("cloneable")]
-	[property: Description("Set the cloneable flag")]
+	[property: Description("Copy the value when a user copies a record. Omitted on a new column: true, as in Creatio, or false when its default is a Sequence (auto-number). Omitted on modify: unchanged, so send false when you make a column auto-numbered.")]
 	bool? Cloneable = null,
 
 	[property: JsonPropertyName("track-changes")]
@@ -1285,14 +1344,20 @@ public abstract record ColumnModificationArgsBase(
 ) {
 	[property: JsonPropertyName("title")]
 	[property: Description("Legacy scalar title. For add it is used only as an en-US fallback when title-localizations is omitted; prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read only for action add, as the en-US title when title-localizations has no en-US value; refused for modify and remove.")]
 	public string? LegacyTitle { get; init; }
 
 	[property: JsonPropertyName("caption")]
 	[property: Description("Legacy scalar caption alias. For add it is used only as an en-US fallback when title-localizations is omitted; prefer title-localizations.")]
+	[property: McpArgumentAlias("title-localizations", McpArgumentAliasAttribute.Accepted,
+		"Read only for action add, as the en-US title when neither title-localizations nor title gives one; refused for modify and remove.")]
 	public string? LegacyCaption { get; init; }
 
 	[property: JsonPropertyName("description")]
 	[property: Description("Legacy scalar description. Not accepted by MCP. Use description-localizations instead.")]
+	[property: McpArgumentAlias("description-localizations", McpArgumentAliasAttribute.Rejected,
+		"Refused; send description-localizations.")]
 	public string? LegacyDescription { get; init; }
 
 	/// <summary>
@@ -1308,6 +1373,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("name")]
 	[property: Description("Alias for column-name. Accepts the get-app-info read shape (which reports the column identity as 'name').")]
+	[property: McpArgumentAlias("column-name", McpArgumentAliasAttribute.Accepted,
+		"Read as column-name; column-name wins when both are sent.")]
 	public string? NameAlias { get; init; }
 
 	/// <summary>
@@ -1316,6 +1383,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("data-value-type")]
 	[property: Description("Alias for type. Accepts the get-app-info read shape (which reports the column type as 'data-value-type').")]
+	[property: McpArgumentAlias("type", McpArgumentAliasAttribute.Accepted,
+		"Read as type; type wins when both are sent.")]
 	public string? DataValueTypeAlias { get; init; }
 
 	/// <summary>
@@ -1324,6 +1393,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("reference-schema")]
 	[property: Description("Alias for reference-schema-name. Accepts the get-app-info read shape (which reports the lookup reference as 'reference-schema').")]
+	[property: McpArgumentAlias("reference-schema-name", McpArgumentAliasAttribute.Accepted,
+		"Read as reference-schema-name; reference-schema-name wins when both are sent.")]
 	public string? ReferenceSchemaAlias { get; init; }
 
 	/// <summary>
@@ -1356,6 +1427,8 @@ public abstract record ColumnModificationArgsBase(
 	/// </summary>
 	[property: JsonPropertyName("is-required")]
 	[property: Description("Alias for required. Accepts the 'is-required' spelling agents commonly send.")]
+	[property: McpArgumentAlias("required", McpArgumentAliasAttribute.Accepted,
+		"Read as required; required wins when both are sent.")]
 	public bool? IsRequiredAlias { get; init; }
 
 	/// <summary>
@@ -1463,6 +1536,7 @@ public sealed record GetEntitySchemaPropertiesArgs(
 /// <summary>
 /// Arguments for the <c>set-entity-schema-properties</c> MCP tool.
 /// </summary>
+/// <param name="UseLiveEditing">Enable live data update. Omission preserves the current value.</param>
 public sealed record SetEntitySchemaPropertiesArgs(
 	string EnvironmentName,
 	string PackageName,
@@ -1478,8 +1552,23 @@ public sealed record SetEntitySchemaPropertiesArgs(
 
 	[property: JsonPropertyName("is-db-view")]
 	[property: Description("Set or clear the DB-view flag; omitted preserves it. Does not create a SQL view, convert an existing table, or change is-virtual.")]
-	bool? IsDBView = null
-) : EntitySchemaTargetArgsBase(EnvironmentName, PackageName, SchemaName);
+	bool? IsDBView = null,
+
+	[property: JsonPropertyName("primary-color-column")]
+	[property: Description("Column name (own or inherited) to set as the schema's color column - the column Freedom UI colors records (e.g. lookup values) from. It must be of type Color; a text column, even one named Color, is refused.")]
+	string? PrimaryColorColumn = null,
+
+	[property: JsonPropertyName("use-live-editing")]
+	[property: Description("Optional. Set Enable live data update. When true, open pages automatically reread the record when it changes. Omit to preserve the current value.")]
+	bool? UseLiveEditing = null
+) : EntitySchemaTargetArgsBase(EnvironmentName, PackageName, SchemaName) {
+	/// <summary>
+	/// Captures unsupported arguments so the tool can reject them with the valid field names instead of
+	/// silently dropping them on a published write.
+	/// </summary>
+	[JsonExtensionData]
+	public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+}
 
 /// <summary>
 /// Arguments for the <c>get-entity-schema-column-properties</c> MCP tool. Omit <c>package-name</c> to inspect

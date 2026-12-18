@@ -530,6 +530,84 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			because: "a refused write must leave the stand untouched — this is the assertion the dry-run scenario cannot make");
 	}
 
+	[Test]
+	[Description("ENG-108457 AC2/AC4: live, a sync-pages page with require-checksum and no checksum baseline is refused with a per-page checksum-missing conflict and the stored page is not changed.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages require-checksum refuses a page with no checksum baseline")]
+	[AllureDescription("Against the seeded page ClioMcp_BlankPageToSave: get-page captures the body, sync-pages saves a changed body with per-page require-checksum, no checksum and an empty .clio-pages anchor, and must return conflict:true / checksum-missing / conflict-check applied; a re-read must show the body unchanged.")]
+	public async Task PageSyncTool_Should_Refuse_Page_When_RequireChecksum_And_No_Baseline() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping the sync-pages require-checksum test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string emptyAnchorDir = Directory.CreateTempSubdirectory("clio-e2e-sync-require-").FullName;
+		try {
+			PageGetResponse baseline = await ReadSavePageAsync(context, environmentName);
+			baseline.Success.Should().BeTrue(
+				because: $"get-page must succeed for the seeded page '{SavePage}'. Error: {baseline.Error}");
+			string originalBody = await File.ReadAllTextAsync(baseline.Files.BodyFile);
+			string changedBody = originalBody.Replace(
+				"/**SCHEMA_VIEW_CONFIG_DIFF*/[]/**SCHEMA_VIEW_CONFIG_DIFF*/",
+				"/**SCHEMA_VIEW_CONFIG_DIFF*/[{\"operation\":\"remove\",\"name\":\"UsrE2ERequireChecksumProbe\"}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+			changedBody.Should().NotBe(originalBody,
+				because: "the seeded page must carry an empty viewConfigDiff, or the unchanged-body assertion proves nothing");
+
+			// Act
+			CallToolResult syncResult = await context.Session.CallToolAsync(
+				ToolName,
+				new Dictionary<string, object?> {
+					["args"] = new Dictionary<string, object?> {
+						["pages"] = new[] {
+							new Dictionary<string, object?> {
+								["schema-name"] = SavePage,
+								["body"] = changedBody,
+								["require-checksum"] = true
+							}
+						},
+						["environment-name"] = environmentName,
+						["output-directory"] = emptyAnchorDir,
+						["validate"] = false
+					}
+				},
+				context.CancellationTokenSource.Token);
+			PageSyncResponse response = EntitySchemaStructuredResultParser.Extract<PageSyncResponse>(syncResult);
+			PageGetResponse readback = await ReadSavePageAsync(context, environmentName);
+
+			// Assert
+			response.Pages.Should().ContainSingle(because: "one page was submitted");
+			response.Pages[0].Success.Should().BeFalse(because: "require-checksum forbids a save with nothing to compare with");
+			response.Pages[0].Conflict.Should().BeTrue(
+				because: $"the refusal must be a per-page conflict. Error: {response.Pages[0].Error}");
+			response.Pages[0].ConflictDetails!.Reason.Should().Be("checksum-missing",
+				because: "neither a per-page checksum nor a .clio-pages baseline was available");
+			response.Pages[0].ConflictCheck.Should().Be("applied",
+				because: "AC2: a conflict, not conflict-check: not-applied");
+			readback.Success.Should().BeTrue(because: $"the page must still be readable. Error: {readback.Error}");
+			(await File.ReadAllTextAsync(readback.Files.BodyFile)).Should().Be(originalBody,
+				because: "a refused page must leave the stand untouched");
+		} finally {
+			try { Directory.Delete(emptyAnchorDir, recursive: true); } catch { /* best-effort temp cleanup */ }
+		}
+	}
+
+	private static async Task<PageGetResponse> ReadSavePageAsync(ArrangeContext context, string environmentName) {
+		CallToolResult result = await context.Session.CallToolAsync(
+			PageGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = SavePage,
+					["environment-name"] = environmentName
+				}
+			},
+			context.CancellationTokenSource.Token);
+		return EntitySchemaStructuredResultParser.Extract<PageGetResponse>(result);
+	}
+
 	/// <summary>Saves one body to <c>SavePage</c> through the real (non-dry-run) sync-pages path.</summary>
 	private static Task<CallToolResult> SyncBodyAsync(ArrangeContext context, string environmentName,
 		string body) =>
@@ -767,6 +845,115 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			.And.Contain("array literal",
 				because: "the failure should explain that the handlers section must stay an array");
 	}
+
+	[Test]
+	[Description("ENG-107305: a grid that binds selectionState without _selectionOptions reaches the sync-pages result as a grid-selection-without-write-back warning over the real MCP transport, and the seeded page is still saved; the original body is restored in teardown.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages saves a page and warns about a grid selection that is never written back")]
+	[AllureDescription("Reads ClioMcp_BlankPageToSave through get-page, replaces its viewConfigDiff with a DataGrid that binds selectionState without _selectionOptions and its viewModelConfigDiff with the bound attribute, saves it with sync-pages and validate=true, and verifies the save succeeds and the per-page warnings carry grid-selection-without-write-back. The seeded-page lease restores the original body in teardown.")]
+	public async Task PageSyncTool_Should_Save_And_Warn_On_Grid_Selection_Without_WriteBack() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive sync-pages grid-selection save test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string body = await ReadSeededBodyAsync(context, environmentName);
+		string changedBody = ReplaceSection(body, "SCHEMA_VIEW_CONFIG_DIFF",
+			PageUpdateToolE2ETests.GridSelectionViewConfigDiff(hasWriteBack: false));
+		changedBody = ReplaceSection(changedBody, "SCHEMA_VIEW_MODEL_CONFIG_DIFF",
+			PageUpdateToolE2ETests.GridSelectionViewModelConfigDiff);
+		changedBody.Should().Contain("UsrClioE2EGridProbe",
+			because: "the seeded page body carries a SCHEMA_VIEW_CONFIG_DIFF section to replace");
+
+		// Act
+		PageSyncResponse syncResponse = await SyncWithValidationAsync(context, environmentName, changedBody);
+
+		// Assert
+		syncResponse.Success.Should().BeTrue(
+			because: $"the grid-selection rule is a warning and must not reject the save. Per-page error: {syncResponse.Pages.FirstOrDefault()?.Error}");
+		(syncResponse.Pages[0].Validation?.Warnings ?? []).Should().Contain(
+			warning => warning.Contains("grid-selection-without-write-back"),
+			because: "the grid binds selectionState but never writes the selection back");
+	}
+
+	[Test]
+	[Description("A code-quality finding (a catch block that only logs) reaches the sync-pages result as a warning over the real MCP transport and the seeded page is still saved; the original body is restored in teardown.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages saves a page and carries its code-quality warnings")]
+	[AllureDescription("Reads ClioMcp_BlankPageToSave through get-page, replaces its SCHEMA_HANDLERS section with a handler whose catch block only calls console.error, saves it with sync-pages and validate=true, and verifies the save succeeds and the per-page validation warnings carry catch-log-only. The seeded-page lease restores the original body in teardown.")]
+	public async Task PageSyncTool_Should_Save_And_Warn_On_Code_Quality() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive sync-pages code-quality save test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string body = await ReadSeededBodyAsync(context, environmentName);
+		string changedBody = ReplaceSection(body, "SCHEMA_HANDLERS",
+			"[{request:\"usr.ClioE2EQualityProbe\",handler:async (request, next)=>{ "
+			+ "try { await request.$context.save(); } catch (e) { console.error(e); } return next?.handle(request); }}]");
+		changedBody.Should().Contain("usr.ClioE2EQualityProbe", because: "the seeded page body carries a SCHEMA_HANDLERS section to replace");
+
+		// Act
+		PageSyncResponse syncResponse = await SyncWithValidationAsync(context, environmentName, changedBody);
+
+		// Assert
+		syncResponse.Success.Should().BeTrue(
+			because: $"code-quality rules are warnings and must not reject the save. Per-page error: {syncResponse.Pages.FirstOrDefault()?.Error}");
+		(syncResponse.Pages[0].Validation?.Warnings ?? []).Should().Contain(
+			warning => warning.Contains(PageBodyAstLinter.RuleCatchLogOnly),
+			because: "the save-time lint must tell the agent the catch block swallows the error");
+	}
+
+	/// <summary>Reads the seeded page through get-page and returns its body.</summary>
+	private static async Task<string> ReadSeededBodyAsync(ArrangeContext context, string environmentName) {
+		CallToolResult getResult = await context.Session.CallToolAsync(
+			PageGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = SavePage,
+					["environment-name"] = environmentName
+				}
+			},
+			context.CancellationTokenSource.Token);
+		PageGetResponse getResponse = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(getResult);
+		getResponse.Success.Should().BeTrue(because: $"get-page must read the seeded page first. Error: {getResponse.Error}");
+		return await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+	}
+
+	/// <summary>Saves one body of the seeded page through sync-pages with validation on.</summary>
+	private static async Task<PageSyncResponse> SyncWithValidationAsync(ArrangeContext context, string environmentName,
+		string changedBody) {
+		CallToolResult syncResult = await context.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["environment-name"] = environmentName,
+					["pages"] = new[] {
+						new Dictionary<string, object?> {
+							["schema-name"] = SavePage,
+							["body"] = changedBody
+						}
+					},
+					["validate"] = true
+				}
+			},
+			context.CancellationTokenSource.Token);
+		syncResult.IsError.Should().NotBeTrue(because: "the save should produce a structured sync-pages response");
+		return EntitySchemaStructuredResultParser.Extract<PageSyncResponse>(syncResult);
+	}
+
+	/// <summary>Replaces the content of one marker-delimited section of a page body.</summary>
+	private static string ReplaceSection(string body, string marker, string content) =>
+		Regex.Replace(body, $@"/\*\*{marker}\*/[\s\S]*?/\*\*{marker}\*/",
+			($"/**{marker}*/" + content + $"/**{marker}*/").Replace("$", "$$"), RegexOptions.None, TimeSpan.FromSeconds(1));
 
 	[Test]
 	[Description("Writes a unique reversible marker to the seeded Freedom UI page, polls get-page within a short bounded budget until the write is observable after sync-pages returns, and restores the original body.")]

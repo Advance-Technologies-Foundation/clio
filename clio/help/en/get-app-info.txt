@@ -15,6 +15,13 @@ DESCRIPTION
     By default the command prints a readable summary. Use --json to output
     the raw JSON response instead.
 
+    Entities and pages are read from the application's primary package. An
+    application without a primary package is read from its current package.
+    The base application uses CurrentPackageId. Other applications use their
+    editable current link, preferring the sole primary among several current
+    links. PackageRole (MCP package-role) reports primary or current. An
+    application with neither fails with an error naming both.
+
     In CLI JSON output, every entity includes IsVirtual. The MCP result exposes
     the same value as virtual. A true value means the schema has no physical table.
 

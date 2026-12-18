@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Clio.Command.EntitySchemaDesigner;
 
 namespace Clio.Common.EntitySchema;
 
@@ -19,6 +20,16 @@ public interface IRuntimeEntitySchemaReader {
 
 	/// <summary>Loads the effective schema with an explicit HTTP timeout in milliseconds and no retries.</summary>
 	RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds);
+
+	/// <summary>
+	/// Loads the effective schema with its captions and descriptions in <paramref name="cultureName"/>, falling back
+	/// to <c>en-US</c> and then to any culture that has a value. The other overloads start at <c>en-US</c>.
+	/// </summary>
+	/// <param name="schemaName">Creatio entity schema name.</param>
+	/// <param name="requestTimeoutMilliseconds">HTTP timeout in milliseconds.</param>
+	/// <param name="cultureName">Preferred culture, for example <c>uk-UA</c>.</param>
+	/// <returns>A rich runtime schema result with schema-level and column-level metadata.</returns>
+	RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName);
 }
 
 /// <summary>
@@ -41,6 +52,10 @@ public interface IRuntimeEntitySchemaReader {
 /// <param name="AdministratedByOperations">Whether the schema is administered by operations.</param>
 /// <param name="AdministratedByColumns">Whether the schema is administered by columns.</param>
 /// <param name="AdministratedByRecords">Whether the schema is administered by records.</param>
+/// <param name="PrimaryColorColumnName">
+/// Resolved color column name (the column Freedom UI colors records from), or <c>null</c> when the schema has none
+/// or the runtime payload does not expose it.
+/// </param>
 public sealed record RuntimeEntitySchemaResult(
 	Guid UId,
 	string Name,
@@ -58,7 +73,8 @@ public sealed record RuntimeEntitySchemaResult(
 	bool ShowInAdvancedMode = false,
 	bool AdministratedByOperations = false,
 	bool AdministratedByColumns = false,
-	bool AdministratedByRecords = false
+	bool AdministratedByRecords = false,
+	string? PrimaryColorColumnName = null
 );
 
 /// <summary>
@@ -129,7 +145,21 @@ internal sealed class RuntimeEntitySchemaReader(
 	// It does not replace the by-UId designer path used by RemoteEntitySchemaDesignerClient.
 	public RuntimeEntitySchemaResult GetByName(string schemaName) => GetByName(schemaName, System.Threading.Timeout.Infinite);
 
-	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) {
+	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds) =>
+		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds);
+
+	public RuntimeEntitySchemaResult GetByName(string schemaName, int requestTimeoutMilliseconds, string cultureName) =>
+		Read(applicationClient, serviceUrlBuilder, schemaName, requestTimeoutMilliseconds, cultureName);
+
+	/// <summary>
+	/// The by-name read itself, for a caller that already holds the client and URL builder of its target per call
+	/// (the OData write read-back), so it reads the same environment without resolving a second container.
+	/// One request, no retries.
+	/// </summary>
+	/// <exception cref="InvalidOperationException">The name is empty or Creatio did not return the schema.</exception>
+	internal static RuntimeEntitySchemaResult Read(IApplicationClient applicationClient,
+		IServiceUrlBuilder serviceUrlBuilder, string schemaName, int requestTimeoutMilliseconds,
+		string cultureName = EntitySchemaDesignerSupport.DefaultCultureName) {
 		if (string.IsNullOrWhiteSpace(schemaName)) {
 			throw new InvalidOperationException("Schema name is required.");
 		}
@@ -152,8 +182,8 @@ internal sealed class RuntimeEntitySchemaReader(
 			.Select(column => new RuntimeEntitySchemaColumnResult(
 				column.UId,
 				column.Name,
-				GetLocalizedValue(column.Caption),
-				GetLocalizedValue(column.Description),
+				GetLocalizedValue(column.Caption, cultureName),
+				GetLocalizedValue(column.Description, cultureName),
 				column.DataValueType,
 				column.IsRequired,
 				column.IsInherited,
@@ -179,8 +209,8 @@ internal sealed class RuntimeEntitySchemaReader(
 			ResolvePrimaryDisplayColumnName(schema, columns),
 			schema.PrimaryDisplayColumnUId,
 			columns,
-			Caption: GetLocalizedValue(schema.Caption),
-			Description: GetLocalizedValue(schema.Description),
+			Caption: GetLocalizedValue(schema.Caption, cultureName),
+			Description: GetLocalizedValue(schema.Description, cultureName),
 			ParentUId: schema.ParentUId == Guid.Empty ? null : schema.ParentUId,
 			ExtendParent: schema.ExtendParent,
 			IsDBView: schema.IsDBView,
@@ -189,7 +219,9 @@ internal sealed class RuntimeEntitySchemaReader(
 			ShowInAdvancedMode: schema.ShowInAdvancedMode,
 			AdministratedByOperations: schema.AdministratedByOperations,
 			AdministratedByColumns: schema.AdministratedByColumns,
-			AdministratedByRecords: schema.AdministratedByRecords);
+			AdministratedByRecords: schema.AdministratedByRecords,
+			PrimaryColorColumnName: ResolveColumnName(
+				schema.PrimaryColorColumnName, schema.PrimaryColorColumnUId, columns));
 	}
 
 	private static RuntimeEntitySchemaDefaultValueResult? MapDefaultValue(
@@ -206,19 +238,29 @@ internal sealed class RuntimeEntitySchemaReader(
 
 	private static string? ResolvePrimaryDisplayColumnName(
 		RuntimeEntitySchemaPayloadDto schema,
+		IReadOnlyList<RuntimeEntitySchemaColumnResult> columns) =>
+		ResolveColumnName(schema.PrimaryDisplayColumnName, schema.PrimaryDisplayColumnUId, columns);
+
+	/// <summary>
+	/// Resolves a schema-level column reference that the runtime payload may expose by name, by UId, or not at all:
+	/// the explicit name wins, otherwise the UId is matched against the runtime columns, otherwise <c>null</c>.
+	/// </summary>
+	private static string? ResolveColumnName(
+		string? columnName,
+		Guid? columnUId,
 		IReadOnlyList<RuntimeEntitySchemaColumnResult> columns) {
-		if (!string.IsNullOrWhiteSpace(schema.PrimaryDisplayColumnName)) {
-			return schema.PrimaryDisplayColumnName;
+		if (!string.IsNullOrWhiteSpace(columnName)) {
+			return columnName;
 		}
 
-		if (schema.PrimaryDisplayColumnUId is not Guid primaryDisplayColumnUId) {
+		if (columnUId is not Guid uId || uId == Guid.Empty) {
 			return null;
 		}
 
-		return columns.FirstOrDefault(column => column.UId == primaryDisplayColumnUId)?.Name;
+		return columns.FirstOrDefault(column => column.UId == uId)?.Name;
 	}
 
-	private static string? GetLocalizedValue(JsonElement localizedValue) {
+	private static string? GetLocalizedValue(JsonElement localizedValue, string cultureName) {
 		if (localizedValue.ValueKind == JsonValueKind.String) {
 			return localizedValue.GetString();
 		}
@@ -227,19 +269,16 @@ internal sealed class RuntimeEntitySchemaReader(
 			return null;
 		}
 
-		if (TryGetPropertyIgnoreCase(localizedValue, "en-US", out JsonElement englishValue)
-			&& englishValue.ValueKind == JsonValueKind.String) {
-			return englishValue.GetString();
-		}
-
-		foreach (JsonProperty property in localizedValue.EnumerateObject()) {
-			if (property.Value.ValueKind == JsonValueKind.String) {
-				return property.Value.GetString();
-			}
-		}
-
-		return null;
+		return GetCultureText(localizedValue, cultureName)
+			?? GetCultureText(localizedValue, EntitySchemaDesignerSupport.DefaultCultureName)
+			?? localizedValue.EnumerateObject().Select(property => GetText(property.Value)).FirstOrDefault(text => text is not null);
 	}
+
+	private static string? GetCultureText(JsonElement localizedValue, string cultureName) =>
+		TryGetPropertyIgnoreCase(localizedValue, cultureName, out JsonElement value) ? GetText(value) : null;
+
+	private static string? GetText(JsonElement value) =>
+		value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()) ? value.GetString() : null;
 
 	private static bool TryGetPropertyIgnoreCase(JsonElement element, string propertyName, out JsonElement property) {
 		if (element.ValueKind != JsonValueKind.Object) {
@@ -294,7 +333,9 @@ internal sealed class RuntimeEntitySchemaReader(
 		bool AdministratedByColumns,
 		bool AdministratedByRecords,
 		string? PrimaryDisplayColumnName,
-		Guid? PrimaryDisplayColumnUId);
+		Guid? PrimaryDisplayColumnUId,
+		string? PrimaryColorColumnName = null,
+		Guid? PrimaryColorColumnUId = null);
 
 	private sealed record RuntimeEntitySchemaColumnsDto(
 		Dictionary<string, RuntimeEntitySchemaColumnDto> Items);

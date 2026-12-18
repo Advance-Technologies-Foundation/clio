@@ -28,6 +28,8 @@ public sealed class SchemaUpdateTool(
 	[Description(
 		"Update the body of a C# source-code schema. It saves through SourceCodeSchemaDesignerService. " +
 		"Provide the body inline via `body` or, for large bodies, as an absolute file path via `body-file`. " +
+		"The body is linted before the save, dry-run included (csharp-netframework-api, csharp-schema-prefix against the " +
+		"environment's SchemaNamePrefix, csharp-in-process-counter); findings come back in `warnings` and never fail the save. " +
 		"Prefer `environment-name`; keep direct connection args only for bootstrap or emergency fallback flows.")]
 	public SourceCodeSchemaUpdateResponse UpdateSchema(
 		[Description("Parameters: schema-name (required); one of body or body-file (required); dry-run (optional); environment-name preferred; uri/login/password emergency fallback only.")]

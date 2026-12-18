@@ -96,7 +96,18 @@ namespace Clio.Command;
 // CreateBusinessProcessOptions.
 // Raised to 1.6.6.162 by ENG-105557 for `values` on a setFilter / setElement filter condition; the rationale is on
 // CreateBusinessProcessOptions.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.162",
+// Raised to 1.6.6.186 by ENG-96034 for the sendChatMessage element type and its chatMessage block on addElement /
+// setElement; the rationale is on CreateBusinessProcessOptions.
+// Raised to 1.6.6.187 by ENG-91849 for the timerStart element type and its timer block on addElement and the setTimer
+// operation; the rationale is on CreateBusinessProcessOptions.
+// Raised to 1.6.6.268 by ENG-108506 for the callCreatioAi element type and its creatioAi block on addElement /
+// setElement; the rationale is on CreateBusinessProcessOptions.
+// Raised to 1.6.6.274 by ENG-92722 for the five intermediate event element types and their blocks on addElement /
+// setElement; the rationale is on CreateBusinessProcessOptions.
+// Raised to 1.6.6.275 by ENG-92722 for setElement's elementUpdate.caption, then to 1.6.6.276 for the
+// intermediate-event review fixes, to 1.6.6.277 for their review minors and to 1.6.6.278 for the empty timerWait read-back;
+// the rationale is on CreateBusinessProcessOptions.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.278",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class ModifyProcessAsNewVersionOptions : EnvironmentOptions {
 	/// <summary>Process code (schema Name) of the SOURCE. Provide exactly one of <see cref="ProcessName"/> or <see cref="ProcessUid"/>.</summary>

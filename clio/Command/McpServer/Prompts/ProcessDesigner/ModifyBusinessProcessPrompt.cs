@@ -32,13 +32,22 @@ public static class ModifyBusinessProcessPrompt {
 		 remove them. A described `webService` block re-applies unchanged: its `serviceUId`, `serviceResolved`,
 		 `methodResolved`, `issues` and `parameters` are describe-only, ignored and named in a warning; a
 		 fractional `timeoutSeconds` is refused (leave it out to keep the stored value, or send whole seconds), and a
-		 block with no `service` needs a registered service named again. A filter, signal or
-		 connections goes in its own operation (setFilter, setSignal, setConnections), and flat approval fields are
+		 block with no `service` needs a registered service named again. A described `chatMessage` block
+		 re-applies unchanged: its `templateName`, `outputs`, `issues` and each value source's `display` are
+		 describe-only, ignored and named in a warning. A described `creatioAi` block's
+		 members other than `agent`, `agentUId` and `files` are describe-only: drop the describe-only members (sent
+		 back, they are ignored and named in a warning). While its `inSync` is absent (the Sub-agent not found or
+		 unreadable), resubmitting the block changes only `files` (and binds `CopilotRootSessionId`) and reports
+		 that the re-sync was skipped; a block with no `agent` means the element calls no Sub-agent:
+		 without `files` its replay is refused ("specifies nothing to change") - select a Sub-agent with `agent`.
+		 A described `timer` block re-applies unchanged: its `storedCron`, `designerKind` and `scheduled` are
+		 describe-only, ignored and named in a warning. A filter, signal, timer or
+		 connections goes in its own operation (setFilter, setSignal, setTimer, setConnections), and flat approval fields are
 		 written nested in the same block (approver.type, notifyApprover.emailTemplate); (2) read `get-guidance name=process-modeling` for the operation and field contract, plus
 		 `get-guidance name=process-parameters` for parameters, mappings and type compatibility;
 		 (3) supply a JSON `operations` array (applied in order) — each item has an `op`: `addElement`,
 		 `removeElement`, `addFlow`, `removeFlow`, `setFlow`, `setFlowCondition`, `addParameter`, `addMapping`,
-		 `setParameter`, `removeParameter`, `setFilter`, `clearFilter`, `setSignal`, `setElement`,
+		 `setParameter`, `removeParameter`, `setFilter`, `clearFilter`, `setSignal`, `setTimer`, `setElement`,
 		 `setFlowResults`, `setConnections`, `clearConnections`, or `setTracing`
 		 — plus that op's arguments (the element / parameter / mapping / filter / signal shapes match a build,
 		 so an `addElement` for a Pre-configured page or an Open edit page uses `type:"preconfiguredPage"` /
@@ -48,6 +57,15 @@ public static class ModifyBusinessProcessPrompt {
 		 with its `fileProcessing` block, never a generic `userTask` naming `ObjectFileProcessingUserTask`,
 		 `ReportFileProcessingUserTask` or `ProcessFileProcessingUserTask`; a Call web service element is
 		 `type:"webService"` with its `webService` block, never a generic `userTask` naming `WebServiceUserTask`;
+		 a Send chat message element is `type:"sendChatMessage"` with its `chatMessage` block, never a generic
+		 `userTask` naming `SendChatMessageUserTask`; a Call Creatio.ai element is `type:"callCreatioAi"` with its
+		 `creatioAi` block, never a generic `userTask` naming `ExecuteIntentUserTask`;
+		 a wait or a throw in the middle of a flow is `type:"timerWait"`, `"signalWait"`, `"signalThrow"`,
+		 `"messageWait"` or `"messageThrow"` with the block named after its type, and `setElement` changes that
+		 block in place (`setSignal` and `setTimer` serve the START events only; `setFilter` / `clearFilter` set a
+		 record `signalWait`'s filter). A `signalThrow` reaches every process listening for its name on the
+		 environment: ask the user to confirm the name first. `get-guidance name=process-intermediate-events` owns
+		 the five blocks and how to put one into an existing flow;
 		 `setParameter` updates a parameter in place, `removeParameter` is dependency-checked — over mappings,
 		 execution-context parameters AND conditional-flow conditions, sub-processes included; `setFlowCondition`
 		 (`source` + `target` + a non-empty `condition`) turns an existing plain flow into a CONDITIONAL branch in
@@ -106,7 +124,14 @@ public static class ModifyBusinessProcessPrompt {
 		 set or remove a `signalStart`'s record filter, `setSignal` reconfigures a `signalStart`'s record trigger
 		 and its tracked-change `changedColumns` in place (a start a `mergeFrom` parameter lists keeps its object
 		 unless every listed start moves with it; `removeElement` refuses it until `setParameter` takes it out of
-		 the list), and `setElement` changes element-level fields in place —
+		 the list), `setTimer` changes a `timerStart`'s schedule in place (same element, same flows, same
+		 scheduler job: send the whole schedule - `schedule` and the fields of its kind - to change it; `start`,
+		 `end`, `timeZone` and `repeatOnMisfire` change one by one, but a change of kind clears a `start`/`end` you
+		 do not resend; a timer runs the process unattended, so save one only after the user confirms its
+		 schedule), and `setElement` changes element-level fields in place —
+		 `caption` renames a top-level element in the caller's language and keeps its code name, UId and parked runs
+		 (the same caption sent back is no change; text empty once trimmed and stripped of the characters a caption
+		 cannot store is refused, because an element always has a caption),
 		 `useBackgroundMode` on an element kind that offers it (it takes effect only on a start event and an
 		 element that waits — `process-element-catalog`), a `sendEmail` element's `email` block, where the fields you
 		 pass (`mode`, `sender`, `subject`, `body`, `importance`, `ignoreErrors`, `performer`) replace the current
@@ -184,6 +209,22 @@ public static class ModifyBusinessProcessPrompt {
 		 service or method change regenerates the element's parameters and is refused while anything reads one
 		 of them other than `Success`, `Response` or `StatusCode`. Read `get-guidance name=process-web-service`
 		 first - it owns the block;
+		 and a `sendChatMessage` element's `chatMessage` block: an omitted member keeps its stored value,
+		 `columnValues: []` clears the column values, and switching to `messageSource: "custom"` needs the new
+		 `message` in the same update (unless `Message` is mapped to a formula) and clears the template; a switch to
+		 `messageSource: "template"` needs `template` in the same update unless one is stored, and clears a constant message. A constant text goes in `message`, never in a raw mapping onto `Message`.
+		 Read `get-guidance name=process-send-chat-message` first - it owns the block;
+		 and a `callCreatioAi` element's `creatioAi` block: another `agent` retargets the element and re-syncs its
+		 parameters with the new Sub-agent (refused while another element reads a parameter the switch removes or
+		 retypes); `resync: true`, or the same `agent` sent back on a drifted element, re-syncs with the
+		 same Sub-agent under that guard;
+		 to avoid that refusal send `files` alone - the incidental re-sync then runs only if nothing reads what it
+		 removes or retypes, and is otherwise skipped with a notice. `files` replaces the file slots (a slot
+		 whose binding already matches is kept, `[]` removes every slot, omitted leaves them unchanged);
+		 a `files` entry with no source member (an empty slot, or a designer formula on the collection) is refused;
+		 to keep such slots omit `files` - a list without that entry removes the slot (refused while something
+		 reads that slot - then omit `files`), so tell the user first.
+		 Read `get-guidance name=process-call-creatio-ai` first - it owns the block;
 		 `setConnections` binds the "Connected to" links of the
 		 Activity an element creates and is an UPSERT keyed on `column`, so columns you do not list are left alone,
 		 and `clearConnections` unbinds them). An `addMapping` with a `value` on a Lookup parameter takes a bare

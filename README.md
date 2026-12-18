@@ -215,7 +215,7 @@ This opens a browser interface to test MCP tools.
 
 ### Available MCP Tools
 
-**list-pages** - List Freedom UI pages
+**list-pages** - List client-unit schemas (Freedom UI web and mobile pages, Classic modules and details)
 - `packageName` (optional) - Filter by package
 - `searchPattern` (optional) - Filter by name pattern
 - `limit` (optional) - Max results (default: 50)

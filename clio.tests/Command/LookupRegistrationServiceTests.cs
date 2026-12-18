@@ -292,6 +292,11 @@ public sealed class LookupRegistrationServiceTests {
 				{"success":true,"rows":[{"UId":"{{ExistingBindingUId}}","EntitySchemaName":"Lookup"}]}
 				""";
 		}
+		if (url.Contains("SelectQuery", StringComparison.Ordinal) &&
+			body.Contains("\"rootSchemaName\":\"SysPackageSchemaDataColumn\"", StringComparison.Ordinal)) {
+			// The writer reads the stored column marks before it re-saves an existing binding.
+			return """{"success":true,"rows":[{"ColumnName":"Id","IsKey":true,"IsForceUpdate":false}]}""";
+		}
 		if (url.Contains("UpdateQuery", StringComparison.Ordinal)) {
 			updateCapture(body);
 			return """{"success":true,"rowsAffected":1}""";

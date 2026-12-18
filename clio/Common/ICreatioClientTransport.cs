@@ -53,8 +53,11 @@ internal interface ICreatioClientTransport : IDisposable {
 	string CallConfigurationService(string serviceName, string serviceMethod, string requestData,
 		int requestTimeout);
 
-	/// <inheritdoc cref="IApplicationClient.DownloadFile"/>
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string)"/>
 	void DownloadFile(string url, string filePath, string requestData);
+
+	/// <inheritdoc cref="IApplicationClient.DownloadFile(string, string, string, int)"/>
+	void DownloadFile(string url, string filePath, string requestData, int requestTimeout);
 
 	/// <summary>
 	/// Downloads a GET response straight to <paramref name="filePath"/>, abandoning the transfer once
@@ -77,6 +80,10 @@ internal interface ICreatioClientTransport : IDisposable {
 	/// <inheritdoc cref="IApplicationClient.ExecuteDeleteRequest"/>
 	string ExecuteDeleteRequest(string url, string requestData, int requestTimeout, int maxAttempts, int delaySec);
 
+	/// <summary>Sends a DELETE and returns the whole response, status included.</summary>
+	Task<HttpResponseMessage> ExecuteDeleteRequestAsync(string url, string requestData, int requestTimeout,
+		int maxAttempts, int delaySec, CancellationToken cancellationToken);
+
 	/// <inheritdoc cref="IApplicationClient.ExecuteGetRequest"/>
 	string ExecuteGetRequest(string url, int requestTimeout, int maxAttempts, int delaySec);
 
@@ -86,6 +93,10 @@ internal interface ICreatioClientTransport : IDisposable {
 
 	/// <inheritdoc cref="IApplicationClient.ExecutePatchRequest"/>
 	string ExecutePatchRequest(string url, string requestData, int requestTimeout, int maxAttempts, int delaySec);
+
+	/// <summary>Sends a PATCH and returns the whole response, status included.</summary>
+	Task<HttpResponseMessage> ExecutePatchRequestAsync(string url, string requestData, int requestTimeout,
+		int maxAttempts, int delaySec, CancellationToken cancellationToken);
 
 	/// <inheritdoc cref="IApplicationClient.ExecutePostRequest(string,string,int,int,int)"/>
 	string ExecutePostRequest(string url, string requestData, int requestTimeout, int maxAttempts, int delaySec);

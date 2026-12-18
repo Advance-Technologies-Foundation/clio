@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -110,6 +111,121 @@ public sealed class AuthenticatedBrowserLauncherTests {
 		// Assert
 		result.Should().ContainKey("httpOnly", "because HttpOnly cookies cannot be set via document.cookie — that is the whole point")
 			.WhoseValue.Should().Be(true);
+	}
+
+	#endregion
+
+	#region Tests: LaunchAsync storageState read (GitHub issue #2040)
+
+	private static AuthenticatedBrowserLauncher BuildSutWithReadRetryWindow(IProcessExecutor executor,
+		IFileSystem fileSystem, TimeSpan readRetryWindow) {
+		IChromiumLocator locator = Substitute.For<IChromiumLocator>();
+		locator.Locate().Returns("/usr/bin/chromium");
+		return new AuthenticatedBrowserLauncher(locator, executor, fileSystem, Substitute.For<IHttpClientFactory>(),
+			Substitute.For<ILogger>(), readRetryWindow);
+	}
+
+	// A launch that fails right after the storageState read, so reaching it proves the read succeeded
+	// without driving a real browser.
+	private static IProcessExecutor BuildNotStartingExecutor() {
+		IProcessExecutor executor = Substitute.For<IProcessExecutor>();
+		executor.FireAndForgetAsync(Arg.Any<ProcessExecutionOptions>())
+			.Returns(Task.FromResult(new ProcessLaunchResult { Started = false, ErrorMessage = "not started" }));
+		return executor;
+	}
+
+	private static string SessionJson() => StorageStateJson.Serialize(
+		new StorageStateResult([new BrowserCookie(".ASPXAUTH", "v", "d", "/", true, false, "Lax", -1)]));
+
+	[Test]
+	[Description("LaunchAsync retries a storageState read refused with access denied — the Windows shape of another clio process atomically replacing the cached session — and proceeds once the read succeeds.")]
+	public async Task LaunchAsync_ShouldRetryStorageStateRead_WhenReadIsDeniedTransiently() {
+		// Arrange
+		const string sessionPath = "/tmp/session.storageState.json";
+		IFileSystem fs = Substitute.For<IFileSystem>();
+		int reads = 0;
+		fs.ReadAllText(sessionPath).Returns(_ => ++reads == 1
+			? throw new UnauthorizedAccessException("Access to the path is denied.")
+			: SessionJson());
+		IProcessExecutor executor = BuildNotStartingExecutor();
+		AuthenticatedBrowserLauncher sut = BuildSutWithReadRetryWindow(executor, fs, TimeSpan.FromSeconds(5));
+		EnvironmentSettings env = new() { Uri = "https://dev.creatio.com", IsNetCore = true };
+
+		// Act
+		Func<Task> act = () => sut.LaunchAsync(env, sessionPath);
+
+		// Assert
+		await act.Should().ThrowAsync<InvalidOperationException>(
+			"because once the retried read succeeds the launch proceeds to the browser start, which this test makes fail");
+		fs.Received(2).ReadAllText(sessionPath);
+		await executor.Received(1).FireAndForgetAsync(Arg.Any<ProcessExecutionOptions>());
+	}
+
+	[Test]
+	[Description("LaunchAsync retries a storageState read refused with a sharing violation (IOException) and proceeds once the read succeeds.")]
+	public async Task LaunchAsync_ShouldRetryStorageStateRead_WhenReadHitsSharingViolation() {
+		// Arrange
+		const string sessionPath = "/tmp/session.storageState.json";
+		IFileSystem fs = Substitute.For<IFileSystem>();
+		int reads = 0;
+		fs.ReadAllText(sessionPath).Returns(_ => ++reads <= 2
+			? throw new IOException("The process cannot access the file because it is being used by another process.")
+			: SessionJson());
+		IProcessExecutor executor = BuildNotStartingExecutor();
+		AuthenticatedBrowserLauncher sut = BuildSutWithReadRetryWindow(executor, fs, TimeSpan.FromSeconds(5));
+		EnvironmentSettings env = new() { Uri = "https://dev.creatio.com", IsNetCore = true };
+
+		// Act
+		Func<Task> act = () => sut.LaunchAsync(env, sessionPath);
+
+		// Assert
+		await act.Should().ThrowAsync<InvalidOperationException>(
+			"because the read succeeds on the third attempt and the launch proceeds to the browser start");
+		fs.Received(3).ReadAllText(sessionPath);
+	}
+
+	[Test]
+	[Description("LaunchAsync stops retrying a storageState read that stays denied past the retry window and surfaces the original UnauthorizedAccessException unchanged, without launching a browser.")]
+	public async Task LaunchAsync_ShouldPropagateOriginalException_WhenReadStaysDeniedPastRetryWindow() {
+		// Arrange
+		const string sessionPath = "/tmp/session.storageState.json";
+		UnauthorizedAccessException denial = new("Access to the path is denied.");
+		IFileSystem fs = Substitute.For<IFileSystem>();
+		fs.ReadAllText(sessionPath).Returns(_ => throw denial);
+		IProcessExecutor executor = BuildNotStartingExecutor();
+		AuthenticatedBrowserLauncher sut = BuildSutWithReadRetryWindow(executor, fs, TimeSpan.FromMilliseconds(100));
+		EnvironmentSettings env = new() { Uri = "https://dev.creatio.com", IsNetCore = true };
+
+		// Act
+		Func<Task> act = () => sut.LaunchAsync(env, sessionPath);
+
+		// Assert
+		(await act.Should().ThrowAsync<UnauthorizedAccessException>(
+				"because a refusal that outlasts the bounded window is a real access problem and must surface"))
+			.Which.Should().BeSameAs(denial, "because the last refusal propagates unchanged, not wrapped");
+		fs.ReceivedCalls().Should().HaveCountGreaterThan(1,
+			"because the read is retried within the window before the refusal is surfaced");
+		await executor.DidNotReceive().FireAndForgetAsync(Arg.Any<ProcessExecutionOptions>());
+	}
+
+	[Test]
+	[Description("LaunchAsync never retries a storageState read that fails because the file is missing — that is a real error, not a transient refusal.")]
+	public async Task LaunchAsync_ShouldNotRetryStorageStateRead_WhenFileIsMissing() {
+		// Arrange
+		const string sessionPath = "/tmp/session.storageState.json";
+		IFileSystem fs = Substitute.For<IFileSystem>();
+		fs.ReadAllText(sessionPath).Returns(_ => throw new FileNotFoundException("missing", sessionPath));
+		IProcessExecutor executor = BuildNotStartingExecutor();
+		AuthenticatedBrowserLauncher sut = BuildSutWithReadRetryWindow(executor, fs, TimeSpan.FromSeconds(5));
+		EnvironmentSettings env = new() { Uri = "https://dev.creatio.com", IsNetCore = true };
+
+		// Act
+		Func<Task> act = () => sut.LaunchAsync(env, sessionPath);
+
+		// Assert
+		await act.Should().ThrowAsync<FileNotFoundException>(
+			"because a missing session file is not a transient refusal and must fail at once");
+		fs.Received(1).ReadAllText(sessionPath);
 	}
 
 	#endregion
