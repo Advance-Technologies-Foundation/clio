@@ -40,6 +40,9 @@ public sealed class ODataModelOutOfDateErrorTests {
 		// Assert
 		detail.Should().Contain("the OData model of Contact is out of date (column DwFirstName)");
 		detail.Should().Contain("Do not edit the schema again; retry once in about a minute");
+		detail.Should().Contain("submit the same sync-schemas batch again, unchanged and without run-again",
+			because: "the batch journal answers the same batch with its stored result and reads OData again; run-again "
+				+ "would apply it again");
 		detail.Should().NotContain("Edm.Stream", because: "the select names no binary column; that hint sent the agent the wrong way");
 		detail.Should().NotContain("Terrasoft.Configuration", because: "only validated identifiers leave the server text");
 	}

@@ -8,20 +8,17 @@ ticket: APD-20112
 date: 2026-12-18
 ---
 
-**What is true** — the OData warning of `sync-schemas` (and the out-of-date-model hint of the `odata-*`
-tools) tells the caller to submit the same batch again: that call reads OData once and requests one more
-`RunODataBuild`. Since the batch journal (GH-2118), the same batch sent again within 24 h is not run: it
-answers the stored result. `AnswerStoredResult` therefore runs the OData check once more, in a single
-round, for the entities the stored `odata-model` lists in `not-confirmed` or `unreachable`, and answers
-`odata-model` and `warnings` from that read. Every other field is the stored one.
+**What is true** — the OData warning of `sync-schemas` and the `odata-*` out-of-date hint tell the caller to
+send the same batch again. The batch journal answers that repeat with the stored result and runs nothing,
+so `AnswerStoredResult` runs the one action the recovery depends on: a single-round OData read, with one
+more `RunODataBuild`, of the entities the stored `odata-model` lists in `not-confirmed` or `unreachable`.
 
-**Why it is this way** — the OData check (APD-20112, clio#2101) and the journal (clio#2130) landed two days
-apart. The journal replayed the stored warning verbatim, so its recovery step read nothing and requested
-nothing. The OData unit tests build `SchemaSyncTool` without a journal, where a re-submit still re-runs the
-batch, so they stayed green while every production repeat replayed the stale warning.
+**Why it is this way** — a journal answer must stay free of side effects on the schema (seed rows without a
+key would be inserted twice), yet the OData model only catches up through a read and a rebuild request.
+The OData unit tests build `SchemaSyncTool` without a journal, where a re-submit still re-runs the batch,
+so they cannot tell whether a journal answer reads OData.
 
-**What breaks if you ignore it** — an agent whose OData model stays stale (one site stayed stale for more
-than ten minutes) follows the warning, gets the same warning back with `earlier-run`, and loops, or reaches
-for `run-again`, which inserts seed rows without a `Name` or `Id` a second time. A change to the stored-result
-path or to the warning's recovery text needs a test with a journal (`SchemaSyncBatchJournalTests`, or a
+**What breaks if you ignore it** — an agent on a site whose OData stays stale follows the warning, gets the
+same warning back with `earlier-run` for 24 h, and loops or reaches for `run-again`. Test any change to the
+stored-result path or to the recovery wording with a journal (`SchemaSyncBatchJournalTests`, or a
 substitute `ISchemaSyncBatchJournal` in `SchemaSyncODataModelTests`).

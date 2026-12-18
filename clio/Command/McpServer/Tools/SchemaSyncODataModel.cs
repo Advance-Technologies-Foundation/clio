@@ -263,7 +263,13 @@ internal static class SchemaSyncODataExpectations {
 	}
 
 	/// <summary>The top-level warning for one entity OData did not confirm (APD-20112 AC-3).</summary>
-	internal static string BuildNotConfirmedWarning(ODataModelExpectation expectation, ODataModelFreshness freshness) {
+	/// <param name="expectation">The entity and columns that were not confirmed.</param>
+	/// <param name="freshness">What the check found.</param>
+	/// <param name="journaled">Whether the batch journal keeps the run, so that the same batch sent again answers its
+	/// stored result instead of applying the batch; without it a re-submit runs the batch again, and seed-data rows
+	/// that have neither a Name nor an Id are inserted again.</param>
+	internal static string BuildNotConfirmedWarning(ODataModelExpectation expectation, ODataModelFreshness freshness,
+		bool journaled) {
 		string columns = string.Join(", ", expectation.Properties);
 		string waited = Math.Round(freshness.Waited.TotalSeconds).ToString("0", CultureInfo.InvariantCulture);
 		string reRequested = freshness.RebuildReRequested ? " and requested one more OData rebuild" : string.Empty;
@@ -279,9 +285,15 @@ internal static class SchemaSyncODataExpectations {
 		}
 		return $"the OData model of {expectation.EntityName} is not confirmed; OData reads of the new columns may fail "
 			+ $"until it is rebuilt (columns: {columns}). {what} The schema change itself is saved and published. "
-			+ "To rebuild: submit this sync-schemas batch again in a minute, unchanged and without run-again (its "
-			+ "schema operations are not applied again; it reads OData once and requests one more OData rebuild while "
-			+ "the model is stale), or, with the user's OK, run compile-creatio (a full configuration build).";
+			+ (journaled
+				? "To rebuild: submit this sync-schemas batch again in a minute, unchanged and without run-again (its "
+					+ "schema operations are not applied again; it reads OData once and requests one more OData rebuild "
+					+ "while the model is stale), "
+				: "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
+					+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is "
+					+ "stale; leave out seed-data rows that have neither a Name nor an Id, which would be inserted "
+					+ "again), ")
+			+ "or, with the user's OK, run compile-creatio (a full configuration build).";
 	}
 
 	/// <summary>The top-level warning for one entity whose OData read could not run.</summary>

@@ -32,7 +32,7 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 
 	[Test]
 	[Category("McpE2E.NoEnvironment")]
-	[Description("APD-20112: a stored sync-schemas result whose odata-model left an entity not confirmed is answered with a fresh OData read of that entity's columns over HTTP, not with the stored stale warning, and the batch is not applied again.")]
+	[Description("APD-20112: a stored sync-schemas result whose odata-model left an entity not confirmed is answered with a fresh OData read of that entity's columns over HTTP, not with the stored stale warning.")]
 	[AllureFeature(ToolName)]
 	[AllureTag(ToolName)]
 	[AllureName("sync-schemas reads an unconfirmed OData model again when it answers a stored result")]
@@ -40,13 +40,10 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 	public async Task SchemaSync_ShouldReadTheODataModelAgain_WhenItAnswersAStoredResultThatLeftItNotConfirmed() {
 		// Arrange
 		await using FakeCreatioODataStub stub = FakeCreatioODataStub.Start();
-		string tempHome = Path.Combine(Path.GetTempPath(), $"clio-sync-stored-odata-e2e-{Guid.NewGuid():N}");
-		Directory.CreateDirectory(tempHome);
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
-		settings.ProcessEnvironmentVariables[OperatingSystem.IsWindows() ? "LOCALAPPDATA" : "HOME"] = tempHome;
-		// The suite pins CLIO_HOME to a home every test shares; this test edits a journal record, so it gets its own.
-		settings.ProcessEnvironmentVariables["CLIO_HOME"] = tempHome;
+		// The suite shares one clio home; this test edits a journal record, so it gets its own.
+		string tempHome = IsolatedClioHome.CreateAndRedirect(settings, "clio-sync-stored-odata-e2e");
 		using TemporaryClioSettingsOverride settingsOverride = TemporaryClioSettingsOverride.ReplaceContent(
 			$$"""
 			{
@@ -89,8 +86,9 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 				because: "nothing is left unconfirmed after this read");
 			again.TryGetProperty("warnings", out _).Should().BeFalse(
 				because: "the stored stale warning described the earlier read, not this one");
-			again.GetProperty("earlier-run").GetString().Should().ContainAll("ALREADY RAN", "applied nothing",
-				"so this call read OData once more");
+			again.GetProperty("earlier-run").GetString().Should().ContainAll(["ALREADY RAN", "applied nothing",
+				"so this call read OData once more"],
+				because: "the note says the answer is stored and that its OData part comes from a new read");
 		}
 		finally {
 			TryDeleteDirectory(tempHome);
@@ -116,7 +114,7 @@ public sealed class SchemaSyncStoredResultODataE2ETests {
 		return Payload(result);
 	}
 
-	// The journal folder sits in the clio home the e2e run shares, so other tests' batches are there too.
+	// The records in the journal folder; the folder exists once the first batch is recorded.
 	private static string[] Records(string journal) =>
 		Directory.Exists(journal) ? Directory.GetFiles(journal, "*.json") : [];
 

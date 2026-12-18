@@ -268,8 +268,9 @@ internal static partial class CreatioResponseError {
 		return $"the OData model of {entity} is out of date{columnPart}: a column or entity added moments ago "
 			+ "(sync-schemas, update-entity-schema) is served only once the background OData rebuild finishes. "
 			+ "Do not edit the schema again; retry once in about a minute. If it still fails, submit the same "
-			+ "sync-schemas batch again, unchanged (it reads OData once more and requests one more OData rebuild) or, "
-			+ "with the user's OK, run compile-creatio.";
+			+ "sync-schemas batch again, unchanged and without run-again (when its answer left the OData model not "
+			+ "confirmed, it reads OData once more and requests one more OData rebuild) or, with the user's OK, run "
+			+ "compile-creatio.";
 	}
 
 	/// <summary>

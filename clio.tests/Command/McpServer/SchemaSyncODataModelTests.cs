@@ -81,6 +81,8 @@ public sealed class SchemaSyncODataModelTests {
 		response.Warnings.Should().ContainSingle().Which.Should().StartWith(
 			"the OData model of UsrVehicle is not confirmed; OData reads of the new columns may fail until it is rebuilt (columns: UsrRating, UsrOwnerId).");
 		response.Warnings![0].Should().ContainAll("compile-creatio", "with the user's OK", "submit this sync-schemas batch again");
+		response.Warnings[0].Should().Contain("leave out seed-data rows that have neither a Name nor an Id",
+			because: "without the batch journal a re-submit runs the batch again, keyless seed rows included");
 		string json = JsonSerializer.Serialize(response);
 		json.Should().Contain("\"warnings\":[").And.Contain("\"odata-model\":{\"confirmed\":false");
 		response.Warnings[0].Should().Contain("clio waited 90 s and requested one more OData rebuild, and an OData read selecting those columns still failed.");
@@ -255,6 +257,29 @@ public sealed class SchemaSyncODataModelTests {
 	}
 
 	[Test]
+	[Description("APD-20112: a batch the journal keeps words the warning's recovery for the journal - resend it unchanged, without run-again, and nothing is applied again - instead of warning about keyless seed rows.")]
+	public async Task SchemaSync_ShouldWordTheRecoveryForTheJournal_WhenTheJournalKeepsTheRun() {
+		// Arrange
+		Answer(confirmed: false, reRequested: true);
+		ISchemaSyncBatchJournal journal = Substitute.For<ISchemaSyncBatchJournal>();
+		journal.Begin(Arg.Any<SchemaSyncArgs>(), Arg.Any<string>(), Arg.Any<Func<Task<SchemaSyncBatchOutcome>>>())
+			.Returns(call => new SchemaSyncBatchTurn(SchemaSyncBatchTurnKind.Run, "key", null,
+				Run: call.Arg<Func<Task<SchemaSyncBatchOutcome>>>()()));
+		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), journal);
+
+		// Act
+		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
+
+		// Assert
+		response.Warnings.Should().ContainSingle(because: "the model stayed stale");
+		response.Warnings![0].Should().Contain("submit this sync-schemas batch again in a minute, unchanged and without "
+			+ "run-again (its schema operations are not applied again;",
+			because: "the journal answers the same batch with its stored result and reads OData again");
+		response.Warnings[0].Should().NotContain("seed-data rows",
+			because: "the journal keeps the batch from being applied again");
+	}
+
+	[Test]
 	[Description("APD-20112: the same batch answered from the journal reads OData once more for the entity its stored result left not confirmed; the stored warning is replaced by that read, and the batch is not applied again.")]
 	public async Task SchemaSync_ShouldReadTheODataModelAgain_WhenTheStoredResultLeftItNotConfirmed() {
 		// Arrange
@@ -267,17 +292,21 @@ public sealed class SchemaSyncODataModelTests {
 		// Assert
 		_resolver.DidNotReceiveWithAnyArgs().Resolve<CreateEntitySchemaCommand>(default!);
 		_checked.Should().ContainSingle(because: "the stored result left the model not confirmed, so it is read once more");
-		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])]);
+		_checked[0].Should().BeEquivalentTo([new ODataModelExpectation("UsrVehicle", ["UsrRating", "UsrOwnerId"])],
+			because: "the read covers the entity and the columns the stored result left not confirmed");
 		_modes.Should().Equal([ODataModelCheckMode.SingleRound], because: "nothing is applied, so the call must not wait");
 		response.Results.Should().BeEquivalentTo(stored.Results, because: "the operations' results are the stored ones");
-		response.Success.Should().BeTrue();
+		response.Success.Should().BeTrue(because: "the stored schema operations succeeded");
 		response.ODataModel!.Confirmed.Should().BeTrue(because: "the read this call made served the columns");
-		response.ODataModel.NotConfirmed.Should().BeNull();
+		response.ODataModel.NotConfirmed.Should().BeNull(because: "nothing is left unconfirmed after this read");
 		response.ODataModel.Checked.Should().Equal(["UsrVehicle", "UsrOwner"],
 			because: "the reply still names every entity the batch checked");
 		response.Warnings.Should().BeNull(because: "the stale warning described the earlier read, not this one");
-		response.EarlierRun.Should().ContainAll("ALREADY RAN", "applied nothing",
-			"Its OData model was not confirmed, so this call read OData once more");
+		response.EarlierRun.Should().ContainAll(["ALREADY RAN", "applied nothing",
+			"applied nothing. Its OData model was not confirmed, so this call read OData once more"],
+			because: "the note says the answer is stored and that its OData part comes from a new read");
+		response.EarlierRun.Should().EndWith("To apply the same batch again on purpose, send it with run-again: true.",
+			because: "run-again stays the last resort, after the OData sentence");
 	}
 
 	[Test]
@@ -293,42 +322,58 @@ public sealed class SchemaSyncODataModelTests {
 		SchemaSyncResponse response = await tool.SchemaSync(CreateVehicle());
 
 		// Assert
-		_checked.Should().ContainSingle();
-		_checked[0].Select(expectation => expectation.EntityName).Should().Equal("UsrVehicle", "UsrOwner");
-		response.ODataModel!.Confirmed.Should().BeFalse();
+		_checked.Should().ContainSingle(because: "one read covers every open entity");
+		_checked[0].Select(expectation => expectation.EntityName).Should().Equal(["UsrVehicle", "UsrOwner"],
+			because: "a not-confirmed and an unreachable entity are both read again");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "the read still failed");
 		response.ODataModel.RebuildReRequested.Should().BeTrue(because: "this call requested one more rebuild");
-		response.ODataModel.BuildStatus.Should().Be("not-read");
-		response.ODataModel.WaitedSeconds.Should().Be(0);
-		response.Warnings.Should().HaveCount(2);
+		response.ODataModel.BuildStatus.Should().Be("not-read", because: "a single round does not ask for the build status");
+		response.ODataModel.WaitedSeconds.Should().Be(0, because: "the fields describe this call's read, not the stored 90 s");
+		response.Warnings.Should().HaveCount(2, because: "each entity the read did not confirm gets its own warning");
 		response.Warnings![0].Should().Contain("This call changed nothing OData sees, so clio read OData once, without "
-			+ "waiting and requested one more OData rebuild; the read selecting those columns still failed.");
-		response.Warnings[0].Should().ContainAll("submit this sync-schemas batch again in a minute, unchanged and without run-again",
-			"its schema operations are not applied again");
+			+ "waiting and requested one more OData rebuild; the read selecting those columns still failed.",
+			because: "the warning describes this call's read");
+		response.Warnings[0].Should().ContainAll(["submit this sync-schemas batch again in a minute, unchanged and without run-again",
+			"its schema operations are not applied again"], because: "a journal answer applies nothing");
 	}
 
 	[Test]
-	[Description("APD-20112: a stored result whose OData model was confirmed is answered as stored, with no read; one with only unverified columns is not read either, because a read cannot confirm a same-name retype.")]
-	public async Task SchemaSync_ShouldAnswerTheStoredResultAsItIs_WhenNothingIsLeftToRead() {
+	[Description("APD-20112: a stored result whose OData model was confirmed is answered as stored, with no read.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResultAsItIs_WhenItsODataModelWasConfirmed() {
 		// Arrange
 		SchemaSyncResponse confirmed = StoredResult(new SchemaSyncODataModel {
 			Confirmed = true, Checked = ["UsrVehicle"], BuildStatus = "read", WaitedSeconds = 12
 		});
+
+		// Act
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(confirmed))
+			.SchemaSync(CreateVehicle());
+
+		// Assert
+		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(confirmed.ODataModel),
+			because: "nothing was left to read");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
+	}
+
+	[Test]
+	[Description("APD-20112: a stored result with only unverified columns is answered as stored, with no read, because a read cannot confirm a same-name retype.")]
+	public async Task SchemaSync_ShouldAnswerTheStoredResultAsItIs_WhenItLeftOnlyUnverifiedColumns() {
+		// Arrange
 		SchemaSyncResponse unverifiedOnly = StoredResult(new SchemaSyncODataModel {
 			Confirmed = false, Checked = ["UsrVehicle"], Unverified = [new SchemaSyncODataEntity("UsrVehicle", ["UsrRating"])],
 			BuildStatus = "read"
 		});
 
 		// Act
-		SchemaSyncResponse first = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(confirmed))
-			.SchemaSync(CreateVehicle());
-		SchemaSyncResponse second = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(unverifiedOnly))
+		SchemaSyncResponse response = await Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(unverifiedOnly))
 			.SchemaSync(CreateVehicle());
 
 		// Assert
 		_check.DidNotReceiveWithAnyArgs().WaitUntilFresh(default!, default, default!, default);
-		JsonSerializer.Serialize(first.ODataModel).Should().Be(JsonSerializer.Serialize(confirmed.ODataModel));
-		first.EarlierRun.Should().NotContain("read OData once more");
-		JsonSerializer.Serialize(second.ODataModel).Should().Be(JsonSerializer.Serialize(unverifiedOnly.ODataModel));
+		JsonSerializer.Serialize(response.ODataModel).Should().Be(JsonSerializer.Serialize(unverifiedOnly.ODataModel),
+			because: "a read of the old model selects a retyped column too, so it cannot add anything");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read was made");
 	}
 
 	[TestCaseSource(nameof(UntrustedRecords))]
@@ -366,10 +411,12 @@ public sealed class SchemaSyncODataModelTests {
 	[Description("APD-20112: while another call holds the environment's tenant lock past the bounded wait, the stored answer is given without a read, so repeats sent during a long call do not queue up reads.")]
 	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheTenantLockStaysTaken() {
 		// Arrange
+		const string tenant = "tenant-lock-held";
+		_resolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns(tenant);
 		SchemaSyncResponse stored = StoredResult(StoredModel(notConfirmed: [Vehicle()]));
 		SchemaSyncTool tool = Tool(Convergence(SchemaConvergenceOutcome.Create), Journal(stored));
 		tool.StoredResultLockWait = TimeSpan.FromMilliseconds(100);
-		object tenantLock = McpToolExecutionLock.GetLock("tenant-a");
+		object tenantLock = McpToolExecutionLock.GetLock(tenant);
 		using ManualResetEventSlim held = new(false);
 		using ManualResetEventSlim release = new(false);
 		Thread holder = new(() => {
@@ -389,7 +436,7 @@ public sealed class SchemaSyncODataModelTests {
 		finally {
 			release.Set();
 			holder.Join(TimeSpan.FromSeconds(10));
-			McpToolExecutionLock.MarkAvailable("tenant-a");
+			McpToolExecutionLock.MarkAvailable(tenant);
 		}
 
 		// Assert
@@ -403,9 +450,11 @@ public sealed class SchemaSyncODataModelTests {
 	public async Task SchemaSync_ShouldAnswerTheStoredResult_WhenTheRepeatedReadOutlivesTheDeadline() {
 		// Arrange
 		using ManualResetEventSlim readGate = new(false);
+		using ManualResetEventSlim readStarted = new(false);
 		_check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
 				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
 			.Returns(call => {
+				readStarted.Set();
 				readGate.Wait(TimeSpan.FromSeconds(10));
 				return new ODataModelFreshness(true, [], [], null, false, TimeSpan.Zero, true,
 					call.Arg<ODataModelCheckMode>());
@@ -419,10 +468,12 @@ public sealed class SchemaSyncODataModelTests {
 		readGate.Set();
 
 		// Assert
+		readStarted.Wait(TimeSpan.FromSeconds(5)).Should().BeTrue(
+			because: "the stored result left the model not confirmed, so the read must have started");
 		response.InProgress.Should().BeNull(because: "the batch is not running; only the read is late");
-		response.ODataModel!.Confirmed.Should().BeFalse();
-		response.Warnings.Should().Equal(stored.Warnings);
-		response.EarlierRun.Should().NotContain("read OData once more");
+		response.ODataModel!.Confirmed.Should().BeFalse(because: "the late read's answer is not used");
+		response.Warnings.Should().Equal(stored.Warnings, because: "the stored answer is given as it is");
+		response.EarlierRun.Should().NotContain("read OData once more", because: "no read finished in time");
 	}
 
 	[Test]

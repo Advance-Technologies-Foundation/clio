@@ -525,8 +525,8 @@ public sealed class SchemaSyncBatchJournalTests {
 			},
 			Warnings = ["the OData model of UsrGenre is not confirmed; OData reads of the new columns may fail"]
 		};
-		Journal(FirstProcess).Begin(SeedGenres(), "tenant-a",
-			() => Task.FromResult(new SchemaSyncBatchOutcome(stale, null))).Run!.GetAwaiter().GetResult();
+		await Journal(FirstProcess).Begin(SeedGenres(), "tenant-a",
+			() => Task.FromResult(new SchemaSyncBatchOutcome(stale, null))).Run!;
 		List<ODataModelExpectation> read = [];
 		IODataModelFreshnessCheck check = Substitute.For<IODataModelFreshnessCheck>();
 		check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
@@ -546,10 +546,11 @@ public sealed class SchemaSyncBatchJournalTests {
 		_seed.Invocations.Should().Be(0, because: "the stored result is answered; the batch is not applied again");
 		read.Should().BeEquivalentTo([new ODataModelExpectation("UsrGenre", ["UsrCode"])],
 			because: "the record's not-confirmed entity, read back from the file, is what this call reads again");
-		again.ODataModel!.Confirmed.Should().BeTrue();
+		again.ODataModel!.Confirmed.Should().BeTrue(because: "the read this call made served the column");
 		again.Warnings.Should().BeNull(because: "the stored stale warning described the earlier read");
-		again.Results.Should().BeEquivalentTo(stale.Results);
-		again.EarlierRun.Should().ContainAll("ALREADY RAN", "read OData once more");
+		again.Results.Should().BeEquivalentTo(stale.Results, because: "the operations' results are the stored ones");
+		again.EarlierRun.Should().ContainAll(["ALREADY RAN", "read OData once more"],
+			because: "the note says the answer is stored and that its OData part comes from a new read");
 	}
 
 	private int RecordCount() => _fileSystem.AllFiles.Count(file => file.EndsWith(".json"));
