@@ -157,6 +157,11 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
+	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
+	/// signal names that differ only in letter case all read the waiting count of the one group the database
+	/// folds them into. No request or response member is added. The create, modify and modify-as-new-version
+	/// floor moves to 1.6.6.284 with it.</para>
 	/// <para>What 1.6.6.283 carries over 1.6.6.282 is the final review of the confirmation gates: the
 	/// signal-throw gate and the running-instances reader are required constructor arguments of the build, modify
 	/// and version-save handlers; the runs waiting for every written signal are counted in one grouped query;
@@ -315,7 +320,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"12613CE8E8131DAF3849ED7CB3C5DC63264BBCB5EF73A53EB722FDB3E4C68E2F";
+		"8F3F32D3B5BBC684886B0DE056779808715DEEE59391FA39C3DFCBDF355974DC";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -343,7 +348,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.283";
+	private const string ExpectedArchiveVersion = "1.6.6.284";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -367,7 +372,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "c6d6438a8f8bbcbf99066b4e1f2080123c705f45";
+	private const string ExpectedProducingCommit = "fc7acf0da9d533ffb8ccf3abc6af93f2c2cc8767";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -393,7 +398,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797624795000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797628219000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -408,7 +413,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797624300000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797627892000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

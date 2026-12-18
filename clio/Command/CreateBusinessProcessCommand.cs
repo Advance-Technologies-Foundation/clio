@@ -357,7 +357,10 @@ namespace Clio.Command;
 // in one question with one grouped waiting count, a declined throw is dropped rather than renamed, the
 // running-instances refusal names the runs it would strand, and the timer-unit hint names what
 // 'expression' holds.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.283",
+// Raised to 1.6.6.284 by ENG-92722 for the uncounted-runs wording: the running-instances refusal also says
+// when the runs could not be counted, and on MSSQL written signal names that differ only in letter case all
+// read the waiting count of the one group the database folds them into.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.284",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>
