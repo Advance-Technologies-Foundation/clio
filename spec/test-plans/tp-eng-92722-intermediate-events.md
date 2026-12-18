@@ -76,6 +76,11 @@ the job state when they time out.
 | TC-I-19 | QA round (D10), run, gated: a run parked on a never-released `messageWait` that leads straight into a parallel join, which the other branch's formula step has reached, answers `running` with the wait in `waitingOn` and no 'may be parked' warning; the step has a completed row (positive control) and the join has none: a parallel join writes no row until every branch into it has arrived (measured on ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, CrtProcessBuilder 1.6.6.280, in the first version of this case, which expected the opposite). The flipped case: Passed on ifw01-8383 (.NET 8.0.34, MSSQL, core 10.1.38.0) with 1.6.6.281 at 240a992ec, 2026-12-18 |
 | TC-I-20 | QA round (D10), run, gated: a run parked on a never-released `messageWait` whose way out is a plain formula step the other branch also flows into and has passed (the run is then parked on a one-day `timerWait`) answers `running` without the message wait in `waitingOn`, and a warning names it as one the run may be parked on; the shared step has a completed row (positive control). Passed on ifw01-8383 (.NET 8.0.34, MSSQL, core 10.1.38.0) with 1.6.6.281 at 240a992ec, 2026-12-18 |
 
+**Run with CrtProcessBuilder 1.6.6.282** (ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, archive sha c062f7bd,
+SysPackage 1.6.6.282, clio 1fc8506af, 2026-12-18, with
+`McpE2E__Sandbox__EventSubProcessProcessCode=UsrIevQaEspFixture`): `IntermediateEventsToolE2ETests` in full, 32 total,
+32 passed, 0 skipped, 0 failed, in 6m44s. This is the current stand evidence for the shipped archive.
+
 **Run with CrtProcessBuilder 1.6.6.281** (ifw01-8383, .NET 8.0.34, MSSQL, core 10.1.38.0, archive sha 6dd7ea1d,
 clio 240a992ec, 2026-12-18, with `McpE2E__Sandbox__EventSubProcessProcessCode=UsrIevQaEspFixture`):
 `IntermediateEventsToolE2ETests` in full, 32 total, 32 passed, 0 skipped, 0 failed. That covers the flipped TC-I-19,
