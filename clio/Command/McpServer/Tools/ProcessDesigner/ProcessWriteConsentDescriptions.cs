@@ -19,5 +19,5 @@ internal static class ProcessWriteConsentDescriptions {
 	internal const string SignalThrowDescription = "After a user yes to the signal reach, asked before or on refusal; never unasked.";
 
 	/// <summary>The description of <c>confirm-running-instances</c>.</summary>
-	internal const string RunningInstancesDescription = "Only after a user yes to the runs a refusal counted; never unasked.";
+	internal const string RunningInstancesDescription = "Only after a user yes to the refusal's running-instances question; never unasked.";
 }

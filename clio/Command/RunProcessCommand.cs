@@ -833,14 +833,22 @@ public class RunProcessCommand(
 
 	// A plain flow is taken without a choice unless it leaves a gateway that chooses. An exclusive merge - more than one
 	// flow into it and this one flow out - chooses nothing: FlowConditionalGateway takes the flow on each arrival. An
-	// inclusive gateway with several ways in synchronizes them, which no measurement covers, so it stays a choice.
+	// inclusive gateway with several ways in synchronizes them, which no measurement covers, so it stays a choice. A
+	// default flow is a choice too, except as the one flow out of an exclusive merge: FlowConditionalGateway.Accept puts
+	// every flow that is not conditional into its result, so with no conditional flow beside it the default is always
+	// taken.
 	private static bool IsTakenWithoutAChoice(ProcessModel.FlowElement flow,
 		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
+		bool isDefault = flow.EventType is ProcessModel.ManagerMap.EventType.DefFlow;
 		if (flow.EventType is ProcessModel.ManagerMap.EventType.ConditionalFlow
-				or ProcessModel.ManagerMap.EventType.DefFlow
-			|| flow.FlowType is not ProcessModel.FlowTypeSequence.Sequence
+			|| (!isDefault && flow.FlowType is not ProcessModel.FlowTypeSequence.Sequence)
 			|| HasCondition(flow.ConditionExpression)) {
 			return false;
+		}
+		if (isDefault) {
+			return nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement merge)
+				&& merge.EventType is ProcessModel.ManagerMap.EventType.ExclusiveGateway
+				&& IsMerge(merge.UId, flows);
 		}
 		if (!nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement source)) {
 			return true;

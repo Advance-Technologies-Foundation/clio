@@ -98,6 +98,27 @@ public class ModifyBusinessProcessToolTests {
 	}
 
 	[Test]
+	[Description("Both consent flags are set only after the user's yes: the confirm-running-instances description fits a refusal that counted the runs and one that could not, and the prompt says each flag goes only after their yes.")]
+	public void ModifyBusinessProcess_ConsentTexts_ShouldAskForTheUsersYesFirst() {
+		// Arrange
+		PropertyInfo runningInstances = typeof(ModifyBusinessProcessArgs).GetProperties()
+			.Single(property => property.GetCustomAttribute<System.Text.Json.Serialization.JsonPropertyNameAttribute>()?.Name
+				== "confirm-running-instances");
+
+		// Act
+		string description = runningInstances.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description;
+		string prompt = ModifyBusinessProcessPrompt.PromptByProcess("sandbox", "UsrSampleProcess");
+
+		// Assert
+		description.Should().Be("Only after a user yes to the refusal's running-instances question; never unasked.",
+			because: "the refusal asks one question whether or not it could count the runs, and the flag answers that question only");
+		prompt.Should().Contain("`confirm-signal-throw: true` only after their",
+			because: "the throw flag follows the user's yes to the signal's reach, never a guess");
+		prompt.Should().Contain("`confirm-running-instances: true` only after their yes",
+			because: "the running-instances flag follows the user's yes to stranding the runs");
+	}
+
+	[Test]
 	[Category("Unit")]
 	[Description("The modify contract lists caption first among setElement's element-level fields, and the prompt says a caption renames a top-level element in place, keeping its code name, UId and parked runs, that the same caption sent back is no change, and that a caption empty after trimming and stripping is refused.")]
 	public void ModifyBusinessProcess_Description_ShouldOfferTheCaptionRename() {

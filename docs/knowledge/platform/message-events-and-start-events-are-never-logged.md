@@ -64,6 +64,10 @@ either side of that hand-over.
 - a multi-instance element writes one iterator row per pass (`Type` = `Terrasoft.Core.Process.FlowIteratorGateway`,
   `FlowIterationToken` / `RegisterMultiInstanceElementLogRequest`) and one row per iteration, so N items leave
   N + 1 rows for one pass (source trace). Of an element that has an iterator row, clio counts only those rows;
+  the iterator row is written only while the app setting `Feature-WriteMultiInstanceProcessElementLog` is on (on
+  by default, `GlobalAppSettings.FeatureWriteMultiInstanceProcessElementLog`, TSBpm `GlobalAppSettings.cs:470`,
+  checked in `ProcessComponentSet.HandleQueueItem`); with it off there is no iterator row, and each iteration row
+  counts as a pass;
 - an e2e test that used the throw's own row as its positive control ("this run's elements are logged")
   failed on a run that behaved correctly. Use a logged element (a split, a join, a task) as the control.
 

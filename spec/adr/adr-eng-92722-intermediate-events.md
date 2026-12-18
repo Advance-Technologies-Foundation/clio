@@ -62,8 +62,9 @@ on the old version.
 The two consent arguments are asked about at different times. `confirm-signal-throw` stays ask-first: the create
 and modify prompts and the `process-intermediate-events` guide ask the user about the signal's reach and any loop it
 can start BEFORE the call, so the flag goes on the first call after that yes, or after a yes given on the refusal.
-`confirm-running-instances` is set only after a yes to the runs a refusal counted: the caller cannot count parked
-runs itself, so the user is shown the counts the server returned. Both descriptions end "never unasked".
+`confirm-running-instances` is set only after a yes to the refusal's running-instances question: the caller cannot
+count parked runs itself, so the user is shown the counts the server returned, or told that the runs could not be
+counted. Both descriptions end "never unasked".
 *Rejected*: an agent that always sends `false` (or always `true`) - the gate would then decide nothing, or block
 every edit until a resend nobody asked the user about; a description worded "only on a resend, after a refusal"
 for both - it contradicted the prompts and the guide, which ask about the throw before the first call.

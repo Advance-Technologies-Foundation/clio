@@ -123,6 +123,8 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		if (waits is not { Count: > 0 }) {
 			return MessageWaitReading.None;
 		}
+		DateTimeOffset readUntil = DateTimeOffset.UtcNow.AddMilliseconds(Math.Max(1, timeoutMs));
+		int Left() => (int)Math.Max(1, (readUntil - DateTimeOffset.UtcNow).TotalMilliseconds);
 		IEnumerable<string> uIds = waits
 			.SelectMany(wait => wait.Incoming.Concat(wait.Outgoing).Concat(wait.SharedOutgoing)
 				.Concat(wait.JoinOutgoing.SelectMany(way => way.OtherWaysIn.Prepend(way.Chain)))
@@ -159,13 +161,28 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			.ToList();
 		bool otherGatewayLogged = otherGateways.Count > 0
 			&& !logged.Any(row => waits.Any(wait => wait.Gateways.Contains(row.ElementUId)))
-			&& Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
+			&& AnyGatewayRow(processId, otherGateways, Left());
+		return FindParkedMessageWaits(waits, OnePassPerIterator(logged), otherGatewayLogged);
+	}
+
+	// Whether any of the gateways has a row in the run. Only evidence that gateways are logged rides on it, so with too
+	// little time left, or a read that fails, the answer is no: the reading keeps what it counted, and a wait a gateway
+	// decides stays unconfirmed rather than the whole reading being lost.
+	private bool AnyGatewayRow(Guid processId, IReadOnlyCollection<string> gateways, int left) {
+		if (left < MinimumSecondaryReadMs) {
+			return false;
+		}
+		try {
+			return Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
 				new JObject { ["SchemaElementUId"] = ClassicEntitySchemaQuery.Column("SchemaElementUId") },
 				ClassicEntitySchemaQuery.Group(
 					("byProcess", ClassicEntitySchemaQuery.Eq("SysProcess", processId.ToString("D"), GuidDataValueType)),
-					("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", otherGateways, GuidDataValueType))),
-				1), timeoutMs).Count > 0;
-		return FindParkedMessageWaits(waits, OnePassPerIterator(logged), otherGatewayLogged);
+					("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", gateways, GuidDataValueType))),
+				1), left).Count > 0;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException) {
+			return false;
+		}
 	}
 
 	// The SysProcessElementLog.Type of the row a multi-instance element writes once per pass, before its iterations.

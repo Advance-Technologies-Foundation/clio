@@ -2525,6 +2525,47 @@ public sealed class RunProcessToolTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A default flow is the one way out of an exclusive merge the designer may draw: with no conditional flow beside it the gateway always takes it, so the wait after it has the merge as its way in. A default flow beside a conditional one stays a choice.")]
+	[TestCase(false, true, TestName = "FindMessageWaits_Should_Take_The_Sole_Default_Flow_Out_Of_An_Exclusive_Merge")]
+	[TestCase(true, false, TestName = "FindMessageWaits_Should_Leave_A_Default_Flow_Beside_A_Conditional_One_A_Choice")]
+	public void FindMessageWaits_Should_Read_A_Default_Flow_Out_Of_An_Exclusive_Merge(bool withConditionalFlow,
+		bool reached) {
+		// Arrange
+		Guid defFlowManagerItemUId = Guid.Parse("573ED909-E069-4161-B193-AE8DD9437C68");
+		List<FlowElement> elements = [
+			Node(StartUId, "Start1", StartManagerItemUId),
+			Node(UserTaskUId, "UserTask1", Guid.Empty),
+			Node(ChoiceUId, "ExclusiveGateway1", ExclusiveGatewayManagerItemUId),
+			Node(ApprovalWaitUId, "IntermediateCatchMessageEvent1", MessageWaitManagerItemUId),
+			Node(ReplyWaitUId, "IntermediateCatchMessageEvent2", MessageWaitManagerItemUId),
+			Flow(StartUId, ChoiceUId),
+			Flow(UserTaskUId, ChoiceUId),
+			new FlowElement {
+				UId = Guid.NewGuid(), Name = "DefaultFlow1", ManagerItemUId = defFlowManagerItemUId,
+				FlowType = FlowTypeSequence.Default, SourceRefUId = ChoiceUId, TargetRefUId = ApprovalWaitUId
+			}
+		];
+		if (withConditionalFlow) {
+			elements.Add(new FlowElement {
+				UId = Guid.NewGuid(), Name = "ConditionalFlow1", ManagerItemUId = ConditionalFlowManagerItemUId,
+				SourceRefUId = ChoiceUId, TargetRefUId = ReplyWaitUId, ConditionExpression = "true"
+			});
+		}
+
+		// Act
+		MessageWait wait = RunProcessCommand.FindMessageWaits(elements).Single(item => item.ElementUId == ApprovalWaitUId);
+
+		// Assert
+		if (reached) {
+			wait.Incoming.Should().ContainSingle(because: "the merge always takes its one default flow")
+				.Which.Should().Equal([ChoiceUId], because: "the merge is the wait's way in");
+		} else {
+			wait.Incoming.Should().BeEmpty(because: "beside a conditional flow the default is taken only when no condition holds");
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("Only an exclusive merge passes its one way out without a choice: an exclusive gateway with one flow in and one out, and an inclusive gateway with several flows in, leave a wait after them with no way in, as the run's path through them is not known.")]
 	[TestCase("exclusive-one-in", TestName = "FindMessageWaits_Should_Give_No_Way_In_Out_Of_An_Exclusive_Gateway_With_One_Flow_In")]
 	[TestCase("inclusive-merge", TestName = "FindMessageWaits_Should_Give_No_Way_In_Out_Of_An_Inclusive_Merge")]

@@ -476,6 +476,49 @@ public sealed class ProcessRunMonitorTests {
 	}
 
 	[Test]
+	[Description("A gateway around the waits that already has a row in the capped read shows gateways are logged, so the other gateways are not asked at all.")]
+	public void ReadMessageWaits_Should_Not_Ask_The_Other_Gateways_When_A_Gateway_Around_The_Waits_Has_A_Row() {
+		// Arrange
+		List<JObject> sent = [];
+		(ProcessRunMonitor monitor, _) = Create(query => {
+			sent.Add(query);
+			return $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}},"
+				+ $"{{\"SchemaElementUId\":\"{SplitUId}\",\"StatusValue\":2}}]";
+		});
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], SharedOutgoing = [[SplitUId]], Gateways = [FollowUpUId, SplitUId, OtherWaitUId]
+		};
+
+		// Act
+		monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		sent.Should().ContainSingle(because: "the split's row already shows gateways are logged, so no second read is needed");
+	}
+
+	[Test]
+	[Description("The read of the other gateways only decides whether gateways are logged. When it fails, the reading counted from the capped read is kept and gateways count as not shown to be logged, so a wait a gateway decides is returned as unconfirmed instead of the whole reading being lost.")]
+	public void ReadMessageWaits_Should_Keep_The_Reading_When_The_Other_Gateways_Read_Fails() {
+		// Arrange
+		int calls = 0;
+		(ProcessRunMonitor monitor, _) = Create(_ => ++calls == 1
+			? $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}}]"
+			: throw new InvalidOperationException("the select timed out"));
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, OtherWaitUId]
+		};
+
+		// Act
+		MessageWaitReading reading = monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		calls.Should().Be(2, because: "no gateway around the wait has a row, so the other gateways are asked");
+		reading.Parked.Should().BeEmpty(because: "without the other read nothing shows the decision's missing row is evidence");
+		reading.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it, and the reading survives the failed read");
+	}
+
+	[Test]
 	[Description("A join on a wait's way in, one of whose own ways in is an unlogged merge, may have been passed unseen while gateways are not logged: once every other way into the join has arrived, the wait is returned as unconfirmed, not left out.")]
 	public void FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_Behind_A_Join_Fed_By_An_Unlogged_Merge() {
 		// Arrange
