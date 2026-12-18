@@ -349,9 +349,47 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		// Assert
 		exitCode.Should().Be(1, because: "the role is not in the package");
 		_errors.Should().ContainSingle(because: "one failure is reported once").Which.Should()
-			.Contain("Whether a package carries its parent could not be read", because: "an unread check is said")
+			.Contain($"Whether a package carries its parent ({AllEmployees}) could not be read", because: "an unread check is said")
 			.And.Contain("bind the parent first", because: "binding the role alone would fail the same way")
 			.And.NotContain("native-site-text", because: "no text of the site is shown");
+	}
+
+	[Test]
+	[Description("A refused binding whose parent the check after the refusal finds to be an organizational role in no package tells the caller to move the new role, with the new parent in the row, and says when that check did not finish.")]
+	public void Execute_ShouldSayToMoveTheRole_WhenTheRecheckFindsAnOrganizationalParent() {
+		// Arrange
+		Guid division = Guid.NewGuid();
+		_binder.Prepare(default, default, default, default, default).ReturnsForAnyArgs(Target with { ParentId = division });
+		_binder.Bind(default, default).ReturnsForAnyArgs(new RolePackageBinding(RolePackageBindingStatus.Failed) {
+			ParentCheck = new UnboundRolesResult([new UnboundRole(division, "Sales division", 1, AllEmployees, 0, true)],
+				"native-site-text")
+		});
+
+		// Act
+		int exitCode = _command.Execute(Create());
+
+		// Assert
+		exitCode.Should().Be(1, because: "the role is not in the package");
+		_errors.Should().ContainSingle(because: "one failure is reported once").Which.Should()
+			.Contain("Do not rely on a package for the role(s) 'Sales division'", because: "the parent does not travel")
+			.And.Contain("Move the new role under a functional role", because: "the role must move before it can travel")
+			.And.Contain("put that parent's id in ParentRole of the row below", because: "the row names the old parent")
+			.And.Contain("Then bind the new role with create-data-binding-db", because: "binding follows the move")
+			.And.Contain("The check did not finish", because: "another role may be missing too")
+			.And.NotContain("native-site-text", because: "no text of the site is shown");
+	}
+
+	[TestCase("")]
+	[TestCase("   ")]
+	[Description("A blank package on an action other than create is ignored, as before: an MCP client may send one for an optional argument.")]
+	public void Execute_ShouldIgnoreABlankPackage_OnAnotherAction(string package) {
+		// Act
+		_command.Execute(new ManageRoleOptions { Action = "delete", Id = RoleId, Package = package, Confirm = true });
+
+		// Assert
+		_errors.Should().NotContain(message => message.Contains("package"), because: "a blank package asks for nothing");
+		_administration.Received(1).DeleteRole(RoleId);
+		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
 	}
 
 	[Test]

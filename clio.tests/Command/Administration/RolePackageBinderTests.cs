@@ -93,11 +93,14 @@ public sealed class RolePackageBinderTests {
 		options.Deadline.Budget.Should().Be(TimeSpan.FromSeconds(20), because: "the check fits the call's wait");
 	}
 
-	[Test]
-	[Description("A network failure while the row's columns are read is a site that could not be read, not a missing column.")]
-	public void Prepare_ShouldSayTheSiteCouldNotBeRead_WhenTheColumnReadFailsOnTheNetwork() {
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A network failure, or an answer that is no verdict, while the row's columns are read is a site that could not be read, not a missing column.")]
+	public void Prepare_ShouldSayTheSiteCouldNotBeRead_WhenTheColumnReadFailsOnTheNetwork(bool network) {
 		// Arrange
-		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(new System.Net.WebException("native-site-text"));
+		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(network
+			? new System.Net.WebException("native-site-text")
+			: new NoServiceVerdictException("native-site-text"));
 
 		// Act
 		Action act = () => Prepare();
@@ -500,7 +503,25 @@ public sealed class RolePackageBinderTests {
 		binding.ParentCheck.Should().BeSameAs(unboundParent, because: "the caller names the parent to bind first");
 		object[] call = ReceivedCallLog.CallsTo(_finder, nameof(IUnboundRoleFinder.Find)).Single();
 		((IEnumerable<Guid>)call[0]).Should().Equal([CustomParent], because: "only the parent is checked");
-		((CreatioRequestOptions)call[1]).MaxAttempts.Should().Be(1, because: "the check after the refusal has the same limit");
+		CreatioRequestOptions options = (CreatioRequestOptions)call[1];
+		options.MaxAttempts.Should().Be(1, because: "the check after the refusal has the same limit");
+		options.Deadline.Budget.Should().Be(TimeSpan.FromSeconds(20), because: "the check after the refusal has 20 s too");
+	}
+
+	[Test]
+	[Description("A binding that fails before its write, its columns unread, does not check the parent again even when the parent check was not read: the site refused nothing.")]
+	public void Bind_ShouldNotCheckTheParentAgain_WhenTheBindingFailsBeforeItsWrite() {
+		// Arrange
+		_writer.ProjectSchema(default, default).ThrowsForAnyArgs(new InvalidOperationException("native-site-text"));
+
+		// Act
+		RolePackageBinding binding = _sut.Bind(new RolePackageTarget(Package, PackageUId, "SysAdminUnit_HRUser",
+			"parent not read") { ParentId = CustomParent }, RoleId);
+
+		// Assert
+		binding.Status.Should().Be(RolePackageBindingStatus.Failed, because: "nothing was written");
+		binding.ParentCheck.Should().BeNull(because: "the parent is not what stopped the binding");
+		_finder.ReceivedCalls().Should().BeEmpty(because: "nothing is checked again");
 	}
 
 	[Test]

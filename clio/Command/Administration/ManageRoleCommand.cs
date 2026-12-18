@@ -64,7 +64,9 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 			if (options.Action is not ("list" or "memberships" or "members" or "functional-roles") && !options.Confirm) {
 				throw new ArgumentException("Mutations require --confirm.");
 			}
-			if (options.Package is not null) {
+			// A blank package on another action is ignored, as an MCP client may send one for an optional argument.
+			if (options.Package is not null
+				&& (options.Action == CreateAction || !string.IsNullOrWhiteSpace(options.Package))) {
 				if (options.Action != CreateAction) {
 					throw new ArgumentException("package (--package on the command line) applies only to create.");
 				}
@@ -151,7 +153,7 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 			string binding = $"package-name={target.PackageName}, schema-name={UnboundRoleFinder.AdminUnitSchema}, "
 				+ $"binding-name={target.BindingName} and rows={UnboundRoleText.Rows([row])} (on the command line "
 				+ "--package, --schema, --binding-name and --rows), with resolve-only first (an argument of the MCP tool)";
-			logger.WriteError(NotBound(bound, target, binding, unexpected));
+			logger.WriteError(NotBound(bound, target, parentId, binding, unexpected));
 			return 1;
 		}
 		JsonNode answer = JsonNode.Parse(role.GetRawText());
@@ -167,18 +169,19 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 	private const string CreateOnce = "Do not create it again, its id exists now.";
 
 	// What a role that is not (known to be) bound needs next. binding: the create-data-binding-db arguments that bind it.
-	private static string NotBound(RolePackageBinding bound, RolePackageTarget target, string binding, bool unexpected) {
+	private static string NotBound(RolePackageBinding bound, RolePackageTarget target, Guid parentId, string binding,
+		bool unexpected) {
 		string package = target.PackageName;
 		if (bound.Status == RolePackageBindingStatus.Unconfirmed) {
 			string unknownBecause = unexpected
-				? "binding it stopped on an unexpected error, before or during the write"
+				? "binding it stopped on an unexpected error, before, during or after the write"
 				: "the binding write got no verdict from the site, or the binding could not be read back";
 			return $"The role was created, but whether it is bound to package '{package}' is NOT known: "
 				+ $"{unknownBecause}. {CreateOnce} Read binding '{target.BindingName}' with read-data-binding-db; "
 				+ $"if it does not hold the role, bind it with create-data-binding-db with {binding}.";
 		}
 		if (bound.Status == RolePackageBindingStatus.Incomplete) {
-			return $"The role was created and binding '{target.BindingName}' of package '{package}' holds it, but the "
+			return $"The role was created and binding '{target.BindingName}' of package '{package}' was saved, but the "
 				+ $"site did not store column(s) {string.Join(", ", bound.MissingColumns)}: an install would add the "
 				+ $"role without them. {CreateOnce} Save the binding again with create-data-binding-db with {binding}, "
 				+ "then read it with read-data-binding-db.";
@@ -194,9 +197,9 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 				+ (parent.Error is null ? string.Empty : " The check did not finish, so another role may be missing too.");
 		}
 		return parent?.Error is not null
-			? $"{refused} Whether a package carries its parent could not be read, before the create or after the refusal: "
-				+ "if none does, the site refuses the new role's row until the parent is bound, so bind the parent first. "
-				+ afterwards
+			? $"{refused} Whether a package carries its parent ({parentId}) could not be read, before the create or "
+				+ "after the refusal: if none does, the site refuses the new role's row until the parent is bound, so bind "
+				+ "the parent first. " + afterwards
 			: $"{refused} Bind it with create-data-binding-db with {binding}.";
 	}
 

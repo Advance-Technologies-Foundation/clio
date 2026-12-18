@@ -127,8 +127,9 @@ internal static class UnboundRoleText {
 			"Until then the role is not created."),
 		UnboundRoleSubject.CreatedRoleParent => new Advice(
 			"Move the new role under a functional role that a package carries, or under All employees, with manage-role "
-				+ "update (parent-id).",
-			"a role belongs under a role, not under a user: move the new role with manage-role update (parent-id).",
+				+ "update (parent-id), and put that parent's id in ParentRole of the row below.",
+			"a role belongs under a role, not under a user: move the new role with manage-role update (parent-id), and put "
+				+ "that parent's id in ParentRole of the row below.",
 			null,
 			null),
 		_ => new Advice(

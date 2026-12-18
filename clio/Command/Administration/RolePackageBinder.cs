@@ -75,7 +75,8 @@ public interface IRolePackageBinder {
 	/// <see cref="UnboundRoleText.BoundColumns"/>, and reads it back: a column the site did not store answers
 	/// <see cref="RolePackageBindingStatus.Incomplete"/>. The row is matched by id, never by name, and the live row is
 	/// not written. A refused binding whose parent check was not read checks the parent again. Never throws for a
-	/// failure of the site, and puts no text of the site into the answer.
+	/// failure of the site, and records no response of the site; the reason in <see cref="RolePackageBinding.ParentCheck"/>
+	/// is the site's, for the caller to leave out.
 	/// </summary>
 	/// <param name="target">What <see cref="Prepare"/> answered.</param>
 	/// <param name="roleId">The id of the role, created by now.</param>
@@ -118,7 +119,7 @@ internal sealed class RolePackageBinder(
 		string bindingName = FreeBindingName(package, roleName, roleId);
 		try {
 			bindingWriter.ProjectSchema(UnboundRoleFinder.AdminUnitSchema, UnboundRoleText.BoundColumns);
-		} catch (InvalidOperationException ex) when (ex is not WebException) {
+		} catch (InvalidOperationException ex) when (ex is not (WebException or IServiceVerdictFailure)) {
 			throw new ArgumentException($"{UnboundRoleFinder.AdminUnitSchema} could not be read with the columns the "
 				+ $"role's row ships with ({string.Join(", ", UnboundRoleText.BoundColumns)}). Nothing was changed.", ex);
 		}
@@ -175,8 +176,7 @@ internal sealed class RolePackageBinder(
 	private static IReadOnlyList<string> InOwnWords(IEnumerable<string> warnings, RolePackageTarget target) =>
 		warnings.Select(warning => warning.Contains(PackageDataBindingWriter.EnvironmentSaveWarning, StringComparison.Ordinal)
 				? $"The site saved binding '{target.BindingName}' with a warning of its own, which manage-role does not "
-					+ "show (the site warns so when another package binds the same row). Read the binding with "
-					+ "read-data-binding-db."
+					+ "show. Read the binding with read-data-binding-db."
 				: warning)
 			.ToArray();
 

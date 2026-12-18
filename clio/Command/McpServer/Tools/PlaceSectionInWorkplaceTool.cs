@@ -173,7 +173,7 @@ public sealed record PlaceSectionInWorkplaceArgs(
 	string ClientType = null,
 
 	[property: JsonPropertyName("roles")]
-	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role. A role that no package carries is refused before any write")]
+	[property: Description("SysAdminUnit names or ids that see the workplace; default none. A name must match exactly one role. A role that no package carries is refused before any write when the role check can be read")]
 	IReadOnlyList<string> Roles = null,
 
 	[property: JsonPropertyName("remove-from-my-applications")]
