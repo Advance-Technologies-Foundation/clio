@@ -187,7 +187,66 @@ public sealed class SchemaSyncTool(
 			SchemaSyncBatchTurnKind.JoinRun => await JoinRun(args, turn, cancellationToken).ConfigureAwait(false),
 			SchemaSyncBatchTurnKind.WaitForOtherProcess => await WaitForOtherProcess(args, turn, cancellationToken)
 				.ConfigureAwait(false),
-			_ => Answer(args, turn)
+			_ => await AnswerStoredResult(args, turn, server, requestContext, cancellationToken).ConfigureAwait(false)
+		};
+	}
+
+	// The same batch sent again after its run ended: the stored result is answered and nothing is applied again. When
+	// that result's OData model was not confirmed, the OData check runs once more for what it left open (APD-20112):
+	// one read, and one more rebuild request while the model is still stale. That is the recovery its warning names,
+	// so a stored result must not answer the same stale warning to every repeat.
+	private async Task<SchemaSyncResponse> AnswerStoredResult(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		global::ModelContextProtocol.Server.McpServer server, RequestContext<CallToolRequestParams> requestContext,
+		CancellationToken cancellationToken) {
+		SchemaSyncResponse stored = Answer(args, turn);
+		IReadOnlyList<ODataModelExpectation> recheck = turn.Kind == SchemaSyncBatchTurnKind.Result
+			? SchemaSyncODataExpectations.ToRecheck(stored.ODataModel)
+			: [];
+		if (recheck.Count == 0) {
+			return stored;
+		}
+		try {
+			return await RunWithDeadline(args, server, requestContext,
+				reportStage => RecheckStoredODataModel(args.EnvironmentName, stored, recheck, reportStage,
+					cancellationToken), cancellationToken).ConfigureAwait(false);
+		}
+		catch (McpResponseDeadlineExceededException) {
+			// The read waits behind another call to this environment or the site is slow: the stored answer still says
+			// truthfully that the model is not confirmed, and the next repeat reads again.
+			return stored;
+		}
+	}
+
+	// Reads OData once more, under the tenant lock like the batch's own check, for a stored result's open entities.
+	private SchemaSyncResponse RecheckStoredODataModel(string environmentName, SchemaSyncResponse stored,
+		IReadOnlyList<ODataModelExpectation> recheck, Action<string> reportStage, CancellationToken cancellationToken) {
+		string tenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = environmentName });
+		ODataModelFreshness? freshness;
+		lock (McpToolExecutionLock.GetLock(tenantKey)) {
+			McpToolExecutionLock.MarkInUse(tenantKey);
+			try {
+				freshness = RunODataModelCheck(environmentName, recheck, ODataModelCheckMode.SingleRound, reportStage,
+					cancellationToken);
+			}
+			finally {
+				McpToolExecutionLock.MarkAvailable(tenantKey);
+			}
+		}
+		if (freshness is null) {
+			return stored;
+		}
+		SchemaSyncODataModel storedModel = stored.ODataModel!;
+		(SchemaSyncODataModel? model, IReadOnlyList<string>? warnings) = DescribeODataCheck(recheck, freshness,
+			storedModel.Unverified ?? [], storedModel.Checked);
+		return new SchemaSyncResponse {
+			Success = stored.Success,
+			Results = stored.Results,
+			ResumePlan = stored.ResumePlan,
+			DataForge = stored.DataForge,
+			ODataModel = model,
+			Warnings = warnings,
+			EarlierRun = stored.EarlierRun + " Its OData model was not confirmed, so this call read OData once more: "
+				+ "odata-model and warnings are from that read."
 		};
 	}
 
@@ -486,25 +545,39 @@ public sealed class SchemaSyncTool(
 				: (SchemaSyncODataExpectations.ToModel(expectations, nothingProbed, unverified), null);
 		}
 		ODataModelCheckMode mode = batch.ChangedModel ? ODataModelCheckMode.Poll : ODataModelCheckMode.SingleRound;
-		ODataModelFreshness? freshness;
+		ODataModelFreshness? freshness = RunODataModelCheck(environmentName, expectations, mode, reportStage,
+			cancellationToken);
+		return freshness is null
+			? (null, null)
+			: DescribeODataCheck(expectations, freshness, unverified, checkedEntities: null);
+	}
+
+	// Runs the OData model check; null when no check is registered. A fault counts as unreachable, never as a failure
+	// of the schema operations, which are already saved and published.
+	private ODataModelFreshness? RunODataModelCheck(string environmentName,
+		IReadOnlyList<ODataModelExpectation> expectations, ODataModelCheckMode mode, Action<string> reportStage,
+		CancellationToken cancellationToken) {
 		try {
 			IODataModelFreshnessCheck check = commandResolver.Resolve<IODataModelFreshnessCheck>(
 				new EnvironmentOptions { Environment = environmentName });
-			freshness = check?.WaitUntilFresh(expectations, mode, reportStage, cancellationToken);
+			return check?.WaitUntilFresh(expectations, mode, reportStage, cancellationToken);
 		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
 			throw;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			logger.WriteWarning($"The OData model check could not run: {SensitiveErrorTextRedactor.Redact(ex.Message)}");
-			freshness = new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode);
+			return new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode);
 		}
-		if (freshness is null) {
-			return (null, null);
-		}
+	}
+
+	// The odata-model member and the top-level warnings of a finished check.
+	private static (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) DescribeODataCheck(
+		IReadOnlyList<ODataModelExpectation> expectations, ODataModelFreshness freshness,
+		IReadOnlyList<SchemaSyncODataEntity> unverified, IReadOnlyList<string>? checkedEntities) {
 		List<string> warnings = [
 			.. freshness.NotConfirmed.Select(e => SchemaSyncODataExpectations.BuildNotConfirmedWarning(e, freshness)),
 			.. freshness.Unreachable.Select(SchemaSyncODataExpectations.BuildUnreachableWarning)
 		];
-		return (SchemaSyncODataExpectations.ToModel(expectations, freshness, unverified),
+		return (SchemaSyncODataExpectations.ToModel(expectations, freshness, unverified, checkedEntities),
 			warnings.Count == 0 ? null : warnings);
 	}
 

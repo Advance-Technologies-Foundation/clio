@@ -279,9 +279,9 @@ internal static class SchemaSyncODataExpectations {
 		}
 		return $"the OData model of {expectation.EntityName} is not confirmed; OData reads of the new columns may fail "
 			+ $"until it is rebuilt (columns: {columns}). {what} The schema change itself is saved and published. "
-			+ "To rebuild: submit this sync-schemas batch again in a minute (its schema operations replay as "
-			+ "already-satisfied; it reads OData once and requests one more OData rebuild while the model is stale), "
-			+ "or, with the user's OK, run compile-creatio (a full configuration build).";
+			+ "To rebuild: submit this sync-schemas batch again in a minute, unchanged and without run-again (its "
+			+ "schema operations are not applied again; it reads OData once and requests one more OData rebuild while "
+			+ "the model is stale), or, with the user's OK, run compile-creatio (a full configuration build).";
 	}
 
 	/// <summary>The top-level warning for one entity whose OData read could not run.</summary>
@@ -293,11 +293,17 @@ internal static class SchemaSyncODataExpectations {
 		+ $"example with odata-read on {expectation.EntityName}.";
 
 	/// <summary>Builds the <c>odata-model</c> member from a finished check.</summary>
+	/// <param name="checkedExpectations">What the check read.</param>
+	/// <param name="freshness">What the check found.</param>
+	/// <param name="unverified">The same-name changes a read cannot confirm.</param>
+	/// <param name="checkedEntities">The entities the reply names as checked; by default those of
+	/// <paramref name="checkedExpectations"/>. A stored result read again keeps the entities its batch checked.</param>
 	internal static SchemaSyncODataModel ToModel(IReadOnlyList<ODataModelExpectation> checkedExpectations,
-		ODataModelFreshness freshness, IReadOnlyList<SchemaSyncODataEntity> unverified) =>
+		ODataModelFreshness freshness, IReadOnlyList<SchemaSyncODataEntity> unverified,
+		IReadOnlyList<string>? checkedEntities = null) =>
 		new() {
 			Confirmed = freshness.Confirmed && unverified.Count == 0,
-			Checked = [.. checkedExpectations.Select(e => e.EntityName)],
+			Checked = checkedEntities ?? [.. checkedExpectations.Select(e => e.EntityName)],
 			NotConfirmed = freshness.NotConfirmed.Count == 0
 				? null
 				: [.. freshness.NotConfirmed.Select(e => new SchemaSyncODataEntity(e.EntityName, e.Properties))],
@@ -313,6 +319,26 @@ internal static class SchemaSyncODataExpectations {
 			RebuildReRequested = freshness.RebuildReRequested,
 			WaitedSeconds = (int)Math.Round(freshness.Waited.TotalSeconds)
 		};
+
+	/// <summary>
+	/// What a stored <c>sync-schemas</c> result asks to read again when the same batch is sent again (APD-20112): the
+	/// entities, with their columns, that its check did not confirm or could not run. A stored result is answered
+	/// instead of running the batch, so without this read the warning's own recovery - submit the batch again - would
+	/// answer the same stale warning forever. The names are validated again: the record is read back from a file, and
+	/// an entity with a name that is not an identifier is left out rather than put into the probe URL.
+	/// </summary>
+	/// <param name="stored">The stored result's <c>odata-model</c>; may be null.</param>
+	/// <returns>The expectations to read again; empty when the stored check confirmed everything it could.</returns>
+	internal static IReadOnlyList<ODataModelExpectation> ToRecheck(SchemaSyncODataModel? stored) {
+		if (stored is null) {
+			return [];
+		}
+		return [
+			.. (stored.NotConfirmed ?? []).Concat(stored.Unreachable ?? [])
+				.Where(entity => IsIdentifier(entity.Entity) && (entity.Columns ?? []).All(IsIdentifier))
+				.Select(entity => new ODataModelExpectation(entity.Entity, entity.Columns ?? []))
+		];
+	}
 
 	private static bool IsIdentifier(string name) => ODataModelFreshnessCheck.IsIdentifier(name);
 }
