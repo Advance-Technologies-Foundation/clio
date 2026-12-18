@@ -80,21 +80,24 @@ public sealed class SubAgentReader(
 		// The virtual entity returns no parameter rows unless the read filters by the Sub-agent.
 		List<JsonObject> parameters = SelectIntentRows(reader, "CopilotIntentParameter", ParameterColumns,
 			new Dictionary<string, string> { ["[CopilotIntent:Id:Intent].Id"] = root.UId.ToString() }).ToList();
-		bool writable = IsWritable(root, editability.ReadSystemMaintainer());
+		(string systemMaintainer, string maintainerFailure) = editability.TryReadSystemMaintainer();
+		bool writable = maintainerFailure is null && IsWritable(root, systemMaintainer);
 		List<SubAgentPackageRef> replacements = rows
 			.Where(row => IsIntent(row) && row.ExtendParent)
 			.Select(row => new SubAgentPackageRef(row.UId.ToString(), row.PackageName))
 			.ToList();
 		var notices = new List<string>();
-		if (!writable) {
-			notices.Add($"'{root.Name}' is in the Creatio-maintained package '{root.PackageName}': modify-sub-agent "
-				+ "changes it through a replacement in a writable package-name.");
+		if (maintainerFailure is not null) {
+			notices.Add(WritableUnknown(maintainerFailure));
+		} else if (!writable) {
+			notices.Add($"'{root.Name}' is in {SubAgentPackages.ReadOnlyPackage(root.PackageName, root.PackageMaintainer)}: "
+				+ "modify-sub-agent changes it through a replacement in a writable package-name.");
 		}
 		if (replacements.Count > 0) {
 			notices.Add($"'{root.Name}' is replaced in "
 				+ string.Join(", ", replacements.Select(item => $"'{item.Package}'"))
 				+ ": the caption, status, description, prompt, inputs and outputs shown are those in effect, the "
-				+ "replacement's, not the product package's; uid and package are the product Sub-agent's. Every process "
+				+ "replacement's, not the original's; uid and package are the original Sub-agent's. Every process "
 				+ "that calls it runs the replacement.");
 		}
 		ListCallers(root, replacements, callerScanBudget, notices, out IReadOnlyList<SubAgentCaller> callers);
@@ -180,7 +183,7 @@ public sealed class SubAgentReader(
 			.ToLookup(row => row.Name, row => row.PackageName, StringComparer.OrdinalIgnoreCase);
 		Dictionary<string, Dictionary<string, List<string>>> captions =
 			search is null ? null : ReadCaptions(reader);
-		string systemMaintainer = editability.ReadSystemMaintainer();
+		(string systemMaintainer, string maintainerFailure) = editability.TryReadSystemMaintainer();
 		var found = new List<(JsonObject Intent, SubAgentSummary Summary)>();
 		foreach (JsonObject intent in SelectIntentRows(reader, "CopilotIntent", IntentColumns, null).Where(IsWorkflows)) {
 			string code = DataServiceRow.Text(intent, "Code");
@@ -191,10 +194,14 @@ public sealed class SubAgentReader(
 			List<string> replaced = replacedIn[code].Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 			string caption = DataServiceRow.Text(intent, "Name");
 			if (InPackage(package, root, replaced) && MatchesSearch(search, code, caption, captions)) {
-				found.Add((intent, Summarize(intent, code, caption, root, replaced, systemMaintainer)));
+				found.Add((intent, Summarize(intent, code, caption, root, replaced, systemMaintainer,
+					maintainerFailure is null)));
 			}
 		}
 		var notices = new List<string>();
+		if (maintainerFailure is not null && found.Count > 0) {
+			notices.Add(WritableUnknown(maintainerFailure));
+		}
 		List<SubAgentSummary> listed = WithParameters(
 			[.. found.OrderBy(item => item.Summary.Code, StringComparer.OrdinalIgnoreCase)], notices);
 		return new SubAgentReadResult(true, SubAgents: listed, Notices: notices.Count > 0 ? notices : null);
@@ -240,8 +247,8 @@ public sealed class SubAgentReader(
 	}
 
 	private SubAgentSummary Summarize(JsonObject intent, string code, string caption, SchemaRow root,
-		List<string> replaced, string systemMaintainer) {
-		bool writable = root is not null && IsWritable(root, systemMaintainer);
+		List<string> replaced, string systemMaintainer, bool maintainerKnown) {
+		bool writable = maintainerKnown && root is not null && IsWritable(root, systemMaintainer);
 		return new SubAgentSummary(code, caption, StatusName(intent), root?.PackageName, writable,
 			DataServiceRow.Text(intent, DescriptionColumn), replaced.Count > 0 ? replaced : null);
 	}
@@ -268,6 +275,14 @@ public sealed class SubAgentReader(
 		}
 		return texts.Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
 	}
+
+	/// <summary>
+	/// Why writable reads false for every Sub-agent shown: the package check could not run, which a user who may read
+	/// Sub-agents but not the Maintainer setting meets.
+	/// </summary>
+	private static string WritableUnknown(string failure) =>
+		$"Whether a Sub-agent can be changed in place could not be checked, so writable reads false for the Sub-agents "
+		+ $"and their callers: {failure}. {SubAgentPackages.UncheckedAdvice}.";
 
 	private bool IsWritable(SchemaRow row, string systemMaintainer) =>
 		editability.Evaluate(row.PackageName, row.PackageMaintainer,

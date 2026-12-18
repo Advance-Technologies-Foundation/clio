@@ -221,6 +221,24 @@ public sealed class SubAgentCallerFinderTests {
 	}
 
 	[Test]
+	[Description("A user who may not read the Maintainer setting still gets the callers, each read as not writable.")]
+	public void FindCallers_Should_List_Callers_When_The_Maintainer_Setting_Cannot_Be_Read() {
+		// Arrange
+		Guid process = Guid.NewGuid();
+		GivenProcesses(ProcessRow(process, "UsrCaller", "c"));
+		GivenMetadata(process, "c", Metadata(("Ai", SubAgentUId)));
+		_editability.ReadSystemMaintainer()
+			.Returns(_ => throw new InvalidOperationException("Current user does not have permissions for the \"SysSettingsValue\" object"));
+
+		// Act
+		IReadOnlyList<SubAgentCaller> callers = _sut.FindCallers([SubAgentUId]);
+
+		// Assert
+		callers.Should().ContainSingle(because: "the scan does not need the Maintainer setting")
+			.Which.Writable.Should().BeFalse(because: "a package that cannot be checked is not reported as writable");
+	}
+
+	[Test]
 	[Description("The cache round-trips through one file per environment, and a corrupt file reads as empty.")]
 	public void Cache_Should_Round_Trip_And_Ignore_A_Corrupt_File() {
 		// Arrange

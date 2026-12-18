@@ -143,18 +143,35 @@ public sealed class ManagerMapResolveDataIdTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("ResolveDataId maps intermediate catch/throw event prefixes to the corresponding intermediate EventType.")]
+	[Description("ResolveDataId maps every intermediate event data-id and build token to its exact intermediate EventType: the five buildable kinds by an exact arm, in both spellings, and the remaining catch/throw ids (the throw signal's SDK palette id, any other catch id) by the coarse prefix arms.")]
 	[TestCase("intermediateCatchEventSignal", ManagerMap.EventType.IntermediateCatchSignalEvent)]
-	[TestCase("intermediateCatchEventTimer", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("signalWait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("signalwait", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	[TestCase("intermediateCatchEventTimer", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("timerWait", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("timerwait", ManagerMap.EventType.IntermediateCatchTimerEvent)]
+	[TestCase("intermediateCatchEventMessage", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("messageWait", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("messagewait", ManagerMap.EventType.IntermediateCatchMessageEvent)]
+	[TestCase("intermediateThrowEventSignal", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("signalThrow", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("signalthrow", ManagerMap.EventType.IntermediateThrowSignalEvent)]
+	[TestCase("intermediateThrowEventMessage", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	[TestCase("messageThrow", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	[TestCase("messagethrow", ManagerMap.EventType.IntermediateThrowMessageEvent)]
+	// The throw signal's SDK palette id carries no kind suffix and stays on the prefix arm.
 	[TestCase("intermediateThrowEvent", ManagerMap.EventType.IntermediateThrowSignalEvent)]
-	[TestCase("intermediateThrowEventMessage", ManagerMap.EventType.IntermediateThrowSignalEvent)]
-	public void ResolveDataId_ShouldReturnIntermediateEventType_WhenIntermediatePrefix(string dataId, ManagerMap.EventType expected) {
+	// Any other id with the catch prefix (a variant the builder never builds) still falls to the prefix arm.
+	[TestCase("intermediateCatchEventOther", ManagerMap.EventType.IntermediateCatchSignalEvent)]
+	public void ResolveDataId_ShouldReturnTheExactIntermediateEventType(string dataId, ManagerMap.EventType expected) {
 		// Act
 		ManagerMap.EventType actual = ManagerMap.ResolveDataId(dataId);
 
 		// Assert
 		actual.Should().Be(expected,
-			because: "intermediate catch/throw prefixes must classify as an intermediate EventType for rule R10");
+			because: "an intermediate token or data-id must classify as its exact intermediate EventType, so a catch timer is never read as a catch signal");
+		ManagerMap.ResolveRole(actual).Should().Be(ManagerMap.ProcessElementRole.Intermediate,
+			because: "every intermediate kind keeps the Intermediate role that rule R10 and the reachability rules read");
 	}
 
 	[Test]
