@@ -349,7 +349,35 @@ internal static class PageBodyMerger {
 			return body;
 		}
 		string result = ReplaceImportSection(body, "SCHEMA_DEPS", mergedDeps);
-		return mergedArgs is null ? result : ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
+		if (mergedArgs is null) {
+			return result;
+		}
+		result = ReplaceImportSection(result, "SCHEMA_ARGS", mergedArgs);
+		EnsureNewArgumentsParse(body, result);
+		return result;
+	}
+
+	/// <summary>
+	/// Refuses a merge whose new factory arguments break a stored body that parsed before, most often because the
+	/// factory already declares a variable with an import alias the fragment adds.
+	/// </summary>
+	private static void EnsureNewArgumentsParse(string bodyBefore, string bodyAfter) {
+		if (TryParse(bodyBefore, out _) && !TryParse(bodyAfter, out string error)) {
+			throw new PageModuleImportException(
+				$"The imports of the append fragment would make the page invalid JavaScript ({error}). "
+				+ "Import the module under an alias the page does not already declare.");
+		}
+	}
+
+	private static bool TryParse(string body, out string error) {
+		try {
+			new Parser().ParseScript(body);
+			error = null;
+			return true;
+		} catch (SyntaxErrorException exception) {
+			error = exception.Description;
+			return false;
+		}
 	}
 
 	private const string UnreadableFactoryParametersMessage =

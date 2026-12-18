@@ -495,6 +495,26 @@ public sealed class PageUpdateCommandDryRunProjectionTests {
 		AssertNothingWasSaved();
 	}
 
+	[TestCase(false)]
+	[TestCase(true)]
+	[Description("An append whose import alias the stored factory already declares fails without saving.")]
+	public void TryUpdatePage_ShouldFailWithoutSaving_WhenTheImportAliasIsAlreadyDeclaredInThePageFactory(bool dryRun) {
+		// Arrange
+		StubCurrentBody(WebBody("[]").Replace(" { return { ", " { const sdk = 1; return { "));
+
+		// Act
+		bool result = _command.TryUpdatePage(
+			new PageUpdateOptions {
+				SchemaName = SchemaName, Body = WebBodyWithImport("sdk"), Mode = "append", DryRun = dryRun
+			},
+			out PageUpdateResponse response);
+
+		// Assert
+		result.Should().BeFalse(because: "the merged page would declare sdk twice and fail to load");
+		response.Error.Should().Contain("'sdk'", because: "the caller must see which alias to change");
+		AssertNothingWasSaved();
+	}
+
 	[Test]
 	[Description("An append dry run reports the SAVE's caption gate, on the same body, as a warning rather than a refusal.")]
 	public void TryUpdatePage_ShouldReportTheSaveCaptionGateAsAWarning_WhenAppendDryRun() {

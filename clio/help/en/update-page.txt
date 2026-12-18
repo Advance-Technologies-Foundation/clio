@@ -334,6 +334,7 @@ DESCRIPTION
     SCHEMA_DEPS and SCHEMA_ARGS merge as a union by module name: a module
     the page does not import is added with its matching argument. The append
     is rejected when one module gets two aliases, one alias names two modules,
+    the page factory already declares an alias,
     or the imports cannot be read, for example because one of their markers
     has no pair or the define() factory is not written inline. A fragment with only imports is rejected as empty.
     Preserved is not the same as applied, and this is not specific to append - it

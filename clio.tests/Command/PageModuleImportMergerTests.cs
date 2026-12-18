@@ -244,6 +244,20 @@ public sealed class PageModuleImportMergerTests {
 	}
 
 	[Test]
+	[Description("An import alias that the stored factory already declares is refused instead of saving a page that does not parse")]
+	public void Merge_ShouldRefuse_WhenTheImportAliasIsAlreadyDeclaredInThePageFactory() {
+		// Arrange
+		string page = Body("[]", Args("()")).Replace(" { return { ", " { const sdk = 1; return { ");
+
+		// Act
+		Action act = () => PageBodyMerger.Merge(page, Fragment(SdkDeps, "(sdk)"));
+
+		// Assert
+		act.Should().Throw<PageModuleImportException>(because: "the merged factory would declare sdk twice")
+			.WithMessage("*sdk*already been declared*alias*", because: "the caller needs the conflicting name to pick another alias");
+	}
+
+	[Test]
 	[Description("A fragment with only one SCHEMA_DEPS marker is refused instead of losing the module")]
 	public void Merge_ShouldRefuse_WhenTheFragmentDependencyMarkerHasNoPair() {
 		// Arrange
