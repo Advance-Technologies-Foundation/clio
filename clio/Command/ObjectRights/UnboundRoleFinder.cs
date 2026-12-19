@@ -70,6 +70,15 @@ internal sealed class UnboundRoleFinder(
 
 	internal const string AdminUnitSchema = "SysAdminUnit";
 
+	/// <summary>
+	/// The limit of a check made before a write that has no call budget of its own: one attempt, 20 s in all. The
+	/// check reads the role bindings one by one, and a call that runs past an MCP client's wait is retried by it.
+	/// </summary>
+	/// <returns>New options each time, so the deadline starts with the check.</returns>
+	internal static CreatioRequestOptions BeforeWriteCheckOptions() => new() {
+		MaxAttempts = 1, Deadline = new RequestDeadline(TimeSpan.FromSeconds(20))
+	};
+
 	// The roles every site has and the base package carries: asking about them would cost reads for nothing.
 	private static readonly HashSet<Guid> SeededRoles = [
 		SysAdminUnitIds.AllEmployees, SysAdminUnitIds.AllPortalUsers, SysAdminUnitIds.SystemAdministrators

@@ -47,7 +47,7 @@ public sealed class ObjectRightsToolResponse {
 	/// <summary>set-object-rights only: the roles that keep the rows out of the package.</summary>
 	[JsonPropertyName("unbound-roles")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("set-object-rights only. The roles no package carries, a parent before its children: in a failed binding the cause, in a preview what would make the binding fail. An empty list: none is missing. A list can be incomplete when a role or a parent could not be read, and it is absent when nothing is known (not checked, or not read); output or error then says so.")]
+	[Description("set-object-rights only. The roles no package carries, a parent before its children: in a refusal or a failed binding the cause, in a preview what would make the binding fail. An empty list: none is missing. A list can be incomplete when a role or a parent could not be read, and it is absent when nothing is known (not checked, or not read); output or error then says so.")]
 	public IReadOnlyList<ObjectRightsUnboundRole>? UnboundRoles { get; init; }
 
 	/// <summary>The same response with what a set-object-rights call did on the site and to the package.</summary>
