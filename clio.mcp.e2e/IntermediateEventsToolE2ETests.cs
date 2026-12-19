@@ -54,6 +54,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	/// whose user culture is not English.
 	/// </summary>
 	private const string CompletedStatusValue = "2";
+	private const string CancelledStatusValue = "4";
 
 	#region Methods: Tests - create and describe
 
@@ -139,7 +140,7 @@ public sealed class IntermediateEventsToolE2ETests {
 	}
 
 	[Test]
-	[Description("TC-I-03: A create builds Start -> signalThrow -> End with a name unique to the run; the build warns that the signal reaches the whole environment, naming it, and describe reads the name back.")]
+	[Description("TC-I-03: A create confirmed with confirm-signal-throw builds Start -> signalThrow -> End with a name unique to the run; the build warns that the signal reaches the whole environment, naming it, and describe reads the name back.")]
 	[AllureTag(CreateToolName)]
 	[AllureName("create-business-process builds a signal throw and warns that it reaches the whole environment")]
 	[AllureDescription("Builds a signalThrow, checks the environment-wide notice and the described name.")]
@@ -154,10 +155,11 @@ public sealed class IntermediateEventsToolE2ETests {
 				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]);
 
 			// Act
-			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor);
+			CallToolResult callResult = await CreateAsync(context, created, processName, descriptor,
+				confirmSignalThrow: true);
 
 			// Assert
-			ShouldHaveBuilt(callResult, "a signal throw with a unique name is an ordinary create");
+			ShouldHaveBuilt(callResult, "a confirmed signal throw with a unique name is an ordinary create");
 			WarningText(callResult).Should().Contain("to the whole environment",
 				because: "a thrown signal reaches every process listening for it, so the build says so");
 			WarningText(callResult).Should().Contain(signalName, because: "the notice names the signal");
@@ -631,7 +633,7 @@ public sealed class IntermediateEventsToolE2ETests {
 				"the process that waits for the signal");
 			await ArrangeProcessAsync(context, created, throwerName, LinearDescriptor(throwerName, "[]",
 				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]),
-				"the process that throws the signal");
+				"the process that throws the signal", confirmSignalThrow: true);
 			RunProcessEnvelope waiting = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, waiterName,
 				() => RunAsync(context, waiterName, waitTimeout: 0, wait: false));
 			waiting.Status.Should().Be("running", because: "the waiter parks on its signal (run error: {0})", waiting.Error);
@@ -682,6 +684,487 @@ public sealed class IntermediateEventsToolE2ETests {
 		}
 	}
 
+	[Test]
+	[Description("TC-I-14: Run time: the terminate-shaped message hand-over - a parallel split whose first branch throws message X and then reaches its own end (a terminate), and whose second branch waits for X and then runs a visible step - runs to Completed, but the step after the wait never runs: the terminate ends the whole run first. The split's completed row is the positive control that the run's elements are logged (the platform logs no row for a message throw or wait). Pins the platform behaviour the guide warns about, and the build's warning for this shape: a terminate end before any parallel join, which ends the WHOLE run, naming the throw and the wait. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process: a terminate after a message throw ends the run before the waiting branch's step")]
+	[AllureDescription("Runs a throw that ends in a terminate beside a wait followed by a step, and checks the step never ran.")]
+	public async Task RunProcess_Should_EndTheRunBeforeTheWaitingBranchsStep_WhenTheThrowReachesATerminate() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the terminate-shaped message hand-over run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunTerminate");
+			string processName = NewProcessName("RunHandOverEnd");
+			CallToolResult built = await CreateAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: false));
+			ShouldHaveBuilt(built, "the process whose throw branch ends in a terminate is an arrange step, so every "
+				+ "assertion below is about the wrong failure if it was not built");
+			string buildWarnings = WarningText(built);
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string splitUId = Text(Element(graph, "Split1"), "uid")!;
+			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+			IReadOnlyList<string> splitRows = await ElementLogStatusesAsync(context, run.ProcessId!, splitUId);
+			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the terminate after the throw ends the run, and the platform reports that as Completed with no "
+					+ "error (run error: {0}, waiting on: {1})", run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			splitRows.Should().Contain(CompletedStatusValue,
+				because: "the split started both branches, which also shows this run's elements are logged, so a missing "
+					+ "row below means the step did not run (a message throw or wait is never logged, so neither can be "
+					+ "the control)");
+			followUpRows.Should().BeEmpty(
+				because: "the terminate ends the whole run before the waiting branch reaches its step - the silent loss "
+					+ "the guide warns about");
+			buildWarnings.Should().Contain("a terminate end, before any parallel join",
+					because: "the build warns about the shape whose waiting branch the run never finishes")
+				.And.Contain("ends the WHOLE run", because: "the warning says what the terminate does")
+				.And.Contain("Throw1", because: "the warning names the throw")
+				.And.Contain("Wait1", because: "the warning names the wait whose branch is lost");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-15: Run time: the same message hand-over with the throw's branch led into a parallel join instead of a terminate runs to Completed, and both the throw and the step after the wait ran: the join is the shape that keeps the waiting branch's work, and its build draws no terminate warning. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process: a message hand-over joined before the end runs both branches")]
+	[AllureDescription("Runs a throw and a wait followed by a step, both led into a parallel join, and checks both ran.")]
+	public async Task RunProcess_Should_RunBothBranchesOfTheMessageHandOver_WhenTheyMeetInAJoin() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the joined message hand-over run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string messageName = NewSignalName("RunJoin");
+			string processName = NewProcessName("RunHandOverJoin");
+			CallToolResult built = await CreateAsync(context, created, processName,
+				MessageHandOverDescriptor(processName, messageName, joined: true));
+			ShouldHaveBuilt(built, "the process whose branches meet in a parallel join is an arrange step, so every "
+				+ "assertion below is about the wrong failure if it was not built");
+			string buildWarnings = WarningText(built);
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
+			string followUpUId = Text(Element(graph, "FollowUp1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 60));
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
+			IReadOnlyList<string> followUpRows = await ElementLogStatusesAsync(context, run.ProcessId!, followUpUId);
+
+			// Assert
+			run.Status.Should().Be("completed",
+				because: "the throw releases the wait and both branches reach the join (run error: {0}, waiting on: {1})",
+				run.Error, JsonSerializer.Serialize(run.WaitingOn));
+			joinRows.Should().Contain(CompletedStatusValue,
+				because: "the join completed, so the throw's branch reached it (a message throw is never logged itself)");
+			followUpRows.Should().Contain(CompletedStatusValue,
+				because: "with a join instead of a terminate the waiting branch runs its step after the message comes");
+			buildWarnings.Should().NotContain("before any parallel join",
+				because: "a throw that reaches a join is the safe shape and draws no terminate warning");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-16: Run time: a run parked on a message wait that no throw releases answers `running` with that wait in waitingOn, typed as a message wait, although the platform logs no row for a message wait (nor for the start event before it). Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process names the message wait a parked run waits on")]
+	[AllureDescription("Parks a run on a lone message wait and checks waitingOn names it.")]
+	public async Task RunProcess_Should_NameTheMessageWait_ARunIsParkedOn() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the parked message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunParkedMessage");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Parked")}}" }"""))]),
+				"the process that waits for a message nobody throws");
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "nothing throws the message, so the run stays parked (run error: {0})", run.Error);
+			JsonSerializer.Serialize(run.WaitingOn).Should().Contain("Wait1",
+					because: "waitingOn names the message wait the run is parked on")
+				.And.Contain("ProcessSchemaIntermediateCatchMessageEvent",
+					because: "the wait is typed as the schema element the log would carry");
+			string.Join("\n", run.Warnings ?? []).Should().Contain("A message wait never ends by itself",
+				because: "unlike a timer, the wait is released only by a throw in the same run");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws never ends, so the test cancels it");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-19: Run time: a run parked on a message wait that leads straight into a parallel join, which the other branch's step has already reached, names the wait in waitingOn: a parallel join writes no log row until every branch into it has arrived, so the empty join shows the run has not gone past the wait, and no 'may be parked' warning is drawn. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process names a message wait that leads into a join the other branch reached")]
+	[AllureDescription("Parks a run on a message wait that leads into a join the other branch reached, and checks waitingOn names it.")]
+	public async Task RunProcess_Should_NameTheMessageWait_WhenItLeadsIntoAJoinTheOtherBranchReached() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the message wait before a join run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunWaitBeforeJoin");
+			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Join")}}" }""");
+			await ArrangeProcessAsync(context, created, processName, $$"""
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				  "parameters": [ { "name": "Stepped", "type": "Integer", "direction": "Variable", "value": "0" } ],
+				  "elements": [
+				    { "name": "Start1", "type": "startEvent" },
+				    { "name": "Split1", "type": "parallelGateway" },
+				    {{waitJson}},
+				    { "name": "Step1", "type": "formulaTask", "formula": { "body": "1", "resultProcessParameter": "Stepped" } },
+				    { "name": "Join1", "type": "parallelGateway" },
+				    { "name": "End1", "type": "endEvent" } ],
+				  "flows": [
+				    { "source": "Start1", "target": "Split1" },
+				    { "source": "Split1", "target": "Wait1" },
+				    { "source": "Split1", "target": "Step1" },
+				    { "source": "Wait1", "target": "Join1" },
+				    { "source": "Step1", "target": "Join1" },
+				    { "source": "Join1", "target": "End1" } ] }
+				""", "the process whose message wait, never released, leads into the join the other branch reaches");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string stepUId = Text(Element(graph, "Step1"), "uid")!;
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
+			IReadOnlyList<string> stepRows = await ElementLogStatusesAsync(context, run.ProcessId!, stepUId);
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "nothing throws the message, so the run stays parked (run error: {0})", run.Error);
+			stepRows.Should().Contain(CompletedStatusValue,
+				because: "the positive control: the other branch ran its step and went on to the join");
+			joinRows.Should().BeEmpty(
+				because: "a parallel join writes no row until every branch into it has arrived, the wait's included");
+			JsonSerializer.Serialize(run.WaitingOn).Should().Contain("Wait1",
+					because: "the empty join shows the run has not gone past the wait")
+				.And.Contain("ProcessSchemaIntermediateCatchMessageEvent",
+					because: "the wait is typed as the schema element the log would carry");
+			string.Join("\n", run.Warnings ?? []).Should().NotContain("may also be parked on the message wait",
+				because: "a join is not a way out the other branch can pass alone, so the wait is certain, not possible");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws never ends, so the test cancels it");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-20: Run time: a run parked on a message wait whose way out is a plain step that the other branch also flows into, and has already passed, is not named in waitingOn: that step's log row may be the other branch's, so the log cannot show whether the run went past the wait. run-process names the wait in a warning as one the run may be parked on; the run itself is parked on a timer after the step. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process says a parked run may be waiting on a message wait whose way out another branch passes")]
+	[AllureDescription("Parks a run on a message wait whose next step the other branch passed, and checks the warning.")]
+	public async Task RunProcess_Should_WarnOfAPossibleMessageWait_WhenItsWayOutIsAStepAnotherBranchPasses() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the shared way-out message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunSharedWayOut");
+			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{NewSignalName("Shared")}}" }""");
+			string timerJson = EventElementJson("Timer1", "timerWait", """{ "value": 1, "unit": "days" }""");
+			await ArrangeProcessAsync(context, created, processName, $$"""
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				  "parameters": [ { "name": "Stepped", "type": "Integer", "direction": "Variable", "value": "0" } ],
+				  "elements": [
+				    { "name": "Start1", "type": "startEvent" },
+				    { "name": "Split1", "type": "parallelGateway" },
+				    {{waitJson}},
+				    { "name": "Step1", "type": "formulaTask", "formula": { "body": "1", "resultProcessParameter": "Stepped" } },
+				    { "name": "Step2", "type": "formulaTask", "formula": { "body": "2", "resultProcessParameter": "Stepped" } },
+				    {{timerJson}},
+				    { "name": "End1", "type": "endEvent" } ],
+				  "flows": [
+				    { "source": "Start1", "target": "Split1" },
+				    { "source": "Split1", "target": "Wait1" },
+				    { "source": "Split1", "target": "Step1" },
+				    { "source": "Wait1", "target": "Step2" },
+				    { "source": "Step1", "target": "Step2" },
+				    { "source": "Step2", "target": "Timer1" },
+				    { "source": "Timer1", "target": "End1" } ] }
+				""", "the process whose message wait, never released, leads into a step the other branch passes");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string sharedUId = Text(Element(graph, "Step2"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
+			IReadOnlyList<string> sharedRows = await ElementLogStatusesAsync(context, run.ProcessId!, sharedUId);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "nothing throws the message and the other branch waits a day on the timer (run error: {0})",
+				run.Error);
+			sharedRows.Should().Contain(CompletedStatusValue,
+				because: "the positive control: the other branch passed the shared step, which is what hides the wait");
+			JsonSerializer.Serialize(run.WaitingOn).Should().NotContain("Wait1",
+				because: "the shared step's row may be the other branch's, so the wait is not named as certain");
+			string.Join("\n", run.Warnings ?? []).Should().Contain("may also be parked on the message wait",
+					because: "the wait the log can neither confirm nor rule out is named as possible")
+				.And.Contain("Wait1", because: "the warning names the wait");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a message nobody throws and a day-long timer is cancelled by the test");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-21: Run time: a message wait whose message is thrown in the same run, on a parallel branch that meets it in a join, is not reported once the run has gone past it: the run is parked on a one-day timer after the join, waitingOn names the timer and not the wait, and no 'may be parked' warning is drawn - the join's row shows the wait's branch went on. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(RunProcessTool.ToolName)]
+	[AllureName("run-process does not report a message wait the run went past")]
+	[AllureDescription("Releases a message wait by a throw in the same run, parks the run on a timer after the join, and checks waitingOn.")]
+	public async Task RunProcess_Should_NotReportAMessageWait_TheRunWentPast() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the released message wait run case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunWaitReleased");
+			string messageName = NewSignalName("Released");
+			string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
+			string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
+			string timerJson = EventElementJson("Timer1", "timerWait", """{ "value": 1, "unit": "days" }""");
+			await ArrangeProcessAsync(context, created, processName, $$"""
+				{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+				  "parameters": [],
+				  "elements": [
+				    { "name": "Start1", "type": "startEvent" },
+				    { "name": "Split1", "type": "parallelGateway" },
+				    {{waitJson}},
+				    {{throwJson}},
+				    { "name": "Join1", "type": "parallelGateway" },
+				    {{timerJson}},
+				    { "name": "End1", "type": "endEvent" } ],
+				  "flows": [
+				    { "source": "Start1", "target": "Split1" },
+				    { "source": "Split1", "target": "Wait1" },
+				    { "source": "Split1", "target": "Throw1" },
+				    { "source": "Wait1", "target": "Join1" },
+				    { "source": "Throw1", "target": "Join1" },
+				    { "source": "Join1", "target": "Timer1" },
+				    { "source": "Timer1", "target": "End1" } ] }
+				""", "the process whose message wait is released by a throw in the same run before a day-long timer");
+			JsonObject graph = await DescribeGraphAsync(context, processName);
+			string joinUId = Text(Element(graph, "Join1"), "uid")!;
+
+			// Act
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 10));
+			AddParkedRun(parked, run);
+			IReadOnlyList<string> joinRows = await ElementLogStatusesAsync(context, run.ProcessId!, joinUId);
+
+			// Assert
+			run.Status.Should().Be("running",
+				because: "the throw releases the wait, both branches meet in the join, and the run waits a day on the "
+					+ "timer (run error: {0})", run.Error);
+			joinRows.Should().Contain(CompletedStatusValue,
+				because: "the positive control: the join completed, so the wait's branch went past the wait");
+			string waitingOn = JsonSerializer.Serialize(run.WaitingOn);
+			waitingOn.Should().Contain("Timer1", because: "the run is parked on the timer after the join")
+				.And.NotContain("Wait1", because: "the join's row shows the run went past the released wait");
+			string.Join("\n", run.Warnings ?? []).Should().NotContain("may also be parked on the message wait",
+				because: "a departure through the join is proven, so the wait is not even possible");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "a run parked on a day-long timer is cancelled by the test");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-17: A create holding a signalThrow and no confirm-signal-throw is refused with errorCode signal-throw-confirmation-required, naming the signal, the update-clio fallback and the argument, and saves nothing; the same create with the flag builds. Edits that write no throw name - a caption, a snapshot version - need no flag; renaming the signal is refused without it and lands with it, in place and as a new version, and a refused version saves no version.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ModifyToolName)]
+	[AllureTag(ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName)]
+	[AllureName("A signal throw is written only with the user's confirmation")]
+	[AllureDescription("Checks the signal-throw refusal on create, rename and a renaming version, and that other edits and a plain version need no flag.")]
+	public async Task CreateBusinessProcess_Should_RefuseASignalThrow_UntilTheUserConfirmedIt() {
+		// Arrange
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		try {
+			string processName = NewProcessName("ThrowConsent");
+			string signalName = NewSignalName("Consent");
+			string renamed = NewSignalName("ConsentRenamed");
+			string versionRenamed = NewSignalName("ConsentVersion");
+			string descriptor = LinearDescriptor(processName, "[]",
+				[("Throw1", EventElementJson("Throw1", "signalThrow", $$"""{ "name": "{{signalName}}" }"""))]);
+
+			// Act
+			CallToolResult refused = await CreateAsync(context, created, processName, descriptor);
+			CallToolResult confirmed = await CreateAsync(context, created, processName, descriptor,
+				confirmSignalThrow: true);
+			CallToolResult captionEdit = await ModifyAsync(context, processName, """
+				[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "caption": "Tell the others" } } ]
+				""");
+			CallToolResult version = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, new Dictionary<string, object?> {
+					["environment-name"] = context.EnvironmentName,
+					["process-name"] = processName,
+					["package-name"] = "Custom"
+				});
+			if (ProcessDesignerE2EArrange.TryReadCreatedVersionName(version, out string versionName)) {
+				created.Add(versionName);
+			}
+			string renameOperations = $$"""
+				[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "signalThrow": { "name": "{{renamed}}" } } } ]
+				""";
+			CallToolResult renameRefused = await ModifyAsync(context, processName, renameOperations);
+			string afterRefusal = Text(Block(Element(await DescribeGraphAsync(context, processName), "Throw1"),
+				"signalThrow"), "name")!;
+			CallToolResult renameConfirmed = await ModifyAsync(context, processName, renameOperations,
+				confirmSignalThrow: true);
+			Dictionary<string, object?> versionArguments = new() {
+				["environment-name"] = context.EnvironmentName,
+				["process-name"] = processName,
+				["package-name"] = "Custom",
+				["operations"] = $$"""
+					[ { "op": "setElement", "elementName": "Throw1", "elementUpdate": { "signalThrow": { "name": "{{versionRenamed}}" } } } ]
+					"""
+			};
+			CallToolResult versionRefused = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, versionArguments);
+			bool refusedVersionSaved = ProcessDesignerE2EArrange.TryReadCreatedVersionName(versionRefused,
+				out string refusedVersionName);
+			if (refusedVersionSaved) {
+				created.Add(refusedVersionName);
+			}
+			string sourceAfterVersionRefusal = Text(Block(Element(await DescribeGraphAsync(context, processName),
+				"Throw1"), "signalThrow"), "name")!;
+			versionArguments["confirm-signal-throw"] = true;
+			CallToolResult versionConfirmed = await ProcessDesignerE2EArrange.CallToolAsync(context,
+				ModifyProcessAsNewVersionTool.ModifyProcessAsNewVersionToolName, versionArguments);
+			bool confirmedVersionSaved = ProcessDesignerE2EArrange.TryReadCreatedVersionName(versionConfirmed,
+				out string confirmedVersionName);
+			if (confirmedVersionSaved) {
+				created.Add(confirmedVersionName);
+			}
+
+			// Assert
+			ShouldBeRefused(refused, "a throw reaches the whole environment, so the user decides before it is written");
+			LogText(refused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "the code tells the caller this is a question for the user, not a fault to fix");
+			LogText(refused).Should().Contain(signalName, because: "the refusal names the signal the user is asked about");
+			LogText(refused).Should().Contain("confirm-signal-throw=true",
+				because: "the refusal names the argument that carries the user's yes");
+			LogText(refused).Should().Contain("tell the user to update clio",
+				because: "an agent whose clio lacks the argument learns that clio, not the user's answer, is missing");
+			ShouldHaveBuilt(confirmed, "the same create with the user's yes builds - and it could not, had the "
+				+ "refused one saved the process under this name");
+			WarningText(confirmed).Should().Contain("to the whole environment",
+				because: "a confirmed throw still says it reaches the whole environment");
+			ShouldHaveLanded(captionEdit, "an edit that writes no throw name needs no confirmation");
+			ShouldHaveLanded(version, "a version copies the throw it already had, which writes no new name");
+			ShouldBeRefused(renameRefused, "a new name is a new reach, so it needs the user's yes again");
+			LogText(renameRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "a rename is refused with the same code as a new throw");
+			afterRefusal.Should().Be(signalName, because: "a refused edit saves nothing");
+			ShouldHaveLanded(renameConfirmed, "the rename with the user's yes lands");
+			Text(Block(Element(await DescribeGraphAsync(context, processName), "Throw1"), "signalThrow"), "name")
+				.Should().Be(renamed, because: "the confirmed rename is stored");
+			ShouldBeRefused(versionRefused, "a version that renames the throw writes a new name, so it needs the user's yes");
+			LogText(versionRefused).Should().Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "a renaming version is refused with the same code as an in-place rename");
+			refusedVersionSaved.Should().BeFalse(because: "a refused version saves no version");
+			sourceAfterVersionRefusal.Should().Be(renamed, because: "a refused version leaves the source as it was");
+			ShouldHaveLanded(versionConfirmed, "the renaming version with the user's yes lands");
+			confirmedVersionSaved.Should().BeTrue(because: "the confirmed version is saved and named in the answer");
+			Text(Block(Element(await DescribeGraphAsync(context, confirmedVersionName), "Throw1"), "signalThrow"), "name")
+				.Should().Be(versionRenamed, because: "the confirmed version carries the new name");
+		} finally {
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
+	[Test]
+	[Description("TC-I-18: Run time: an in-place edit that removes a timerWait while a run of the process is parked on it is refused with errorCode running-instances-confirmation-required and saves nothing; the same edit with confirm-running-instances lands. Ignored without McpE2E:AllowDestructiveMcpTests.")]
+	[AllureTag(ModifyToolName)]
+	[AllureName("Removing a wait a run is parked on needs the user's confirmation")]
+	[AllureDescription("Parks a run on a day-long timer wait, then removes the wait with and without confirm-running-instances.")]
+	public async Task ModifyBusinessProcess_Should_RefuseRemovingAWait_WhileARunIsParkedOnIt() {
+		// Arrange
+		IgnoreUnlessDestructiveTestsAreAllowed("the running-instances confirmation case");
+		await using ProcessDesignerArrangeContext context = await StartAsync();
+		List<string> created = [];
+		List<string> parked = [];
+		try {
+			string processName = NewProcessName("RunningRemove");
+			await ArrangeProcessAsync(context, created, processName, LinearDescriptor(processName, "[]",
+				[("Wait1", EventElementJson("Wait1", "timerWait", """{ "value": 1, "unit": "days" }"""))]),
+				"the process whose wait a run is parked on");
+			RunProcessEnvelope run = await ProcessPublishE2ESupport.RunCompilingWhenRequiredAsync(context, processName,
+				() => RunAsync(context, processName, waitTimeout: 5));
+			AddParkedRun(parked, run);
+			run.Status.Should().Be("running", because: "a day-long wait parks the run (run error: {0})", run.Error);
+			const string removeWait = """
+				[ { "op": "removeElement", "elementName": "Wait1" },
+				  { "op": "addFlow", "source": "Start1", "target": "End1" } ]
+				""";
+
+			// Act
+			CallToolResult refused = await ModifyAsync(context, processName, removeWait);
+			IReadOnlyList<(string? Source, string? Target)> afterRefusal =
+				Flows(await DescribeGraphAsync(context, processName));
+			CallToolResult confirmed = await ModifyAsync(context, processName, removeWait,
+				confirmRunningInstances: true);
+
+			// Assert
+			ShouldBeRefused(refused, "a run parked on a removed wait never continues, so the user decides");
+			LogText(refused).Should().Contain("(errorCode: running-instances-confirmation-required)",
+				because: "the code tells the caller this is a question for the user, not a fault to fix");
+			LogText(refused).Should().Contain("Wait1", because: "the refusal names the wait the edit removes");
+			LogText(refused).Should().Contain("confirm-running-instances=true",
+				because: "the refusal names the argument that carries the user's yes");
+			LogText(refused).Should().Contain("tell the user to update clio",
+				because: "an agent whose clio lacks the argument learns that clio, not the user's answer, is missing");
+			afterRefusal.Should().Contain(("Start1", "Wait1"), because: "a refused edit saves nothing");
+			ShouldHaveLanded(confirmed, "the same edit with the user's yes lands");
+			Flows(await DescribeGraphAsync(context, processName)).Should().Contain(("Start1", "End1"),
+				because: "the confirmed edit is stored");
+			(await CancelParkedRunAsync(context, parked, run.ProcessId!)).Should().Be(CancelledStatusValue,
+				because: "the run stopped at the removed wait never continues, so the test cancels it");
+		} finally {
+			await CancelLeftoverRunsAsync(context, parked);
+			await DeleteProcessesAsync(context, created);
+		}
+	}
+
 	#endregion
 
 	#region Methods: Helpers
@@ -711,6 +1194,73 @@ public sealed class IntermediateEventsToolE2ETests {
 			new Dictionary<string, object?> { ["command"] = RunProcessTool.ToolName, ["args"] = args },
 			context.CancellationTokenSource.Token);
 		return EntitySchemaStructuredResultParser.Extract<RunProcessEnvelope>(result);
+	}
+
+	/// <summary>
+	/// Remembers a run the test leaves parked, so the test cancels it rather than leave it waiting forever; the run must
+	/// name its process id.
+	/// </summary>
+	private static void AddParkedRun(List<string> parked, RunProcessEnvelope run) {
+		run.ProcessId.Should().NotBeNullOrEmpty(
+			because: $"the run must name its process id, or the test could neither read its log nor cancel it "
+				+ $"(status {run.Status}, error {run.Error})");
+		parked.Add(run.ProcessId!);
+	}
+
+	/// <summary>
+	/// Cancels the parked run <paramref name="processId"/> through ProcessEngineService CancelExecution and returns its
+	/// SysProcessLog status once it is cancelled, the last status read after a minute, or why the cancel request
+	/// failed. The run leaves <paramref name="parked"/> only once the request was accepted, so a failed request leaves
+	/// it for <see cref="CancelLeftoverRunsAsync"/>. Deleting the process is not relied on to cancel its runs.
+	/// </summary>
+	private static async Task<string> CancelParkedRunAsync(ProcessDesignerArrangeContext context, List<string> parked,
+			string processId) {
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		ClioCliCommandResult cancel = await ClioCliCommandRunner.RunAsync(settings,
+			["call-service", "--service-path", "ServiceModel/ProcessEngineService.svc/CancelExecution", "-m", "POST",
+				"-b", $$"""{ "processDataIds": "{{processId}}" }""", "-e", context.EnvironmentName],
+			cancellationToken: context.CancellationTokenSource.Token);
+		if (cancel.ExitCode != 0) {
+			return $"cancel failed: {cancel.StandardOutput} {cancel.StandardError}";
+		}
+		parked.Remove(processId);
+		return await WaitForStatusAsync(context, processId, CancelledStatusValue, TimeSpan.FromMinutes(1));
+	}
+
+	/// <summary>
+	/// The finally block's cleanup: cancels, without asserting, every run still in <paramref name="parked"/> - one a
+	/// failed assertion left before the test's own cancel - and reports any that did not turn cancelled, so a run left
+	/// waiting on the stand is never silent.
+	/// </summary>
+	private static async Task CancelLeftoverRunsAsync(ProcessDesignerArrangeContext context, List<string> parked) {
+		foreach (string id in parked.ToList()) {
+			try {
+				string status = await CancelParkedRunAsync(context, parked, id);
+				if (status != CancelledStatusValue) {
+					await TestContext.Error.WriteLineAsync($"The parked run {id} was not cancelled: {status}");
+				}
+			} catch (Exception exception) {
+				await TestContext.Error.WriteLineAsync($"Could not cancel the parked run {id}: {exception.Message}");
+			}
+		}
+	}
+
+	/// <summary>
+	/// The <c>SysProcessElementLog</c> status codes of one schema element in one process instance, one per time it ran;
+	/// empty when it never ran (or the element is not logged, which the caller rules out with a positive control).
+	/// </summary>
+	private static async Task<IReadOnlyList<string>> ElementLogStatusesAsync(ProcessDesignerArrangeContext context,
+			string processId, string elementUId) {
+		JsonElement rows = await SelectInlineAsync(context, SelectQueryHelper.BuildSelectQuery("SysProcessElementLog",
+			[new SelectQueryHelper.SelectQueryColumnDefinition("Status.Value", "StatusValue")],
+			[
+				new SelectQueryHelper.SelectQueryFilterDefinition("SysProcess", processId, SelectQueryHelper.GuidDataValueType),
+				new SelectQueryHelper.SelectQueryFilterDefinition("SchemaElementUId", elementUId,
+					SelectQueryHelper.GuidDataValueType)
+			],
+			rowCount: 50), "the run's element log rows");
+		return [.. rows.EnumerateArray().Select(row => TextOf(row, "StatusValue"))];
 	}
 
 	/// <summary>
