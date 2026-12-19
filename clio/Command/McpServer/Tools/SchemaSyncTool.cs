@@ -123,7 +123,7 @@ public sealed class SchemaSyncTool(
 		"Before setting is-virtual to true, call get-guidance with name virtual-entities and follow its schema-before-executor, bounded-provider, authorization, and version-gated write rules. " +
 		"Reduces MCP round-trips and lock overhead compared to individual tool calls. " +
 		"Stops on first failure because subsequent operations may depend on earlier ones. " +
-		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. " +
+		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. An unchanged batch sent again within 24 h answers its stored result instead (see below), so after a cause fixed outside the batch send it with run-again: true. " +
 		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify'. So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
 		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe for rows without a 'Name' (a stable-Id, no-Name row PK-conflicts on replay). " +
 		"Transient network failures (DNS resolution, connection reset/refused, timeouts, gateway errors) are retried per operation " +
@@ -141,7 +141,7 @@ public sealed class SchemaSyncTool(
 		"Long-running: streams notifications/progress (a per-operation stage marker before each op); do not retry on a perceived timeout. " +
 		"Past the MCP response deadline (45 s by default) it answers success=false, empty results and an 'in-progress' note while the batch goes on in clio: wait the time the note names, then submit the same batch once more, unchanged. " +
 		"The same batch sent again within 24 h is not applied again: it answers the stored result ('earlier-run' says when it ran), or 'outcome-unknown' if that run stopped without one; run-again: true applies it again on purpose. " +
-		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change, one read on a re-submit. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
+		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change; the same batch answered from its stored result reads OData once more only for what that result left not confirmed or unreachable. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
 		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
 		[Required] SchemaSyncArgs args,
@@ -152,12 +152,11 @@ public sealed class SchemaSyncTool(
 		// publish takes 25-45 s and the batch ends with the OData model check (up to 90 s, APD-20112), while Claude
 		// Code desktop drops a call after 60 s and restarts the server on its next call, which would kill the work.
 		// So past the deadline the call answers IN PROGRESS and the batch goes on in clio under the per-tenant lock;
-		// the documented recovery is a verbatim re-submit, which replays as already-satisfied and still checks the
-		// OData model: the probes come from the batch's operations, not from the lost reply. A re-submit changes
-		// nothing OData sees, so it reads OData once and answers within the deadline.
-		// The batch journal makes that re-submit safe for rows without a key (GH-2118): the same batch, sent again
-		// before a caller received its result, waits for the first run and answers its result instead of applying
-		// the batch again.
+		// the documented recovery is the same batch sent again. The batch journal (GH-2118) answers it with the first
+		// run's result instead of applying the batch again, so rows without a key are inserted once; when that result
+		// left the OData model not confirmed, the call reads OData once more for what it left open (APD-20112).
+		// Without the journal the re-submit replays as already-satisfied and checks the OData model from the batch's
+		// own operations, in one read.
 		TaskCompletionSource<SchemaSyncBatchOutcome> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		SchemaSyncBatchTurn? turn = null;
 		if (batchJournal is not null && args?.Operations is not null) {
@@ -175,7 +174,7 @@ public sealed class SchemaSyncTool(
 		if (turn is null) {
 			try {
 				return await RunWithDeadline(args, server, requestContext,
-					reportStage => ExecuteBatch(args, reportStage, cancellationToken), cancellationToken)
+					reportStage => ExecuteBatch(args, reportStage, cancellationToken, journaled: false), cancellationToken)
 					.ConfigureAwait(false);
 			} catch (McpResponseDeadlineExceededException) {
 				return InProgressResponse(args, journaled: false);
@@ -187,8 +186,83 @@ public sealed class SchemaSyncTool(
 			SchemaSyncBatchTurnKind.JoinRun => await JoinRun(args, turn, cancellationToken).ConfigureAwait(false),
 			SchemaSyncBatchTurnKind.WaitForOtherProcess => await WaitForOtherProcess(args, turn, cancellationToken)
 				.ConfigureAwait(false),
+			SchemaSyncBatchTurnKind.Result when turn.Response is { } storedResult => await AnswerStoredResult(args, turn,
+				storedResult, server, requestContext, cancellationToken).ConfigureAwait(false),
 			_ => Answer(args, turn)
 		};
+	}
+
+	// The same batch sent again after its run ended: the stored result is answered and nothing is applied again. When
+	// that result's OData model was not confirmed, the OData check runs once more for what it left open (APD-20112):
+	// one read, and one more rebuild request while the model is still stale. That is the recovery its warning names,
+	// so a stored result must not answer the same stale warning to every repeat.
+	private async Task<SchemaSyncResponse> AnswerStoredResult(SchemaSyncArgs args, SchemaSyncBatchTurn turn,
+		SchemaSyncResponse storedResult, global::ModelContextProtocol.Server.McpServer server,
+		RequestContext<CallToolRequestParams> requestContext, CancellationToken cancellationToken) {
+		SchemaSyncResponse stored = WithEarlierRun(storedResult, turn.StartedUtc, turn.FinishedUtc);
+		IReadOnlyList<ODataModelExpectation> recheck = SchemaSyncODataExpectations.ToRecheck(storedResult.ODataModel);
+		if (recheck.Count == 0) {
+			return stored;
+		}
+		try {
+			return await RunWithDeadline(args, server, requestContext,
+				reportStage => RecheckStoredODataModel(args.EnvironmentName, turn, storedResult.ODataModel, recheck,
+					reportStage, cancellationToken) ?? stored, cancellationToken).ConfigureAwait(false);
+		}
+		catch (McpResponseDeadlineExceededException) {
+			// The site answered slowly: the stored answer still says truthfully that the model is not confirmed, and the
+			// next repeat reads again. The read goes on in the background until its own 20 s budget ends; its answer is
+			// dropped.
+			return stored;
+		}
+		catch (Exception exception) when (exception is not OperationCanceledException
+			&& !McpExceptionPolicy.IsUnrecoverable(exception)) {
+			// The read is an extra on top of a result that exists; a fault in it must not turn that result into an error.
+			logger.WriteWarning(
+				$"The OData model was not read again: {SensitiveErrorTextRedactor.Redact(exception.Message)}");
+			return stored;
+		}
+	}
+
+	/// <summary>
+	/// How long a stored result's OData read waits for the environment's tenant lock before it gives up and answers
+	/// the stored result. Bounded, so that repeats sent while a long call (a compile, another batch) holds the lock do
+	/// not queue up checks that run one after another once it is free.
+	/// </summary>
+	internal TimeSpan StoredResultLockWait { get; set; } = TimeSpan.FromSeconds(10);
+
+	// Reads OData once more, under the tenant lock like the batch's own check, for a stored result's open entities, and
+	// answers the stored result with odata-model and warnings from that read. Null when the read gave nothing to
+	// answer: the lock stayed taken for StoredResultLockWait, no check is registered, or the check faulted.
+	private SchemaSyncResponse? RecheckStoredODataModel(string environmentName, SchemaSyncBatchTurn turn,
+		SchemaSyncODataModel storedModel, IReadOnlyList<ODataModelExpectation> recheck, Action<string> reportStage,
+		CancellationToken cancellationToken) {
+		string tenantKey = commandResolver.GetTenantKey(new EnvironmentOptions { Environment = environmentName });
+		object tenantLock = McpToolExecutionLock.GetLock(tenantKey);
+		McpToolExecutionLock.MarkInUse(tenantKey);
+		bool entered = false;
+		ODataModelFreshness? freshness;
+		try {
+			Monitor.TryEnter(tenantLock, StoredResultLockWait, ref entered);
+			if (!entered) {
+				logger.WriteWarning("The OData model was not read again: another call to this environment held it.");
+				return null;
+			}
+			freshness = RunODataModelCheck(environmentName, recheck, ODataModelCheckMode.SingleRound, reportStage,
+				cancellationToken, faultIsUnreachable: false);
+		}
+		finally {
+			if (entered) {
+				Monitor.Exit(tenantLock);
+			}
+			McpToolExecutionLock.MarkAvailable(tenantKey);
+		}
+		if (freshness is null) {
+			return null;
+		}
+		(SchemaSyncODataModel? model, IReadOnlyList<string>? warnings) = DescribeODataCheck(recheck, freshness,
+			storedModel.Unverified ?? [], storedModel.Checked, journaled: true);
+		return WithEarlierRun(turn.Response, turn.StartedUtc, turn.FinishedUtc, (model, warnings));
 	}
 
 
@@ -221,7 +295,7 @@ public sealed class SchemaSyncTool(
 		try {
 			response = await RunWithDeadline(args, server, requestContext, reportStage => {
 				try {
-					SchemaSyncResponse result = ExecuteBatch(args, reportStage, cancellationToken);
+					SchemaSyncResponse result = ExecuteBatch(args, reportStage, cancellationToken, journaled: true);
 					ended.TrySetResult(new SchemaSyncBatchOutcome(result, null));
 					return result;
 				}
@@ -294,8 +368,10 @@ public sealed class SchemaSyncTool(
 			_ => OutcomeUnknownResponse(args, turn.StartedUtc, null)
 		};
 
+	// The stored result of the same batch, marked as such. oDataReread carries a fresh OData check that replaces the
+	// stored odata-model and warnings (APD-20112); every other field is the stored one.
 	private static SchemaSyncResponse WithEarlierRun(SchemaSyncResponse response, DateTime? startedUtc,
-		DateTime? finishedUtc) {
+		DateTime? finishedUtc, (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings)? oDataReread = null) {
 		string when = (startedUtc, finishedUtc) switch {
 			({ } started, { } finished) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC, finished {finished:yyyy-MM-dd HH:mm:ss} UTC)",
 			({ } started, null) => $" (started {started:yyyy-MM-dd HH:mm:ss} UTC)",
@@ -306,10 +382,15 @@ public sealed class SchemaSyncTool(
 			Results = response.Results,
 			ResumePlan = response.ResumePlan,
 			DataForge = response.DataForge,
-			ODataModel = response.ODataModel,
-			Warnings = response.Warnings,
+			ODataModel = oDataReread is { } reread ? reread.Model : response.ODataModel,
+			Warnings = oDataReread is { } rereadWarnings ? rereadWarnings.Warnings : response.Warnings,
 			EarlierRun = $"ALREADY RAN — this same batch already ran{when}; this is its stored result, and this call "
-				+ "applied nothing. To apply the same batch again on purpose, send it with run-again: true."
+				+ "applied nothing."
+				+ (oDataReread is null
+					? string.Empty
+					: " Its OData model was not confirmed, so this call read OData once more: odata-model and warnings "
+						+ "are from that read.")
+				+ " To apply the same batch again on purpose, send it with run-again: true."
 		};
 	}
 
@@ -361,8 +442,14 @@ public sealed class SchemaSyncTool(
 	/// Runs the batch synchronously, pushing a stage marker through <paramref name="reportStage"/> before
 	/// each operation (and its seed step) so a long publish sequence shows per-operation progress.
 	/// </summary>
+	/// <param name="args">The batch.</param>
+	/// <param name="reportStage">Receives the stage markers.</param>
+	/// <param name="cancellationToken">Ends the batch early.</param>
+	/// <param name="journaled">Whether the batch journal keeps this run, so that the same batch sent again is not
+	/// applied again; the OData warning's recovery step is worded by it. False by default: the unjournaled wording
+	/// warns about rows that a replay would insert again, which is the safe reading when it is not known.</param>
 	internal SchemaSyncResponse ExecuteBatch(SchemaSyncArgs args, Action<string> reportStage,
-		CancellationToken cancellationToken = default) {
+		CancellationToken cancellationToken = default, bool journaled = false) {
 		// Materialize the operations once so the enrichment collectors and the execution loop share a single
 		// enumeration pass (args.Operations may be a lazy IEnumerable).
 		// The top-level field-shape check runs BEFORE the operations array is materialized. Order matters: a
@@ -449,7 +536,8 @@ public sealed class SchemaSyncTool(
 				}
 				// Still inside the tenant lock: no other call can publish and re-queue a build mid-check. Runs after
 				// a mid-batch abort too, for the operations that succeeded; a rejected payload touches nothing.
-				oDataCheck = CheckODataModel(args.EnvironmentName, state.OData, reportStage, cancellationToken);
+				oDataCheck = CheckODataModel(args.EnvironmentName, state.OData, reportStage, cancellationToken,
+					journaled);
 			} finally {
 				logger.ClearMessages();
 				logger.PreserveMessages = previousPreserveMessages;
@@ -475,7 +563,7 @@ public sealed class SchemaSyncTool(
 	/// </summary>
 	private (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) CheckODataModel(
 		string environmentName, SchemaSyncODataBatch batch, Action<string> reportStage,
-		CancellationToken cancellationToken) {
+		CancellationToken cancellationToken, bool journaled) {
 		IReadOnlyList<ODataModelExpectation> expectations = batch.BuildExpectations();
 		IReadOnlyList<SchemaSyncODataEntity> unverified = batch.BuildUnverified();
 		ODataModelFreshness nothingProbed = new(true, [], [], null, false, TimeSpan.Zero, false,
@@ -486,25 +574,43 @@ public sealed class SchemaSyncTool(
 				: (SchemaSyncODataExpectations.ToModel(expectations, nothingProbed, unverified), null);
 		}
 		ODataModelCheckMode mode = batch.ChangedModel ? ODataModelCheckMode.Poll : ODataModelCheckMode.SingleRound;
-		ODataModelFreshness? freshness;
+		ODataModelFreshness? freshness = RunODataModelCheck(environmentName, expectations, mode, reportStage,
+			cancellationToken, faultIsUnreachable: true);
+		return freshness is null
+			? (null, null)
+			: DescribeODataCheck(expectations, freshness, unverified, checkedEntities: null, journaled);
+	}
+
+	// Runs the OData model check; null when no check is registered. A fault never fails the schema operations, which
+	// are already saved and published: after a batch it counts as unreachable (faultIsUnreachable), and on a stored
+	// result's re-read it gives null, so the stored answer and its recovery are kept instead of a connection warning.
+	private ODataModelFreshness? RunODataModelCheck(string environmentName,
+		IReadOnlyList<ODataModelExpectation> expectations, ODataModelCheckMode mode, Action<string> reportStage,
+		CancellationToken cancellationToken, bool faultIsUnreachable) {
 		try {
 			IODataModelFreshnessCheck check = commandResolver.Resolve<IODataModelFreshnessCheck>(
 				new EnvironmentOptions { Environment = environmentName });
-			freshness = check?.WaitUntilFresh(expectations, mode, reportStage, cancellationToken);
+			return check?.WaitUntilFresh(expectations, mode, reportStage, cancellationToken);
 		} catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
 			throw;
 		} catch (Exception ex) when (!McpExceptionPolicy.IsUnrecoverable(ex)) {
 			logger.WriteWarning($"The OData model check could not run: {SensitiveErrorTextRedactor.Redact(ex.Message)}");
-			freshness = new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode);
+			return faultIsUnreachable
+				? new ODataModelFreshness(false, [], expectations, null, false, TimeSpan.Zero, false, mode)
+				: null;
 		}
-		if (freshness is null) {
-			return (null, null);
-		}
+	}
+
+	// The odata-model member and the top-level warnings of a finished check.
+	private static (SchemaSyncODataModel? Model, IReadOnlyList<string>? Warnings) DescribeODataCheck(
+		IReadOnlyList<ODataModelExpectation> expectations, ODataModelFreshness freshness,
+		IReadOnlyList<SchemaSyncODataEntity> unverified, IReadOnlyList<string>? checkedEntities, bool journaled) {
 		List<string> warnings = [
-			.. freshness.NotConfirmed.Select(e => SchemaSyncODataExpectations.BuildNotConfirmedWarning(e, freshness)),
+			.. freshness.NotConfirmed.Select(e =>
+				SchemaSyncODataExpectations.BuildNotConfirmedWarning(e, freshness, journaled)),
 			.. freshness.Unreachable.Select(SchemaSyncODataExpectations.BuildUnreachableWarning)
 		];
-		return (SchemaSyncODataExpectations.ToModel(expectations, freshness, unverified),
+		return (SchemaSyncODataExpectations.ToModel(expectations, freshness, unverified, checkedEntities),
 			warnings.Count == 0 ? null : warnings);
 	}
 
@@ -2032,7 +2138,8 @@ public sealed class SchemaSyncResponse {
 
 	/// <summary>
 	/// Set when this answer is the result of the same batch sent earlier, which no caller had received: the call did
-	/// not apply the batch again (GH-2118).
+	/// not apply the batch again (GH-2118). When the stored result left the OData model not confirmed, the call read
+	/// OData once more and <c>odata-model</c> and <c>warnings</c> come from that read (APD-20112).
 	/// </summary>
 	[JsonPropertyName("earlier-run")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

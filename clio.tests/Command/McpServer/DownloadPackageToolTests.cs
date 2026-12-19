@@ -315,6 +315,54 @@ public sealed class DownloadPackageToolTests : BaseClioModuleTests {
 	}
 
 	[Test]
+	[Description("The tool declares its mechanical facts in its own attribute, so the catalog keeps no copy (single-source contract, ADR mcp-contract-single-source D1).")]
+	public void Download_ShouldSourceItsFacts_WhenTheDeclarationAttributeIsRead() {
+		// Arrange
+		MethodInfo method = typeof(DownloadPackageTool).GetMethod(nameof(DownloadPackageTool.Download))!;
+
+		// Act
+		McpToolFacts facts = McpToolDeclarationReader.TryGetFacts(method);
+
+		// Assert
+		facts.Should().NotBeNull(because: "the tool carries [McpToolDeclaration] next to its method");
+		facts.Effect.Should().Be(McpToolEffect.Read, because: "the call only reads the site");
+		facts.EnvironmentImpact.Should().Be(McpToolEnvironmentImpact.None, because: "a download builds nothing");
+		facts.Scope.Should().Be(McpToolScope.Environment, because: "the call names one registered environment");
+		facts.Connections.Should().Be(McpToolConnections.None, because: "no connection is shown or changed");
+		facts.HostPaths.Should().ContainSingle(path => path.Argument == "destination-folder"
+			&& path.Kind == McpHostPathKind.Folder && path.Access == McpHostPathAccess.Write,
+			because: "the folder the file lands in is a host path the declaration states");
+		facts.NotHostPaths.Should().ContainSingle(path => path.Argument == "file-name",
+			because: "file-name reads like a path but is a bare name the declaration explains");
+		McpToolFactsReader.Catalog.Should().NotContainKey(DownloadPackageTool.ToolName,
+			because: "the migrated tool's catalog entry is deleted; the attribute is the only copy");
+	}
+
+	[Test]
+	[Description("The migration was exact: what the reader publishes for download-package equals, byte for byte, what the deleted catalog entry published.")]
+	public void Download_ShouldPublishTheFactsOfItsDeletedCatalogEntry_WhenReadThroughTheFactsReader() {
+		// Arrange — the catalog entry this tool had before it moved to [McpToolDeclaration], verbatim.
+		const string deletedCatalogEntry = """
+			{
+			  "download-package": {"effect": "read", "rebuilds-environment": false, "scope": "environment", "connections": "none", "host-paths": [
+			      {"argument": "destination-folder", "kind": "folder", "access": "write"}
+			  ], "not-host-paths": [
+			      {"argument": "file-name", "why": "a bare file name clio writes directly inside destination-folder; a directory part is refused"}
+			  ]}
+			}
+			""";
+		string golden = McpToolFactsReader.Parse(deletedCatalogEntry)[DownloadPackageTool.ToolName].ToJson().ToJsonString();
+
+		// Act
+		bool found = McpToolFactsReader.TryGet(DownloadPackageTool.ToolName, out McpToolFacts read);
+
+		// Assert
+		found.Should().BeTrue(because: "the tool declares its facts, so the reader must answer for it");
+		read.ToJson().ToJsonString().Should().Be(golden,
+			because: "_meta[\"clio/facts\"] and get-tool-contract detail=facts publish this JSON, so a migrated tool must publish exactly what its catalog entry did");
+	}
+
+	[Test]
 	[Description("get-tool-contract publishes the curated contract with every error code the tool can return.")]
 	public void ToolContract_ShouldPublishEveryErrorCode_WhenDownloadPackageIsRequested() {
 		// Arrange

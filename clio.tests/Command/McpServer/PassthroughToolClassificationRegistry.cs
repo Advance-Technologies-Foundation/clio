@@ -167,8 +167,10 @@ internal sealed record PassthroughRequiredPath(string DependencyPath, IReadOnlyL
 internal static class PassthroughToolClassificationRegistry {
 
 	/// <summary>
-	/// One row per <c>[McpServerToolType]</c> tool name discovered in the current <c>clio</c> assembly
-	/// (verified against <see cref="Clio.Command.McpServer.McpFeatureToggleFilter.GetAttributedTypes"/>
+	/// One row per <c>[McpServerToolType]</c> tool name discovered in the current <c>clio</c> assembly that does
+	/// not declare its posture on its own <c>[McpToolDeclaration(Passthrough = …)]</c> (a tool that does has NO
+	/// row here — the declaration is its classification, ADR mcp-contract-single-source D5, and the guard fails
+	/// on a row kept beside one) (verified against <see cref="Clio.Command.McpServer.McpFeatureToggleFilter.GetAttributedTypes"/>
 	/// expanded to <c>[McpServerTool(Name = ...)]</c> verb names — see
 	/// <see cref="PassthroughToolClassificationGuardTests"/>). 162 tools at authoring time (2026-07-19):
 	/// 12 <see cref="PassthroughClassification.Routed"/>, 3 <see cref="PassthroughClassification.Guarded"/>,
@@ -321,9 +323,6 @@ internal static class PassthroughToolClassificationRegistry {
 			[DownloadPrintableTemplateTool.ToolName] = PassthroughClassification.NotApplicable,
 			[GeneratePrintableTool.ToolName] = PassthroughClassification.NotApplicable,
 			[BindPrintableTool.ToolName] = PassthroughClassification.NotApplicable,
-			// Refuses the passthrough edge up front (RejectIfPassthroughUnsupported: it writes on clio's machine with stored
-			// credentials); otherwise the BaseTool path (ResolveFromCallContainer). Added after the ENG-93347 audit.
-			[DownloadPackageTool.ToolName] = PassthroughClassification.NotApplicable,
 			["execute-esq"] = PassthroughClassification.NotApplicable,
 			["execute-esq-to-file"] = PassthroughClassification.NotApplicable, // runs through ExecuteEsqTool.Run, the same resolver path as execute-esq
 			["export-schema"] = PassthroughClassification.NotApplicable, // BaseTool<T>.InternalExecute<TCommand> - already resolver-backed (class a), not part of the ENG-93347 passthrough audit
