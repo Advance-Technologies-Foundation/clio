@@ -32,7 +32,7 @@ NOTES
     create --package binds the new role into the package in the same call, so it installs with the app and
     set-object-rights and place-section-in-workplace can bind the rows that name it. Only a functional role
     (type 6) whose parent a package carries is accepted; every check runs before the role is created, and a
-    blank --package is refused. The saved binding is read back: a column the site did not store fails the
+    whitespace-only --package is refused (an empty one is ignored). The saved binding is read back: a column the site did not store fails the
     call. If the binding fails after that, the error names the create-data-binding-db call that binds it
     (and the parent first, when the parent check was not read and the parent is in no package): do not
     create the role again.

@@ -277,9 +277,9 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
 	}
 
-	[TestCase("")]
 	[TestCase("   ")]
-	[Description("A blank package is refused before anything is read or written: the caller asked for a bound role, and a plain create would make an unbound one.")]
+	[TestCase("\t")]
+	[Description("A whitespace-only package is refused before anything is read or written: the caller asked for a bound role, and a plain create would make an unbound one.")]
 	public void Execute_ShouldRefuseABlankPackage(string package) {
 		// Act
 		int exitCode = _command.Execute(Create(package: package));
@@ -290,6 +290,18 @@ public sealed class ManageRolePackageTests : BaseCommandTests<ManageRoleOptions>
 			.Contain("is blank", because: "the caller learns what is wrong")
 			.And.EndWith("Nothing was changed.", because: "the role was not created");
 		_administration.ReceivedCalls().Should().BeEmpty(because: "nothing is read or written");
+		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
+	}
+
+	[Test]
+	[Description("An empty package on create is absent, as an MCP client may send \"\" for an optional argument: the role is created unbound and nothing is refused.")]
+	public void Execute_ShouldTreatAnEmptyPackageAsAbsent_OnCreate() {
+		// Act
+		int exitCode = _command.Execute(Create(package: ""));
+
+		// Assert
+		exitCode.Should().Be(0, because: "nothing was meant to be bound");
+		_errors.Should().BeEmpty(because: "an empty package asks for nothing");
 		_binder.ReceivedCalls().Should().BeEmpty(because: "nothing is bound");
 	}
 

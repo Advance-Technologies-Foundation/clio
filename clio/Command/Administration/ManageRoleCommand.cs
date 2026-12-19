@@ -99,16 +99,17 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 		}
 	}
 
-	// A blank package on another action is ignored, as an MCP client may send one for an optional argument.
+	// An empty package is absent on every action, as an MCP client may send "" for an optional argument. A blank one
+	// is ignored on another action too.
 	private static bool BindsToPackage(ManageRoleOptions options) {
 		bool blank = string.IsNullOrWhiteSpace(options.Package);
-		if (options.Package is null || (options.Action != CreateAction && blank)) {
+		if (string.IsNullOrEmpty(options.Package) || (options.Action != CreateAction && blank)) {
 			return false;
 		}
 		if (options.Action != CreateAction) {
 			throw new ArgumentException("package (--package on the command line) applies only to create.");
 		}
-		// A blank package would create the role unbound, which the caller who passed one did not ask for.
+		// A whitespace-only package would create the role unbound, which the caller who typed one did not ask for.
 		if (blank) {
 			throw new ArgumentException("package (--package on the command line) is blank: name the app's "
 				+ "package that receives the role, or leave package out. Nothing was changed.");
@@ -185,7 +186,9 @@ public sealed class ManageRoleCommand(IAdministrationService administration, IRo
 				: "the binding write got no verdict from the site, or the binding could not be read back";
 			return $"The role was created, but whether it is bound to package '{package}' is NOT known: "
 				+ $"{unknownBecause}. {CreateOnce} Read binding '{target.BindingName}' with read-data-binding-db; "
-				+ $"if it does not hold the role, bind it with create-data-binding-db with {binding}.";
+				+ $"check that it holds the role's row with all six columns (Id, Name, SysAdminUnitTypeValue, "
+				+ $"ParentRole, ConnectionType, Active); if the role or a column is missing, save the binding with "
+				+ $"create-data-binding-db with {binding}.";
 		}
 		if (bound.Status == RolePackageBindingStatus.Incomplete) {
 			return $"The role was created and binding '{target.BindingName}' of package '{package}' was saved, but the "
