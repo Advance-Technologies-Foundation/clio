@@ -2621,12 +2621,18 @@ public sealed class RunProcessToolTests {
 		RunProcessOptions withCleanup = new() {
 			ProcessName = ProcessCode, ResponseDeadline = now.AddSeconds(20), Watch = ["Activity"], Cleanup = true
 		};
+		// The latest a cut wait lets the read start: the wait ends 3 s (answer) + 6 s (collect) + 15 s (cleanup) + 6 s
+		// (message-wait reserve) = 30 s before the deadline, and its last poll may run 3 s past that, leaving 27 s.
+		RunProcessOptions cutWait = new() {
+			ProcessName = ProcessCode, ResponseDeadline = now.AddSeconds(27), Watch = ["Activity"], Cleanup = true
+		};
 
 		// Act
 		int unbounded = RunProcessCommand.MessageWaitReadBudget(noDeadline, now);
 		int capped = RunProcessCommand.MessageWaitReadBudget(roomy, now);
 		int narrow = RunProcessCommand.MessageWaitReadBudget(tight, now);
 		int skipped = RunProcessCommand.MessageWaitReadBudget(withCleanup, now);
+		int afterCutWait = RunProcessCommand.MessageWaitReadBudget(cutWait, now);
 
 		// Assert
 		unbounded.Should().Be(10_000, because: "without a deadline the read gets the usual request bound");
@@ -2634,6 +2640,8 @@ public sealed class RunProcessToolTests {
 		narrow.Should().Be(2_000, because: "5 s left minus the 3 s reserved after the wait leaves 2 s");
 		skipped.Should().Be(0,
 			because: "20 s left is all reserved for the wait, the watched-entity read and the cleanup, so the read is skipped");
+		afterCutWait.Should().Be(3_000,
+			because: "a wait cut by the deadline keeps the read's 3 s even after its last poll ran into the reserve, as the answer's own 3 s is reserved apart");
 	}
 
 	[Test]

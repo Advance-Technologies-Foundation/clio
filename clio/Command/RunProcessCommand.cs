@@ -730,8 +730,11 @@ public class RunProcessCommand(
 		state with { Note = string.IsNullOrEmpty(state.Note) ? note : state.Note + " " + note };
 
 	// The message-wait read gets what the response deadline leaves after what still follows it (the watched-entity read
-	// and the cleanup): the wait keeps MessageWaitReserveMs for it, so a deadline that cuts the wait leaves it at least
-	// 3 s; with less than MinimumMessageWaitReadMs left it is skipped, with a note.
+	// and the cleanup) and the answer's own WaitReserveMs: the wait keeps MessageWaitReserveMs for it, so a deadline that
+	// cuts the wait leaves it at least 3 s. The wait ends WaitReserveMs + C + MessageWaitReserveMs before the deadline
+	// (C = the collect and cleanup reserves), its last poll may run WaitReserveMs past that, so the read starts with
+	// WaitReserveMs + C + 3 s left and gets the 3 s. With less than MinimumMessageWaitReadMs left it is skipped, with a
+	// note.
 	private const int MinimumMessageWaitReadMs = 1_000;
 
 	internal static int MessageWaitReadBudget(RunProcessOptions options, DateTimeOffset now) {
