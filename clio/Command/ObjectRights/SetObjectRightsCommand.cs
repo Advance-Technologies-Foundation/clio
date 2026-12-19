@@ -283,7 +283,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			if (options.Preview || !options.Confirm) {
 				_logger.WriteInfo($"  {DescribeBindingPreview(target)}"
 					+ (options.Preview ? "" : " Run the call with --confirm to bring the binding in step."));
-				PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, requestOptions);
+				PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, before.State, requestOptions);
 				WriteSwitchPreview(change, target, switchRefusal);
 				return 0;
 			}
@@ -302,8 +302,11 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 			_logger.WriteInfo($"PREVIEW — nothing was changed. {change.Summary}");
 			WriteFacts(facts);
 			_logger.WriteInfo($"  {DescribeBindingPreview(target)}");
-			PreviewUnboundRoles(options.Report, target, switchRefusal, plan.After, requestOptions);
+			PreviewUnboundRoles(options.Report, target, switchRefusal, before.State, plan.After, requestOptions);
 			return 0;
+		}
+		if (RefuseUnboundRoles(options.Report, change, target, before.State, plan.After, requestOptions)) {
+			return 1;
 		}
 		switch (ObjectRightsCommandInput.Confirm(options.Confirm, _console, _logger, new ConfirmRequest(
 					"set-object-rights", "object permissions", change.Summary, facts,
@@ -1221,7 +1224,7 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 				_logger.WriteError($"Error: {change.Label}: the operation permissions are in place, but they are NOT "
 					+ $"bound to {package}: {result.Error}. "
 					+ (found.Roles.Count > 0
-						? UnboundRoleText.Describe(found.Roles, target.PackageName, repeat)
+						? UnboundRoleText.Describe(found.Roles, target.PackageName, repeat, UnboundRoleSubject.ObjectRights)
 						: repeat)
 					+ (found.Error is null
 						? string.Empty
@@ -1316,22 +1319,60 @@ public class SetObjectRightsCommand : Command<SetObjectRightsOptions> {
 		row.CanDelete ? "delete" : null
 	}.Where(name => name is not null));
 
-	// Names the roles that would keep the rows out of the package, before anything is written.
+	// Creatio refuses a binding whose row names a role that no package carries, so a call that adds a row for such a
+	// role would leave the rights on the site and out of the package: it is refused before its first write, naming the
+	// role, whatever its kind. Only the roles the call adds are checked: a row the object already holds is left to the
+	// binding, which names it if it fails, so a move, a revoke or the removal of such a row is never blocked by another
+	// one. A check that cannot be read lets the call go on: a role scan that runs out of time must not block a grant to a
+	// role a package does carry.
+	private bool RefuseUnboundRoles(ObjectRightsCallReport report, Change change, ObjectRightsBindingTarget target,
+		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
+		HashSet<Guid> stored = [.. GranteeIds(before)];
+		Guid[] added = GranteeIds(after).Where(stored.Add).ToArray();
+		if (target.Existing is not null || added.Length == 0) {
+			return false;
+		}
+		UnboundRolesResult found = _unboundRoles.Find(added, RoleCheckOptions(requestOptions));
+		string refusal = UnboundRoleText.Refusal(found, target.PackageName, UnboundRoleSubject.ObjectRightsGrant);
+		if (refusal is not null) {
+			report.UnboundRoles = found.Roles;
+			_logger.WriteError($"Error: {change.Label}: the rows could not be bound to package '{target.PackageName}'. "
+				+ refusal);
+			return true;
+		}
+		if (found.Error is not null) {
+			_logger.WriteWarning($"  Whether a package carries {RoleCountLabel(added.Length)} this call adds could not be "
+				+ $"read ({found.Error}). The call goes on; if the binding fails after the save, its error names the role.");
+		}
+		return false;
+	}
+
+	private static string RoleCountLabel(int count) => count == 1 ? "the role" : "every role";
+
+	// Names the roles that would keep the rows out of the package, before anything is written: a role the call adds
+	// stops the call before its first write; a row the object already holds fails the binding after it.
 	private void PreviewUnboundRoles(ObjectRightsCallReport report, ObjectRightsBindingTarget target, string switchRefusal,
-		ObjectRightsState state, CreatioRequestOptions requestOptions) {
+		ObjectRightsState before, ObjectRightsState after, CreatioRequestOptions requestOptions) {
 		if (target.Refused || switchRefusal is not null || target.Existing is not null) {
 			return;
 		}
-		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(state), RoleCheckOptions(requestOptions));
+		UnboundRolesResult found = _unboundRoles.Find(GranteeIds(after), RoleCheckOptions(requestOptions));
 		report.UnboundRoles = SaysWhichRoles(found) ? found.Roles : null;
 		if (found.Error is not null) {
 			_logger.WriteWarning("  Whether a package carries every role these rows name could not be read "
-				+ $"({found.Error}). If one is in no package, the rights would be saved and the binding would fail.");
+				+ $"({found.Error}). A role the call adds that is in no package may refuse the call before any write (if "
+				+ "the call's own check gets no answer either, the call goes on and the binding fails after the save); a "
+				+ "row the object already holds would fail the binding after the save.");
 		}
-		if (found.Roles.Count > 0) {
-			_logger.WriteWarning("  The rights would be saved, but the binding would FAIL. "
-				+ UnboundRoleText.Describe(found.Roles, target.PackageName, "Then make this call."));
+		if (found.Roles.Count == 0) {
+			return;
 		}
+		HashSet<Guid> stored = [.. GranteeIds(before)];
+		_logger.WriteWarning(found.Roles.Any(role => !role.ParentOnly && !stored.Contains(role.Id))
+			? "  The call would be refused before any write. " + UnboundRoleText.Describe(found.Roles,
+				target.PackageName, "Then make this call.", UnboundRoleSubject.ObjectRightsGrant)
+			: "  The rights would be saved, but the binding would FAIL. " + UnboundRoleText.Describe(found.Roles,
+				target.PackageName, "Then make this call.", UnboundRoleSubject.ObjectRights));
 	}
 
 	// What travels with the binding and what does not.
