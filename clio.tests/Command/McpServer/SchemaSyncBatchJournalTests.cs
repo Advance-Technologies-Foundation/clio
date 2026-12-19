@@ -508,6 +508,51 @@ public sealed class SchemaSyncBatchJournalTests {
 		turn.Response.Should().BeNull();
 	}
 
+	[Test]
+	[Description("APD-20112: the same batch sent again after a run that left the OData model not confirmed, in another clio process, reads OData once more from the record and answers that read, not the stored stale warning; the rows are not inserted again.")]
+	public async Task SchemaSync_ShouldReadTheODataModelAgain_WhenTheRecordLeftItNotConfirmed() {
+		// Arrange
+		SchemaSyncResponse stale = new() {
+			Success = true,
+			Results = [
+				new SchemaSyncOperationResult {
+					Type = "seed-data", SchemaName = "UsrGenre", Success = true, Status = "completed", OperationIndex = 0
+				}
+			],
+			ODataModel = new SchemaSyncODataModel {
+				Confirmed = false, Checked = ["UsrGenre"], NotConfirmed = [new SchemaSyncODataEntity("UsrGenre", ["UsrCode"])],
+				BuildStatus = "unavailable", RebuildReRequested = true, WaitedSeconds = 90
+			},
+			Warnings = ["the OData model of UsrGenre is not confirmed; OData reads of the new columns may fail"]
+		};
+		await Journal(FirstProcess).Begin(SeedGenres(), "tenant-a",
+			() => Task.FromResult(new SchemaSyncBatchOutcome(stale, null))).Run!;
+		List<ODataModelExpectation> read = [];
+		IODataModelFreshnessCheck check = Substitute.For<IODataModelFreshnessCheck>();
+		check.WaitUntilFresh(Arg.Any<IReadOnlyList<ODataModelExpectation>>(), Arg.Any<ODataModelCheckMode>(),
+				Arg.Any<Action<string>>(), Arg.Any<CancellationToken>())
+			.Returns(call => {
+				read.AddRange(call.Arg<IReadOnlyList<ODataModelExpectation>>());
+				return new ODataModelFreshness(true, [], [], null, false, TimeSpan.FromSeconds(1), true,
+					call.Arg<ODataModelCheckMode>());
+			});
+		_resolver.Resolve<IODataModelFreshnessCheck>(Arg.Any<EnvironmentOptions>()).Returns(check);
+		_seed.Release.Set();
+
+		// Act
+		SchemaSyncResponse again = await Tool(Journal(SecondProcess), deadlineMs: 5000).SchemaSync(SeedGenres());
+
+		// Assert
+		_seed.Invocations.Should().Be(0, because: "the stored result is answered; the batch is not applied again");
+		read.Should().BeEquivalentTo([new ODataModelExpectation("UsrGenre", ["UsrCode"])],
+			because: "the record's not-confirmed entity, read back from the file, is what this call reads again");
+		again.ODataModel!.Confirmed.Should().BeTrue(because: "the read this call made served the column");
+		again.Warnings.Should().BeNull(because: "the stored stale warning described the earlier read");
+		again.Results.Should().BeEquivalentTo(stale.Results, because: "the operations' results are the stored ones");
+		again.EarlierRun.Should().ContainAll(["ALREADY RAN", "read OData once more"],
+			because: "the note says the answer is stored and that its OData part comes from a new read");
+	}
+
 	private int RecordCount() => _fileSystem.AllFiles.Count(file => file.EndsWith(".json"));
 
 	[Test]

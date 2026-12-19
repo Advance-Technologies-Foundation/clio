@@ -353,4 +353,49 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 
 	// The service wraps the request under a "request" property (ProcessDesignService BodyStyle=Wrapped).
 	private static JsonNode Wrapped(string body) => JsonNode.Parse(body)["request"];
+
+	[Test]
+	[Description("A version posts confirmSignalThrow only when the caller confirmed, and never a running-instances consent: a new version leaves the running instances on the old one, and the server declares no such member here.")]
+	public void ModifyAsNewVersion_ShouldPostTheSignalThrowConsent_OnlyWhenConfirmed() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		System.Collections.Generic.List<string> posted = [];
+		client.ExecutePostRequest(VersionUrl, Arg.Do<string>(posted.Add)).Returns(SuccessBody);
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		service.ModifyAsNewVersion(Env, new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+		service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations, ConfirmSignalThrow: true));
+
+		// Assert
+		Wrapped(posted[0])!.AsObject().ContainsKey("confirmSignalThrow").Should().BeFalse(
+			because: "an unconfirmed version sends no consent");
+		Wrapped(posted[1])!["confirmSignalThrow"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to the throw is posted");
+		posted.Should().AllSatisfy(body => Wrapped(body)!.AsObject().ContainsKey("confirmRunningInstances")
+			.Should().BeFalse(because: "the server declares no running-instances consent on a version"));
+	}
+
+	[Test]
+	[Description("A version refused for the user's consent reports the server's sentence with its errorCode.")]
+	public void ModifyAsNewVersion_ShouldReportTheErrorCode_WhenTheServerRefusesForConsent() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith("This write adds a throw of the signal 'UsrX'",
+				because: "the server's own sentence leads the message")
+			.And.Contain("(errorCode: signal-throw-confirmation-required)",
+				because: "the code names the refusal as a question for the user");
+	}
 }

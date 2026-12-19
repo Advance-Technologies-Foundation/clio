@@ -29,10 +29,12 @@ internal static class IntermediateEventsE2ESupport {
 	/// 1.6.6.276 refuses a duplicate message name, reports a dropped record-wait filter and gives each flow inside
 	/// an event sub-process its kind, condition and label, 1.6.6.277 narrows that refusal to the elements the
 	/// generator turns into a case and adds each inner flow's branchesOnActivityResult, and 1.6.6.278 reads a timer with
-	/// no wait of its own back as an empty timerWait block that replays. Below it every case is Ignored, because clio
+	/// no wait of its own back as an empty timerWait block that replays, and 1.6.6.279 refuses a signal throw or a wait
+	/// removed under parked runs until the request carries the user's yes, and 1.6.6.280 also refuses a wait removal
+	/// whose running instances cannot be counted and asks both questions in one refusal, 1.6.6.281 rewords those refusals, 1.6.6.282 narrows the unknown-type near matches, 1.6.6.283 makes the confirmation gates required and asks about several throws at once and 1.6.6.284 says when the runs could not be counted. Below it every case is Ignored, because clio
 	/// refuses create and modify there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.278";
+	internal const string MinimumPackageVersion = "1.6.6.284";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Intermediate events";
@@ -114,42 +116,107 @@ internal static class IntermediateEventsE2ESupport {
 		    { "source": "Join1", "target": "End1" } ] }
 		""";
 
+	/// <summary>The caption of the step <see cref="MessageHandOverDescriptor"/> puts after the wait.</summary>
+	internal const string FollowUpCaption = "Follow up with the lead";
+
+	/// <summary>
+	/// A process that splits into two parallel branches: one throws a message (<c>Throw1</c>), the other waits for it
+	/// (<c>Wait1</c>) and then runs a visible step (<c>FollowUp1</c>, a formula that sets the <c>FollowedUp</c>
+	/// parameter). With <paramref name="joined"/> false the throw's branch ends in its own end event, which the builder
+	/// compiles to a terminate and which ends the whole run; with it true both branches meet in a parallel join
+	/// before the one end. The wait's branch is declared first, as in <see cref="ParallelPairDescriptor"/>.
+	/// </summary>
+	internal static string MessageHandOverDescriptor(string processName, string messageName, bool joined) {
+		string throwJson = EventElementJson("Throw1", "messageThrow", $$"""{ "name": "{{messageName}}" }""");
+		string waitJson = EventElementJson("Wait1", "messageWait", $$"""{ "name": "{{messageName}}" }""");
+		string tail = joined
+			? """
+			    { "name": "Join1", "type": "parallelGateway" },
+			    { "name": "End1", "type": "endEvent" } ],
+			  "flows": [
+			    { "source": "Start1", "target": "Split1" },
+			    { "source": "Split1", "target": "Wait1" },
+			    { "source": "Split1", "target": "Throw1" },
+			    { "source": "Wait1", "target": "FollowUp1" },
+			    { "source": "FollowUp1", "target": "Join1" },
+			    { "source": "Throw1", "target": "Join1" },
+			    { "source": "Join1", "target": "End1" } ] }
+			"""
+			: """
+			    { "name": "End1", "type": "endEvent" },
+			    { "name": "End2", "type": "endEvent" } ],
+			  "flows": [
+			    { "source": "Start1", "target": "Split1" },
+			    { "source": "Split1", "target": "Wait1" },
+			    { "source": "Split1", "target": "Throw1" },
+			    { "source": "Wait1", "target": "FollowUp1" },
+			    { "source": "FollowUp1", "target": "End2" },
+			    { "source": "Throw1", "target": "End1" } ] }
+			""";
+		return $$"""
+			{ "name": "{{processName}}", "caption": "Clio BP Intermediate Events E2E", "packageName": "Custom",
+			  "parameters": [ { "name": "FollowedUp", "type": "Integer", "direction": "Variable", "value": "0" } ],
+			  "elements": [
+			    { "name": "Start1", "type": "startEvent" },
+			    { "name": "Split1", "type": "parallelGateway" },
+			    {{throwJson}},
+			    {{waitJson}},
+			    { "name": "FollowUp1", "type": "formulaTask", "caption": "{{FollowUpCaption}}",
+			      "formula": { "body": "1", "resultProcessParameter": "FollowedUp" } },
+			""" + tail;
+	}
+
 	/// <summary>
 	/// Builds a process, recording its name for cleanup BEFORE the call: a build the server saved but whose answer never
 	/// arrived must still be removed. Ignores the test when clio refused the call because the stand's CrtProcessBuilder
 	/// is behind.
 	/// </summary>
+	/// <param name="confirmSignalThrow">Sends <c>confirm-signal-throw: true</c>, as an agent does after the user's
+	/// yes; omitted otherwise, as an agent that was not told to send it does.</param>
 	internal static async Task<CallToolResult> CreateAsync(ProcessDesignerArrangeContext context, List<string> created,
-			string processName, string descriptor) {
-		created.Add(processName);
+			string processName, string descriptor, bool confirmSignalThrow = false) {
+		if (!created.Contains(processName)) {
+			created.Add(processName);
+		}
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = descriptor
+		};
+		if (confirmSignalThrow) {
+			args["confirm-signal-throw"] = true;
+		}
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context,
-			CreateBusinessProcessTool.CreateBusinessProcessToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = context.EnvironmentName,
-				["descriptor"] = descriptor
-			});
+			CreateBusinessProcessTool.CreateBusinessProcessToolName, args);
 		IgnoreWhenProcessBuilderIsBehind(ToolText(result), MinimumPackageVersion);
 		return result;
 	}
 
 	/// <summary>Builds a process for an ARRANGE step and fails the test on the spot unless it was created.</summary>
 	internal static async Task ArrangeProcessAsync(ProcessDesignerArrangeContext context, List<string> created,
-			string processName, string descriptor, string what) {
-		CallToolResult result = await CreateAsync(context, created, processName, descriptor);
+			string processName, string descriptor, string what, bool confirmSignalThrow = false) {
+		CallToolResult result = await CreateAsync(context, created, processName, descriptor, confirmSignalThrow);
 		ShouldHaveBuilt(result, $"{what} is an arrange step, so every assertion below is about the wrong failure if "
 			+ "it was not built");
 	}
 
 	/// <summary>Applies a modify-business-process operations array to a process.</summary>
+	/// <param name="confirmSignalThrow">Sends <c>confirm-signal-throw: true</c>; omitted otherwise.</param>
+	/// <param name="confirmRunningInstances">Sends <c>confirm-running-instances: true</c>; omitted otherwise.</param>
 	internal static async Task<CallToolResult> ModifyAsync(ProcessDesignerArrangeContext context, string processName,
-			string operations) {
+			string operations, bool confirmSignalThrow = false, bool confirmRunningInstances = false) {
+		Dictionary<string, object?> args = new() {
+			["environment-name"] = context.EnvironmentName,
+			["process-name"] = processName,
+			["operations"] = operations
+		};
+		if (confirmSignalThrow) {
+			args["confirm-signal-throw"] = true;
+		}
+		if (confirmRunningInstances) {
+			args["confirm-running-instances"] = true;
+		}
 		CallToolResult result = await ProcessDesignerE2EArrange.CallToolAsync(context,
-			ModifyBusinessProcessTool.ModifyBusinessProcessToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = context.EnvironmentName,
-				["process-name"] = processName,
-				["operations"] = operations
-			});
+			ModifyBusinessProcessTool.ModifyBusinessProcessToolName, args);
 		IgnoreWhenProcessBuilderIsBehind(ToolText(result), MinimumPackageVersion);
 		return result;
 	}

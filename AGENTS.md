@@ -321,6 +321,7 @@ For command documentation tasks, explicitly use the `document-command` skill.
 For MCP tool implementation tasks, explicitly use the `create-mcp-tool` skill.
 - Trigger this skill when adding or updating files under `clio\clio\Command\McpServer\Tools`, `Prompts`, or `Resources`, or when command changes require MCP contract alignment.
 - Preferred invocation pattern: `$create-mcp-tool <request>`.
+- Where each fact of a new tool goes (attributes on the tool method, not `mcp-tool-facts.json`): read [docs/agent-instructions/mcp-tool-authoring.md](docs/agent-instructions/mcp-tool-authoring.md) before adding or changing a tool.
 
 For MCP tool testing tasks, explicitly use the `test-mcp-tool` skill.
 - Trigger this skill when adding or updating MCP unit tests in `clio.tests` or MCP end-to-end tests in `clio.mcp.e2e`.

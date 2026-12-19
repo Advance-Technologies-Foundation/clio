@@ -405,4 +405,428 @@ public sealed class ProcessRunMonitorTests {
 		// Assert
 		error.Should().Contain("Request Error", because: "the caller must learn the cancel did not go through");
 	}
+
+	private static readonly Guid SplitUId = Guid.Parse("6a0b1c64-2b43-4bd5-a7e6-0d7d1ef40a11");
+	private static readonly Guid StartUId = Guid.Parse("0e8c0c55-87a4-4cc5-9a45-7d1e9a2b5c22");
+	private static readonly Guid WaitUId = Guid.Parse("9d3f5b1e-4c2a-4e8b-b1f0-3a6c7d8e9f33");
+	private static readonly Guid FollowUpUId = Guid.Parse("4b7e2d90-6f1a-4c3b-8e5d-1a2b3c4d5e44");
+	private static readonly Guid OtherFollowUpUId = Guid.Parse("7c1d3e5f-8a2b-4d6c-9e0f-2b3c4d5e6f55");
+	private static readonly Guid ThrowUId = Guid.Parse("2e4f6a8c-1b3d-4f5a-8c7e-3c4d5e6f7a66");
+	private static readonly Guid TaskUId = Guid.Parse("5f7a9c1e-3d5b-4a7c-9e1f-4d5e6f7a8b77");
+	private static readonly Guid OtherWaitUId = Guid.Parse("8a2c4e6f-5d7b-4b9c-8f2a-6e7f8a9b0c88");
+
+	// Start -> parallel split -> "Wait for approval" -> FollowUp.
+	private static MessageWait WaitAfterSplit() =>
+		new(WaitUId, "Wait for approval", [[SplitUId, StartUId]]) { Outgoing = [[FollowUpUId]], RunStart = StartUId };
+
+	[Test]
+	[Description("A message wait has no log row, so a wait whose way in completed and whose way out has no row is named as the element the run is parked on, typed as the schema element the log would carry.")]
+	public void ReadMessageWaits_Should_Name_A_Wait_Whose_Way_In_Completed_And_Which_Never_Ran() {
+		// Arrange
+		JObject sent = null;
+		(ProcessRunMonitor monitor, _) = Create(query => {
+			sent = query;
+			return $"[{{\"SchemaElementUId\":\"{StartUId}\",\"StatusValue\":2}},"
+				+ $"{{\"SchemaElementUId\":\"{SplitUId}\",\"StatusValue\":2}}]";
+		});
+
+		// Act
+		IReadOnlyList<WaitingElement> parked = monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000).Parked;
+
+		// Assert
+		parked.Should().Equal([new WaitingElement("Wait for approval", "ProcessSchemaIntermediateCatchMessageEvent")],
+			because: "the split before the wait completed and the wait has no row, so the run is parked on it");
+		sent.Value<string>("rootSchemaName").Should().Be("SysProcessElementLog",
+			because: "per-element execution is logged there");
+		sent.ToString().Should().Contain(ProcessId.ToString("D"), because: "only this run's rows count")
+			.And.Contain(WaitUId.ToString("D"), because: "the wait's own rows also count, should a platform log it")
+			.And.Contain(SplitUId.ToString("D"), because: "the rows of the way in are read to count arrivals")
+			.And.Contain(FollowUpUId.ToString("D"), because: "the rows of the way out are read to count departures");
+		sent.SelectToken("columns.items.Type").Should().NotBeNull(
+			because: "the row type tells a multi-instance element's iterator row from its iteration rows");
+	}
+
+	[Test]
+	[Description("The capped read takes only the elements around the waits. The process's other gateways are asked for one row apart, so a loop through them cannot fill the capped read, and that one row is enough to show gateways are logged: a wait whose deciding way out is a gateway is then named.")]
+	public void ReadMessageWaits_Should_Ask_The_Other_Gateways_For_One_Row_Apart() {
+		// Arrange
+		List<JObject> sent = [];
+		(ProcessRunMonitor monitor, _) = Create(query => {
+			sent.Add(query);
+			return sent.Count == 1
+				? $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}}]"
+				: $"[{{\"SchemaElementUId\":\"{OtherWaitUId}\"}}]";
+		});
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, OtherWaitUId]
+		};
+
+		// Act
+		MessageWaitReading reading = monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		sent.Should().HaveCount(2, because: "no gateway around the wait has a row, so the other gateways are asked");
+		sent[0].ToString().Should().NotContain(OtherWaitUId.ToString("D"),
+			because: "a gateway far from the waits must not count against the capped read");
+		sent[1].Value<int>("rowCount").Should().Be(1, because: "one gateway row of the run is all the check needs");
+		sent[1].ToString().Should().Contain(OtherWaitUId.ToString("D"), because: "the other gateways are asked apart")
+			.And.Contain(ProcessId.ToString("D"), because: "only a row of this run shows its gateways are logged");
+		reading.Parked.Should().ContainSingle(
+			because: "the other gateway's row shows gateways are logged, so the decision's missing row means the run is at the wait");
+	}
+
+	[Test]
+	[Description("A gateway around the waits that already has a row in the capped read shows gateways are logged, so the other gateways are not asked at all.")]
+	public void ReadMessageWaits_Should_Not_Ask_The_Other_Gateways_When_A_Gateway_Around_The_Waits_Has_A_Row() {
+		// Arrange
+		List<JObject> sent = [];
+		(ProcessRunMonitor monitor, _) = Create(query => {
+			sent.Add(query);
+			return $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}},"
+				+ $"{{\"SchemaElementUId\":\"{SplitUId}\",\"StatusValue\":2}}]";
+		});
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], SharedOutgoing = [[SplitUId]], Gateways = [FollowUpUId, SplitUId, OtherWaitUId]
+		};
+
+		// Act
+		monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		sent.Should().ContainSingle(because: "the split's row already shows gateways are logged, so no second read is needed");
+	}
+
+	[Test]
+	[Description("The read of the other gateways only decides whether gateways are logged. When it fails, the reading counted from the capped read is kept and gateways count as not shown to be logged, so a wait a gateway decides is returned as unconfirmed instead of the whole reading being lost.")]
+	public void ReadMessageWaits_Should_Keep_The_Reading_When_The_Other_Gateways_Read_Fails() {
+		// Arrange
+		int calls = 0;
+		(ProcessRunMonitor monitor, _) = Create(_ => ++calls == 1
+			? $"[{{\"SchemaElementUId\":\"{TaskUId}\",\"StatusValue\":2}}]"
+			: throw new InvalidOperationException("the select timed out"));
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, OtherWaitUId]
+		};
+
+		// Act
+		MessageWaitReading reading = monitor.ReadMessageWaits(ProcessId, [wait], 10_000);
+
+		// Assert
+		calls.Should().Be(2, because: "no gateway around the wait has a row, so the other gateways are asked");
+		reading.Parked.Should().BeEmpty(because: "without the other read nothing shows the decision's missing row is evidence");
+		reading.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it, and the reading survives the failed read");
+	}
+
+	[Test]
+	[Description("A join on a wait's way in, one of whose own ways in is an unlogged merge, may have been passed unseen while gateways are not logged: once every other way into the join has arrived, the wait is returned as unconfirmed, not left out.")]
+	public void FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_Behind_A_Join_Fed_By_An_Unlogged_Merge() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [SplitUId, OtherWaitUId],
+			IncomingGateways = [new GatewayWaysIn(SplitUId, true, [[TaskUId], [OtherWaitUId]], null)]
+		};
+
+		// Act
+		MessageWaitReading arrived = ProcessRunMonitor.FindParkedMessageWaits([wait], [(TaskUId, 2)]);
+		MessageWaitReading notArrived = ProcessRunMonitor.FindParkedMessageWaits([wait], []);
+
+		// Assert
+		arrived.Parked.Should().BeEmpty(because: "nothing shows the merge was passed");
+		arrived.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the merge may have been passed unseen, so the join and the wait may have been reached");
+		notArrived.Unconfirmed.Should().BeEmpty(
+			because: "the join's readable way in has not arrived, so the join cannot have been passed");
+	}
+
+	[Test]
+	[Description("A wait the run went past as often as it arrived at it is not named: its message came. The element after the wait shows it, running or completed, and so does a row of the wait itself. A loop that arrived twice and went past once is still parked.")]
+	public void FindParkedMessageWaits_Should_Compare_Arrivals_With_Departures() {
+		// Arrange
+		MessageWait wait = WaitAfterSplit();
+		List<(Guid, int?)> released = [(SplitUId, 2), (FollowUpUId, 1)];
+		List<(Guid, int?)> waitLogged = [(SplitUId, 2), (WaitUId, 2)];
+		List<(Guid, int?)> loopedBack = [(SplitUId, 2), (SplitUId, 2), (FollowUpUId, 2)];
+
+		// Act
+		IReadOnlyList<WaitingElement> afterRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], released).Parked;
+		IReadOnlyList<WaitingElement> afterLoggedRelease = ProcessRunMonitor.FindParkedMessageWaits([wait], waitLogged).Parked;
+		IReadOnlyList<WaitingElement> afterLoop = ProcessRunMonitor.FindParkedMessageWaits([wait], loopedBack).Parked;
+
+		// Assert
+		afterRelease.Should().BeEmpty(
+			because: "the step after the wait started for the one arrival, so the wait is no longer waited on");
+		afterLoggedRelease.Should().BeEmpty(because: "a row of the wait itself also shows the run went past it");
+		afterLoop.Should().ContainSingle(because: "the second arrival has not gone past the wait yet");
+	}
+
+	[Test]
+	[Description("The nearest logged element of the way in is the one counted: an unlogged split falls back to the element before it. A way in that left no row counts the run once when it reaches the start event, which every run passes and the platform never logs; any other way in with no row names nothing rather than guessing.")]
+	public void FindParkedMessageWaits_Should_Use_The_Nearest_Logged_Element_And_Not_Guess() {
+		// Arrange
+		MessageWait wait = WaitAfterSplit();
+		MessageWait afterTask = new(WaitUId, "Wait for approval", [[TaskUId]]) { Outgoing = [[FollowUpUId]] };
+		List<(Guid, int?)> splitNotLogged = [(StartUId, 2)];
+		List<(Guid, int?)> nothingLogged = [];
+		List<(Guid, int?)> splitStillRunning = [(StartUId, 2), (SplitUId, 1)];
+
+		// Act
+		IReadOnlyList<WaitingElement> throughStart = ProcessRunMonitor.FindParkedMessageWaits([wait], splitNotLogged).Parked;
+		IReadOnlyList<WaitingElement> fromStart = ProcessRunMonitor.FindParkedMessageWaits([wait], nothingLogged).Parked;
+		IReadOnlyList<WaitingElement> blind = ProcessRunMonitor.FindParkedMessageWaits([afterTask], nothingLogged).Parked;
+		IReadOnlyList<WaitingElement> notYet = ProcessRunMonitor.FindParkedMessageWaits([wait], splitStillRunning).Parked;
+
+		// Assert
+		throughStart.Should().ContainSingle(because: "a parallel split activates every branch, so the completed start proves the wait was reached");
+		fromStart.Should().ContainSingle(
+			because: "a way in from the start event with no row before the wait counts the run itself as one arrival");
+		blind.Should().BeEmpty(because: "a way in from an element that left no row shows nothing about the wait");
+		notYet.Should().BeEmpty(because: "the split is logged but has not completed, and the start behind it is not counted then");
+	}
+
+	[Test]
+	[Description("Every way out of a wait is taken together, so departures are the largest count of any way out, not their sum; a way out through a message throw, which the platform never logs, is read at the element after it.")]
+	public void FindParkedMessageWaits_Should_Take_The_Largest_Way_Out_And_Read_Past_A_Throw() {
+		// Arrange
+		MessageWait twoWaysOut = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId], [OtherFollowUpUId]]
+		};
+		MessageWait throughThrow = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[ThrowUId, FollowUpUId]]
+		};
+		List<(Guid, int?)> twoArrivalsOneRelease = [(SplitUId, 2), (SplitUId, 2), (FollowUpUId, 2), (OtherFollowUpUId, 2)];
+		List<(Guid, int?)> releasedPastTheThrow = [(SplitUId, 2), (FollowUpUId, 2)];
+
+		// Act
+		IReadOnlyList<WaitingElement> twoWays = ProcessRunMonitor.FindParkedMessageWaits([twoWaysOut], twoArrivalsOneRelease).Parked;
+		IReadOnlyList<WaitingElement> pastTheThrow =
+			ProcessRunMonitor.FindParkedMessageWaits([throughThrow], releasedPastTheThrow).Parked;
+
+		// Assert
+		twoWays.Should().ContainSingle(
+			because: "one release starts both ways out, so two rows after the wait are one departure for two arrivals");
+		pastTheThrow.Should().BeEmpty(because: "the element after the unlogged throw shows the run went past the wait");
+	}
+
+	[Test]
+	[Description("Arrivals are summed across every way into a wait: two branches that each completed once and one release leave the wait parked.")]
+	public void FindParkedMessageWaits_Should_Sum_Arrivals_Across_Every_Way_In() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId], [StartUId]]);
+		List<(Guid, int?)> logged = [(SplitUId, 2), (StartUId, 2), (WaitUId, 2)];
+
+		// Act
+		IReadOnlyList<WaitingElement> parked = ProcessRunMonitor.FindParkedMessageWaits([wait], logged).Parked;
+
+		// Assert
+		parked.Should().ContainSingle(because: "two arrivals and one release leave one arrival still waiting");
+	}
+
+	[Test]
+	[Description("A read that fills its row cap may have lost rows, so no count is made from it: the read fails with the reason, which run-process reports as a note instead of an empty answer.")]
+	public void ReadMessageWaits_Should_Fail_With_A_Reason_When_The_Row_Cap_Is_Reached() {
+		// Arrange
+		string row = $"{{\"SchemaElementUId\":\"{SplitUId}\",\"StatusValue\":2}}";
+		(ProcessRunMonitor monitor, _) = Create(_ => "[" + string.Join(",", Enumerable.Repeat(row, 500)) + "]");
+
+		// Act
+		Action read = () => monitor.ReadMessageWaits(ProcessId, [WaitAfterSplit()], 10_000);
+
+		// Assert
+		read.Should().Throw<InvalidOperationException>(because: "a count from a truncated read would be a guess")
+			.WithMessage("*500 or more log rows*", because: "the caller is told why no wait is named");
+	}
+
+	[Test]
+	[Description("A wait whose only way out leads to an element another flow also reaches: that element's rows are departures at most. Fewer rows than arrivals still name the wait; as many leave it unconfirmed, since they may come from the other flow. An unshared way out with fewer rows than arrivals names the wait whatever the shared one shows, as every way out is taken together.")]
+	public void FindParkedMessageWaits_Should_Bound_Departures_By_A_Shared_Way_Out() {
+		// Arrange
+		MessageWait sharedOnly = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			SharedOutgoing = [[OtherFollowUpUId]]
+		};
+		MessageWait both = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], SharedOutgoing = [[OtherFollowUpUId]]
+		};
+		List<(Guid, int?)> sharedHasARow = [(SplitUId, 2), (OtherFollowUpUId, 1)];
+		List<(Guid, int?)> sharedHasNoRow = [(SplitUId, 2)];
+
+		// Act
+		MessageWaitReading unsure = ProcessRunMonitor.FindParkedMessageWaits([sharedOnly], sharedHasARow);
+		MessageWaitReading provenBySharedRows = ProcessRunMonitor.FindParkedMessageWaits([sharedOnly], sharedHasNoRow);
+		MessageWaitReading provenByTheOtherWay = ProcessRunMonitor.FindParkedMessageWaits([both], sharedHasARow);
+
+		// Assert
+		unsure.Parked.Should().BeEmpty(because: "the shared element's row may be the departure or the other flow's");
+		unsure.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+		provenBySharedRows.Parked.Should().ContainSingle(
+			because: "with no row after the wait at all, the run cannot have gone past it");
+		provenBySharedRows.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		provenByTheOtherWay.Parked.Should().ContainSingle(
+			because: "the unshared way out has no row, and a departure would have left one there");
+	}
+
+	[Test]
+	[Description("A wait whose way out is a parallel join: a join row is a departure. With no join row the wait is named only when every other branch into the join has already arrived; while another branch has not, the join may be waiting on it, so the wait is returned as unconfirmed.")]
+	public void FindParkedMessageWaits_Should_Name_A_Wait_Before_A_Join_Only_When_The_Other_Branches_Arrived() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [[TaskUId]], null)]
+		};
+		List<(Guid, int?)> otherBranchArrived = [(SplitUId, 2), (TaskUId, 2)];
+		List<(Guid, int?)> otherBranchStillRunning = [(SplitUId, 2), (TaskUId, 1)];
+		List<(Guid, int?)> joinPassed = [(SplitUId, 2), (TaskUId, 2), (FollowUpUId, 2)];
+
+		// Act
+		MessageWaitReading atTheJoin = ProcessRunMonitor.FindParkedMessageWaits([wait], otherBranchArrived);
+		MessageWaitReading joinMayWait = ProcessRunMonitor.FindParkedMessageWaits([wait], otherBranchStillRunning);
+		MessageWaitReading released = ProcessRunMonitor.FindParkedMessageWaits([wait], joinPassed);
+
+		// Assert
+		atTheJoin.Parked.Should().ContainSingle(
+			because: "the other branch reached the join, so the join's missing row waits on the wait's branch alone");
+		atTheJoin.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		joinMayWait.Parked.Should().BeEmpty(
+			because: "the join may be waiting on the running task, and the wait's message may already have come");
+		joinMayWait.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+		released.Parked.Should().BeEmpty(because: "the join's row needs the wait's branch, so the run went past the wait");
+		released.Unconfirmed.Should().BeEmpty(because: "a departure is proven");
+	}
+
+	[Test]
+	[Description("A join's other way in that shows no arrival cannot prove the join waits on the wait's branch alone: one a choice takes (an empty chain) or one from another message wait (never logged) leaves the wait unconfirmed, while one that walks back to the run's start counts the one arrival every run makes and names it.")]
+	[TestCase("choice", false, TestName = "FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_When_The_Joins_Other_Way_In_Is_A_Choice")]
+	[TestCase("message-wait", false, TestName = "FindParkedMessageWaits_Should_Leave_A_Wait_Unconfirmed_When_The_Joins_Other_Way_In_Is_Another_Message_Wait")]
+	[TestCase("run-start", true, TestName = "FindParkedMessageWaits_Should_Count_The_Run_Start_As_An_Arrival_On_The_Joins_Other_Way_In")]
+	public void FindParkedMessageWaits_Should_Read_The_Joins_Other_Way_In_By_Its_Arrivals(string otherWayIn, bool named) {
+		// Arrange
+		(IReadOnlyList<Guid> chain, Guid? runStart) = otherWayIn switch {
+			"choice" => ((IReadOnlyList<Guid>)[], (Guid?)null),
+			"message-wait" => ([OtherWaitUId], null),
+			_ => ([SplitUId, StartUId], StartUId)
+		};
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [chain], runStart)]
+		};
+		List<(Guid, int?)> reachedTheWait = [(TaskUId, 2)];
+
+		// Act
+		MessageWaitReading reading = ProcessRunMonitor.FindParkedMessageWaits([wait], reachedTheWait);
+
+		// Assert
+		if (named) {
+			reading.Parked.Should().ContainSingle(
+				because: "every run passes its start once, so the other branch has arrived and the join waits on the wait");
+			reading.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		} else {
+			reading.Parked.Should().BeEmpty(
+				because: "nothing shows the other branch reached the join, so its missing row may wait on that branch");
+			reading.Unconfirmed.Should().Equal(["Wait for approval"],
+				because: "the run reached the wait and may still be parked on it");
+		}
+	}
+
+	[Test]
+	[Description("A platform before 8.3.4 logs no gateway rows, so a join's missing row proves nothing there. While no gateway of the process has a row in this run, a wait whose way out is a join is returned as unconfirmed rather than named; once the split before it shows a row, gateways are known to log and the same wait is named.")]
+	public void FindParkedMessageWaits_Should_Not_Trust_A_Missing_Gateway_Row_Until_A_Gateway_Shows_One() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId, StartUId]]) {
+			RunStart = StartUId,
+			JoinOutgoing = [new JoinWayOut([FollowUpUId], [[TaskUId, SplitUId, StartUId]], StartUId)],
+			Gateways = [SplitUId, FollowUpUId]
+		};
+		List<(Guid, int?)> noGatewayRows = [(TaskUId, 2)];
+		List<(Guid, int?)> gatewaysLogged = [(SplitUId, 2), (TaskUId, 2)];
+
+		// Act
+		MessageWaitReading oldPlatform = ProcessRunMonitor.FindParkedMessageWaits([wait], noGatewayRows);
+		MessageWaitReading newPlatform = ProcessRunMonitor.FindParkedMessageWaits([wait], gatewaysLogged);
+
+		// Assert
+		oldPlatform.Parked.Should().BeEmpty(
+			because: "the join's missing row may only mean the platform does not log gateways");
+		oldPlatform.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait through its start and may still be parked on it");
+		newPlatform.Parked.Should().ContainSingle(
+			because: "the split's row shows gateways log, so the join's missing row waits on the wait's branch");
+		newPlatform.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+	}
+
+	[Test]
+	[Description("Where no gateway of the run has a row, a join or exclusive merge on a wait's way in is read through its own ways in: a merge is passed by an arrival on any of them, a join only once every one has arrived. A wait nothing shows the run reached is not reported at all.")]
+	[TestCase(false, "task", true, TestName = "FindParkedMessageWaits_Should_Count_An_Arrival_Through_An_Unlogged_Merge")]
+	[TestCase(true, "task", false, TestName = "FindParkedMessageWaits_Should_Not_Pass_An_Unlogged_Join_Before_Every_Branch_Arrived")]
+	[TestCase(true, "both", true, TestName = "FindParkedMessageWaits_Should_Pass_An_Unlogged_Join_Once_Every_Branch_Arrived")]
+	[TestCase(false, "none", false, TestName = "FindParkedMessageWaits_Should_Not_Report_A_Wait_After_A_Gateway_The_Run_Never_Reached")]
+	public void FindParkedMessageWaits_Should_Read_An_Unlogged_Gateway_Through_Its_Ways_In(bool isJoin, string arrived,
+		bool named) {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[SplitUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [SplitUId],
+			IncomingGateways = [new GatewayWaysIn(SplitUId, isJoin, [[TaskUId], [OtherFollowUpUId]], null)]
+		};
+		List<(Guid, int?)> logged = arrived switch {
+			"task" => [(TaskUId, 2)],
+			"both" => [(TaskUId, 2), (OtherFollowUpUId, 2)],
+			_ => []
+		};
+
+		// Act
+		MessageWaitReading reading = ProcessRunMonitor.FindParkedMessageWaits([wait], logged);
+
+		// Assert
+		reading.Unconfirmed.Should().BeEmpty(
+			because: "the gateway's ways in decide the arrival, so nothing is left as merely possible");
+		if (named) {
+			reading.Parked.Should().ContainSingle(
+				because: "the gateway's ways in show the run passed it, and nothing after the wait ran");
+		} else {
+			reading.Parked.Should().BeEmpty(because: "nothing shows the run passed the gateway to reach the wait");
+		}
+	}
+
+	[Test]
+	[Description("A wait whose only way out is a gateway the run has not reached yet - an exclusive decision after the wait - is named once any other gateway of the process has a row in this run, as that row shows gateways are logged; with no gateway row anywhere in the run it is returned as unconfirmed.")]
+	public void FindParkedMessageWaits_Should_Trust_A_Deciding_Gateway_Once_Another_Gateway_Of_The_Run_Has_A_Row() {
+		// Arrange
+		MessageWait wait = new(WaitUId, "Wait for approval", [[TaskUId]]) {
+			Outgoing = [[FollowUpUId]], Gateways = [FollowUpUId, SplitUId]
+		};
+		List<(Guid, int?)> otherGatewayLogged = [(SplitUId, 2), (TaskUId, 2)];
+		List<(Guid, int?)> noGatewayRow = [(TaskUId, 2)];
+
+		// Act
+		MessageWaitReading logged = ProcessRunMonitor.FindParkedMessageWaits([wait], otherGatewayLogged);
+		MessageWaitReading unknown = ProcessRunMonitor.FindParkedMessageWaits([wait], noGatewayRow);
+
+		// Assert
+		logged.Parked.Should().ContainSingle(
+			because: "the split's row shows gateways are logged, so the decision's missing row means the run is at the wait");
+		logged.Unconfirmed.Should().BeEmpty(because: "the wait is proven, not possible");
+		unknown.Parked.Should().BeEmpty(because: "the decision's missing row may only mean gateways are not logged");
+		unknown.Unconfirmed.Should().Equal(["Wait for approval"],
+			because: "the run reached the wait and may still be parked on it");
+	}
+
+	[Test]
+	[Description("A multi-instance element writes one iterator row per pass and one row per iteration. Of an element with an iterator row only the iterator rows are kept, so a pass over three items counts once; an element without one keeps all its rows.")]
+	public void OnePassPerIterator_Should_Count_A_Multi_Instance_Pass_Once() {
+		// Arrange
+		const string iterator = "Terrasoft.Core.Process.FlowIteratorGateway";
+		const string task = "Terrasoft.Core.Process.ProcessSchemaUserTask";
+		List<(Guid, int?, string)> rows = [
+			(TaskUId, 2, iterator), (TaskUId, 2, task), (TaskUId, 2, task), (TaskUId, 2, task),
+			(SplitUId, 2, task), (SplitUId, 2, null)
+		];
+
+		// Act
+		IReadOnlyList<(Guid ElementUId, int? Status)> kept = ProcessRunMonitor.OnePassPerIterator(rows);
+
+		// Assert
+		kept.Count(row => row.ElementUId == TaskUId).Should().Be(1,
+			because: "the three iteration rows belong to the one pass the iterator row stands for");
+		kept.Count(row => row.ElementUId == SplitUId).Should().Be(2,
+			because: "an element with no iterator row keeps every row");
+	}
 }
