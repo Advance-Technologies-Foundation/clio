@@ -1,5 +1,5 @@
 ---
-description: every MCP tool has an entry in Command/McpServer/Data/mcp-tool-facts.json (effect read/change/destroy, rebuilds-environment, scope local/environment/machine, connections none/read/change) plus by-argument entries for argument values that narrow them; a host reads them from tools/list _meta "clio/facts" and from get-tool-contract detail=facts, never from the tool's name; the index, index-entries and contracts deliberately carry none
+description: every MCP tool declares its facts — a new tool with [McpToolDeclaration] on its method (a-tool-declares-its-facts-on-its-own-method.md), an unmigrated one by its entry in Command/McpServer/Data/mcp-tool-facts.json (effect read/change/destroy, rebuilds-environment, scope local/environment/machine, connections none/read/change) plus by-argument entries for argument values that narrow them; a host reads them from tools/list _meta "clio/facts" and from get-tool-contract detail=facts, never from the tool's name; the index, index-entries and contracts deliberately carry none
 applies-to:
   - clio/Command/McpServer/McpToolFacts.cs
   - clio/Command/McpServer/McpToolFactsReader.cs
@@ -19,6 +19,8 @@ so declare one only where the command returns on that value before any write. A 
 `_meta["clio/facts"]` in `tools/list`, and `get-tool-contract` with `detail=facts` for every tool, the long tail
 behind `clio-run` and the deprecated aliases included. They live in one catalog, not in an attribute on each tool
 method, because 250 attributes in tool files that are already alike failed the quality gate's duplication limit.
+`spec/adr/adr-mcp-contract-single-source.md` (Proposed) supersedes that in part: `download-package` declares its
+facts by attribute (`a-tool-declares-its-facts-on-its-own-method.md`); every other tool stays in the catalog.
 
 **Why it is this way** — a host that runs clio for an agent lets a call through, asks the person or refuses it.
 `(D)` and `destructiveHint` could not tell `create-app` from `delete-app`, said nothing about a compile, a
@@ -39,7 +41,7 @@ connection updates are in `host-paths` and `connections` instead. Only `readOnly
 facts say more, and `scope: machine` with `host-paths` is clio's mark for a call that reaches this machine
 (`spec/adr/adr-mcp-tool-facts.md` D9).
 
-**What breaks if you ignore it** — a new tool without a catalog entry, with a field left out, with facts its
+**What breaks if you ignore it** — a new tool without a catalog entry or a declaration, with a field left out, with facts its
 `ReadOnly` / `Destructive` contradict, or with an argument entry wider than the tool fails
 `McpToolFactsCoverageTests`. So does a tool that changes something and takes `resolve-only`, `dry-run` or `preview`
 without a `by-argument` entry that says `true` is a read. Declaring the facts from the tool's name instead of its code brings back exactly what

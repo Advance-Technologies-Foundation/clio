@@ -159,7 +159,8 @@ public static class CreateBusinessProcessPrompt {
 		 type: wait a fixed time ("wait 2 days, then remind") -> `timerWait`; wait until ONE known record changes, or
 		 until another process says so -> `signalWait` (record or custom mode); notify other processes ->
 		 `signalThrow`, which reaches every process listening for that name on the environment, so ask the user to
-		 confirm the name first; hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
+		 confirm the name first (the build is refused unsaved until `confirm-signal-throw` is `true`, which you send
+		 only after that yes); hand over to a parallel branch of the same run -> `messageThrow` and `messageWait`
 		 (a message never leaves its run). Running the WHOLE process on a schedule or on a record change is a start
 		 (`timerStart`, `signalStart`), not a wait. Read `get-guidance name=process-intermediate-events` before
 		 writing one - that guide owns the five blocks.
