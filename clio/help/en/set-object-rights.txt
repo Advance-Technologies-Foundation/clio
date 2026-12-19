@@ -94,12 +94,16 @@ DESCRIPTION
     before committing the package.
 
     ROLES NO PACKAGE CARRIES. Creatio refuses the binding while a role the rows name is in no package
-    of the site. --preview and the error name each such role with its id and type. Bind a functional
+    of the site, so a call that adds a row for a role in no package refuses before its first write,
+    writing nothing, when the role check can be read (otherwise it goes on with a warning, and a
+    binding that then fails names the role); a row the object already holds is left to the binding,
+    so its removal is never blocked. Create a role with manage-role --action create --package <app> to bind it in the same call. --preview and the error name each such role with its id and type. Bind a functional
     role (type 6) first: create-data-binding-db on SysAdminUnit with Id, Name, SysAdminUnitTypeValue,
     ParentRole, ConnectionType and Active (the message gives the rows), then make the rights call. A row
     is matched by Name before Id, and users are in the same table: check the match first with the MCP
     tool's resolve-only. Do not rely on a package for an organizational role (0 to 3), and never bind a user (4, 5, 7): give
-    the rights to a functional role instead. All employees, All external users, System administrators
+    the rights instead to a functional role under All employees, All external users or another such
+    functional role. All employees, All external users, System administrators
     and a role another package carries need nothing.
 
     DESTRUCTIVE: this command changes access. In a non-interactive run it refuses to apply unless

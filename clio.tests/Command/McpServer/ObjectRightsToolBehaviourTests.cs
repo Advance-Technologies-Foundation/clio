@@ -136,7 +136,7 @@ public sealed class ObjectRightsToolBehaviourTests {
 		_binder = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.Binding();
 		_binder.Bind(default, default, default).ReturnsForAnyArgs(
 			new ObjectRightsBindingResult(ObjectRightsBindingStatus.Failed, Error: "SaveSchema failed"));
-		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(
+		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundOnlyAtTheBinding(
 			new UnboundRole(GranteeId, "Grantee", 6, AllEmployees, 0, true));
 
 		// Act
@@ -150,6 +150,27 @@ public sealed class ObjectRightsToolBehaviourTests {
 		JsonElement role = json.RootElement.GetProperty("unbound-roles")[0];
 		role.GetProperty("id").GetGuid().Should().Be(GranteeId, because: "the cause is named by id");
 		role.GetProperty("kind").GetString().Should().Be("functional", because: "the next step depends on the kind");
+	}
+
+	[Test]
+	[Description("A grant to a role that no package carries is refused before the first write: success=false, nothing changed on the site, the package part not attempted, and the role named as data.")]
+	public void SetObjectRights_ShouldSayNothingChanged_WhenARoleIsInNoPackage() {
+		// Arrange
+		_unboundRoles = Clio.Tests.Command.ObjectRights.ObjectRightsBinderStub.UnboundRoles(
+			new UnboundRole(GranteeId, "Grantee", 6, AllEmployees, 0, true));
+
+		// Act
+		ObjectRightsToolResponse response = Set(new SetObjectRightsArgs("dev", "UsrFoo", Grantee, "read"));
+		using JsonDocument json = JsonDocument.Parse(JsonSerializer.Serialize(response));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the rows could not be bound");
+		json.RootElement.GetProperty("site-change").GetString().Should().Be("none", because: "nothing was written");
+		json.RootElement.GetProperty("package-binding").GetString().Should().Be("not-attempted",
+			because: "the call ended before the package part");
+		json.RootElement.GetProperty("unbound-roles")[0].GetProperty("id").GetGuid().Should().Be(GranteeId,
+			because: "the cause is named by id");
+		NothingSaved();
 	}
 
 	[Test]

@@ -439,6 +439,7 @@ public class BindingsModule {
 		services.AddTransient<Clio.Command.ObjectRights.IUnboundRoleFinder, Clio.Command.ObjectRights.UnboundRoleFinder>();
 		services.AddTransient<Clio.Command.ObjectRights.IOperationPermissionsSwitchStore, Clio.Command.ObjectRights.OperationPermissionsSwitchStore>();
 		services.AddTransient<Clio.Command.Administration.ManageUserCommand>();
+		services.AddTransient<Clio.Command.Administration.IRolePackageBinder, Clio.Command.Administration.RolePackageBinder>();
 		services.AddTransient<Clio.Command.Administration.ManageRoleCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageAccessCommand>();
 		services.AddTransient<Clio.Command.Administration.ManageLicenseCommand>();

@@ -255,6 +255,10 @@ internal sealed class PackageDataBindingWriter(
 	/// <summary>The install type of a new binding: install the rows on every package installation.</summary>
 	internal const int DefaultInstallType = 0;
 
+	/// <summary>The words of the save warning that carries the environment's own text, so a caller that shows no text of
+	/// the site can tell it from clio's warnings.</summary>
+	internal const string EnvironmentSaveWarning = "was saved with a warning from the environment";
+
 	/// <summary>
 	/// The command that writes a database-only binding change into the package folder on disk. Its CLI
 	/// verb and its MCP tool share this name.
@@ -444,8 +448,8 @@ internal sealed class PackageDataBindingWriter(
 		string platformWarning = DataServiceResponse.ReadSuccessWarning(response.Body);
 		Action<string> warn = request.Warnings is null ? logger.WriteWarning : request.Warnings.Add;
 		if (!string.IsNullOrWhiteSpace(platformWarning)) {
-			warn($"Data binding '{request.BindingName}' of package '{request.Package.Name}' was saved with a warning from "
-				+ $"the environment: {platformWarning}");
+			warn($"Data binding '{request.BindingName}' of package '{request.Package.Name}' {EnvironmentSaveWarning}: "
+				+ platformWarning);
 		}
 		WarnIfPackageFolderIsNotUpdated(request.Package, request.BindingName,
 			request.ExistingBindingUId.HasValue ? BindingChange.Refreshed : BindingChange.Created, warn);
