@@ -4,6 +4,7 @@ applies-to:
   - clio/Command/ProcessModel/ProcessGraphValidator.cs
   - clio/Command/ProcessModel/IProcessDescriber.cs
   - spec/ai-business-process-generation/ai-bp-connection-rules.md
+  - clio/Command/RunProcessCommand.cs
 ticket: ENG-91853
 date: 2026-09-07
 ---
@@ -61,6 +62,13 @@ build an activity-result condition either — but the remediation ("give it a co
 `sequence`") destroys the branch, so the message names the case explicitly. `describe-business-process`
 can tell them apart; it reports [[branchesOnActivityResult]] and `validate-process-graph` has no
 equivalent field.
+
+Third failure, and the `"null"` spelling is not only on conditional flows: a PLAIN sequence flow built by
+CrtProcessBuilder also reads back with `ConditionExpression == "null"` through clio's process model.
+run-process's message-wait read (ENG-92722 QA, D10) tested `string.IsNullOrWhiteSpace` alone, took every
+plain flow for a conditional one, dropped every way into the wait, and reported an empty `waitingOn` on a
+live stand while every unit test passed - the tests built their flows with a C# `null`. Test for the text
+`"null"` wherever a flow's condition decides anything (`RunProcessCommand.HasCondition`).
 
 Reproduce (`*/branches/*/Schemas/*/metadata.json`, `MetaData.Schema.ManagerName ==
 ProcessSchemaManager`, elements under `MetaData.Schema.BK4` with
