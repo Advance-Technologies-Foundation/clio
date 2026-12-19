@@ -7,8 +7,10 @@ using System.Text.Json;
 namespace Clio.Command.McpServer;
 
 /// <summary>
-/// Reads the reviewed tool facts from the catalog clio ships, <c>Command/McpServer/Data/mcp-tool-facts.json</c>
-/// (an embedded resource), keyed by tool name.
+/// Reads the reviewed tool facts, keyed by tool name. A tool that declares its facts in code
+/// (<see cref="McpToolDeclarationAttribute"/>, next to its method) is the SOURCE; the shipped catalog
+/// <c>Command/McpServer/Data/mcp-tool-facts.json</c> (an embedded resource) is the migration shim for the
+/// tools that have not moved to the attribute yet.
 /// </summary>
 /// <remarks>
 /// The catalog uses the published shape (<see cref="McpToolFacts.ToJson"/>), so the file is also what a host
@@ -20,18 +22,53 @@ public static class McpToolFactsReader {
 	/// <summary>The name of the embedded catalog.</summary>
 	internal const string ResourceName = "Clio.Command.McpServer.Data.mcp-tool-facts.json";
 
-	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Catalog = new(LoadEmbeddedCatalog);
+	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> EmbeddedCatalog = new(LoadEmbeddedCatalog);
 
-	/// <summary>The facts of every tool in the catalog, by tool name (case-insensitive).</summary>
-	public static IReadOnlyDictionary<string, McpToolFacts> Declared => Catalog.Value;
+	// The effective facts: a migrated tool's attribute IS its source of truth (ADR mcp-contract-single-source D1);
+	// the catalog answers only for tools that have not migrated yet. Resolved lazily over the served tool methods.
+	private static readonly Lazy<IReadOnlyDictionary<string, McpToolFacts>> Effective =
+		new(() => Merge(McpToolDeclarationScanner.Scan(), EmbeddedCatalog.Value));
 
-	/// <summary>Looks up the facts of <paramref name="toolName"/>.</summary>
+	/// <summary>
+	/// The facts of every tool, by tool name (case-insensitive): the tool's own declaration attribute where it has
+	/// one, its catalog entry otherwise. This is the view every reader and every rule over the facts uses.
+	/// </summary>
+	public static IReadOnlyDictionary<string, McpToolFacts> Declared => Effective.Value;
+
+	/// <summary>
+	/// The raw catalog entries only — the migration shim, for the check that a migrated tool keeps no stale
+	/// catalog copy. Every other reader uses <see cref="Declared"/> or <see cref="TryGet"/>.
+	/// </summary>
+	internal static IReadOnlyDictionary<string, McpToolFacts> Catalog => EmbeddedCatalog.Value;
+
+	/// <summary>
+	/// Looks up the facts of <paramref name="toolName"/>: the tool's own declaration attribute first, the
+	/// catalog second.
+	/// </summary>
 	/// <param name="toolName">The canonical tool name.</param>
-	/// <param name="facts">The facts, when the catalog has an entry.</param>
-	/// <returns><see langword="true"/> when the catalog has an entry for the tool.</returns>
+	/// <param name="facts">The facts, when the tool declares them or the catalog holds an entry.</param>
+	/// <returns><see langword="true"/> when a declaration or a catalog entry exists for the tool.</returns>
 	public static bool TryGet(string toolName, out McpToolFacts facts) {
 		facts = null;
-		return !string.IsNullOrWhiteSpace(toolName) && Declared.TryGetValue(toolName.Trim(), out facts);
+		return !string.IsNullOrWhiteSpace(toolName) && Effective.Value.TryGetValue(toolName.Trim(), out facts);
+	}
+
+	/// <summary>
+	/// Lays <paramref name="declarations"/> over <paramref name="catalog"/>: a tool that declares its facts in code
+	/// answers from its declaration even when the catalog still holds an entry for it.
+	/// </summary>
+	/// <param name="declarations">The declared facts by tool name.</param>
+	/// <param name="catalog">The catalog facts by tool name.</param>
+	/// <returns>The effective facts by tool name (case-insensitive).</returns>
+	internal static IReadOnlyDictionary<string, McpToolFacts> Merge(
+		IReadOnlyDictionary<string, McpToolFacts> declarations, IReadOnlyDictionary<string, McpToolFacts> catalog) {
+		ArgumentNullException.ThrowIfNull(declarations);
+		ArgumentNullException.ThrowIfNull(catalog);
+		Dictionary<string, McpToolFacts> merged = new(catalog, StringComparer.OrdinalIgnoreCase);
+		foreach ((string name, McpToolFacts facts) in declarations) {
+			merged[name] = facts;
+		}
+		return merged;
 	}
 
 	/// <summary>

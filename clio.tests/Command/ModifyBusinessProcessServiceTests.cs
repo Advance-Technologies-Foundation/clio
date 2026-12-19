@@ -413,4 +413,57 @@ public sealed class ModifyBusinessProcessServiceTests {
 			because: "the parser failure is kept for a developer who does want it, just not as the message");
 	}
 
+
+	[Test]
+	[Description("confirmSignalThrow and confirmRunningInstances are posted only when the caller confirmed each, and never as false: a package that predates the gates refuses an undeclared key, and an absent member is false to the server.")]
+	public void ModifyProcess_ShouldPostEachConsent_OnlyWhenConfirmed() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		System.Collections.Generic.List<string> posted = [];
+		client.ExecutePostRequest(ModifyUrl, Arg.Do<string>(posted.Add)).Returns(
+			"{\"ModifyProcessResult\":{\"success\":true,\"schemaName\":\"UsrProc\",\"appliedOperations\":1}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations,
+			ConfirmSignalThrow: true));
+		service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations,
+			ConfirmRunningInstances: true));
+
+		// Assert
+		JsonObject plain = Wrapped(posted[0])!.AsObject();
+		plain.ContainsKey("confirmSignalThrow").Should().BeFalse(because: "an unconfirmed edit sends no signal consent");
+		plain.ContainsKey("confirmRunningInstances").Should().BeFalse(
+			because: "an unconfirmed edit sends no running-instances consent");
+		Wrapped(posted[1])!["confirmSignalThrow"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to the throw is posted");
+		Wrapped(posted[1])!.AsObject().ContainsKey("confirmRunningInstances").Should().BeFalse(
+			because: "one consent does not carry the other");
+		Wrapped(posted[2])!["confirmRunningInstances"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes to stranding the runs is posted");
+		Wrapped(posted[2])!.AsObject().ContainsKey("confirmSignalThrow").Should().BeFalse(
+			because: "one consent does not carry the other");
+	}
+
+	[Test]
+	[Description("An edit refused for the user's consent reports the server's sentence with its errorCode, so a caller can tell a question for the user from a fault to fix.")]
+	public void ModifyProcess_ShouldReportTheErrorCode_WhenTheServerRefusesForConsent() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessResult\":{\"success\":false,\"errorCode\":\"running-instances-confirmation-required\","
+			+ "\"errorMessage\":\"This write removes the wait 'W' (1 run(s) stopped at it) while 2 run(s) of this process version are still running. Nothing was saved.\"}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith("This write removes the wait 'W'",
+				because: "the server's own sentence leads the message")
+			.And.Contain("(errorCode: running-instances-confirmation-required)",
+				because: "the code names the refusal as a question for the user");
+	}
 }

@@ -1513,7 +1513,7 @@ public sealed class ProcessBlockKeyCheckTests {
 	}
 
 	[Test]
-	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly, so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
+	[Description("Every key set mirrors its server request contract in the bundled CrtProcessBuilder exactly - its keys plus the members clio sets from a tool argument - so a new server member is never refused here by a stale list and a key the server lacks is never accepted.")]
 	public void KeySets_Should_EqualTheMembersOfTheBundledServerContracts() {
 		// Arrange
 		string archive = BundledProcessBuilderSource.ReadAsText();
@@ -1526,10 +1526,36 @@ public sealed class ProcessBlockKeyCheckTests {
 				members.AddRange(BundledProcessBuilderSource.DataMemberNames(archive, "FilterGroupDescriptor"));
 			}
 			members.Should().NotBeEmpty(because: $"{set.ContractType} must exist in the bundled archive");
-			set.Keys.Should().BeEquivalentTo(members, because: $"{set.Label} mirrors {set.ContractType}");
+			set.Keys.Concat(set.ArgumentOwned.Keys).Should().BeEquivalentTo(members,
+				because: $"{set.Label} mirrors {set.ContractType}");
+			set.ArgumentOwned.Keys.Should().NotIntersectWith(set.Keys,
+				because: $"a member clio sets from an argument is never also accepted in the {set.Label} payload");
 			set.Pointers.Keys.Should().NotIntersectWith(members,
 				because: $"a pointer on {set.Label} must never shadow a key the server accepts");
 		}
+	}
+
+	[Test]
+	[Description("The write confirmations clio sends from its own arguments are members of the bundled server's request contracts: both on a modify, only the signal-throw one on a new version, so neither is ever sent to a server that refuses it as undeclared.")]
+	public void ConsentMembers_Should_BeDeclaredByTheBundledServerRequests() {
+		// Arrange
+		string archive = BundledProcessBuilderSource.ReadAsText();
+
+		// Act
+		IReadOnlyList<string> build = BundledProcessBuilderSource.DataMemberNames(archive, "BuildProcessRequest");
+		IReadOnlyList<string> modify = BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessRequest");
+		IReadOnlyList<string> version =
+			BundledProcessBuilderSource.DataMemberNames(archive, "ModifyProcessAsNewVersionRequest");
+
+		// Assert
+		build.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+			because: "create-business-process sends confirmSignalThrow");
+		modify.Should().Contain([ProcessWriteConsent.SignalThrowMember, ProcessWriteConsent.RunningInstancesMember],
+			because: "modify-business-process sends both confirmations");
+		version.Should().Contain(ProcessWriteConsent.SignalThrowMember,
+				because: "modify-process-as-new-version sends confirmSignalThrow")
+			.And.NotContain(ProcessWriteConsent.RunningInstancesMember,
+				because: "a new version never removes anything from the running one, so it has no running-instances flag");
 	}
 
 	[Test]

@@ -207,9 +207,15 @@ public class RunProcessCommand(
 	private const int WaitReserveMs = 3_000;
 	private const int CollectReserveMs = 6_000;
 	private const int CleanupReserveMs = 15_000;
+	// Reserved for the message-wait read after the wait, when the process has message waits. The last poll may run
+	// WaitReserveMs past the wait's end, into this reserve, so it is that plus the read's own 3 s.
+	private const int MessageWaitReserveMs = WaitReserveMs + 3_000;
 
 	// Test seam: how the wait sleeps between polls.
 	internal Action<int> Sleep { get; set; } = Thread.Sleep;
+
+	// Test seam: the clock the wait and the message-wait read after it keep time by.
+	internal Func<DateTimeOffset> UtcNow { get; set; } = () => DateTimeOffset.UtcNow;
 
 	// Code 2 is `Done` in Terrasoft.Core.Process.ProcessStatus but `Completed` in the SysProcessStatus
 	// lookup a polled SysProcessLog points at, so a caller comparing the two matches on the lookup name.
@@ -357,6 +363,7 @@ public class RunProcessCommand(
 		}
 
 		IReadOnlyDictionary<string, string> withheld = FindWithheld(model, options, out string credentialSource);
+		IReadOnlyList<MessageWait> messageWaits = FindMessageWaits(model.FlowElements);
 
 		WatchBaseline baseline = null;
 		if (options.Watch is { Count: > 0 }) {
@@ -366,7 +373,7 @@ public class RunProcessCommand(
 		}
 
 		Launch(options, model, values, out response);
-		Verify(options, response, baseline);
+		Verify(options, response, baseline, messageWaits);
 		Withhold(response, withheld, options.ResultParameters);
 		WithholdTitles(response, credentialSource);
 		MaskCredentialShapes(response);
@@ -619,14 +626,15 @@ public class RunProcessCommand(
 	}
 
 	// ENG-103024: waits for a parked run, reports what it created in the watched entities, and cleans up.
-	private void Verify(RunProcessOptions options, RunProcessResponse response, WatchBaseline baseline) {
+	private void Verify(RunProcessOptions options, RunProcessResponse response, WatchBaseline baseline,
+		IReadOnlyList<MessageWait> messageWaits) {
 		bool launched = response.Status is not null && response.Status != NotStartedStatus;
 		if (!launched) {
 			return;
 		}
 		Guid.TryParse(response.ProcessId, out Guid processId);
 		if (options.Wait && processId != Guid.Empty && response.Status == StatusNames[RunningStatus]) {
-			WaitForRun(options, response, processId);
+			WaitForRun(options, response, processId, messageWaits);
 		}
 		if (baseline is null) {
 			return;
@@ -653,11 +661,13 @@ public class RunProcessCommand(
 		}
 	}
 
-	private void WaitForRun(RunProcessOptions options, RunProcessResponse response, Guid processId) {
+	private void WaitForRun(RunProcessOptions options, RunProcessResponse response, Guid processId,
+		IReadOnlyList<MessageWait> messageWaits) {
 		int reserveMs = WaitReserveMs
 			+ (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
-			+ (options.Cleanup ? CleanupReserveMs : 0);
-		DateTimeOffset started = DateTimeOffset.UtcNow;
+			+ (options.Cleanup ? CleanupReserveMs : 0)
+			+ (messageWaits.Count > 0 ? MessageWaitReserveMs : 0);
+		DateTimeOffset started = UtcNow();
 		DateTimeOffset until = started.AddSeconds(options.WaitTimeoutSeconds);
 		bool cutByDeadline = false;
 		if (options.ResponseDeadline is { } deadline && deadline.AddMilliseconds(-reserveMs) < until) {
@@ -678,8 +688,294 @@ public class RunProcessCommand(
 			(response.Warnings ??= []).Add("The last read of the run's state failed (" + readError + "); the state "
 				+ "reported is the one read before it.");
 		}
-		int waitedSeconds = (int)Math.Round((DateTimeOffset.UtcNow - started).TotalSeconds);
+		int waitedSeconds = (int)Math.Round((UtcNow() - started).TotalSeconds);
+		state = AddParkedMessageWaits(options, processId, state, messageWaits);
 		ApplyRunState(response, state, waitedSeconds, cutByDeadline ? options.WaitTimeoutSeconds : null);
+	}
+
+	// The platform logs no row for a message wait (nor for a message throw or a start event), so the running elements
+	// the monitor reads never name one; a run parked only on one read as waiting on nothing. Read once, after the
+	// wait: it changes no verdict.
+	private ProcessRunState AddParkedMessageWaits(RunProcessOptions options, Guid processId, ProcessRunState state,
+		IReadOnlyList<MessageWait> messageWaits) {
+		if (messageWaits.Count == 0 || state is not { Found: true, StatusValue: RunningStatus }) {
+			return state;
+		}
+		int budgetMs = MessageWaitReadBudget(options, UtcNow());
+		if (budgetMs <= 0) {
+			return WithNote(state, "The message waits the run may be parked on were not read: too little of the "
+				+ "response time was left after the wait.");
+		}
+		MessageWaitReading reading;
+		try {
+			reading = runMonitor.ReadMessageWaits(processId, messageWaits, budgetMs) ?? MessageWaitReading.None;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException) {
+			return WithNote(state, "The message waits the run may be parked on were not read: "
+				+ (UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name) + ".");
+		}
+		ProcessRunState read = reading.Parked is { Count: > 0 }
+			? state with { WaitingOn = [.. state.WaitingOn, .. reading.Parked] }
+			: state;
+		return reading.Unconfirmed is { Count: > 0 }
+			? WithNote(read, "The run may also be parked on the message wait(s) "
+				+ string.Join(", ", reading.Unconfirmed.Select(caption => UntrustedText.Fenced(caption)))
+				+ ": the log cannot show whether the run went past them - what follows them is also reached another "
+				+ "way, or is a gateway while no gateway of this run has a log row (gateways are logged from platform "
+				+ "8.3.4, where a feature can turn it off).")
+			: read;
+	}
+
+	private static ProcessRunState WithNote(ProcessRunState state, string note) =>
+		state with { Note = string.IsNullOrEmpty(state.Note) ? note : state.Note + " " + note };
+
+	// The message-wait read gets what the response deadline leaves after what still follows it (the watched-entity read
+	// and the cleanup) and the answer's own WaitReserveMs: the wait keeps MessageWaitReserveMs for it, so a deadline that
+	// cuts the wait leaves it at least 3 s. The wait ends WaitReserveMs + C + MessageWaitReserveMs before the deadline
+	// (C = the collect and cleanup reserves), its last poll may run WaitReserveMs past that, so the read starts with
+	// WaitReserveMs + C + 3 s left and gets the 3 s. With less than MinimumMessageWaitReadMs left it is skipped, with a
+	// note.
+	private const int MinimumMessageWaitReadMs = 1_000;
+
+	internal static int MessageWaitReadBudget(RunProcessOptions options, DateTimeOffset now) {
+		if (options.ResponseDeadline is not { } deadline) {
+			return VerificationRequestMs;
+		}
+		double left = (deadline - now).TotalMilliseconds - WaitReserveMs
+			- (options.Watch is { Count: > 0 } ? CollectReserveMs : 0)
+			- (options.Cleanup ? CleanupReserveMs : 0);
+		return left < MinimumMessageWaitReadMs ? 0 : (int)Math.Min(left, VerificationRequestMs);
+	}
+
+	// How many unlogged or always-passed elements (parallel splits, message throws) a chain into or out of a message wait
+	// walks through; a deeper nesting only loses the wait from waitingOn.
+	private const int MaxStepsAroundAMessageWait = 4;
+
+	// The message waits of the process, each with the elements whose rows show that a run reached it and went past it.
+	// The platform logs no row for a message wait, a message throw or a start event, so both are read from the
+	// elements around the wait. A way in is the source of each flow into it, then back through parallel splits and
+	// message throws (each passes its one way in to every way out). A flow that only a choice takes proves nothing - a
+	// conditional or default flow, one out of an exclusive gateway that is no merge, or one out of an inclusive or
+	// event-based gateway: the run may have taken another branch - so it is left out, and a wait reached only that way
+	// is never named. The one flow out of an exclusive merge is no choice: the merge passes each arrival on. A way in
+	// that ends at the start event counts one arrival, as every run passes it once. A way out is the target of each
+	// flow out of it, then on through message throws; a way out to an element another flow also reaches is kept apart,
+	// as its rows may come from the other flow: a plain element or an exclusive or inclusive merge, which logs each
+	// time any flow passes it. A way out to a parallel join is kept apart too, with the join's other ways in: the join writes no row
+	// until every branch into it has arrived (measured on core 10.1.38, CrtProcessBuilder 1.6.6.280), so its row
+	// shows the wait's branch went past, but a missing row may mean it waits on another branch. A join way in that
+	// shows no arrival - one a choice takes, or one from the wait itself whose walk back finds nothing logged - cannot
+	// show the other branch is in, so that join leaves the wait reported as possible unless another way out of the
+	// wait proves it. Gateways log only from platform 8.3.4 (#RND-64267) and while a feature keeps it on, so every
+	// gateway of the process is listed and the monitor trusts a gateway's missing row only once a gateway of the process
+	// has a row in this run; until then a join or merge on a way in is read through its own ways in. Two message waits
+	// in a row with nothing logged between them cannot be told apart: the first is named, as nothing shows the run went
+	// past it.
+	internal static IReadOnlyList<MessageWait> FindMessageWaits(IReadOnlyList<ProcessModel.FlowElement> elements) {
+		if (elements is not { Count: > 0 }) {
+			return [];
+		}
+		// Only the flows a run travels: an association or a message flow also has a source and a target.
+		List<ProcessModel.FlowElement> flows = elements
+			.Where(element => element is not null && element.SourceRefUId is not null && element.TargetRefUId is not null
+				&& element.EventType is not (ProcessModel.ManagerMap.EventType.DataAssociation
+					or ProcessModel.ManagerMap.EventType.MessageFlow
+					or ProcessModel.ManagerMap.EventType.Association))
+			.GroupBy(element => element.UId)
+			.Select(group => group.First())
+			.ToList();
+		Dictionary<Guid, ProcessModel.FlowElement> nodes = elements
+			.Where(element => element is not null && element.SourceRefUId is null && element.TargetRefUId is null)
+			.GroupBy(element => element.UId)
+			.ToDictionary(group => group.Key, group => group.First());
+		List<Guid> gateways = nodes.Keys.Where(uId => IsGateway(uId, nodes)).ToList();
+		List<MessageWait> waits = [];
+		foreach (ProcessModel.FlowElement wait in nodes.Values.Where(node =>
+				node.EventType is ProcessModel.ManagerMap.EventType.IntermediateCatchMessageEvent)) {
+			List<IReadOnlyList<Guid>> incoming = flows
+				.Where(flow => flow.TargetRefUId == wait.UId && IsTakenWithoutAChoice(flow, nodes, flows))
+				.Select(flow => (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows))
+				.ToList();
+			List<List<Guid>> waysOut = flows
+				.Where(flow => flow.SourceRefUId == wait.UId)
+				.Select(flow => WalkForward(flow.TargetRefUId.Value, nodes, flows))
+				.ToList();
+			// An element another flow also reaches has rows the wait did not cause, so they prove no departure.
+			List<IReadOnlyList<Guid>> outgoing = waysOut
+				.Where(chain => !IsShared(chain, nodes, flows) && !IsJoin(chain[^1], nodes, flows))
+				.Select(chain => (IReadOnlyList<Guid>)chain)
+				.ToList();
+			List<IReadOnlyList<Guid>> sharedOutgoing = waysOut
+				.Where(chain => IsShared(chain, nodes, flows))
+				.Select(chain => (IReadOnlyList<Guid>)chain)
+				.ToList();
+			List<JoinWayOut> joinOutgoing = waysOut
+				.Where(chain => !IsShared(chain, nodes, flows) && IsJoin(chain[^1], nodes, flows))
+				.Select(chain => BuildJoinWayOut(chain, chain.Count > 1 ? chain[^2] : wait.UId, nodes, flows))
+				.ToList();
+			Guid? runStart = incoming.Select(chain => chain[^1])
+				.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+					&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
+				.Select(uId => (Guid?)uId)
+				.FirstOrDefault();
+			List<GatewayWaysIn> incomingGateways = incoming
+				.Select(chain => chain[^1])
+				.Distinct()
+				.Where(uId => IsJoin(uId, nodes, flows)
+					|| (nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+						&& node.EventType is ProcessModel.ManagerMap.EventType.ExclusiveGateway && IsMerge(uId, flows)))
+				.Select(uId => BuildGatewayWaysIn(uId, IsJoin(uId, nodes, flows), nodes, flows))
+				.ToList();
+			waits.Add(new MessageWait(wait.UId, CaptionOf(wait), incoming) {
+				Outgoing = outgoing, SharedOutgoing = sharedOutgoing, JoinOutgoing = joinOutgoing, RunStart = runStart,
+				Gateways = gateways, IncomingGateways = incomingGateways
+			});
+		}
+		return waits;
+	}
+
+	// A plain flow is taken without a choice unless it leaves a gateway that chooses. An exclusive merge - more than one
+	// flow into it and this one flow out - chooses nothing: FlowConditionalGateway takes the flow on each arrival. An
+	// inclusive gateway with several ways in synchronizes them, which no measurement covers, so it stays a choice. A
+	// default flow is a choice too, except as the one flow out of an exclusive merge: FlowConditionalGateway.Accept puts
+	// every flow that is not conditional into its result, so with no conditional flow beside it the default is always
+	// taken.
+	private static bool IsTakenWithoutAChoice(ProcessModel.FlowElement flow,
+		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
+		bool isDefault = flow.EventType is ProcessModel.ManagerMap.EventType.DefFlow;
+		if (flow.EventType is ProcessModel.ManagerMap.EventType.ConditionalFlow
+			|| (!isDefault && flow.FlowType is not ProcessModel.FlowTypeSequence.Sequence)
+			|| HasCondition(flow.ConditionExpression)) {
+			return false;
+		}
+		if (isDefault) {
+			return nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement merge)
+				&& merge.EventType is ProcessModel.ManagerMap.EventType.ExclusiveGateway
+				&& IsMerge(merge.UId, flows);
+		}
+		if (!nodes.TryGetValue(flow.SourceRefUId.Value, out ProcessModel.FlowElement source)) {
+			return true;
+		}
+		return source.EventType switch {
+			ProcessModel.ManagerMap.EventType.ExclusiveGateway => IsMerge(source.UId, flows),
+			ProcessModel.ManagerMap.EventType.InclusiveGateway
+				or ProcessModel.ManagerMap.EventType.EventBasedGateway
+				or ProcessModel.ManagerMap.EventType.ExclusiveEventBasedGateway
+				or ProcessModel.ManagerMap.EventType.ParallelEventBasedGateway => false,
+			_ => true
+		};
+	}
+
+	// Whether the element has more than one flow into it and exactly one flow out.
+	private static bool IsMerge(Guid uId, IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		flows.Count(flow => flow.SourceRefUId == uId) == 1 && flows.Count(flow => flow.TargetRefUId == uId) > 1;
+
+	// The gateway types: each logs a row per pass only where gateways are logged (8.3.4, #RND-64267, a feature).
+	private static bool IsGateway(Guid uId, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes) =>
+		nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+		&& node.EventType is ProcessModel.ManagerMap.EventType.ExclusiveGateway
+			or ProcessModel.ManagerMap.EventType.InclusiveGateway
+			or ProcessModel.ManagerMap.EventType.ParallelGateway
+			or ProcessModel.ManagerMap.EventType.EventBasedGateway
+			or ProcessModel.ManagerMap.EventType.ExclusiveEventBasedGateway
+			or ProcessModel.ManagerMap.EventType.ParallelEventBasedGateway;
+
+	// The schema stores a plain flow's condition as the text "null", not as an empty value.
+	private static bool HasCondition(string conditionExpression) =>
+		!string.IsNullOrWhiteSpace(conditionExpression)
+		&& !string.Equals(conditionExpression.Trim(), "null", StringComparison.Ordinal);
+
+	// Back from the source of a flow into a wait, through parallel splits and message throws while one plain flow leads
+	// into each.
+	private static List<Guid> WalkBack(Guid source, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<Guid> chain = [source];
+		Guid current = source;
+		while (chain.Count <= MaxStepsAroundAMessageWait
+			&& nodes.TryGetValue(current, out ProcessModel.FlowElement node)
+			&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway
+				or ProcessModel.ManagerMap.EventType.IntermediateThrowMessageEvent) {
+			List<ProcessModel.FlowElement> into = flows.Where(flow => flow.TargetRefUId == current).ToList();
+			if (into.Count != 1 || !IsTakenWithoutAChoice(into[0], nodes, flows)
+				|| chain.Contains(into[0].SourceRefUId.Value)) {
+				break;
+			}
+			current = into[0].SourceRefUId.Value;
+			chain.Add(current);
+		}
+		return chain;
+	}
+
+	// Whether an element of a way out has more than one flow into it and logs when any of them passes. A parallel join
+	// does not: it logs only once every branch into it, the wait's included, has arrived.
+	private static bool IsShared(IReadOnlyList<Guid> chain, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		chain.Any(uId => flows.Count(flow => flow.TargetRefUId == uId) > 1 && !IsJoin(uId, nodes, flows));
+
+	// Whether the element is a parallel gateway with more than one flow into it.
+	private static bool IsJoin(Guid uId, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) =>
+		nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+		&& node.EventType is ProcessModel.ManagerMap.EventType.ParallelGateway
+		&& flows.Count(flow => flow.TargetRefUId == uId) > 1;
+
+	// A way out that ends at a join, with the join's ways in other than the one from the wait's side.
+	private static JoinWayOut BuildJoinWayOut(List<Guid> chain, Guid waitSide,
+		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<IReadOnlyList<Guid>> others = flows
+			.Where(flow => flow.TargetRefUId == chain[^1] && flow.SourceRefUId != waitSide)
+			.Select(flow => IsTakenWithoutAChoice(flow, nodes, flows)
+				? (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows)
+				: [])
+			.ToList();
+		Guid? runStart = others.Where(way => way.Count > 0).Select(way => way[^1])
+			.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+				&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
+			.Select(uId => (Guid?)uId)
+			.FirstOrDefault();
+		return new JoinWayOut(chain, others, runStart);
+	}
+
+	// A join or an exclusive merge on a wait's way in, with every flow into it walked back as a way in is.
+	private static GatewayWaysIn BuildGatewayWaysIn(Guid gateway, bool isJoin,
+		IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes, IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<IReadOnlyList<Guid>> waysIn = flows
+			.Where(flow => flow.TargetRefUId == gateway)
+			.Select(flow => IsTakenWithoutAChoice(flow, nodes, flows)
+				? (IReadOnlyList<Guid>)WalkBack(flow.SourceRefUId.Value, nodes, flows)
+				: [])
+			.ToList();
+		Guid? runStart = waysIn.Where(way => way.Count > 0).Select(way => way[^1])
+			.Where(uId => nodes.TryGetValue(uId, out ProcessModel.FlowElement node)
+				&& node.EventType is ProcessModel.ManagerMap.EventType.StartEvent)
+			.Select(uId => (Guid?)uId)
+			.FirstOrDefault();
+		return new GatewayWaysIn(gateway, isJoin, waysIn, runStart);
+	}
+
+	// On from the target of a flow out of a wait, through message throws while one flow leaves each.
+	private static List<Guid> WalkForward(Guid target, IReadOnlyDictionary<Guid, ProcessModel.FlowElement> nodes,
+		IReadOnlyList<ProcessModel.FlowElement> flows) {
+		List<Guid> chain = [target];
+		Guid current = target;
+		while (chain.Count <= MaxStepsAroundAMessageWait
+			&& nodes.TryGetValue(current, out ProcessModel.FlowElement node)
+			&& node.EventType is ProcessModel.ManagerMap.EventType.IntermediateThrowMessageEvent) {
+			List<ProcessModel.FlowElement> outOf = flows.Where(flow => flow.SourceRefUId == current).ToList();
+			if (outOf.Count != 1 || chain.Contains(outOf[0].TargetRefUId.Value)) {
+				break;
+			}
+			current = outOf[0].TargetRefUId.Value;
+			chain.Add(current);
+		}
+		return chain;
+	}
+
+	private static string CaptionOf(ProcessModel.FlowElement element) {
+		if (element.Captions?.TryGetValue("en-US", out string english) == true && !string.IsNullOrWhiteSpace(english)) {
+			return english;
+		}
+		return element.Captions?.Values.FirstOrDefault(caption => !string.IsNullOrWhiteSpace(caption)) ?? element.Name;
 	}
 
 	// Reads the run until it ends, `until` passes, the caller goes or reads keep failing. The last state read in full is
@@ -692,7 +988,7 @@ public class RunProcessCommand(
 		// Read, then sleep only while time is left, so the state reported is the last one read.
 		while (!options.IsCallerGone) {
 			// Bounded by the wait's own end plus its reserve, so a slow read cannot eat the time reserved after it.
-			int readMs = (int)Math.Clamp((until - DateTimeOffset.UtcNow).TotalMilliseconds + WaitReserveMs,
+			int readMs = (int)Math.Clamp((until - UtcNow()).TotalMilliseconds + WaitReserveMs,
 				1_000, VerificationRequestMs);
 			try {
 				state = runMonitor.Read(processId, readMs);
@@ -703,7 +999,7 @@ public class RunProcessCommand(
 				readError = UntrustedText.Fenced(exception.Message) ?? exception.GetType().Name;
 				failedReads++;
 			}
-			int leftMs = (int)(until - DateTimeOffset.UtcNow).TotalMilliseconds;
+			int leftMs = (int)(until - UtcNow()).TotalMilliseconds;
 			// A read that keeps failing (no rights on SysProcessLog, a login lost) will not recover by waiting longer.
 			if ((readError is null && state is { IsTerminal: true }) || leftMs <= 0 || failedReads >= MaxConsecutiveFailedReads) {
 				break;
@@ -755,7 +1051,12 @@ public class RunProcessCommand(
 			+ "This is NOT a failure. A user task (for example a Perform task that created an activity) waits for a "
 			+ "person to complete it and never ends on its own, so judge the run by `created` and `waitingOn` rather "
 			+ "than by waiting longer. A timer or background element ends by itself: read SysProcessLog row "
-			+ $"{response.ProcessId} later instead of re-running the process.");
+			+ $"{response.ProcessId} later instead of re-running the process."
+			+ (state.WaitingOn.Any(element => element.Type == ProcessRunMonitor.MessageWaitType)
+				? " A message wait never ends by itself: only a message throw of the same name in this same run "
+					+ "releases it, so unless a branch still running throws it or a terminate end ends the run, a run "
+					+ "parked on one stays parked until it is cancelled."
+				: string.Empty));
 	}
 
 	// The launch answered `running`, so its result-parameter values are the ones the run had while parked. Paired with a
