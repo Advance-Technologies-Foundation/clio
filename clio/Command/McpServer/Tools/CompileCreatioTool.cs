@@ -406,7 +406,8 @@ public sealed class CompileCreatioTool(
 			CommandExecutionResult result = new(exitCode,
 				[.. McpPassthroughRedaction.SanitizeAndRedact([.. logger.LogMessages], tenantKey)]) {
 				SiteResponse = exitCode == 0 ? null : siteResponses.Last,
-				Diagnostic = exitCode == 0 ? null : siteResponses.LastDiagnostic
+				Diagnostic = exitCode == 0 ? null : siteResponses.LastDiagnostic,
+				CompileOutcomeUnconfirmed = command is CompileBusinessProcessCommand { LastOutcomeUnconfirmed: true }
 			};
 			logger.ClearMessages();
 			return result;
@@ -420,6 +421,7 @@ public sealed class CompileCreatioTool(
 				SiteResponse = siteResponses.Last,
 				Diagnostic = siteResponses.LastDiagnostic,
 				CompileOutcomeUnconfirmed = exception is CompileRequestUnconfirmedException
+					|| command is CompileBusinessProcessCommand { LastOutcomeUnconfirmed: true }
 			};
 			logger.ClearMessages();
 			return result;

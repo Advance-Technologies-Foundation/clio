@@ -135,6 +135,75 @@ public sealed class CompileStatusToolTests {
 			because: "the caller needs to distinguish unavailable history from a history read with zero rows");
 	}
 
+	[Test]
+	[Description("Finish keeps the unconfirmed flag, and compile-status reports such a record with its failed status, the environment's history and the unconfirmed note.")]
+	public void GetStatus_Should_ReportHistory_WhenTheOutcomeIsUnconfirmed() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-2));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "Custom");
+		registry.Finish(operation.OperationId, 1, [], outcomeUnconfirmed: true);
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Returns(
+			new CompilationHistoryReading(CheckedUtc, [
+				new CompilationHistoryRow("Terrasoft.Configuration.Dev.csproj", CheckedUtc.AddMinutes(-1), 30, true, [])
+			]));
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		registry.GetById(operation.OperationId).OutcomeUnconfirmed.Should().BeTrue(
+			because: "Finish must persist the flag the tool passed");
+		response.Status.Should().Be("failed", because: "the call ended without a verdict");
+		response.CompilationHistory.Should().ContainSingle(because: "history is the only evidence left");
+		response.Note.Should().Contain("without a compile verdict", because: "the caller must see the outcome is unconfirmed");
+	}
+
+	[Test]
+	[Description("An unconfirmed record whose history cannot be read still says why there is no evidence.")]
+	public void GetStatus_Should_ReportUnreadableHistory_WhenTheOutcomeIsUnconfirmed() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-2));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "Custom");
+		registry.Finish(operation.OperationId, 1, [], outcomeUnconfirmed: true);
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Throws(new TimeoutException());
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.Status.Should().Be("failed", because: "the record is finished");
+		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
+			because: "the caller must tell unreadable history from an empty one");
+	}
+
+	[Test]
+	[Description("An unconfirmed verdict that arrives while an overdue poll reads the history is returned with that history and the unconfirmed note.")]
+	public void GetStatus_Should_PreferAVerdictThatArrivedDuringTheHistoryRead() {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-11));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "Custom");
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>()).Returns(_ => {
+			registry.Finish(operation.OperationId, 1, [], outcomeUnconfirmed: true);
+			return new CompilationHistoryReading(CheckedUtc, [
+				new CompilationHistoryRow("Terrasoft.Configuration.Dev.csproj", CheckedUtc.AddMinutes(-1), 30, true, [])
+			]);
+		});
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+
+		// Assert
+		response.Status.Should().Be("failed", because: "the verdict that arrived during the read wins over running");
+		response.CompilationHistory.Should().ContainSingle(because: "the history already read is kept");
+		response.Note.Should().Contain("without a compile verdict", because: "the verdict is unconfirmed");
+	}
+
 	private sealed class FixedClock(DateTime utcNow) : TimeProvider {
 		public override DateTimeOffset GetUtcNow() => new(utcNow);
 	}

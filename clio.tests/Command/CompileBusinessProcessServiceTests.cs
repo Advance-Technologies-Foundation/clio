@@ -10,6 +10,7 @@ using Clio.Common;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -409,6 +410,43 @@ public sealed class CompileBusinessProcessCommandTests {
 			bool restartUnknown = false) =>
 		new(success, errorMessage, "UsrProc", "Custom", "general", compileRequired, compiled ?? compileRequired,
 			201000, errors ?? [], errorCount, restartRequired, restartUnknown);
+
+	[Test]
+	[Description("A compile request with no usable reply is reported on the CLI as an error with exit code 1, and the command flags the outcome as unconfirmed for the MCP tool instead of letting the exception escape.")]
+	public void Execute_ShouldReturnOneAndFlagUnconfirmed_WhenTheCompileReplyIsMissing() {
+		// Arrange
+		_service.Compile("sandbox", Arg.Any<CompileBusinessProcessRequest>())
+			.Throws(new CompileRequestUnconfirmedException("The compile request got no reply."));
+		var command = new CompileBusinessProcessCommand(_service, _logger);
+
+		// Act
+		int exitCode = command.Execute(new CompileBusinessProcessOptions {
+			Environment = "sandbox", ProcessName = "UsrProc"
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "the CLI must fail with exit code 1, not an unhandled exception");
+		_logger.Received(1).WriteError("The compile request got no reply.");
+		command.LastOutcomeUnconfirmed.Should().BeTrue(because: "the MCP tool reads this flag to report an unconfirmed outcome");
+	}
+
+	[Test]
+	[Description("An ordinary failure does not mark the outcome as unconfirmed, and a later run resets the flag.")]
+	public void Execute_ShouldNotFlagUnconfirmed_WhenTheFailureIsOrdinary() {
+		// Arrange
+		_service.Compile("sandbox", Arg.Any<CompileBusinessProcessRequest>())
+			.Throws(new InvalidOperationException("Process 'UsrProc' was not found."));
+		var command = new CompileBusinessProcessCommand(_service, _logger);
+
+		// Act
+		int exitCode = command.Execute(new CompileBusinessProcessOptions {
+			Environment = "sandbox", ProcessName = "UsrProc"
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call failed");
+		command.LastOutcomeUnconfirmed.Should().BeFalse(because: "the server answered, so the outcome is known");
+	}
 
 	[Test]
 	[Description("When the package did not say whether a restart is needed and the environment is not registered as .NET (Core), the success line still asks to verify on a run but says that a .NET (Core) host would need a restart first.")]

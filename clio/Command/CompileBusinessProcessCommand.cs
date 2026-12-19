@@ -325,8 +325,16 @@ public class CompileBusinessProcessCommand(
 	/// </summary>
 	internal const string RestartRequiredMarker = "does NOT run the compiled code yet";
 
+	/// <summary>
+	/// True when the last <see cref="Execute"/> failed because the compile request got no usable reply, so the
+	/// compile itself may still have run on the environment. The MCP compile tool reads it to report the outcome
+	/// as unconfirmed; the CLI only sees the error message and exit code 1.
+	/// </summary>
+	internal bool LastOutcomeUnconfirmed { get; private set; }
+
 	/// <inheritdoc />
 	public override int Execute(CompileBusinessProcessOptions options) {
+		LastOutcomeUnconfirmed = false;
 		try {
 			ArgumentNullException.ThrowIfNull(options);
 			if (string.IsNullOrWhiteSpace(options.Environment)) {
@@ -381,7 +389,8 @@ public class CompileBusinessProcessCommand(
 				+ "left Running in the process log without running), so a run before the restart proves nothing. "
 				+ "After the restart, verify on a run that the process executes the saved code.");
 			return 0;
-		} catch (Exception exception) when (exception is not CompileRequestUnconfirmedException) {
+		} catch (Exception exception) {
+			LastOutcomeUnconfirmed = exception is CompileRequestUnconfirmedException;
 			logger.WriteError(exception.Message);
 			return 1;
 		}
