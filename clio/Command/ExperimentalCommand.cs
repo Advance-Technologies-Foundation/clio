@@ -165,7 +165,8 @@ public class ExperimentalCommand : Command<ExperimentalOptions> {
 	internal static readonly string[] StandaloneFeatureKeys = [
 		// Gates a DI registration value (KnowledgeUnsequencedGitOptions), not an attributed type, so it
 		// cannot be discovered through GetGatedTypes.
-		KnowledgeUnsequencedGitOptions.FeatureName
+		KnowledgeUnsequencedGitOptions.FeatureName,
+		McpSkills.FeatureName
 	];
 
 	// One-time warnings shown only when a feature is ENABLED (never on disable/list). Keyed

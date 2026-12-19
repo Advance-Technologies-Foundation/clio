@@ -95,8 +95,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		AllureApi.Step("Assert the apostrophe arrives as itself", () =>
-			text.Should().Contain("descriptor's packageName",
-				because: "the process-build tool's package-name field says so, and an apostrophe needs no escaping"));
+			text.Should().Contain("descriptor's own parameters",
+				because: "the process-build tool's description says so, and an apostrophe needs no escaping"));
 		AllureApi.Step("Assert no HTML escape survives", () => {
 			text.Should().NotContain("\\u0027",
 				because: "the default encoder wrote an apostrophe as six characters; a JSON-RPC reader needs none of them");
