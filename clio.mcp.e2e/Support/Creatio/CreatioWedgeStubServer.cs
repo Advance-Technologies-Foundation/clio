@@ -109,6 +109,22 @@ internal sealed class CreatioWedgeStubServer : IAsyncDisposable {
 	private JsonArray? _compilationHistoryRows;
 	private int _sessionOffsetMinutes;
 	private int _compilationHistoryReadCount;
+	private readonly TaskCompletionSource _compileArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+	private readonly TaskCompletionSource<HttpStatusCode?> _compileRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+	private int _compileProcessCount;
+	private volatile bool _holdCompileProcess;
+
+	/// <summary>Answers the package preflight and holds the CompileProcess response until released.</summary>
+	public void HoldCompileProcess() => _holdCompileProcess = true;
+
+	/// <summary>Signals that the process compile reached the server.</summary>
+	public Task CompileProcessArrived => _compileArrived.Task;
+
+	/// <summary>Number of process compile POSTs received.</summary>
+	public int CompileProcessCount => Volatile.Read(ref _compileProcessCount);
+
+	/// <summary>Allows the held response to complete, or drops the connection when no status is supplied.</summary>
+	public void ReleaseCompileProcess(HttpStatusCode? status) => _compileRelease.TrySetResult(status);
 
 	private CreatioWedgeStubServer(HttpListener listener, string baseUrl) {
 		_listener = listener;
@@ -375,6 +391,48 @@ internal sealed class CreatioWedgeStubServer : IAsyncDisposable {
 			}
 
 			if (await TryRespondWithCompilationHistoryAsync(context, path, requestBody).ConfigureAwait(false)) {
+				return;
+			}
+
+			if (_holdCompileProcess && path.Contains(SelectQueryPathMarker, StringComparison.Ordinal)
+				&& requestBody.Contains("\"SysPackage\"", StringComparison.Ordinal)) {
+				await WriteJsonAsync(context, new JsonObject {
+					["success"] = true,
+					["rows"] = new JsonArray(new JsonObject {
+						["Name"] = "CrtProcessBuilder",
+						["UId"] = "cb4ddef1-e266-4dbc-8f97-bf828f85601d",
+						["Version"] = "1.6.6.999"
+					})
+				}).ConfigureAwait(false);
+				return;
+			}
+
+			if (_holdCompileProcess && path.EndsWith("/ProcessDesignService/CompileProcess", StringComparison.Ordinal)) {
+				Interlocked.Increment(ref _compileProcessCount);
+				_compileArrived.TrySetResult();
+				HttpStatusCode? replyStatus = await _compileRelease.Task.WaitAsync(_cancellation.Token).ConfigureAwait(false);
+				if (replyStatus is null) {
+					context.Response.Abort();
+					return;
+				}
+				if (replyStatus == HttpStatusCode.BadGateway) {
+					byte[] body = Encoding.UTF8.GetBytes("<html><title>502 Bad Gateway</title></html>");
+					context.Response.StatusCode = (int)HttpStatusCode.BadGateway;
+					context.Response.ContentType = "text/html";
+					context.Response.ContentLength64 = body.Length;
+					await context.Response.OutputStream.WriteAsync(body).ConfigureAwait(false);
+					return;
+				}
+				await WriteJsonAsync(context, new JsonObject {
+					["CompileProcessResult"] = new JsonObject {
+						["success"] = true,
+						["processName"] = JsonNode.Parse(requestBody)?["request"]?["name"]?.GetValue<string>(),
+						["packageName"] = "Custom",
+						["packageType"] = "general",
+						["compileRequired"] = true,
+						["compiled"] = true
+					}
+				}).ConfigureAwait(false);
 				return;
 			}
 
