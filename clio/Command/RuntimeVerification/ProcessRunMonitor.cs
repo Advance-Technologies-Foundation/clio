@@ -65,6 +65,9 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 	: IProcessRunMonitor {
 
 	private const string ErrorDescriptionColumn = "ErrorDescription";
+	private const string StatusAlias = "StatusValue";
+	private const string StatusValuePath = "Status.Value";
+	private const string SchemaElementUIdColumn = "SchemaElementUId";
 	private const int GuidDataValueType = 0;
 	private const int IntegerDataValueType = 4;
 	private const int RunningStatusValue = 1;
@@ -84,7 +87,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		int Left() => (int)Math.Max(1, (readUntil - DateTimeOffset.UtcNow).TotalMilliseconds);
 		JArray rootRows = Select(ClassicEntitySchemaQuery.Query("SysProcessLog",
 			new JObject {
-				["StatusValue"] = ClassicEntitySchemaQuery.Column("Status.Value"),
+				[StatusAlias] = ClassicEntitySchemaQuery.Column(StatusValuePath),
 				[ErrorDescriptionColumn] = ClassicEntitySchemaQuery.Column(ErrorDescriptionColumn)
 			},
 			ClassicEntitySchemaQuery.Group(("byId", ClassicEntitySchemaQuery.Eq("Id", id, GuidDataValueType))),
@@ -93,7 +96,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		if (root is null) {
 			return new ProcessRunState(false, null, null, []);
 		}
-		int? status = root["StatusValue"]?.Type == JTokenType.Integer ? root["StatusValue"].Value<int>() : null;
+		int? status = root[StatusAlias]?.Type == JTokenType.Integer ? root[StatusAlias].Value<int>() : null;
 		string error = FirstLine(root[ErrorDescriptionColumn]?.ToString())
 			?? (status == ErrorStatusValue ? ReadSubProcessError(id, Left()) : null);
 		if (status != RunningStatusValue) {
@@ -135,21 +138,21 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			.ToList();
 		JArray rows = Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
 			new JObject {
-				["SchemaElementUId"] = ClassicEntitySchemaQuery.Column("SchemaElementUId"),
-				["StatusValue"] = ClassicEntitySchemaQuery.Column("Status.Value"),
+				[SchemaElementUIdColumn] = ClassicEntitySchemaQuery.Column(SchemaElementUIdColumn),
+				[StatusAlias] = ClassicEntitySchemaQuery.Column(StatusValuePath),
 				["Type"] = ClassicEntitySchemaQuery.Column("Type")
 			},
 			ClassicEntitySchemaQuery.Group(
 				("byProcess", ClassicEntitySchemaQuery.Eq("SysProcess", processId.ToString("D"), GuidDataValueType)),
-				("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", uIds, GuidDataValueType))),
+				("byElement", ClassicEntitySchemaQuery.InFilter(SchemaElementUIdColumn, uIds, GuidDataValueType))),
 			MessageWaitRowCap), timeoutMs);
 		if (rows.Count >= MessageWaitRowCap) {
 			throw new InvalidOperationException($"the run has {MessageWaitRowCap} or more log rows around its message "
 				+ "waits, too many to count from");
 		}
 		List<(Guid ElementUId, int? Status, string Type)> logged = rows
-			.Select(row => (Guid.TryParse(row["SchemaElementUId"]?.ToString(), out Guid uId) ? uId : Guid.Empty,
-				row["StatusValue"]?.Type == JTokenType.Integer ? row["StatusValue"].Value<int>() : (int?)null,
+			.Select(row => (Guid.TryParse(row[SchemaElementUIdColumn]?.ToString(), out Guid uId) ? uId : Guid.Empty,
+				row[StatusAlias]?.Type == JTokenType.Integer ? row[StatusAlias].Value<int>() : (int?)null,
 				row["Type"]?.ToString()))
 			.Where(row => row.Item1 != Guid.Empty)
 			.ToList();
@@ -174,10 +177,10 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 		}
 		try {
 			return Select(ClassicEntitySchemaQuery.Query("SysProcessElementLog",
-				new JObject { ["SchemaElementUId"] = ClassicEntitySchemaQuery.Column("SchemaElementUId") },
+				new JObject { [SchemaElementUIdColumn] = ClassicEntitySchemaQuery.Column(SchemaElementUIdColumn) },
 				ClassicEntitySchemaQuery.Group(
 					("byProcess", ClassicEntitySchemaQuery.Eq("SysProcess", processId.ToString("D"), GuidDataValueType)),
-					("byElement", ClassicEntitySchemaQuery.InFilter("SchemaElementUId", gateways, GuidDataValueType))),
+					("byElement", ClassicEntitySchemaQuery.InFilter(SchemaElementUIdColumn, gateways, GuidDataValueType))),
 				1), left).Count > 0;
 		}
 		catch (Exception exception) when (exception is not OutOfMemoryException) {
@@ -333,7 +336,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 				new JObject { [ErrorDescriptionColumn] = ClassicEntitySchemaQuery.Column(ErrorDescriptionColumn) },
 				ClassicEntitySchemaQuery.Group(
 					("byRoot", ClassicEntitySchemaQuery.Eq("RootId", rootId, GuidDataValueType)),
-					("failed", ClassicEntitySchemaQuery.Eq("Status.Value", ErrorStatusValue.ToString(),
+					("failed", ClassicEntitySchemaQuery.Eq(StatusValuePath, ErrorStatusValue.ToString(),
 						IntegerDataValueType))),
 				5), timeoutMs);
 			return rows.Select(row => FirstLine(row[ErrorDescriptionColumn]?.ToString()))
@@ -352,7 +355,7 @@ internal sealed class ProcessRunMonitor(IApplicationClient applicationClient, IS
 			},
 			ClassicEntitySchemaQuery.Group(
 				("byProcess", ClassicEntitySchemaQuery.Eq("SysProcess", processId, GuidDataValueType)),
-				("running", ClassicEntitySchemaQuery.Eq("Status.Value", RunningStatusValue.ToString(),
+				("running", ClassicEntitySchemaQuery.Eq(StatusValuePath, RunningStatusValue.ToString(),
 					IntegerDataValueType))),
 			20), timeoutMs);
 		return rows.Select(row => new WaitingElement(
