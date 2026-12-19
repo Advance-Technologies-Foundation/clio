@@ -41,6 +41,21 @@ public class PlaceSectionInWorkplaceToolTests {
 	}
 
 	[Test]
+	[Description("States in the published description that a role whose grant cannot be bound is refused before any write.")]
+	public void PlaceSectionInWorkplaceTool_ShouldStateTheUnbindableRoleRefusal() {
+		// Arrange & Act
+		string description = typeof(PlaceSectionInWorkplaceTool)
+			.GetMethod(nameof(PlaceSectionInWorkplaceTool.PlaceSectionInWorkplace))!
+			.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()!
+			.Description;
+
+		// Assert
+		string.Join(" ", description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
+			"a role whose grant cannot be bound into package-name is refused before any write",
+			because: "the caller learns from the tool description that such a role is refused, not half-written");
+	}
+
+	[Test]
 	[Description("Is not resident in tools/list, so the byte budget of the resident surface is unaffected.")]
 	public void PlaceSectionInWorkplaceTool_ShouldNotBeResident() {
 		// Act
