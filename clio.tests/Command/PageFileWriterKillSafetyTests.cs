@@ -50,7 +50,7 @@ public sealed class PageFileWriterKillSafetyTests {
 		_fileSystem = new MockFileSystem();
 		_snapshots = [];
 		_observing = new InterruptionObservingFileSystem(_fileSystem, CaptureSnapshot);
-		_writer = new PageFileWriter(_observing.FileSystem, new RecordingFileGate());
+		_writer = new PageFileWriter(_observing.FileSystem, new MockConfinedFolderCleaner(_observing.FileSystem), new RecordingFileGate());
 		_clioPagesDir = _fileSystem.Path.Combine(_fileSystem.Path.GetFullPath(OutputDirectory), ".clio-pages");
 		_schemaDir = _fileSystem.Path.Combine(_clioPagesDir, SchemaName);
 		_stagingDir = _fileSystem.Path.Combine(_clioPagesDir, ".staging");
