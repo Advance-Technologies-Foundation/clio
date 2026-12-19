@@ -161,7 +161,7 @@ internal static class McpToolRegistrySchemaContract {
 					descriptionElement.ValueKind == JsonValueKind.String
 						? descriptionElement.GetString() ?? string.Empty
 						: string.Empty;
-				properties.Add(new ToolContractField(name, type, description));
+				properties.Add(new ToolContractField(name, type, description, ReadClosedItems(property.Value)));
 			}
 		}
 
@@ -177,6 +177,19 @@ internal static class McpToolRegistrySchemaContract {
 				: null;
 		return new ToolInputSchemaContract(required, properties, anyOf);
 	}
+
+	// The item schema of an array whose items take no other keys. The schema of an open item is left out: it would tell
+	// a caller nothing to hold an item to, and it would grow every contract that takes an array of objects.
+	private static JsonElement? ReadClosedItems(JsonElement property) =>
+		property.ValueKind == JsonValueKind.Object
+		&& property.TryGetProperty("items", out JsonElement items)
+		&& items.ValueKind == JsonValueKind.Object
+		&& items.TryGetProperty("properties", out _)
+		&& !items.TryGetProperty("$ref", out _)
+		&& items.TryGetProperty("additionalProperties", out JsonElement additional)
+		&& additional.ValueKind == JsonValueKind.False
+			? items.Clone()
+			: null;
 
 	private static ToolInputSchemaContract WithAtLeastOneOf(string toolName, ToolInputSchemaContract inputSchema) =>
 		WithAtLeastOneOf(toolName, inputSchema, AtLeastOneOfByTool);

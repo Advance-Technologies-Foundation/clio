@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Clio.Command.McpServer.Tools;
 using Clio.Common;
 using Clio.Package;
 using CommandLine;
@@ -22,16 +23,29 @@ public sealed class DataServiceBatchOptions : RemoteCommandOptions {
 }
 
 /// <summary>A typed DataService scalar value.</summary>
+[RefusesUnknownKeys]
 public sealed record DataServiceBatchValue(
 	[property: JsonPropertyName("data-value-type")] int DataValueType,
-	[property: JsonPropertyName("value")] JsonElement Value);
+	[property: JsonPropertyName("value")] JsonElement Value) {
+	/// <summary>The keys of the input a typed value does not take, such as a column put inside another column's value.</summary>
+	[JsonExtensionData]
+	public IDictionary<string, JsonElement> UnknownKeys { get; init; }
+}
 
 /// <summary>One insert, update or delete targeting an explicit record UUID.</summary>
+[RefusesUnknownKeys]
 public sealed record DataServiceBatchOperation(
 	[property: JsonPropertyName("operation")] string Operation,
 	[property: JsonPropertyName("schema-name")] string SchemaName,
 	[property: JsonPropertyName("record-id")] Guid RecordId,
-	[property: JsonPropertyName("values")] Dictionary<string, DataServiceBatchValue> Values);
+	[property: JsonPropertyName("values")] Dictionary<string, DataServiceBatchValue> Values = null) {
+	/// <summary>
+	/// The keys of the input an operation does not take, such as a column put next to <c>values</c>. The serializer drops
+	/// them without a word when nothing collects them; a batch that has any is refused whole, before any request.
+	/// </summary>
+	[JsonExtensionData]
+	public IDictionary<string, JsonElement> UnknownKeys { get; init; }
+}
 
 /// <summary>Native outcome correlated to a zero-based input index.</summary>
 public sealed record DataServiceBatchItemResult(
@@ -167,6 +181,7 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 		if (operations is null || operations.Count is < 1 or > 100) {
 			throw new ArgumentException("Provide 1–100 explicit operations.");
 		}
+		EnsureKnownKeys(operations);
 		foreach (DataServiceBatchOperation operation in operations) {
 			Validate(operation);
 		}
@@ -387,6 +402,45 @@ public sealed class DataServiceBatchService(IApplicationClient client, IServiceU
 	private static TimeSpan Min(TimeSpan left, TimeSpan right) => left < right ? left : right;
 
 	private static TimeSpan Max(TimeSpan left, TimeSpan right) => left > right ? left : right;
+
+	/// <summary>
+	/// Refuses a batch in which any operation, or a typed value in its <c>values</c>, has a key it does not take. The
+	/// message names the place by the operation's zero-based index, the same one the results use, and the keys; never a value.
+	/// </summary>
+	/// <param name="operations">The decoded operations.</param>
+	/// <exception cref="ArgumentException">An operation has an unknown key.</exception>
+	internal static void EnsureKnownKeys(IReadOnlyList<DataServiceBatchOperation> operations) {
+		// Every place is counted, but at most MaxEchoedKeys keys are rendered in all: the MCP input is not bounded here,
+		// and a caller told of only some of the keys would fix those, send again and be refused again.
+		(string Place, string Key)[] keys = operations
+			.SelectMany((operation, index) => UnknownKeysOf(operation)
+				.SelectMany(item => item.Keys.Keys.Select(key => ($"operations[{index}]{item.Place}", key))))
+			.ToArray();
+		if (keys.Length == 0) {
+			return;
+		}
+		string shown = string.Join("; ", keys.Take(McpToolArgumentSupport.MaxEchoedKeys)
+			.GroupBy(item => item.Place, StringComparer.Ordinal)
+			.Select(place => $"{place.Key} has " + string.Join(", ",
+				place.Select(item => $"'{McpToolArgumentSupport.DescribeCallerKey(item.Key)}'"))));
+		int hidden = keys.Length - McpToolArgumentSupport.MaxEchoedKeys;
+		// The advice comes first: the CLI cuts a long message at its end.
+		throw new ArgumentException("Nothing was sent: an operation takes only operation, schema-name, record-id and "
+			+ "values, and a value only data-value-type and value; put column values inside values. Unknown keys: " + shown
+			+ (hidden > 0 ? $"; and {hidden} more." : "."));
+	}
+
+	private static IEnumerable<(string Place, IDictionary<string, JsonElement> Keys)> UnknownKeysOf(DataServiceBatchOperation operation) {
+		if (operation?.UnknownKeys is { Count: > 0 } keys) {
+			yield return (string.Empty, keys);
+		}
+		foreach ((string column, DataServiceBatchValue value) in operation?.Values ?? []) {
+			if (value?.UnknownKeys is { Count: > 0 } valueKeys) {
+				yield return ($".values.{McpToolArgumentSupport.DescribeCallerKey(column)}", valueKeys);
+			}
+		}
+	}
+
 
 	private static void Validate(DataServiceBatchOperation operation) {
 		if (operation is null || operation.RecordId == Guid.Empty || !IsIdentifier(operation.SchemaName)
