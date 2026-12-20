@@ -699,7 +699,10 @@ internal static class ToolContractCatalog {
 		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
 		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
 		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
+		+ "create-business-process, delete-data-binding-db and compile-creatio. create-business-process also proves "
+		+ "it from CrtProcessBuilder's own answer, sent once and not re-sent or redirected: a refusal for "
+		+ "signal-throw consent, or one that ends 'nothing was left behind.' (said after the builder checked the site "
+		+ "for the process; 'the draft has been rolled back' does not count). Everything else is unknown, the "
 		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
 		+ "what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
