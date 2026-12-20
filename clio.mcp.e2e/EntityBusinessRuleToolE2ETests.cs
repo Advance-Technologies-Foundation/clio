@@ -410,7 +410,7 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("APD-21125: a rule whose title went into name and whose caption is missing is refused before the add-on save, the refusal says why, and the batch answer counts it as failed but not unverified, so the caller knows the site has none of it. The D&M Leasing rehearsal made this call.")]
+	[Description("APD-21125: a rule whose title went into name and whose caption is missing is refused before the add-on save, the refusal says why, and the batch answer counts it as failed but not unverified and its diagnostic says not-attempted, so the caller knows the site has none of it. The D&M Leasing rehearsal made this call.")]
 	[AllureTag(ToolName)]
 	[AllureName("Entity business-rule MCP tool refuses a rule without caption before the save and counts it not unverified")]
 	[AllureDescription("Requires a reachable sandbox environment and destructive opt-in. Calls create-entity-business-rules for Contact with one rule that has name and no caption, then verifies the batch answer reports one failure, unverified 0, and an error that names caption and quotes the given name.")]
@@ -456,8 +456,11 @@ public sealed class EntityBusinessRuleToolE2ETests : McpContractFixtureBase {
 				because: "the rule was refused before the add-on save, so the site cannot have kept any of it");
 			BusinessRuleResultDto refused = batchResponse.Results.Should().ContainSingle(
 				because: "the batch had one rule").Subject;
-			refused.Unverified.Should().BeNull(
-				because: "only a rule sent in a save that failed is marked unverified");
+			refused.Diagnostic.Should().NotBeNull(because: "a failed rule says what its write got to");
+			refused.Diagnostic!.WriteAttempted.Should().BeFalse(because: "the rule was refused before the add-on save");
+			refused.Diagnostic.SideEffect.Should().Be("not-attempted",
+				because: "nothing was sent, so the site has none of the rule");
+			refused.Diagnostic.ItemIndex.Should().Be(0, because: "the diagnostic names the rule's position in rules");
 			refused.Error.Should().Contain("rule.caption is required",
 				because: "the refusal names the missing field");
 			refused.Error.Should().Contain(titleInName,

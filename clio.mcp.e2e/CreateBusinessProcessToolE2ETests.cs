@@ -1026,6 +1026,8 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			refusal.Diagnostic!.SideEffect.Should().Be("none",
 				because: "the builder refused the one write clio sent and said it left nothing behind, so nothing was "
 					+ "applied; unknown would tell the author part of the change may be on the site");
+			refusal.Diagnostic.RetryAdvice.Should().Be(Clio.Common.DataWriteDiagnostic.ApplicationLeftNothingAdvice,
+				because: "the advice says the site checked and left nothing, not that it refused without processing");
 			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
 				because: "the answer says nothing was applied, so the process must not exist");
 		} finally {
@@ -1038,7 +1040,8 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		[property: System.Text.Json.Serialization.JsonPropertyName("diagnostic")] RefusalDiagnostic? Diagnostic);
 
 	private sealed record RefusalDiagnostic(
-		[property: System.Text.Json.Serialization.JsonPropertyName("side-effect")] string? SideEffect);
+		[property: System.Text.Json.Serialization.JsonPropertyName("side-effect")] string? SideEffect,
+		[property: System.Text.Json.Serialization.JsonPropertyName("retry-advice")] string? RetryAdvice);
 
 	private static string BuildGatewayDescriptorWithCondition(string processName, string condition) =>
 		$$"""

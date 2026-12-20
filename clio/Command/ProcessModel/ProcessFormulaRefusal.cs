@@ -92,9 +92,13 @@ internal static class ProcessFormulaRefusal {
 			return $"'{name}' is a .NET type the formula engine does not load, so a process formula cannot convert "
 				+ "between time zones. Convert in a script task, which is compiled C# and can use TimeZoneInfo.";
 		}
+		// The parameter hint goes first for every other name: a parameter can share a .NET type's name (Version,
+		// Range, Type), and a type outside CoreLib (Regex, StringBuilder) is not recognised as one here.
+		string parameterHint =
+			$"'{name}' is not a name the formula engine knows; if it is a process parameter, write [#{name}#].";
 		return IsSystemType(name)
-			? $"'{name}' is a .NET type the formula engine does not load."
-			: $"'{name}' is not a name the formula engine knows; if it is a process parameter, write [#{name}#].";
+			? $"{parameterHint} If it means the .NET type {name}, the formula engine does not load it."
+			: parameterHint;
 	}
 
 	private static bool IsSystemType(string name) =>

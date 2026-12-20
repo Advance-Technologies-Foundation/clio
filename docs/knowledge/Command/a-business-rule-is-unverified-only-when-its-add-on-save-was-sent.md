@@ -18,6 +18,11 @@ exception type alone. `BusinessRuleAddonService.SaveSchema` wraps whatever the d
 that save unverified and every other failure not. The cache reset and the static-content rebuild after
 the save never throw, so they cannot turn a saved rule into a failed one.
 
+On the wire, `BusinessRuleBatchResponse.From` gives every failed item the same `diagnostic` the data-write
+tools use: `write-attempted: true` and `side-effect: unknown` for a rule sent in the failed save,
+`write-attempted: false` and `side-effect: not-attempted` for a rule refused before it, each with its
+`item-index` in `rules`. The head's `unverified` counts the first kind.
+
 **Why it is this way** — a host reads the head of the answer (`"failed":N,"unverified":M`) to tell an
 author either "nothing was saved" or "part of it may be saved". Before APD-21125 there was no such
 count, so the AI Accelerator runtime treated every failed rule as possibly saved. In the D&M rehearsal

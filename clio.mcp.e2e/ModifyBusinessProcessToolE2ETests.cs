@@ -2041,6 +2041,19 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 			because: "the ARM has to be pinned, not just the identifier: every platform formula refusal carries "
 				+ "the expression text, so the identifier alone would be present whichever fault ran, and only the "
 				+ "unknown-identifier arm says 'not found'");
+		callResultJson.Should().Contain("write [#NoSuchThing#]",
+			because: "clio adds the remedy after the platform's verdict: a bare process parameter is written [#Name#] "
+				+ "(APD-21134)");
+		int usableNames = callResultJson.IndexOf(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
+			StringComparison.Ordinal);
+		usableNames.Should().BeGreaterThanOrEqualTo(0, because: "the refusal lists the names a formula can use");
+		// The index sentence comes only when the server names the operation; when it does, the remedy for the
+		// platform's sentence stays next to that sentence and the index follows both.
+		int operationIndex = callResultJson.IndexOf("is the one that refused", StringComparison.Ordinal);
+		if (operationIndex >= 0) {
+			operationIndex.Should().BeGreaterThan(usableNames,
+				because: "the operation index is appended after the platform's sentence and clio's remedy");
+		}
 		DescribedFlow branch = await ReadFlowAsync(context, processName, "task1", "EndEvent1");
 		branch.Kind.Should().Be("sequence",
 			because: "a refused edit is atomic: the flow must be left exactly as it was, not half-converted");

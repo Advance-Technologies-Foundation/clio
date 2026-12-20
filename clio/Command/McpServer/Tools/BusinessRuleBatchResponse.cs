@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Text.Json.Serialization;
 using Clio.Command.BusinessRules;
+using Clio.Common;
 
 namespace Clio.Command.McpServer.Tools;
 
@@ -24,14 +25,14 @@ public sealed record BusinessRuleBatchResponse {
 	public int Failed { get; init; }
 
 	/// <summary>
-	/// Gets the number of failed items the site may have kept: they were sent in an add-on save that failed. A subset
-	/// of <see cref="Failed"/>. It follows <see cref="Failed"/> so a host that reads only the head of a long answer
-	/// finds it (APD-21125).
+	/// Gets the number of failed items the site may have kept: they were sent in an add-on save that failed, and their
+	/// diagnostic's side effect is <c>unknown</c>. A subset of <see cref="Failed"/>. It follows <see cref="Failed"/> so a host that reads only
+	/// the head of a long answer finds it (APD-21125).
 	/// </summary>
 	[JsonPropertyName("unverified")]
-	[Description("Failed items the site may have kept, a subset of 'failed': they were sent in an add-on save that "
-		+ "failed. Read the rules back before sending them again. The other failed items were refused before the save "
-		+ "and changed nothing on the site.")]
+	[Description("Failed items the site may have kept, a subset of 'failed': sent in an add-on save that failed, so "
+		+ "their diagnostic's side-effect is unknown. Read the rules back before sending them again. The other failed "
+		+ "items have side-effect not-attempted: refused before the save, nothing changed on the site.")]
 	public int Unverified { get; init; }
 
 	/// <summary>Gets the per-item outcomes, one entry per input item, in input order.</summary>
@@ -46,9 +47,13 @@ public sealed record BusinessRuleBatchResponse {
 	public string? Error { get; init; }
 
 	/// <summary>Builds a response from per-item batch outcomes.</summary>
-	public static BusinessRuleBatchResponse From(IReadOnlyList<BusinessRuleBatchItemResult> items) {
+	/// <param name="items">The per-item outcomes, in input order.</param>
+	/// <param name="operation">The write the tool performs: create, update or delete.</param>
+	/// <param name="schemaName">The entity or page schema whose add-on holds the rules.</param>
+	public static BusinessRuleBatchResponse From(IReadOnlyList<BusinessRuleBatchItemResult> items, string operation,
+		string schemaName) {
 		IReadOnlyList<BusinessRuleResultDto> results = items
-			.Select(item => new BusinessRuleResultDto {
+			.Select((item, index) => new BusinessRuleResultDto {
 				Name = item.Name,
 				Success = item.Success,
 				RuleName = item.RuleName,
@@ -56,16 +61,25 @@ public sealed record BusinessRuleBatchResponse {
 				FilterMatchCount = item.FilterMatchCount,
 				Warning = item.Warning,
 				Warnings = item.Warnings is { Count: > 0 } ? item.Warnings : null,
-				Unverified = !item.Success && item.Unverified ? true : null
+				Diagnostic = item.Success ? null : DiagnosticOf(item.Unverified, operation, schemaName, index)
 			})
 			.ToList();
 		return new BusinessRuleBatchResponse {
 			Succeeded = results.Count(result => result.Success),
 			Failed = results.Count(result => !result.Success),
-			Unverified = results.Count(result => result.Unverified == true),
+			Unverified = results.Count(result => result.Diagnostic is { WriteAttempted: true }),
 			Results = results
 		};
 	}
+
+	/// <summary>
+	/// The data-write diagnostic of a failed rule: sent in an add-on save that failed, so neither the answer nor the
+	/// side effect is known; or refused before the save and never sent. The message stays on the item's
+	/// <c>error</c>, as beside a site-response diagnostic.
+	/// </summary>
+	private static DataWriteDiagnostic DiagnosticOf(bool sentInFailedSave, string operation, string schemaName,
+		int index) =>
+		DataWriteDiagnostic.Create(operation, schemaName, index, sentInFailedSave, false, false, null);
 
 	/// <summary>Builds a response for a request-level failure (no per-item work was attempted).</summary>
 	public static BusinessRuleBatchResponse RequestError(string message) =>
@@ -116,13 +130,13 @@ public sealed record BusinessRuleResultDto {
 	[Description("The failure reason when not created.")]
 	public string? Error { get; init; }
 
-	/// <summary>Gets whether a failed item was sent in an add-on save that failed; absent otherwise.</summary>
-	[JsonPropertyName("unverified")]
+	/// <summary>Gets what a failed item's write got to, as every data-write tool reports it; absent on success.</summary>
+	[JsonPropertyName("diagnostic")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("true on a failed item sent in an add-on save that failed: the site may have kept it, so read the "
-		+ "rules back before sending it again. Absent on a failed item refused before the save, which changed nothing "
-		+ "on the site.")]
-	public bool? Unverified { get; init; }
+	[Description("On a failed item: item-index, write-attempted, transport-outcome, side-effect and retry-advice. "
+		+ "side-effect not-attempted = refused before the save, nothing changed; unknown = sent in an add-on save that "
+		+ "failed, so read the rules back before sending it again.")]
+	public DataWriteDiagnostic? Diagnostic { get; init; }
 
 	[JsonPropertyName("filterMatchCount")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

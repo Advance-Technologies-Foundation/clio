@@ -8073,7 +8073,7 @@ internal static class ToolContractCatalog {
 		+ "the element is read-only, required or hidden by default.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
-		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item the site may have kept, unverified true.",
+		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",
 		string warningsDescription = "") {
 		return new ToolOutputContract(
 			"business-rule-batch-result",
@@ -8085,9 +8085,9 @@ internal static class ToolContractCatalog {
 			[
 				Field("succeeded", NumberType, "Number of items that succeeded."),
 				Field("failed", NumberType, "Number of items that failed."),
-				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: they were sent "
-					+ "in an add-on save that failed (each such item has unverified true). Read the rules back before "
-					+ "sending them again. The other failed items were refused before the save and changed nothing."),
+				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: sent in an "
+					+ "add-on save that failed (diagnostic side-effect unknown). Read the rules back before sending them "
+					+ "again. side-effect not-attempted: refused before the save, nothing changed."),
 				Field(ResultsFieldName, ArrayType, resultsDescription + warningsDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented the whole batch from running. Note: when the requested environment cannot be resolved (unknown/unreachable), the tool instead returns the standard command-execution envelope (exit-code 1 with execution-log-messages referencing the environment) rather than this batch shape.")
 			]);

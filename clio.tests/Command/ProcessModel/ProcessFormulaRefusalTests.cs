@@ -54,9 +54,11 @@ public sealed class ProcessFormulaRefusalTests {
 		message.Should().Contain(ProcessFormulaRefusal.UsableNamesSentence);
 	}
 
-	[TestCase("StringComparison", "'StringComparison' is a .NET type the formula engine does not load.")]
+	[TestCase("StringComparison", "if it is a process parameter, write [#StringComparison#]. If it means the .NET type StringComparison, the formula engine does not load it.")]
+	[TestCase("Version", "if it is a process parameter, write [#Version#]. If it means the .NET type Version")]
+	[TestCase("Regex", "if it is a process parameter, write [#Regex#].")]
 	[TestCase("AmountParameter", "if it is a process parameter, write [#AmountParameter#]")]
-	[Description("Any other unknown name: a .NET type is called one, and anything else may be a parameter written bare")]
+	[Description("Any other unknown name may be a parameter written bare, so it always gets the [#X#] hint; a name that is also a .NET type gets one more sentence")]
 	public void WithRemedy_ShouldDescribeOtherUnknownNames(string name, string expected) {
 		// Arrange
 		string refusal = $"Process validation failed: P [Error while executing expression \"x\": Formula value error: "
