@@ -67,13 +67,19 @@ public sealed class ObjectRightsToolResponse {
 			JsonNamingPolicy.KebabCaseLower.ConvertName(role.Kind.ToString()))).ToArray()
 	};
 
-	/// <summary>Builds the response from a completed command execution (output and error both redacted).</summary>
+	/// <summary>
+	/// Builds the response from a completed command execution (output and error both redacted). A failure's
+	/// <see cref="Error"/> starts with the lines the command logged as errors, then every other line in the order it
+	/// was logged: a host shows a failure's first line as its reason, and a warning or progress line logged before the
+	/// failure is not the reason (APD-21127: the OData build-status warning was read as the cause of a binding failure).
+	/// </summary>
 	public static ObjectRightsToolResponse From(CommandExecutionResult result) {
-		string? messages = ResolveMessages(result);
+		bool failed = result.ExitCode != 0;
+		string? messages = ResolveMessages(result, failuresFirst: failed);
 		string? redacted = messages is null ? null : SensitiveErrorTextRedactor.Redact(messages);
-		return result.ExitCode == 0
-			? new ObjectRightsToolResponse { Success = true, Output = redacted }
-			: new ObjectRightsToolResponse { Success = false, Error = redacted };
+		return failed
+			? new ObjectRightsToolResponse { Success = false, Error = redacted }
+			: new ObjectRightsToolResponse { Success = true, Output = redacted };
 	}
 
 	/// <summary>Builds a failure response from an argument-validation message (already caller-safe text).</summary>
@@ -84,8 +90,13 @@ public sealed class ObjectRightsToolResponse {
 	public static ObjectRightsToolResponse FromError(Exception exception) =>
 		new() { Success = false, Error = SensitiveErrorTextRedactor.Redact(exception.Message) };
 
-	private static string? ResolveMessages(CommandExecutionResult result) {
-		string[] messages = result.Output
+	private static string? ResolveMessages(CommandExecutionResult result, bool failuresFirst) {
+		LogMessage[] logged = (result.Output ?? []).Where(message => message is not null).ToArray();
+		// OrderBy is stable, so each group keeps the order it was logged in.
+		IEnumerable<LogMessage> ordered = failuresFirst
+			? logged.OrderBy(message => message.LogDecoratorType == LogDecoratorType.Error ? 0 : 1)
+			: logged;
+		string[] messages = ordered
 			.Select(message => message.Value?.ToString())
 			.Where(message => !string.IsNullOrWhiteSpace(message))
 			.ToArray();

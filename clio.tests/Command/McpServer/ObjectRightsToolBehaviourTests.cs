@@ -454,6 +454,40 @@ public sealed class ObjectRightsToolBehaviourTests {
 	}
 
 	[Test]
+	[Description("APD-21127 (D&M rehearsal PB-38): a failed run answers with the failure as the first line of error, even when "
+		+ "the command logged a warning and its progress first. A host shows a failure's first line as its reason.")]
+	public void From_ShouldPutTheFailureFirst_WhenWarningsAndProgressWereLoggedBeforeIt() {
+		// Arrange: the order set-object-rights logged in the D&M rehearsal (18:07:06Z): the OData build-status warning,
+		// the publish and the grant, and only then the binding failure.
+		const string buildStatusWarning = "The OData entities build status could not be read - the environment did not "
+			+ "answer IsODataBuildRunning with a usable response. Starting 'UsrTradeRequest' without waiting for a "
+			+ "running build.";
+		const string failure = "Error: 'Trade request' (UsrTradeRequest): the operation permissions are in place, but "
+			+ "they are NOT bound to package 'UsrTradeRequest': SaveSchema failed: Data is not bound for connected "
+			+ "object \"SysAdminUnit\" by column \"SysAdminUnit\".";
+		CommandExecutionResult result = new(1, [
+			new WarningMessage(buildStatusWarning),
+			new InfoMessage("Schema 'UsrTradeRequest' published in 25.0s."),
+			new InfoMessage("'Trade request' (UsrTradeRequest): granted [read/create/edit] to grantee 'Leasing agents'."),
+			new ErrorMessage(failure)
+		]);
+
+		// Act
+		ObjectRightsToolResponse response = ObjectRightsToolResponse.From(result);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a non-zero exit code is a failure");
+		response.Error.Split('\n')[0].Should().Be(failure,
+			because: "the failure, not a warning logged before it, is what the call's first line must name");
+		response.Error.Should().Contain(buildStatusWarning, because: "the warning still travels, after the failure");
+		response.Error.Should().Contain("published in 25.0s",
+			because: "what the call did before it failed still travels, after the failure");
+		response.Error.IndexOf("published", StringComparison.Ordinal).Should()
+			.BeLessThan(response.Error.IndexOf("granted", StringComparison.Ordinal),
+				because: "the lines after the failure keep the order they were logged in");
+	}
+
+	[Test]
 	[Description("An exception maps to a redacted failure.")]
 	public void FromError_ShouldRedactTheMessage_WhenTheExceptionCarriesAHost() {
 		// Arrange
