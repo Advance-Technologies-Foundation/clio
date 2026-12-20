@@ -12,8 +12,9 @@ date: 2026-12-20
 **What is true** — `CreateBusinessProcessService.LeftNothing` reads two things in a failed BuildProcess answer as
 the application's own statement that the call left nothing on the site: the `signal-throw-confirmation-required`
 code (the gate returns before any save) and an `errorMessage` ending "nothing was left behind." (any case). The
-second comes from CrtProcessBuilder's `DescribeRollback`, said only when `ClassifyLeftover` asked the site for the
-process after the failure and found none. Only then does `SiteResponseCapture.RecordRefusalThatLeftNothing` mark
+second comes from CrtProcessBuilder's `DescribeRollback`, said only when `ClassifyLeftover` asked the in-memory
+schema manager for the process after the failure and found none (`ProcessSchemaRepository.FindRegisteredSchemaUId`
+scans `Manager.GetItems()`; it does not read the database). Only then does `SiteResponseCapture.RecordRefusalThatLeftNothing` mark
 the call `side-effect: none`, and only for the declared sole write sent once, not re-sent and not redirected.
 `BundledArchive_ShouldSayNothingWasLeftBehind_OnlyWhenItsSiteCheckFoundNoProcess` pins the sentence to that one
 place in the bundled archive.
@@ -29,3 +30,8 @@ its site check, clio tells the AI Accelerator author that nothing was saved whil
 fails with "already exists", or a human deletes the wrong thing. If the tail is reworded, clio silently falls
 back to `unknown`, which is safe, and the author again sees "part of it may already be done" for a clean refusal
 (D&M rehearsal PB-32, PB-33). Update `NothingLeftBehindTail` and the drift test together.
+
+**Known gap** — the builder appends the same tail after a save that was sent and then returned false, or threw
+with a failed rollback. Its own comment says a save can throw after its commit. There the in-memory scan can miss
+a committed schema, and clio cannot tell that path from the pre-save one by the message. APD-21147 asks the builder
+for a structured field (`saveAttempted`, `leftover`) so clio claims `none` only when no save was sent.

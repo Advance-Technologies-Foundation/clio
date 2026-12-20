@@ -487,9 +487,12 @@ public sealed class ModifyBusinessProcessServiceTests {
 			because: "the platform's verdict leads");
 		message.Should().Contain("script task",
 			because: "no formula can convert time zones, so the caller is told where the conversion can live");
-		message.Should().Contain(ProcessFormulaRefusal.UsableNamesSentence);
-		message.Should().Contain("index 1",
-			because: "the operation index still follows");
+		message.Should().EndWith(ProcessFormulaRefusal.UsableNamesSentence,
+			because: "the remedy comes last");
+		message.IndexOf("The operation at index 1 is the one that refused.", StringComparison.Ordinal).Should()
+			.BeInRange(ProcessFormulaRefusalTests.TimeZoneRefusal.Length,
+				message.IndexOf("script task", StringComparison.Ordinal),
+				because: "the operation index stays next to the platform's verdict, before the longer remedy");
 	}
 
 }

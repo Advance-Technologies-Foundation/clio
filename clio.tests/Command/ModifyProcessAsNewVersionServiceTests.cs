@@ -407,7 +407,8 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
 		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
 			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":"
-			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.DayOfWeekRefusal) + "}}");
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.DayOfWeekRefusal)
+			+ ",\"failedOperationIndex\":2,\"appliedOperations\":2}}");
 		ModifyProcessAsNewVersionService service = CreateService(client);
 
 		// Act
@@ -418,6 +419,12 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
 		message.Should().StartWith(ProcessFormulaRefusalTests.DayOfWeekRefusal);
 		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+		message.Should().EndWith(ProcessFormulaRefusal.UsableNamesSentence, because: "the remedy comes last");
+		message[ProcessFormulaRefusalTests.DayOfWeekRefusal.Length..message.IndexOf(
+				ProcessFormulaRefusal.DayOfWeekRemedy, StringComparison.Ordinal)].Should()
+			.Contain("The operation at index 2 is the one that refused.")
+			.And.Contain("2 operation(s) had been applied to the version draft.",
+				because: "what the refusal says about the write stays next to the platform's verdict");
 	}
 
 }

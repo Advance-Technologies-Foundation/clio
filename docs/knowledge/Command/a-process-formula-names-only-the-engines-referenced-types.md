@@ -18,8 +18,10 @@ session is the same, so such a formula cannot work on the site at all. clio is n
 
 **What clio does** — `ProcessFormulaRefusal.WithRemedy` appends text to a create, modify or
 modify-as-new-version refusal that carries that sentence: one remedy per unknown name, then the names a
-formula can use. `DayOfWeek` gets the two comparisons that work: `d.DayOfWeek.ToString() == "Monday"` and
-`((int)d.DayOfWeek) == 1`. Without the outer parentheses, `(int)d.DayOfWeek == 1` does not parse in
+formula can use. The remedy goes at the end of the finished message, so the operation index, the applied count
+and a created version stay next to the platform's verdict.
+`DayOfWeek` gets the two comparisons that work: `d.DayOfWeek.ToString() == "Monday"` and
+`((int)d.DayOfWeek) == 1`, where `d` is the date, for example `[#StartDate#]`. Without the outer parentheses, `(int)d.DayOfWeek == 1` does not parse in
 DynamicExpresso 2.16.1 (probed on 20 Dec 2026). The time-zone types get "convert in a script task".
 
 **Why this way** — the decision about validity stays with the platform, as

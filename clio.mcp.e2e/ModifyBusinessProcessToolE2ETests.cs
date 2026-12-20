@@ -2047,12 +2047,12 @@ public sealed class ModifyBusinessProcessToolE2ETests {
 		int usableNames = callResultJson.IndexOf(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
 			StringComparison.Ordinal);
 		usableNames.Should().BeGreaterThanOrEqualTo(0, because: "the refusal lists the names a formula can use");
-		// The index sentence comes only when the server names the operation; when it does, the remedy for the
-		// platform's sentence stays next to that sentence and the index follows both.
+		// The index sentence comes only when the server names the operation; when it does, it stays next to the
+		// platform's verdict and clio's longer remedy follows it.
 		int operationIndex = callResultJson.IndexOf("is the one that refused", StringComparison.Ordinal);
 		if (operationIndex >= 0) {
-			operationIndex.Should().BeGreaterThan(usableNames,
-				because: "the operation index is appended after the platform's sentence and clio's remedy");
+			operationIndex.Should().BeLessThan(usableNames,
+				because: "the operation index stays next to the platform's verdict, before clio's remedy");
 		}
 		DescribedFlow branch = await ReadFlowAsync(context, processName, "task1", "EndEvent1");
 		branch.Kind.Should().Be("sequence",

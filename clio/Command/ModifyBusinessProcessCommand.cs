@@ -415,8 +415,8 @@ public sealed class ModifyBusinessProcessService(
 	// Appended rather than woven in because the server's own sentence is the primary message and several guards name
 	// neither endpoint.
 	private static string BuildFailureMessage(ModifyProcessResultDto result) {
-		string message = ProcessFormulaRefusal.WithRemedy(ProcessWriteConsent.WithErrorCode(
-			result.ErrorMessage ?? "ModifyProcess failed.", result.ErrorCode));
+		string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "ModifyProcess failed.",
+			result.ErrorCode);
 		if (result.FailedOperationIndex.HasValue) {
 			message += $" The operation at index {result.FailedOperationIndex.Value} is the one that refused.";
 		}
@@ -434,7 +434,8 @@ public sealed class ModifyBusinessProcessService(
 		if (saved && result.Warnings is { Count: > 0 }) {
 			message += " " + string.Join(" ", result.Warnings);
 		}
-		return message;
+		// Last, so the index and the layout question stay next to the platform's verdict (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {

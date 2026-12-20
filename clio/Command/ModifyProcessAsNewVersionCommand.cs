@@ -283,8 +283,8 @@ public sealed class ModifyProcessAsNewVersionService(
 	// refused at index 17 answering with a bare sentence, and the agent bisecting against a live environment -
 	// which is the work splitting the field was meant to remove.
 	private static string BuildFailureMessage(ResultDto result) {
-		string message = ProcessFormulaRefusal.WithRemedy(ProcessWriteConsent.WithErrorCode(
-			result.ErrorMessage ?? "ModifyProcessAsNewVersion failed.", result.ErrorCode));
+		string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "ModifyProcessAsNewVersion failed.",
+			result.ErrorCode);
 		// Only when an operation actually refused. Absent means the failure was not an operation's - an identity
 		// that did not resolve, a read-only package, the save itself - and inventing index 0 there would name a
 		// descriptor that was never the problem.
@@ -319,7 +319,9 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += " " + string.Join(" ", result.Warnings);
 		}
 
-		return message;
+		// Last, so the index, the applied count and a created version stay next to the platform's verdict
+		// (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {
