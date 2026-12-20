@@ -949,6 +949,77 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		""";
 
 	[Test]
+	[Description("APD-21126: over the real MCP path, a flow condition that is short as written but longer than the 2048 characters allowed for stored process text once its parameter names are expanded is refused BY THE SERVER before anything is saved, and clio reports the refusal as nothing applied (diagnostic side-effect none). The D&M Leasing rehearsal hit this refusal, clio answered side-effect unknown, and the author was told part of the change might be on the site.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-business-process reports an expanded-length refusal as nothing applied")]
+	public async Task CreateBusinessProcess_Should_ReportAnExpandedLengthRefusal_AsNothingApplied() {
+		// Arrange - 30 references to one parameter: about 800 characters as written, far under the limit a check
+		// of the sent text applies, and about 2 900 once each name becomes its 89-character meta path.
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpExpandedLengthE2e{Guid.NewGuid():N}";
+		string condition = string.Join(" || ",
+			Enumerable.Range(1, 30).Select(index => $"[#AmountParameter#] > {index}"));
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildGatewayDescriptorWithCondition(processName, condition)
+		});
+		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.284");
+
+		try {
+			// Assert
+			ShouldBeRefused(callResult,
+				"the condition is longer than stored process text may be once its parameter names are expanded");
+			string log = LogText(callResult);
+			log.Should().Contain("after expanding its parameter names",
+				because: "the refusal says the limit applies to the expanded text, which the caller cannot see");
+			log.Should().Contain("Nothing was left behind.",
+				because: "the builder says this only after it checked the site for the process");
+			ExpandedLengthRefusal refusal = EntitySchemaStructuredResultParser.Extract<ExpandedLengthRefusal>(callResult);
+			refusal.Diagnostic.Should().NotBeNull(
+				because: "a failed write tool result carries a diagnostic beside its site-response");
+			refusal.Diagnostic!.SideEffect.Should().Be("none",
+				because: "the builder refused the one write clio sent and said it left nothing behind, so nothing was "
+					+ "applied; unknown would tell the author part of the change may be on the site");
+			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
+				because: "the answer says nothing was applied, so the process must not exist");
+		} finally {
+			// Unconditional: the delete reports rather than throws, so a describe here could only mask the failure.
+			await DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
+	}
+
+	private sealed record ExpandedLengthRefusal(
+		[property: System.Text.Json.Serialization.JsonPropertyName("diagnostic")] RefusalDiagnostic? Diagnostic);
+
+	private sealed record RefusalDiagnostic(
+		[property: System.Text.Json.Serialization.JsonPropertyName("side-effect")] string? SideEffect);
+
+	private static string BuildGatewayDescriptorWithCondition(string processName, string condition) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Expanded Length E2E",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "Start1", "type": "startEvent" },
+		    { "name": "Decide", "type": "exclusiveGateway" },
+		    { "name": "EndMatched", "type": "endEvent" },
+		    { "name": "EndOther", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "Start1", "target": "Decide" },
+		    { "source": "Decide", "target": "EndMatched", "kind": "conditional", "condition": "{{condition}}" },
+		    { "source": "Decide", "target": "EndOther", "kind": "default" }
+		  ],
+		  "parameters": [
+		    { "name": "AmountParameter", "type": "Integer", "direction": "In", "caption": "Amount" }
+		  ]
+		}
+		""";
+
+	[Test]
 	[Description("Over the real MCP path, create-business-process builds an exclusiveGateway ELEMENT with a declared conditional branch and a declared default branch, and the condition — written as a parameter NAME — comes back EXPANDED into its UId meta-path. This is the only e2e that sends flows[].kind, flows[].condition or a gateway type token at all; the unit tests construct those records positionally in C#, so the JSON binder is never exercised by them and a renamed or mistyped property would drop the value with the whole suite green.")]
 	[AllureTag(ToolName)]
 	[AllureName("create-business-process builds a gateway with declared branches and expands a named condition")]
