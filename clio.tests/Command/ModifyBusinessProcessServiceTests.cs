@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -466,4 +467,29 @@ public sealed class ModifyBusinessProcessServiceTests {
 			.And.Contain("(errorCode: running-instances-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[Test]
+	[Description("APD-21134: an edit the platform refused for a name its formula engine does not know (the D&M rehearsal's TimeZoneInfo) carries the remedy after the platform's own sentence.")]
+	public void ModifyProcess_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(ModifyUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":"
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.TimeZoneRefusal) + ",\"failedOperationIndex\":1}}");
+		ModifyBusinessProcessService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyProcess(Env, new ModifyBusinessProcessRequest("UsrProc", null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(ProcessFormulaRefusalTests.TimeZoneRefusal,
+			because: "the platform's verdict leads");
+		message.Should().Contain("script task",
+			because: "no formula can convert time zones, so the caller is told where the conversion can live");
+		message.Should().Contain(ProcessFormulaRefusal.UsableNamesSentence);
+		message.Should().Contain("index 1",
+			because: "the operation index still follows");
+	}
+
 }

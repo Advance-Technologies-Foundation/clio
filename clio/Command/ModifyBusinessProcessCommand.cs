@@ -415,8 +415,8 @@ public sealed class ModifyBusinessProcessService(
 	// Appended rather than woven in because the server's own sentence is the primary message and several guards name
 	// neither endpoint.
 	private static string BuildFailureMessage(ModifyProcessResultDto result) {
-		string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "ModifyProcess failed.",
-			result.ErrorCode);
+		string message = ProcessFormulaRefusal.WithRemedy(ProcessWriteConsent.WithErrorCode(
+			result.ErrorMessage ?? "ModifyProcess failed.", result.ErrorCode));
 		if (result.FailedOperationIndex.HasValue) {
 			message += $" The operation at index {result.FailedOperationIndex.Value} is the one that refused.";
 		}

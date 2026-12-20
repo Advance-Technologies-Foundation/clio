@@ -362,6 +362,50 @@ public sealed class CreateBusinessProcessToolE2ETests {
 	}
 
 	[Test]
+	[Description("APD-21134: over the real MCP path, a formula naming DayOfWeek.Monday is refused BY THE SERVER, and clio adds a remedy after the platform's sentence; the two comparisons the remedy offers then build on the same stand. The D&M Leasing rehearsal lost about 14 minutes and three refusals to this name and to TimeZoneInfo.")]
+	[AllureTag(ToolName)]
+	[AllureName("create-business-process explains an unknown formula name, and its advice builds")]
+	public async Task CreateBusinessProcess_Should_ExplainAnUnknownFormulaName_AndItsAdviceShouldBuild() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string refusedName = $"UsrClioBpUnknownNameE2e{Guid.NewGuid():N}";
+		string builtName = $"UsrClioBpDayOfWeekE2e{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult refused = await CallToolAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildFormulaMappingDescriptor(refusedName,
+				"DateTime.UtcNow.DayOfWeek == DayOfWeek.Monday ? 1 : 0")
+		});
+		IgnoreWhenProcessBuilderIsBehind(ToolText(refused), "1.6.6.284");
+		CallToolResult built = await CallToolAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildFormulaMappingDescriptor(builtName,
+				"(DateTime.UtcNow.DayOfWeek.ToString() == \"Monday\" || ((int)DateTime.UtcNow.DayOfWeek) == 1) ? 1 : 0")
+		});
+
+		try {
+			// Assert
+			ShouldBeRefused(refused, "the formula engine does not load the DayOfWeek type");
+			string log = LogText(refused);
+			log.Should().Contain("Parameter \"DayOfWeek\" not found",
+				because: "the platform's own verdict still leads the message");
+			log.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy,
+				because: "clio adds what to write instead");
+			log.Should().Contain(ProcessFormulaRefusal.UsableNamesSentence,
+				because: "clio adds the names a formula can use");
+			ShouldHaveBuilt(built,
+				"both comparisons the remedy offers must pass the same platform gate, or the remedy sends the caller "
+				+ "into another refusal");
+		} finally {
+			await DeleteProcessAsync(context.EnvironmentName!, builtName);
+			if (!JsonSerializer.Serialize(await DescribeAsync(context, refusedName)).Contains("was not found")) {
+				await DeleteProcessAsync(context.EnvironmentName!, refusedName);
+			}
+		}
+	}
+
+	[Test]
 	[Description("Over the real MCP path, a generic userTask naming PreconfiguredPageUserTask is refused BY THE SERVER and the process is not created. That route can never carry the preconfiguredPage block, and before CrtProcessBuilder 1.6.6.88 it built green with no page, which failed at run time with an ItemNotFoundException. Needs CrtProcessBuilder 1.6.6.284 on the stand (the create and modify floor; the behaviour arrived in 1.6.6.88).")]
 	[AllureTag(ToolName)]
 	[AllureName("create-business-process refuses a generic userTask Pre-configured page")]

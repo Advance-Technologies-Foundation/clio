@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -398,4 +399,25 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 			.And.Contain("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[Test]
+	[Description("APD-21134: a version save the platform refused for DayOfWeek carries the comparisons that work.")]
+	public void ModifyAsNewVersion_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":"
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.DayOfWeekRefusal) + "}}");
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(ProcessFormulaRefusalTests.DayOfWeekRefusal);
+		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+	}
+
 }

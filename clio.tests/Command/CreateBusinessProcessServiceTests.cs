@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -608,4 +609,29 @@ public sealed class CreateBusinessProcessServiceTests {
 			.And.EndWith("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[Test]
+	[Description("APD-21134: a build the platform refused for DayOfWeek carries the remedy, and the builder's own last sentence still decides whether nothing was applied.")]
+	public void BuildProcess_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		string refusal = ProcessFormulaRefusalTests.DayOfWeekRefusal + ". Nothing was left behind.";
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":" + JsonSerializer.Serialize(refusal) + "}}"));
+		CreateBusinessProcessService service = CreateService(client, out _);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(refusal);
+		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+		capture.LastProvesNothingApplied.Should().BeTrue(
+			because: "the remedy is clio's text; the builder's answer still ends with its own left-nothing sentence");
+	}
+
 }

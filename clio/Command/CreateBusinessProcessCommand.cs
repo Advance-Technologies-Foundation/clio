@@ -573,7 +573,8 @@ public sealed class CreateBusinessProcessService(
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
 			throw new BuildProcessRefusedException(
-				ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode)
+				ProcessFormulaRefusal.WithRemedy(
+					ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode))
 				+ warnings,
 				LeftNothing(result));
 		}
