@@ -23,6 +23,17 @@ public sealed record BusinessRuleBatchResponse {
 	[Description("Number of items that failed.")]
 	public int Failed { get; init; }
 
+	/// <summary>
+	/// Gets the number of failed items the site may have kept: they were sent in an add-on save that failed. A subset
+	/// of <see cref="Failed"/>. It follows <see cref="Failed"/> so a host that reads only the head of a long answer
+	/// finds it (APD-21125).
+	/// </summary>
+	[JsonPropertyName("unverified")]
+	[Description("Failed items the site may have kept, a subset of 'failed': they were sent in an add-on save that "
+		+ "failed. Read the rules back before sending them again. The other failed items were refused before the save "
+		+ "and changed nothing on the site.")]
+	public int Unverified { get; init; }
+
 	/// <summary>Gets the per-item outcomes, one entry per input item, in input order.</summary>
 	[JsonPropertyName("results")]
 	[Description("Per-item outcomes, in input order.")]
@@ -44,12 +55,14 @@ public sealed record BusinessRuleBatchResponse {
 				Error = item.Error,
 				FilterMatchCount = item.FilterMatchCount,
 				Warning = item.Warning,
-				Warnings = item.Warnings is { Count: > 0 } ? item.Warnings : null
+				Warnings = item.Warnings is { Count: > 0 } ? item.Warnings : null,
+				Unverified = !item.Success && item.Unverified ? true : null
 			})
 			.ToList();
 		return new BusinessRuleBatchResponse {
 			Succeeded = results.Count(result => result.Success),
 			Failed = results.Count(result => !result.Success),
+			Unverified = results.Count(result => result.Unverified == true),
 			Results = results
 		};
 	}
@@ -102,6 +115,14 @@ public sealed record BusinessRuleResultDto {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	[Description("The failure reason when not created.")]
 	public string? Error { get; init; }
+
+	/// <summary>Gets whether a failed item was sent in an add-on save that failed; absent otherwise.</summary>
+	[JsonPropertyName("unverified")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	[Description("true on a failed item sent in an add-on save that failed: the site may have kept it, so read the "
+		+ "rules back before sending it again. Absent on a failed item refused before the save, which changed nothing "
+		+ "on the site.")]
+	public bool? Unverified { get; init; }
 
 	[JsonPropertyName("filterMatchCount")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
