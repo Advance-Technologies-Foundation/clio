@@ -646,4 +646,63 @@ public sealed class PageCreateToolE2ETests : McpContractFixtureBase {
 			$"create-page MCP E2E requires the configured sandbox environment '{settings.Sandbox.EnvironmentName}' to be set and reachable.");
 	}
 
+	[Category("McpE2E.Sandbox")]
+	[Test]
+	[Description("APD-21135: a save of a page nobody saved list settings for runs the saved-settings check against the real SysProfileData and answers without saved-list-settings; a select the site refuses would come back as a 'could not be checked' note instead.")]
+	[AllureTag(PageUpdateTool.ToolName)]
+	[AllureName("update-page checks saved list settings live and stays quiet when nobody saved any")]
+	public async Task PageUpdateTool_Should_CheckSavedListSettings_AndStayQuiet_WhenNobodySavedAny() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using var arrangeContext = Arrange(TimeSpan.FromMinutes(5));
+		string schemaName = $"UsrE2E_SavedListPage_{Guid.NewGuid():N}".Substring(0, 40);
+		CallToolResult createResult = await arrangeContext.Session.CallToolAsync(
+			ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["template"] = "BlankPageTemplate",
+					["package-name"] = PackageName,
+					["caption"] = "E2E saved list settings",
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		EntitySchemaStructuredResultParser.Extract<PageCreateResponse>(createResult).Success.Should().BeTrue(
+			because: "the scenario needs a fresh page to save");
+		CallToolResult getResult = await arrangeContext.Session.CallToolAsync(
+			PageGetTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		PageGetResponse getResponse = EntitySchemaStructuredResultParser.Extract<PageGetResponse>(getResult);
+		getResponse.Success.Should().BeTrue(because: $"the new page must be readable. Error: {getResponse.Error}");
+		string body = await File.ReadAllTextAsync(getResponse.Files.BodyFile);
+
+		// Act
+		CallToolResult updateResult = await arrangeContext.Session.CallToolAsync(
+			PageUpdateTool.ToolName,
+			new Dictionary<string, object?> {
+				["args"] = new Dictionary<string, object?> {
+					["schema-name"] = schemaName,
+					["body"] = body,
+					["environment-name"] = environmentName
+				}
+			},
+			arrangeContext.CancellationTokenSource.Token);
+		PageUpdateResponse updateResponse = EntitySchemaStructuredResultParser.Extract<PageUpdateResponse>(updateResult);
+
+		// Assert
+		updateResponse.Success.Should().BeTrue(because: $"re-saving the page's own body must succeed. Error: {updateResponse.Error}");
+		updateResponse.SavedListSettings.Should().BeNull(
+			because: "nobody saved settings for a page created a moment ago, and a check the site refused would "
+				+ $"answer with a note instead: {updateResponse.SavedListSettings?.Note}");
+	}
+
 }

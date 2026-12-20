@@ -519,4 +519,41 @@ public sealed class PageUpdateToolTests {
 		(await CaptureExcludeOwnBodyForModeAsync("append")).Should().BeFalse(
 			because: "append mode keeps the current own body, so the base must NOT exclude it");
 	}
+
+	[Test]
+	[Description("APD-21135: a save that landed names the owners whose saved list settings for the page could break; here the site refuses ObjectData, so they come back unchecked with the site's reason.")]
+	public async Task UpdatePage_ShouldNameOwnersWithSavedListSettings_AfterASave() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, null)], "SelectQuery failed: NotSupportedException"));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Error}");
+		response.SavedListSettings.Should().NotBeNull(
+			because: "the agent has to tell the author who may see 'Column not found' after a list change");
+		response.SavedListSettings.UncheckedOwners.Should().Equal("Supervisor");
+	}
+
+	[Test]
+	[Description("APD-21135: a dry run saved nothing, so it looks nobody up.")]
+	public async Task UpdatePage_ShouldNotLookUpSavedListSettings_OnADryRun() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody, DryRun: true) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.SavedListSettings.Should().BeNull();
+		reader.DidNotReceiveWithAnyArgs().Read(default);
+	}
+
 }

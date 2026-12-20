@@ -1188,6 +1188,16 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
 	public List<string> RemovedResourceKeys { get; set; }
 
+	/// <summary>
+	/// After a save that landed: the owners whose saved list settings for this page name a column the page no
+	/// longer has, so they see "Column not found" until they restore the list's default settings (APD-21135).
+	/// Absent when nobody is affected.
+	/// </summary>
+	[JsonProperty("saved-list-settings", NullValueHandling = NullValueHandling.Ignore)]
+	[JsonPropertyName("saved-list-settings")]
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public SavedListSettingsReport SavedListSettings { get; set; }
+
 	[JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("warnings")]
 	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

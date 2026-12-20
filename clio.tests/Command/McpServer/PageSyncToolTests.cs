@@ -2078,4 +2078,35 @@ public sealed class PageSyncToolTests {
 		description.Should().Contain("page-modification-components",
 			because: "the CSS trigger must route to the sub-guide that carries the STOP block rather than the entry guide whose GATE table has no general visual-styling row (ENG-92541, RC-3)");
 	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135: a page sync-pages saved names the owners whose saved list settings for it could break.")]
+	public async Task SyncPages_ShouldNameOwnersWithSavedListSettings_ForASavedPage() {
+		// Arrange
+		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(
+			out IApplicationClient _, schemaType: 10);
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read("UsrMobile_FormPage").Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("All employees", true, null)], "SelectQuery failed: NotSupportedException"));
+		commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageSyncTool tool = new(commandResolver, new MockFileSystem(), Substitute.For<IMobileComponentInfoCatalog>(),
+			Substitute.For<IComponentInfoCatalog>(),
+			new PageBaselineGuard(new MockFileSystem()), new PersistedResourceKeyReader(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers)],
+			Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Pages[0].Error}");
+		response.Pages[0].SavedListSettings.Should().NotBeNull();
+		response.Pages[0].SavedListSettings.UncheckedOwners.Should().Equal("All employees (role)");
+	}
+
 }
