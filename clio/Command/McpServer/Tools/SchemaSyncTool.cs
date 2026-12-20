@@ -125,7 +125,7 @@ public sealed class SchemaSyncTool(
 		"Stops on first failure because subsequent operations may depend on earlier ones. " +
 		"create-lookup, create-entity, and update-entity are convergent (create-if-absent + reconcile only the missing delta), so after a failure, fix the cause and re-submit the whole batch verbatim — already-applied schema operations replay as already-satisfied/reconciled with no duplicate mutation; do NOT hand-compose a batch of only the remaining operations. An unchanged batch sent again within 24 h answers its stored result instead (see below), so after a cause fixed outside the batch send it with run-again: true. " +
 		"A create, or an update-entity 'add', never changes the type of an existing column: one that names another type changes nothing and answers outcome=collision with both types; to change the type, send update-entity with an explicit 'modify'. So a batch that creates a column and then modifies its type collides on replay: send the column with its new type. " +
-		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe for rows without a 'Name' (a stable-Id, no-Name row PK-conflicts on replay). " +
+		"Whole-batch verbatim replay is safe for the convergent SCHEMA operations only; when the batch contains seed-data (or the response carried a 'resume-plan'), prefer resume-plan.operations, because seed-data is NOT replay-safe: a row whose 'Name' or 'Id' is already there is bound to that record, but a row with neither a 'Name' nor an 'Id' gets a new Id and is inserted again. " +
 		"Transient network failures (DNS resolution, connection reset/refused, timeouts, gateway errors) are retried per operation " +
 		"(up to 3 attempts with short backoff) before the operation is failed. " +
 		"On a mid-batch abort the response carries a 'resume-plan' with per-operation status (completed/failed/not-run) and a ready-to-resubmit 'operations' array; " +
@@ -143,7 +143,7 @@ public sealed class SchemaSyncTool(
 		"The same batch sent again within 24 h is not applied again: it answers the stored result ('earlier-run' says when it ran), or 'outcome-unknown' if that run stopped without one; run-again: true applies it again on purpose. " +
 		"It then checks that OData serves what the batch names (a new schema, an added or renamed column): up to 90 s after a change; the same batch answered from its stored result reads OData once more only for what that result left not confirmed or unreachable. 'odata-model' reports the check, and a top-level 'warnings' entry names each entity whose OData model is not confirmed or could not be checked (the schema change itself succeeded; OData reads of its new columns may fail until the model is rebuilt).")]
 	public async Task<SchemaSyncResponse> SchemaSync(
-		[Description("Parameters: environment-name, package-name (required); operations array (required)")]
+		[Description("Parameters: environment-name, package-name (required); operations array (required); run-again (optional)")]
 		[Required] SchemaSyncArgs args,
 		global::ModelContextProtocol.Server.McpServer server,
 		RequestContext<CallToolRequestParams> requestContext,
@@ -820,7 +820,7 @@ public sealed class SchemaSyncTool(
 		.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
 	/// <summary>The valid top-level field names, listed in every top-level rejection.</summary>
-	private const string ArgsFieldHint = "Valid fields: environment-name, package-name, operations.";
+	private const string ArgsFieldHint = "Valid fields: environment-name, package-name, operations, run-again.";
 
 	/// <summary>
 	/// Builds the whole-call rejection envelope used when the arguments fail before any operation runs, so the
@@ -1759,7 +1759,7 @@ public sealed class SchemaSyncTool(
 			Outcome = AlreadySatisfiedOutcome,
 			Messages = [new InfoMessage(
 				"sync-schemas: schema already existed (already-satisfied); inline seed-rows were SKIPPED to stay "
-				+ "replay-safe (no-Name/no-Id rows are not idempotent). To seed an existing schema, submit a "
+				+ "replay-safe (rows with neither a Name nor an Id are inserted again). To seed an existing schema, submit a "
 				+ "standalone seed-data operation, which reconciles rows by key — the response's resume-plan "
 				+ "already carries it, ready to resubmit if the rows are not yet on the server.")]
 		};

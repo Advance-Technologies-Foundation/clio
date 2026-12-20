@@ -702,9 +702,10 @@ the identical batch after an ambiguous failure is safe. Details an external AI r
 - **Column types**: a create, or an `update-entity` `add`, that names an existing column with another
   type also answers `outcome: "collision"`, without `collision-info`, and changes nothing. Only an
   explicit `update-entity` `modify` changes a type.
-- **Seed-data `Name` contract**: a row is replay-safe only when the target schema has a `Name` column
-  AND the row carries a `Name`; rows without a `Name` (or schemas without a `Name` column) are
-  non-convergent — a stable-`Id`, no-`Name` row PK-conflicts on replay.
+- **Seed-data replay contract**: a row is bound to the existing record instead of inserted again when
+  the target schema has a `Name` column and a record with the row's `Name` exists, or when the row's
+  `Id` is already in the table; a row with neither a `Name` nor an `Id` gets a new `Id` and is
+  inserted again on every run.
 
 **Per-operation `status`, transient retry, and resume-plan.** Each entry in `results` carries a
 machine-readable `status` (`completed` | `failed`), an `operation-index` (zero-based index into the

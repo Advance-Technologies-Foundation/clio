@@ -9,6 +9,12 @@
 
 ---
 
+> **Update (APD-20112):** the seed path now also binds by `Id`. `DataBindingDbCommand.DecideRows`
+> matches a row by `Name` first (when the schema has a `Name` column), then by `Id` when it is a valid
+> GUID already in the table; only a row with neither key is inserted again. The statements below that
+> the seed path does not bind by `Id`, and that a stable-`Id`, no-`Name` row PK-conflicts on replay,
+> describe the state before that change.
+
 ## Context
 
 `sync-schemas` (`clio/Command/McpServer/Tools/SchemaSyncTool.cs`, MCP-only, no CLI verb) batches

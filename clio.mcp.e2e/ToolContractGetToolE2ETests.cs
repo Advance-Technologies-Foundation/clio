@@ -95,7 +95,7 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 		// Assert
 		AllureApi.Step("Assert the apostrophe arrives as itself", () =>
-			text.Should().Contain("descriptor's own parameters",
+			text.Should().Contain("the designer's Approval element",
 				because: "the process-build tool's description says so, and an apostrophe needs no escaping"));
 		AllureApi.Step("Assert no HTML escape survives", () => {
 			text.Should().NotContain("\\u0027",
@@ -836,8 +836,8 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 
 	[Test]
 	[AllureTag(ToolContractGetTool.ToolName)]
-	[AllureName("get-tool-contract advertises the convergent sync-schemas outcome, collision, and Name-keyed seed contract")]
-	[Description("Asserts the live get-tool-contract BuildSchemaSync text advertises the convergent outcome discriminators (created/reconciled/already-satisfied/collision), the collision result shape (collision-info), and the Name-keyed seed-data replay-safety contract (Story 4 contract surface asserted end to end).")]
+	[AllureName("get-tool-contract advertises the convergent sync-schemas outcome, collision, and Name-or-Id seed contract")]
+	[Description("Asserts the live get-tool-contract BuildSchemaSync text advertises the convergent outcome discriminators (created/reconciled/already-satisfied/collision), the collision result shape (collision-info), the seed-data replay-safety contract (a row with neither a Name nor an Id is inserted again), and the optional run-again input (Story 4 contract surface asserted end to end).")]
 	public async Task ToolContractGet_Should_Advertise_Convergent_SchemaSync_Contract() {
 		// Arrange
 		await using var context = Arrange(TimeSpan.FromMinutes(3));
@@ -863,9 +863,14 @@ public sealed class ToolContractGetToolE2ETests : McpContractFixtureBase {
 		contract.Description.Should().Contain("only an explicit `modify` changes a type",
 			because: "the short contract, which agents get by default, must say that a create never changes a column's type");
 		contract.Description.Should().Contain("`Name`",
-			because: "the contract must advertise the Name-keyed seed-data replay-safety rule");
+			because: "the contract must advertise the seed-data replay-safety rule, which names the Name key");
 		contract.Description.Should().Contain("NOT replay-safe",
-			because: "the contract must warn that a no-Name seed row is not replay-safe");
+			because: "the contract must warn that a seed row with neither a Name nor an Id is not replay-safe");
+		contract.InputSchema.Properties.Should().Contain(
+			field => field.Name == "run-again" && field.Type == "boolean",
+			because: "the served contract must list run-again, the argument that applies the same batch again on purpose");
+		contract.InputSchema.Required.Should().NotContain("run-again",
+			because: "run-again is optional: without it the same batch answers its stored result");
 		contract.OutputContract.Fields.Should().Contain(
 			field => field.Name == "results"
 				&& field.Description.Contains("created", StringComparison.Ordinal)
