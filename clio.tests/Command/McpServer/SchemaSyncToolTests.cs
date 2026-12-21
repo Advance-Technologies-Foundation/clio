@@ -4411,7 +4411,7 @@ public sealed class SchemaSyncToolTests {
 			because: "the top-level rejection replaces the whole batch with one targeted validation result");
 		response.Results[0].Error.Should().Contain("'operations' is empty",
 			because: "the caller must be told which field is at fault");
-		response.Results[0].Error.Should().Contain("Valid fields: environment-name, package-name, operations.",
+		response.Results[0].Error.Should().Contain("Valid fields: environment-name, package-name, operations, run-again.",
 			because: "the empty-array branch must carry the same field hint the null branch does");
 		response.Results[0].OperationIndex.Should().Be(SchemaSyncTool.NoOperationIndex,
 			because: "no operation was examined");
