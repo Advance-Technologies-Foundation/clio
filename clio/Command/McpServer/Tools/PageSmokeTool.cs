@@ -62,7 +62,7 @@ public sealed class PageSmokeTool(
 		"Open a Freedom UI form or list page headless and report its buttons, fields and console errors. Use it instead of " +
 		"writing a Playwright script or driving a browser, only when the task needs a UI check. It logs in with the environment's " +
 		"stored credentials (no cookie or password is ever returned), opens the Shell's #Card/{page}/edit/{record-id} " +
-		"(add mode without record-id) for a form page, or #Section/{page} for a list page (mode=list, which takes no record-id), waits up to `timeout` seconds for the page to be ready, and returns `buttons` " +
+		"(add mode without record-id) for a form page, or #Section/{page} for a list page (mode=list, which takes no record-id), waits up to `timeout` seconds for the page to be ready (a page the environment does not list, or a mobile page, is refused at once), and returns `buttons` " +
 		"[{name, caption, disabled}], `fields` [{name, type, caption, required, readonly, value, error}] and " +
 		"`consoleErrors` [{kind, text, count, url}]; a longer list is cut and `buttonsOmitted`/`fieldsOmitted` count the rest (uncaught exceptions, console.error, failed requests). Read-only by " +
 		"default. `click` (a caption or element name) is a WRITE: it presses that one button like a user - Save can " +
@@ -109,6 +109,9 @@ public sealed class PageSmokeTool(
 			string recordId = string.IsNullOrWhiteSpace(args.RecordId) ? null : Guid.Parse(args.RecordId).ToString();
 			// Settled before the browser question, so a refused call never asks the user about a browser.
 			PageSmokeModeDecision mode = await ResolveModeAsync(args, cancellationToken).ConfigureAwait(false);
+			if (mode.Refusal is not null) {
+				return PageSmokeResponse.Failure(mode.Refusal);
+			}
 			if (mode.Mode == PageSmokeModes.List && recordId is not null) {
 				return PageSmokeResponse.Failure(RecordIdInListModeError);
 			}
@@ -139,11 +142,36 @@ public sealed class PageSmokeTool(
 
 	private static string NormalizeMode(string mode) => mode?.Trim().ToLowerInvariant();
 
+	// The page is always looked up, also with an explicit mode, so a missing or mobile page fails fast and an explicit mode
+	// that contradicts the page is caught before a click acts on the wrong route.
 	private async Task<PageSmokeModeDecision> ResolveModeAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
 		string explicitMode = NormalizeMode(args.Mode);
-		if (explicitMode is not null) {
+		PageSmokeModeDecision read = await ReadModeAsync(args, cancellationToken).ConfigureAwait(false);
+		if (explicitMode is null || read.Refusal is not null) {
+			return read;
+		}
+		if (!read.IsRead) {
+			// The lookup failed, so the explicit mode cannot be checked against the page: a read-only call goes ahead and
+			// says so; a click is refused, because it would act on a route nobody could confirm.
+			string unverified = $"the page could not be read, so mode={explicitMode} was not checked against it";
+			return args.Click is null
+				? new PageSmokeModeDecision(explicitMode, $"{read.Warning} Instead {unverified}; it is opened as a "
+					+ $"{explicitMode} page as asked.")
+				: new PageSmokeModeDecision(explicitMode, null, $"{read.Warning} With click it is refused, because "
+					+ $"{unverified} and the click could act on the wrong route. Retry when the page can be read.");
+		}
+		if (read.Mode == explicitMode) {
 			return new PageSmokeModeDecision(explicitMode, null);
 		}
+		string contradiction = $"mode={explicitMode} was given, but '{args.Page.Trim()}' reads as a {read.Mode} page";
+		return args.Click is null
+			? new PageSmokeModeDecision(explicitMode, contradiction + $"; it is opened as a {explicitMode} page as asked, "
+				+ "so what it shows may not be that page.")
+			: new PageSmokeModeDecision(explicitMode, null, contradiction + "; with click it is refused, because the click "
+				+ $"would act on the wrong route (a record could be changed). Omit mode, or use mode={read.Mode}.");
+	}
+
+	private async Task<PageSmokeModeDecision> ReadModeAsync(PageSmokeArgs args, CancellationToken cancellationToken) {
 		IPageSmokeModeResolver modes = commandResolver.Resolve<IPageSmokeModeResolver>(
 			new EnvironmentOptions { Environment = args.EnvironmentName });
 		string page = args.Page.Trim();
@@ -247,7 +275,8 @@ public sealed record PageSmokeArgs {
 	/// <summary>Page kind: form or list.</summary>
 	[JsonPropertyName("mode")]
 	[Description("form (a Card page; the default for a form page) or list (a Section list page, which takes no record-id). "
-		+ "Omitted, the mode is read from the page's parent schema; a warning says when it could not be read.")]
+		+ "Omitted, the mode is read from the page's parent schema; a warning says when it could not be read. Given, it "
+		+ "must agree with the page: a contradiction, or a page that could not be read, is a warning, and with click it is refused.")]
 	public string? Mode { get; init; }
 
 	/// <summary>Load wait, in seconds.</summary>

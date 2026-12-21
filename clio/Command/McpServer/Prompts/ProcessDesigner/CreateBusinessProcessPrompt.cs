@@ -45,7 +45,9 @@ public static class CreateBusinessProcessPrompt {
 		 every parameter value (read `get-guidance name=process-tracing`).
 		 To run the process when a record is added/changed/deleted, use a `signalStart` element (the platform-native
 		 trigger), not a page save handler; add `changedColumns` to fire an `on:modified` trigger only when specific
-		 columns change, and/or a `filter` to fire only for matching records. Several `signalStart`s on ONE object
+		 columns change, and/or a `filter` to fire only for matching records. A start on a custom signal (a signal
+		 with a name, not a record event) is not buildable here: the build refuses it, so tell the user and offer a
+		 record `signalStart`, or a plain start followed by a `signalWait` with that name. Several `signalStart`s on ONE object
 		 that share one chain: declare a Guid parameter with `mergeFrom` [`"<Start>.RecordId"`, ...] (omit its
 		 `direction`: a merged parameter is always Internal) and let the shared chain read the record by it
 		 (`get-guidance name=process-multi-start`). Branches `mergeFrom` cannot merge - signal starts on different

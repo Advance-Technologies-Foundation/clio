@@ -696,10 +696,11 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text) or, in create-business-process, said "
-		+ "it left nothing behind. A 401 or 403 never proves it: the HTTP client re-sends after a 401 unseen, and a "
-		+ "gateway can answer 403 after the write. Tools that prove it: update-page, create-page, sync-pages "
-		+ "per page, create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, "
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text), or create-business-process said it left "
+		+ "nothing or a write asked for confirmation. A 401 or 403 never proves it: the client re-sends after a "
+		+ "401 unseen, and a gateway can answer 403 after the write. Tools that prove it: update-page, create-page, "
+		+ "sync-pages per page, create-business-process, the 2 modify-process tools (a confirmation only), "
+		+ "delete-data-binding-db and compile-creatio. Else unknown, "
 		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
@@ -884,6 +885,9 @@ internal static class ToolContractCatalog {
 	/// <summary>Response member every odata-* tool stamps, on success and on failure alike.</summary>
 	private const string CorrelationIdFieldName = "correlation-id";
 	private const string CaptionCultureFieldName = "caption-culture";
+	private const string SavedListSettingsFieldName = "saved-list-settings";
+	private const string SavedListSettingsDescription =
+		"Real save: whose saved list layout is now `broken` or keeps `replaced` columns; tell the author.";
 	private const string WarningsFieldName = "warnings";
 	private const string NextStepFieldName = "next-step";
 
@@ -4931,7 +4935,7 @@ internal static class ToolContractCatalog {
 					SuccessFalseSignal
 				],
 				Field(SuccessFieldName, BooleanType, "Whether every page operation succeeded."),
-				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page.")
+				Field(PagesFieldName, ArrayType, "Per-page results with `schema-name`, `success`, `body-length`, `validation`, `error`, `site-response` (on a failed item the site answered: status, and the site's own message and code) with `diagnostic` beside it (side-effect none only when the page's save was refused for its shape: HTTP 405, 413, 414 or 415 with an empty, page or plain-text body, not re-sent or redirected; never a 401 or 403), `resources-registered` (new keys), `resources-updated` (existing keys whose en-US value changed), optional `page` metadata, optional `verified-body-file` when `verify=true`, and on a saved page a `digest` (validation, basis, components written, otherSections, checksum - the update-page digest) to confirm the save without get-page, and `saved-list-settings` as in update-page.")
 			),
 			CommonErrorContract,
 			[],
@@ -5846,7 +5850,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(pageField, StringType, "Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them. A Classic UI page is refused."),
 					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record). Refused with mode=list."),
-					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible."),
+					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible. Given, it must agree with the page: a contradiction, or a page that could not be read, is a warning, and with click it is refused. A page the environment does not list (names are case-sensitive on some databases) or a mobile page is refused at once."),
 					Field("timeout", NumberType, "Seconds to wait for the page to be ready, 5-45, default 30."),
 					Field(clickField, StringType, "WRITE, opt-in: caption or element name of one visible button, matched case-insensitively. Refused (success=false, click.candidates) when no button or several match, or the button is disabled."),
 					Field(clickWaitField, NumberType, "With click: seconds to wait for the page to settle, 1-20, default 8."),
@@ -6776,10 +6780,11 @@ internal static class ToolContractCatalog {
 				Field(CamelCaseSchemaNameFieldName, StringType, "Page schema name."),
 				Field("bodyLength", NumberType, "Saved body length."),
 				Field("dryRun", BooleanType, "Whether the call ran in validation mode."),
-				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `currentOperationCount`, `incomingOperationCount`, `projectedOperationCount`, `addedOperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations`/`droppedOperationCount` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations`/`collapsedIncomingOperationCount` = entries of YOUR fragment that a later entry in it supersedes, data only, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written - use `mode: replace`. `replacedOperations`/`replacedOperationCount` is NOT a loss. Lists are capped; counts are exact. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected (use `mode: replace`). `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
+				Field("appendProjection", ObjectType, "What the append merge did (dry run: WOULD do) to viewConfigDiff; absent for `replace`. Counts: `projectedOperationCount`, `{current,incoming,added}OperationCount`, `incoming{Model,ViewModel}ConfigDiffOperationCount`. THREE DISTINCT LOSS CHANNELS: `droppedOperations` = SERVER-body entries the merge drops (see `mode`), each also a `warnings` entry; `collapsedIncomingOperations` = entries of YOUR fragment that a later entry in it supersedes, no warning; `viewConfigDiffApplied` = false: no SCHEMA_VIEW_CONFIG_DIFF marker pair, nothing written. `replacedOperations` is NOT a loss. These lists are capped; each has an exact `*OperationCount`. Covers viewConfigDiff ONLY: a non-empty sibling `*_DIFF` section with no stored marker pair, or an all-empty fragment, is rejected. All three cases need `mode: replace`. `removedHandlers`: per `request`, how many CURRENT handlers your fragment replaced (`removedCount`); `hadDuplicates: true` = several chained handlers, all gone - re-add the ones you need."),
 				Field("resourcesRegistered", NumberType, "New resource keys this save added."),
 				Field("resourcesUpdated", NumberType, "Existing keys whose en-US value this save changed."),
 				Field("digest", ObjectType, "Real save: written `components`, `otherSections`, post-save `checksum`; confirm the save from it."),
+				Field(SavedListSettingsFieldName, ObjectType, SavedListSettingsDescription),
 				Field(WarningsFieldName, ArrayType, "Advisory warnings, omitted when none. When `success` is true the save already succeeded - never retry on a warning. A rejected save (`success: false`, see `error`) can carry warnings too, and nothing was written. On a dry run, the viewModelConfigDiff/modelConfigDiff merges the runtime throws on are listed here as warnings that say the merge \"breaks the page\": the real save of the same body is rejected, so fix them first. Covers an operation the differ silently drops because another operation for the same component name cancels it (see `mode`), an `insert` this body replaced with a `merge`/`move`/`remove`, an existing operation an `append` could not preserve (the fragment superseded an identity the page carried twice), an `append` with no stored marker pair (see `appendProjection.viewConfigDiffApplied`), a config `merge` whose `path` the parent schemas and earlier merges do not produce (saved, but skipped by the differ), page-body lint findings, and the best-effort Designer Presence push."),
 				Field(ErrorFieldName, StringType, FailureMessageDescription + " update-page also rejects a save, writing nothing, when a viewModelConfigDiff/modelConfigDiff `merge` would make the Creatio runtime throw: a `path` that ends on a single value, a `path` whose first segment matches an element `_id` but whose rest does not exist under it, or a missing or null `values` on a target that exists. Each such merge is named here, one per line."),
 				Field(SiteResponseFieldName, ObjectType, SiteResponseShortDescription),
