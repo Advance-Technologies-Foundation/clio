@@ -159,7 +159,7 @@ public class ModifyBusinessProcessTool(
 		 + "[#BooleanValue.True#]. An expression is VALIDATED, by the PLATFORM, at the pre-save gate - so a bad "
 		 + "one aborts the whole edit with 'Process validation failed' and nothing is saved, rather than being "
 		 + "attributed to the one operation that carried it, which is why such a refusal reports NO "
-		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.284+: this clio requires 1.6.6.284, for caption, "
+		 + "failedOperationIndex while one caused by a single operation reports its zero-based index (CrtProcessBuilder 1.6.6.290+: this clio requires 1.6.6.290, for caption, "
 		 + "timerWait, signalWait, signalThrow, messageWait, messageThrow, creatioAi, timer, setTimer, chatMessage, values, mergeFrom, webService, email.attachments, itemProperties, setTracing, the meta-path checks, sourceColumn, scriptTask, addUsing/removeUsing/setMethods and subProcess.multiInstanceOptions; "
 		 + "1.4.0.41 is where the PACKAGE stopped validating formulas itself). It must parse, every parameter "
 		 + "reference must resolve in THIS process - a UId meta path exactly as the platform does (every segment "
@@ -431,7 +431,9 @@ public class ModifyBusinessProcessTool(
 		// (ENG-95706). An edit that adds a script task, replaces its body or changes a using does need one: the
 		// server then warns that the process cannot run "until the configuration is compiled", and the gate
 		// drops the note rather than contradict it (ENG-92711). The gate appends, so a command-set note stays.
-		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options);
+		// One modify-business-process call sends one write, ModifyProcess: the describe and page reads come before it,
+		// and the describe read after it runs only when it succeeded.
+		CommandExecutionResult result = InternalExecute<ModifyBusinessProcessCommand>(options, soleWriteCall: true);
 		return ProcessToolArgumentAliases.WithWarnings(
 			result.ExitCode != 0 ? result : result.WithCompileNotRequiredNote(), identity.Warnings);
 	}
