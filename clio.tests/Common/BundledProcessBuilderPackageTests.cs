@@ -345,7 +345,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"6CFD4CD90434AA401594ABF029714852769FE08747281FE9DD56D9E939AFDB52";
+		"2D9FEDD862A0491803CD8776E8BC56F73BBEAA3DD4C5A1BE56E4666EBD1981AA";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -373,7 +373,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.290";
+	private const string ExpectedArchiveVersion = "1.6.6.291";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -397,7 +397,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "64a9af3e2d0f37248699985e553177400f0f102d";
+	private const string ExpectedProducingCommit = "3dda45034b3555f59882e40f9466c13a77cc479c";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -423,7 +423,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797867969000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797883321000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
