@@ -592,6 +592,21 @@ public sealed class RuntimeEntitySchemaReaderTests {
 
 	[Test]
 	[Category("Unit")]
+	[Description("A caller that uses only column titles makes no parent read.")]
+	public void GetByName_ShouldNotReadParent_WhenCopiedTitlesAreNotResolved() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, IApplicationClient client) = CreateQaObjectReader("Базовий об'єкт");
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA", resolveCopiedTitles: false);
+
+		// Assert
+		result.Caption.Should().Be("Базовий об'єкт", because: "the stored title is returned as read");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Category("Unit")]
 	[Description("A failed parent read leaves the titles as read and does not fail the schema read.")]
 	public void GetByName_ShouldKeepTitles_WhenParentReadFails() {
 		// Arrange
@@ -608,12 +623,12 @@ public sealed class RuntimeEntitySchemaReaderTests {
 	[Test]
 	[Category("Unit")]
 	[Description("Reads the titles a schema stores in every culture by its UId.")]
-	public void GetTitlesByUId_ShouldReturnStoredTitles() {
+	public void TryGetTitlesByUId_ShouldReturnStoredTitles() {
 		// Arrange
 		(RuntimeEntitySchemaReader reader, IApplicationClient client) = CreateQaObjectReader("unused");
 
 		// Act
-		RuntimeEntitySchemaTitles titles = reader.GetTitlesByUId(Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0"), 10000);
+		RuntimeEntitySchemaTitles titles = reader.TryGetTitlesByUId(Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0"), 10000);
 
 		// Assert
 		titles.Caption.Should().Contain("uk-UA", "Базовий об'єкт").And.Contain("en-US", "Base object");

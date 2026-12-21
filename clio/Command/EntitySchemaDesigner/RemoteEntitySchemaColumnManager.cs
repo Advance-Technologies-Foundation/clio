@@ -441,7 +441,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 		}
 
 		RuntimeEntitySchemaResult schema = ReadMergedRuntimeSchema(options.SchemaName.Trim(),
-			cultureName: ResolveProfileCulture(options));
+			cultureName: ResolveProfileCulture(options), resolveCopiedTitles: false);
 		RuntimeEntitySchemaColumnResult? runtimeColumn = schema.Columns.FirstOrDefault(column =>
 			string.Equals(column.Name, options.ColumnName.Trim(), StringComparison.OrdinalIgnoreCase));
 		if (runtimeColumn is null) {
@@ -655,36 +655,18 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// </summary>
 	private (string Title, string Description) ResolveOwnTitles(EntityDesignSchemaDto schema, string cultureName,
 		int timeoutMilliseconds) {
-		IReadOnlyDictionary<string, string> ownCaption = ToCultureMap(schema.Caption);
-		IReadOnlyDictionary<string, string> ownDescription = ToCultureMap(schema.Description);
-		Guid parentUId = schema.ParentSchema?.UId ?? Guid.Empty;
-		bool mayCarryParentTitles = !schema.ExtendParent && parentUId != Guid.Empty
-			&& (InheritedSchemaTitle.NeedsParent(ownCaption, cultureName)
-				|| InheritedSchemaTitle.NeedsParent(ownDescription, cultureName));
-		RuntimeEntitySchemaTitles parent = mayCarryParentTitles ? TryReadTitles(parentUId, timeoutMilliseconds) : null;
+		(string captionCulture, string descriptionCulture) = InheritedSchemaTitle.ResolveCultures(
+			ToCultureMap(schema.Caption), ToCultureMap(schema.Description), schema.ExtendParent,
+			schema.ParentSchema?.UId ?? Guid.Empty, cultureName,
+			parentUId => _runtimeEntitySchemaReader.TryGetTitlesByUId(parentUId, timeoutMilliseconds));
 		return (
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption,
-				InheritedSchemaTitle.ResolveCulture(ownCaption, parent?.Caption, cultureName)),
-			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description,
-				InheritedSchemaTitle.ResolveCulture(ownDescription, parent?.Description, cultureName)));
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, captionCulture),
+			EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, descriptionCulture));
 	}
 
 	private static IReadOnlyDictionary<string, string> ToCultureMap(IEnumerable<LocalizableStringDto> values) =>
 		InheritedSchemaTitle.ToCultureMap((values ?? [])
 			.Select(value => new KeyValuePair<string, string>(value.CultureName, value.Value)));
-
-	/// <summary>
-	/// The parent's titles, or <c>null</c> when they cannot be read: they only refine the layer's titles, so a
-	/// failed read must not fail the layer's read.
-	/// </summary>
-	private RuntimeEntitySchemaTitles TryReadTitles(Guid schemaUId, int timeoutMilliseconds) {
-		try {
-			return _runtimeEntitySchemaReader.GetTitlesByUId(schemaUId, timeoutMilliseconds);
-		}
-		catch (Exception) {
-			return null;
-		}
-	}
 
 	/// <summary>
 	/// Builds the effective (merged) schema properties snapshot that unions columns from every package layer,
@@ -805,11 +787,11 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// without the <c>BaseTool</c> catch-all, so all realistic failure types are normalized here.
 	/// </remarks>
 	private RuntimeEntitySchemaResult ReadMergedRuntimeSchema(string schemaName, int? timeoutMilliseconds = null,
-		string? cultureName = null) {
+		string? cultureName = null, bool resolveCopiedTitles = true) {
 		try {
 			if (cultureName is not null) {
 				return _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds ?? System.Threading.Timeout.Infinite,
-					cultureName);
+					cultureName, resolveCopiedTitles);
 			}
 			return timeoutMilliseconds.HasValue
 				? _runtimeEntitySchemaReader.GetByName(schemaName, timeoutMilliseconds.Value)
@@ -824,7 +806,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 
 	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
 	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
-	private static bool IsBestEffortReadFailure(Exception exception) {
+	internal static bool IsBestEffortReadFailure(Exception exception) {
 		if (exception is AggregateException aggregate) {
 			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
 			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);

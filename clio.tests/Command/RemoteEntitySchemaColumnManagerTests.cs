@@ -1208,7 +1208,8 @@ internal class RemoteEntitySchemaColumnManagerTests
 	public void GetColumnProperties_ShouldReadProfileCulture_WhenPackageIsOmitted() {
 		// Arrange
 		SetupProfileCulture("uk-UA");
-		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "uk-UA").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "uk-UA", false)
+			.Returns(CreateMergedRuntimeSchema());
 
 		// Act
 		EntitySchemaColumnPropertiesInfo result = _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
@@ -1291,7 +1292,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_loadedSchema.ExtendParent = extendParent;
 		_loadedSchema.ParentSchema = new EntityDesignSchemaDto { UId = parentUId, Name = "BaseEntity" };
 		SetupLoadedSchema();
-		_runtimeEntitySchemaReader.GetTitlesByUId(parentUId, 10000).Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaTitles(
+		_runtimeEntitySchemaReader.TryGetTitlesByUId(parentUId, 10000).Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaTitles(
 			new Dictionary<string, string> { ["en-US"] = "Base object", ["uk-UA"] = "Базовий об'єкт" },
 			new Dictionary<string, string>()));
 
@@ -1315,8 +1316,8 @@ internal class RemoteEntitySchemaColumnManagerTests
 		_loadedSchema.Caption = CreateTranslations("Vehicle");
 		_loadedSchema.ParentSchema = new EntityDesignSchemaDto { UId = parentUId, Name = "BaseEntity" };
 		SetupLoadedSchema();
-		_runtimeEntitySchemaReader.GetTitlesByUId(parentUId, Arg.Any<int>())
-			.Returns(_ => throw new InvalidOperationException("site unavailable"));
+		_runtimeEntitySchemaReader.TryGetTitlesByUId(parentUId, Arg.Any<int>())
+			.Returns((Clio.Common.EntitySchema.RuntimeEntitySchemaTitles)null);
 
 		// Act
 		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
@@ -2876,7 +2877,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Returns rich merged runtime column metadata and explicit unknowns when package is omitted.")]
 	public void GetColumnProperties_ReturnsMergedRuntimeColumn_WhenPackageIsOmitted() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US", false).Returns(CreateMergedRuntimeSchema());
 		_lookupDefaultDisplayValueResolver
 			.Resolve("Contract", Arg.Any<Guid>(), Arg.Any<RemoteCommandOptions>())
 			.Returns(new LookupDefaultResolution("Annual contract", null));
@@ -2912,7 +2913,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Normalizes a merged runtime None default to null, matching package-scoped column read semantics.")]
 	public void GetColumnProperties_ReturnsNullDefaultSource_WhenMergedRuntimeDefaultIsNone() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US", false).Returns(new Clio.Common.EntitySchema.RuntimeEntitySchemaResult(
 			AccountSchemaUId, "Account", PrimaryColumnUId: MergedNameColumnUId,
 			PrimaryDisplayColumnName: null, PrimaryDisplayColumnUId: null, Columns: [
 				new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
@@ -2936,7 +2937,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 	[Description("Reports a clear merged-schema failure when an omitted-package read cannot find the requested column.")]
 	public void GetColumnProperties_Throws_WhenMergedColumnIsMissing() {
 		// Arrange
-		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema());
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US", false).Returns(CreateMergedRuntimeSchema());
 
 		// Act
 		Action act = () => _manager.GetColumnProperties(new GetEntitySchemaColumnPropertiesOptions {
@@ -3183,7 +3184,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 		};
 		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId), column]);
 		SetupLoadedSchema();
-		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US").Returns(CreateMergedRuntimeSchema() with {
+		_runtimeEntitySchemaReader.GetByName("Account", System.Threading.Timeout.Infinite, "en-US", false).Returns(CreateMergedRuntimeSchema() with {
 			Columns = [new Clio.Common.EntitySchema.RuntimeEntitySchemaColumnResult(
 				NameColumnUId, "UsrDefault", "Default", null, dataValueType, false, false, null,
 				DefaultValue: new Clio.Common.EntitySchema.RuntimeEntitySchemaDefaultValueResult(

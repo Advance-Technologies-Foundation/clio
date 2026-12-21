@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Clio.Command.EntitySchemaDesigner;
 
 namespace Clio.Common.EntitySchema;
@@ -40,43 +39,50 @@ internal static class InheritedSchemaTitle
 	}
 
 	/// <summary>
-	/// Whether the title in <paramref name="cultureName"/> could be a parent's copy, so the parent must be read to
-	/// tell: the culture is not <c>en-US</c> and the object stores a title in it that differs from its English one.
+	/// The cultures to read a schema's own title and description in: <paramref name="cultureName"/>, or <c>en-US</c>
+	/// for a value the site copied from the parent. The parent is read only when a value could be such a copy: the
+	/// schema does not replace its parent, and stores a value in <paramref name="cultureName"/> that differs from
+	/// its English one.
 	/// </summary>
-	internal static bool NeedsParent(IReadOnlyDictionary<string, string> own, string cultureName) {
+	/// <param name="tryReadParent">Reads the parent's titles by UId; <c>null</c> when they cannot be read.</param>
+	internal static (string CaptionCulture, string DescriptionCulture) ResolveCultures(
+		IReadOnlyDictionary<string, string> ownCaption, IReadOnlyDictionary<string, string> ownDescription,
+		bool extendParent, Guid parentUId, string cultureName,
+		Func<Guid, RuntimeEntitySchemaTitles> tryReadParent) {
+		bool captionNeedsParent = NeedsParent(ownCaption, cultureName);
+		bool descriptionNeedsParent = NeedsParent(ownDescription, cultureName);
+		RuntimeEntitySchemaTitles parent = !extendParent && parentUId != Guid.Empty
+			&& (captionNeedsParent || descriptionNeedsParent)
+				? tryReadParent(parentUId)
+				: null;
+		if (parent is null) {
+			return (cultureName, cultureName);
+		}
+		return (
+			captionNeedsParent && IsCopiedFromParent(ownCaption, parent.Caption, cultureName) ? English : cultureName,
+			descriptionNeedsParent && IsCopiedFromParent(ownDescription, parent.Description, cultureName)
+				? English
+				: cultureName);
+	}
+
+	private const string English = EntitySchemaDesignerSupport.DefaultCultureName;
+
+	private static bool NeedsParent(IReadOnlyDictionary<string, string> own, string cultureName) {
 		if (string.IsNullOrWhiteSpace(cultureName) || IsEnglish(cultureName)) {
 			return false;
 		}
 		string inCulture = Find(own, cultureName);
-		return inCulture is not null
-			&& !string.Equals(inCulture, Find(own, EntitySchemaDesignerSupport.DefaultCultureName), StringComparison.Ordinal);
+		return inCulture is not null && !string.Equals(inCulture, Find(own, English), StringComparison.Ordinal);
 	}
 
-	/// <summary>
-	/// Whether the object's title in <paramref name="cultureName"/> is the one it got from
-	/// <paramref name="parent"/>. A missing parent proves nothing, so the title counts as the object's own.
-	/// </summary>
-	internal static bool IsCopiedFromParent(IReadOnlyDictionary<string, string> own,
-		IReadOnlyDictionary<string, string> parent, string cultureName) {
-		if (parent is null || !NeedsParent(own, cultureName)) {
-			return false;
-		}
-		string english = EntitySchemaDesignerSupport.DefaultCultureName;
-		return string.Equals(Find(own, cultureName), Find(parent, cultureName), StringComparison.Ordinal)
-			&& !string.Equals(Find(own, english), Find(parent, english), StringComparison.Ordinal);
-	}
-
-	/// <summary>
-	/// The culture to read the object's title in: <paramref name="cultureName"/>, or <c>en-US</c> when the title
-	/// in <paramref name="cultureName"/> is the parent's copy.
-	/// </summary>
-	internal static string ResolveCulture(IReadOnlyDictionary<string, string> own,
+	private static bool IsCopiedFromParent(IReadOnlyDictionary<string, string> own,
 		IReadOnlyDictionary<string, string> parent, string cultureName) =>
-		IsCopiedFromParent(own, parent, cultureName) ? EntitySchemaDesignerSupport.DefaultCultureName : cultureName;
+		string.Equals(Find(own, cultureName), Find(parent, cultureName), StringComparison.Ordinal)
+		&& !string.Equals(Find(own, English), Find(parent, English), StringComparison.Ordinal);
 
 	private static bool IsEnglish(string cultureName) =>
-		string.Equals(cultureName, EntitySchemaDesignerSupport.DefaultCultureName, StringComparison.OrdinalIgnoreCase);
+		string.Equals(cultureName, English, StringComparison.OrdinalIgnoreCase);
 
 	private static string Find(IReadOnlyDictionary<string, string> map, string cultureName) =>
-		map.FirstOrDefault(entry => string.Equals(entry.Key, cultureName, StringComparison.OrdinalIgnoreCase)).Value;
+		map.GetValueOrDefault(cultureName);
 }
