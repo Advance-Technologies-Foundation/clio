@@ -563,6 +563,16 @@ change the result. A fragment that is not a valid JavaScript array is appended u
 `SCHEMA_CONVERTERS` and `SCHEMA_VALIDATORS` entries merge by type key, and incoming wins. The final merged web body is rejected when a custom validator reference has no matching
 `SCHEMA_VALIDATORS` declaration. Built-in `crt.*` validators need no local declaration.
 
+`SCHEMA_DEPS` and `SCHEMA_ARGS` merge as a union by module name. A module the page does not import is added
+together with its matching argument, so an appended handler can use `sdk` when the fragment declares
+`["@creatio-devkit/common"]` and `(sdk)`. Imports the page already has are kept once, and every argument stays
+matched to its own module. The append is rejected, and nothing is saved, when the fragment imports a module
+under another alias than the page, uses an alias the page gives to a different module or already declares in its
+factory, or has imports that cannot be read (modules that are not strings, arguments that are not plain names,
+more arguments than modules, a `SCHEMA_DEPS` or `SCHEMA_ARGS` marker without its pair, or unmarked arguments of
+a factory that is not written inline in `define()`). A fragment that carries only imports still counts as empty
+and is rejected.
+
 For an undeclared field binding, use `merge` in `viewConfigDiff` only if the component itself comes from a parent
 schema. For an own-body field, submit its complete original `insert` with the edited values and
 the attribute declaration in `viewModelConfigDiff`, even if that declaration is already stored.

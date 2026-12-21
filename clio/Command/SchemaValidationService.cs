@@ -106,10 +106,8 @@ public static partial class SchemaValidationService
 	/// </summary>
 	/// <remarks>
 	/// <c>SCHEMA_DEPS</c> and <c>SCHEMA_ARGS</c> are deliberately EXCLUDED even though they are required
-	/// markers elsewhere. They belong to the AMD envelope, the merge never reads them from the incoming body,
-	/// and nothing downstream rejects them - so a fragment whose only pair was one of those passed this rule
-	/// and still hit the exact silent discard it exists to close (reproduced on a live stand:
-	/// `success: true, incomingOperationCount: 0`).
+	/// markers elsewhere. They belong to the AMD envelope: the merge carries the imports of a fragment that also
+	/// brings an operation, so a fragment whose only pair is one of those contributes nothing to the page.
 	///
 	/// The full-config spellings are the opposite case and ARE included: the merge does not read them either,
 	/// but <see cref="PageBodyMerger.UsesUnsupportedFullConfigForm(string, out string)"/> rejects such a body
