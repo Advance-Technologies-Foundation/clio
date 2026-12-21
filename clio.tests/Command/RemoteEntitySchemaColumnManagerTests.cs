@@ -1326,6 +1326,28 @@ internal class RemoteEntitySchemaColumnManagerTests
 
 		// Assert
 		result.Title.Should().Be("Vehicle uk-UA", because: "the parent read only refines the title");
+		_runtimeEntitySchemaReader.Received(1).TryGetTitlesByUId(parentUId, Arg.Any<int>());
+	}
+
+	[Test]
+	[Description("A package-layer schema read that does not opt into the profile culture reads titles as stored and makes no parent read.")]
+	public void GetSchemaProperties_ShouldNotReadParent_WhenCallerDoesNotOptIntoProfileCulture() {
+		// Arrange
+		using CultureScope cultureScope = new("uk-UA");
+		Guid parentUId = Guid.Parse("1bab9dcf-17d5-49f8-9536-8e0064f1dce0");
+		_loadedSchema = CreateSchema(columns: [CreateGuidColumn("Id", IdColumnUId)]);
+		_loadedSchema.Caption = CreateTranslations("Vehicle");
+		_loadedSchema.ParentSchema = new EntityDesignSchemaDto { UId = parentUId, Name = "BaseEntity" };
+		SetupLoadedSchema();
+
+		// Act
+		EntitySchemaPropertiesInfo result = _manager.GetSchemaProperties(new GetEntitySchemaPropertiesOptions {
+			Package = "UsrPkg", SchemaName = "UsrVehicle"
+		});
+
+		// Assert
+		result.Title.Should().Be("Vehicle uk-UA", because: "internal callers keep reading the host culture as stored");
+		_runtimeEntitySchemaReader.DidNotReceiveWithAnyArgs().TryGetTitlesByUId(default, default);
 	}
 
 	private void SetupProfileCulture(string cultureName) =>

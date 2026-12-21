@@ -184,7 +184,7 @@ internal sealed class RuntimeEntitySchemaReader(
 				new RuntimeEntitySchemaByUIdRequestDto(schemaUId), schemaUId.ToString(), requestTimeoutMilliseconds);
 			return new RuntimeEntitySchemaTitles(ToCultureMap(schema.Caption), ToCultureMap(schema.Description));
 		}
-		catch (Exception exception) when (RemoteEntitySchemaColumnManager.IsBestEffortReadFailure(exception)) {
+		catch (Exception exception) when (BestEffortReadFailure.Is(exception)) {
 			return null;
 		}
 	}

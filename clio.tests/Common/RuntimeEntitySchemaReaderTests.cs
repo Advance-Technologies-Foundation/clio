@@ -504,7 +504,8 @@ public sealed class RuntimeEntitySchemaReaderTests {
 		""";
 
 	private static (RuntimeEntitySchemaReader Reader, IApplicationClient Client) CreateQaObjectReader(
-		string ownUkrainianTitle, bool extendParent = false, bool parentReadFails = false) {
+		string ownUkrainianTitle, bool extendParent = false, Exception parentFailure = null,
+		bool hasEnglishTitle = true) {
 		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
 		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
 		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest)
@@ -513,12 +514,13 @@ public sealed class RuntimeEntitySchemaReaderTests {
 				Arg.Is<string>(body => body.Contains("UsrQa110362")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
 			.Returns(QaObjectPayload
 				.Replace("EXTEND_PARENT", extendParent ? "true" : "false")
-				.Replace("OWN_UK_TITLE", ownUkrainianTitle));
-		if (parentReadFails) {
+				.Replace("OWN_UK_TITLE", ownUkrainianTitle)
+				.Replace("\"en-US\": \"QA untranslated\", ", hasEnglishTitle ? "\"en-US\": \"QA untranslated\", " : ""));
+		if (parentFailure is not null) {
 			applicationClient.ExecutePostRequest("https://sandbox/runtime",
 					Arg.Is<string>(body => body.Contains("1bab9dcf-17d5-49f8-9536-8e0064f1dce0")),
 					Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
-				.Returns(_ => throw new InvalidOperationException("site unavailable"));
+				.Returns(_ => throw parentFailure);
 		} else {
 			applicationClient.ExecutePostRequest("https://sandbox/runtime",
 					Arg.Is<string>(body => body.Contains("1bab9dcf-17d5-49f8-9536-8e0064f1dce0")),
@@ -610,7 +612,8 @@ public sealed class RuntimeEntitySchemaReaderTests {
 	[Description("A failed parent read leaves the titles as read and does not fail the schema read.")]
 	public void GetByName_ShouldKeepTitles_WhenParentReadFails() {
 		// Arrange
-		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт", parentReadFails: true);
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт",
+			parentFailure: new InvalidOperationException("site unavailable"));
 
 		// Act
 		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
@@ -618,6 +621,44 @@ public sealed class RuntimeEntitySchemaReaderTests {
 		// Assert
 		result.Name.Should().Be("UsrQa110362", because: "the parent read only refines the titles");
 		result.Caption.Should().Be("Базовий об'єкт", because: "without the parent nothing proves the title was copied");
+	}
+
+	private static System.Collections.Generic.IEnumerable<TestCaseData> ExpiredSessionFailures() {
+		yield return new TestCaseData(new Clio.Package.SessionExpiredServiceResponseException("Session expired."))
+			.SetArgDisplayNames("direct");
+		yield return new TestCaseData(new AggregateException(
+				new Clio.Package.SessionExpiredServiceResponseException("Session expired.")))
+			.SetArgDisplayNames("wrapped");
+	}
+
+	[TestCaseSource(nameof(ExpiredSessionFailures))]
+	[Category("Unit")]
+	[Description("An expired session during the parent read fails the schema read instead of being taken for a missing parent.")]
+	public void GetByName_ShouldThrow_WhenSessionExpiresDuringParentRead(Exception failure) {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт", parentFailure: failure);
+
+		// Act
+		Action act = () => reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		act.Should().Throw<Clio.Package.SessionExpiredServiceResponseException>(
+			because: "the caller must sign in again, not get titles that only look complete");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An object with no English title of its own keeps its title in the user's language: there is no better one to fall back to.")]
+	public void GetByName_ShouldKeepTitle_WhenObjectHasNoEnglishTitle() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт", hasEnglishTitle: false);
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		result.Caption.Should().Be("Базовий об'єкт", because: "the title in the user's language is the only one stored");
+		result.Description.Should().Be("QA hint", because: "the description has an English value of its own, so its copy is skipped");
 	}
 
 	[Test]

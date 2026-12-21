@@ -620,8 +620,11 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			.Select(column => MapSchemaPropertyColumn(column, "own", cultureName))
 			.Concat(inheritedColumns.Select(column => MapSchemaPropertyColumn(column, InheritedColumnSource, cultureName)))
 			.ToList();
-		(string title, string description) = ResolveOwnTitles(schema, cultureName,
-			options.RuntimeReadTimeoutMilliseconds ?? System.Threading.Timeout.Infinite);
+		(string title, string description) = options.UseProfileCulture
+			? ResolveOwnTitles(schema, cultureName,
+				options.RuntimeReadTimeoutMilliseconds ?? System.Threading.Timeout.Infinite)
+			: (EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, cultureName),
+				EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, cultureName));
 		return new EntitySchemaPropertiesInfo(
 			schema.Name,
 			title,
@@ -746,7 +749,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// ("unknown") so the merged read itself still succeeds; an expired session is not swallowed.
 	/// </remarks>
 	private bool? ResolveEffectiveUseLiveEditing(Guid schemaUId, RemoteCommandOptions options) =>
-		ReadEffectiveUseLiveEditing(schemaUId, options, IsBestEffortReadFailure);
+		ReadEffectiveUseLiveEditing(schemaUId, options, BestEffortReadFailure.Is);
 
 	/// <summary>
 	/// Performs the full-hierarchy read behind <see cref="ResolveEffectiveUseLiveEditing"/>, degrading to
@@ -802,21 +805,6 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			or TaskCanceledException) {
 			throw new EntitySchemaDesignerException(exception.Message, exception);
 		}
-	}
-
-	// The string ExecutePostRequest surfaces transport failures and timeouts wrapped in AggregateException, so the
-	// wrapper is unpacked; an expired session anywhere inside it is never treated as an unknown flag.
-	internal static bool IsBestEffortReadFailure(Exception exception) {
-		if (exception is AggregateException aggregate) {
-			IReadOnlyCollection<Exception> inner = aggregate.Flatten().InnerExceptions;
-			return inner.Count > 0 && inner.All(IsBestEffortReadFailure);
-		}
-		return exception is not SessionExpiredServiceResponseException
-			and (InvalidOperationException
-				or HttpRequestException
-				or TaskCanceledException
-				or JsonException
-				or Newtonsoft.Json.JsonException);
 	}
 
 	private static EntitySchemaPropertyColumnInfo MapRuntimePropertyColumn(RuntimeEntitySchemaColumnResult column) {

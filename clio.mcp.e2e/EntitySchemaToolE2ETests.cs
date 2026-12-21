@@ -1736,6 +1736,42 @@ public sealed class EntitySchemaToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
+	[Description("An object with an English title only reports its own title, never its parent's, in both properties views and in the search.")]
+	[AllureTag(CreateToolName)]
+	[AllureTag(ReadSchemaToolName)]
+	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
+	[AllureName("Untranslated object keeps its own title")]
+	[AllureDescription("Creates a sandbox child of BaseEntity, sets an en-US-only title through set-entity-schema-properties, and verifies the merged and the package views of get-entity-schema-properties and find-entity-schema all report that title. The sandbox user reads en-US: the skip of a title the site copied from the parent under another culture is covered by unit tests, because it needs a non-English profile on the shared sandbox user.")]
+	public async Task EntitySchemaTools_ShouldReturnOwnTitle_WhenObjectHasEnglishTitleOnly() {
+		// Arrange
+		await using EntitySchemaArrangeContext arrangeContext = await ArrangeSandboxPackageAsync();
+		CancellationToken cancellationToken = arrangeContext.CancellationTokenSource.Token;
+		const string ownTitle = "Untranslated vehicle";
+		AssertCommandSucceeded(await ActCreateEntitySchemaAsync(arrangeContext),
+			"create-entity-schema should succeed before the title is set");
+		AssertCommandSucceeded(McpCommandExecutionParser.Extract(await CallSetEntitySchemaPropertiesAsync(
+				arrangeContext.Session, arrangeContext.EnvironmentName, arrangeContext.PackageName,
+				arrangeContext.SchemaName, cancellationToken, titleLocalizations: BuildLocalizations(ownTitle))),
+			"set-entity-schema-properties should store the en-US title");
+
+		// Act
+		EntitySchemaPropertiesInfo packageView = await ActGetSchemaPropertiesAsync(arrangeContext);
+		EntitySchemaPropertiesInfo mergedView = EntitySchemaStructuredResultParser.Extract<EntitySchemaPropertiesInfo>(
+			await CallGetSchemaPropertiesAsync(arrangeContext.Session, arrangeContext.EnvironmentName, null,
+				arrangeContext.SchemaName, cancellationToken));
+		EntitySchemaSearchResult[] layers = EntitySchemaStructuredResultParser.Extract<EntitySchemaSearchResult[]>(
+			await CallFindEntitySchemaAsync(arrangeContext.Session, arrangeContext.EnvironmentName,
+				schemaName: arrangeContext.SchemaName, cancellationToken: cancellationToken));
+
+		// Assert
+		packageView.Title.Should().Be(ownTitle, because: "the package layer's own title is the object's title");
+		mergedView.Title.Should().Be(ownTitle, because: "the merged view must not answer with the parent's title");
+		layers.Single(layer => layer.PackageName == arrangeContext.PackageName).Title.Should().Be(ownTitle,
+			because: "the search and the properties tools must agree on an untranslated object's title");
+	}
+
+	[Category("McpE2E.Sandbox")]
+	[Test]
 	[Description("Finds an entity schema through a case-insensitive substring search over the real MCP server.")]
 	[AllureTag(FindEntitySchemaTool.FindEntitySchemaToolName)]
 	[AllureName("Find entity schema supports substring discovery")]

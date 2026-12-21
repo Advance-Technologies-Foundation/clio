@@ -41,8 +41,8 @@ internal static class InheritedSchemaTitle
 	/// <summary>
 	/// The cultures to read a schema's own title and description in: <paramref name="cultureName"/>, or <c>en-US</c>
 	/// for a value the site copied from the parent. The parent is read only when a value could be such a copy: the
-	/// schema does not replace its parent, and stores a value in <paramref name="cultureName"/> that differs from
-	/// its English one.
+	/// schema does not replace its parent, and stores a value in <paramref name="cultureName"/> and a different
+	/// English one. Without an English value of its own there is nothing better to fall back to.
 	/// </summary>
 	/// <param name="tryReadParent">Reads the parent's titles by UId; <c>null</c> when they cannot be read.</param>
 	internal static (string CaptionCulture, string DescriptionCulture) ResolveCultures(
@@ -72,7 +72,8 @@ internal static class InheritedSchemaTitle
 			return false;
 		}
 		string inCulture = Find(own, cultureName);
-		return inCulture is not null && !string.Equals(inCulture, Find(own, English), StringComparison.Ordinal);
+		string english = Find(own, English);
+		return inCulture is not null && english is not null && !string.Equals(inCulture, english, StringComparison.Ordinal);
 	}
 
 	private static bool IsCopiedFromParent(IReadOnlyDictionary<string, string> own,
