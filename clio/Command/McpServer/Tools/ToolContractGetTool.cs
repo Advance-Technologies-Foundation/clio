@@ -5846,7 +5846,7 @@ internal static class ToolContractCatalog {
 					Field(EnvironmentNameFieldName, StringType, RegisteredEnvironmentNameDescription),
 					Field(pageField, StringType, "Freedom UI page schema name, e.g. UsrOrders_FormPage or ConfActivityLog_ListPage; list-pages names them. A Classic UI page is refused."),
 					Field(recordIdField, StringType, "GUID of the record to open in edit mode; omitted opens add mode (a new, unsaved record). Refused with mode=list."),
-					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible."),
+					Field("mode", StringType, "form (a Card page) or list (a Section list page; takes no record-id). Omitted, it is read from the page's parent schema; a warning says when that was not possible. Given, it must agree with the page: a contradiction is a warning, and with click it is refused. A page the environment does not list (names are case-sensitive on some databases) or a mobile page is refused at once."),
 					Field("timeout", NumberType, "Seconds to wait for the page to be ready, 5-45, default 30."),
 					Field(clickField, StringType, "WRITE, opt-in: caption or element name of one visible button, matched case-insensitively. Refused (success=false, click.candidates) when no button or several match, or the button is disabled."),
 					Field(clickWaitField, NumberType, "With click: seconds to wait for the page to settle, 1-20, default 8."),

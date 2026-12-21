@@ -346,8 +346,9 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 		response.GetProperty("success").GetBoolean().Should().BeTrue(because: response.ToString());
 		response.GetProperty("ready").GetBoolean().Should().BeTrue(because: "the list page reached the ready state");
 		response.GetProperty("mode").GetString().Should().Be("list", because: "the list page is opened as a list, and the reply says so");
-		response.GetProperty("url").GetString().Should().Be("/0/Shell/#Section/" + TaskListPage,
-			because: "a list page is opened on its section route");
+		// A .NET Framework stand serves the Shell under /0, a .NET 8 stand at the site root.
+		response.GetProperty("url").GetString().Should().MatchRegex("^(/0)?/Shell/#Section/" + TaskListPage + "$",
+			because: "a list page is opened on its section route, on either runtime");
 		response.GetProperty("buttons").GetArrayLength().Should().BeGreaterThan(0, because: "a list page has buttons");
 		response.ToString().Should().NotContain("BPMCSRF", because: "no cookie reaches the reply");
 	}
