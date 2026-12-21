@@ -332,9 +332,112 @@ public sealed class PageSmokeToolTests {
 	}
 
 	[Test]
-	[Description("An explicit mode is used as given and the mode resolver is never asked, so the page is not looked up.")]
-	public async Task Run_Should_Use_An_Explicit_Mode_Without_Looking_The_Page_Up() {
+	[Description("An explicit mode that agrees with the page is used as given, with no warning.")]
+	public async Task Run_Should_Use_An_Explicit_Mode_That_Agrees_With_The_Page() {
 		// Arrange
+		(PageSmokeTool tool, IPageSmokeRunner runner, Func<PageSmokeRequest> seen) = ToolReading(PageSmokeModes.List);
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "ConfActivityLog_ListPage", mode: "list"));
+
+		// Assert
+		response.Success.Should().BeTrue(because: "the runner succeeded");
+		seen().Mode.Should().Be(PageSmokeModes.List, because: "the explicit mode reaches the runner");
+		seen().ModeNote.Should().BeNull(because: "the explicit mode agrees with the page");
+		seen().RecordId.Should().BeNull(because: "a list page takes no record");
+	}
+
+	[Test]
+	[Description("mode=list on a page that reads as a form opens the list route as asked, with a warning that it contradicts the page.")]
+	public async Task Run_Should_Warn_When_An_Explicit_Mode_Contradicts_The_Page() {
+		// Arrange
+		(PageSmokeTool tool, IPageSmokeRunner runner, Func<PageSmokeRequest> seen) = ToolReading(PageSmokeModes.Form);
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "Tasks_FormPage", mode: "list"));
+
+		// Assert
+		response.Success.Should().BeTrue(because: "a read-only call on the asked route is still made");
+		seen().Mode.Should().Be(PageSmokeModes.List, because: "the explicit mode wins for a read-only call");
+		seen().ModeNote.Should().Contain("reads as a form page",
+			because: "the caller must learn that the page is not what the mode says");
+	}
+
+	[Test]
+	[Description("mode=list on a page that reads as a form, with click, is refused and opens nothing, so the click cannot change a record on the wrong route.")]
+	public async Task Run_Should_Refuse_A_Click_When_An_Explicit_Mode_Contradicts_The_Page() {
+		// Arrange
+		(PageSmokeTool tool, IPageSmokeRunner runner, Func<PageSmokeRequest> _) = ToolReading(PageSmokeModes.Form);
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "Tasks_FormPage", mode: "list", click: "Save"));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a click on a contradicted route could change a real record");
+		response.Error.Should().Contain("use mode=form", because: "the error names the mode the page reads as");
+		await runner.DidNotReceiveWithAnyArgs().RunAsync(default, default);
+	}
+
+	[Test]
+	[Description("An explicit mode whose page lookup failed opens the asked route read-only, with a warning that the mode was not checked.")]
+	public async Task Run_Should_Warn_When_An_Explicit_Mode_Could_Not_Be_Checked() {
+		// Arrange
+		(PageSmokeTool tool, IPageSmokeRunner _, Func<PageSmokeRequest> seen) =
+			ToolReading(PageSmokeModes.Form, "Could not read page 'Tasks_ListPage' to tell its mode (timeout).");
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "Tasks_ListPage", mode: "list"));
+
+		// Assert
+		response.Success.Should().BeTrue(because: "a read-only call on the asked route is still made");
+		seen().Mode.Should().Be(PageSmokeModes.List, because: "the explicit mode is used when it cannot be checked");
+		seen().ModeNote.Should().Contain("was not checked",
+			because: "the caller must learn that the lookup failed and the mode is unverified");
+	}
+
+	[Test]
+	[Description("An explicit mode whose page lookup failed, with click, is refused and opens nothing, so the click cannot act on an unverified route.")]
+	public async Task Run_Should_Refuse_A_Click_When_An_Explicit_Mode_Could_Not_Be_Checked() {
+		// Arrange
+		(PageSmokeTool tool, IPageSmokeRunner runner, Func<PageSmokeRequest> _) =
+			ToolReading(PageSmokeModes.Form, "Could not read page 'Tasks_ListPage' to tell its mode (timeout).");
+
+		// Act
+		PageSmokeResponse response = await tool.Run(Args(page: "Tasks_ListPage", mode: "list", click: "Save"));
+
+		// Assert
+		response.Success.Should().BeFalse(because: "a click on a route nobody could confirm could change a real record");
+		response.Error.Should().Contain("With click it is refused", because: "the error says why the click was not made");
+		await runner.DidNotReceiveWithAnyArgs().RunAsync(default, default);
+	}
+
+	[Test]
+	[Description("A page the mode lookup refuses (not on the environment, or mobile) fails at once, with or without a mode, and no browser is resolved.")]
+	public async Task Run_Should_Fail_Fast_On_A_Refused_Page() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		IPageSmokeRunner runner = Substitute.For<IPageSmokeRunner>();
+		resolver.Resolve<IPageSmokeRunner>(Arg.Any<EnvironmentOptions>()).Returns(runner);
+		IPageSmokeModeResolver modes = Substitute.For<IPageSmokeModeResolver>();
+		modes.Resolve(Arg.Any<string>()).Returns(new PageSmokeModeDecision(PageSmokeModes.Form, null, "not found"));
+		resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(modes);
+		IPageSmokeBrowserResolver browser = ReadyBrowser();
+		PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), browser);
+
+		// Act
+		PageSmokeResponse auto = await tool.Run(Args(page: "configactivitylog_listpage"));
+		PageSmokeResponse explicitMode = await tool.Run(Args(page: "configactivitylog_listpage", mode: "list"));
+
+		// Assert
+		auto.Success.Should().BeFalse(because: "a refused page would only wait out the timeout");
+		auto.Error.Should().Be("not found", because: "the refusal is the error");
+		explicitMode.Error.Should().Be("not found", because: "an explicit mode does not skip the lookup");
+		await runner.DidNotReceiveWithAnyArgs().RunAsync(default, default);
+		_ = browser.DidNotReceiveWithAnyArgs().ResolveAsync(default(string), default(string), default(CancellationToken));
+	}
+
+	private static (PageSmokeTool Tool, IPageSmokeRunner Runner, Func<PageSmokeRequest> Seen) ToolReading(string readMode,
+		string readWarning = null) {
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		IPageSmokeRunner runner = Substitute.For<IPageSmokeRunner>();
 		PageSmokeRequest seen = null;
@@ -342,19 +445,10 @@ public sealed class PageSmokeToolTests {
 			.Returns(new PageSmokeResult { Success = true, Ready = true });
 		resolver.Resolve<IPageSmokeRunner>(Arg.Any<EnvironmentOptions>()).Returns(runner);
 		IPageSmokeModeResolver modes = Substitute.For<IPageSmokeModeResolver>();
+		modes.Resolve(Arg.Any<string>()).Returns(new PageSmokeModeDecision(readMode, readWarning));
 		resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(modes);
-		PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser());
-
-		// Act
-		PageSmokeResponse response = await tool.Run(Args(page: "ConfActivityLog_ListPage", mode: "list"));
-
-		// Assert
-		response.Success.Should().BeTrue(because: "the runner succeeded");
-		seen.Mode.Should().Be(PageSmokeModes.List, because: "the explicit mode reaches the runner");
-		seen.RecordId.Should().BeNull(because: "a list page takes no record");
-		modes.DidNotReceiveWithAnyArgs().Resolve(default(string));
-		resolver.DidNotReceive().Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>());
-		}
+		return (new PageSmokeTool(resolver, new OperationCorrelationIdProvider(), ReadyBrowser()), runner, () => seen);
+	}
 
 		[Test]
 		[Description("An explicit mode with stray spaces and capitals is trimmed before routing, so ' List ' opens the list route and not the form.")]
@@ -366,6 +460,9 @@ public sealed class PageSmokeToolTests {
 			runner.RunAsync(Arg.Do<PageSmokeRequest>(request => seen = request), Arg.Any<CancellationToken>())
 				.Returns(new PageSmokeResult { Success = true, Ready = true });
 			resolver.Resolve<IPageSmokeRunner>(Arg.Any<EnvironmentOptions>()).Returns(runner);
+			IPageSmokeModeResolver modes = Substitute.For<IPageSmokeModeResolver>();
+			modes.Resolve(Arg.Any<string>()).Returns(new PageSmokeModeDecision(PageSmokeModes.List, null));
+			resolver.Resolve<IPageSmokeModeResolver>(Arg.Any<EnvironmentOptions>()).Returns(modes);
 			PageSmokeTool tool = new(resolver, new OperationCorrelationIdProvider(), ReadyBrowser());
 
 			// Act
