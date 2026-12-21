@@ -25,7 +25,11 @@ namespace Clio.Command;
 /// How the browser uses them, read in the same stand's Freedom UI bundle: the saved columns replace the list's columns
 /// for that owner; a column saved with its own <c>modelMetadata</c> gets its row attribute built from that path
 /// (<c>_applyDataGridColumns</c>), which is how a column a user added from the object works; and a cell shows
-/// "Column not found" only when the row has no attribute named after the column's code.
+/// "Column not found" only when the row has no attribute named after the column's code. An older-shape column's own
+/// <c>path</c> builds nothing: the browser reads it for the cell's look and drops it. Its row has an attribute only
+/// when the page declares one, or when the owner's saved diff is a schema part that declares one in its own view model
+/// (<c>viewModelConfig.attributes.&lt;Items&gt;.viewModelConfig.attributes.&lt;code&gt;</c>, seen on a saved lookup
+/// list, 21 Dec 2026).
 /// </para>
 /// </remarks>
 public sealed class SavedListSettingsReport {
@@ -165,9 +169,9 @@ internal static class SavedListSettingsAnalyzer {
 		"Each of them gets the current list by opening the list's settings and choosing \"Restore default "
 		+ "settings\"; for a role, an administrator saves the role's default layout again.";
 
-	internal const string NotComparedNote =
-		"clio could not read the page as it was before the save, so it could not tell whose saved layout still shows "
-		+ "columns this save took off the list.";
+	internal const string NotComparedNoteFormat =
+		"clio could not read the page as it was before the save ({0}), so it could not tell whose saved layout still "
+		+ "shows columns this save took off the list.";
 
 	internal const string NobodyChangedNote = "clio changed nobody's settings.";
 
@@ -179,17 +183,19 @@ internal static class SavedListSettingsAnalyzer {
 	private const string SortingSuffix = "Sorting";
 
 	/// <summary>
-	/// Returns the report, or <see langword="null"/> when no owner is affected, none was left unchecked and the
-	/// comparison with the page before the save was made.
+	/// Returns the report, or <see langword="null"/> when it would name nobody: the answer then has no
+	/// saved-list-settings field, as when nobody is affected.
 	/// </summary>
 	/// <param name="read">The rows saved for the page.</param>
 	/// <param name="pageBefore">The page's merged configuration before the write, or <see langword="null"/> when it
 	/// could not be read; then no column is reported as replaced.</param>
+	/// <param name="pageBeforeFailure">Why the page before the write could not be read; said in the note when the
+	/// report names somebody.</param>
 	/// <param name="pageAfter">The page's merged configuration after the write.</param>
 	/// <param name="entityColumns">An object's column names, or <see langword="null"/> when they could not be read;
 	/// then a saved column with its own path is never reported as broken on a guess.</param>
 	internal static SavedListSettingsReport Analyze(SavedPageSettingsRead read, PageBundleInfo pageBefore,
-		PageBundleInfo pageAfter, Func<string, ObjectColumns> entityColumns) {
+		string pageBeforeFailure, PageBundleInfo pageAfter, Func<string, ObjectColumns> entityColumns) {
 		if (read?.Rows is not { Count: > 0 } rows) {
 			return null;
 		}
@@ -207,18 +213,22 @@ internal static class SavedListSettingsAnalyzer {
 		foreach (SavedPageSettingsRow row in rows) {
 			comparison.Classify(row, SavedReferences(row.ObjectData, after), broken, replaced);
 		}
-		bool compared = pageBefore is not null;
-		if (broken.Count == 0 && replaced.Count == 0 && compared) {
+		if (broken.Count == 0 && replaced.Count == 0) {
 			return null;
 		}
 		return new SavedListSettingsReport {
 			Broken = broken.Count == 0 ? null : Merge(broken),
 			Replaced = replaced.Count == 0 ? null : Merge(replaced),
-			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, compared)
+			Note = ComposeNote(broken.Count > 0, replaced.Count > 0,
+				pageBefore is null ? NotCompared(pageBeforeFailure) : null)
 		};
 	}
 
-	private static string ComposeNote(bool anyBroken, bool anyReplaced, bool compared) {
+	/// <summary>The sentence that says the page before the save could not be read, and why.</summary>
+	internal static string NotCompared(string reason) =>
+		string.Format(NotComparedNoteFormat, string.IsNullOrWhiteSpace(reason) ? "no reason given" : reason);
+
+	private static string ComposeNote(bool anyBroken, bool anyReplaced, string notCompared) {
 		var note = new List<string>();
 		if (anyBroken) {
 			note.Add(BrokenNote);
@@ -226,11 +236,9 @@ internal static class SavedListSettingsAnalyzer {
 		if (anyReplaced) {
 			note.Add(ReplacedNote);
 		}
-		if (anyBroken || anyReplaced) {
-			note.Add(FixNote);
-		}
-		if (!compared) {
-			note.Add(NotComparedNote);
+		note.Add(FixNote);
+		if (notCompared is not null) {
+			note.Add(notCompared);
 		}
 		note.Add(NobodyChangedNote);
 		return string.Join(" ", note);
@@ -249,18 +257,48 @@ internal static class SavedListSettingsAnalyzer {
 	private static Dictionary<string, List<SavedReference>> SavedReferences(string objectData,
 		IReadOnlyDictionary<string, PageList> lists) {
 		var saved = new Dictionary<string, List<SavedReference>>(StringComparer.Ordinal);
-		if (ReadSchema(objectData) is not { } schema) {
+		if (ReadSchema(objectData) is not JsonObject schema) {
 			return saved;
 		}
+		List<JsonObject> attributeParts = SavedAttributes(schema);
 		foreach (JsonObject operation in Objects(schema["viewConfigDiff"])) {
 			if (Text(operation["name"]) is { } listName && operation["values"] is JsonObject values) {
-				Add(saved, listName, ReadSavedColumns(values));
+				Add(saved, listName, ReadSavedColumns(values, lists.GetValueOrDefault(listName), attributeParts));
 			}
 		}
-		if (schema["viewModelConfig"]?["attributes"] is JsonObject attributes) {
-			AddSavedSorting(saved, attributes, lists);
-		}
+		AddSavedSorting(saved, attributeParts, lists);
 		return saved;
+	}
+
+	// The attributes the saved diff declares in its own view model, in the order the browser merges them: the older
+	// part form (viewModelConfig.attributes) and the newer one (a viewModelConfigDiff merge whose path starts at
+	// "attributes", re-rooted there).
+	private static List<JsonObject> SavedAttributes(JsonObject schema) {
+		List<JsonObject> parts = [];
+		if (Child(schema["viewModelConfig"], "attributes") is JsonObject attributes) {
+			parts.Add(attributes);
+		}
+		foreach (JsonObject operation in Objects(schema["viewModelConfigDiff"])) {
+			if (AttributesPart(operation) is { } part) {
+				parts.Add(part);
+			}
+		}
+		return parts;
+	}
+
+	private static JsonObject AttributesPart(JsonObject operation) {
+		if (operation["values"] is not JsonObject values || operation["path"] is not JsonArray path
+			|| path.Count == 0 || Text(path[0]) != "attributes") {
+			return null;
+		}
+		JsonNode part = values.DeepClone();
+		for (int index = path.Count - 1; index >= 1; index--) {
+			if (Text(path[index]) is not { } segment) {
+				return null;
+			}
+			part = new JsonObject { [segment] = part };
+		}
+		return (JsonObject)part;
 	}
 
 	private static JsonNode ReadSchema(string objectData) {
@@ -268,41 +306,70 @@ internal static class SavedListSettingsAnalyzer {
 			return null;
 		}
 		try {
-			return JsonNode.Parse(objectData)?["schema"];
+			return Child(JsonNode.Parse(objectData), "schema");
 		} catch (JsonException) {
 			return null;
 		}
 	}
 
 	// Both shapes the platform saves: columns with code and path, and _designOptions.designSettings with
-	// viewMetadata.code and modelMetadata.path. The newer shape's sorting ({direction, columnCode}) is not read:
-	// the browser drops a sort whose code has no row attribute, so a stale one never shows "Column not found".
-	private static List<SavedReference> ReadSavedColumns(JsonObject values) {
+	// viewMetadata.code and modelMetadata.path. A saved column is shown under its code, so an entry without one is not
+	// a column of the list: the newer shape keeps the primary column ({"name":"Id","path":"Id"}) and hidden sort
+	// columns that way (read on a local Creatio, 20 Dec 2026). The newer shape's sorting ({direction, columnCode}) is
+	// not read: the browser drops a sort whose code has no row attribute, so a stale one never shows "Column not found".
+	private static List<SavedReference> ReadSavedColumns(JsonObject values, PageList list,
+		List<JsonObject> attributeParts) {
 		List<SavedReference> references = [];
 		foreach (JsonObject column in Objects(values["columns"])) {
-			AddColumn(references, Text(column["code"]), Text(column["path"]));
+			if (Text(column["code"]) is { } code) {
+				references.Add(OlderShapeColumn(code, list, attributeParts));
+			}
 		}
-		JsonObject design = values["_designOptions"]?["designSettings"] as JsonObject;
-		foreach (JsonObject column in Objects(design?["columns"])) {
-			AddColumn(references, Text(column["viewMetadata"]?["code"]), Text(column["modelMetadata"]?["path"]));
+		JsonNode design = Child(values["_designOptions"], "designSettings");
+		foreach (JsonObject column in Objects(Child(design, "columns"))) {
+			if (Text(Child(column["viewMetadata"], "code")) is { } code) {
+				string path = Text(Child(column["modelMetadata"], "path"));
+				// The browser builds this column's row attribute from modelMetadata (_applyDataGridColumns).
+				references.Add(new SavedReference(code, path is not null, path, false));
+			}
 		}
 		return references;
 	}
 
+	// An older-shape column's own path builds nothing. Its row has an attribute of the owner's own only when the saved
+	// diff declares one under the list's items; that attribute's path then says which object column it shows.
+	private static SavedReference OlderShapeColumn(string code, PageList list, List<JsonObject> attributeParts) {
+		JsonObject own = list is null
+			? null
+			: attributeParts
+				.Select(attributes => Child(Child(Child(attributes[list.ItemsAttribute], "viewModelConfig"),
+					"attributes"), code) as JsonObject)
+				.LastOrDefault(found => found is not null);
+		if (own is null) {
+			return new SavedReference(code, false, null, false);
+		}
+		string attributePath = Text(Child(own["modelConfig"], "path"));
+		return new SavedReference(code, true, attributePath is null ? null : list.ObjectPath(attributePath), false);
+	}
+
 	// The older shape keeps a list's sorting in the view model, as <Items>Sorting.
-	private static void AddSavedSorting(Dictionary<string, List<SavedReference>> saved, JsonObject attributes,
-		IReadOnlyDictionary<string, PageList> lists) {
-		foreach ((string attributeName, JsonNode attribute) in attributes) {
-			if (SortedListName(attributeName, lists) is not { } listName) {
-				continue;
+	private static void AddSavedSorting(Dictionary<string, List<SavedReference>> saved,
+		List<JsonObject> attributeParts, IReadOnlyDictionary<string, PageList> lists) {
+		foreach (JsonObject attributes in attributeParts) {
+			foreach ((string attributeName, JsonNode attribute) in attributes) {
+				if (SortedListName(attributeName, lists) is { } listName) {
+					Add(saved, listName, SortedColumns(attribute));
+				}
 			}
-			List<SavedReference> references = [];
-			foreach (JsonObject sort in Objects(attribute?["value"])) {
-				AddSorted(references, Text(sort["columnName"]));
-			}
-			Add(saved, listName, references);
 		}
 	}
+
+	private static List<SavedReference> SortedColumns(JsonNode sorting) =>
+		Objects(Child(sorting, "value"))
+			.Select(sort => Text(sort["columnName"]))
+			.Where(columnName => columnName is not null)
+			.Select(columnName => new SavedReference(columnName, false, null, true))
+			.ToList();
 
 	private static string SortedListName(string attributeName, IReadOnlyDictionary<string, PageList> lists) {
 		if (!attributeName.EndsWith(SortingSuffix, StringComparison.Ordinal)) {
@@ -315,20 +382,8 @@ internal static class SavedListSettingsAnalyzer {
 	private static IEnumerable<JsonObject> Objects(JsonNode node) =>
 		node is JsonArray array ? array.OfType<JsonObject>() : [];
 
-	// A saved column is shown under its code, so an entry without one is not a column of the list: the newer shape
-	// keeps the primary column ({"name":"Id","path":"Id"}) and hidden sort columns that way (read on a local Creatio,
-	// 20 Dec 2026).
-	private static void AddColumn(List<SavedReference> references, string code, string path) {
-		if (code is not null) {
-			references.Add(new SavedReference(code, path, false));
-		}
-	}
-
-	private static void AddSorted(List<SavedReference> references, string columnName) {
-		if (columnName is not null) {
-			references.Add(new SavedReference(columnName, null, true));
-		}
-	}
+	// A saved diff is someone else's data: a member that is not an object is read as absent, never thrown on.
+	private static JsonNode Child(JsonNode node, string name) => node is JsonObject obj ? obj[name] : null;
 
 	private static void Add(Dictionary<string, List<SavedReference>> saved, string listName,
 		List<SavedReference> references) {
@@ -346,8 +401,14 @@ internal static class SavedListSettingsAnalyzer {
 			? text
 			: null;
 
-	/// <summary>A saved column (its code and, when saved with one, its own path) or a sorted column name.</summary>
-	private sealed record SavedReference(string Name, string Path, bool IsSort);
+	/// <summary>A saved column or a sorted column name.</summary>
+	/// <param name="Name">The column's code, or the sorted column's name.</param>
+	/// <param name="HasOwnAttribute">Whether the owner's layout itself gives the row an attribute for the column: a
+	/// newer-shape column with a modelMetadata path, or an older-shape one its saved view model declares.</param>
+	/// <param name="OwnPath">The object path that attribute shows, or <see langword="null"/> when it cannot be read
+	/// against the list's object.</param>
+	/// <param name="IsSort">Whether this is a sorted column name rather than a saved column.</param>
+	private sealed record SavedReference(string Name, bool HasOwnAttribute, string OwnPath, bool IsSort);
 
 	/// <summary>The page's lists before and after the save, and each listed object's columns, read once per object.</summary>
 	private sealed class ListComparison(
@@ -410,6 +471,7 @@ internal static class SavedListSettingsAnalyzer {
 	private sealed record PageList(
 		string Name,
 		string ItemsAttribute,
+		string DataSourceName,
 		HashSet<string> Codes,
 		HashSet<string> Paths,
 		HashSet<string> RowAttributes,
@@ -417,12 +479,13 @@ internal static class SavedListSettingsAnalyzer {
 
 		/// <summary>Whether the list can no longer show a saved column, or sort by a saved column name.</summary>
 		/// <remarks>
-		/// A row has an attribute for a saved column when the page declares one under its code, or when the column was
-		/// saved with its own path and that path still starts with a column of the object. With the object's columns
-		/// unknown, a saved column with its own path is not judged, so a column a user added is never reported on a
-		/// guess, and a column on a backward reference (an aggregated column) is never judged. A sorted name (older
-		/// shape only) is broken only when it is none of the list's codes, paths or row attributes and the object has
-		/// no such column.
+		/// A row has an attribute for a saved column when the page declares one under its code, or when the owner's
+		/// layout itself gives it one (<see cref="SavedReference.HasOwnAttribute"/>); a column with neither shows
+		/// "Column not found", whatever its own saved path says. An attribute the owner's layout builds is judged by
+		/// the object column it shows: with the object's columns unknown, or a path that cannot be read against the
+		/// list's object, it is not judged, so a column a user added is never reported on a guess, and a column on a
+		/// backward reference (an aggregated column) is never judged. A sorted name (older shape only) is broken only
+		/// when it is none of the list's codes, paths or row attributes and the object has no such column.
 		/// </remarks>
 		internal bool IsBroken(SavedReference reference, Func<PageList, ObjectColumns> objectColumns) {
 			if (Codes.Contains(reference.Name) || RowAttributes.Contains(reference.Name)) {
@@ -432,16 +495,26 @@ internal static class SavedListSettingsAnalyzer {
 				return !Paths.Contains(reference.Name) && objectColumns(this) is { } sortable
 					&& !sortable.Has(FirstSegment(reference.Name));
 			}
-			if (string.IsNullOrEmpty(reference.Path)) {
+			if (!reference.HasOwnAttribute) {
 				return true;
 			}
-			string first = FirstSegment(reference.Path);
+			if (string.IsNullOrEmpty(reference.OwnPath)) {
+				return false;
+			}
+			string first = FirstSegment(reference.OwnPath);
 			// A backward reference ([Activity:UsrTradeRequest].Id) is an aggregated column a user added, such as
 			// "Number of activities"; the browser builds it from that path, so it is not judged by the object's columns.
 			if (first.StartsWith('[')) {
 				return false;
 			}
 			return objectColumns(this) is { } columns && !columns.Has(first);
+		}
+
+		/// <summary>A row attribute's path ("PDS.UsrPrice") as a path on the list's object ("UsrPrice"), or
+		/// <see langword="null"/> when the attribute reads another data source.</summary>
+		internal string ObjectPath(string attributePath) {
+			int dot = attributePath.IndexOf('.');
+			return dot > 0 && attributePath[..dot] == DataSourceName ? attributePath[(dot + 1)..] : null;
 		}
 
 		private static string FirstSegment(string path) {
@@ -469,11 +542,12 @@ internal static class SavedListSettingsAnalyzer {
 				return null;
 			}
 			string itemsAttribute = items[1..];
-			JsonObject itemAttributes = attributes?[itemsAttribute]?["viewModelConfig"]?["attributes"] as JsonObject;
-			string dataSourceName = Text(attributes?[itemsAttribute]?["modelConfig"]?["path"]);
+			JsonObject itemAttributes =
+				Child(Child(attributes?[itemsAttribute], "viewModelConfig"), "attributes") as JsonObject;
+			string dataSourceName = Text(Child(Child(attributes?[itemsAttribute], "modelConfig"), "path"));
 			string entity = dataSourceName is null
 				? null
-				: Text(dataSources?[dataSourceName]?["config"]?["entitySchemaName"]);
+				: Text(Child(Child(dataSources?[dataSourceName], "config"), "entitySchemaName"));
 			var codes = new HashSet<string>(StringComparer.Ordinal);
 			var paths = new HashSet<string>(StringComparer.Ordinal);
 			foreach (JsonObject column in columns.OfType<JsonObject>()) {
@@ -481,7 +555,7 @@ internal static class SavedListSettingsAnalyzer {
 			}
 			var rowAttributes = new HashSet<string>(
 				itemAttributes?.Select(pair => pair.Key) ?? [], StringComparer.Ordinal);
-			return new PageList(name, itemsAttribute, codes, paths, rowAttributes, entity);
+			return new PageList(name, itemsAttribute, dataSourceName, codes, paths, rowAttributes, entity);
 		}
 
 		private static void ReadColumn(JsonObject column, JsonObject itemAttributes, string dataSourceName,
@@ -493,7 +567,7 @@ internal static class SavedListSettingsAnalyzer {
 				return;
 			}
 			codes.Add(code);
-			if (Text(itemAttributes?[code]?["modelConfig"]?["path"]) is { } attributePath) {
+			if (Text(Child(Child(itemAttributes?[code], "modelConfig"), "path")) is { } attributePath) {
 				paths.Add(WithoutDataSource(attributePath, dataSourceName));
 			}
 		}

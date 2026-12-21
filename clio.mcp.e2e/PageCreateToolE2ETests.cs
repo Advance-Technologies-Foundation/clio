@@ -648,10 +648,10 @@ public sealed class PageCreateToolE2ETests : McpContractFixtureBase {
 
 	[Category("McpE2E.Sandbox")]
 	[Test]
-	[Description("APD-21135: a save of a page nobody saved list settings for runs the saved-settings check against the real SysProfileData and answers without saved-list-settings; a select the site refuses would come back as a 'could not be checked' note instead.")]
+	[Description("APD-21135: re-saving a page created a moment ago, which nobody saved list settings for, answers with no saved-list-settings and no warning that the saved settings could not be checked. A SysProfileData select the site refused would be that warning. The test cannot show that the select ran: DataService refuses ObjectData as text, so it cannot seed a saved layout, and unit tests pin the report itself.")]
 	[AllureTag(PageUpdateTool.ToolName)]
-	[AllureName("update-page checks saved list settings live and stays quiet when nobody saved any")]
-	public async Task PageUpdateTool_Should_CheckSavedListSettings_AndStayQuiet_WhenNobodySavedAny() {
+	[AllureName("update-page re-saves a page nobody saved list settings for without a saved-list-settings report")]
+	public async Task PageUpdateTool_Should_NotReportSavedListSettings_WhenNobodySavedAny() {
 		// Arrange
 		McpE2ESettings settings = TestConfiguration.Load();
 		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
@@ -701,8 +701,11 @@ public sealed class PageCreateToolE2ETests : McpContractFixtureBase {
 		// Assert
 		updateResponse.Success.Should().BeTrue(because: $"re-saving the page's own body must succeed. Error: {updateResponse.Error}");
 		updateResponse.SavedListSettings.Should().BeNull(
-			because: "nobody saved settings for a page created a moment ago, and a check the site refused would "
-				+ $"answer with a note instead: {updateResponse.SavedListSettings?.Note}");
+			because: "nobody saved settings for a page created a moment ago, so the check names nobody: "
+				+ $"{updateResponse.SavedListSettings?.Note}");
+		(updateResponse.Warnings ?? []).Should().NotContain(
+			warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix, StringComparison.Ordinal),
+			because: "the SysProfileData select must not fail on a real stand");
 	}
 
 }

@@ -151,9 +151,13 @@ public sealed class PageSyncTool(
 		IReadOnlyDictionary<string, SavedListSettingsCheck> before) {
 		var options = new PageUpdateOptions { Environment = environmentName };
 		foreach (PageSyncPageResult result in results.Where(result => result is { Success: true })) {
-			result.SavedListSettings = SavedListSettingsProbe.After(
+			SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(
 				before.GetValueOrDefault(result.SchemaName ?? string.Empty), commandResolver, options,
 				result.SchemaName);
+			result.SavedListSettings = outcome.Report;
+			if (outcome.Warning is not null) {
+				result.Validation = AppendCommandWarnings(result.Validation, [outcome.Warning]);
+			}
 		}
 	}
 
@@ -1487,9 +1491,13 @@ public sealed class PageSyncPageResult {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public int BodyLength { get; init; }
 
+	/// <summary>
+	/// The page's validation and its warnings. Settable so a check that runs after the batch, such as the saved list
+	/// settings check (APD-21135), can add the warning that it could not run.
+	/// </summary>
 	[JsonPropertyName("validation")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	public PageSyncValidationResult Validation { get; init; }
+	public PageSyncValidationResult Validation { get; set; }
 
 	[JsonPropertyName("error")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1528,7 +1536,7 @@ public sealed class PageSyncPageResult {
 
 	/// <summary>
 	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken or on the
-	/// columns it replaced (APD-21135). Absent when nobody is affected.
+	/// columns it replaced (APD-21135). Absent when it names nobody; a check that could not run is a validation warning.
 	/// </summary>
 	[JsonPropertyName("saved-list-settings")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

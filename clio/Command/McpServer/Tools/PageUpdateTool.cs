@@ -209,11 +209,15 @@ public sealed class PageUpdateTool(
 	}
 
 	// APD-21135: a list column change leaves every owner with a saved layout of that list on the old columns, or
-	// broken. The check only reads, and a failed check is a note on the report, never a failed save.
+	// broken. The check only reads: it adds saved-list-settings only when it names somebody, and a check that could
+	// not run is a warning, never a failed save.
 	private void ReportSavedListSettings(PageUpdateOptions options, PageUpdateResponse response,
-		SavedListSettingsCheck before) =>
-		response.SavedListSettings = SavedListSettingsProbe.After(before, _commandResolver, options,
+		SavedListSettingsCheck before) {
+		SavedListSettingsOutcome outcome = SavedListSettingsProbe.After(before, _commandResolver, options,
 			options.SchemaName);
+		response.SavedListSettings = outcome.Report;
+		response.Warnings = outcome.AddWarningTo(response.Warnings);
+	}
 
 	// Puts a failed persisted-key read on the response's warning channel. A failed read only leaves the
 	// stricter verdict standing, so it is never an error - but it must be visible, because the log

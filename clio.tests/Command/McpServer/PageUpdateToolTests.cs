@@ -538,7 +538,8 @@ public sealed class PageUpdateToolTests {
 		response.Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Error}");
 		response.SavedListSettings.Should().NotBeNull(
 			because: "the agent has to tell the author who may see 'Column not found' after a list change");
-		response.SavedListSettings.UncheckedOwners.Should().Equal("Supervisor");
+		response.SavedListSettings.UncheckedOwners.Should().Equal(["Supervisor"],
+			because: "the site refused ObjectData, so the owner is named as unchecked");
 		reader.Received(1).Read(SchemaName);
 		Received.InOrder(() => {
 			reader.Read(SchemaName);
@@ -548,7 +549,7 @@ public sealed class PageUpdateToolTests {
 	}
 
 	[Test]
-	[Description("APD-21135: a saved-settings read that times out never fails the save: the save lands and the field carries the failure note.")]
+	[Description("APD-21135, review of 71c6919: a saved-settings read that times out never fails the save: the save lands, the answer has no saved-list-settings, and its warnings say the check could not run and why.")]
 	public async Task UpdatePage_ShouldStillSave_WhenTheSavedSettingsReadTimesOut() {
 		// Arrange
 		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
@@ -564,9 +565,11 @@ public sealed class PageUpdateToolTests {
 		response.Success.Should().BeTrue(because: $"a read for the report must not stop the save: {response.Error}");
 		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(),
 			Arg.Any<int>(), Arg.Any<int>());
-		response.SavedListSettings.Should().NotBeNull();
-		response.SavedListSettings.Note.Should().StartWith(SavedListSettingsProbe.FailureNotePrefix)
-			.And.Contain("HttpClient.Timeout");
+		response.SavedListSettings.Should().BeNull(because: "a check that could not run names nobody");
+		response.Warnings.Should().ContainSingle(
+				warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix),
+				because: "the answer's warnings say the saved settings could not be checked")
+			.Which.Should().Contain("HttpClient.Timeout", because: "the warning says why");
 	}
 
 	[Test]
@@ -602,7 +605,7 @@ public sealed class PageUpdateToolTests {
 		PageUpdateResponse response = await _tool.UpdatePage(args);
 
 		// Assert
-		response.SavedListSettings.Should().BeNull();
+		response.SavedListSettings.Should().BeNull(because: "a dry run saved nothing");
 		reader.DidNotReceiveWithAnyArgs().Read(default);
 	}
 

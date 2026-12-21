@@ -912,6 +912,36 @@ public sealed class PageSyncToolE2ETests : McpContractFixtureBase {
 			because: "the save-time lint must tell the agent the catch block swallows the error");
 	}
 
+	[Test]
+	[Description("APD-21135, review of 71c6919: sync-pages reads saved list settings before its batch and reports after it. Re-saving the seeded page, which nobody saved list settings for, answers with no saved-list-settings and no validation warning that the saved settings could not be checked. The test cannot show that the select ran: DataService refuses ObjectData as text, so it cannot seed a saved layout, and unit tests pin the report itself.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-pages re-saves a page nobody saved list settings for without a saved-list-settings report")]
+	[AllureDescription("Reads ClioMcp_BlankPageToSave through get-page, saves the same body with sync-pages and validate=true, and verifies the save succeeds, the page result has no saved-list-settings, and its validation warnings carry no saved-settings check failure. The seeded-page lease restores the original body in teardown.")]
+	public async Task PageSyncTool_Should_Not_Report_SavedListSettings_When_Nobody_Saved_Any() {
+		// Arrange
+		McpE2ESettings settings = TestConfiguration.Load();
+		settings.ClioProcessPath = TestConfiguration.ResolveFreshClioProcessPath();
+		if (!settings.AllowDestructiveMcpTests) {
+			Assert.Ignore("AllowDestructiveMcpTests is false — skipping destructive sync-pages saved list settings test.");
+		}
+		string environmentName = await ResolveReachableEnvironmentAsync(settings);
+		await using ArrangeContext context = await ArrangeAsync();
+		_seededPageLease = await SeededBlankPage.LeaseAsync(context.Session, environmentName);
+		string body = await ReadSeededBodyAsync(context, environmentName);
+
+		// Act
+		PageSyncResponse syncResponse = await SyncWithValidationAsync(context, environmentName, body);
+
+		// Assert
+		syncResponse.Success.Should().BeTrue(
+			because: $"re-saving the seeded page's own body must succeed. Per-page error: {syncResponse.Pages.FirstOrDefault()?.Error}");
+		syncResponse.Pages[0].SavedListSettings.Should().BeNull(
+			because: $"nobody saved list settings for the seeded page, so the check names nobody: {syncResponse.Pages[0].SavedListSettings?.Note}");
+		(syncResponse.Pages[0].Validation?.Warnings ?? []).Should().NotContain(
+			warning => warning.StartsWith(SavedListSettingsProbe.FailureWarningPrefix, StringComparison.Ordinal),
+			because: "the SysProfileData select before the batch must not fail on a real stand");
+	}
+
 	/// <summary>Reads the seeded page through get-page and returns its body.</summary>
 	private static async Task<string> ReadSeededBodyAsync(ArrangeContext context, string environmentName) {
 		CallToolResult getResult = await context.Session.CallToolAsync(
