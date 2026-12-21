@@ -705,12 +705,11 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
-		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
-		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
-		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
-		+ "what to do next.";
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text) or, in create-business-process, said "
+		+ "it left nothing behind. A 401 or 403 never proves it: the HTTP client re-sends after a 401 unseen, and a "
+		+ "gateway can answer 403 after the write. Tools that prove it: update-page, create-page, sync-pages "
+		+ "per page, create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, "
+		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
 	private const string ExampleAccountSchemaName = "Account";
@@ -5760,6 +5759,7 @@ internal static class ToolContractCatalog {
 			"workplace-type (general, portal, self-service) sets the Type of a created workplace and is carried in its binding; a Portal workplace is what external (portal) users reach. An existing workplace of another type is refused before any write, never retyped. " +
 			"With remove-from-my-applications (default true) the section's existing `My applications` row is moved, so the app appears in one place; otherwise a second placement is added; a move into a non-General (for example portal) workplace is reported in warnings, since internal users then no longer reach the app from `My applications` (pass false to keep it there). " +
 			"A move is refused before any write when no role would see the target workplace (pass roles), or when another package ships the moved row (pass that package as package-name). " +
+			"A role whose grant would be bound into package-name is refused before any write unless its SysAdminUnit row is bound in package-name or a package it depends on, directly or not (Creatio cannot bind the grant otherwise); a role that no package carries is refused first by the package-carries-role check, with its next step (bind an existing functional role with create-data-binding-db, or create the app's roles with manage-role package); a role bound only in packages package-name does not depend on is refused naming the fix: add the package that binds it as a dependency (add-package-dependency). When the package-carries-role check cannot be read, a role whose bindings show it in no package is still refused (bind it first, or grant it by hand). A grant another package ships, or one package-name already binds, is not checked for dependencies; when the bindings or the dependencies cannot be read, the call goes on with a warning. " +
 			"With remove-from-my-applications, once package-name places no section in `My applications`, its data bindings to that workplace (SysWorkplace) and to role grants on it (SysAdminUnitInWorkplace), which app creation can leave in the package, are dropped from the package so installing it elsewhere no longer brings the shared workplace and its grants; the workplace and the grants stay on the environment. A binding is kept while the package still places a section there, or when it also ships other rows. source-bindings names each binding, dropped or kept, with the reason. " +
 			"An existing workplace another package ships is used but not bound into package-name (a warning names its owner), and a position change for it is refused. " +
 			"Every row is written live and bound into package-name (SysWorkplace_<Workplace>, SysModuleInWorkplace_<SectionCode>, SysAdminUnitInWorkplace_<Workplace>, or the binding that already ships the row), so it transfers with the package. " +
@@ -5777,7 +5777,7 @@ internal static class ToolContractCatalog {
 					Field("mode", StringType, "existing: the workplace must exist. new: create it, refused when a same-named workplace exists that package-name does not already ship. none: write nothing and only report section-workplaces. Omitted: reuse it when it exists, create it otherwise."),
 					Field(PackageNameFieldName, StringType, "Package that ships every row; use the app's own package. Omitted: the environment's current package, as get-target-package resolves it. Must be editable."),
 					Field(clientTypeField, StringType, "web (default) or mobile."),
-					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row."),
+					Field(rolesField, ArrayType, "SysAdminUnit names or ids that see the workplace; default none. Moving the section into a workplace no role sees is refused. A name must match exactly one row. A role whose SysAdminUnit is bound neither in package-name nor in a package it depends on is refused before any write."),
 					Field(removeField, BooleanType, "Move the My applications placement instead of adding one; default true."),
 					Field("position", NumberType, "Optional workplace position in the switcher. The platform renumbers positions, so read the returned value.")
 				]),
@@ -8107,7 +8107,7 @@ internal static class ToolContractCatalog {
 		+ "the element is read-only, required or hidden by default.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
-		"Per-rule outcomes in input order; each item has name, success, ruleName, and error.",
+		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",
 		string warningsDescription = "") {
 		return new ToolOutputContract(
 			"business-rule-batch-result",
@@ -8119,6 +8119,9 @@ internal static class ToolContractCatalog {
 			[
 				Field("succeeded", NumberType, "Number of items that succeeded."),
 				Field("failed", NumberType, "Number of items that failed."),
+				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: sent in an "
+					+ "add-on save that failed (diagnostic side-effect unknown). Read the rules back before sending them "
+					+ "again. side-effect not-attempted: refused before the save, nothing changed."),
 				Field(ResultsFieldName, ArrayType, resultsDescription + warningsDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented the whole batch from running. Note: when the requested environment cannot be resolved (unknown/unreachable), the tool instead returns the standard command-execution envelope (exit-code 1 with execution-log-messages referencing the environment) rather than this batch shape.")
 			]);
