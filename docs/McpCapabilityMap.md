@@ -17,6 +17,20 @@ Snapshot date: `2026-09-01`
 
 An external AI sees `clio` MCP not as a generic system shell, but as a curated Creatio engineering control plane with strong coverage for page editing, schema work, workspace sync, application lifecycle, deployment preflight, and local environment maintenance.
 
+## Skills over MCP (experimental)
+
+Run `clio experimental --name mcp-skills --enable` and restart the stdio or HTTP server.
+A client using MCP 2026-07-28 or later can discover `io.modelcontextprotocol/skills` through
+`server/discover`. Try `clio-settings-triage` to explain settings warnings without changing
+the configuration. No toolkit installation is required.
+
+Use `skills/list` or call `skills/get` directly with `skill://clio-settings-triage/SKILL.md`.
+Read that URI and its `references/decisions.md` sibling through `resources/read` as needed.
+Verify size and SHA-256 against the manifest and check frontmatter before loading. Directory
+reads are not advertised. Clients without the extension can still use `install-toolkit`.
+
+To turn off publication, run `clio experimental --name mcp-skills --disable` and restart the server.
+
 ## Discovery Snapshot
 
 Since the lazy-schema split (ENG-90312, PR #743) `tools/list` advertises only the **resident** profile
