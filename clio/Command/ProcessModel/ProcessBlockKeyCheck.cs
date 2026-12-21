@@ -213,7 +213,7 @@ internal static class ProcessBlockKeyCheck {
 	// block. clio checks the block before sending and gives the same answers. The set mirrors the package's
 	// RequestKeyHint.CustomSignalNameKeys; BundledProcessBuilderPackageTests pins the two together.
 	internal static readonly HashSet<string> CustomSignalStartKeys = new(StringComparer.OrdinalIgnoreCase) {
-		"name", "signal", "signalName", "customSignal", "customSignalName", "message", "messageName",
+		"name", Signal, "signalName", "customSignal", "customSignalName", "message", "messageName",
 		"waitingRandomSignal", "randomSignal"
 	};
 
@@ -221,12 +221,6 @@ internal static class ProcessBlockKeyCheck {
 	internal const string NotBuildableKinds = "Inclusive and event-based gateways, custom-signal starts, message "
 		+ "starts, event sub-processes and boundary or non-interrupting events are not buildable yet: tell the user "
 		+ "they can add them in the classic process designer.";
-
-	private static string CustomSignalStartRefusal(string where, string path) =>
-		$"{where}: '{path}' names a custom signal, which asks for a custom-signal start - a process that starts when a "
-		+ "signal of that name is thrown. A signal start's 'signal' block takes only a record signal ('entity', 'on', "
-		+ "'changedColumns'). " + NotBuildableKinds + " To wait for a custom signal inside a process, use a signalWait "
-		+ "element with a 'signalWait' block ('name').";
 
 	private const string SignalStartType = "signalstart";
 
@@ -238,18 +232,6 @@ internal static class ProcessBlockKeyCheck {
 		["messagewait"] = ("messageWait", "message name"),
 		["messagethrow"] = ("messageThrow", "message name")
 	};
-
-	private static string OwnBlockPointer(SignalOwner owner) {
-		if (owner.Type is null || !OwnNameBlocks.TryGetValue(owner.Type, out (string Block, string What) own)) {
-			return null;
-		}
-		// clio knows a setSignal target's type only when the same batch adds it, so its pointer is the package's
-		// "this batch adds" one; a stored target is the server's to answer.
-		return owner.ViaSetSignal
-			? $" - 'setSignal' reconfigures a signalStart only: this batch adds the {own.Block} itself, so put its "
-				+ $"{own.What} in that addElement's '{own.Block}' block ('name')"
-			: $" - a {own.Block} element takes its {own.What} in its own '{own.Block}' block ('name'), not in 'signal'";
-	}
 
 	private static string TypeToken(JsonNode type) =>
 		(type as JsonValue)?.TryGetValue(out string text) == true ? text.Trim().ToLowerInvariant() : null;
@@ -491,7 +473,7 @@ internal static class ProcessBlockKeyCheck {
 	private static readonly KeySet SignalWaitBlock = new KeySet("SignalWaitDescriptor", "signalWait",
 			"DescribeSignalWaitInfo", "name entity on changedColumns recordId", "entitySchemaUId",
 			PointerMap(
-				("signal", "a custom signal's name is 'name'"),
+				(Signal, "a custom signal's name is 'name'"),
 				("message", "a custom signal's name is 'name'"),
 				(Filter, "a record wait's filter is the element-level 'filter' (create) or setFilter (modify)")))
 		.With(SignalWaitRecordId);
@@ -504,7 +486,7 @@ internal static class ProcessBlockKeyCheck {
 	private static KeySet NameOnlyBlock(string label) => new("IntermediateEventNameDescriptor", label,
 		"DescribeIntermediateEventNameInfo", "name",
 		pointers: PointerMap(
-			("signal", $"the {label} name is 'name'"),
+			(Signal, $"the {label} name is 'name'"),
 			("message", $"the {label} name is 'name'")));
 
 	private const string ParameterMapping = "bind it with a mapping whose targetProcessParameter names this parameter "
@@ -703,56 +685,74 @@ internal static class ProcessBlockKeyCheck {
 		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token?.Trim() : null;
 		string target = ElementLabel(operation[ElementNameKey], null);
 		string where = $"operations[{index}] ({op}{(target is null ? "" : " " + target)})";
-		// 'element' is the addElement OBJECT on the server for every op. A name there is not dropped like an unknown
-		// key: WCF fails to read the WHOLE request and answers an error string, which used to reach the caller only
-		// as "could not read the response" - agents guessed 'element' for setElement and blamed the server.
-		if (operation[ElementKey] is JsonValue misplacedName) {
-			string value = misplacedName.ToJsonString(ReadableJson);
-			string remedy = string.Equals(op, "addElement", StringComparison.OrdinalIgnoreCase)
-				? $"Send the new element itself there, as an object with its 'name' and 'type' (\"{ElementKey}\": "
-					+ $"{{\"name\": {value}, \"type\": ...}})."
-				: $"Name an existing element with '{ElementNameKey}' (\"{ElementNameKey}\": {value}).";
-			walk.RefuseShape($"{where}: '{ElementKey}' takes the element OBJECT that addElement adds, so a name there "
-				+ $"makes the server fail the whole request. {remedy}");
+		RefuseMisplacedElementName(walk, operation, op, where);
+		if (IsOp(op, "removeElement")) {
+			ForgetRemovedElement(walk, operation);
 		}
-		if (string.Equals(op, "removeElement", StringComparison.OrdinalIgnoreCase)
-			&& (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string removed) == true
-			&& !string.IsNullOrWhiteSpace(removed)) {
-			// Gone for the rest of the batch: a later setSignal on it gets the ordinary refusal, as on the server.
-			walk.AddedElementTypes[removed.Trim()] = null;
-		}
-		if (string.Equals(op, "addElement", StringComparison.OrdinalIgnoreCase)
-			&& operation[ElementKey] is JsonObject element) {
-			string type = TypeToken(element["type"]);
-			if (element["name"] is JsonValue added && added.TryGetValue(out string addedName)
-					&& !string.IsNullOrWhiteSpace(addedName)) {
-				walk.AddedElementTypes[addedName.Trim()] = type;
-			}
-			walk.Owner = new SignalOwner(type, false, true);
-			walk.Visit(element, Element,
-				$"operations[{index}] (addElement {ElementLabel(element["name"], "element")})", ElementKey + ".",
-				Placement.Element);
-		} else if (string.Equals(op, "setElement", StringComparison.OrdinalIgnoreCase)
-			&& operation[ElementUpdateKey] is JsonObject update) {
+		if (IsOp(op, "addElement") && operation[ElementKey] is JsonObject element) {
+			VisitAddedElement(walk, element, index);
+		} else if (IsOp(op, "setElement") && operation[ElementUpdateKey] is JsonObject update) {
 			walk.Visit(update, ElementUpdate, where, ElementUpdateKey + ".", Placement.Update);
-		} else if (string.Equals(op, "setFilter", StringComparison.OrdinalIgnoreCase)
-			&& operation[Filter] is JsonObject filter) {
+		} else if (IsOp(op, "setFilter") && operation[Filter] is JsonObject filter) {
 			walk.Visit(filter, RecordFilter, where, Filter + ".", Placement.Nested);
-		} else if (string.Equals(op, "setSignal", StringComparison.OrdinalIgnoreCase)
-			&& operation[Signal] is JsonObject signal) {
-			string targetName = (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string name) == true
-				? name.Trim()
-				: null;
-			// A blank target names no element at all, so its owner is known to be no signal start, as on the server.
-			bool known = string.IsNullOrEmpty(targetName) || walk.AddedElementTypes.ContainsKey(targetName);
-			walk.Owner = new SignalOwner(
-				known && !string.IsNullOrEmpty(targetName) ? walk.AddedElementTypes[targetName] : null, true, known);
+		} else if (IsOp(op, "setSignal") && operation[Signal] is JsonObject signal) {
+			walk.Owner = SetSignalOwner(walk, operation);
 			walk.Visit(signal, SignalBlock, where, Signal + ".", Placement.Nested);
-		} else if (string.Equals(op, "setTimer", StringComparison.OrdinalIgnoreCase)
-			&& !walk.RefusesTimerShape(operation[Timer], where, Timer)
+		} else if (IsOp(op, "setTimer") && !walk.RefusesTimerShape(operation[Timer], where, Timer)
 			&& operation[Timer] is JsonObject timer) {
 			walk.Visit(timer, TimerBlock, where, Timer + ".", Placement.Nested);
 		}
+	}
+
+	private static bool IsOp(string op, string name) => string.Equals(op, name, StringComparison.OrdinalIgnoreCase);
+
+	// 'element' is the addElement OBJECT on the server for every op. A name there is not dropped like an unknown
+	// key: WCF fails to read the WHOLE request and answers an error string, which used to reach the caller only
+	// as "could not read the response" - agents guessed 'element' for setElement and blamed the server.
+	private static void RefuseMisplacedElementName(Walk walk, JsonObject operation, string op, string where) {
+		if (operation[ElementKey] is not JsonValue misplacedName) {
+			return;
+		}
+		string value = misplacedName.ToJsonString(ReadableJson);
+		string remedy = IsOp(op, "addElement")
+			? $"Send the new element itself there, as an object with its 'name' and 'type' (\"{ElementKey}\": "
+				+ $"{{\"name\": {value}, \"type\": ...}})."
+			: $"Name an existing element with '{ElementNameKey}' (\"{ElementNameKey}\": {value}).";
+		walk.RefuseShape($"{where}: '{ElementKey}' takes the element OBJECT that addElement adds, so a name there "
+			+ $"makes the server fail the whole request. {remedy}");
+	}
+
+	// Gone for the rest of the batch: a later setSignal on it gets the ordinary refusal, as on the server.
+	private static void ForgetRemovedElement(Walk walk, JsonObject operation) {
+		if ((operation[ElementNameKey] as JsonValue)?.TryGetValue(out string removed) == true
+			&& !string.IsNullOrWhiteSpace(removed)) {
+			walk.AddedElementTypes[removed.Trim()] = null;
+		}
+	}
+
+	private static void VisitAddedElement(Walk walk, JsonObject element, int index) {
+		string type = TypeToken(element["type"]);
+		if (element["name"] is JsonValue added && added.TryGetValue(out string addedName)
+				&& !string.IsNullOrWhiteSpace(addedName)) {
+			walk.AddedElementTypes[addedName.Trim()] = type;
+		}
+		walk.Owner = new SignalOwner(type, false, true);
+		walk.Visit(element, Element,
+			$"operations[{index}] (addElement {ElementLabel(element["name"], "element")})", ElementKey + ".",
+			Placement.Element);
+	}
+
+	// A blank target names no element at all, so its owner is known to be no signal start, as on the server.
+	private static SignalOwner SetSignalOwner(Walk walk, JsonObject operation) {
+		string targetName = (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string name) == true
+			? name.Trim()
+			: null;
+		if (string.IsNullOrEmpty(targetName)) {
+			return new SignalOwner(null, true, true);
+		}
+		return walk.AddedElementTypes.TryGetValue(targetName, out string type)
+			? new SignalOwner(type, true, true)
+			: new SignalOwner(null, true, false);
 	}
 
 	// The misplaced value is printed with the MCP result encoder: the default one escapes for HTML, so a non-ASCII
@@ -853,6 +853,24 @@ internal static class ProcessBlockKeyCheck {
 						+ $"{string.Join(", ", set.Keys)}.");
 				}
 			}
+		}
+
+		private static string CustomSignalStartRefusal(string where, string path) =>
+			$"{where}: '{path}' names a custom signal, which asks for a custom-signal start - a process that starts when a "
+			+ "signal of that name is thrown. A signal start's 'signal' block takes only a record signal ('entity', 'on', "
+			+ "'changedColumns'). " + NotBuildableKinds + " To wait for a custom signal inside a process, use a signalWait "
+			+ "element with a 'signalWait' block ('name').";
+
+		private static string OwnBlockPointer(SignalOwner owner) {
+			if (owner.Type is null || !OwnNameBlocks.TryGetValue(owner.Type, out (string Block, string What) own)) {
+				return null;
+			}
+			// clio knows a setSignal target's type only when the same batch adds it, so its pointer is the package's
+			// "this batch adds" one; a stored target is the server's to answer.
+			return owner.ViaSetSignal
+				? $" - 'setSignal' reconfigures a signalStart only: this batch adds the {own.Block} itself, so put its "
+					+ $"{own.What} in that addElement's '{own.Block}' block ('name')"
+				: $" - a {own.Block} element takes its {own.What} in its own '{own.Block}' block ('name'), not in 'signal'";
 		}
 
 		// A custom signal name in a 'signal' block, answered by the block's owner as CrtProcessBuilder answers it.

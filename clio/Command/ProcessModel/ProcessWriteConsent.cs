@@ -63,7 +63,7 @@ public static class ProcessWriteConsent {
 				&& descriptor["elements"] is JsonArray elements
 				&& elements.OfType<JsonObject>().Any(element =>
 					(element["type"] as JsonValue)?.TryGetValue(out string type) == true
-					&& string.Equals(type?.Trim(), "signalThrow", StringComparison.OrdinalIgnoreCase));
+					&& string.Equals(type.Trim(), "signalThrow", StringComparison.OrdinalIgnoreCase));
 		} catch (Exception exception) when (exception is JsonException or ArgumentException
 			or InvalidOperationException) {
 			return false;
