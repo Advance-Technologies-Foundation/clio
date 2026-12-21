@@ -1005,6 +1005,7 @@ public class BindingsModule {
 		services.AddTransient<IEntitySchemaPublisher, EntitySchemaPublisher>();
 		services.AddTransient<IDataForgeContextService, DataForgeContextService>();
 		services.AddTransient<IConfinedFileAccess, ConfinedFileAccess>();
+		services.AddTransient<IConfinedFolderCleaner, ConfinedFolderCleaner>();
 		services.AddTransient<IODataFileContract, ODataFileContract>();
 		services.AddTransient<IODataWriteVerifier, ODataWriteVerifier>();
 		services.AddSingleton(SharedODataKeyTypeCache);

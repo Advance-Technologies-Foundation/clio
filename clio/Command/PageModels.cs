@@ -1406,9 +1406,9 @@ public sealed class PageConflictDetails {
 	public string ActualPackageName { get; init; }
 
 	/// <summary>
-	/// Gets or sets the target package of a guarded create that does not depend, directly or through other
-	/// packages, on the parent layer's package (reason <c>parent-changed</c>). The new layer would then sit below
-	/// the parent instead of replacing it.
+	/// Gets or sets the target package of a guarded create that does not rank above the parent layer's package
+	/// in the package hierarchy (reason <c>parent-changed</c>). The new layer would then sit below the parent
+	/// instead of replacing it.
 	/// </summary>
 	[JsonProperty("targetPackageName", NullValueHandling = NullValueHandling.Ignore)]
 	[JsonPropertyName("targetPackageName")]

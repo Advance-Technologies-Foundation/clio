@@ -198,7 +198,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 		}
 	}
 
-	private static int OpenComponent(int directoryFd, string component) => Interop.OpenAt(
+	internal static int OpenComponent(int directoryFd, string component) => Interop.OpenAt(
 		directoryFd, component, Flags.ReadOnly | Flags.Directory | Flags.NoFollow | Flags.CloseOnExec);
 
 	/// <summary>The directory components of an absolute path, outermost first.</summary>
@@ -210,7 +210,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 			: directory.Split('/', StringSplitOptions.RemoveEmptyEntries);
 	}
 
-	private static IOException LastError(string path, string operation) {
+	internal static IOException LastError(string path, string operation) {
 		int error = Marshal.GetLastWin32Error();
 		bool linkInTheWay = error == Loop || error == NotDirectory;
 		return linkInTheWay
@@ -247,7 +247,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 	/// because every use of it is an argument to another <c>*at</c> call, and going through a safe handle
 	/// for that means unwrapping it again at each one.
 	/// </summary>
-	private readonly struct DirectoryDescriptor(int value) : IDisposable {
+	internal readonly struct DirectoryDescriptor(int value) : IDisposable {
 
 		/// <summary>A descriptor that owns nothing.</summary>
 		internal static DirectoryDescriptor None => new(-1);
@@ -324,7 +324,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 		}
 	}
 
-	private static class Interop {
+	internal static class Interop {
 		// THREE arguments, never four. open/openat are variadic (`int openat(int, const char *, int, ...)`),
 		// and the mode is the variadic part: on Apple silicon a variadic argument is passed on the stack
 		// while a P/Invoke declares it as a register argument, so a four-parameter declaration silently
@@ -351,7 +351,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 		internal static extern int Close(int fd);
 
 		[DllImport("libc", EntryPoint = "unlinkat", SetLastError = true)]
-		private static extern int UnlinkAtNative(int dirFd, string path, int flags);
+		internal static extern int UnlinkAtNative(int dirFd, string path, int flags);
 
 		/// <summary>Removes a staged entry. Best-effort: a cleanup failure never replaces the real one.</summary>
 		/// <param name="dirFd">Descriptor of the directory holding the entry.</param>
@@ -368,7 +368,7 @@ internal sealed class UnixConfinedFileAccess : IConfinedFileAccess {
 		// AT_REMOVEDIR is 0x80 on Darwin and 0x200 on Linux (asm-generic/fcntl.h). A wrong value here fails
 		// LOUDLY rather than silently - unlinkat returns EINVAL and the staging directory is left behind -
 		// which is why it is safe to keep as a constant while the O_* flags need behavioural coverage.
-		private static int RemoveDirectory =>
+		internal static int RemoveDirectory =>
 			OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst() || OperatingSystem.IsFreeBSD()
 				? 0x80
 				: 0x200;
