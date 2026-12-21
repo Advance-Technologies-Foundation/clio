@@ -12,7 +12,7 @@ namespace Clio.Common;
 /// reparse point, holds a handle on each one for the whole operation, and re-checks them afterwards.
 /// </summary>
 /// <remarks>
-/// Windows has no <c>openat</c>, so the descent cannot be a chain of relative opens. Two mechanisms stand
+/// Win32 has no <c>openat</c>, so this descent is not a chain of relative opens. Two mechanisms stand
 /// in for it, and BOTH matter:
 /// <list type="number">
 /// <item>every component is checked for a reparse point before it is used, which catches a link planted
@@ -112,6 +112,10 @@ internal sealed class WindowsConfinedFileAccess : IConfinedFileAccess {
 	/// <summary>IO_REPARSE_TAG_MOUNT_POINT: a junction (or volume mount point), also followed by name.</summary>
 	internal const uint ReparseTagMountPoint = 0xA0000003;
 
+	/// <summary>Whether Windows redirects a pathname through a reparse point that carries <paramref name="tag"/>.</summary>
+	/// <param name="tag">Tag to judge; 0 for an entry that is no reparse point.</param>
+	internal static bool IsLinkTag(uint tag) => tag is ReparseTagSymlink or ReparseTagMountPoint;
+
 	/// <summary>
 	/// Reads the reparse TAG of <paramref name="path"/> without following it. The tag is what separates a
 	/// link Windows redirects a pathname through (a symbolic link or a junction) from every other reparse
@@ -134,19 +138,25 @@ internal sealed class WindowsConfinedFileAccess : IConfinedFileAccess {
 			path, 0, PinnedPath.FileShareReadWriteDelete, IntPtr.Zero, PinnedPath.OpenExisting,
 			PinnedPath.BackupSemantics | PinnedPath.OpenReparsePoint, IntPtr.Zero);
 		try {
-			if (handle.IsInvalid) {
-				return false;
-			}
-			if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass, out FileAttributeTagInfo info,
-				(uint)Marshal.SizeOf<FileAttributeTagInfo>())) {
-				return false;
-			}
-			tag = (info.FileAttributes & FileAttributeReparsePoint) != 0 ? info.ReparseTag : 0;
-			return true;
+			return !handle.IsInvalid && TryGetReparseTag(handle, out tag);
 		}
 		finally {
 			handle.Dispose();
 		}
+	}
+
+	/// <summary>Reads the reparse tag of the entry <paramref name="handle"/> is open on.</summary>
+	/// <param name="handle">Handle opened without following a link.</param>
+	/// <param name="tag">The reparse tag; <c>0</c> for an entry that is not a reparse point, or when the call fails.</param>
+	/// <returns><see langword="true"/> when the entry could be inspected; otherwise <see langword="false"/>.</returns>
+	internal static bool TryGetReparseTag(SafeFileHandle handle, out uint tag) {
+		tag = 0;
+		if (!GetFileInformationByHandleEx(handle, FileAttributeTagInfoClass, out FileAttributeTagInfo info,
+			(uint)Marshal.SizeOf<FileAttributeTagInfo>())) {
+			return false;
+		}
+		tag = (info.FileAttributes & FileAttributeReparsePoint) != 0 ? info.ReparseTag : 0;
+		return true;
 	}
 
 	// FILE_INFO_BY_HANDLE_CLASS.FileAttributeTagInfo
@@ -258,7 +268,7 @@ internal sealed class WindowsConfinedFileAccess : IConfinedFileAccess {
 	}
 
 	/// <summary>Directory handles held open for the lifetime of one confined read or write.</summary>
-	private sealed class PinnedPath : IDisposable {
+	internal sealed class PinnedPath : IDisposable {
 
 		internal const uint GenericRead = 0x80000000;
 		// READ | WRITE only. FILE_SHARE_DELETE would let the directory be RENAMED while the handle is open,

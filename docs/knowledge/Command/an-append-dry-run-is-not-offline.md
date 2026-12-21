@@ -62,9 +62,9 @@ empty `JArray` for every absent marker, the merge becomes a no-op, and the call 
 with `incomingOperationCount: 0` — the caller's whole fragment discarded and described as a clean
 no-change. `ValidateAppendFragmentIsRecognizable` rejects that. Keep the rule at ONE recognized pair:
 anything stricter re-imposes the completeness requirement append exists to relax. Its recognized set
-excludes `SCHEMA_DEPS` and `SCHEMA_ARGS` — required markers the merge never reads from an incoming
-body, so accepting them reopens the same silent discard — and deliberately includes the full-config
-spellings, which the merge also does not read, so that such a body reaches
+excludes `SCHEMA_DEPS` and `SCHEMA_ARGS` — the merge carries imports only beside an operation, so a
+fragment with nothing but those pairs contributes nothing to the page — and deliberately includes the
+full-config spellings, which the merge does not read, so that such a body reaches
 `UsesUnsupportedFullConfigForm` and keeps its precise "use `--mode replace`" message instead of the
 generic one.
 
