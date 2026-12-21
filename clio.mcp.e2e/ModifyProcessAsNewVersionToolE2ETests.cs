@@ -177,6 +177,42 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 	}
 
 	[Test]
+	[Description("APD-21134: over the real MCP path, an edit whose condition names something the formula engine does not know is refused by the platform's gate, and the refusal says what to write instead.")]
+	[AllureTag(ToolName)]
+	[AllureName("modify-business-process-as-new-version explains a formula name the engine does not know")]
+	public async Task ModifyProcessAsNewVersion_Should_ExplainAnUnknownFormulaName() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"UsrClioBpVersionFormulaE2e{Guid.NewGuid():N}";
+		await CallToolExpectingSuccessAsync(context, CreateToolName, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildFormulaBranchDescriptor(processName)
+		});
+		try {
+			// Act
+			CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName,
+				["process-name"] = processName,
+				["package-name"] = "Custom",
+				["operations"] = """
+					[ { "op": "setFlowCondition", "source": "task1", "target": "EndEvent1", "condition": "NoSuchThing == 1" } ]
+					"""
+			});
+
+			// Assert
+			string callResultJson = JsonSerializer.Serialize(callResult);
+			callResultJson.Should().Contain("Formula value error",
+				because: "the refusal is the platform's formula validation, not a client-side guess");
+			callResultJson.Should().Contain("write [#NoSuchThing#]",
+				because: "clio adds the remedy after the platform's verdict on this tool too");
+			callResultJson.Should().Contain(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
+				because: "the refusal lists the names a formula can use");
+		} finally {
+			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
+	}
+
+	[Test]
 	[Description("Over the real MCP path, an OMITTED operations array is accepted and produces a plain snapshot of the source as a new version — the gesture an agent uses to take a restore point before editing in place.")]
 	[AllureTag(ToolName)]
 	[AllureName("modify-business-process-as-new-version snapshots the source when no operations are given")]
@@ -319,6 +355,27 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		  ],
 		  "mappings": [
 		    { "elementName": "task1", "elementParameter": "Recommendation", "processParameter": "MyText" }
+		  ]
+		}
+		""";
+
+	// The flow out of a script task carries a formula condition. Out of a user task (BuildDescriptor's performTask)
+	// the branch is decided by the task's result, so clio refuses a condition there before the platform sees it.
+	private static string BuildFormulaBranchDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Version Formula E2E",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "task1", "type": "scriptTask", "caption": "Script task",
+		      "scriptTask": { "body": "return true;" } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "task1" },
+		    { "source": "task1", "target": "EndEvent1" }
 		  ]
 		}
 		""";
