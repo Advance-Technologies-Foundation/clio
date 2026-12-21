@@ -28,6 +28,14 @@ The command automatically restarts the Creatio application after a
 successful installation to apply the changes. A failed installation does not
 restart the application.
 
+Because the restart affects every connected user, an AI agent using clio's
+MCP server must warn the user and ask before calling the `install-gate` tool.
+Commands that need cliogate and find none (or an older version) refuse with a
+message that names `install-gate` and says the install restarts the site. When
+`restore-workspace` downloads core libraries or package dlls from a site
+without cliogate, it skips the download and writes a warning with the same
+text.
+
 ## Options
 
 ```bash

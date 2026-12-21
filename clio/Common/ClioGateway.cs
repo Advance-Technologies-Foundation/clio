@@ -72,7 +72,7 @@ public class ClioGateway : IClioGateway
 		if (!IsCompatibleWith(version)) {
 			throw new NotSupportedException(
 				$"To use this command, you need to install the cliogate package version {version} or higher. " +
-				"Run 'clio install-gate -e <environment>' (or call the install-gate MCP tool) and retry.");
+				ClioGateInstallHint.Text);
 		}
 	}
 

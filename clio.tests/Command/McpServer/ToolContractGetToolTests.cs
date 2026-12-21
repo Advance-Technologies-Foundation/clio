@@ -3625,6 +3625,12 @@ public sealed class ToolContractGetToolTests {
 				RestoreWorkspaceTool.RestoreWorkspaceToolName
 			},
 			because: "the contract should advertise installing the gate before retrying the gate-dependent flow");
+		contract.Description.Should().Contain("ASK THE USER BEFORE EVERY CALL",
+			because: "an agent that reads only the contract must also learn that the install needs the user's approval");
+		contract.Description.Should().Contain("restarts the site",
+			because: "the contract must say why the approval is needed");
+		contract.Preconditions.Should().Contain(precondition => precondition.Contains("approved", StringComparison.Ordinal),
+			because: "the user's approval is a precondition of the call, not something the refusal implies");
 	}
 
 	[Test]
