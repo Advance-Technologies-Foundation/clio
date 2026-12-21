@@ -370,7 +370,10 @@ namespace Clio.Command;
 // Raised to 1.6.6.289 by ENG-92722 for the start-count lower bound: when a run check fails for another reason than a
 // missing version, the throw question says "at least N" processes start on the signal, or leaves the start count out
 // when N is 0, instead of a count that read short; setSignal alone looks its target up by name.
-[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.289",
+// Raised to 1.6.6.290 by ENG-92722 for the full review round: the throw question also gives that lower bound when a
+// name has more versions than the check reads or a missing version could not be confirmed, and a 'signal' block on
+// any operation but setSignal and addElement is told that only setSignal reads it.
+[RequiresPackage(BundledPackages.ProcessBuilderPackageName, "1.6.6.290",
 	Hint = BundledPackages.ProcessBuilderInstallHint)]
 public sealed class CreateBusinessProcessOptions : EnvironmentOptions {
 	/// <summary>Inline JSON process descriptor (name, caption, packageName, elements[], flows[], parameters[], mappings[], usings[], methods).</summary>

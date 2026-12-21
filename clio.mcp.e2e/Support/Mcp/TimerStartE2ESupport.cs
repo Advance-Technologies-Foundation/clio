@@ -32,7 +32,7 @@ internal static class TimerStartE2ESupport {
 	/// (1.6.6.187) and moves with that floor. Below it every case is Ignored, because clio refuses create and modify
 	/// there.
 	/// </summary>
-	internal const string MinimumPackageVersion = "1.6.6.289";
+	internal const string MinimumPackageVersion = "1.6.6.290";
 
 	/// <summary>What the skip message calls these tests.</summary>
 	internal const string Subject = "Timer start element";
