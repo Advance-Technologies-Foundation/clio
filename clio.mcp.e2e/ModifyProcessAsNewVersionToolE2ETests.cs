@@ -316,7 +316,6 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		}
 	}
 
-	// A source process with a custom-message sendEmail element, so the version edit has a mode to switch FROM.
 	[Test]
 	[Description("Over the real MCP path, a new version of a process with a Modify data element whose column values the edit does not touch reports no element as changed: the server re-stamps every stored value with the new version's UId (ModifiedInSchemaUId), and that stamp is not a change (APD-21215).")]
 	[AllureTag(ToolName)]
@@ -371,6 +370,7 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		}
 		""";
 
+	// A source process with a custom-message sendEmail element, so the version edit has a mode to switch FROM.
 	private static string BuildSendEmailDescriptor(string processName) =>
 		$$"""
 		{

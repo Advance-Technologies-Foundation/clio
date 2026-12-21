@@ -530,7 +530,10 @@ internal static class ProcessDigest {
 	// is defensive: a server that re-minted them would otherwise mark every element of a new version as changed.
 	// A value serialised as text also carries the provenance stamp of the schema that wrote it
 	// (ModifiedInSchemaUId, inside a Set column values list for one): "Save new version" re-stamps it with the new
-	// version's UId, so it is blanked as well, or an untouched element is reported as changed (APD-21215).
+	// version's UId, so it is blanked as well, or an untouched element is reported as changed (APD-21215). The
+	// price: a change of provenance alone is not reported either, although some runtime readers key on the stamp
+	// (docs/knowledge/platform/subprocess-value-survives-only-under-two-stamps.md,
+	// designer-stamps-modified-in-schema-only-on-a-changed-value.md).
 	private static void StripIdentities(JsonNode node) {
 		switch (node) {
 			case JsonObject obj:
@@ -560,7 +563,15 @@ internal static class ProcessDigest {
 		System.Text.RegularExpressions.RegexOptions.CultureInvariant,
 		TimeSpan.FromSeconds(1));
 
-	internal static string WithoutProvenanceStamp(string text) => ProvenanceStamp.Replace(text, "$1");
+	// A match that runs out of time leaves the text as read: an unchanged digest beats a failed describe.
+	internal static string WithoutProvenanceStamp(string text) {
+		try {
+			return ProvenanceStamp.Replace(text, "$1");
+		}
+		catch (System.Text.RegularExpressions.RegexMatchTimeoutException) {
+			return text;
+		}
+	}
 
 	// Keyed by name; a name that repeats (it should not) keeps its first entry, so the diff stays defined.
 	private static Dictionary<string, (string Label, string Content)> Keyed<T>(IEnumerable<T> items,
