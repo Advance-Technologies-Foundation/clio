@@ -7,6 +7,7 @@ using Clio.Tests.Command;
 using Clio.Tests.Extensions;
 using Clio.WebApplication;
 using Clio.Workspaces;
+using FluentAssertions;
 using NSubstitute;
 using NUnit.Framework;
 
@@ -103,17 +104,17 @@ public class ApplicationDownloaderTests : BaseClioModuleTests
 		// Arrange
 		IApplicationDownloader downloader = Container.GetRequiredService<IApplicationDownloader>();
 		_clioGatewayMock.IsCompatibleWith("2.0.0.0").Returns(false);
-		_loggerMock.ClearReceivedCalls();
+		List<string> warnings = CaptureWarnings();
+		bool downloaded = false;
+		_downloaderMock.When(d => d.Download(Arg.Any<IEnumerable<DownloadInfo>>())).Do(_ => downloaded = true);
 
 		// Act
 		downloader.Download(["CalendarBase"]);
 
 		// Assert
-		_loggerMock.Received(1).WriteWarning(Arg.Is<string>(message =>
-			message.Contains("install-gate") && message.Contains(ClioGateInstallHint.Text)));
-		_downloaderMock.DidNotReceive().Download(Arg.Any<IEnumerable<DownloadInfo>>());
-		_clioGatewayMock.ClearReceivedCalls();
-		_downloaderMock.ClearReceivedCalls();
+		warnings.Should().ContainSingle(message => message.Contains(ClioGateInstallHint.Text),
+			because: "the agent reads this warning and must learn to offer install-gate and ask before the restart");
+		downloaded.Should().BeFalse(because: "without cliogate the core libraries cannot be downloaded");
 	}
 
 	[Test]
@@ -127,14 +128,30 @@ public class ApplicationDownloaderTests : BaseClioModuleTests
 		IApplicationDownloader downloader = Container.GetRequiredService<IApplicationDownloader>();
 		_clioGatewayMock.IsCompatibleWith("2.0.0.0").Returns(true);
 		_clioGatewayMock.IsCompatibleWith("2.0.0.29").Returns(false);
-		_loggerMock.ClearReceivedCalls();
+		List<string> warnings = CaptureWarnings();
+		bool dllsDownloaded = false;
+		_downloaderMock.When(d => d.DownloadPackageDll(Arg.Any<IEnumerable<DownloadInfo>>())).Do(_ => dllsDownloaded = true);
 
 		// Act
 		downloader.Download(["CalendarBase"]);
 
 		// Assert
-		_loggerMock.Received(1).WriteWarning(Arg.Is<string>(message =>
-			message.Contains("package dlls") && message.Contains(ClioGateInstallHint.Text)));
+		warnings.Should().ContainSingle(message =>
+			message.Contains("package dlls") && message.Contains(ClioGateInstallHint.Text),
+			because: "the skipped dll download must lead the agent to offer install-gate and ask first");
+		dllsDownloaded.Should().BeFalse(because: "a cliogate older than 2.0.0.29 cannot serve package dlls");
+	}
+
+	private List<string> CaptureWarnings(){
+		List<string> warnings = [];
+		_loggerMock.When(logger => logger.WriteWarning(Arg.Any<string>())).Do(call => warnings.Add(call.Arg<string>()));
+		return warnings;
+	}
+
+	[TearDown]
+	public void ClearSubstitutes(){
+		_loggerMock.ClearReceivedCalls();
+		_clioGatewayMock.ClearReceivedCalls();
 		_downloaderMock.ClearReceivedCalls();
 	}
 
