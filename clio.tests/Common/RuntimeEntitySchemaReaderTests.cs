@@ -475,6 +475,136 @@ public sealed class RuntimeEntitySchemaReaderTests {
 			because: "a title in some language is more useful than none when en-US is missing too");
 	}
 
+	private const string QaObjectPayload = """
+		{
+		  "success": true,
+		  "schema": {
+		    "uId": "22222222-2222-2222-2222-222222222222",
+		    "name": "UsrQa110362",
+		    "parentUId": "1bab9dcf-17d5-49f8-9536-8e0064f1dce0",
+		    "extendParent": EXTEND_PARENT,
+		    "caption": { "en-US": "QA untranslated", "uk-UA": "OWN_UK_TITLE" },
+		    "description": { "en-US": "QA hint", "uk-UA": "Опис базового об'єкта" },
+		    "columns": { "Items": {} }
+		  }
+		}
+		""";
+
+	private const string BaseEntityPayload = """
+		{
+		  "success": true,
+		  "schema": {
+		    "uId": "1bab9dcf-17d5-49f8-9536-8e0064f1dce0",
+		    "name": "BaseEntity",
+		    "caption": { "en-US": "Base object", "uk-UA": "Базовий об'єкт" },
+		    "description": { "en-US": "Base object hint", "uk-UA": "Опис базового об'єкта" },
+		    "columns": { "Items": {} }
+		  }
+		}
+		""";
+
+	private static (RuntimeEntitySchemaReader Reader, IApplicationClient Client) CreateQaObjectReader(
+		string ownUkrainianTitle, bool extendParent = false, bool parentReadFails = false) {
+		IApplicationClient applicationClient = Substitute.For<IApplicationClient>();
+		IServiceUrlBuilder serviceUrlBuilder = Substitute.For<IServiceUrlBuilder>();
+		serviceUrlBuilder.Build(ServiceUrlBuilder.KnownRoute.RuntimeEntitySchemaRequest)
+			.Returns("https://sandbox/runtime");
+		applicationClient.ExecutePostRequest("https://sandbox/runtime",
+				Arg.Is<string>(body => body.Contains("UsrQa110362")), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns(QaObjectPayload
+				.Replace("EXTEND_PARENT", extendParent ? "true" : "false")
+				.Replace("OWN_UK_TITLE", ownUkrainianTitle));
+		if (parentReadFails) {
+			applicationClient.ExecutePostRequest("https://sandbox/runtime",
+					Arg.Is<string>(body => body.Contains("1bab9dcf-17d5-49f8-9536-8e0064f1dce0")),
+					Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+				.Returns(_ => throw new InvalidOperationException("site unavailable"));
+		} else {
+			applicationClient.ExecutePostRequest("https://sandbox/runtime",
+					Arg.Is<string>(body => body.Contains("1bab9dcf-17d5-49f8-9536-8e0064f1dce0")),
+					Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+				.Returns(BaseEntityPayload);
+		}
+		return (new RuntimeEntitySchemaReader(applicationClient, serviceUrlBuilder), applicationClient);
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An object with an English title only keeps that title for a Ukrainian user, although the site stores the parent's Ukrainian title under it (QA comment on ENG-110362).")]
+	public void GetByName_ShouldSkipTitleCopiedFromParent_WhenObjectIsNotTranslated() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт");
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		result.Caption.Should().Be("QA untranslated",
+			because: "a Ukrainian title equal to the parent's belongs to the parent, so the object's own English title wins");
+		result.Description.Should().Be("QA hint",
+			because: "the description follows the same rule as the title");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("An object translated into the user's language keeps its translation.")]
+	public void GetByName_ShouldKeepOwnTranslation_WhenItDiffersFromParent() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Тестовий об'єкт");
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		result.Caption.Should().Be("Тестовий об'єкт", because: "the object's own translation is the user's title");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A schema that replaces its parent is the same object, so the parent's title is its own and no parent read is made.")]
+	public void GetByName_ShouldKeepParentTitle_WhenSchemaReplacesParent() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, IApplicationClient client) = CreateQaObjectReader("Базовий об'єкт", extendParent: true);
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		result.Caption.Should().Be("Базовий об'єкт", because: "a replacing schema shares its parent's title");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[TestCase("en-US")]
+	[TestCase(null)]
+	[Category("Unit")]
+	[Description("An English read never needs the parent: the English title is the object's own.")]
+	public void GetByName_ShouldNotReadParent_WhenCultureIsEnglish(string cultureName) {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, IApplicationClient client) = CreateQaObjectReader("Базовий об'єкт");
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, cultureName);
+
+		// Assert
+		result.Caption.Should().Be("QA untranslated", because: "en-US is read first");
+		client.Received(1).ExecutePostRequest(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A failed parent read leaves the titles as read and does not fail the schema read.")]
+	public void GetByName_ShouldKeepTitles_WhenParentReadFails() {
+		// Arrange
+		(RuntimeEntitySchemaReader reader, _) = CreateQaObjectReader("Базовий об'єкт", parentReadFails: true);
+
+		// Act
+		RuntimeEntitySchemaResult result = reader.GetByName("UsrQa110362", 10000, "uk-UA");
+
+		// Assert
+		result.Name.Should().Be("UsrQa110362", because: "the parent read only refines the titles");
+		result.Caption.Should().Be("Базовий об'єкт", because: "without the parent nothing proves the title was copied");
+	}
+
 	[Test]
 	[Category("Unit")]
 	[Description("Fails clearly when Creatio does not return a successful runtime schema payload for the requested schema name.")]
