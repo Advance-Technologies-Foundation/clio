@@ -94,7 +94,7 @@ public sealed class SavedListSettingsTests {
 	// column saved without a code, as the stand keeps it. Saved before the 0.00 fix.
 	private const string AllEmployeesBeforeTheFix = """
 		{"name":"A29A3BA5-4B0D-DE11-9A51-005056C00008","schema":{"viewConfigDiff":[{"operation":"merge","name":"DataTable",
-		 "values":{"_designOptions":{"designSettings":{"sorting":[{"direction":"asc","columnName":"UsrEquity"}],
+		 "values":{"_designOptions":{"designSettings":{
 		  "columns":[
 		   {"modelMetadata":{"name":"Id","path":"Id"}},
 		   {"viewMetadata":{"id":"1","code":"PDS_UsrName"},"modelMetadata":{"type":"default","path":"UsrName","name":"UsrName"}},
@@ -162,6 +162,23 @@ public sealed class SavedListSettingsTests {
 
 		// Assert
 		report.Should().BeNull(because: "the column was never on the list, and CreatedOn is still a column of the object");
+	}
+
+	[Test]
+	[Description("An aggregated column a user added (\"Number of activities\") is saved on a backward reference, [Activity:UsrTradeRequest].Id, which the browser builds; it is in neither list, even though no object column is named [Activity:UsrTradeRequest].")]
+	public void Analyze_ShouldNameNobody_ForAnAggregatedColumnAUserAdded() {
+		// Arrange
+		string layout = DesignSettings("""
+			{"viewMetadata":{"id":"9","code":"NumberOfActivities"},
+			 "modelMetadata":{"type":"aggregation","name":"NumberOfActivities","path":"[Activity:UsrTradeRequest].Id",
+			  "aggregationConfig":{"aggregationFunction":"Count"}}}
+			""");
+
+		// Act
+		SavedListSettingsReport report = Analyze(new SavedPageSettingsRow("Supervisor", false, layout));
+
+		// Assert
+		report.Should().BeNull(because: "the browser builds an aggregated column from its own path, so nobody sees \"Column not found\" and nobody should restore defaults and lose it");
 	}
 
 	[Test]

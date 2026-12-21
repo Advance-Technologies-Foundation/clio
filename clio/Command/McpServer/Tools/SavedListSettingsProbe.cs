@@ -39,8 +39,6 @@ internal static class SavedListSettingsProbe {
 		SavedPageSettingsRead rows;
 		try {
 			rows = readRows();
-		} catch (OperationCanceledException) {
-			throw;
 		} catch (Exception exception) {
 			return new SavedListSettingsCheck(null, null, SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
@@ -50,8 +48,6 @@ internal static class SavedListSettingsProbe {
 		PageBundleInfo pageBefore;
 		try {
 			pageBefore = readPage();
-		} catch (OperationCanceledException) {
-			throw;
 		} catch (Exception) {
 			// Without the page as it was, nothing is reported as replaced and the note says so; the rest still runs.
 			pageBefore = null;
@@ -92,8 +88,6 @@ internal static class SavedListSettingsProbe {
 			return pageAfter is null
 				? Failed("the page could not be read back after the save.")
 				: SavedListSettingsAnalyzer.Analyze(rows, check.PageBefore, pageAfter, readObjectColumns);
-		} catch (OperationCanceledException) {
-			throw;
 		} catch (Exception exception) {
 			return Failed(SensitiveErrorTextRedactor.Redact(exception.Message));
 		}
@@ -132,8 +126,6 @@ internal static class SavedListSettingsProbe {
 			return schema?.Columns is { Count: > 0 } columns
 				? new ObjectColumns(columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal))
 				: null;
-		} catch (OperationCanceledException) {
-			throw;
 		} catch (Exception) {
 			return null;
 		}

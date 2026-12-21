@@ -11,6 +11,7 @@ using FluentAssertions;
 using Newtonsoft.Json.Linq;
 using NSubstitute;
 using NSubstitute.Core;
+using NSubstitute.ExceptionExtensions;
 using Clio.UserEnvironment;
 using McpServerLib = ModelContextProtocol.Server;
 using NUnit.Framework;
@@ -2113,6 +2114,37 @@ public sealed class PageSyncToolTests {
 			applicationClient.ExecutePostRequest(Arg.Is<string>(url => url.Contains("SaveSchema")), Arg.Any<string>(),
 				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
 		});
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21135: a saved-settings read that times out before the batch never stops the batch: the page saves and carries the failure note.")]
+	public async Task SyncPages_ShouldStillSave_WhenTheSavedSettingsReadTimesOut() {
+		// Arrange
+		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(
+			out IApplicationClient applicationClient, schemaType: 10);
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read("UsrMobile_FormPage").Throws(new TaskCanceledException(
+			"The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."));
+		commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageSyncTool tool = new(commandResolver, new MockFileSystem(), Substitute.For<IMobileComponentInfoCatalog>(),
+			Substitute.For<IComponentInfoCatalog>(),
+			new PageBaselineGuard(new MockFileSystem()), new PersistedResourceKeyReader(), new PageDataSourceReferenceValidator(new PageSchemaBodyParser()));
+		PageSyncArgs args = new(
+			"dev",
+			[new PageSyncPageInput("UsrMobile_FormPage", MobileBodyWithHandlers)],
+			Validate: false);
+
+		// Act
+		PageSyncResponse response = await tool.SyncPages(args);
+
+		// Assert
+		response.Pages[0].Success.Should().BeTrue(because: $"a read for the report must not stop the save: {response.Pages[0].Error}");
+		applicationClient.Received(1).ExecutePostRequest(Arg.Is<string>(url => url.Contains("SaveSchema")),
+			Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		response.Pages[0].SavedListSettings.Note.Should().StartWith(SavedListSettingsProbe.FailureNotePrefix);
 	}
 
 }

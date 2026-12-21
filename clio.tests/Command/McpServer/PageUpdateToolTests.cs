@@ -8,6 +8,7 @@ using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
 using NSubstitute.Core;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.McpServer;
@@ -544,6 +545,49 @@ public sealed class PageUpdateToolTests {
 			_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
 				Arg.Any<int>());
 		});
+	}
+
+	[Test]
+	[Description("APD-21135: a saved-settings read that times out never fails the save: the save lands and the field carries the failure note.")]
+	public async Task UpdatePage_ShouldStillSave_WhenTheSavedSettingsReadTimesOut() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Throws(new TaskCanceledException(
+			"The request was canceled due to the configured HttpClient.Timeout of 100 seconds elapsing."));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeTrue(because: $"a read for the report must not stop the save: {response.Error}");
+		_applicationClient.Received(1).ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(),
+			Arg.Any<int>(), Arg.Any<int>());
+		response.SavedListSettings.Should().NotBeNull();
+		response.SavedListSettings.Note.Should().StartWith(SavedListSettingsProbe.FailureNotePrefix)
+			.And.Contain("HttpClient.Timeout");
+	}
+
+	[Test]
+	[Description("APD-21135: a save the site refused changed no list, so the answer carries no saved-list-settings, even when somebody saved settings for the page.")]
+	public async Task UpdatePage_ShouldNotReportSavedListSettings_WhenTheSaveFails() {
+		// Arrange
+		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
+		reader.Read(SchemaName).Returns(new SavedPageSettingsRead(
+			[new SavedPageSettingsRow("Supervisor", false, null)], "SelectQuery failed: NotSupportedException"));
+		_commandResolver.Resolve<ISavedPageSettingsReader>(Arg.Any<EnvironmentOptions>()).Returns(reader);
+		_applicationClient.ExecutePostRequest(
+				SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>())
+			.Returns("""{"success": false, "errorInfo": {"message": "Save refused"}}""");
+		PageUpdateArgs args = new(SchemaName, ValidBody) { EnvironmentName = "sandbox" };
+
+		// Act
+		PageUpdateResponse response = await _tool.UpdatePage(args);
+
+		// Assert
+		response.Success.Should().BeFalse(because: "the site refused the save");
+		response.SavedListSettings.Should().BeNull(because: "a page nobody saved has no list whose columns changed");
 	}
 
 	[Test]

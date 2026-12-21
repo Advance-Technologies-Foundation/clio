@@ -1527,10 +1527,6 @@ public sealed class PageSyncPageResult {
 	public string VerifiedBodyFile { get; init; }
 
 	/// <summary>
-	/// The post-write digest (ENG-103023): the components this page's save wrote and whether content validation
-	/// passed. Present on a saved page only.
-	/// </summary>
-	/// <summary>
 	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken or on the
 	/// columns it replaced (APD-21135). Absent when nobody is affected.
 	/// </summary>
@@ -1538,6 +1534,10 @@ public sealed class PageSyncPageResult {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public SavedListSettingsReport SavedListSettings { get; set; }
 
+	/// <summary>
+	/// The post-write digest (ENG-103023): the components this page's save wrote and whether content validation
+	/// passed. Present on a saved page only.
+	/// </summary>
 	[JsonPropertyName("digest")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public PageWriteDigest Digest { get; init; }

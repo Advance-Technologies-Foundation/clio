@@ -199,20 +199,21 @@ internal static class SavedListSettingsAnalyzer {
 				Note = string.Format(UncheckedNoteFormat, read.ObjectDataFailure)
 			};
 		}
-		var comparison = new ListComparison(PageList.ReadAll(pageAfter),
+		IReadOnlyDictionary<string, PageList> after = PageList.ReadAll(pageAfter);
+		var comparison = new ListComparison(after,
 			pageBefore is null ? null : PageList.ReadAll(pageBefore), entityColumns);
 		var broken = new List<SavedListSettingsOwner>();
 		var replaced = new List<SavedListSettingsOwner>();
 		foreach (SavedPageSettingsRow row in rows) {
-			comparison.Classify(row, broken, replaced);
+			comparison.Classify(row, SavedReferences(row.ObjectData, after), broken, replaced);
 		}
 		bool compared = pageBefore is not null;
 		if (broken.Count == 0 && replaced.Count == 0 && compared) {
 			return null;
 		}
 		return new SavedListSettingsReport {
-			Broken = Merge(broken),
-			Replaced = Merge(replaced),
+			Broken = broken.Count == 0 ? null : Merge(broken),
+			Replaced = replaced.Count == 0 ? null : Merge(replaced),
 			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, compared)
 		};
 	}
@@ -237,12 +238,10 @@ internal static class SavedListSettingsAnalyzer {
 
 	// An owner can hold more than one row for a page (one per culture on the stand this was verified on).
 	private static List<SavedListSettingsOwner> Merge(List<SavedListSettingsOwner> owners) =>
-		owners.Count == 0
-			? null
-			: owners.GroupBy(owner => (owner.Owner, owner.OwnerKind, owner.List))
-				.Select(group => new SavedListSettingsOwner(group.Key.Owner, group.Key.OwnerKind, group.Key.List,
-					group.SelectMany(owner => owner.Columns).Distinct(StringComparer.Ordinal).ToList()))
-				.ToList();
+		owners.GroupBy(owner => (owner.Owner, owner.OwnerKind, owner.List))
+			.Select(group => new SavedListSettingsOwner(group.Key.Owner, group.Key.OwnerKind, group.Key.List,
+				group.SelectMany(owner => owner.Columns).Distinct(StringComparer.Ordinal).ToList()))
+			.ToList();
 
 	private static string Describe(SavedPageSettingsRow row) => row.IsRole ? $"{row.Owner} (role)" : row.Owner;
 
@@ -276,7 +275,8 @@ internal static class SavedListSettingsAnalyzer {
 	}
 
 	// Both shapes the platform saves: columns with code and path, and _designOptions.designSettings with
-	// viewMetadata.code, modelMetadata.path and the list's sorting.
+	// viewMetadata.code and modelMetadata.path. The newer shape's sorting ({direction, columnCode}) is not read:
+	// the browser drops a sort whose code has no row attribute, so a stale one never shows "Column not found".
 	private static List<SavedReference> ReadSavedColumns(JsonObject values) {
 		List<SavedReference> references = [];
 		foreach (JsonObject column in Objects(values["columns"])) {
@@ -285,9 +285,6 @@ internal static class SavedListSettingsAnalyzer {
 		JsonObject design = values["_designOptions"]?["designSettings"] as JsonObject;
 		foreach (JsonObject column in Objects(design?["columns"])) {
 			AddColumn(references, Text(column["viewMetadata"]?["code"]), Text(column["modelMetadata"]?["path"]));
-		}
-		foreach (JsonObject sort in Objects(design?["sorting"])) {
-			AddSorted(references, Text(sort["columnName"]));
 		}
 		return references;
 	}
@@ -360,11 +357,12 @@ internal static class SavedListSettingsAnalyzer {
 
 		private readonly Dictionary<string, ObjectColumns> _objectColumns = new(StringComparer.Ordinal);
 
-		/// <summary>Adds the row's owner to <paramref name="broken"/> and <paramref name="replaced"/>, per list.</summary>
-		internal void Classify(SavedPageSettingsRow row, List<SavedListSettingsOwner> broken,
-			List<SavedListSettingsOwner> replaced) {
+		/// <summary>Adds the row's owner to <paramref name="broken"/> and <paramref name="replaced"/>, per list of
+		/// <paramref name="savedLists"/>, the row's saved columns.</summary>
+		internal void Classify(SavedPageSettingsRow row, Dictionary<string, List<SavedReference>> savedLists,
+			List<SavedListSettingsOwner> broken, List<SavedListSettingsOwner> replaced) {
 			string kind = row.IsRole ? "role" : "user";
-			foreach ((string listName, List<SavedReference> saved) in SavedReferences(row.ObjectData, after)) {
+			foreach ((string listName, List<SavedReference> saved) in savedLists) {
 				// A list that is gone from the page is not shown, so its saved columns cannot break it.
 				if (!after.TryGetValue(listName, out PageList list)) {
 					continue;
@@ -422,8 +420,9 @@ internal static class SavedListSettingsAnalyzer {
 		/// A row has an attribute for a saved column when the page declares one under its code, or when the column was
 		/// saved with its own path and that path still starts with a column of the object. With the object's columns
 		/// unknown, a saved column with its own path is not judged, so a column a user added is never reported on a
-		/// guess. A sorted name is broken only when it is none of the list's codes, paths or row attributes and the
-		/// object has no such column.
+		/// guess, and a column on a backward reference (an aggregated column) is never judged. A sorted name (older
+		/// shape only) is broken only when it is none of the list's codes, paths or row attributes and the object has
+		/// no such column.
 		/// </remarks>
 		internal bool IsBroken(SavedReference reference, Func<PageList, ObjectColumns> objectColumns) {
 			if (Codes.Contains(reference.Name) || RowAttributes.Contains(reference.Name)) {
@@ -436,7 +435,13 @@ internal static class SavedListSettingsAnalyzer {
 			if (string.IsNullOrEmpty(reference.Path)) {
 				return true;
 			}
-			return objectColumns(this) is { } columns && !columns.Has(FirstSegment(reference.Path));
+			string first = FirstSegment(reference.Path);
+			// A backward reference ([Activity:UsrTradeRequest].Id) is an aggregated column a user added, such as
+			// "Number of activities"; the browser builds it from that path, so it is not judged by the object's columns.
+			if (first.StartsWith('[')) {
+				return false;
+			}
+			return objectColumns(this) is { } columns && !columns.Has(first);
 		}
 
 		private static string FirstSegment(string path) {
