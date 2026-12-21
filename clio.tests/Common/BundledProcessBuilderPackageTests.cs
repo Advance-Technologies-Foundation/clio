@@ -1026,6 +1026,29 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
+	[Description("APD-21126: create-business-process reads a refusal ending 'nothing was left behind.' as proof that "
+		+ "nothing was applied. The bundled builder says it in one place only, DescribeRollback's answer when the site "
+		+ "check found no process, so the sentence is said after that check and never as a promise before it.")]
+	public void BundledArchive_ShouldSayNothingWasLeftBehind_OnlyWhenItsSiteCheckFoundNoProcess() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+		const string tail = "\"nothing was left behind.\"";
+
+		// Act
+		int said = CountUncommentedOccurrences(archive, tail);
+		int caseNone = archive.IndexOf("case LeftoverKind.None:", StringComparison.Ordinal);
+		int answer = archive.IndexOf("return " + tail + ";", StringComparison.Ordinal);
+
+		// Assert
+		said.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
+		caseNone.Should().BeGreaterThan(-1, because: "the sentence answers the site check's 'no process' outcome");
+		answer.Should().BeGreaterThan(caseNone, because: "the sentence is that outcome's answer");
+		int afterLabel = caseNone + "case LeftoverKind.None:".Length;
+		archive.Substring(afterLabel, answer - afterLabel).Should().NotContain("case ",
+			because: "no other outcome shares that answer");
+	}
+
+	[Test]
 	[Description("An archive that meets the create-dynamic-case floor must carry the BuildCase operation: a version number alone let a higher cut without the operation pass every gate, and the install remedy would then reinstall the same package.")]
 	public void BundledArchive_ShouldCarryBuildCase_WhenItMeetsTheCaseFloor() {
 		// Arrange

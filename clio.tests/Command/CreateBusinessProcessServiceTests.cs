@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -178,6 +179,80 @@ public sealed class CreateBusinessProcessServiceTests {
 		act.Should().Throw<InvalidOperationException>().WithMessage("No rights to the package*");
 		capture.LastProvesNothingApplied.Should().BeFalse(
 			because: "the application wrote that envelope, so it may have saved part of the process first");
+	}
+
+	private const string ExpandedConditionRefusal =
+		"The condition on the flow from 'ReadTradeRequest' to 'RestoreCarDetails', after expanding its parameter names "
+		+ "is 2244 characters long, over the 2048 allowed for stored process text. Nothing was left behind.";
+
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"" + ExpandedConditionRefusal + "\"}}",
+		true, true, TestName = "BuildProcess_ShouldProveNotCreated_WhenTheBuilderFoundNothingLeftBehind")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Saving process 'UsrP' failed without a "
+		+ "platform error; nothing was left behind.\"}}",
+		true, true, TestName = "BuildProcess_ShouldProveNotCreated_WhenTheTailFollowsASemicolon")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
+		+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX'. Nothing was saved.\"}}",
+		true, true, TestName = "BuildProcess_ShouldProveNotCreated_WhenTheBuilderAsksForSignalThrowConsent")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"" + ExpandedConditionRefusal + "\"}}",
+		false, false, TestName = "BuildProcess_ShouldNotProveNothingLeftBehind_WhenTheCaptureIsNotDeclared")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Saving process 'UsrP' failed without a "
+		+ "platform error; the draft has been rolled back.\"}}",
+		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheBuilderOnlySaysTheDraftWasRolledBack")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"schemaUId\":\"5c58c4c4-134b-4744-9c67-96d9c69c9d55\","
+		+ "\"errorMessage\":\"Tracing failed. Nothing was left behind.\"}}",
+		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheAnswerNamesASavedSchema")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was left behind. Then it failed.\"}}",
+		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheSentenceIsNotTheTail")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Package 'Custom' was not found.\"}}",
+		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheAnswerSaysNothingOfWhatIsLeft")]
+	[Description("APD-21126 (D&M rehearsal PB-32/PB-33): CrtProcessBuilder ends a refusal with 'nothing was left behind.' "
+		+ "only after it checked the site for the process, and refuses for signal-throw consent before any save; such "
+		+ "an answer to the declared sole write proves nothing was applied. 'The draft has been rolled back' does not: "
+		+ "a CrtProcessBuilder before ENG-94374 said it before the rollback ran.")]
+	public void BuildProcess_ShouldProveNothingApplied_OnlyWhenTheBuilderSaysItLeftNothing(string body, bool declared,
+		bool proves) {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200, body));
+		CreateBusinessProcessService service = CreateService(client, out _);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: declared);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>(because: "the build failed");
+		capture.Last.Should().NotBeNull(because: "the refusal is the site's answer");
+		capture.LastProvesNothingApplied.Should().Be(proves);
+		capture.LastDiagnostic.SideEffect.Should().Be(proves ? "none" : "unknown");
+		if (proves) {
+			capture.LastDiagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ApplicationLeftNothingAdvice,
+				because: "the refusal was the application's, not a refusal without processing");
+		}
+	}
+
+	[Test]
+	[Description("APD-21126: an answer clio got only after sending the build again proves nothing, whatever it says.")]
+	public void BuildProcess_ShouldNotProveNothingLeftBehind_WhenClioSentTheBuildAgain() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"" + ExpandedConditionRefusal + "\"}}")
+				{ Resent = true });
+		CreateBusinessProcessService service = CreateService(client, out _);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>();
+		capture.LastProvesNothingApplied.Should().BeFalse(
+			because: "the first send may have created the process before the second was refused");
 	}
 
 	[Test]
@@ -534,4 +609,29 @@ public sealed class CreateBusinessProcessServiceTests {
 			.And.EndWith("(errorCode: signal-throw-confirmation-required)",
 				because: "the code names the refusal as a question for the user");
 	}
+
+	[Test]
+	[Description("APD-21134: a build the platform refused for DayOfWeek carries the remedy, and the builder's own last sentence still decides whether nothing was applied.")]
+	public void BuildProcess_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		string refusal = ProcessFormulaRefusalTests.DayOfWeekRefusal + ". Nothing was left behind.";
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient, IStatusPreservingApplicationClient>();
+		((IStatusPreservingApplicationClient)client)
+			.SendKeepingStatus(default, default, default, default, default, default, default)
+			.ReturnsForAnyArgs(new SiteHttpResponse(200,
+				"{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":" + JsonSerializer.Serialize(refusal) + "}}"));
+		CreateBusinessProcessService service = CreateService(client, out _);
+		using SiteResponseCapture.Scope capture = SiteResponseCapture.Begin(soleWriteCall: true);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(refusal);
+		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+		capture.LastProvesNothingApplied.Should().BeTrue(
+			because: "the remedy is clio's text; the builder's answer still ends with its own left-nothing sentence");
+	}
+
 }

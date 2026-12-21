@@ -19,7 +19,7 @@ public sealed class BusinessRuleBatchResponseWarningsTests {
 			["inverse-redundant — rule 'Hide input' only undoes 'Show input'"]);
 
 		// Act
-		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From([item]));
+		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From([item], "create", "UsrOrder"));
 
 		// Assert
 		json.Should().Contain("\"warnings\":[\"inverse-redundant",
@@ -33,7 +33,7 @@ public sealed class BusinessRuleBatchResponseWarningsTests {
 		BusinessRuleBatchItemResult item = new("Show input", true, "BusinessRule_1", null);
 
 		// Act
-		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From([item]));
+		string json = JsonSerializer.Serialize(BusinessRuleBatchResponse.From([item], "create", "UsrOrder"));
 
 		// Assert
 		json.Should().NotContain("warnings", because: "the field is additive and absent when empty");
