@@ -152,7 +152,8 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 				NetCoreServiceEnabled: false,
 				NetFrameworkServiceEnabled: true,
 				NetFrameworkUiMarkerEnabled: true,
-				ShellPageHtml: StubShellPage),
+				ShellPageHtml: StubShellPage,
+				FormPageSchemaName: "Orders_FormPage"),
 			async (session, environmentName, _, clioHome, cancellationToken) => {
 				// Act
 				await using WorkerSpawnObserver workers = WorkerSpawnObserver.Start(clioHome);
@@ -216,7 +217,8 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 				NetCoreHealthEnabled: false,
 				NetFrameworkHealthEnabled: true,
 				NetCoreServiceEnabled: false,
-				NetFrameworkServiceEnabled: true),
+				NetFrameworkServiceEnabled: true,
+				FormPageSchemaName: "Orders_FormPage"),
 			async (session, environmentName, _, clioHome, cancellationToken) => {
 				// Act
 				await using WorkerSpawnObserver workers = WorkerSpawnObserver.Start(clioHome);
@@ -262,7 +264,8 @@ public sealed class PageSmokeToolE2ETests : McpContractFixtureBase {
 				NetCoreServiceEnabled: false,
 				NetFrameworkServiceEnabled: true,
 				NetFrameworkUiMarkerEnabled: true,
-				ShellPageHtml: StubShellPage),
+				ShellPageHtml: StubShellPage,
+				FormPageSchemaName: "Orders_FormPage"),
 			async (session, environmentName, _, clioHome, cancellationToken) => {
 				// Act
 				Dictionary<string, object?> args = new() { ["environment-name"] = environmentName, ["page"] = "Orders_FormPage" };
