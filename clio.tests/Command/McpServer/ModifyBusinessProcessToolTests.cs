@@ -1214,7 +1214,7 @@ public class ModifyBusinessProcessToolTests {
 		result.SiteResponse.Should().NotBeNull(because: "the refusal is the site's own answer");
 		result.Diagnostic.SideEffect.Should().Be("none",
 			because: "the server asked before saving and the call sends no other write");
-		result.Diagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.RefusedBeforeWriteAdvice,
+		result.Diagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
 			because: "the next step is the user's answer, not a fix of the request's shape");
 	}
 
@@ -1225,8 +1225,9 @@ public class ModifyBusinessProcessToolTests {
 		}
 
 		public override int Execute(ModifyBusinessProcessOptions options) {
-			SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200,
-				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1);
+			SiteResponseCapture.RecordRefusalThatLeftNothing(new SiteHttpResponse(200,
+				"{\"ModifyProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1,
+				DataWriteDiagnostic.ConfirmationRequiredAdvice);
 			return 1;
 		}
 	}

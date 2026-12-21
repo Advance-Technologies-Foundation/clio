@@ -18,7 +18,9 @@ date: 2026-12-21
 the operations are applied to the in-memory schema and before the save (`ProcessBuildHandler`,
 `ProcessModifyHandler`, `ProcessVersionSaveHandler`). Nothing is persisted when either is answered, and the answer
 names no saved schema. clio therefore records such an answer through
-`SiteResponseCapture.RecordRefusalBeforeWrite`, and the three process write tools report `side-effect: none`. No
+`SiteResponseCapture.RecordRefusalThatLeftNothing` with `DataWriteDiagnostic.ConfirmationRequiredAdvice` (the
+same capture call `create-business-process` uses for a "nothing was left behind." / "nothing was saved." tail,
+with the left-nothing advice), and the three process write tools report `side-effect: none`. No
 other process refusal carries an `errorCode` today, so every other refusal stays `unknown` (create) or carries no
 `site-response` (modify, as-new-version).
 

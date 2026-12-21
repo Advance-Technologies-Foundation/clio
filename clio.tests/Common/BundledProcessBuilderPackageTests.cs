@@ -1027,6 +1027,35 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
+	[Description("APD-21126: create-business-process reads a refusal ending 'nothing was left behind.' or 'nothing was "
+		+ "saved.' as proof that nothing was applied. The bundled builder says them in one place only, DescribeRollback's "
+		+ "answer when the site check found no process (the first after a save attempt, the second before one), so each "
+		+ "sentence is said after that check and never as a promise before it.")]
+	public void BundledArchive_ShouldSayNothingWasLeftBehind_OnlyWhenItsSiteCheckFoundNoProcess() {
+		// Arrange
+		string archive = ReadBundledArchiveAsText();
+		const string leftBehind = "\"nothing was left behind.\"";
+		const string notSaved = "\"nothing was saved.\"";
+		const string answerLine = "return saveAttempted ? " + leftBehind + " : " + notSaved + ";";
+
+		// Act
+		int saidLeftBehind = CountUncommentedOccurrences(archive, leftBehind);
+		int saidNotSaved = CountUncommentedOccurrences(archive, notSaved);
+		int caseNone = archive.IndexOf("case LeftoverKind.None:", StringComparison.Ordinal);
+		int answer = archive.IndexOf(answerLine, StringComparison.Ordinal);
+
+		// Assert
+		saidLeftBehind.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
+		saidNotSaved.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
+		caseNone.Should().BeGreaterThan(-1, because: "the sentences answer the site check's 'no process' outcome");
+		answer.Should().BeGreaterThan(caseNone,
+			because: "both sentences are that outcome's answer, chosen only by whether the save was attempted");
+		int afterLabel = caseNone + "case LeftoverKind.None:".Length;
+		archive.Substring(afterLabel, answer - afterLabel).Should().NotContain("case ",
+			because: "no other outcome shares that answer");
+	}
+
+	[Test]
 	[Description("An archive that meets the create-dynamic-case floor must carry the BuildCase operation: a version number alone let a higher cut without the operation pass every gate, and the install remedy would then reinstall the same package.")]
 	public void BundledArchive_ShouldCarryBuildCase_WhenItMeetsTheCaseFloor() {
 		// Arrange

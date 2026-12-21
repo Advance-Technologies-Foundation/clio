@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Clio.Command;
 using Clio.Command.ProcessModel;
 using Clio.Common;
+using Clio.Tests.Command.ProcessModel;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
@@ -486,5 +487,32 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		capture.LastProvesNothingApplied.Should().BeFalse(
 			because: "a result that says a version exists must not sit beside side-effect none");
 		capture.Last.Should().BeNull(because: "a refusal that names a version is not read as a pre-save question");
+	}
+
+	[Test]
+	[Description("APD-21134: a version save the platform refused for DayOfWeek carries the comparisons that work.")]
+	public void ModifyAsNewVersion_ShouldAddTheFormulaRemedy_WhenTheEngineDoesNotKnowAName() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(VersionUrl, Arg.Any<string>()).Returns(
+			"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":"
+			+ JsonSerializer.Serialize(ProcessFormulaRefusalTests.DayOfWeekRefusal)
+			+ ",\"failedOperationIndex\":2,\"appliedOperations\":2}}");
+		ModifyProcessAsNewVersionService service = CreateService(client);
+
+		// Act
+		Action act = () => service.ModifyAsNewVersion(Env,
+			new ModifyProcessAsNewVersionRequest("UsrProc", null, null, Operations));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Should().StartWith(ProcessFormulaRefusalTests.DayOfWeekRefusal);
+		message.Should().Contain(ProcessFormulaRefusal.DayOfWeekRemedy);
+		message.Should().EndWith(ProcessFormulaRefusal.UsableNamesSentence, because: "the remedy comes last");
+		message[ProcessFormulaRefusalTests.DayOfWeekRefusal.Length..message.IndexOf(
+				ProcessFormulaRefusal.DayOfWeekRemedy, StringComparison.Ordinal)].Should()
+			.Contain("The operation at index 2 is the one that refused.")
+			.And.Contain("2 operation(s) had run on an in-memory copy of the process before the refusal; that copy was discarded, so nothing was saved and no version exists.",
+				because: "what the refusal says about the write stays next to the platform's verdict");
 	}
 }

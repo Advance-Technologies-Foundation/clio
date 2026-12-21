@@ -164,6 +164,35 @@ public sealed class SiteResponseCaptureTests {
 			because: "a second Dispose must not reset a capture opened after the first one");
 	}
 
+	[TestCase(1, true, false, false, true, TestName = "RecordRefusalThatLeftNothing_ShouldProve_WhenDeclaredAndSentOnce")]
+	[TestCase(1, false, false, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[TestCase(2, true, false, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheWriteMayHaveBeenSentAgain")]
+	[TestCase(1, true, true, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenClioResentTheWrite")]
+	[TestCase(1, true, false, true, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheAnswerFollowedARedirect")]
+	[Description("APD-21126: the application's statement that the call left nothing proves it only for the declared sole "
+		+ "write sent once, and its diagnostic says the application refused, not that the request went unprocessed")]
+	public void RecordRefusalThatLeftNothing_ShouldProveNothingApplied_OnlyWhenTheAnswerIsToTheOneSend(int attempts,
+		bool declared, bool resent, bool redirected, bool proves) {
+		// Arrange
+		using SiteResponseCapture.Scope scope = SiteResponseCapture.Begin(soleWriteCall: declared);
+		SiteHttpResponse answer = new(200, "{\"BuildProcessResult\":{\"success\":false}}") {
+			Resent = resent, Redirected = redirected
+		};
+
+		// Act
+		SiteResponseCapture.RecordRefusalThatLeftNothing(answer, attempts);
+
+		// Assert
+		scope.Last.Should().NotBeNull(because: "the refusal is recorded either way");
+		scope.LastProvesNothingApplied.Should().Be(proves);
+		(SiteResponse response, DataWriteDiagnostic diagnostic) = scope.LastReport;
+		response.Should().BeSameAs(scope.Last, because: "the report reads the one refusal recorded");
+		diagnostic.SideEffect.Should().Be(proves ? "none" : "unknown");
+		diagnostic.RetryAdvice.Should().Be(proves
+			? DataWriteDiagnostic.ApplicationLeftNothingAdvice
+			: DataWriteDiagnostic.SiteRefusalUnknownAdvice);
+	}
+
 	[Test]
 	[Description("Two concurrent flows never see each other's refusal")]
 	public async Task RecordRefusal_ShouldStayInItsOwnFlow_WhenTwoCallsRunConcurrently() {
@@ -187,59 +216,23 @@ public sealed class SiteResponseCaptureTests {
 		results[1].Status.Should().Be(503);
 	}
 
-	[TestCase(200, 1, true, false, false, true, TestName = "RecordRefusalBeforeWrite_ShouldProve_WhenDeclaredSentOnceAndAnswered")]
-	[TestCase(200, 1, false, false, false, false, TestName = "RecordRefusalBeforeWrite_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
-	[TestCase(200, 2, true, false, false, false, TestName = "RecordRefusalBeforeWrite_ShouldNotProve_WhenTheWriteMayHaveBeenSentAgain")]
-	[TestCase(200, 1, true, true, false, false, TestName = "RecordRefusalBeforeWrite_ShouldNotProve_WhenClioSentItAgain")]
-	[TestCase(200, 1, true, false, true, false, TestName = "RecordRefusalBeforeWrite_ShouldNotProve_WhenTheAnswerFollowedARedirect")]
-	[TestCase(403, 1, true, false, false, false, TestName = "RecordRefusalBeforeWrite_ShouldNotProve_WhenTheStatusIsNot2xx")]
-	[Description("An application refusal before the write proves nothing was applied only with the declaration, one attempt, a 2xx answer to the request sent, and no re-send")]
-	public void RecordRefusalBeforeWrite_ShouldProveNothingApplied_OnlyWhenAllConditionsHold(int status, int attempts,
-		bool declared, bool resent, bool redirected, bool proves) {
+	[TestCase(true, true, TestName = "RecordRefusalThatLeftNothing_ShouldCarryTheGivenAdvice_WhenItProves")]
+	[TestCase(false, false, TestName = "RecordRefusalThatLeftNothing_ShouldAdviseReadingBack_WhenItDoesNotProve")]
+	[Description("A refusal that left nothing carries the advice its caller gives, such as asking the user a confirmation question, only when it proves nothing was applied")]
+	public void RecordRefusalThatLeftNothing_ShouldCarryTheGivenAdvice_OnlyWhenItProves(bool declared, bool proves) {
 		// Arrange
 		using SiteResponseCapture.Scope scope = SiteResponseCapture.Begin(soleWriteCall: declared);
-		SiteHttpResponse answer = new(status, "{\"Result\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}") {
-			Resent = resent, Redirected = redirected
-		};
+		SiteHttpResponse answer = new(200, "{\"Result\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}");
 
 		// Act
-		SiteResponseCapture.RecordRefusalBeforeWrite(answer, attempts);
+		SiteResponseCapture.RecordRefusalThatLeftNothing(answer, 1, DataWriteDiagnostic.ConfirmationRequiredAdvice);
 
 		// Assert
-		scope.Last.Status.Should().Be(status, because: "the answer is recorded either way");
 		scope.LastProvesNothingApplied.Should().Be(proves,
-			because: "only an answer to the one write sent once can speak for the whole call");
-		scope.LastDiagnostic.SideEffect.Should().Be(proves ? "none" : "unknown",
-			because: "the diagnostic says what the recorded answer proves");
+			because: "only the declared sole write sent once can speak for the whole call");
 		scope.LastDiagnostic.RetryAdvice.Should().Be(proves
-				? DataWriteDiagnostic.RefusedBeforeWriteAdvice
+				? DataWriteDiagnostic.ConfirmationRequiredAdvice
 				: DataWriteDiagnostic.SiteRefusalUnknownAdvice,
-			because: "a refusal before the write asks for what its message says, not for a fix of the request's shape");
-	}
-
-	[Test]
-	[Description("An application refusal before the write records nothing outside a capture: the CLI path reports no site response")]
-	public void RecordRefusalBeforeWrite_ShouldRecordNothing_WhenNoCaptureIsOpen() {
-		// Act
-		SiteResponse recorded = SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200, "{}"), 1);
-
-		// Assert
-		recorded.Should().BeNull(because: "there is no tool call to report it on");
-	}
-
-	[Test]
-	[Description("The refusal and its diagnostic are read together, so both belong to the last refusal recorded")]
-	public void LastRefusalWithDiagnostic_ShouldDescribeTheLastRefusal() {
-		// Arrange
-		using SiteResponseCapture.Scope scope = SiteResponseCapture.Begin(soleWriteCall: true);
-		SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200, "{}"), 1);
-
-		// Act
-		SiteResponseCapture.RecordRefusal(Refusal);
-		(SiteResponse response, DataWriteDiagnostic diagnostic) = scope.LastRefusalWithDiagnostic;
-
-		// Assert
-		response.Status.Should().Be(500, because: "the last refusal wins");
-		diagnostic.SideEffect.Should().Be("unknown", because: "the later refusal proves nothing");
+			because: "a confirmation question asks for the user's yes, not for a fix of the request");
 	}
 }

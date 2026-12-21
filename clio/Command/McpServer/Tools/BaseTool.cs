@@ -166,7 +166,7 @@ public abstract class BaseTool<T>(
 	// and beside it whether that answer proves the call applied nothing; a result the tool already gave a site
 	// response (a batch item, a per-call write) keeps its own.
 	private static TResponse WithSiteResponse<TResponse>(TResponse response, SiteResponseCapture.Scope recorded) {
-		(SiteResponse siteResponse, DataWriteDiagnostic diagnostic) = recorded.LastRefusalWithDiagnostic;
+		(SiteResponse siteResponse, DataWriteDiagnostic diagnostic) = recorded.LastReport;
 		if (siteResponse is not null
 			&& response is ISiteResponseCarrier { ReportsFailure: true, SiteResponse: null } carrier) {
 			carrier.SiteResponse = siteResponse;
@@ -576,7 +576,7 @@ public abstract class BaseTool<T>(
 			int exitCode = command.Execute(options);
 			// The diagnostic beside a recorded site response: its side effect is none only when the refusal proves
 			// the call applied nothing. No site response, no diagnostic.
-			(SiteResponse Response, DataWriteDiagnostic Diagnostic) refusal = siteResponses.LastRefusalWithDiagnostic;
+			(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = siteResponses.LastReport;
 			IReadOnlyList<LogMessage> flushedMessages = McpPassthroughRedaction.SanitizeAndRedact(
 				logger.FlushAndSnapshotMessages(clearMessages: true), tenantKey);
 			CommandExecutionResult executionResult = new(
@@ -586,8 +586,8 @@ public abstract class BaseTool<T>(
 				CorrelationId: correlationId) {
 				// Only a failed call reports what the site answered; a refusal the command recovered from is
 				// not the outcome of a call that succeeded.
-				SiteResponse = exitCode == 0 ? null : refusal.Response,
-				Diagnostic = exitCode == 0 ? null : refusal.Diagnostic
+				SiteResponse = exitCode == 0 ? null : refusal,
+				Diagnostic = exitCode == 0 ? null : refusalDiagnostic
 			};
 			return (executionResult, flushedMessages, correlationId);
 		}
@@ -596,10 +596,10 @@ public abstract class BaseTool<T>(
 				logger.FlushAndSnapshotMessages(clearMessages: true), tenantKey)];
 			// FR-11 (ENG-93208): scrub the exception chain ONLY on a passthrough request (same tenant-key
 			// signal RedactForPassthrough uses). The trusted stdio / -e path keeps full-fidelity -1 text.
-			(SiteResponse Response, DataWriteDiagnostic Diagnostic) refusal = siteResponses.LastRefusalWithDiagnostic;
+			(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = siteResponses.LastReport;
 			CommandExecutionResult executionResult = CommandExecutionResult.FromException(
 				e, priorLogs, correlationId, redactSensitive: McpPassthroughRedaction.IsPassthroughKey(tenantKey))
-				with { SiteResponse = refusal.Response, Diagnostic = refusal.Diagnostic };
+				with { SiteResponse = refusal, Diagnostic = refusalDiagnostic };
 			return (executionResult, priorLogs, correlationId);
 		}
 		finally {

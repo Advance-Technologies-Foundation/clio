@@ -412,8 +412,9 @@ public class ModifyProcessAsNewVersionToolTests {
 		}
 
 		public override int Execute(ModifyProcessAsNewVersionOptions options) {
-			SiteResponseCapture.RecordRefusalBeforeWrite(new SiteHttpResponse(200,
-				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1);
+			SiteResponseCapture.RecordRefusalThatLeftNothing(new SiteHttpResponse(200,
+				"{\"ModifyProcessAsNewVersionResult\":{\"success\":false,\"errorMessage\":\"Nothing was saved.\"}}"), 1,
+				DataWriteDiagnostic.ConfirmationRequiredAdvice);
 			return 1;
 		}
 	}

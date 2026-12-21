@@ -496,17 +496,57 @@ public sealed class CreateBusinessProcessService(
 		try {
 			return ReadBuildProcessAnswer(answer.Body);
 		}
-		catch (ProcessWriteRefusedBeforeWriteException) {
-			// The server answered that it refused before saving anything (a question for the user), so this answer
-			// can prove the call applied nothing; RecordRefusalBeforeWrite checks the rest.
-			SiteResponseCapture.RecordRefusalBeforeWrite(answer, BuildProcessAttempts);
-			throw;
-		}
-		catch (InvalidOperationException) {
+		catch (InvalidOperationException exception) {
 			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
-			SiteResponseCapture.RecordRefusal(answer);
+			if (exception is BuildProcessRefusedException { SaysNothingWasLeft: true } refused) {
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, BuildProcessAttempts,
+					refused.AsksForConfirmation
+						? DataWriteDiagnostic.ConfirmationRequiredAdvice
+						: DataWriteDiagnostic.ApplicationLeftNothingAdvice);
+			} else {
+				SiteResponseCapture.RecordRefusal(answer);
+			}
 			throw;
 		}
+	}
+
+	// CrtProcessBuilder's DescribeRollback ends a failed build with one of these tails when it asked the in-memory
+	// schema manager for the process after the failure and found none (ClassifyLeftover None,
+	// FindRegisteredSchemaUId over Manager.GetItems()): "nothing was left behind." after a save attempt, and from
+	// 1.6.6.287 "nothing was saved." when the failure came before the save was attempted. Each is said only after
+	// that check, so it is the application's statement that the call left nothing behind. After a save that was
+	// sent and threw, that scan is weaker than a database read (APD-21147). Matched case-insensitively at the very
+	// end: JoinSentences capitalises the tail after a full stop and keeps it lower-case after ';' or ':'.
+	private const string NothingLeftBehindTail = "nothing was left behind.";
+	private const string NothingSavedTail = "nothing was saved.";
+
+	/// <summary>
+	/// Whether a failed BuildProcess answer is the application's own statement that the call left nothing on the
+	/// site (APD-21126): a confirmation gate refused before any save (errorCode signal-throw-confirmation-required
+	/// or running-instances-confirmation-required), or the builder asked its in-memory schema manager after the
+	/// failure and found nothing.
+	/// "The draft has been rolled back" does not count: a CrtProcessBuilder before ENG-94374 said it before the
+	/// rollback ran, and clio cannot tell which builder the site runs. An answer that names a schema came after a
+	/// save, so it never counts.
+	/// </summary>
+	private static bool LeftNothing(BuildProcessResultDto result) {
+		if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
+			return true;
+		}
+		string message = result.ErrorMessage?.TrimEnd();
+		return string.IsNullOrWhiteSpace(result.SchemaUId) && message is not null
+			&& (message.EndsWith(NothingLeftBehindTail, StringComparison.OrdinalIgnoreCase)
+				|| message.EndsWith(NothingSavedTail, StringComparison.OrdinalIgnoreCase));
+	}
+
+	/// <summary>
+	/// A BuildProcess answer that refused the build, with whether it says the call left nothing and whether the
+	/// refusal is a question for the user.
+	/// </summary>
+	private sealed class BuildProcessRefusedException(string message, bool leftNothing, bool asksForConfirmation)
+		: InvalidOperationException(message) {
+		public bool SaysNothingWasLeft { get; } = leftNothing;
+		public bool AsksForConfirmation { get; } = asksForConfirmation;
 	}
 
 	// BuildProcess is sent once and never retried: a retry after a timeout could create the process twice.
@@ -552,11 +592,12 @@ public sealed class CreateBusinessProcessService(
 			string warnings = !string.IsNullOrWhiteSpace(result.SchemaUId) && result.Warnings is { Count: > 0 }
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
-			string message = ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.",
-				result.ErrorCode) + warnings;
-			throw ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)
-				? new ProcessWriteRefusedBeforeWriteException(message)
-				: new InvalidOperationException(message);
+			throw new BuildProcessRefusedException(
+				ProcessFormulaRefusal.WithRemedy(
+					ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode))
+				+ warnings,
+				LeftNothing(result),
+				ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId));
 		}
 
 		return new CreateBusinessProcessResult(result.SchemaName, result.SchemaUId, result.Warnings);

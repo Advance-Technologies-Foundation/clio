@@ -408,7 +408,8 @@ public sealed class ModifyBusinessProcessService(
 		if (!result.Success) {
 			if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
 				// A question for the user, asked before the save: the tool reports it as applying nothing.
-				SiteResponseCapture.RecordRefusalBeforeWrite(answer, ModifyProcessAttempts);
+				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, ModifyProcessAttempts,
+					DataWriteDiagnostic.ConfirmationRequiredAdvice);
 			}
 			throw new InvalidOperationException(BuildFailureMessage(result));
 		}
@@ -445,7 +446,8 @@ public sealed class ModifyBusinessProcessService(
 		if (saved && result.Warnings is { Count: > 0 }) {
 			message += " " + string.Join(" ", result.Warnings);
 		}
-		return message;
+		// Last, so the index and the layout question stay next to the platform's verdict (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {
