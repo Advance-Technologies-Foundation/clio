@@ -63,7 +63,9 @@ public sealed class PlaceSectionInWorkplaceTool(ILogger logger, IToolCommandReso
 				 Creates the workplace (SysWorkplace, matched by workplace-name and client-type) or reuses it,
 				 moves the section's `My applications` placement into it (remove-from-my-applications, default true;
 				 otherwise adds a placement; a move no role would see is refused, so pass roles), grants each role
-				 (SysAdminUnitInWorkplace), and ships every row as a data binding of package-name so it transfers
+				 (SysAdminUnitInWorkplace; a role bound only in packages that package-name does not depend on is
+				 refused before any write, naming add-package-dependency), and ships every row as a data binding of
+				 package-name so it transfers
 				 with the package. Idempotent: a re-run changes nothing. Never deletes a row. After a move, once
 				 package-name places nothing in `My applications`, its bindings to that workplace and its role
 				 grants leave the package (the rows stay); source-bindings names each, dropped or kept, and why.

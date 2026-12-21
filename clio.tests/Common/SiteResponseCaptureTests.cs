@@ -164,6 +164,35 @@ public sealed class SiteResponseCaptureTests {
 			because: "a second Dispose must not reset a capture opened after the first one");
 	}
 
+	[TestCase(1, true, false, false, true, TestName = "RecordRefusalThatLeftNothing_ShouldProve_WhenDeclaredAndSentOnce")]
+	[TestCase(1, false, false, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheCaptureIsNotDeclared")]
+	[TestCase(2, true, false, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheWriteMayHaveBeenSentAgain")]
+	[TestCase(1, true, true, false, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenClioResentTheWrite")]
+	[TestCase(1, true, false, true, false, TestName = "RecordRefusalThatLeftNothing_ShouldNotProve_WhenTheAnswerFollowedARedirect")]
+	[Description("APD-21126: the application's statement that the call left nothing proves it only for the declared sole "
+		+ "write sent once, and its diagnostic says the application refused, not that the request went unprocessed")]
+	public void RecordRefusalThatLeftNothing_ShouldProveNothingApplied_OnlyWhenTheAnswerIsToTheOneSend(int attempts,
+		bool declared, bool resent, bool redirected, bool proves) {
+		// Arrange
+		using SiteResponseCapture.Scope scope = SiteResponseCapture.Begin(soleWriteCall: declared);
+		SiteHttpResponse answer = new(200, "{\"BuildProcessResult\":{\"success\":false}}") {
+			Resent = resent, Redirected = redirected
+		};
+
+		// Act
+		SiteResponseCapture.RecordRefusalThatLeftNothing(answer, attempts);
+
+		// Assert
+		scope.Last.Should().NotBeNull(because: "the refusal is recorded either way");
+		scope.LastProvesNothingApplied.Should().Be(proves);
+		(SiteResponse response, DataWriteDiagnostic diagnostic) = scope.LastReport;
+		response.Should().BeSameAs(scope.Last, because: "the report reads the one refusal recorded");
+		diagnostic.SideEffect.Should().Be(proves ? "none" : "unknown");
+		diagnostic.RetryAdvice.Should().Be(proves
+			? DataWriteDiagnostic.ApplicationLeftNothingAdvice
+			: DataWriteDiagnostic.SiteRefusalUnknownAdvice);
+	}
+
 	[Test]
 	[Description("Two concurrent flows never see each other's refusal")]
 	public async Task RecordRefusal_ShouldStayInItsOwnFlow_WhenTwoCallsRunConcurrently() {
