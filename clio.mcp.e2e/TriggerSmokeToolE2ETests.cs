@@ -191,8 +191,11 @@ public sealed class TriggerSmokeToolE2ETests : McpContractFixtureBase {
 				["environment-name"] = environmentName, ["process-name"] = rootCode, ["package-name"] = "Custom",
 				["operations"] = "[]"
 			});
-		string versionCode = $"{rootCode}Custom1";
-		saved.Should().Contain(versionCode, because: "the arrange needs the new version saved: " + saved);
+		// The platform composes the version's name (root + package + number, a prefix maybe prepended): read it back.
+		System.Text.RegularExpressions.Match created =
+			System.Text.RegularExpressions.Regex.Match(saved, @"Version \d+ '([^']+)' created");
+		created.Success.Should().BeTrue(because: "the arrange needs the new version saved: " + saved);
+		string versionCode = created.Groups[1].Value;
 		string activated = await ClioRunTextAsync(arrange, "set-active-business-process-version",
 			new Dictionary<string, object?> { ["environment-name"] = environmentName, ["version-name"] = versionCode });
 		activated.Should().Contain("is now the actual one", because: "the arrange needs the new version active: " + activated);
