@@ -1009,7 +1009,7 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			["environment-name"] = context.EnvironmentName,
 			["descriptor"] = BuildGatewayDescriptorWithCondition(processName, condition)
 		});
-		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.290");
+		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.292");
 
 		try {
 			// Assert
@@ -1019,17 +1019,8 @@ public sealed class CreateBusinessProcessToolE2ETests {
 			log.Should().Contain("after expanding its parameter names",
 				because: "the refusal says the limit applies to the expanded text, which the caller cannot see");
 			log.Should().Contain("Nothing was saved.",
-				because: "the length check runs in the build pipeline, before the save is attempted, and from "
-					+ "CrtProcessBuilder 1.6.6.287 the builder ends such a refusal so, after it checked the site for the "
-					+ "process");
-			ExpandedLengthRefusal refusal = EntitySchemaStructuredResultParser.Extract<ExpandedLengthRefusal>(callResult);
-			refusal.Diagnostic.Should().NotBeNull(
-				because: "a failed write tool result carries a diagnostic beside its site-response");
-			refusal.Diagnostic!.SideEffect.Should().Be("none",
-				because: "the builder refused the one write clio sent and said nothing was saved, so nothing was "
-					+ "applied; unknown would tell the author part of the change may be on the site");
-			refusal.Diagnostic.RetryAdvice.Should().Be(Clio.Common.DataWriteDiagnostic.ApplicationLeftNothingAdvice,
-				because: "the advice says the site checked and left nothing, not that it refused without processing");
+				because: "the length check runs in the build pipeline, before the save is attempted");
+			ShouldSayNothingWasApplied(callResult);
 			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
 				because: "the answer says nothing was applied, so the process must not exist");
 		} finally {
@@ -1038,7 +1029,51 @@ public sealed class CreateBusinessProcessToolE2ETests {
 		}
 	}
 
-	private sealed record ExpandedLengthRefusal(
+	[Test]
+	[Description("Over the real MCP path, a process name without the site's object prefix passes every check of the builder and is refused inside the platform's save. The builder then reads the database, finds no row of the process and answers failed-rolled-back, so clio reports nothing applied (diagnostic side-effect none).")]
+	[AllureTag(ToolName)]
+	[AllureName("create-business-process reports a save the platform refused as nothing applied")]
+	public async Task CreateBusinessProcess_Should_ReportASaveThePlatformRefused_AsNothingApplied() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireReachableEnvironment: true);
+		string processName = $"ClioBpRefusedSaveE2e{Guid.NewGuid():N}";
+
+		// Act
+		CallToolResult callResult = await CallToolAsync(context, new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName,
+			["descriptor"] = BuildDescriptor(processName)
+		});
+		IgnoreWhenProcessBuilderIsBehind(ToolText(callResult), "1.6.6.292");
+
+		try {
+			if (LogText(callResult).Contains($"Process '{processName}' created", StringComparison.Ordinal)) {
+				Assert.Ignore($"'{context.EnvironmentName}' has no SchemaNamePrefix, so its save refuses no name.");
+			}
+
+			// Assert
+			ShouldBeRefused(callResult, "the platform saves no object whose code lacks the site's prefix");
+			LogText(callResult).Should().Contain("must start with",
+				because: "the refusal is the platform's own, raised inside the save");
+			ShouldSayNothingWasApplied(callResult);
+			JsonSerializer.Serialize(await DescribeAsync(context, processName)).Should().Contain("was not found",
+				because: "the answer says nothing was applied, so the process must not exist");
+		} finally {
+			await DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
+	}
+
+	private static void ShouldSayNothingWasApplied(CallToolResult callResult) {
+		RefusedBuild refusal = EntitySchemaStructuredResultParser.Extract<RefusedBuild>(callResult);
+		refusal.Diagnostic.Should().NotBeNull(
+			because: "a failed write tool result carries a diagnostic beside its site-response");
+		refusal.Diagnostic!.SideEffect.Should().Be("none",
+			because: "the builder refused the one write clio sent and its outcome says nothing is stored; unknown "
+				+ "would tell the author part of the change may be on the site");
+		refusal.Diagnostic.RetryAdvice.Should().Be(Clio.Common.DataWriteDiagnostic.ApplicationLeftNothingAdvice,
+			because: "the advice says the site checked and left nothing, not that it refused without processing");
+	}
+
+	private sealed record RefusedBuild(
 		[property: System.Text.Json.Serialization.JsonPropertyName("diagnostic")] RefusalDiagnostic? Diagnostic);
 
 	private sealed record RefusalDiagnostic(

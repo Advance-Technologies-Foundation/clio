@@ -1045,37 +1045,24 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("create-business-process reads a refusal ending 'nothing was left behind.' or 'nothing was "
-		+ "saved.' as proof that nothing was applied. The bundled builder says them in one place only, DescribeRollback's "
-		+ "answer when the site check found no process (the first after a save attempt, the second before one), so each "
-		+ "sentence is said after that check and never as a promise before it.")]
-	public void BundledArchive_ShouldSayNothingWasLeftBehind_OnlyWhenItsSiteCheckFoundNoProcess() {
+	[Description("create-business-process reads the 'outcome' of a failed build to say whether anything was applied. "
+		+ "The bundled builder must send that member and spell the two words clio takes as proof the way clio does: an "
+		+ "archive without either would turn every clean refusal into 'side-effect: unknown' with no other test failing.")]
+	public void BundledArchive_ShouldSendTheBuildOutcomeClioReads() {
 		// Arrange
 		string archive = ReadBundledArchiveAsText();
-		const string leftBehind = "\"nothing was left behind.\"";
-		const string notSaved = "\"nothing was saved.\"";
-		const string answerLine = "return saveAttempted ? " + leftBehind + " : " + notSaved + ";";
 
 		// Act
-		int saidLeftBehind = CountUncommentedOccurrences(archive, leftBehind);
-		int saidNotSaved = CountUncommentedOccurrences(archive, notSaved);
-		int endsNotSaved = CountUncommentedOccurrences(archive.ToLowerInvariant(), "nothing was saved.\"");
-		int caseNone = archive.IndexOf("case LeftoverKind.None:", StringComparison.Ordinal);
-		int answer = archive.IndexOf(answerLine, StringComparison.Ordinal);
+		bool sendsOutcome = DeclaresMemberOn(archive, "BuildProcessResponse", "outcome");
+		string[] refused = StringLiteralsOf(archive, "const string Refused =");
+		string[] rolledBack = StringLiteralsOf(archive, "const string FailedRolledBack =");
 
 		// Assert
-		saidLeftBehind.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
-		saidNotSaved.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
-		endsNotSaved.Should().Be(3,
-			because: "clio matches the tail in any case: besides the site check's answer, only two thrown messages end "
-				+ "with it, and DescribeRollback's sentence always follows a thrown message; a new literal ending with "
-				+ "it could end an answer after the save, so it has to be read before this count moves");
-		caseNone.Should().BeGreaterThan(-1, because: "the sentences answer the site check's 'no process' outcome");
-		answer.Should().BeGreaterThan(caseNone,
-			because: "both sentences are that outcome's answer, chosen only by whether the save was attempted");
-		int afterLabel = caseNone + "case LeftoverKind.None:".Length;
-		archive.Substring(afterLabel, answer - afterLabel).Should().NotContain("case ",
-			because: "no other outcome shares that answer");
+		sendsOutcome.Should().BeTrue(because: "clio takes nothing else in the answer as proof, the message included");
+		refused.Should().Equal([DynamicCaseOutcomes.Refused],
+			because: "clio compares the word exactly, so another spelling proves nothing");
+		rolledBack.Should().Equal([DynamicCaseOutcomes.FailedRolledBack],
+			because: "clio compares the word exactly, so another spelling proves nothing");
 	}
 
 	[Test]
