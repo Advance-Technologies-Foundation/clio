@@ -696,12 +696,11 @@ internal static class ToolContractCatalog {
 		"Beside every site-response: the same object as the odata tools' diagnostic (operation, entity and message "
 		+ "null here). side-effect is none only when clio proves nothing was applied: the tool sends one write per "
 		+ "call, it went out once and was not re-sent or redirected, and the site refused it for the request's "
-		+ "shape - HTTP 405, 413, 414 or 415 with an empty, page or plain-text body. A 401 or 403 never proves it: "
-		+ "the HTTP client re-sends after a 401 without showing the first answer, and a gateway can answer 403 after "
-		+ "the write ran. Tools that can prove it: update-page, create-page, sync-pages per page, "
-		+ "create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, the "
-		+ "restart tools included (they send with up to 3 attempts): read back before retrying. retry-advice says "
-		+ "what to do next.";
+		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text) or, in create-business-process, said "
+		+ "it left nothing behind. A 401 or 403 never proves it: the HTTP client re-sends after a 401 unseen, and a "
+		+ "gateway can answer 403 after the write. Tools that prove it: update-page, create-page, sync-pages "
+		+ "per page, create-business-process, delete-data-binding-db and compile-creatio. Everything else is unknown, "
+		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
 	private const string ExampleAccountSchemaName = "Account";
@@ -8075,7 +8074,7 @@ internal static class ToolContractCatalog {
 		+ "the element is read-only, required or hidden by default.";
 
 	private static ToolOutputContract BusinessRuleBatchOutput(string resultsDescription =
-		"Per-rule outcomes in input order; each item has name, success, ruleName, and error.",
+		"Per-rule outcomes in input order; each item has name, success, ruleName, error and, on a failed item, diagnostic (item-index, write-attempted, side-effect, retry-advice).",
 		string warningsDescription = "") {
 		return new ToolOutputContract(
 			"business-rule-batch-result",
@@ -8087,6 +8086,9 @@ internal static class ToolContractCatalog {
 			[
 				Field("succeeded", NumberType, "Number of items that succeeded."),
 				Field("failed", NumberType, "Number of items that failed."),
+				Field("unverified", NumberType, "Failed items the site may have kept, a subset of failed: sent in an "
+					+ "add-on save that failed (diagnostic side-effect unknown). Read the rules back before sending them "
+					+ "again. side-effect not-attempted: refused before the save, nothing changed."),
 				Field(ResultsFieldName, ArrayType, resultsDescription + warningsDescription),
 				Field(ErrorFieldName, StringType, "Request-level error that prevented the whole batch from running. Note: when the requested environment cannot be resolved (unknown/unreachable), the tool instead returns the standard command-execution envelope (exit-code 1 with execution-log-messages referencing the environment) rather than this batch shape.")
 			]);
