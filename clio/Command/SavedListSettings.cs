@@ -182,6 +182,8 @@ internal static class SavedListSettingsAnalyzer {
 
 	private const string SortingSuffix = "Sorting";
 
+	private const string AttributesKey = "attributes";
+
 	/// <summary>
 	/// Returns the report, or <see langword="null"/> when it would name nobody: the answer then has no
 	/// saved-list-settings field, as when nobody is affected.
@@ -275,28 +277,24 @@ internal static class SavedListSettingsAnalyzer {
 	// "attributes", re-rooted there).
 	private static List<JsonObject> SavedAttributes(JsonObject schema) {
 		List<JsonObject> parts = [];
-		if (Child(schema["viewModelConfig"], "attributes") is JsonObject attributes) {
+		if (Child(schema["viewModelConfig"], AttributesKey) is JsonObject attributes) {
 			parts.Add(attributes);
 		}
-		foreach (JsonObject operation in Objects(schema["viewModelConfigDiff"])) {
-			if (AttributesPart(operation) is { } part) {
-				parts.Add(part);
-			}
-		}
+		parts.AddRange(Objects(schema["viewModelConfigDiff"]).Where(IsAttributesMerge).Select(AttributesPart));
 		return parts;
 	}
 
+	// A merge of plain values whose path starts at "attributes" and names every level below it.
+	private static bool IsAttributesMerge(JsonObject operation) =>
+		operation["values"] is JsonObject && operation["path"] is JsonArray { Count: > 0 } path
+		&& Text(path[0]) == AttributesKey && path.Skip(1).All(segment => Text(segment) is not null);
+
+	// Wraps an attributes merge's values in the levels its path names below "attributes".
 	private static JsonObject AttributesPart(JsonObject operation) {
-		if (operation["values"] is not JsonObject values || operation["path"] is not JsonArray path
-			|| path.Count == 0 || Text(path[0]) != "attributes") {
-			return null;
-		}
-		JsonNode part = values.DeepClone();
+		var path = (JsonArray)operation["path"];
+		JsonNode part = operation["values"].DeepClone();
 		for (int index = path.Count - 1; index >= 1; index--) {
-			if (Text(path[index]) is not { } segment) {
-				return null;
-			}
-			part = new JsonObject { [segment] = part };
+			part = new JsonObject { [Text(path[index])] = part };
 		}
 		return (JsonObject)part;
 	}
@@ -343,7 +341,7 @@ internal static class SavedListSettingsAnalyzer {
 			? null
 			: attributeParts
 				.Select(attributes => Child(Child(Child(attributes[list.ItemsAttribute], "viewModelConfig"),
-					"attributes"), code) as JsonObject)
+					AttributesKey), code) as JsonObject)
 				.LastOrDefault(found => found is not null);
 		if (own is null) {
 			return new SavedReference(code, false, null, false);
@@ -524,7 +522,7 @@ internal static class SavedListSettingsAnalyzer {
 
 		internal static IReadOnlyDictionary<string, PageList> ReadAll(PageBundleInfo page) {
 			var lists = new Dictionary<string, PageList>(StringComparer.Ordinal);
-			JsonObject attributes = page?.ViewModelConfig?["attributes"] as JsonObject;
+			JsonObject attributes = page?.ViewModelConfig?[AttributesKey] as JsonObject;
 			JsonObject dataSources = page?.ModelConfig?["dataSources"] as JsonObject;
 			foreach (JsonObject element in Walk(page?.ViewConfig)) {
 				if (ReadList(element, attributes, dataSources) is { } list) {
@@ -543,7 +541,7 @@ internal static class SavedListSettingsAnalyzer {
 			}
 			string itemsAttribute = items[1..];
 			JsonObject itemAttributes =
-				Child(Child(attributes?[itemsAttribute], "viewModelConfig"), "attributes") as JsonObject;
+				Child(Child(attributes?[itemsAttribute], "viewModelConfig"), AttributesKey) as JsonObject;
 			string dataSourceName = Text(Child(Child(attributes?[itemsAttribute], "modelConfig"), "path"));
 			string entity = dataSourceName is null
 				? null
