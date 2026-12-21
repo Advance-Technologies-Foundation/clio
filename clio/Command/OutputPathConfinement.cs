@@ -465,10 +465,7 @@ internal static class OutputPathConfinement {
 		if (!OperatingSystem.IsWindows() || !HasReparsePointAttribute(fileSystem, path)) {
 			return false;
 		}
-		if (!WindowsConfinedFileAccess.TryGetReparseTag(path, out uint tag)) {
-			return true;
-		}
-		return tag is WindowsConfinedFileAccess.ReparseTagSymlink or WindowsConfinedFileAccess.ReparseTagMountPoint;
+		return !WindowsConfinedFileAccess.TryGetReparseTag(path, out uint tag) || WindowsConfinedFileAccess.IsLinkTag(tag);
 	}
 
 	private static bool HasReparsePointAttribute(IoFileSystem fileSystem, string path) {
