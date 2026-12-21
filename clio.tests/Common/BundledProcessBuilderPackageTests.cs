@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -157,6 +157,11 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.286 carries over 1.6.6.284 (APD-21231) is the display value of a formula mapping: it is stored
+	/// as the formula itself instead of being left unset, so a new process version no longer shows its parent's text
+	/// of the constant the formula replaced. 1.6.6.285, which stored an empty display value, reached only a test
+	/// stand: an empty value removes the version's own resource row and the parent's row shows through. No request
+	/// or response member is added, no gate moves, and no floor changes.</para>
 	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
 	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
 	/// signal names that differ only in letter case all read the waiting count of the one group the database
@@ -237,8 +242,9 @@ public class BundledProcessBuilderPackageTests {
 	/// carried is in this file's git history.
 	/// </para>
 	/// <para>
-	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8545 passed, 0 failed, on
-	/// <c>dev-nf</c>, on the producing commit <c>5338c4c4</c> itself (the script's first step).
+	/// The package suite ran on the sources of this cut, not carried over from a previous one: 8670 passed, 0 failed, on
+	/// <c>dev-n8</c> (macOS has no <c>dev-nf</c> reference set), on the producing commit <c>5470c160</c> itself (the
+	/// script's first step).
 	/// That matters beyond hygiene, because skipping the suite
 	/// (<c>-SkipTests</c> on the script; simply not running it on a hand cut) is the ONE path that can reach the coarse
 	/// failure the two security counts below exist to catch.
@@ -320,7 +326,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"8F3F32D3B5BBC684886B0DE056779808715DEEE59391FA39C3DFCBDF355974DC";
+		"F0F7FB06E9EB8AFE7EEE4EC730B154F871F8FC2AA4907B0EE44460435FFC1D32";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -348,7 +354,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.284";
+	private const string ExpectedArchiveVersion = "1.6.6.286";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -372,7 +378,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "fc7acf0da9d533ffb8ccf3abc6af93f2c2cc8767";
+	private const string ExpectedProducingCommit = "5470c16073db0f828e33ab73f323152dd7e137de";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -398,7 +404,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797628219000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797850995000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
