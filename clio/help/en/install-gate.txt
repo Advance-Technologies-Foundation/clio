@@ -21,6 +21,9 @@ DESCRIPTION
     successful installation to apply the changes. A failed installation does
     not restart the application.
 
+    Because the restart affects every connected user, an AI agent using the
+    install-gate MCP tool must warn the user and ask before installing.
+
 OPTIONS
     -e, --environment <ENVIRONMENT_NAME>
         Target environment name from your configuration

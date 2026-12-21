@@ -2263,7 +2263,7 @@ internal class Program {
 		Version appApiVersion = GetAppApiVersion();
 		if (appApiVersion == new Version("0.0.0.0")) {
 			MessageToConsole($"Your app does not contain clio API." +
-				$"{Environment.NewLine}You should consider install it via the \'clio install-gate\' command.",
+				$"{Environment.NewLine}Consider installing it with the \'clio install-gate\' command. The install restarts the site.",
 				ConsoleColor.DarkYellow);
 		}
 		else if (localApiVersion > appApiVersion) {
