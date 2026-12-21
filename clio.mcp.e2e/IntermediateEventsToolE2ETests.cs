@@ -1125,6 +1125,8 @@ public sealed class IntermediateEventsToolE2ETests {
 				@"\(\d+ run\(s\) waiting for it now( and (at least )?\d+ enabled process\(es\) that start on it)?\)",
 				because: "the question counts the runs waiting for the signal and the processes the throw would start - "
 					+ "'at least N' when a run check failed, and no start part when that lower bound is 0");
+			LogText(refused).Should().NotContain("at least 0 enabled",
+				because: "a lower bound of 0 says nothing, so the start part is left out instead");
 			ShouldReportNothingApplied(refused, "the create is refused before the build saves anything");
 			LogText(refused).Should().Contain("confirm-signal-throw=true",
 				because: "the refusal names the argument that carries the user's yes");

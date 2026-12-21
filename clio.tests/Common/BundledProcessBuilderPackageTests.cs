@@ -1094,6 +1094,8 @@ public class BundledProcessBuilderPackageTests {
 	private static string[] StringLiteralsOf(string text, string declaration) {
 		int start = text.IndexOf(declaration, StringComparison.Ordinal);
 		start.Should().BeGreaterThan(-1, because: $"the bundled builder declares '{declaration}'");
+		text.IndexOf(declaration, start + 1, StringComparison.Ordinal).Should().Be(-1,
+			because: "a second declaration would leave it unclear which one the builder answers with");
 		int end = text.IndexOf(';', start);
 		return System.Text.RegularExpressions.Regex.Matches(text[start..end], "\"((?:[^\"\\\\]|\\\\.)*)\"")
 			.Select(match => match.Groups[1].Value)

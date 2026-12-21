@@ -1613,6 +1613,43 @@ public sealed class ProcessBlockKeyCheckTests {
 			because: "setSignal configures that signal start's block, found by name in any letter case");
 	}
 
+	[TestCase("""{ "op": "addElement", "element": { "name": " Start1 ", "type": " SignalStart " } }""",
+		"""{ "op": "setSignal", "elementName": "start1 ", "signal": { "name": "UsrS" } }""", true,
+		TestName = "Check_Should_FindTheSetSignalTarget_ByTrimmedNameInAnyCase")]
+	[TestCase("""{ "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } }""",
+		"""{ "op": "setSignal", "elementName": "Start1", "signal": { "entity": "Contact", "name": "UsrS" } }""", false,
+		TestName = "Check_Should_RefuseANameInSetSignal_AsAnOrdinaryKey_WhenTheBlockNamesARecord")]
+	[TestCase("""{ "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } }""",
+		"""{ "op": "setSignal", "elementName": "Start1", "signal": { "entity": " ", "name": "UsrS" } }""", true,
+		TestName = "Check_Should_RefuseACustomSignalInSetSignal_WhenTheEntityIsBlank")]
+	[TestCase("""{ "op": "removeElement", "elementName": "Start1" }""",
+		"""{ "op": " setSignal ", "elementName": "", "signal": { "name": "UsrS" } }""", false,
+		TestName = "Check_Should_RefuseANameInSetSignal_AsAnOrdinaryKey_WhenTheTargetIsBlank")]
+	[Description("A setSignal's owner is read from the batch: names trimmed and in any case, a record block or a blank target gets the ordinary refusal, a blank entity counts as no record")]
+	public void Check_Should_AnswerACustomSignalInSetSignal_ByItsBatchOwner(string first, string setSignal,
+		bool notBuildable) {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations($"[ {first}, {setSignal} ]");
+
+		// Assert
+		result.Error.Should().NotBeNull(because: "a custom signal name is never a key of the 'signal' block");
+		result.Error.Contains("names a custom signal").Should().Be(notBuildable,
+			because: "only a signal start with no record asks for a custom-signal start");
+	}
+
+	[Test]
+	[Description("A signal start the batch adds does not make a later setSignal on another, stored element a signal start")]
+	public void Check_Should_LeaveASetSignalOnAnotherElement_ToTheServer_AfterASignalStartIsAdded() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "addElement", "element": { "name": "Start1", "type": "signalStart" } },
+			  { "op": "setSignal", "elementName": "Start2", "signal": { "name": "UsrS" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().BeNull(because: "the owner of Start2's block is the stored process's, which only the server reads");
+	}
+
 	[Test]
 	[Description("setSignal on a signal start an earlier removeElement of the batch removed gets the ordinary refusal")]
 	public void Check_Should_RefuseACustomSignalInSetSignal_AsAnOrdinaryKey_WhenTheBatchRemovedTheTarget() {

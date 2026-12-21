@@ -699,7 +699,8 @@ internal static class ProcessBlockKeyCheck {
 	}
 
 	private static void VisitOperation(Walk walk, JsonObject operation, int index) {
-		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token : null;
+		// Trimmed, as the server matches it.
+		string op = (operation["op"] as JsonValue)?.TryGetValue(out string token) == true ? token?.Trim() : null;
 		string target = ElementLabel(operation[ElementNameKey], null);
 		string where = $"operations[{index}] ({op}{(target is null ? "" : " " + target)})";
 		// 'element' is the addElement OBJECT on the server for every op. A name there is not dropped like an unknown
@@ -742,8 +743,10 @@ internal static class ProcessBlockKeyCheck {
 			string targetName = (operation[ElementNameKey] as JsonValue)?.TryGetValue(out string name) == true
 				? name.Trim()
 				: null;
-			bool known = targetName is not null && walk.AddedElementTypes.ContainsKey(targetName);
-			walk.Owner = new SignalOwner(known ? walk.AddedElementTypes[targetName] : null, true, known);
+			// A blank target names no element at all, so its owner is known to be no signal start, as on the server.
+			bool known = string.IsNullOrEmpty(targetName) || walk.AddedElementTypes.ContainsKey(targetName);
+			walk.Owner = new SignalOwner(
+				known && !string.IsNullOrEmpty(targetName) ? walk.AddedElementTypes[targetName] : null, true, known);
 			walk.Visit(signal, SignalBlock, where, Signal + ".", Placement.Nested);
 		} else if (string.Equals(op, "setTimer", StringComparison.OrdinalIgnoreCase)
 			&& !walk.RefusesTimerShape(operation[Timer], where, Timer)
