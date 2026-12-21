@@ -240,7 +240,7 @@ internal static class ProcessBlockKeyCheck {
 	/// Whose <c>signal</c> block the walk is in: an element of a type, or the element a <c>setSignal</c> operation
 	/// targets. <see cref="Known"/> is false for a setSignal whose target no earlier addElement or removeElement of the
 	/// batch names: its type is in the stored process, which this check does not read, so the server answers that
-	/// block's custom signal name itself. A target an earlier removeElement removed is known and has no type.
+	/// block's custom signal name itself unless the block names a record, which every owner gets refused for. A target an earlier removeElement removed is known and has no type.
 	/// </summary>
 	private readonly record struct SignalOwner(string Type, bool ViaSetSignal, bool Known);
 
@@ -876,13 +876,15 @@ internal static class ProcessBlockKeyCheck {
 		// A custom signal name in a 'signal' block, answered by the block's owner as CrtProcessBuilder answers it.
 		private void RefuseCustomSignalName(List<KeyValuePair<string, JsonNode>> members, string key, string where,
 				string prefix, int depth, Placement placement, ref bool customSignalRefused) {
-			if (!Owner.Known) {
-				return;
-			}
 			JsonNode entity = members.FirstOrDefault(member => member.Key == "entity").Value;
 			bool namesNoEntity = (entity as JsonValue)?.TryGetValue(out string entityName) != true
 				|| string.IsNullOrWhiteSpace(entityName);
-			if (Owner.Type == SignalStartType && namesNoEntity) {
+			if (!Owner.Known && namesNoEntity) {
+				// Only a block that names no record can ask for a custom-signal start, and only the stored element's type
+				// tells whether it does: the server's to answer. A block that names a record is refused for every owner.
+				return;
+			}
+			if (Owner.Known && Owner.Type == SignalStartType && namesNoEntity) {
 				if (!customSignalRefused) {
 					RefuseShape(CustomSignalStartRefusal(where, prefix + key));
 					customSignalRefused = true;

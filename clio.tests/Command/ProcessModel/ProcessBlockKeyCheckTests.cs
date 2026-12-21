@@ -1692,6 +1692,22 @@ public sealed class ProcessBlockKeyCheckTests {
 			because: "clio cannot tell a stored signal start from a stored wait, and the server answers each its own way");
 	}
 
+	[Test]
+	[Description("setSignal whose target the batch does not add refuses a custom signal name beside a record, which the server refuses for every owner")]
+	public void Check_Should_RefuseACustomSignalInSetSignal_WhenTheTargetIsStoredAndTheBlockNamesARecord() {
+		// Act
+		ProcessBlockKeyCheckResult result = CheckOperations("""
+			[ { "op": "setSignal", "elementName": "StoredStart",
+			    "signal": { "entity": "Contact", "on": "added", "name": "UsrSig" } } ]
+			""");
+
+		// Assert
+		result.Error.Should().Contain("'signal.name' is not a key of",
+			because: "a block that names a record asks for no custom-signal start, whatever the stored element is");
+		result.Error.Should().NotContain("names a custom signal",
+			because: "the not-buildable sentence answers only a signal start whose block names no record");
+	}
+
 	[TestCase("""{ "name": "Wait1", "type": "signalWait", "signal": { "name": "UsrS" } }""",
 		"a signalWait element takes its signal name in its own 'signalWait' block ('name'), not in 'signal'",
 		TestName = "Check_Should_PointASignalWaitAtItsOwnBlock")]

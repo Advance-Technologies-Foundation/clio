@@ -699,7 +699,8 @@ internal static class ToolContractCatalog {
 		+ "shape (HTTP 405, 413, 414 or 415, body empty, page or plain text), or create-business-process said it left "
 		+ "nothing or a write asked for confirmation. A 401 or 403 never proves it: the client re-sends after a "
 		+ "401 unseen, and a gateway can answer 403 after the write. Tools that prove it: update-page, create-page, "
-		+ "sync-pages per page, the 3 process writes, delete-data-binding-db and compile-creatio. Else unknown, "
+		+ "sync-pages per page, create-business-process, the 2 modify-process tools (a confirmation only), "
+		+ "delete-data-binding-db and compile-creatio. Else unknown, "
 		+ "restart tools included (up to 3 attempts): read back before retrying. retry-advice says what to do next.";
 	private const string SiteRefusalDiagnosticShortDescription =
 		"side-effect: none (save refused unprocessed) or unknown.";
