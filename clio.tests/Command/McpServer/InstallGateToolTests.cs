@@ -86,6 +86,31 @@ public sealed class InstallGateToolTests {
 			because: "the description should point at the gate-dependent flow that motivates this tool");
 	}
 
+	[Test]
+	[Category("Unit")]
+	[Description("The install-gate description tells the agent that the install restarts the site and that it must ask the user before every call, the rule install-process-builder already follows (APD-21218).")]
+	public void InstallGate_Description_Should_Require_Asking_Before_The_Restart() {
+		// Arrange
+		System.ComponentModel.DescriptionAttribute description =
+			(System.ComponentModel.DescriptionAttribute)typeof(InstallGateTool)
+				.GetMethod(nameof(InstallGateTool.InstallGate))!
+				.GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+				.Single();
+
+		// Act
+		string text = description.Description;
+
+		// Assert
+		text.Should().Contain("ASK THE USER BEFORE EVERY CALL",
+			because: "a refusal that names install-gate must not be read as the user's approval to restart the site");
+		text.Should().Contain("restarts the site",
+			because: "the agent has to warn the user that the install restarts the site for every connected user");
+		text.Should().Contain("postpone",
+			because: "the user may decline, and the agent must then not install or work around the missing cliogate");
+		text.Should().Contain("requires cliogate",
+			because: "the library-download warning of restore-workspace must also lead the agent to offer the install");
+	}
+
 	private sealed class FakeInstallGateCommand : InstallGateCommand {
 		private readonly int _exitCode;
 
