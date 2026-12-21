@@ -418,7 +418,7 @@ Each per-operation result carries an additive `outcome` field (omitted for `seed
 | `created` | The schema (or column set) did not exist and was created. |
 | `reconciled` | The schema already existed; only the missing columns and the explicit changes were applied. |
 | `already-satisfied` | The requested shape was already present; no mutation was issued. |
-| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
+| `collision` | A durable collision — a same-name schema in another package, an incompatible parent/kind, a create carrying another title for an existing schema, or a create or an `update-entity` `add` naming a present column of a different type. The op failed (`success: false`). |
 
 `reconciled` and `already-satisfied` are **successes**, not failures.
 
@@ -433,6 +433,11 @@ carries a `collision-info` object naming the owning package. It is raised when:
   replacement target and is classified `created` (not a collision); or
 - a same-package schema exists but its parent/kind is **incompatible** with the request (e.g. a
   `BaseEntity`-derived entity vs. the requested `BaseLookup`).
+- a same-package schema exists and the `create-lookup` / `create-entity` (without `extend-parent`)
+  carries a title that differs from the stored title in the same culture. A create converges the
+  columns of an existing schema and never renames it, so the title would otherwise be dropped while the
+  operation reports `already-satisfied`. Rename with `set-entity-schema-properties`; a culture the
+  schema stores no title for is not compared.
 
 `create-lookup`, `create-entity` and an `update-entity` `add` also raise a **column collision** when
 they name a column that is already present with a **different** type. They are never turned into a

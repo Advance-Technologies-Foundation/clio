@@ -649,7 +649,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			schema.UseDenyRecordRights,
 			schema.UseLiveEditing,
 			columns,
-			schema.PrimaryColorColumn?.Name);
+			schema.PrimaryColorColumn?.Name) {
+			TitleLocalizations = ToCultureMap(schema.Caption)
+		};
 	}
 
 	/// <summary>

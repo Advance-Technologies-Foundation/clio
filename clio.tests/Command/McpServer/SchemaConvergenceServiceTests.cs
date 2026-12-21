@@ -40,6 +40,73 @@ public sealed class SchemaConvergenceServiceTests {
 		plan.Outcome.Should().Be(expected, because: "sync must not silently ignore or change an existing storage kind");
 	}
 
+	[TestCase("Trade request", "Used Car Trade Bids", SchemaConvergenceOutcome.Collision)]
+	[TestCase(" Used Car Trade Bids ", "Used Car Trade Bids", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[TestCase("Used Car Trade Bids", "Used Car Trade Bids", SchemaConvergenceOutcome.AlreadySatisfied)]
+	[Category("Unit")]
+	[Description("APD-21115: a create of an existing schema with no columns and another en-US title is refused before any change instead of reporting already-satisfied and dropping the title; the same title stays a successful replay.")]
+	public void Classify_ShouldRefuseTitleChange_WhenCreatingAnExistingSchema(string requested, string stored,
+		SchemaConvergenceOutcome expected) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["en-US"] = stored }
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = requested }
+		});
+		// Assert
+		plan.Outcome.Should().Be(expected, because: "a create never renames an existing schema, so a new title must not pass silently");
+		if (expected == SchemaConvergenceOutcome.Collision) {
+			plan.Error.Should().Contain("set-entity-schema-properties", because: "the refusal names the tool that renames")
+				.And.Contain("changed nothing", because: "the caller must know the operation wrote nothing");
+		}
+	}
+
+	[TestCase("uk-UA")]
+	[TestCase("de-DE")]
+	[Category("Unit")]
+	[Description("APD-21115: only cultures the site stores are compared, so a title in a culture the schema has no value for, or a schema with no stored title, is not taken for a rename.")]
+	public void Classify_ShouldNotRefuse_WhenRequestedCultureIsNotStored(string storedCulture) {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", "BaseEntity")]);
+		FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [storedCulture] = "Заявка" }
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(EntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "Trade request" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "a culture the site does not store proves nothing about a rename");
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("APD-21115: a replacement (extend-parent) may carry a title the site copied from its parent, so its title is not compared.")]
+	public void Classify_ShouldNotCompareTitle_ForReplacement() {
+		// Arrange
+		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
+		FakeFind(resolver, [new EntitySchemaSearchResult(SchemaName, TargetPackage, "Customer", SchemaName)]);
+		GetEntitySchemaPropertiesCommand properties = FakeProperties(resolver, Properties() with {
+			TitleLocalizations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["en-US"] = "Parent title" }
+		});
+		ISchemaConvergenceService service = new SchemaConvergenceService(resolver);
+		// Act
+		SchemaConvergencePlan plan = service.Classify(ReplacementEntityTarget() with {
+			RequestedTitleLocalizations = new Dictionary<string, string> { ["en-US"] = "My title" }
+		});
+		// Assert
+		plan.Outcome.Should().Be(SchemaConvergenceOutcome.AlreadySatisfied,
+			because: "a replacement's stored title may be the parent's, so comparing it would refuse correct calls");
+	}
+
 	[TestCase(null)]
 	[TestCase("BaseEntity")]
 	[Category("Unit")]
@@ -745,6 +812,11 @@ public sealed class SchemaConvergenceServiceTests {
 	private static SchemaConvergenceTarget LookupTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {
 		return new SchemaConvergenceTarget(
 			"dev", TargetPackage, SchemaName, "BaseLookup", IsLookup: true, ExtendParent: false, requestedColumns);
+	}
+
+	private static SchemaConvergenceTarget EntityTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {
+		return new SchemaConvergenceTarget(
+			"dev", TargetPackage, SchemaName, "BaseEntity", IsLookup: false, ExtendParent: false, requestedColumns);
 	}
 
 	private static SchemaConvergenceTarget ReplacementEntityTarget(params CreateEntitySchemaColumnArgs[] requestedColumns) {

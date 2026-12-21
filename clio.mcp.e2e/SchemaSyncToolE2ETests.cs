@@ -84,6 +84,41 @@ public sealed class SchemaSyncToolE2ETests : McpContractFixtureBase {
 		});
 	}
 
+	[Test]
+	[Description("APD-21115: a create-entity of an existing entity with no columns and another title is refused as a collision that changed nothing, the stored title stays, and the same title replays as already-satisfied.")]
+	[AllureTag(ToolName)]
+	[AllureName("sync-schemas refuses to rename an existing entity through create-entity")]
+	public async Task SchemaSync_ShouldRefuseTitleChange_WhenCreatingAnExistingEntity() {
+		// Arrange
+		await using ArrangeContext context = await ArrangeAsync(requireEnvironment: true);
+		CancellationToken token = context.CancellationTokenSource.Token;
+		Dictionary<string, object?> operation = new() {
+			["type"] = "create-entity", ["schema-name"] = context.EntitySchemaName,
+			["title-localizations"] = BuildLocalizations("Used Car Trade Bids"), ["columns"] = Array.Empty<object>()
+		};
+		Dictionary<string, object?> args = new() { ["args"] = new Dictionary<string, object?> {
+			["environment-name"] = context.EnvironmentName, ["package-name"] = context.PackageName,
+			["operations"] = new[] { operation }
+		} };
+		JsonElement created = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, args, token));
+		// Act
+		JsonElement replayed = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, WithRunAgain(args), token));
+		operation["title-localizations"] = BuildLocalizations("Trade request");
+		JsonElement renamed = ExtractSchemaSyncResponse(await context.Session.CallToolAsync(ToolName, WithRunAgain(args), token));
+		EntitySchemaPropertiesInfo schema = await GetSchemaPropertiesAsync(context.Session,
+			context.EnvironmentName!, context.PackageName!, context.EntitySchemaName!, token);
+		// Assert
+		AllureApi.Step("Verify the replay and the refused rename", () => {
+			created.GetProperty("success").GetBoolean().Should().BeTrue(because: FormatPayload(created));
+			replayed.GetProperty("results")[0].GetProperty("outcome").GetString().Should().Be("already-satisfied",
+				because: "the same title is a replay, not a rename");
+			renamed.GetProperty("success").GetBoolean().Should().BeFalse(because: "a create must not drop a new title silently");
+			renamed.GetProperty("results")[0].GetProperty("outcome").GetString().Should().Be("collision",
+				because: FormatPayload(renamed));
+			schema.Title.Should().Be("Used Car Trade Bids", because: "the refused operation changed nothing");
+		});
+	}
+
 	[TestCase("Contact", false, false)]
 	[TestCase("Account", true, true)]
 	[Description("Creates and replays a replacing entity schema with inferred or explicit parent, preserving the base package.")]

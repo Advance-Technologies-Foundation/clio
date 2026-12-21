@@ -35,6 +35,7 @@ public enum SchemaConvergenceOutcome {
 /// <param name="ExtendParent">Whether the operation creates a REPLACEMENT schema (a same-name schema in the target package that shadows a same-name base schema in a lower package).</param>
 /// <param name="RequestedColumns">The columns requested for the schema.</param>
 /// <param name="IsDBView">Optional requested database-view kind; omission does not constrain existing metadata.</param>
+/// <param name="RequestedTitleLocalizations">The requested schema title by culture; a create never renames an existing schema, so a value that differs from the stored one in the same culture is a collision.</param>
 public sealed record SchemaConvergenceTarget(
 	string EnvironmentName,
 	string PackageName,
@@ -43,7 +44,8 @@ public sealed record SchemaConvergenceTarget(
 	bool IsLookup,
 	bool ExtendParent,
 	IReadOnlyList<CreateEntitySchemaColumnArgs> RequestedColumns,
-	bool? IsDBView = null);
+	bool? IsDBView = null,
+	IReadOnlyDictionary<string, string>? RequestedTitleLocalizations = null);
 
 /// <summary>
 /// The convergence plan computed from the current server state of a target schema. Data-only carrier.
@@ -136,7 +138,9 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, message);
 		}
 
-		if (target.IsDBView.HasValue) {
+		// A replacement layer may hold a title the site copied from its parent, so only a plain create is compared.
+		bool comparesTitle = !target.ExtendParent && target.RequestedTitleLocalizations is { Count: > 0 };
+		if (target.IsDBView.HasValue || comparesTitle) {
 			GetEntitySchemaPropertiesOptions options = new() {
 				Environment = target.EnvironmentName,
 				Package = target.PackageName,
@@ -144,7 +148,13 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			};
 			EntitySchemaPropertiesInfo properties = commandResolver
 				.Resolve<GetEntitySchemaPropertiesCommand>(options).GetSchemaProperties(options);
-			if (properties.DbView != target.IsDBView.Value) {
+			string? titleError = comparesTitle
+				? DescribeTitleChange(target.SchemaName, target.RequestedTitleLocalizations!, properties.TitleLocalizations)
+				: null;
+			if (titleError != null) {
+				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName, titleError);
+			}
+			if (target.IsDBView.HasValue && properties.DbView != target.IsDBView.Value) {
 				return new SchemaConvergencePlan(SchemaConvergenceOutcome.Collision, [], [], existing.PackageName,
 					$"Error: schema '{target.SchemaName}' has a different is-db-view value. " +
 					"Use set-entity-schema-properties to explicitly change its storage kind.");
@@ -193,6 +203,31 @@ public sealed class SchemaConvergenceService(IToolCommandResolver commandResolve
 			// differ between two identical calls. Classification is unaffected — any non-target row is the same
 			// cross-package collision — but the reported package must be stable, so order by package name.
 			?? results.OrderBy(result => result.PackageName, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+	}
+
+	// APD-21115: a create of an existing schema converges its columns only and never applies the title, so a title
+	// that differs from the stored one in the same culture would be dropped while the call reports success. Only
+	// cultures the site stores are compared; a culture it lacks proves nothing about a rename.
+	private static string? DescribeTitleChange(string schemaName, IReadOnlyDictionary<string, string> requested,
+		IReadOnlyDictionary<string, string>? stored) {
+		if (stored is null || stored.Count == 0) {
+			return null;
+		}
+		List<string> changes = [];
+		foreach ((string culture, string value) in requested.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)) {
+			if (string.IsNullOrWhiteSpace(value) || !stored.TryGetValue(culture.Trim(), out string? current)) {
+				continue;
+			}
+			if (!string.Equals(value.Trim(), current.Trim(), StringComparison.Ordinal)) {
+				changes.Add($"{culture.Trim()}: '{current.Trim()}' -> '{value.Trim()}'");
+			}
+		}
+		return changes.Count == 0
+			? null
+			: $"Error: schema '{schemaName}' already exists with another title ({string.Join("; ", changes)}). "
+				+ "This operation changed nothing: a create converges the columns of an existing schema and never renames it. "
+				+ "To rename it, call set-entity-schema-properties with title-localizations; to add columns, repeat this "
+				+ "operation with the stored title or send an update-entity operation.";
 	}
 
 	private static bool HasIncompatibleParent(string? requestedParent, string? existingParent) {
