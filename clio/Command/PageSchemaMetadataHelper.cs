@@ -361,6 +361,40 @@ namespace Clio.Command {
 		}
 
 		/// <summary>
+		/// Reads <c>SysPackage.HierarchyLevel</c> of a package: the rank the platform orders the layers of a schema
+		/// by, lowest first, so the layer of the package with the highest level wins.
+		/// </summary>
+		/// <param name="applicationClient">Client of the target environment.</param>
+		/// <param name="serviceUrlBuilder">URL builder of the target environment.</param>
+		/// <param name="packageName">The package name.</param>
+		/// <returns>The level, or <c>null</c> and the error: a transport failure, a failed query, no row, or no
+		/// numeric level.</returns>
+		internal static (int? level, string error) QueryPackageHierarchyLevel(
+			IApplicationClient applicationClient,
+			IServiceUrlBuilder serviceUrlBuilder,
+			string packageName) {
+			var query = new JObject {
+				[RootSchemaNameKey] = "SysPackage", [OperationTypeKey] = 0,
+				[FiltersKey] = BuildFilterGroup((ByNameFilterKey, BuildEqFilter("Name", 1, packageName))),
+				[ColumnsKey] = BuildColumnSelection((HierarchyLevelColumn, HierarchyLevelColumn)),
+				[RowCountKey] = 1
+			};
+			var (rows, success, transportError) = ExecuteSelectQuery(applicationClient, serviceUrlBuilder, query);
+			if (transportError is not null)
+				return (null, transportError);
+			if (!success)
+				return (null, "Failed to query SysPackage");
+			if (rows.Count == 0)
+				return (null, $"Package '{packageName}' not found in the target environment.");
+			JToken level = rows[0][HierarchyLevelColumn];
+			return level is { Type: JTokenType.Integer }
+				? (level.Value<int>(), null)
+				: (null, $"Package '{packageName}' has no HierarchyLevel in the SysPackage response.");
+		}
+
+		private const string HierarchyLevelColumn = "HierarchyLevel";
+
+		/// <summary>
 		/// Resolves a page (client-unit) schema <c>UId</c> back to its <c>Name</c> via the DataService
 		/// SelectQuery endpoint. Used by <c>get-related-page-addon</c> to surface friendly page names for the
 		/// UIds stored in the RelatedPage add-on metadata. Returns <c>null</c> when the UId is empty or the
