@@ -1537,6 +1537,63 @@ public sealed class WorkplacePlacementServiceTests {
 	}
 
 	[Test]
+	[Description("Refuses a role bound only in a package that depends on the target package: the reach follows dependencies, not dependents.")]
+	public void Place_ShouldRefuseRole_WhenOnlyAPackageThatDependsOnTheTargetBindsIt() {
+		// Arrange
+		_env.Dependencies.Add(("UsrConsumerApp", Package));
+		Guid roleId = SeedRole("Consumer users", new PackageBindingRecord("UsrConsumerApp", "SysAdminUnit_Consumer"));
+
+		// Act
+		Action act = () => _sut.Place(Request(["Consumer users"]));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.WithMessage($"Nothing was written*'Consumer users' ({roleId})*'UsrConsumerApp'*add-package-dependency*",
+				because: "a dependent package installs after the target, so its role is not there for the grant");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Grants a role whose binding names its package in another case than the dependency rows do.")]
+	public void Place_ShouldGrantRole_WhenTheBindingNamesItsPackageInAnotherCase() {
+		// Arrange
+		SeedRole("Base users", new PackageBindingRecord("CRTBASE", "SysAdminUnit_BaseUsers"));
+
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request(["Base users"]));
+
+		// Assert
+		result.Error.Should().BeNull(because: "Creatio compares package names without case");
+		result.Warnings.Should().BeEmpty(because: "bindability was verified");
+	}
+
+	[Test]
+	[Description("Names an unbindable role once when the caller passes it by name and by id.")]
+	public void Place_ShouldNameARoleOnce_WhenItIsPassedByNameAndById() {
+		// Arrange
+		Guid roleId = SeedRole("Sales enterprise managers", new PackageBindingRecord("SalesEnterprise", "SysAdminUnit_Org"));
+
+		// Act
+		Action act = () => _sut.Place(Request(["Sales enterprise managers", roleId.ToString()]));
+
+		// Assert
+		string message = act.Should().Throw<InvalidOperationException>().Which.Message;
+		message.Split($"({roleId})").Length.Should().Be(2, because: "one role gets one line in the refusal");
+		AssertNothingWritten();
+	}
+
+	[Test]
+	[Description("Reads neither dependencies nor role bindings when the call grants no role.")]
+	public void Place_ShouldSkipTheRoleCheck_WhenNoRoleIsPassed() {
+		// Act
+		WorkplacePlacementResult result = _sut.Place(Request([], remove: false));
+
+		// Assert
+		result.Error.Should().BeNull(because: "a placement without roles needs no bindable role");
+		_env.RoleBindingLookups.Should().Be(0, because: "there is no grant to check");
+	}
+
+	[Test]
 	[Description("Names every unbindable role in one refusal and leaves out the bindable one.")]
 	public void Place_ShouldListEveryUnbindableRole_WhenSeveralCannotBeBound() {
 		// Arrange
