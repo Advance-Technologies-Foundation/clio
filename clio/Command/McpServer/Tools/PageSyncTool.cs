@@ -766,10 +766,10 @@ public sealed class PageSyncTool(
 			// gets one write, its save, as in update-page.
 			using (SiteResponseCapture.Scope pageSiteResponse = SiteResponseCapture.Begin(soleWriteCall: true)) {
 				opOptions.UpdateCommand.TryUpdatePage(updateOptions, out updateResponse);
-				(SiteResponse refusal, bool nothingApplied) = pageSiteResponse.LastRefusal;
+				(SiteResponse refusal, DataWriteDiagnostic refusalDiagnostic) = pageSiteResponse.LastReport;
 				if (refusal is not null && updateResponse is { Success: false, SiteResponse: null }) {
 					updateResponse.SiteResponse = refusal;
-					updateResponse.Diagnostic = DataWriteDiagnostic.ForSiteRefusal(null, nothingApplied);
+					updateResponse.Diagnostic = refusalDiagnostic;
 				}
 			}
 			string outcomeBaselineWarning = PageBaselineGuard.ForSaveOutcome(baselineWarning, updateOptions, updateResponse.Success);

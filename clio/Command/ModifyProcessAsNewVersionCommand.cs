@@ -319,7 +319,9 @@ public sealed class ModifyProcessAsNewVersionService(
 			message += " " + string.Join(" ", result.Warnings);
 		}
 
-		return message;
+		// Last, so the index, the applied count and a created version stay next to the platform's verdict
+		// (APD-21134).
+		return ProcessFormulaRefusal.WithRemedy(message);
 	}
 
 	private static JsonArray ParseOperations(string operationsJson) {

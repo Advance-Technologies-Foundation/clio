@@ -151,6 +151,12 @@ public sealed class ToolContractGetToolTests {
 			because: "a failure after the first write must be distinguishable from one that changed nothing");
 		contract.InputSchema.Properties.Single(field => field.Name == "workplace-type").Description
 			.Should().Contain("never changed", because: "the agent must know an existing workplace is not retyped");
+		contract.Description.Should().Contain("refused before any write unless its SysAdminUnit row is bound in package-name or a package it depends on",
+			because: "the agent must know a role it cannot bind is refused, not half-granted");
+		contract.Description.Should().Contain("add-package-dependency",
+			because: "the agent must know the fix for a role a non-dependency package binds");
+		contract.InputSchema.Properties.Single(field => field.Name == "roles").Description
+			.Should().Contain("refused before any write", because: "the roles field states its own precondition");
 	}
 
 	private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
