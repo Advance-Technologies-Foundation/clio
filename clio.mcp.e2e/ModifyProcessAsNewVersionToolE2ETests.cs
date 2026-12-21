@@ -186,27 +186,30 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		string processName = $"UsrClioBpVersionFormulaE2e{Guid.NewGuid():N}";
 		await CallToolExpectingSuccessAsync(context, CreateToolName, new Dictionary<string, object?> {
 			["environment-name"] = context.EnvironmentName,
-			["descriptor"] = BuildDescriptor(processName)
+			["descriptor"] = BuildFormulaBranchDescriptor(processName)
 		});
+		try {
+			// Act
+			CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
+				["environment-name"] = context.EnvironmentName,
+				["process-name"] = processName,
+				["package-name"] = "Custom",
+				["operations"] = """
+					[ { "op": "setFlowCondition", "source": "task1", "target": "EndEvent1", "condition": "NoSuchThing == 1" } ]
+					"""
+			});
 
-		// Act
-		CallToolResult callResult = await CallToolAsync(context, ToolName, new Dictionary<string, object?> {
-			["environment-name"] = context.EnvironmentName,
-			["process-name"] = processName,
-			["package-name"] = "Custom",
-			["operations"] = """
-				[ { "op": "setFlowCondition", "source": "task1", "target": "EndEvent1", "condition": "NoSuchThing == 1" } ]
-				"""
-		});
-
-		// Assert
-		string callResultJson = JsonSerializer.Serialize(callResult);
-		callResultJson.Should().Contain("Formula value error",
-			because: "the refusal is the platform's formula validation, not a client-side guess");
-		callResultJson.Should().Contain("write [#NoSuchThing#]",
-			because: "clio adds the remedy after the platform's verdict on this tool too");
-		callResultJson.Should().Contain(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
-			because: "the refusal lists the names a formula can use");
+			// Assert
+			string callResultJson = JsonSerializer.Serialize(callResult);
+			callResultJson.Should().Contain("Formula value error",
+				because: "the refusal is the platform's formula validation, not a client-side guess");
+			callResultJson.Should().Contain("write [#NoSuchThing#]",
+				because: "clio adds the remedy after the platform's verdict on this tool too");
+			callResultJson.Should().Contain(Clio.Command.ProcessModel.ProcessFormulaRefusal.UsableNamesSentence,
+				because: "the refusal lists the names a formula can use");
+		} finally {
+			await ProcessDesignerE2ESupport.DeleteProcessAsync(context.EnvironmentName!, processName);
+		}
 	}
 
 	[Test]
@@ -352,6 +355,27 @@ public sealed class ModifyProcessAsNewVersionToolE2ETests {
 		  ],
 		  "mappings": [
 		    { "elementName": "task1", "elementParameter": "Recommendation", "processParameter": "MyText" }
+		  ]
+		}
+		""";
+
+	// The flow out of a script task carries a formula condition. Out of a user task (BuildDescriptor's performTask)
+	// the branch is decided by the task's result, so clio refuses a condition there before the platform sees it.
+	private static string BuildFormulaBranchDescriptor(string processName) =>
+		$$"""
+		{
+		  "name": "{{processName}}",
+		  "caption": "Clio BP Version Formula E2E",
+		  "packageName": "Custom",
+		  "elements": [
+		    { "name": "StartEvent1", "type": "startEvent" },
+		    { "name": "task1", "type": "scriptTask", "caption": "Script task",
+		      "scriptTask": { "body": "return true;" } },
+		    { "name": "EndEvent1", "type": "endEvent" }
+		  ],
+		  "flows": [
+		    { "source": "StartEvent1", "target": "task1" },
+		    { "source": "task1", "target": "EndEvent1" }
 		  ]
 		}
 		""";
