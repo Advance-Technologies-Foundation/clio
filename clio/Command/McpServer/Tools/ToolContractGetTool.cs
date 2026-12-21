@@ -7282,7 +7282,7 @@ internal static class ToolContractCatalog {
 				Field("package-maintainer", StringType, "Package maintainer."),
 				Field(ParentSchemaNameFieldName, StringType, "Parent schema name, if any."),
 				Field(TitleFieldName, StringType,
-					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. For a culture the object is not translated to, get-entity-schema-properties can return its parent's title instead.")),
+					"This package layer's own title in the connected user's culture, else in the site default culture. Absent when the site stores none; never filled from schema-name, though a title equal to schema-name does not prove that someone set it. The title get-entity-schema-properties returns can differ, because the site stores the two separately.")),
 			CommonErrorContract,
 			[],
 			[],
@@ -7386,7 +7386,7 @@ internal static class ToolContractCatalog {
 			AntiPatterns: [
 				new ToolAntiPattern(
 					$"{CompileCreatioTool.CompileCreatioToolName} → {CompileCreatioTool.CompileCreatioToolName}",
-					"Calling compile-creatio again because your MCP client stopped waiting (for example 'Request timed out') starts a second runtime reload or is refused: the first compile may still be running. Poll `compile-status` with the same environment-name instead. If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished: " + CompileStatusTool.HistoryRuleSummary),
+					"Calling compile-creatio again because your MCP client stopped waiting (for example 'Request timed out') starts a second runtime reload or is refused: the first compile may still be running. Poll `compile-status` with the same environment-name instead. " + CompileStatusTool.HistoryAvailability + " If it answers not-found, it lists the environment's newest compilation-history rows with the time each finished: " + CompileStatusTool.HistoryRuleSummary),
 				new ToolAntiPattern(
 					$"{PageUpdateTool.ToolName} → {CompileCreatioTool.CompileCreatioToolName}",
 					"Freedom UI page bodies are AMD modules served at runtime. `update-page` and `sync-pages` make changes live; running `compile-creatio` afterward forces an unnecessary runtime reload and breaks the active session."),
