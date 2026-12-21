@@ -10,8 +10,8 @@ using Clio.Package;
 namespace Clio.Command;
 
 /// <summary>
-/// Who will see "Column not found" in a Freedom UI list after a page write, because their saved settings for that
-/// list name a column the list no longer has (APD-21135). clio only reports; it changes nobody's settings.
+/// Which owners' saved layout of a Freedom UI list a page write leaves broken or out of date (APD-21135). clio only
+/// reports; it changes nobody's settings.
 /// </summary>
 /// <remarks>
 /// Freedom UI keeps a page's saved settings in <c>SysProfileData</c> under <c>Schema__&lt;PageSchemaName&gt;</c>, one row
@@ -21,13 +21,24 @@ namespace Clio.Command;
 /// <c>values._designOptions.designSettings.columns[]</c> (<c>viewMetadata.code</c>, <c>modelMetadata.path</c>), and its
 /// sorting in <c>viewModelConfig.attributes.&lt;items&gt;Sorting.value[].columnName</c> or <c>designSettings.sorting</c>.
 /// Verified on a local Creatio on 20 Dec 2026.
+/// <para>
+/// How the browser uses them, read in the same stand's Freedom UI bundle: the saved columns replace the list's columns
+/// for that owner; a column saved with its own <c>modelMetadata</c> gets its row attribute built from that path
+/// (<c>_applyDataGridColumns</c>), which is how a column a user added from the object works; and a cell shows
+/// "Column not found" only when the row has no attribute named after the column's code.
+/// </para>
 /// </remarks>
 public sealed class SavedListSettingsReport {
 
-	/// <summary>Owners whose saved settings name a column the list no longer has.</summary>
-	[JsonPropertyName("affected")]
+	/// <summary>Owners whose saved layout names a column the list can no longer show ("Column not found").</summary>
+	[JsonPropertyName("broken")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	public IReadOnlyList<SavedListSettingsOwner> Affected { get; init; }
+	public IReadOnlyList<SavedListSettingsOwner> Broken { get; init; }
+
+	/// <summary>Owners whose saved layout keeps columns this write took off the list, so they miss the change.</summary>
+	[JsonPropertyName("replaced")]
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<SavedListSettingsOwner> Replaced { get; init; }
 
 	/// <summary>Owners with saved settings for the page that clio could not check.</summary>
 	[JsonPropertyName("unchecked-owners")]
@@ -39,11 +50,11 @@ public sealed class SavedListSettingsReport {
 	public string Note { get; init; }
 }
 
-/// <summary>One owner's saved settings for one list that name columns the list no longer has.</summary>
+/// <summary>One owner's saved layout of one list, and the saved columns that are broken or were replaced.</summary>
 /// <param name="Owner">The user's or role's name.</param>
 /// <param name="OwnerKind"><c>user</c>, or <c>role</c> for defaults an administrator applied to a role.</param>
 /// <param name="List">The list's element name on the page.</param>
-/// <param name="Columns">The saved column codes or paths the list no longer has.</param>
+/// <param name="Columns">The saved column codes, or sorted column names, in question.</param>
 public sealed record SavedListSettingsOwner(
 	[property: JsonPropertyName("owner")] string Owner,
 	[property: JsonPropertyName("owner-kind")] string OwnerKind,
@@ -141,26 +152,43 @@ public sealed class SavedPageSettingsReader(IApplicationClient applicationClient
 /// </summary>
 internal static class SavedListSettingsAnalyzer {
 
-	internal const string AffectedNote =
-		"These owners' saved settings for this page name list columns the page no longer has, so they see "
-		+ "\"Column not found\" in that list until they choose \"Restore default settings\" in the list's settings "
-		+ "(for a role, an administrator saves the role's defaults again). clio changed nobody's settings.";
+	internal const string BrokenNote =
+		"The people in broken saved their own layout of this list, and it names a column the list can no longer "
+		+ "show, so they see \"Column not found\" there.";
+
+	internal const string ReplacedNote =
+		"The people in replaced saved their own layout of this list before this change, so they still see the old "
+		+ "columns named for them instead of the new ones.";
+
+	internal const string FixNote =
+		"Each of them gets the current list by opening the list's settings and choosing \"Restore default "
+		+ "settings\"; for a role, an administrator saves the role's default layout again.";
+
+	internal const string NotComparedNote =
+		"clio could not read the page as it was before the save, so it could not tell whose saved layout still shows "
+		+ "columns this save took off the list.";
+
+	internal const string NobodyChangedNote = "clio changed nobody's settings.";
 
 	internal const string UncheckedNoteFormat =
-		"These owners have saved settings for this page, but the site does not let clio read them ({0}). If this "
-		+ "write removed or renamed a list column, they may see \"Column not found\" in that list until they choose "
-		+ "\"Restore default settings\". clio changed nobody's settings.";
+		"These people have saved settings for this page, but the site does not let clio read them ({0}). If this "
+		+ "save changed a list's columns, they may still see the old columns, or \"Column not found\", until they "
+		+ "choose \"Restore default settings\" in the list's settings. clio changed nobody's settings.";
 
 	private const string SortingSuffix = "Sorting";
 
 	/// <summary>
-	/// Returns the report, or <see langword="null"/> when no owner is affected and none was left unchecked.
+	/// Returns the report, or <see langword="null"/> when no owner is affected, none was left unchecked and the
+	/// comparison with the page before the save was made.
 	/// </summary>
 	/// <param name="read">The rows saved for the page.</param>
-	/// <param name="page">The page's merged configuration after the write.</param>
-	/// <param name="entityColumns">An object's column names, or <see langword="null"/> when they could not be read.</param>
-	internal static SavedListSettingsReport Analyze(SavedPageSettingsRead read, PageBundleInfo page,
-		Func<string, IReadOnlySet<string>> entityColumns) {
+	/// <param name="pageBefore">The page's merged configuration before the write, or <see langword="null"/> when it
+	/// could not be read; then no column is reported as replaced.</param>
+	/// <param name="pageAfter">The page's merged configuration after the write.</param>
+	/// <param name="entityColumns">An object's column names, or <see langword="null"/> when they could not be read;
+	/// then a saved column with its own path is never reported as broken on a guess.</param>
+	internal static SavedListSettingsReport Analyze(SavedPageSettingsRead read, PageBundleInfo pageBefore,
+		PageBundleInfo pageAfter, Func<string, ObjectColumns> entityColumns) {
 		if (read?.Rows is not { Count: > 0 } rows) {
 			return null;
 		}
@@ -170,117 +198,146 @@ internal static class SavedListSettingsAnalyzer {
 				Note = string.Format(UncheckedNoteFormat, read.ObjectDataFailure)
 			};
 		}
-		IReadOnlyDictionary<string, PageList> lists = PageList.ReadAll(page);
-		var entityCache = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
-		var affected = new List<SavedListSettingsOwner>();
+		var comparison = new ListComparison(PageList.ReadAll(pageAfter),
+			pageBefore is null ? null : PageList.ReadAll(pageBefore), entityColumns);
+		var broken = new List<SavedListSettingsOwner>();
+		var replaced = new List<SavedListSettingsOwner>();
 		foreach (SavedPageSettingsRow row in rows) {
-			foreach ((string listName, List<string> saved) in SavedColumns(row.ObjectData, lists)) {
-				if (!lists.TryGetValue(listName, out PageList list)) {
-					// A list that is gone from the page is not shown, so its saved columns cannot break it.
-					continue;
-				}
-				IReadOnlySet<string> objectColumns = list.EntitySchemaName is null
-					? null
-					: entityCache.TryGetValue(list.EntitySchemaName, out IReadOnlySet<string> cached)
-						? cached
-						: entityCache[list.EntitySchemaName] = entityColumns(list.EntitySchemaName);
-				List<string> stale = saved.Where(reference => !list.Resolves(reference, objectColumns))
-					.Select(Display).Distinct(StringComparer.Ordinal).ToList();
-				if (stale.Count > 0) {
-					affected.Add(new SavedListSettingsOwner(row.Owner, row.IsRole ? "role" : "user", listName, stale));
-				}
-			}
+			comparison.Classify(row, broken, replaced);
 		}
-		if (affected.Count == 0) {
+		bool compared = pageBefore is not null;
+		if (broken.Count == 0 && replaced.Count == 0 && compared) {
 			return null;
 		}
-		// An owner can hold more than one row for a page (one per culture on the stand this was verified on).
-		List<SavedListSettingsOwner> merged = affected
-			.GroupBy(owner => (owner.Owner, owner.OwnerKind, owner.List))
-			.Select(group => new SavedListSettingsOwner(group.Key.Owner, group.Key.OwnerKind, group.Key.List,
-				group.SelectMany(owner => owner.Columns).Distinct(StringComparer.Ordinal).ToList()))
-			.ToList();
-		return new SavedListSettingsReport { Affected = merged, Note = AffectedNote };
+		return new SavedListSettingsReport {
+			Broken = Merge(broken),
+			Replaced = Merge(replaced),
+			Note = ComposeNote(broken.Count > 0, replaced.Count > 0, compared)
+		};
 	}
+
+	private static string ComposeNote(bool anyBroken, bool anyReplaced, bool compared) {
+		var note = new List<string>();
+		if (anyBroken) {
+			note.Add(BrokenNote);
+		}
+		if (anyReplaced) {
+			note.Add(ReplacedNote);
+		}
+		if (anyBroken || anyReplaced) {
+			note.Add(FixNote);
+		}
+		if (!compared) {
+			note.Add(NotComparedNote);
+		}
+		note.Add(NobodyChangedNote);
+		return string.Join(" ", note);
+	}
+
+	// An owner can hold more than one row for a page (one per culture on the stand this was verified on).
+	private static List<SavedListSettingsOwner> Merge(List<SavedListSettingsOwner> owners) =>
+		owners.Count == 0
+			? null
+			: owners.GroupBy(owner => (owner.Owner, owner.OwnerKind, owner.List))
+				.Select(group => new SavedListSettingsOwner(group.Key.Owner, group.Key.OwnerKind, group.Key.List,
+					group.SelectMany(owner => owner.Columns).Distinct(StringComparer.Ordinal).ToList()))
+				.ToList();
 
 	private static string Describe(SavedPageSettingsRow row) => row.IsRole ? $"{row.Owner} (role)" : row.Owner;
 
-	/// <summary>Each list's saved column references in one row: codes, paths and sorted column names.</summary>
-	private static Dictionary<string, List<string>> SavedColumns(string objectData,
+	/// <summary>Each list's saved columns and sorted column names in one row.</summary>
+	private static Dictionary<string, List<SavedReference>> SavedReferences(string objectData,
 		IReadOnlyDictionary<string, PageList> lists) {
-		var saved = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-		JsonNode schema;
-		try {
-			schema = string.IsNullOrWhiteSpace(objectData) ? null : JsonNode.Parse(objectData)?["schema"];
-		} catch (JsonException) {
+		var saved = new Dictionary<string, List<SavedReference>>(StringComparer.Ordinal);
+		if (ReadSchema(objectData) is not { } schema) {
 			return saved;
 		}
-		if (schema is null) {
-			return saved;
-		}
-		foreach (JsonObject operation in (schema["viewConfigDiff"] as JsonArray ?? []).OfType<JsonObject>()) {
-			string listName = Text(operation["name"]);
-			if (listName is null || operation["values"] is not JsonObject values) {
-				continue;
-			}
-			List<string> references = [];
-			foreach (JsonObject column in (values["columns"] as JsonArray ?? []).OfType<JsonObject>()) {
-				AddColumn(references, Text(column["code"]), Text(column["path"]));
-			}
-			JsonObject design = values["_designOptions"]?["designSettings"] as JsonObject;
-			foreach (JsonObject column in (design?["columns"] as JsonArray ?? []).OfType<JsonObject>()) {
-				AddColumn(references, Text(column["viewMetadata"]?["code"]), Text(column["modelMetadata"]?["path"]));
-			}
-			foreach (JsonObject sort in (design?["sorting"] as JsonArray ?? []).OfType<JsonObject>()) {
-				AddSorted(references, Text(sort["columnName"]));
-			}
-			if (references.Count > 0) {
-				Add(saved, listName, references);
+		foreach (JsonObject operation in Objects(schema["viewConfigDiff"])) {
+			if (Text(operation["name"]) is { } listName && operation["values"] is JsonObject values) {
+				Add(saved, listName, ReadSavedColumns(values));
 			}
 		}
 		if (schema["viewModelConfig"]?["attributes"] is JsonObject attributes) {
-			foreach ((string attributeName, JsonNode attribute) in attributes) {
-				if (!attributeName.EndsWith(SortingSuffix, StringComparison.Ordinal)
-					|| attribute?["value"] is not JsonArray sorting) {
-					continue;
-				}
-				string items = attributeName[..^SortingSuffix.Length];
-				string listName = lists.Values.FirstOrDefault(list => list.ItemsAttribute == items)?.Name;
-				if (listName is null) {
-					continue;
-				}
-				List<string> references = [];
-				foreach (JsonObject sort in sorting.OfType<JsonObject>()) {
-					AddSorted(references, Text(sort["columnName"]));
-				}
-				Add(saved, listName, references);
-			}
+			AddSavedSorting(saved, attributes, lists);
 		}
 		return saved;
 	}
 
-	// A saved column is one reference: its code when it has one, else its path. The pair travels joined so the
-	// check can accept either half; the report shows the code.
-	private static void AddColumn(List<string> references, string code, string path) {
-		if (code is null && path is null) {
+	private static JsonNode ReadSchema(string objectData) {
+		if (string.IsNullOrWhiteSpace(objectData)) {
+			return null;
+		}
+		try {
+			return JsonNode.Parse(objectData)?["schema"];
+		} catch (JsonException) {
+			return null;
+		}
+	}
+
+	// Both shapes the platform saves: columns with code and path, and _designOptions.designSettings with
+	// viewMetadata.code, modelMetadata.path and the list's sorting.
+	private static List<SavedReference> ReadSavedColumns(JsonObject values) {
+		List<SavedReference> references = [];
+		foreach (JsonObject column in Objects(values["columns"])) {
+			AddColumn(references, Text(column["code"]), Text(column["path"]));
+		}
+		JsonObject design = values["_designOptions"]?["designSettings"] as JsonObject;
+		foreach (JsonObject column in Objects(design?["columns"])) {
+			AddColumn(references, Text(column["viewMetadata"]?["code"]), Text(column["modelMetadata"]?["path"]));
+		}
+		foreach (JsonObject sort in Objects(design?["sorting"])) {
+			AddSorted(references, Text(sort["columnName"]));
+		}
+		return references;
+	}
+
+	// The older shape keeps a list's sorting in the view model, as <Items>Sorting.
+	private static void AddSavedSorting(Dictionary<string, List<SavedReference>> saved, JsonObject attributes,
+		IReadOnlyDictionary<string, PageList> lists) {
+		foreach ((string attributeName, JsonNode attribute) in attributes) {
+			if (SortedListName(attributeName, lists) is not { } listName) {
+				continue;
+			}
+			List<SavedReference> references = [];
+			foreach (JsonObject sort in Objects(attribute?["value"])) {
+				AddSorted(references, Text(sort["columnName"]));
+			}
+			Add(saved, listName, references);
+		}
+	}
+
+	private static string SortedListName(string attributeName, IReadOnlyDictionary<string, PageList> lists) {
+		if (!attributeName.EndsWith(SortingSuffix, StringComparison.Ordinal)) {
+			return null;
+		}
+		string items = attributeName[..^SortingSuffix.Length];
+		return lists.Values.FirstOrDefault(list => list.ItemsAttribute == items)?.Name;
+	}
+
+	private static IEnumerable<JsonObject> Objects(JsonNode node) =>
+		node is JsonArray array ? array.OfType<JsonObject>() : [];
+
+	// A saved column is shown under its code, so an entry without one is not a column of the list: the newer shape
+	// keeps the primary column ({"name":"Id","path":"Id"}) and hidden sort columns that way (read on a local Creatio,
+	// 20 Dec 2026).
+	private static void AddColumn(List<SavedReference> references, string code, string path) {
+		if (code is not null) {
+			references.Add(new SavedReference(code, path, false));
+		}
+	}
+
+	private static void AddSorted(List<SavedReference> references, string columnName) {
+		if (columnName is not null) {
+			references.Add(new SavedReference(columnName, null, true));
+		}
+	}
+
+	private static void Add(Dictionary<string, List<SavedReference>> saved, string listName,
+		List<SavedReference> references) {
+		if (references.Count == 0) {
 			return;
 		}
-		references.Add(path is null ? code : $"{code}\u0001{path}");
-	}
-
-	private static string Display(string reference) {
-		int separator = reference.IndexOf('\u0001');
-		return separator <= 0 ? reference[(separator + 1)..] : reference[..separator];
-	}
-
-	private static void AddSorted(List<string> references, string columnName) {
-		if (columnName is not null) {
-			references.Add($"\u0001{columnName}");
-		}
-	}
-
-	private static void Add(Dictionary<string, List<string>> saved, string listName, List<string> references) {
-		if (!saved.TryGetValue(listName, out List<string> existing)) {
+		if (!saved.TryGetValue(listName, out List<SavedReference> existing)) {
 			saved[listName] = existing = [];
 		}
 		existing.AddRange(references);
@@ -291,34 +348,99 @@ internal static class SavedListSettingsAnalyzer {
 			? text
 			: null;
 
-	/// <summary>A list on the page as it is now: its columns and the object it lists.</summary>
+	/// <summary>A saved column (its code and, when saved with one, its own path) or a sorted column name.</summary>
+	private sealed record SavedReference(string Name, string Path, bool IsSort);
+
+	/// <summary>The page's lists before and after the save, and each listed object's columns, read once per object.</summary>
+	private sealed class ListComparison(
+		IReadOnlyDictionary<string, PageList> after,
+		IReadOnlyDictionary<string, PageList> before,
+		Func<string, ObjectColumns> entityColumns) {
+
+		private readonly Dictionary<string, ObjectColumns> _objectColumns = new(StringComparer.Ordinal);
+
+		/// <summary>Adds the row's owner to <paramref name="broken"/> and <paramref name="replaced"/>, per list.</summary>
+		internal void Classify(SavedPageSettingsRow row, List<SavedListSettingsOwner> broken,
+			List<SavedListSettingsOwner> replaced) {
+			string kind = row.IsRole ? "role" : "user";
+			foreach ((string listName, List<SavedReference> saved) in SavedReferences(row.ObjectData, after)) {
+				// A list that is gone from the page is not shown, so its saved columns cannot break it.
+				if (!after.TryGetValue(listName, out PageList list)) {
+					continue;
+				}
+				PageList listBefore = before?.GetValueOrDefault(listName);
+				var brokenNames = new List<string>();
+				var replacedNames = new List<string>();
+				foreach (SavedReference reference in saved) {
+					if (list.IsBroken(reference, ColumnsOf)) {
+						brokenNames.Add(reference.Name);
+					} else if (IsReplaced(reference, list, listBefore)) {
+						replacedNames.Add(reference.Name);
+					}
+				}
+				AddOwner(broken, row, kind, listName, brokenNames);
+				AddOwner(replaced, row, kind, listName, replacedNames);
+			}
+		}
+
+		// On the list before the save and not after it: the owner keeps seeing the column instead of what replaced it.
+		private static bool IsReplaced(SavedReference reference, PageList list, PageList listBefore) =>
+			!reference.IsSort && listBefore is not null && listBefore.Codes.Contains(reference.Name)
+			&& !list.Codes.Contains(reference.Name);
+
+		private static void AddOwner(List<SavedListSettingsOwner> owners, SavedPageSettingsRow row, string kind,
+			string listName, List<string> columns) {
+			if (columns.Count > 0) {
+				owners.Add(new SavedListSettingsOwner(row.Owner, kind, listName, columns));
+			}
+		}
+
+		private ObjectColumns ColumnsOf(PageList list) {
+			if (list.EntitySchemaName is null) {
+				return null;
+			}
+			if (!_objectColumns.TryGetValue(list.EntitySchemaName, out ObjectColumns columns)) {
+				columns = entityColumns(list.EntitySchemaName);
+				_objectColumns[list.EntitySchemaName] = columns;
+			}
+			return columns;
+		}
+	}
+
+	/// <summary>A list on the page: its column codes and paths, its rows' attributes and the object it lists.</summary>
 	private sealed record PageList(
 		string Name,
 		string ItemsAttribute,
 		HashSet<string> Codes,
 		HashSet<string> Paths,
+		HashSet<string> RowAttributes,
 		string EntitySchemaName) {
 
-		/// <summary>
-		/// Whether a saved reference still points at something: a column of the list, or a column of the listed
-		/// object, which the browser can add back from its path (a column a user added in the list's settings).
-		/// </summary>
-		internal bool Resolves(string reference, IReadOnlySet<string> objectColumns) {
-			int separator = reference.IndexOf('\u0001');
-			string code = separator < 0 ? reference : reference[..separator];
-			string path = separator < 0 ? null : reference[(separator + 1)..];
-			if (!string.IsNullOrEmpty(code) && Codes.Contains(code)) {
-				return true;
-			}
-			if (string.IsNullOrEmpty(path)) {
+		/// <summary>Whether the list can no longer show a saved column, or sort by a saved column name.</summary>
+		/// <remarks>
+		/// A row has an attribute for a saved column when the page declares one under its code, or when the column was
+		/// saved with its own path and that path still starts with a column of the object. With the object's columns
+		/// unknown, a saved column with its own path is not judged, so a column a user added is never reported on a
+		/// guess. A sorted name is broken only when it is none of the list's codes, paths or row attributes and the
+		/// object has no such column.
+		/// </remarks>
+		internal bool IsBroken(SavedReference reference, Func<PageList, ObjectColumns> objectColumns) {
+			if (Codes.Contains(reference.Name) || RowAttributes.Contains(reference.Name)) {
 				return false;
 			}
-			if (Codes.Contains(path) || Paths.Contains(path)) {
+			if (reference.IsSort) {
+				return !Paths.Contains(reference.Name) && objectColumns(this) is { } sortable
+					&& !sortable.Has(FirstSegment(reference.Name));
+			}
+			if (string.IsNullOrEmpty(reference.Path)) {
 				return true;
 			}
-			// With the object's columns unknown, a saved column that has a path is not judged, so a column a user
-			// added from the object is never reported as broken on a guess.
-			return objectColumns is null || objectColumns.Contains(path.Split('.')[0]);
+			return objectColumns(this) is { } columns && !columns.Has(FirstSegment(reference.Path));
+		}
+
+		private static string FirstSegment(string path) {
+			int dot = path.IndexOf('.');
+			return dot < 0 ? path : path[..dot];
 		}
 
 		internal static IReadOnlyDictionary<string, PageList> ReadAll(PageBundleInfo page) {
@@ -326,35 +448,54 @@ internal static class SavedListSettingsAnalyzer {
 			JsonObject attributes = page?.ViewModelConfig?["attributes"] as JsonObject;
 			JsonObject dataSources = page?.ModelConfig?["dataSources"] as JsonObject;
 			foreach (JsonObject element in Walk(page?.ViewConfig)) {
-				string name = Text(element["name"]);
-				if (name is null || element["columns"] is not JsonArray columns
-					|| Text(element["items"]) is not { } items || !items.StartsWith('$')) {
-					continue;
+				if (ReadList(element, attributes, dataSources) is { } list) {
+					lists[list.Name] = list;
 				}
-				string itemsAttribute = items[1..];
-				JsonObject itemAttributes = attributes?[itemsAttribute]?["viewModelConfig"]?["attributes"] as JsonObject;
-				string dataSourceName = Text(attributes?[itemsAttribute]?["modelConfig"]?["path"]);
-				string entity = dataSourceName is null
-					? null
-					: Text(dataSources?[dataSourceName]?["config"]?["entitySchemaName"]);
-				var codes = new HashSet<string>(StringComparer.Ordinal);
-				var paths = new HashSet<string>(StringComparer.Ordinal);
-				foreach (JsonObject column in columns.OfType<JsonObject>()) {
-					if (Text(column["code"]) is { } code) {
-						codes.Add(code);
-						// "PDS.Name" in the item attribute is "Name" in a saved column.
-						if (Text(itemAttributes?[code]?["modelConfig"]?["path"]) is { } attributePath) {
-							int dot = attributePath.IndexOf('.');
-							paths.Add(dot < 0 ? attributePath : attributePath[(dot + 1)..]);
-						}
-					}
-					if (Text(column["path"]) is { } path) {
-						paths.Add(path);
-					}
-				}
-				lists[name] = new PageList(name, itemsAttribute, codes, paths, entity);
 			}
 			return lists;
+		}
+
+		// A list is a view element with columns whose items are bound to a collection attribute ("$Items").
+		private static PageList ReadList(JsonObject element, JsonObject attributes, JsonObject dataSources) {
+			string name = Text(element["name"]);
+			if (name is null || element["columns"] is not JsonArray columns
+				|| Text(element["items"]) is not { } items || !items.StartsWith('$')) {
+				return null;
+			}
+			string itemsAttribute = items[1..];
+			JsonObject itemAttributes = attributes?[itemsAttribute]?["viewModelConfig"]?["attributes"] as JsonObject;
+			string dataSourceName = Text(attributes?[itemsAttribute]?["modelConfig"]?["path"]);
+			string entity = dataSourceName is null
+				? null
+				: Text(dataSources?[dataSourceName]?["config"]?["entitySchemaName"]);
+			var codes = new HashSet<string>(StringComparer.Ordinal);
+			var paths = new HashSet<string>(StringComparer.Ordinal);
+			foreach (JsonObject column in columns.OfType<JsonObject>()) {
+				ReadColumn(column, itemAttributes, dataSourceName, codes, paths);
+			}
+			var rowAttributes = new HashSet<string>(
+				itemAttributes?.Select(pair => pair.Key) ?? [], StringComparer.Ordinal);
+			return new PageList(name, itemsAttribute, codes, paths, rowAttributes, entity);
+		}
+
+		private static void ReadColumn(JsonObject column, JsonObject itemAttributes, string dataSourceName,
+			HashSet<string> codes, HashSet<string> paths) {
+			if (Text(column["path"]) is { } path) {
+				paths.Add(path);
+			}
+			if (Text(column["code"]) is not { } code) {
+				return;
+			}
+			codes.Add(code);
+			if (Text(itemAttributes?[code]?["modelConfig"]?["path"]) is { } attributePath) {
+				paths.Add(WithoutDataSource(attributePath, dataSourceName));
+			}
+		}
+
+		// "PDS.Name" in the item attribute is "Name" in a saved column.
+		private static string WithoutDataSource(string attributePath, string dataSourceName) {
+			int dot = attributePath.IndexOf('.');
+			return dot > 0 && attributePath[..dot] == dataSourceName ? attributePath[(dot + 1)..] : attributePath;
 		}
 
 		private static IEnumerable<JsonObject> Walk(JsonNode node) {
@@ -373,4 +514,13 @@ internal static class SavedListSettingsAnalyzer {
 			}
 		}
 	}
+}
+
+/// <summary>
+/// An object's column names as the site lists them. A read that failed is passed on as <see langword="null"/>
+/// (unknown), never as an empty set, so no saved column is judged on a guess.
+/// </summary>
+internal sealed record ObjectColumns(IReadOnlySet<string> Names) {
+
+	internal bool Has(string name) => Names.Contains(name);
 }

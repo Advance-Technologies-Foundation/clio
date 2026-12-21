@@ -154,11 +154,16 @@ public sealed class PageUpdateTool(
 			} catch (Exception ex) {
 				return new PageUpdateResponse { Success = false, Error = SensitiveErrorTextRedactor.Redact(ex.Message) };
 			}
+			// Read before the save, and only reads: who saved settings for the page and, when somebody did, the page
+			// as it is now, so the report can tell which saved columns this save takes off a list.
+			SavedListSettingsCheck savedListSettings = options.DryRun
+				? null
+				: SavedListSettingsProbe.Before(_commandResolver, options, options.SchemaName);
 			resolvedCommand.TryUpdatePage(options, out PageUpdateResponse inner);
 			if (inner.Success && args.Verify == true)
 				TryVerifyPage(args, inner);
 			if (inner.Success && !options.DryRun)
-				ReportSavedListSettings(options, inner);
+				ReportSavedListSettings(options, inner, savedListSettings);
 			return inner;
 		// One update-page call sends one write, the save: the gates before it and the verification after a
 		// successful save only read.
@@ -203,10 +208,12 @@ public sealed class PageUpdateTool(
 		return response.MarkDryRunFailure(options.DryRun, options.SchemaName);
 	}
 
-	// APD-21135: a list column change breaks the list for every owner whose saved settings name the old column.
-	// The check only reads, after the save, and a failed check is a note on the report, never a failed save.
-	private void ReportSavedListSettings(PageUpdateOptions options, PageUpdateResponse response) =>
-		response.SavedListSettings = SavedListSettingsProbe.TryReport(_commandResolver, options, options.SchemaName);
+	// APD-21135: a list column change leaves every owner with a saved layout of that list on the old columns, or
+	// broken. The check only reads, and a failed check is a note on the report, never a failed save.
+	private void ReportSavedListSettings(PageUpdateOptions options, PageUpdateResponse response,
+		SavedListSettingsCheck before) =>
+		response.SavedListSettings = SavedListSettingsProbe.After(before, _commandResolver, options,
+			options.SchemaName);
 
 	// Puts a failed persisted-key read on the response's warning channel. A failed read only leaves the
 	// stricter verdict standing, so it is never an error - but it must be visible, because the log

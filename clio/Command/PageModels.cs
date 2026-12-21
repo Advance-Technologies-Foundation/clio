@@ -1189,8 +1189,8 @@ public sealed class PageUpdateResponse : Clio.Common.ISiteResponseCarrier {
 	public List<string> RemovedResourceKeys { get; set; }
 
 	/// <summary>
-	/// After a save that landed: the owners whose saved list settings for this page name a column the page no
-	/// longer has, so they see "Column not found" until they restore the list's default settings (APD-21135).
+	/// After a save that landed: the owners whose saved layout of a list on this page the save left broken ("Column
+	/// not found") or on the columns it replaced, until they restore the list's default settings (APD-21135).
 	/// Absent when nobody is affected.
 	/// </summary>
 	[JsonProperty("saved-list-settings", NullValueHandling = NullValueHandling.Ignore)]

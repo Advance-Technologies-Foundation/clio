@@ -7,42 +7,91 @@ using Clio.Common.EntitySchema;
 namespace Clio.Command.McpServer.Tools;
 
 /// <summary>
-/// After a page write that landed, reports the owners whose saved list settings for that page name a column the
-/// page no longer has (APD-21135). Only reads, and never fails the write: a check that fails comes back as a report
+/// Reports, after a page write that landed, the owners whose saved layout of a list on that page the write left
+/// broken or out of date (APD-21135). Only reads, and never fails the write: a check that fails comes back as a report
 /// whose note says so.
 /// </summary>
+/// <remarks>
+/// Two steps around the save. <see cref="Before(IToolCommandResolver, EnvironmentOptions, string)"/> reads who saved
+/// settings for the page and, only when somebody did, the page as it is before the save; <see cref="After"/> reads the
+/// page again and compares. A page nobody saved settings for costs one select. The reads run in a site-response
+/// capture of their own, so a refused read is never taken for the answer to the save.
+/// </remarks>
 internal static class SavedListSettingsProbe {
 
 	internal const string FailureNotePrefix =
-		"Saved list settings for this page could not be checked, so users who sorted or resized its lists were not "
+		"Saved list settings for this page could not be checked, so people who changed its lists' layout were not "
 		+ "looked up: ";
 
-	/// <summary>Runs the check against <paramref name="schemaName"/> on the target <paramref name="options"/> name.</summary>
+	/// <summary>Reads the saved settings and, when there are any, the page before the save.</summary>
+	/// <param name="resolver">Resolves the reads for the same target the write uses.</param>
+	/// <param name="options">The write's environment options.</param>
+	/// <param name="schemaName">The page about to be written.</param>
+	internal static SavedListSettingsCheck Before(IToolCommandResolver resolver, EnvironmentOptions options,
+		string schemaName) =>
+		Isolated(() => Before(
+			() => resolver.Resolve<ISavedPageSettingsReader>(options).Read(schemaName),
+			() => ReadMergedPage(resolver, options, schemaName)));
+
+	/// <summary>The first step with its reads supplied, so a test can arrange each one.</summary>
+	internal static SavedListSettingsCheck Before(Func<SavedPageSettingsRead> readRows,
+		Func<PageBundleInfo> readPage) {
+		SavedPageSettingsRead rows;
+		try {
+			rows = readRows();
+		} catch (OperationCanceledException) {
+			throw;
+		} catch (Exception exception) {
+			return new SavedListSettingsCheck(null, null, SensitiveErrorTextRedactor.Redact(exception.Message));
+		}
+		if (rows?.Rows is not { Count: > 0 } || rows.ObjectDataFailure is not null) {
+			return new SavedListSettingsCheck(rows, null, null);
+		}
+		PageBundleInfo pageBefore;
+		try {
+			pageBefore = readPage();
+		} catch (OperationCanceledException) {
+			throw;
+		} catch (Exception) {
+			// Without the page as it was, nothing is reported as replaced and the note says so; the rest still runs.
+			pageBefore = null;
+		}
+		return new SavedListSettingsCheck(rows, pageBefore, null);
+	}
+
+	/// <summary>Reads the page after the save and returns the report, or <see langword="null"/> when nobody is affected.</summary>
+	/// <param name="check">What <see cref="Before(IToolCommandResolver, EnvironmentOptions, string)"/> read.</param>
 	/// <param name="resolver">Resolves the reads for the same target the write used.</param>
 	/// <param name="options">The write's environment options.</param>
 	/// <param name="schemaName">The page that was written.</param>
-	/// <returns>The report, or <see langword="null"/> when nobody is affected.</returns>
-	internal static SavedListSettingsReport TryReport(IToolCommandResolver resolver, EnvironmentOptions options,
-		string schemaName) =>
-		TryReport(
-			() => resolver.Resolve<ISavedPageSettingsReader>(options).Read(schemaName),
+	internal static SavedListSettingsReport After(SavedListSettingsCheck check, IToolCommandResolver resolver,
+		EnvironmentOptions options, string schemaName) =>
+		Isolated(() => After(check,
 			() => ReadMergedPage(resolver, options, schemaName),
-			entity => ReadObjectColumns(resolver, options, entity));
+			entity => ReadObjectColumns(resolver, options, entity)));
 
-	/// <summary>The check with its three reads supplied, so a test can arrange each one.</summary>
-	internal static SavedListSettingsReport TryReport(Func<SavedPageSettingsRead> readRows,
-		Func<PageBundleInfo> readPage, Func<string, IReadOnlySet<string>> readObjectColumns) {
+	/// <summary>The second step with its reads supplied, so a test can arrange each one.</summary>
+	internal static SavedListSettingsReport After(SavedListSettingsCheck check, Func<PageBundleInfo> readPage,
+		Func<string, ObjectColumns> readObjectColumns) {
+		if (check is null) {
+			return null;
+		}
+		if (check.Failure is not null) {
+			return Failed(check.Failure);
+		}
+		SavedPageSettingsRead rows = check.Rows;
+		if (rows?.Rows is not { Count: > 0 }) {
+			return null;
+		}
 		try {
-			SavedPageSettingsRead rows = readRows();
-			if (rows?.Rows is not { Count: > 0 }) {
-				return null;
+			if (rows.ObjectDataFailure is not null) {
+				return SavedListSettingsAnalyzer.Analyze(rows, null, null, _ => null);
 			}
-			// The page is read only when somebody saved settings for it, so most writes pay for one select.
-			PageBundleInfo page = rows.ObjectDataFailure is null ? readPage() : null;
-			if (rows.ObjectDataFailure is null && page is null) {
-				return Failed("the page could not be read back after the save.");
-			}
-			return SavedListSettingsAnalyzer.Analyze(rows, page, readObjectColumns);
+			// The page is read again only when somebody saved settings for it.
+			PageBundleInfo pageAfter = readPage();
+			return pageAfter is null
+				? Failed("the page could not be read back after the save.")
+				: SavedListSettingsAnalyzer.Analyze(rows, check.PageBefore, pageAfter, readObjectColumns);
 		} catch (OperationCanceledException) {
 			throw;
 		} catch (Exception exception) {
@@ -52,6 +101,11 @@ internal static class SavedListSettingsProbe {
 
 	private static SavedListSettingsReport Failed(string reason) =>
 		new() { Note = FailureNotePrefix + reason };
+
+	private static T Isolated<T>(Func<T> read) {
+		using SiteResponseCapture.Scope _ = SiteResponseCapture.Begin();
+		return read();
+	}
 
 	private static PageBundleInfo ReadMergedPage(IToolCommandResolver resolver, EnvironmentOptions options,
 		string schemaName) {
@@ -68,15 +122,15 @@ internal static class SavedListSettingsProbe {
 			: null;
 	}
 
-	// An object whose columns cannot be read is passed on as unknown, and the analyzer then judges only the list's
-	// own columns, so a column a user added from the object is never reported as broken on a guess.
-	private static IReadOnlySet<string> ReadObjectColumns(IToolCommandResolver resolver, EnvironmentOptions options,
+	// An object whose columns cannot be read is passed on as unknown, and the analyzer then does not judge a saved
+	// column with its own path, so a column a user added from the object is never reported as broken on a guess.
+	private static ObjectColumns ReadObjectColumns(IToolCommandResolver resolver, EnvironmentOptions options,
 		string entitySchemaName) {
 		try {
 			RuntimeEntitySchemaResult schema = resolver.Resolve<IRuntimeEntitySchemaReader>(options)
 				.GetByName(entitySchemaName);
 			return schema?.Columns is { Count: > 0 } columns
-				? columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal)
+				? new ObjectColumns(columns.Select(column => column.Name).ToHashSet(StringComparer.Ordinal))
 				: null;
 		} catch (OperationCanceledException) {
 			throw;
@@ -85,3 +139,10 @@ internal static class SavedListSettingsProbe {
 		}
 	}
 }
+
+/// <summary>What the probe read before a save: the saved settings, and the page as it was when somebody had any.</summary>
+/// <param name="Rows">The saved rows, or <see langword="null"/> when they could not be read.</param>
+/// <param name="PageBefore">The page before the save, or <see langword="null"/> when nobody saved settings or it could
+/// not be read.</param>
+/// <param name="Failure">Why the saved settings could not be read, credentials redacted.</param>
+internal sealed record SavedListSettingsCheck(SavedPageSettingsRead Rows, PageBundleInfo PageBefore, string Failure);

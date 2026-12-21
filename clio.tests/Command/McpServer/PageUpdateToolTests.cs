@@ -521,7 +521,7 @@ public sealed class PageUpdateToolTests {
 	}
 
 	[Test]
-	[Description("APD-21135: a save that landed names the owners whose saved list settings for the page could break; here the site refuses ObjectData, so they come back unchecked with the site's reason.")]
+	[Description("APD-21135: a save that landed names the owners whose saved list settings for the page could break; here the site refuses ObjectData, so they come back unchecked with the site's reason. The settings are read once, before the save, so the report can compare the page before and after it.")]
 	public async Task UpdatePage_ShouldNameOwnersWithSavedListSettings_AfterASave() {
 		// Arrange
 		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
@@ -538,6 +538,12 @@ public sealed class PageUpdateToolTests {
 		response.SavedListSettings.Should().NotBeNull(
 			because: "the agent has to tell the author who may see 'Column not found' after a list change");
 		response.SavedListSettings.UncheckedOwners.Should().Equal("Supervisor");
+		reader.Received(1).Read(SchemaName);
+		Received.InOrder(() => {
+			reader.Read(SchemaName);
+			_applicationClient.ExecutePostRequest(SaveSchemaUrl, Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(),
+				Arg.Any<int>());
+		});
 	}
 
 	[Test]

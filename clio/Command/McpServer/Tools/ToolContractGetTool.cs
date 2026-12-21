@@ -887,7 +887,7 @@ internal static class ToolContractCatalog {
 	private const string CaptionCultureFieldName = "caption-culture";
 	private const string SavedListSettingsFieldName = "saved-list-settings";
 	private const string SavedListSettingsDescription =
-		"Real save: owners whose saved list settings name a column the page lost; tell the author.";
+		"Real save: whose saved list layout is now `broken` or keeps `replaced` columns; tell the author.";
 	private const string WarningsFieldName = "warnings";
 	private const string NextStepFieldName = "next-step";
 

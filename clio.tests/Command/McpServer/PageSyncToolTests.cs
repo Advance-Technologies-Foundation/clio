@@ -2081,11 +2081,11 @@ public sealed class PageSyncToolTests {
 
 	[Test]
 	[Category("Unit")]
-	[Description("APD-21135: a page sync-pages saved names the owners whose saved list settings for it could break.")]
+	[Description("APD-21135: a page sync-pages saved names the owners whose saved list settings for it could break. The settings are read once, before the batch's saves.")]
 	public async Task SyncPages_ShouldNameOwnersWithSavedListSettings_ForASavedPage() {
 		// Arrange
 		PageUpdateCommand updateCommand = CreateSuccessfulPageUpdateCommandWithClient(
-			out IApplicationClient _, schemaType: 10);
+			out IApplicationClient applicationClient, schemaType: 10);
 		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
 		commandResolver.Resolve<PageUpdateCommand>(Arg.Any<PageUpdateOptions>()).Returns(updateCommand);
 		ISavedPageSettingsReader reader = Substitute.For<ISavedPageSettingsReader>();
@@ -2107,6 +2107,12 @@ public sealed class PageSyncToolTests {
 		response.Pages[0].Success.Should().BeTrue(because: $"the fixture save succeeds: {response.Pages[0].Error}");
 		response.Pages[0].SavedListSettings.Should().NotBeNull();
 		response.Pages[0].SavedListSettings.UncheckedOwners.Should().Equal("All employees (role)");
+		reader.Received(1).Read("UsrMobile_FormPage");
+		Received.InOrder(() => {
+			reader.Read("UsrMobile_FormPage");
+			applicationClient.ExecutePostRequest(Arg.Is<string>(url => url.Contains("SaveSchema")), Arg.Any<string>(),
+				Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>());
+		});
 	}
 
 }
