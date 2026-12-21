@@ -149,7 +149,8 @@ public sealed record TriggerSmokeArgs {
 
 	/// <summary>The process under test.</summary>
 	[JsonPropertyName("process")]
-	[Description("Code or caption of the process under test. Only its runs (and their sub-processes) decide success; "
+	[Description("Code or caption of the process under test; the code of a version family's root also matches "
+		+ "a run of any of its versions. Only its runs (and their sub-processes) decide success; "
 		+ "every other run of the window goes to `unrelated`. Without it, every run the calling login started in the "
 		+ "window counts, a scheduled one of the same login included.")]
 	public string? Process { get; init; }

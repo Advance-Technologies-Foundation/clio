@@ -285,6 +285,44 @@ public sealed class TriggerSmokeRunnerTests {
 	}
 
 	[Test]
+	[Description("`process` names a version family by its root's code: a run of the active newer version "
+		+ "(SysSchema.Name = root + package + number) is attributed through SysSchema.Parent.Name (APD-21214).")]
+	public void Run_Should_Attribute_A_Run_Of_A_Newer_Version_By_The_Family_Root_Code() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrRequestHandlingCustom1\","
+				+ "\"FamilyCode\":\"UsrRequestHandling\",\"RootId\":\"" + RunId + "\"}]}");
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeTrue(because: "the run of the family's active version completed");
+		result.Processes.Should().ContainSingle(because: "the family root's code matches the run's version");
+		result.Unrelated.Should().BeEmpty(because: "the run of the newer version is not unrelated");
+	}
+
+	[Test]
+	[Description("A run whose own code and family root's code both differ from `process` stays unrelated.")]
+	public void Run_Should_Not_Attribute_A_Run_Of_Another_Family() {
+		// Arrange
+		Harness harness = Create($"{{\"Id\":\"{TriggerId}\"}}", [Run()], [Trigger()], new ProcessRunState(true, 2, null, []));
+		harness.Client.ExecutePostRequest(SelectUrl, Arg.Is<string>(body => body.Contains("FamilyCode")), Arg.Any<int>(),
+				Arg.Any<int>(), Arg.Any<int>())
+			.Returns("{\"success\":true,\"rows\":[{\"Id\":\"" + RunId + "\",\"Code\":\"UsrOtherCustom1\","
+				+ "\"FamilyCode\":\"UsrOther\",\"RootId\":\"" + RunId + "\"}]}");
+
+		// Act
+		TriggerSmokeResult result = harness.Runner.Run(Request(cleanup: false, process: "UsrRequestHandling"));
+
+		// Assert
+		result.Success.Should().BeFalse(because: "no run of the named family started");
+		result.Unrelated.Should().ContainSingle(because: "the other family's run is reported apart");
+	}
+
+	[Test]
 	[Description("A run another user started counts for nothing even without `process`: it is unrelated, and the check fails when it is the only run.")]
 	public void Run_Should_Not_Count_Another_Users_Run() {
 		// Arrange
