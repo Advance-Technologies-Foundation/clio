@@ -67,12 +67,14 @@ public sealed class PageFileWriter : IPageFileWriter {
 		new("^[A-Za-z0-9_]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
 	private readonly IFileSystem _fileSystem;
+	private readonly IConfinedFolderCleaner _folderCleaner;
 	private readonly IInterprocessFileGate _fileGate;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PageFileWriter"/> class.
 	/// </summary>
 	/// <param name="fileSystem">File-system abstraction used to write the page files.</param>
+	/// <param name="folderCleaner">Removes staging and retired folders without following a link.</param>
 	/// <param name="fileGate">
 	/// Interprocess gate that serialises the destructive prepare-and-write of one schema's page
 	/// directory against other clio processes in the same workspace, so a concurrent update-page cannot
@@ -80,8 +82,10 @@ public sealed class PageFileWriter : IPageFileWriter {
 	/// with a <c>null</c> default only so the existing target-typed test instantiations across the
 	/// page-tool fixtures keep compiling; in production the container always supplies it.
 	/// </param>
-	public PageFileWriter(IFileSystem fileSystem, IInterprocessFileGate fileGate = null) {
+	public PageFileWriter(IFileSystem fileSystem, IConfinedFolderCleaner folderCleaner,
+		IInterprocessFileGate fileGate = null) {
 		_fileSystem = fileSystem;
+		_folderCleaner = folderCleaner ?? throw new ArgumentNullException(nameof(folderCleaner));
 		_fileGate = fileGate;
 	}
 
@@ -160,7 +164,8 @@ public sealed class PageFileWriter : IPageFileWriter {
 		string anchor,
 		string schemaDir) {
 		// Again under the gate, right before the first write. The gate only holds back other clio processes; an
-		// agent's own shell never takes it and may still change the tree, so every delete below walks again.
+		// agent's own shell never takes it and may still change the tree, so every create and rename below walks
+		// again, and every delete goes through folder handles (IConfinedFolderCleaner).
 		if (RefuseLinks(anchor, schemaName, schemaDir) is { } refused) {
 			return refused;
 		}
@@ -275,11 +280,9 @@ public sealed class PageFileWriter : IPageFileWriter {
 	// is inert (nothing reads `.staging` or a `.old-{schema}-*` folder), so failing to remove it must never fail the fetch that repairs
 	// the very state the residue came from.
 	//
-	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory), and each
-	// one only after a full walk from the output directory finds no link on its way: the listing below runs on a path string, and
-	// an agent's shell, which never takes the gate, can swap `.clio-pages`, `.staging` or the schema's
-	// staging folder for a link between the walk under the gate and this listing. Without the walk the
-	// listing would then name the link target's real subfolders, and the delete would empty them.
+	// Only names clio itself gives a staging or retired folder are emptied (see TryDeleteDirectory). The listing
+	// below runs on a path string, so a link swapped in can make it name the subfolders of the link's target; the
+	// cleaner then refuses them.
 	private void PurgeStagingResidue(string anchor, string rootDir, string stagingRoot, string schemaName) {
 		PurgeMatching(anchor, stagingRoot, StagingResidueName);
 		PurgeMatching(anchor, rootDir, new Regex($@"^\.old-{Regex.Escape(schemaName)}-[0-9a-f]{{8}}\z",
@@ -317,28 +320,14 @@ public sealed class PageFileWriter : IPageFileWriter {
 	private const int FreeNameAttempts = 16;
 
 	// Deletes the files clio writes into a staging or retired folder, then the folder if that left it empty.
-	// Never recursive: a recursive delete walks a tree the agent controls and deletes each entry by path
-	// string, so a subfolder swapped for a link part-way through would be opened and emptied wherever it
-	// points, for as long as the agent makes the tree. Each file and the folder are walked from the output
-	// directory right before their own delete; a link, a path outside the output directory or a probe that
-	// fails skips the delete. Anything clio does not name stays behind as inert residue (`.clio-pages` is
-	// gitignored), and a folder that still holds it is left in place.
+	// When the cleaner refuses or fails, the folder stays: deleting by path instead would follow a link swapped in.
+	// Anything clio does not name stays behind as inert residue (`.clio-pages` is gitignored), and so does the folder
+	// that holds it.
 	private void TryDeleteDirectory(string anchor, string directory) {
 		try {
-			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
-			if (!_fileSystem.Directory.Exists(directory)) {
-				return;
-			}
-			foreach (string file in _fileSystem.Directory.GetFiles(directory)) {
-				if (OwnPageFileName.IsMatch(_fileSystem.Path.GetFileName(file))) {
-					PageTreeFiles.RefuseLinks(_fileSystem, anchor, [file]);
-					_fileSystem.File.Delete(file);
-				}
-			}
-			PageTreeFiles.RefuseLinks(_fileSystem, anchor, [directory]);
-			_fileSystem.Directory.Delete(directory, recursive: false);
+			_folderCleaner.EmptyAndRemove(anchor, directory, OwnPageFileName.IsMatch);
 		} catch {
-			// ignore — leftover staging is inert and is cleared by the next fetch of this schema.
+			// ignore — leftover staging is inert, and the next fetch of this schema tries again.
 		}
 	}
 

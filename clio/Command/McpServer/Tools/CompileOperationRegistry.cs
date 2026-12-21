@@ -33,7 +33,9 @@ public sealed record CompileOperationRecord(
 	DateTime? FinishedUtc,
 	int? ExitCode,
 	IReadOnlyList<string> MessageTail,
-	string ProcessName = null);
+	string ProcessName = null) {
+	internal bool OutcomeUnconfirmed { get; init; }
+}
 
 /// <summary>
 /// Tracks in-flight and recently finished <c>compile-creatio</c> operations so the <c>compile-status</c>
@@ -65,8 +67,10 @@ public interface ICompileOperationRegistry {
 	/// <param name="operationId">The id returned by <see cref="Begin"/>.</param>
 	/// <param name="exitCode">The command exit code; <c>0</c> finalizes as <see cref="CompileOperationStatus.Succeeded"/>, anything else as <see cref="CompileOperationStatus.Failed"/>.</param>
 	/// <param name="messages">The captured execution log, already sanitized/redacted by the caller.</param>
+	/// <param name="outcomeUnconfirmed">Whether a missing response prevented determining the build's outcome.</param>
 	/// <returns>The finalized record.</returns>
-	CompileOperationRecord Finish(string operationId, int exitCode, IReadOnlyList<LogMessage> messages);
+	CompileOperationRecord Finish(string operationId, int exitCode, IReadOnlyList<LogMessage> messages,
+		bool outcomeUnconfirmed = false);
 
 	/// <summary>
 	/// Returns the most recently started operation for <paramref name="tenantKey"/>.
@@ -133,7 +137,8 @@ public sealed class CompileOperationRegistry : ICompileOperationRegistry {
 	}
 
 	/// <inheritdoc/>
-	public CompileOperationRecord Finish(string operationId, int exitCode, IReadOnlyList<LogMessage> messages) {
+	public CompileOperationRecord Finish(string operationId, int exitCode, IReadOnlyList<LogMessage> messages,
+		bool outcomeUnconfirmed = false) {
 		CompileOperationStatus status = exitCode == 0 ? CompileOperationStatus.Succeeded : CompileOperationStatus.Failed;
 		IReadOnlyList<string> messageTail = BuildMessageTail(messages);
 		DateTime finishedUtc = _utcNow();
@@ -141,12 +146,15 @@ public sealed class CompileOperationRegistry : ICompileOperationRegistry {
 			operationId,
 			// Unknown id: defensive fallback (Begin always precedes Finish in the real call path) so a
 			// bookkeeping gap surfaces as an odd-looking record instead of an exception from the compile path.
-			() => new CompileOperationRecord(operationId, null, null, null, status, finishedUtc, finishedUtc, exitCode, messageTail),
+			() => new CompileOperationRecord(operationId, null, null, null, status, finishedUtc, finishedUtc, exitCode, messageTail) {
+				OutcomeUnconfirmed = outcomeUnconfirmed
+			},
 			existing => existing with {
 				Status = status,
 				FinishedUtc = finishedUtc,
 				ExitCode = exitCode,
-				MessageTail = messageTail
+				MessageTail = messageTail,
+				OutcomeUnconfirmed = outcomeUnconfirmed
 			});
 	}
 

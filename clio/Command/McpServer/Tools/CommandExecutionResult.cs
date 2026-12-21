@@ -32,6 +32,8 @@ public record CommandExecutionResult(
 	string Note = null
 ) {
 
+	internal bool CompileOutcomeUnconfirmed { get; init; }
+
 	/// <summary>
 	/// What the Creatio site itself answered to the call that made this command fail: its HTTP status and,
 	/// when the body carries them, its own message and error code. Absent on success, when no HTTP response

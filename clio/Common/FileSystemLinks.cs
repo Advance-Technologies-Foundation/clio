@@ -112,6 +112,6 @@ internal static class FileSystemLinks {
 		//a symbolic link or a junction leads elsewhere, so ask the tag; an unreadable tag fails closed.
 		return !OperatingSystem.IsWindows()
 			|| !WindowsConfinedFileAccess.TryGetReparseTag(path, out uint tag)
-			|| tag is WindowsConfinedFileAccess.ReparseTagSymlink or WindowsConfinedFileAccess.ReparseTagMountPoint;
+			|| WindowsConfinedFileAccess.IsLinkTag(tag);
 	}
 }

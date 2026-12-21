@@ -4,6 +4,7 @@ applies-to:
   - clio/Command/DataBindingDbLocalizer.cs
   - clio/Command/Localization/PrimaryCultureReader.cs
   - clio/Package/SelectQueryHelper.cs
+  - clio/Common/EntitySchema/InheritedSchemaTitle.cs
 ticket: ENG-105291
 date: 2026-11-10
 ---
@@ -27,7 +28,8 @@ with a `ru-RU` profile, 21 of 162 sampled layers differed from `RuntimeEntitySch
 `EntitySchemaDesignerService`: `MobileHomePage` and `SysInactivePackage` have a Russian caption in the schema and
 only the English one in the localized `SysSchema` read, and untranslated objects (`CrmPanelField`,
 `OrganizationProperty`) answer with the Russian caption of their parent in the schema and with their own English
-caption in `SysSchema`.
+caption in `SysSchema`. The properties tools skip such a copy for the object's own English caption: a caption equal
+to the parent's in that culture, while the English captions differ, is the parent's (`InheritedSchemaTitle`).
 
 **Why it is this way** — Platform contract; clio only chooses which of the two reads it sends.
 

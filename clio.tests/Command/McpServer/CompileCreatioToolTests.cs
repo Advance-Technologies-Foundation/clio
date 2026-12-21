@@ -12,6 +12,7 @@ using FluentAssertions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command.McpServer;
@@ -302,6 +303,59 @@ public sealed class CompileCreatioToolTests
 				out McpToolExecutionLock.BuildReservation reservation).Should().BeTrue(
 				because: "a failed compile must not leave the environment reserved for the next one");
 			McpToolExecutionLock.ReleaseConfigurationBuild(target, reservation);
+		}
+		finally
+		{
+			ConsoleLogger.Instance.ClearMessages();
+		}
+	}
+
+	[Test]
+	[Category("Unit")]
+	[Description("A process compile whose request got no usable reply finishes its tracked operation as unconfirmed, whether the command reports it through exit 1 and LastOutcomeUnconfirmed or the unconfirmed exception reaches the tool; an ordinary failure finishes it as a plain failure.")]
+	[TestCase("exit-unconfirmed", true)]
+	[TestCase("throw-unconfirmed", true)]
+	[TestCase("exit-ordinary", false)]
+	[TestCase("throw-ordinary", false)]
+	public async Task CompileCreatio_Should_Pass_The_Unconfirmed_Outcome_To_The_Registry_When_A_Process_Compile_Fails(
+		string failure, bool expectedUnconfirmed)
+	{
+		// Arrange
+		ConsoleLogger.Instance.ClearMessages();
+		IToolCommandResolver commandResolver = Substitute.For<IToolCommandResolver>();
+		commandResolver.GetTenantKey(Arg.Any<EnvironmentOptions>()).Returns("sandbox-tenant");
+		commandResolver.GetTargetKey(Arg.Any<EnvironmentOptions>()).Returns($"sandbox-target-unconfirmed-{failure}");
+		commandResolver.Resolve<IRequiredPackageChecker>(Arg.Any<CompileBusinessProcessOptions>())
+			.Returns(Substitute.For<IRequiredPackageChecker>());
+		// Built before Returns: configuring the service substitute inside Returns(...) breaks NSubstitute's
+		// last-call tracking.
+		CompileBusinessProcessCommand command = failure switch
+		{
+			"exit-unconfirmed" => CreateProcessCommandWhoseServiceThrows(
+				new CompileRequestUnconfirmedException("CompileProcess did not answer.")),
+			"throw-unconfirmed" => new FakeCompileBusinessProcessCommand(
+				fault: new CompileRequestUnconfirmedException("CompileProcess did not answer.")),
+			"exit-ordinary" => CreateProcessCommandWhoseServiceThrows(new InvalidOperationException("boom")),
+			_ => new FakeCompileBusinessProcessCommand(fault: new InvalidOperationException("boom"))
+		};
+		commandResolver.Resolve<CompileBusinessProcessCommand>(Arg.Any<CompileBusinessProcessOptions>())
+			.Returns(command);
+		ICompileOperationRegistry registry = new CompileOperationRegistry();
+		CompileCreatioTool tool = new(ConsoleLogger.Instance, commandResolver, registry);
+
+		try
+		{
+			// Act
+			CommandExecutionResult result = await tool.CompileCreatio(
+				new CompileCreatioArgs("sandbox", ProcessName: "UsrProc"));
+
+			// Assert
+			result.ExitCode.Should().Be(1, because: "the compile request failed");
+			CompileOperationRecord tracked = registry.GetLatest("sandbox-tenant")!;
+			tracked.Status.Should().Be(CompileOperationStatus.Failed,
+				because: "the tracked operation must not stay Running after a failure");
+			tracked.OutcomeUnconfirmed.Should().Be(expectedUnconfirmed,
+				because: "registry.Finish must receive whether the request ended without a compile verdict");
 		}
 		finally
 		{
@@ -1242,6 +1296,13 @@ public sealed class CompileCreatioToolTests
 		description.Should().NotMatchRegex(@"(?i)\bfull compile-creatio\b|--all",
 			because: "the server compiles a not-interpretable process through process-name too, so no branch of the "
 				+ "route may send the agent to a full compile of about 20 minutes");
+	}
+
+	private static CompileBusinessProcessCommand CreateProcessCommandWhoseServiceThrows(Exception fault)
+	{
+		ICompileBusinessProcessService service = Substitute.For<ICompileBusinessProcessService>();
+		service.Compile(Arg.Any<string>(), Arg.Any<CompileBusinessProcessRequest>()).Throws(fault);
+		return new CompileBusinessProcessCommand(service, Substitute.For<ILogger>());
 	}
 
 	private sealed class FakeCompileBusinessProcessCommand : CompileBusinessProcessCommand
