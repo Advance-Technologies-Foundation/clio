@@ -97,6 +97,24 @@ namespace Clio.Tests
                 ? System.Array.Find(attrs, a => string.Equals(a.Name, "cliogate", System.StringComparison.OrdinalIgnoreCase))
                 : null;
 
+        [Test]
+        [Description("The shared cliogate hint names install-gate and the site restart and asks for the user's go-ahead, so every gate-dependent refusal leads an agent to offer the install and ask first (APD-21218).")]
+        public void ClioGateInstallHint_ShouldNameInstallGate_AndWarnAboutTheRestart()
+        {
+            // Arrange & Act
+            string hint = ClioGateInstallHint.Text;
+
+            // Assert
+            hint.Should().Contain("install-gate",
+                because: "the refusal must name the tool that fixes it");
+            hint.Should().Contain("restarts the site",
+                because: "the user has to hear the cost before agreeing to the install");
+            hint.Should().Contain("ask the user before installing",
+                because: "a refusal means the install is needed, never that the user approved it");
+            hint.Should().NotContain("retry",
+                because: "the package checker already ends its message with retry, so the hint must not repeat it");
+        }
+
         [Ignore("RequiresPackageAttribute added in error, restorew command does not require cliogate")]
         [TestCase(typeof(LockPackageOptions), "2.0.0.42")]
         [TestCase(typeof(RestoreWorkspaceOptions), "2.0.0.0")]

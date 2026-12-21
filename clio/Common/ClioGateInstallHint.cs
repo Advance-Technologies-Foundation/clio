@@ -18,7 +18,7 @@ public static class ClioGateInstallHint {
 	/// because the install restarts the site.
 	/// </summary>
 	public const string Text =
-		"Install or update cliogate with 'clio install-gate -e <environment>' (or the install-gate MCP tool), then retry. "
+		"Use 'clio install-gate -e <environment>' (or the install-gate MCP tool) to install or update cliogate. "
 		+ "The install restarts the site for every connected user, so an agent must ask the user before installing.";
 
 }
