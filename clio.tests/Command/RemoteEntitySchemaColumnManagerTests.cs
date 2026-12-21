@@ -1326,7 +1326,7 @@ internal class RemoteEntitySchemaColumnManagerTests
 
 		// Assert
 		result.Title.Should().Be("Vehicle uk-UA", because: "the parent read only refines the title");
-		_runtimeEntitySchemaReader.Received(1).TryGetTitlesByUId(parentUId, Arg.Any<int>());
+		_runtimeEntitySchemaReader.Received(1).TryGetTitlesByUId(parentUId, 10_000);
 	}
 
 	[Test]

@@ -622,7 +622,7 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 			.ToList();
 		(string title, string description) = options.UseProfileCulture
 			? ResolveOwnTitles(schema, cultureName,
-				options.RuntimeReadTimeoutMilliseconds ?? System.Threading.Timeout.Infinite)
+				options.RuntimeReadTimeoutMilliseconds ?? ParentTitlesReadTimeoutMilliseconds)
 			: (EntitySchemaDesignerSupport.GetLocalizableValue(schema.Caption, cultureName),
 				EntitySchemaDesignerSupport.GetLocalizableValue(schema.Description, cultureName));
 		return new EntitySchemaPropertiesInfo(
@@ -656,6 +656,9 @@ internal sealed class RemoteEntitySchemaColumnManager : IRemoteEntitySchemaColum
 	/// The package layer's title and description in <paramref name="cultureName"/>, skipping a value the site copied
 	/// from the parent schema for the layer's English one; see <see cref="InheritedSchemaTitle"/>.
 	/// </summary>
+	// The parent read only refines the titles, so a slow site must not hold up a read that needed no runtime call.
+	private const int ParentTitlesReadTimeoutMilliseconds = 10_000;
+
 	private (string Title, string Description) ResolveOwnTitles(EntityDesignSchemaDto schema, string cultureName,
 		int timeoutMilliseconds) {
 		(string captionCulture, string descriptionCulture) = InheritedSchemaTitle.ResolveCultures(
