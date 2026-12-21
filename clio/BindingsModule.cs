@@ -648,6 +648,7 @@ public class BindingsModule {
 		services.AddTransient<GetClassicPageSourcesCommand>();
 		services.AddTransient<IClassicListColumnParser, ClassicListColumnParser>();
 		services.AddTransient<IClassicListProfileReader, ClassicListProfileReader>();
+		services.AddTransient<ISavedPageSettingsReader, SavedPageSettingsReader>();
 		services.AddTransient<IClassicListColumnResolver, ClassicListColumnResolver>();
 		services.AddTransient<GetClassicListColumnsCommand>();
 		services.AddTransient<ListEntityClientSchemasCommand>();
