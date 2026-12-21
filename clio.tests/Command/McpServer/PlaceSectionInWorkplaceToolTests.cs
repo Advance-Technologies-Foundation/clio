@@ -41,7 +41,7 @@ public class PlaceSectionInWorkplaceToolTests {
 	}
 
 	[Test]
-	[Description("States in the published description that a role whose grant cannot be bound is refused before any write.")]
+	[Description("States in the published description that a role bound only outside the dependencies is refused before any write.")]
 	public void PlaceSectionInWorkplaceTool_ShouldStateTheUnbindableRoleRefusal() {
 		// Arrange & Act
 		string description = typeof(PlaceSectionInWorkplaceTool)
@@ -51,7 +51,7 @@ public class PlaceSectionInWorkplaceToolTests {
 
 		// Assert
 		string.Join(" ", description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)).Should().Contain(
-			"a role whose grant cannot be bound into package-name is refused before any write",
+			"a role bound only in packages that package-name does not depend on is refused before any write, naming add-package-dependency",
 			because: "the caller learns from the tool description that such a role is refused, not half-written");
 	}
 

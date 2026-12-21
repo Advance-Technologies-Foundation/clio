@@ -25,3 +25,8 @@ fails it goes on with a warning instead of refusing.
 workplace and the live grant exist, `SysAdminUnitInWorkplace_<Workplace>` is created empty, the section is not
 placed, and the call returns `writes-started=true`. Making the check refuse on a failed read would block every
 placement with roles on a site whose binding or dependency read hiccups.
+
+**Related** — [a-binding-row-needs-its-role-in-some-package](../platform/a-binding-row-needs-its-role-in-some-package.md)
+is the narrower rule behind `RefuseUnboundRoles`, which runs first in `Place()` and refuses a role in no package with
+its own next step. This check then refuses a role bound only in packages outside the reach; it refuses a role in no
+package only when that first check could not be read.

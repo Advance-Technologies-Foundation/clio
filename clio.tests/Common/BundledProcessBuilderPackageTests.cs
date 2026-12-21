@@ -73,9 +73,9 @@ public class BundledProcessBuilderPackageTests {
 
 	/// <summary>
 	/// SHA-256 of the committed archive at <see cref="ExpectedArchiveVersion"/>, cut from the <c>ProcessBuilder</c>
-	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (<c>5338c4c4</c>, the compile-marker
-	/// restamp on <c>feature/ENG-92722-intermediate-events</c>: a SCRIPT cut, the descriptor stamp overlaid on that commit's
-	/// export and committed in the package repository after it). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
+	/// repository (<c>packages/CrtProcessBuilder</c>) at <see cref="ExpectedProducingCommit"/> (the package repository's
+	/// HEAD before the rebundle script ran: a SCRIPT cut, the descriptor stamp overlaid on that commit's export and
+	/// committed in the package repository after it; the per-version paragraphs below name each cut's commit). 1.6.6.274 was cut the same way at <c>d2c31672</c> on the
 	/// same branch, its descriptor stamp committed as <c>1697466d</c>. 1.6.6.272 was cut at <c>e29c12ff</c> (tagged, the
 	/// compile-marker restamp, whose child <c>753a1008</c> stamps the descriptor); it reached <c>main</c> as the squash
 	/// merge <c>e4c2b13e</c>, which this cut carries. 1.6.6.269 was cut at <c>8d3e358d</c> (tagged
@@ -157,6 +157,44 @@ public class BundledProcessBuilderPackageTests {
 	/// reaching a clio commit. Do not take one above the global maximum across all branches: another branch sitting
 	/// higher does not make its number yours to continue, and adopting it produces a version that looks newer than
 	/// work it does not contain. See docs/agent-instructions/bundled-packages.md for the commands.</para>
+	/// <para>What 1.6.6.284 carries over 1.6.6.283 is the fix-round review: the running-instances refusal says
+	/// "Tell the user which runs would be stranded, or that they could not be counted", and on MSSQL written
+	/// signal names that differ only in letter case all read the waiting count of the one group the database
+	/// folds them into. No request or response member is added. The create, modify and modify-as-new-version
+	/// floor moves to 1.6.6.284 with it.</para>
+	/// <para>What 1.6.6.283 carries over 1.6.6.282 is the final review of the confirmation gates: the
+	/// signal-throw gate and the running-instances reader are required constructor arguments of the build, modify
+	/// and version-save handlers; the runs waiting for every written signal are counted in one grouped query;
+	/// several throws are asked about in one plural question ("throws of the signals ..."); a declined throw is
+	/// dropped; the running-instances refusal says "Tell the user which runs would be stranded"; the older-clio
+	/// sentence says "no such argument (or arguments)"; and the timer-unit hint names what 'expression' holds.
+	/// No request or response member is added. The create, modify and modify-as-new-version floor moves to
+	/// 1.6.6.283 with it.</para>
+	/// <para>What 1.6.6.282 carries over 1.6.6.281 is the near-match suppression in the unknown-type refusal: a
+	/// customSignalStart or startCustomSignal token gets no "did you mean signalstart", and a token naming an unbuildable
+	/// kind is offered only candidates of the same kind. The refusal texts are unchanged, no request or response member
+	/// is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.282 with it.</para>
+	/// <para>What 1.6.6.281 carries over 1.6.6.280 is the reworded refusals: the throw question starts "This write adds a
+	/// throw of the signal" and says it reaches the whole environment; the combined refusal asks both questions, says
+	/// to resend only after a yes to both, and what each decline leads to; a wait removal on a schema with no
+	/// SysSchema.Id is refused as "could not be counted" instead of saved; the unsupported-type refusal also lists
+	/// custom-signal starts, and a token naming an unbuildable kind gets no "did you mean". No request or response
+	/// member is added and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.281 with
+	/// it.</para>
+	/// <para>What 1.6.6.280 carries over 1.6.6.279 is the confirmation texts: an in-place modify that removes a wait
+	/// whose running instances cannot be counted is refused with <c>running-instances-confirmation-required</c> and a
+	/// "could not be counted" text instead of being saved; a modify missing both confirmations is refused once, with both
+	/// questions and <c>signal-throw-confirmation-required</c>; every refusal ends with a sentence telling an agent whose
+	/// clio lacks the argument to update clio; and a throw of this process's own signal-start name, and the D8 notice,
+	/// say the restart loop needs a condition that reads stored data. No request or response member is added and no
+	/// guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.280 with it.</para>
+	/// <para>What 1.6.6.279 carries over 1.6.6.278 is the write confirmations: a create, modify or
+	/// modify-as-new-version that writes a signalThrow's name (a new throw, or a renamed one) is refused unsaved until
+	/// the request carries <c>confirmSignalThrow</c>, and an in-place modify that removes a timer, signal or message wait
+	/// while runs of that version are running is refused until it carries <c>confirmRunningInstances</c>; each refusal
+	/// answers with <c>errorCode</c>. The post-save notice for a removed wait is gone, and the unknown-type refusal and
+	/// the terminate notice were reworded. Two request members and one response member are added; no operation is added
+	/// and no guard moves. The create, modify and modify-as-new-version floor moves to 1.6.6.279 with it.</para>
 	/// <para>What 1.6.6.278 carries over 1.6.6.277 is the timer read-back: a catch timer with no wait of its own (a
 	/// stored StartOffset of zero or less, no source, or a blank value - shipped processes store zero and a script
 	/// assigns the offset) reads back as an EMPTY <c>timerWait</c> block, not as a zero wait in seconds. Create and
@@ -282,7 +320,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </remarks>
 	private const string ExpectedArchiveSha256 =
-		"5E65421651C36799B5608FE8C6F19D4769F88508455BEA33644BD4E0CF1C226D";
+		"8F3F32D3B5BBC684886B0DE056779808715DEEE59391FA39C3DFCBDF355974DC";
 
 	/// <summary>
 	/// The <c>PackageVersion</c> the shipped descriptor carries.
@@ -310,7 +348,7 @@ public class BundledProcessBuilderPackageTests {
 	/// </para>
 	/// </para>
 	/// </remarks>
-	private const string ExpectedArchiveVersion = "1.6.6.278";
+	private const string ExpectedArchiveVersion = "1.6.6.284";
 
 	/// <summary>
 	/// The commit of the PRODUCING repository the archive was cut from, normally written by
@@ -334,7 +372,7 @@ public class BundledProcessBuilderPackageTests {
 	/// corresponding to no commit" is unreachable rather than merely documented. Anyone with a checkout can
 	/// verify the rest with one `git checkout`.</para>
 	/// </summary>
-	private const string ExpectedProducingCommit = "79ff52e05aa68e514622c7748327df77ec7313e9";
+	private const string ExpectedProducingCommit = "fc7acf0da9d533ffb8ccf3abc6af93f2c2cc8767";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped descriptor carries.
@@ -360,7 +398,7 @@ public class BundledProcessBuilderPackageTests {
 	/// command — the previous pin ended in <c>431</c>, which is how the hand edit was eventually noticed.
 	/// </para>
 	/// </remarks>
-	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797523920000)/";
+	private const string ExpectedDescriptorModifiedOnUtc = "/Date(1797628219000)/";
 
 	/// <summary>
 	/// The <c>ModifiedOnUtc</c> the shipped COMPILE-MARKER SCHEMA descriptor carries.
@@ -375,7 +413,7 @@ public class BundledProcessBuilderPackageTests {
 	/// fixed, but nothing re-stamps a descriptor written before the fix — so the field with the worst record
 	/// was the only one with no guard.
 	/// </remarks>
-	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797523741000)/";
+	private const string ExpectedSchemaDescriptorModifiedOnUtc = "/Date(1797627892000)/";
 
 	/// <summary>
 	/// The authorization gate inside the shipped package. See

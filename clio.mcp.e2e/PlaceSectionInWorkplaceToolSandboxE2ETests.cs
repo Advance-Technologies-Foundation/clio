@@ -276,15 +276,17 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 
 	private async Task<string> CreateSecondSectionAsync(ArrangeContext context, ApplicationContextResponseEnvelope app,
 		string suffix) {
-		CallToolResult callResult = await context.Session.CallDestructiveAsync(
-			ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
-			new Dictionary<string, object?> {
-				["args"] = new Dictionary<string, object?> {
+		// CallDestructiveAsync already puts these arguments under the target tool's `args`.
+		CallToolResult callResult = await TransientPlatformConditionRetryGate.InvokeWithRetryAsync(
+			attemptToken => context.Session.CallDestructiveAsync(
+				ApplicationSectionCreateTool.ApplicationSectionCreateToolName,
+				new Dictionary<string, object?> {
 					["environment-name"] = _environmentName,
 					["application-code"] = app.ApplicationCode,
 					["caption"] = $"Second {suffix}"
-				}
-			},
+				},
+				attemptToken),
+			reauthenticateAsync: null,
 			context.CancellationTokenSource.Token);
 		ApplicationSectionContextResponseEnvelope section = ApplicationResultParser.ExtractSectionCreate(callResult);
 		section.Success.Should().BeTrue(because: section.Error ?? "the test needs a second section");
@@ -391,15 +393,20 @@ public sealed class PlaceSectionInWorkplaceToolSandboxE2ETests : McpContractFixt
 	}
 
 	private async Task<ApplicationContextResponseEnvelope> CreateAppAsync(ArrangeContext context, string suffix) {
-		CallToolResult callResult = await context.Session.CallDestructiveAsync(
-			ApplicationCreateTool.ApplicationCreateToolName,
-			new Dictionary<string, object?> {
-				["environment-name"] = _environmentName,
-				["name"] = $"Workplace e2e {suffix}",
-				["code"] = $"WpE2E{suffix}",
-				["template-code"] = "AppFreedomUI",
-				["with-mobile-pages"] = false
-			},
+		// A create-app earlier in the run can leave the global OData rebuild running, and create-app refuses to
+		// start until it ends.
+		CallToolResult callResult = await TransientPlatformConditionRetryGate.InvokeWithRetryAsync(
+			attemptToken => context.Session.CallDestructiveAsync(
+				ApplicationCreateTool.ApplicationCreateToolName,
+				new Dictionary<string, object?> {
+					["environment-name"] = _environmentName,
+					["name"] = $"Workplace e2e {suffix}",
+					["code"] = $"WpE2E{suffix}",
+					["template-code"] = "AppFreedomUI",
+					["with-mobile-pages"] = false
+				},
+				attemptToken),
+			reauthenticateAsync: null,
 			context.CancellationTokenSource.Token);
 		ApplicationContextResponseEnvelope app = ApplicationResultParser.ExtractInfo(callResult);
 		app.Success.Should().BeTrue(because: app.Error ?? "the test needs its own app in My applications");

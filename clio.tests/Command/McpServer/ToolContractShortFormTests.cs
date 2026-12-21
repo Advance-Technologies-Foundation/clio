@@ -10,6 +10,7 @@ using Clio.Command;
 using Clio.Command.McpServer;
 using Clio.Command.McpServer.Tools;
 using Clio.Command.McpServer.Tools.ProcessDesigner;
+using Clio.Command.ProcessModel;
 using Clio.Tests.Common;
 using FluentAssertions;
 using NSubstitute;
@@ -437,8 +438,8 @@ public sealed class ToolContractShortFormTests {
 	[TestCase("modify-business-process-as-new-version", "permanent")]
 	[TestCase("create-business-process", "get an explicit yes")]
 	[TestCase("modify-business-process", "get an explicit yes")]
-	[TestCase("create-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
-	[TestCase("modify-business-process", "A signalThrow reaches other processes: ask the user to confirm its name first.")]
+	[TestCase("create-business-process", "A signalThrow reaches other processes: ask the user first.")]
+	[TestCase("modify-business-process", "A signalThrow reaches other processes: ask the user first.")]
 	[TestCase("update-page", "never retry on a warning")]
 	[TestCase("update-page", "ONLY after the user explicitly confirms")]
 	[TestCase("get-page", "never point it at")]
@@ -782,13 +783,16 @@ public sealed class ToolContractShortFormTests {
 		// Act
 		IReadOnlyList<string> members = BundledProcessBuilderSource.DataMemberNames(archive, contractType);
 		string[] shaped = [.. WireNames(CreateShapeOf(contractType))];
+		IEnumerable<string> argumentOwned = contractType == "BuildProcessRequest"
+			? ProcessBlockKeyCheck.Request.ArgumentOwned.Keys
+			: [];
 
 		// Assert
 		members.Should().Contain(newestMember,
 			because: $"anti-vacuity: {contractType} was read, and it carries its newest member");
-		shaped.Should().BeEquivalentTo(members,
+		shaped.Should().BeEquivalentTo(members.Except(argumentOwned),
 			because: "a field missing from the shape is one an agent can only find in detail=full, and a shaped field "
-				+ "the server lacks is one it refuses");
+				+ "the server lacks is one it refuses; a member clio sets from a tool argument is not a descriptor field");
 	}
 
 	[TestCase(CreateBusinessProcessTool.CreateBusinessProcessToolName, typeof(CreateBusinessProcessArgs))]

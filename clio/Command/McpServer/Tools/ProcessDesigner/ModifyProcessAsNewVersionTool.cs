@@ -20,7 +20,7 @@ public class ModifyProcessAsNewVersionTool(
 	internal const string ModifyProcessAsNewVersionToolName = "modify-business-process-as-new-version";
 
 	/// <summary>The canonical field list echoed back when an unknown argument key is refused (ENG-98566).</summary>
-	internal const string ValidArgsHint = "Valid: environment-name, process-name, process-uid, package-name, operations.";
+	internal const string ValidArgsHint = "Valid: environment-name, process-name, process-uid, package-name, operations, confirm-signal-throw.";
 
 	/// <summary>
 	/// Refusal for a call whose whole argument object is absent (ENG-98566, Sonar S2259).
@@ -95,7 +95,7 @@ public class ModifyProcessAsNewVersionTool(
 		 + "says so). A version can never be DELETED - the platform has no such "
 		 + "operation - so every version you create is permanent; take that into account before creating one "
 		 + "speculatively. Requires the ProcessDesignService (CrtProcessBuilder) package on the target "
-		 + "environment at CrtProcessBuilder 1.6.6.278 or newer - an older package is refused up front, naming the "
+		 + "environment at CrtProcessBuilder 1.6.6.284 or newer - an older package is refused up front, naming the "
 		 + "version this operation needs; install or update it with install-process-builder after user approval. (The operation itself "
 		 + "first exists in 1.6.1.0; the floor has risen with the operations vocabulary (mergeFrom, subProcess.multiInstanceOptions, sourceColumn, the File types, itemProperties, ...), because an older "
 		 + "server silently discards or mis-applies a newer input while answering success, or refuses it as unknown, and "
@@ -146,7 +146,8 @@ public class ModifyProcessAsNewVersionTool(
 			ProcessName = args.ProcessName ?? string.Empty,
 			ProcessUid = args.ProcessUid ?? string.Empty,
 			PackageName = args.PackageName ?? string.Empty,
-			OperationsJson = operationsJson
+			OperationsJson = operationsJson,
+			ConfirmSignalThrow = args.ConfirmSignalThrow == true
 		};
 		// Same post-op note as the in-place edit: a saved version is interpreted and runs as-is once activated,
 		// so "saved" must not be read as "must be compiled" (ENG-95706).
@@ -179,11 +180,11 @@ public sealed record ModifyProcessAsNewVersionArgs(
 	string EnvironmentName,
 
 	[property: JsonPropertyName("process-name")]
-	[property: Description("Code (schema Name) of the SOURCE process; provide exactly one of process-name or process-uid.")]
+	[property: Description("Code (schema Name) of the SOURCE process.")]
 	string? ProcessName = null,
 
 	[property: JsonPropertyName("process-uid")]
-	[property: Description("Schema UId of the SOURCE process; provide exactly one of process-name or process-uid.")]
+	[property: Description("Schema UId of the SOURCE process, instead of process-name.")]
 	string? ProcessUid = null) {
 
 	/// <summary>
@@ -214,9 +215,14 @@ public sealed record ModifyProcessAsNewVersionArgs(
 	/// </remarks>
 	[JsonPropertyName("operations")]
 	[Description(
-		"Inline JSON operations array, identical in shape to modify-business-process (a string holding the same "
-		+ "JSON is also accepted). Omit or pass [] to snapshot the source unchanged as a new version.")]
+		"Inline JSON operations array, identical in shape to modify-business-process. A string holding the same "
+		+ "JSON is also accepted. Omit or pass [] to snapshot the source unchanged as a new version.")]
 	public JsonElement? Operations { get; init; }
+
+	/// <summary>Says the user agreed to the signals the version throws.</summary>
+	[JsonPropertyName("confirm-signal-throw")]
+	[Description(ProcessWriteConsentDescriptions.SignalThrowDescription)]
+	public bool? ConfirmSignalThrow { get; init; }
 
 	/// <summary>
 	/// Overflow bag for top-level keys the SDK could not bind to a declared argument (ENG-98566).

@@ -33,7 +33,7 @@ public sealed class ManageRoleTool(ManageRoleCommand command, ILogger logger, IT
 		OperationFamily = McpToolOperationFamily.None, BudgetPolicy = McpToolBudgetPolicy.ParentKillDefault,
 		RequiresClientRequests = McpToolClientRequests.None, SharedFileResource = McpToolSharedFileResource.None)]
 	[McpServerTool(Name = ToolName, ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-	[Description("Manage role administration through native Creatio services. Read get-guidance name=administration first. Functional parents must be functional roles or the All employees/All external users anchor. remove-functional requires ClioGate 2.0.0.50 or newer in the selected environment; use install-gate to satisfy the requirement. Mutations verify persisted state; inspect after a failure before retrying because partial changes may exist.")]
+	[Description("Manage role administration through native Creatio services. Read get-guidance name=administration first. Functional parents must be functional roles or the All employees/All external users anchor. A role the app's rights or workplace name must be in the app's package: create it as a functional role with package, which binds it in the same call and checks everything before the role is created. remove-functional requires ClioGate 2.0.0.50 or newer in the selected environment; use install-gate to satisfy the requirement. Mutations verify persisted state; inspect after a failure before retrying because partial changes may exist.")]
 	public CommandExecutionResult Manage([Required, Description("Environment and exact action parameters.")] ManageRoleArgs args) => Execute(args, true);
 
 	private CommandExecutionResult Execute(ManageRoleArgs args, bool confirm) {
@@ -47,6 +47,7 @@ public sealed class ManageRoleTool(ManageRoleCommand command, ILogger logger, IT
 				ParentId = args.ParentId,
 				UserId = args.UserId,
 				FunctionalId = args.FunctionalId,
+				Package = args.Package,
 				Effective = args.Effective,
 				Offset = args.Offset,
 				Limit = args.Limit,
@@ -84,6 +85,9 @@ public sealed record ManageRoleArgs {
 	/// <summary>Functional role GUID to associate.</summary>
 	[JsonPropertyName("functional-id"), Description("Functional role GUID to associate.")]
 	public Guid FunctionalId { get; init; }
+	/// <summary>Package that receives a created functional role.</summary>
+	[JsonPropertyName("package"), Description("create only: also bind the new functional role (type 6) into this package (the app's), so it installs with the app and the rows that name it can be bound. Checked before the role is created.")]
+	public string Package { get; init; }
 	/// <summary>Read effective memberships.</summary>
 	[JsonPropertyName("effective"), Description("Read effective memberships.")]
 	public bool Effective { get; init; }
