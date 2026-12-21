@@ -236,6 +236,7 @@ jobs:
   # per platform AND per Linux architecture. A wrong value fails silently in the dangerous direction - the
   # open just succeeds without the guarantee - so every platform whose constant set differs needs a leg that
   # actually exercises it. Darwin uses different O_* values and ELOOP, so keep running both platforms.
+  # ConfinedFolderCleanerTests rests on the same flags.
   # On PRs only Ubuntu gates Unit Tests. A separate macOS job can queue or be cancelled without
   # delaying the required check. Pushes retain both platforms in the required matrix.
   # BoundedGetDeadlineTests is in the same filter for the same reason: its owner-only staging-directory
@@ -279,16 +280,17 @@ jobs:
           # docs/knowledge/Tests/nunit-adapter-drops-large-non-category-shard-filters.md).
           dotnet test ./clio.tests/clio.tests.csproj \
             --framework net10.0 \
-            --filter "(FullyQualifiedName~OutputPathConfinementTests|FullyQualifiedName~ConfinedFileAccessTests|FullyQualifiedName~BoundedGetDeadlineTests|FullyQualifiedName~PipeBrowserSpawnerTests|FullyQualifiedName~HeadlessPageIntegrationTests)&TestCategory=Integration" \
+            --filter "(FullyQualifiedName~OutputPathConfinementTests|FullyQualifiedName~ConfinedFileAccessTests|FullyQualifiedName~ConfinedFolderCleanerTests|FullyQualifiedName~BoundedGetDeadlineTests|FullyQualifiedName~PipeBrowserSpawnerTests|FullyQualifiedName~HeadlessPageIntegrationTests)&TestCategory=Integration" \
             -p:RunAnalyzers=false \
             --logger "console;verbosity=normal" \
             --blame-hang-timeout 5m \
             | tee unix-file-mode-tests.log
           # The pipe tests must have RUN: HeadlessPageIntegrationTests ignores itself when no Chromium is found, and the
-          # confinement cases alone would still clear the floor below.
-          for name in Start_Should_Hand_The_Child_Its_Pipe_On_Descriptors_3_And_4 HeadlessPage_Should_Read_Click_And_Collect_On_A_Freedom_Ui_Shaped_Page; do
+          # confinement cases alone would still clear the floor below. The folder-swap test must have run as well: these legs
+          # are the only place it covers the Unix descent.
+          for name in Start_Should_Hand_The_Child_Its_Pipe_On_Descriptors_3_And_4 HeadlessPage_Should_Read_Click_And_Collect_On_A_Freedom_Ui_Shaped_Page EmptyAndRemove_ShouldDeleteNothingOutside_WhenAFolderIsSwappedBeforeTheFileDelete; do
             if ! grep -Eq "Passed ${name}" unix-file-mode-tests.log; then
-              echo "::error::${name} did not pass on this leg (skipped, or no Chromium found)." >&2
+              echo "::error::${name} did not pass on this leg (skipped, not selected, or no Chromium found)." >&2
               exit 1
             fi
           done
