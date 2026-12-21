@@ -150,7 +150,17 @@ public sealed class PageSmokeTool(
 		if (explicitMode is null || read.Refusal is not null) {
 			return read;
 		}
-		if (!read.IsRead || read.Mode == explicitMode) {
+		if (!read.IsRead) {
+			// The lookup failed, so the explicit mode cannot be checked against the page: a read-only call goes ahead and
+			// says so; a click is refused, because it would act on a route nobody could confirm.
+			string unverified = $"the page could not be read, so mode={explicitMode} was not checked against it";
+			return args.Click is null
+				? new PageSmokeModeDecision(explicitMode, $"{read.Warning} Instead {unverified}; it is opened as a "
+					+ $"{explicitMode} page as asked.")
+				: new PageSmokeModeDecision(explicitMode, null, $"{read.Warning} With click it is refused, because "
+					+ $"{unverified} and the click could act on the wrong route. Retry when the page can be read.");
+		}
+		if (read.Mode == explicitMode) {
 			return new PageSmokeModeDecision(explicitMode, null);
 		}
 		string contradiction = $"mode={explicitMode} was given, but '{args.Page.Trim()}' reads as a {read.Mode} page";
@@ -266,7 +276,7 @@ public sealed record PageSmokeArgs {
 	[JsonPropertyName("mode")]
 	[Description("form (a Card page; the default for a form page) or list (a Section list page, which takes no record-id). "
 		+ "Omitted, the mode is read from the page's parent schema; a warning says when it could not be read. Given, it "
-		+ "must agree with the page: a contradiction is a warning, and with click it is refused.")]
+		+ "must agree with the page: a contradiction, or a page that could not be read, is a warning, and with click it is refused.")]
 	public string? Mode { get; init; }
 
 	/// <summary>Load wait, in seconds.</summary>
