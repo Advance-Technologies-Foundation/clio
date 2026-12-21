@@ -494,7 +494,7 @@ public sealed class CreateBusinessProcessService(
 		}
 		catch (InvalidOperationException exception) {
 			// Every refusal below is this answer failing the call, so it is what the tool reports as the site's.
-			if (exception is BuildProcessRefusedException { LeftNothing: true }) {
+			if (exception is BuildProcessRefusedException { SaysNothingWasLeft: true }) {
 				SiteResponseCapture.RecordRefusalThatLeftNothing(answer, BuildProcessAttempts);
 			} else {
 				SiteResponseCapture.RecordRefusal(answer);
@@ -528,7 +528,7 @@ public sealed class CreateBusinessProcessService(
 	/// <summary>A BuildProcess answer that refused the build, with whether it says the call left nothing.</summary>
 	private sealed class BuildProcessRefusedException(string message, bool leftNothing)
 		: InvalidOperationException(message) {
-		public bool LeftNothing { get; } = leftNothing;
+		public bool SaysNothingWasLeft { get; } = leftNothing;
 	}
 
 	// BuildProcess is sent once and never retried: a retry after a timeout could create the process twice.
