@@ -10,7 +10,7 @@ date: 2026-10-19
 **What is true** — a page `create-page` makes without `--entity-schema-name` is saved with `body: ""`.
 `get-page` shows a synthesized empty scaffold for it, so the empty stored body is invisible from the
 read side. `update-page --mode append` on such a page builds the same empty scaffold, merges the
-fragment into it, and takes the fragment's own `SCHEMA_DEPS` / `SCHEMA_ARGS` into the scaffold header.
+fragment into it, and the merge adds the fragment's own `SCHEMA_DEPS` / `SCHEMA_ARGS` as on any other page.
 
 **Why it is this way** — the platform accepts an empty body on save; the scaffold exists only in clio,
 so the append has nothing stored to merge into.

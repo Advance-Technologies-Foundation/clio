@@ -10,6 +10,7 @@ using Clio.Common;
 using Clio.UserEnvironment;
 using FluentAssertions;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using NUnit.Framework;
 
 namespace Clio.Tests.Command;
@@ -65,7 +66,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		client.Received(1).ExecutePostRequest(CompileUrl,
 			Arg.Is<string>(body => Wrapped(body)["name"].GetValue<string>() == "UsrProc"
 				&& Wrapped(body)["uid"] == null),
-			CompileBusinessProcessService.CompileTimeoutMs);
+			(int)TimeSpan.FromMinutes(10).TotalMilliseconds);
 	}
 
 	[Test]
@@ -146,7 +147,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "the call did not answer")
+		act.Should().Throw<CompileRequestUnconfirmedException>(because: "the call did not return a compile verdict")
 			.WithMessage("*UNKNOWN*still be running*", because: "a retry would be refused while the compile runs");
 	}
 
@@ -164,7 +165,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Match("*UNKNOWN*last-compilation-log*", because: "the caller is told what is unknown and where to find out")
 			.And.NotContain("Creatio error", "a body that is not a recognised error must not be described as one");
 	}
@@ -182,7 +183,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Contain("answered with a Creatio error instead of its result",
 				because: "the body is a recognised error, and it carries no code to show")
 			.And.NotContain("Something failed", "the server's wording is not trusted text in an MCP transcript");
@@ -201,7 +202,7 @@ public sealed class CompileBusinessProcessServiceTests {
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		string message = act.Should().Throw<InvalidOperationException>(because: "there is no result to read").Which.Message;
+		string message = act.Should().Throw<CompileRequestUnconfirmedException>(because: "an envelope without a verdict must keep history available").Which.Message;
 		message.Should().Contain("Creatio error (code 403)", because: "the code is read as a number and is safe to show")
 			.And.Contain("UNKNOWN", "the body does not say whether the handler ran")
 			.And.Contain("may be an earlier one", "the log shows the latest compile, not necessarily this one")
@@ -303,14 +304,14 @@ public sealed class CompileBusinessProcessServiceTests {
 	public void Compile_ShouldSayTheOutcomeIsUnknown_WhenTheBodyIsNotTheEnvelope() {
 		// Arrange
 		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
-		client.ExecutePostRequest(CompileUrl, Arg.Any<string>(), Arg.Any<int>()).Returns("<html>error</html>");
+		client.ExecutePostRequest(CompileUrl, Arg.Any<string>(), Arg.Any<int>()).Returns("<html><title>502 Bad Gateway</title></html>");
 		CompileBusinessProcessService service = CreateService(client);
 
 		// Act
 		Action act = () => service.Compile(Env, new CompileBusinessProcessRequest("UsrProc"));
 
 		// Assert
-		act.Should().Throw<InvalidOperationException>(because: "the answer cannot be read")
+		act.Should().Throw<CompileRequestUnconfirmedException>(because: "a gateway page may have replaced the compile reply after reload")
 			.WithMessage("*UNKNOWN*last-compilation-log*",
 				because: "the caller is told what is unknown and where to find out");
 	}
@@ -409,6 +410,43 @@ public sealed class CompileBusinessProcessCommandTests {
 			bool restartUnknown = false) =>
 		new(success, errorMessage, "UsrProc", "Custom", "general", compileRequired, compiled ?? compileRequired,
 			201000, errors ?? [], errorCount, restartRequired, restartUnknown);
+
+	[Test]
+	[Description("A compile request with no usable reply is reported on the CLI as an error with exit code 1, and the command flags the outcome as unconfirmed for the MCP tool instead of letting the exception escape.")]
+	public void Execute_ShouldReturnOneAndFlagUnconfirmed_WhenTheCompileReplyIsMissing() {
+		// Arrange
+		_service.Compile("sandbox", Arg.Any<CompileBusinessProcessRequest>())
+			.Throws(new CompileRequestUnconfirmedException("The compile request got no reply."));
+		var command = new CompileBusinessProcessCommand(_service, _logger);
+
+		// Act
+		int exitCode = command.Execute(new CompileBusinessProcessOptions {
+			Environment = "sandbox", ProcessName = "UsrProc"
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "the CLI must fail with exit code 1, not an unhandled exception");
+		_logger.Received(1).WriteError("The compile request got no reply.");
+		command.LastOutcomeUnconfirmed.Should().BeTrue(because: "the MCP tool reads this flag to report an unconfirmed outcome");
+	}
+
+	[Test]
+	[Description("An ordinary failure does not mark the outcome as unconfirmed, and a later run resets the flag.")]
+	public void Execute_ShouldNotFlagUnconfirmed_WhenTheFailureIsOrdinary() {
+		// Arrange
+		_service.Compile("sandbox", Arg.Any<CompileBusinessProcessRequest>())
+			.Throws(new InvalidOperationException("Process 'UsrProc' was not found."));
+		var command = new CompileBusinessProcessCommand(_service, _logger);
+
+		// Act
+		int exitCode = command.Execute(new CompileBusinessProcessOptions {
+			Environment = "sandbox", ProcessName = "UsrProc"
+		});
+
+		// Assert
+		exitCode.Should().Be(1, because: "the call failed");
+		command.LastOutcomeUnconfirmed.Should().BeFalse(because: "the server answered, so the outcome is known");
+	}
 
 	[Test]
 	[Description("When the package did not say whether a restart is needed and the environment is not registered as .NET (Core), the success line still asks to verify on a run but says that a .NET (Core) host would need a restart first.")]

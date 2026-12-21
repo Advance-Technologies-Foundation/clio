@@ -93,7 +93,7 @@ public sealed class PagePlacementSlotToolTests {
 			Substitute.For<IPageFileWriter>(), Substitute.For<IPageLayerInspector>());
 		IToolCommandResolver resolver = Substitute.For<IToolCommandResolver>();
 		resolver.Resolve<PageGetCommand>(Arg.Any<PageGetOptions>()).Returns(command);
-		var tool = new PageGetTool(command, logger, resolver, new PageFileWriter(new MockFileSystem()));
+		var tool = new PageGetTool(command, logger, resolver, new PageFileWriter(new MockFileSystem(), Substitute.For<IConfinedFolderCleaner>()));
 
 		// Act
 		PageGetResponse response = tool.GetPage(new PageGetArgs(schemaName) { EnvironmentName = "dev" });
