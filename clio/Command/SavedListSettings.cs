@@ -287,13 +287,6 @@ internal static class SavedListSettingsAnalyzer {
 
 	private static string Describe(SavedPageSettingsRow row) => row.IsRole ? $"{row.Owner} (role)" : row.Owner;
 
-	private static string OwnerKind(SavedPageSettingsRow row) {
-		if (!row.NamesOwner) {
-			return "unknown";
-		}
-		return row.IsRole ? "role" : "user";
-	}
-
 	/// <summary>Each list's saved columns and sorted column names in one row.</summary>
 	private static Dictionary<string, List<SavedReference>> SavedReferences(string objectData,
 		IReadOnlyDictionary<string, PageList> lists) {
@@ -484,6 +477,13 @@ internal static class SavedListSettingsAnalyzer {
 		private static bool IsReplaced(SavedReference reference, PageList list, PageList listBefore) =>
 			!reference.IsSort && listBefore is not null && listBefore.Codes.Contains(reference.Name)
 			&& !list.Codes.Contains(reference.Name);
+
+		private static string OwnerKind(SavedPageSettingsRow row) {
+			if (!row.NamesOwner) {
+				return "unknown";
+			}
+			return row.IsRole ? "role" : "user";
+		}
 
 		private static void AddOwner(List<SavedListSettingsOwner> owners, SavedPageSettingsRow row, string kind,
 			string listName, List<string> columns) {
