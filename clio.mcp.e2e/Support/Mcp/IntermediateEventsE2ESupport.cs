@@ -68,7 +68,7 @@ internal static class IntermediateEventsE2ESupport {
 	/// read from the structured content or, failing that, from the first text block that parses as a JSON object;
 	/// <see langword="null"/> for a member the result does not carry.
 	/// </summary>
-	internal static (string? SideEffect, int? SiteStatus) SiteRefusal(CallToolResult result) {
+	internal static (string? SideEffect, int? SiteStatus, string? RetryAdvice) SiteRefusal(CallToolResult result) {
 		JsonNode? root = result.StructuredContent is null
 			? null
 			: JsonNode.Parse(JsonSerializer.Serialize(result.StructuredContent));
@@ -79,7 +79,8 @@ internal static class IntermediateEventsE2ESupport {
 		}
 		string? sideEffect = root?["diagnostic"]?["side-effect"]?.GetValue<string>();
 		int? status = root?["site-response"]?["status"]?.GetValue<int>();
-		return (sideEffect, status);
+		string? retryAdvice = root?["diagnostic"]?["retry-advice"]?.GetValue<string>();
+		return (sideEffect, status, retryAdvice);
 	}
 
 	private static JsonNode? TryParseObject(string? text) {

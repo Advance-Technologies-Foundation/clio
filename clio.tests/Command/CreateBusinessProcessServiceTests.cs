@@ -183,7 +183,7 @@ public sealed class CreateBusinessProcessServiceTests {
 
 	private const string ExpandedConditionRefusal =
 		"The condition on the flow from 'ReadTradeRequest' to 'RestoreCarDetails', after expanding its parameter names "
-		+ "is 2244 characters long, over the 2048 allowed for stored process text. Nothing was left behind.";
+		+ "is 2244 characters long, over the 2048 allowed for stored process text. Nothing was saved.";
 
 	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"" + ExpandedConditionRefusal + "\"}}",
 		true, true, TestName = "BuildProcess_ShouldProveNotCreated_WhenTheBuilderFoundNothingLeftBehind")]
@@ -210,15 +210,18 @@ public sealed class CreateBusinessProcessServiceTests {
 	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"schemaUId\":\"5c58c4c4-134b-4744-9c67-96d9c69c9d55\","
 		+ "\"errorMessage\":\"Tracing failed. Nothing was left behind.\"}}",
 		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheAnswerNamesASavedSchema")]
+	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"schemaUId\":\"5c58c4c4-134b-4744-9c67-96d9c69c9d55\","
+		+ "\"errorMessage\":\"Tracing failed. Nothing was saved.\"}}",
+		true, false, TestName = "BuildProcess_ShouldNotProveNothingSaved_WhenTheAnswerNamesASavedSchema")]
 	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Nothing was left behind. Then it failed.\"}}",
 		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheSentenceIsNotTheTail")]
 	[TestCase("{\"BuildProcessResult\":{\"success\":false,\"errorMessage\":\"Package 'Custom' was not found.\"}}",
 		true, false, TestName = "BuildProcess_ShouldNotProve_WhenTheAnswerSaysNothingOfWhatIsLeft")]
-	[Description("APD-21126 (D&M rehearsal PB-32/PB-33): CrtProcessBuilder ends a refusal with 'nothing was left behind.' "
+	[Description("CrtProcessBuilder ends a refusal with 'nothing was left behind.' "
 		+ "after a save attempt, or 'nothing was saved.' before one, only after it checked the site for the process, and "
 		+ "refuses for signal-throw or running-instances consent before any save; such an answer to the declared sole "
 		+ "write proves nothing was applied, and a consent refusal advises asking the user. 'The draft has been rolled "
-		+ "back' does not prove it: a CrtProcessBuilder before ENG-94374 said it before the rollback ran.")]
+		+ "back' does not prove it: an older CrtProcessBuilder said it before the rollback ran.")]
 	public void BuildProcess_ShouldProveNothingApplied_OnlyWhenTheBuilderSaysItLeftNothing(string body, bool declared,
 		bool proves) {
 		// Arrange
@@ -235,8 +238,10 @@ public sealed class CreateBusinessProcessServiceTests {
 		// Assert
 		act.Should().Throw<InvalidOperationException>(because: "the build failed");
 		capture.Last.Should().NotBeNull(because: "the refusal is the site's answer");
-		capture.LastProvesNothingApplied.Should().Be(proves);
-		capture.LastDiagnostic.SideEffect.Should().Be(proves ? "none" : "unknown");
+		capture.LastProvesNothingApplied.Should().Be(proves,
+			because: "only the builder's own statement that it left nothing, answered to the one write, proves it");
+		capture.LastDiagnostic.SideEffect.Should().Be(proves ? "none" : "unknown",
+			because: "the diagnostic says what the recorded answer proves");
 		if (proves) {
 			capture.LastDiagnostic.RetryAdvice.Should().Be(body.Contains("-confirmation-required", StringComparison.Ordinal)
 					? DataWriteDiagnostic.ConfirmationRequiredAdvice

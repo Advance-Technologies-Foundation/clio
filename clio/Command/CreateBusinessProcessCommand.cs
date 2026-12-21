@@ -529,8 +529,8 @@ public sealed class CreateBusinessProcessService(
 	/// rollback ran, and clio cannot tell which builder the site runs. An answer that names a schema came after a
 	/// save, so it never counts.
 	/// </summary>
-	private static bool LeftNothing(BuildProcessResultDto result) {
-		if (ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId)) {
+	private static bool LeftNothing(BuildProcessResultDto result, bool asksForConfirmation) {
+		if (asksForConfirmation) {
 			return true;
 		}
 		string message = result.ErrorMessage?.TrimEnd();
@@ -592,12 +592,13 @@ public sealed class CreateBusinessProcessService(
 			string warnings = !string.IsNullOrWhiteSpace(result.SchemaUId) && result.Warnings is { Count: > 0 }
 				? " " + string.Join(" ", result.Warnings)
 				: string.Empty;
+			bool asksForConfirmation = ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId);
 			throw new BuildProcessRefusedException(
 				ProcessFormulaRefusal.WithRemedy(
 					ProcessWriteConsent.WithErrorCode(result.ErrorMessage ?? "BuildProcess failed.", result.ErrorCode))
 				+ warnings,
-				LeftNothing(result),
-				ProcessWriteConsent.IsRefusedBeforeWrite(result.ErrorCode, result.SchemaUId));
+				LeftNothing(result, asksForConfirmation),
+				asksForConfirmation);
 		}
 
 		return new CreateBusinessProcessResult(result.SchemaName, result.SchemaUId, result.Warnings);

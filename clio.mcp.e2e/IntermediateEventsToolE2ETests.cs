@@ -1339,9 +1339,11 @@ public sealed class IntermediateEventsToolE2ETests {
 	// A confirmation refusal is answered by the server before it saves, with a 2xx and its own envelope, and the
 	// tool declares its one write: the result says nothing was applied. A 500 instead would leave it unknown.
 	private static void ShouldReportNothingApplied(CallToolResult result, string because) {
-		(string? sideEffect, int? siteStatus) = SiteRefusal(result);
+		(string? sideEffect, int? siteStatus, string? retryAdvice) = SiteRefusal(result);
 		siteStatus.Should().BeInRange(200, 299,
 			because: "the server answers a confirmation refusal in its own envelope, which the proof relies on");
 		sideEffect.Should().Be("none", because: Escape(because));
+		retryAdvice.Should().Be(Clio.Common.DataWriteDiagnostic.ConfirmationRequiredAdvice,
+			because: "a confirmation refusal asks for the user's yes before the request is sent again");
 	}
 }

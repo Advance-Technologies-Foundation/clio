@@ -427,6 +427,10 @@ public sealed class ModifyProcessAsNewVersionServiceTests {
 		capture.LastProvesNothingApplied.Should().Be(declared,
 			because: "only the declared one-write call can prove the version was not saved");
 		capture.Last.Should().NotBeNull(because: "a pre-save refusal is recorded even when it proves nothing");
+		if (declared) {
+			capture.LastDiagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+				because: "the next step is the user's answer, not a fix of the request");
+		}
 	}
 
 	[TestCase("\"failedOperationIndex\":2,", null, true,

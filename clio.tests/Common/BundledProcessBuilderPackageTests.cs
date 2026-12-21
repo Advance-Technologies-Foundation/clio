@@ -1027,7 +1027,7 @@ public class BundledProcessBuilderPackageTests {
 	}
 
 	[Test]
-	[Description("APD-21126: create-business-process reads a refusal ending 'nothing was left behind.' or 'nothing was "
+	[Description("create-business-process reads a refusal ending 'nothing was left behind.' or 'nothing was "
 		+ "saved.' as proof that nothing was applied. The bundled builder says them in one place only, DescribeRollback's "
 		+ "answer when the site check found no process (the first after a save attempt, the second before one), so each "
 		+ "sentence is said after that check and never as a promise before it.")]
@@ -1041,12 +1041,17 @@ public class BundledProcessBuilderPackageTests {
 		// Act
 		int saidLeftBehind = CountUncommentedOccurrences(archive, leftBehind);
 		int saidNotSaved = CountUncommentedOccurrences(archive, notSaved);
+		int endsNotSaved = CountUncommentedOccurrences(archive.ToLowerInvariant(), "nothing was saved.\"");
 		int caseNone = archive.IndexOf("case LeftoverKind.None:", StringComparison.Ordinal);
 		int answer = archive.IndexOf(answerLine, StringComparison.Ordinal);
 
 		// Assert
 		saidLeftBehind.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
 		saidNotSaved.Should().Be(1, because: "a second place that says it could say it before the outcome is known");
+		endsNotSaved.Should().Be(3,
+			because: "clio matches the tail in any case: besides the site check's answer, only two thrown messages end "
+				+ "with it, and DescribeRollback's sentence always follows a thrown message; a new literal ending with "
+				+ "it could end an answer after the save, so it has to be read before this count moves");
 		caseNone.Should().BeGreaterThan(-1, because: "the sentences answer the site check's 'no process' outcome");
 		answer.Should().BeGreaterThan(caseNone,
 			because: "both sentences are that outcome's answer, chosen only by whether the save was attempted");

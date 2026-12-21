@@ -500,6 +500,10 @@ public sealed class ModifyBusinessProcessServiceTests {
 			because: "only a pre-save question answered to the one write proves the edit wrote nothing");
 		(capture.Last is not null).Should().Be(schemaUId is null,
 			because: "a pre-save refusal is recorded even when it proves nothing, and one naming a saved schema is not");
+		if (proves) {
+			capture.LastDiagnostic.RetryAdvice.Should().Be(DataWriteDiagnostic.ConfirmationRequiredAdvice,
+				because: "the next step is the user's answer, not a fix of the request");
+		}
 	}
 
 	[Test]

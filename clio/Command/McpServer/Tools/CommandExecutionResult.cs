@@ -50,7 +50,7 @@ public record CommandExecutionResult(
 	/// </summary>
 	[JsonPropertyName("diagnostic")]
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-	[Description("Present beside site-response. side-effect is none only when the command's sole write, sent once (not re-sent or redirected, nothing written before it), was refused unprocessed (HTTP 405, 413, 414 or 415, body empty, page or plain text; never a 401, which the HTTP client re-sends unseen, or a 403, which a gateway can send after the write) or a process write said it left nothing or asked a confirmation before the save; else unknown. retry-advice says what to do next. Absent whenever site-response is.")]
+	[Description("Present beside site-response. side-effect is none only when the command's sole write, sent once (not re-sent or redirected, nothing written before it), was refused unprocessed (HTTP 405, 413, 414 or 415, body empty, page or plain text; never a 401, which the HTTP client re-sends unseen, or a 403, which a gateway can send after the write) or create-business-process said it left nothing, or a process write asked a pre-save confirmation; else unknown. retry-advice says what to do next. Absent whenever site-response is.")]
 	public DataWriteDiagnostic Diagnostic { get; init; }
 
 	public const string CompileNotRequiredNote = "compile-creatio not required";
