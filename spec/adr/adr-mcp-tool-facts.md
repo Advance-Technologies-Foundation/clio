@@ -1,6 +1,8 @@
 # ADR: MCP tool facts — each tool says what it does
 
 - **Status:** Accepted
+- **Superseded in part by:** [adr-mcp-contract-single-source.md](adr-mcp-contract-single-source.md) (Proposed):
+  `download-package` declares its facts by attribute; every other tool stays in the catalog.
 - **Date:** 2026-11-14
 - **Feature:** `mcp-tool-facts`
 - **Spec:** [spec-mcp-tool-facts.md](../prd/spec-mcp-tool-facts.md)

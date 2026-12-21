@@ -79,9 +79,9 @@
 		/// <summary>
 		/// Gets or sets the write mode. <c>replace</c> (default) saves the provided body verbatim.
 		/// <c>append</c> merges the provided body fragment with the current schema body on the server,
-		/// including converters and validators by type key with incoming entries winning.
+		/// including converters and validators by type key with incoming entries winning, and module imports by name.
 		/// </summary>
-		[Option("mode", Required = false, HelpText = "Write mode: 'replace' (default) or 'append' (merge diffs, handlers, converters, and validators with the existing body)")]
+		[Option("mode", Required = false, HelpText = "Write mode: 'replace' (default) or 'append' (merge diffs, handlers, converters, validators, and module imports with the existing body)")]
 		public string? Mode { get; set; }
 
 		/// <summary>
@@ -1744,10 +1744,6 @@
 					// replaced the page with one line and no define() wrapper. Merge into the empty page instead.
 					currentBody = BuildEmptyReplacingBody(
 						schemaToSave["name"]?.ToString() ?? options.SchemaName, schemaType);
-					if (schemaType != PageSchemaType.Mobile) {
-						// A complete body keeps its define() deps and args (the sdk its handlers call).
-						currentBody = PageBodyMerger.AdoptSchemaHeader(currentBody, options.Body);
-					}
 				}
 				try {
 					bodyToWrite = PageBodyMerger.Merge(currentBody, options.Body, out projection);
@@ -1759,9 +1755,12 @@
 					// body HAS valid markers, it is just the wrong form). Keep both only for genuine marker-shape
 					// merge failures, and phrase the hint role-agnostically so it never blames the incoming body for
 					// a server-side blocker (ENG-94422).
-					string error = ex is PageBodyMerger.FullConfigAppendNotSupportedException
-						? $"{ex.Message} [hint: see docs://mcp/guides/page-modification for the append diff-form contract.]"
-						: $"Append merge failed: {ex.Message} [hint: the body must contain valid marker pairs with new viewConfigDiff/handlers operations. See docs://mcp/guides/page-modification.]";
+					string error = ex switch {
+						PageBodyMerger.FullConfigAppendNotSupportedException =>
+							$"{ex.Message} [hint: see docs://mcp/guides/page-modification for the append diff-form contract.]",
+						PageModuleImportException => $"Append merge failed: {ex.Message}",
+						_ => $"Append merge failed: {ex.Message} [hint: the body must contain valid marker pairs with new viewConfigDiff/handlers operations. See docs://mcp/guides/page-modification.]"
+					};
 					response = new PageUpdateResponse { Success = false, Error = error };
 					return false;
 				}

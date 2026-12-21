@@ -485,4 +485,53 @@ public sealed class CreateBusinessProcessServiceTests {
 			because: "the server's text is quoted and cut at 400 characters");
 	}
 
+
+	[Test]
+	[Description("confirmSignalThrow is posted only when the caller confirmed, never as false - a package that predates the gate refuses an undeclared key - and a copy written into the descriptor itself is refused before sending, so the consent travels only through its own argument.")]
+	public void BuildProcess_ShouldPostTheSignalThrowConsent_OnlyWhenConfirmed() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		System.Collections.Generic.List<string> posted = [];
+		client.ExecutePostRequest(BuildUrl, Arg.Do<string>(posted.Add)).Returns(
+			"{\"BuildProcessResult\":{\"success\":true,\"schemaName\":\"UsrSampleProcess\"}}");
+		CreateBusinessProcessService service = CreateService(client, out _);
+		const string smuggled =
+			"{\"name\":\"UsrSampleProcess\",\"packageName\":\"Custom\",\"elements\":[],\"flows\":[],\"confirmSignalThrow\":true}";
+
+		// Act
+		service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor, ConfirmSignalThrow: true));
+		service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+		Action smuggle = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(smuggled));
+
+		// Assert
+		Wrapped(posted[0])!["confirmSignalThrow"]!.GetValue<bool>().Should().BeTrue(
+			because: "the user's yes is posted as the request's own member");
+		Wrapped(posted[1])!.AsObject().ContainsKey("confirmSignalThrow").Should().BeFalse(
+			because: "an unconfirmed build sends no member, which the server reads as false");
+		smuggle.Should().Throw<InvalidOperationException>()
+			.WithMessage("*'confirmSignalThrow' is not a key of the descriptor - the user's yes goes in the 'confirm-signal-throw' argument*",
+				because: "a consent written into the descriptor is refused with a pointer to the argument it belongs in");
+		posted.Should().HaveCount(2, because: "the refused descriptor is never posted");
+	}
+
+	[Test]
+	[Description("A build refused for the user's consent reports the server's sentence with its errorCode, so a caller can tell a question for the user from a fault to fix.")]
+	public void BuildProcess_ShouldReportTheErrorCode_WhenTheServerRefusesForConsent() {
+		// Arrange
+		IOwnedApplicationClient client = Substitute.For<IOwnedApplicationClient>();
+		client.ExecutePostRequest(BuildUrl, Arg.Any<string>()).Returns(
+			"{\"BuildProcessResult\":{\"success\":false,\"errorCode\":\"signal-throw-confirmation-required\","
+			+ "\"errorMessage\":\"This write adds a throw of the signal 'UsrX' (0 run(s) waiting for it now), which reaches the whole environment, not only this process. Nothing was saved.\"}}");
+		CreateBusinessProcessService service = CreateService(client, out _);
+
+		// Act
+		Action act = () => service.BuildProcess(Env, new CreateBusinessProcessRequest(SampleDescriptor));
+
+		// Assert
+		act.Should().Throw<InvalidOperationException>()
+			.Which.Message.Should().StartWith("This write adds a throw of the signal 'UsrX'",
+				because: "the server's own sentence leads the message")
+			.And.EndWith("(errorCode: signal-throw-confirmation-required)",
+				because: "the code names the refusal as a question for the user");
+	}
 }

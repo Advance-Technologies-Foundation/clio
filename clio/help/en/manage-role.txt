@@ -18,15 +18,24 @@ OPTIONS
     --effective  Read effective memberships or members; default is direct assignments.
     --offset  Read offset.
     --limit  Page size from 1 to 200. Default: 100.
+    --package  create only: also bind the new functional role (type 6) into this package (the app's), so it installs with the app and the rows that name it can be bound. Checked before the role is created.
     --confirm  Apply a mutation.
     -e, --environment  Registered target environment.
     -u, --uri; -l, --login; -p, --password  Caller connection overrides.
 
 EXAMPLE
     clio manage-role -e <environment> --action list
+    clio manage-role -e <environment> --action create --id <new guid> --name "HR User" --type 6 --parent-id a29a3ba5-4b0d-de11-9a51-005056c00008 --package <app package> --confirm
 
 NOTES
     Functional parents must be functional roles or the All employees/All external users anchor.
+    create --package binds the new role into the package in the same call, so it installs with the app and
+    set-object-rights and place-section-in-workplace can bind the rows that name it. Only a functional role
+    (type 6) whose parent a package carries is accepted; every check runs before the role is created, and a
+    whitespace-only --package is refused (an empty one is ignored). The saved binding is read back: a column the site did not store fails the
+    call. If the binding fails after that, the error names the create-data-binding-db call that binds it
+    (and the parent first, when the parent check was not read and the parent is in no package): do not
+    create the role again.
     remove-functional requires ClioGate 2.0.0.50 or newer in both CLI and MCP.
     members uses --id for the role; memberships uses --user-id for the user.
     Inspect after failure before retrying. Writes may have partially completed.
