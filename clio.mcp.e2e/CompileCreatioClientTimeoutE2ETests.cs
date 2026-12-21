@@ -119,11 +119,13 @@ public sealed class CompileCreatioClientTimeoutE2ETests {
 			if (replyStatus != HttpStatusCode.OK) {
 				terminal.Status.Should().Be("failed", because: "the POST ended without a compile verdict");
 				terminal.ExitCode.Should().Be(1, because: "the request did not return a verdict");
+				terminal.OutcomeUnconfirmed.Should().BeTrue(because: "the lost reply is machine-readable, not only in the note");
 				terminal.Note.Should().Contain("cannot confirm", because: "a lost reply does not prove compile failure");
 				terminal.CompilationHistory.Should().HaveCount(2, because: "the evidence remains available after the reply is lost");
 			} else {
 				terminal.Status.Should().Be("succeeded", because: "the direct CompileProcess response supplies the verdict");
 				terminal.ExitCode.Should().Be(0, because: "the stub's direct response reports success");
+				terminal.OutcomeUnconfirmed.Should().BeNull(because: "the direct response is the compile's own verdict");
 			}
 			stub.CompileProcessCount.Should().Be(1, because: "polling status only reads history");
 		}

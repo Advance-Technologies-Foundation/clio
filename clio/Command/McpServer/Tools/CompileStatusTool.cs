@@ -24,7 +24,7 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 
 	private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
+	internal const string HistoryAvailability = "A not-found answer, an overdue running answer, or a failed process compile whose request ended without a compile verdict (marked outcome-unconfirmed: true) can include the environment's compilation-history rows. Other builds can write those rows, so compare them with started-utc and use them as evidence, not as the operation's verdict.";
 	private const string PendingHistoryNote = "The compile request has not returned a result. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc and keep polling this operation-id; do not start a second compile to check.";
 	private const string TrackedHistoryUnavailableNote = " The environment's compilation history could not be read (see compilation-history-error).";
 	private const string UnconfirmedHistoryNote = "The compile request ended without a compile verdict. The environment's history cannot confirm this operation's outcome because other builds can write the same rows. Compare the rows with started-utc. Ask the user before starting another compile or restarting based on these rows.";
@@ -339,7 +339,8 @@ public sealed class CompileStatusTool(ICompileOperationRegistry registry, IToolC
 			record.FinishedUtc,
 			record.ExitCode,
 			record.MessageTail,
-			ProcessName: record.ProcessName);
+			ProcessName: record.ProcessName,
+			OutcomeUnconfirmed: record.OutcomeUnconfirmed ? true : null);
 
 	private CompileStatusResponse AddHistory(CompileStatusResponse response, string environmentName, string tenantKey,
 		string note, string failureNote) {
@@ -505,7 +506,11 @@ public sealed record CompileStatusResponse(
 
 	[property: JsonPropertyName("older-failures")]
 	[Description("When history is read, failed rows among the environment's newest 100 compilation-history rows that are older than those in compilation-history, newest first - a full compile writes dozens of rows, and a failure early in it must not hide behind the projects built after it.")]
-	IReadOnlyList<CompileHistoryEntry> OlderFailures = null);
+	IReadOnlyList<CompileHistoryEntry> OlderFailures = null,
+
+	[property: JsonPropertyName("outcome-unconfirmed")]
+	[Description("True when the compile request ended without a compile verdict (no reply, or an empty, unreadable or error reply): status is failed, but the build may still have run on the environment, so do not read it as a compile failure. Compare compilation-history with started-utc and ask the user before compiling again or restarting. Absent otherwise.")]
+	bool? OutcomeUnconfirmed = null);
 
 /// <summary>
 /// One compilation-history row in a <c>compile-status</c> answer.

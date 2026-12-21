@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using Clio.Command;
 using Clio.Command.McpServer.Tools;
@@ -156,6 +157,8 @@ public sealed class CompileStatusToolTests {
 		registry.GetById(operation.OperationId).OutcomeUnconfirmed.Should().BeTrue(
 			because: "Finish must persist the flag the tool passed");
 		response.Status.Should().Be("failed", because: "the call ended without a verdict");
+		response.OutcomeUnconfirmed.Should().BeTrue(
+			because: "an agent keying on status must be able to tell a lost reply from a compile failure");
 		response.CompilationHistory.Should().ContainSingle(because: "history is the only evidence left");
 		response.Note.Should().Contain("without a compile verdict", because: "the caller must see the outcome is unconfirmed");
 	}
@@ -176,6 +179,7 @@ public sealed class CompileStatusToolTests {
 
 		// Assert
 		response.Status.Should().Be("failed", because: "the record is finished");
+		response.OutcomeUnconfirmed.Should().BeTrue(because: "unreadable history does not make the outcome confirmed");
 		response.CompilationHistoryError.Should().Be(CompileStatusTool.HistoryUnreadableError,
 			because: "the caller must tell unreadable history from an empty one");
 	}
@@ -200,6 +204,7 @@ public sealed class CompileStatusToolTests {
 
 		// Assert
 		response.Status.Should().Be("failed", because: "the verdict that arrived during the read wins over running");
+		response.OutcomeUnconfirmed.Should().BeTrue(because: "the verdict that arrived is an unconfirmed one");
 		response.CompilationHistory.Should().ContainSingle(because: "the history already read is kept");
 		response.Note.Should().Contain("without a compile verdict", because: "the verdict is unconfirmed");
 	}
@@ -246,6 +251,38 @@ public sealed class CompileStatusToolTests {
 		response.Status.Should().Be("succeeded", because: "the verdict that arrived during the read wins over running");
 		response.ExitCode.Should().Be(0, because: "the compiler's own exit code is reported");
 		response.Note.Should().BeNull(because: "a confirmed verdict carries neither the pending nor the unconfirmed note");
+		response.OutcomeUnconfirmed.Should().BeNull(because: "the compiler returned its own verdict");
+	}
+
+	[Test]
+	[TestCase(true)]
+	[TestCase(false)]
+	[Description("A failed compile whose request ended without a verdict serializes outcome-unconfirmed: true; an ordinary failure omits the field, so existing clients see the same answer as before.")]
+	public void GetStatus_Should_SerializeOutcomeUnconfirmed_OnlyForAFailureWithoutAVerdict(bool outcomeUnconfirmed) {
+		// Arrange
+		CompileOperationRegistry registry = new(TimeSpan.FromHours(1), 10, () => CheckedUtc.AddMinutes(-2));
+		CompileOperationRecord operation = registry.Begin("tenant-a", "sandbox", "Custom");
+		registry.Finish(operation.OperationId, 1, [], outcomeUnconfirmed);
+		IToolCommandResolver resolver = CreateResolver("tenant-a");
+		GiveHistoryReader(resolver).ReadLatest(Arg.Any<int>(), Arg.Any<int>())
+			.Returns(new CompilationHistoryReading(CheckedUtc, []));
+		CompileStatusTool tool = new(registry, resolver, new FixedClock(CheckedUtc));
+
+		// Act
+		CompileStatusResponse response = tool.GetStatus(new CompileStatusArgs("sandbox", operation.OperationId));
+		using JsonDocument json = JsonDocument.Parse(
+			JsonSerializer.Serialize(response, Clio.BindingsModule.CreateMcpSerializerOptions()));
+
+		// Assert
+		json.RootElement.GetProperty("status").GetString().Should().Be("failed",
+			because: "the status values stay as they were for both kinds of failure");
+		if (outcomeUnconfirmed) {
+			json.RootElement.GetProperty("outcome-unconfirmed").GetBoolean().Should().BeTrue(
+				because: "the lost reply must be machine-readable, not only described in the note");
+		} else {
+			json.RootElement.TryGetProperty("outcome-unconfirmed", out _).Should().BeFalse(
+				because: "an ordinary failure carries the compiler's verdict, so the field is omitted");
+		}
 	}
 
 	private sealed class FixedClock(DateTime utcNow) : TimeProvider {
