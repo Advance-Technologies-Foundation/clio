@@ -44,9 +44,18 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 				.ToHashSet();
 		EsqFilterSemanticValidator? validator = packageUId is { } package ? CreateSemanticValidator(package) : null;
 		ReportBuilder report = new();
+		List<EsqFilterShapeError> shapeErrors = [];
+		List<EsqFilterShapeError> unchangedShapeErrors = [];
 		foreach (PageWidgetFilter filter in filters) {
-			ValidateFilter(filter, validator, unchanged, report);
+			bool isUnchanged = unchanged.Contains((filter.Path, Canonical(filter.Group)));
+			EsqFilterRead read = EsqFilterReader.Read(filter.Group, filter.Path);
+			(isUnchanged ? unchangedShapeErrors : shapeErrors).AddRange(read.ShapeErrors);
+			if (validator is not null) {
+				CheckColumns(filter, read.Group, validator, isUnchanged, report);
+			}
 		}
+		report.AddFindings(EsqFilterShapeError.ToMessages(shapeErrors), isUnchanged: false);
+		report.AddFindings(EsqFilterShapeError.ToMessages(unchangedShapeErrors), isUnchanged: true);
 		return report.Build();
 	}
 
@@ -56,28 +65,18 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 		return new EsqFilterSemanticValidator(schemaProvider);
 	}
 
-	private static void ValidateFilter(PageWidgetFilter filter, EsqFilterSemanticValidator? validator,
-		IReadOnlySet<(string Path, string Json)> unchanged, ReportBuilder report) {
-		bool isUnchanged = unchanged.Contains((filter.Path, Canonical(filter.Group)));
-		foreach (string error in EsqFilterShapeValidator.Validate(filter.Group, filter.Path)) {
-			report.AddFinding(error, isUnchanged);
-		}
-		if (validator is null) {
-			return;
-		}
+	private static void CheckColumns(PageWidgetFilter filter, EsqFilterGroupNode? group, EsqFilterSemanticValidator validator,
+		bool isUnchanged, ReportBuilder report) {
 		if (filter.GroupRootSchemaName is { } groupRoot
 			&& !string.Equals(groupRoot, filter.RootSchemaName, StringComparison.OrdinalIgnoreCase)) {
 			report.AddWarning($"{filter.Path}: not checked, its rootSchemaName '{groupRoot}' differs from the data source's schemaName '{filter.RootSchemaName}'.");
 			return;
 		}
-		EsqFilterGroupNode? group = EsqFilterReader.ReadGroup(filter.Group, filter.Path);
 		if (group is null) {
 			return;
 		}
 		EsqFilterFindings findings = validator.Validate(group, filter.RootSchemaName);
-		foreach (string error in findings.Errors) {
-			report.AddFinding(error, isUnchanged);
-		}
+		report.AddFindings(findings.Errors, isUnchanged);
 		foreach (string warning in findings.Warnings) {
 			report.AddWarning(warning);
 		}
@@ -91,11 +90,13 @@ internal sealed class WidgetFilterValidator(IEntityBusinessRuleSchemaProvider en
 		private readonly List<string> _warnings = [];
 		private readonly HashSet<string> _seenWarnings = new(StringComparer.Ordinal);
 
-		internal void AddFinding(string error, bool isUnchanged) {
-			if (isUnchanged) {
-				AddWarning(UnchangedPrefix + error);
-			} else {
-				_errors.Add(error);
+		internal void AddFindings(IEnumerable<string> errors, bool isUnchanged) {
+			foreach (string error in errors) {
+				if (isUnchanged) {
+					AddWarning(UnchangedPrefix + error);
+				} else {
+					_errors.Add(error);
+				}
 			}
 		}
 

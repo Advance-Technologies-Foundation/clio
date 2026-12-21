@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Clio.Command.BusinessRules;
 using Clio.Command.EntitySchemaDesigner;
 using Clio.Command.Filters;
@@ -28,6 +29,20 @@ public sealed class WidgetFilterValidatorTests {
 			};
 		});
 		""".Replace("__COLUMN__", filterColumn).Replace("__ROOT__", rootSchemaName);
+
+	private static string BodyWithTwoIndicators(string filterItems) =>
+		"""
+		define("UsrPage", /**SCHEMA_DEPS*/[]/**SCHEMA_DEPS*/, function/**SCHEMA_ARGS*/()/**SCHEMA_ARGS*/ {
+			return {
+				viewConfigDiff: /**SCHEMA_VIEW_CONFIG_DIFF*/[
+					{ "operation": "insert", "name": "First", "values": { "type": "crt.IndicatorWidget", "config": { "data": { "providing": {
+						"schemaName": "Account", "filters": { "filter": { "filterType": 6, "items": { __ITEMS__ } } } } } } } },
+					{ "operation": "insert", "name": "Second", "values": { "type": "crt.IndicatorWidget", "config": { "data": { "providing": {
+						"schemaName": "Account", "filters": { "filter": { "filterType": 6, "items": { __ITEMS__ } } } } } } } }
+				]/**SCHEMA_VIEW_CONFIG_DIFF*/
+			};
+		});
+		""".Replace("__ITEMS__", filterItems);
 
 	private static WidgetFilterValidator CreateValidator() {
 		IEntityBusinessRuleSchemaProvider schemas = Substitute.For<IEntityBusinessRuleSchemaProvider>();
@@ -100,6 +115,22 @@ public sealed class WidgetFilterValidatorTests {
 		report.Errors.Should().ContainSingle(because: "the shape needs no entity schema")
 			.Which.Should().EndWith("got an empty array", because: "only the shape error is reported");
 		schemas.DidNotReceiveWithAnyArgs().GetSchema(default!, default);
+	}
+
+	[Test]
+	[Description("Broken leaves across all widget filters of a page are listed at most ten times, with one line counting the rest, so the save response does not grow with the number of widgets.")]
+	public void Validate_Should_List_At_Most_Ten_Shape_Errors_Per_Page() {
+		// Arrange
+		WidgetFilterValidator validator = CreateValidator();
+		string brokenLeaves = string.Join(", ", Enumerable.Range(1, 6).Select(index => $"\"L{index}\": {{ \"filterType\": 2 }}"));
+
+		// Act
+		PageWidgetFilterReport report = validator.Validate(BodyWithTwoIndicators(brokenLeaves), packageUId: null);
+
+		// Assert
+		report.Errors.Should().HaveCount(11, because: "twelve broken leaves in two widgets give ten listed errors and one count line");
+		report.Errors[^1].Should().Be("2 more stored filter leaves with a broken shape are not listed.",
+			because: "the agent learns that more leaves need the same fix");
 	}
 
 	[Test]

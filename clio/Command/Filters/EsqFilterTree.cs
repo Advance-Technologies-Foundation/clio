@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
+using Clio.Common;
 
 namespace Clio.Command.Filters;
 
@@ -49,4 +51,50 @@ internal static class EsqFilterCodes {
 
 	internal const int MacrosFunction = 1;
 	internal const int DatePartFunction = 3;
+}
+
+internal sealed record EsqFilterKind(int FilterType, string Name, IReadOnlyList<string> RequiredExpressions,
+	bool TakesValueList = false) {
+	internal string Label => $"{Name} (filterType {FilterType})";
+
+	internal IReadOnlyList<string> RequiredMembers =>
+		TakesValueList ? [.. RequiredExpressions, EsqFilterKinds.RightExpressions] : RequiredExpressions;
+}
+
+internal static class EsqFilterKinds {
+	internal const string LeftExpression = "leftExpression";
+	internal const string RightExpression = "rightExpression";
+	internal const string RightLessExpression = "rightLessExpression";
+	internal const string RightGreaterExpression = "rightGreaterExpression";
+	internal const string RightExpressions = "rightExpressions";
+
+	internal static readonly IReadOnlyDictionary<int, EsqFilterKind> Leaves = new[] {
+		new EsqFilterKind(EsqFilterCodes.CompareFilter, "a compare filter", [LeftExpression, RightExpression]),
+		new EsqFilterKind(EsqFilterCodes.IsNullFilter, "an is-null filter", [LeftExpression]),
+		new EsqFilterKind(EsqFilterCodes.BetweenFilter, "a between filter",
+			[LeftExpression, RightLessExpression, RightGreaterExpression]),
+		new EsqFilterKind(EsqFilterCodes.InFilter, "an in filter", [LeftExpression], TakesValueList: true),
+		new EsqFilterKind(EsqFilterCodes.ExistsFilter, "an exists filter", [LeftExpression])
+	}.ToDictionary(kind => kind.FilterType);
+}
+
+internal sealed record EsqFilterShapeError(string Path, string Problem) {
+	private const int MaxListed = 10;
+	private const int MaxEchoedPathLength = 300;
+
+	internal static IReadOnlyList<string> ToMessages(IEnumerable<EsqFilterShapeError> errors) {
+		List<string> listed = [];
+		int unlisted = 0;
+		foreach (EsqFilterShapeError error in errors) {
+			if (listed.Count < MaxListed) {
+				listed.Add($"{TextUtilities.SanitizeForDisplay(error.Path, MaxEchoedPathLength)}: {error.Problem}");
+			} else {
+				unlisted++;
+			}
+		}
+		if (unlisted > 0) {
+			listed.Add($"{unlisted} more stored filter leaves with a broken shape are not listed.");
+		}
+		return listed;
+	}
 }

@@ -269,7 +269,7 @@ public sealed class EsqFilterSemanticValidatorTests {
 		List<(string Source, int Expected, int Read)> results = corpus.RootElement.EnumerateArray()
 			.Select(entry => {
 				JsonElement filter = entry.GetProperty("filter");
-				EsqFilterGroupNode? group = EsqFilterReader.ReadGroup(filter, "filter");
+				EsqFilterGroupNode? group = EsqFilterReader.Read(filter, "filter").Group;
 				return (entry.GetProperty("source").GetString()!, CountEnabledLeaves(filter), group is null ? -1 : CountLeaves(group));
 			})
 			.ToList();
@@ -289,7 +289,7 @@ public sealed class EsqFilterSemanticValidatorTests {
 		group.Items.Sum(node => node is EsqFilterGroupNode nested ? CountLeaves(nested) : 1);
 
 	private static EsqFilterGroupNode Read(string json) =>
-		EsqFilterReader.ReadGroup(JsonDocument.Parse(json).RootElement, "filter")!;
+		EsqFilterReader.Read(JsonDocument.Parse(json).RootElement, "filter").Group!;
 
 	private static EsqFilterSemanticValidator CreateValidator() => new(CreateProvider());
 

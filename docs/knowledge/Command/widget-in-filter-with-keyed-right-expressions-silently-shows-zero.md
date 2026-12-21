@@ -1,7 +1,8 @@
 ---
 description: A widget's stored In filter (filterType 4) whose rightExpressions is a keyed map saves fine and the metric silently shows 0; execute-esq fails on the same tree
 applies-to:
-  - clio/Command/Filters/EsqFilterShapeValidator.cs
+  - clio/Command/Filters/EsqFilterReader.cs
+  - clio/Command/Filters/EsqFilterTree.cs
 ticket: ENG-110748
 date: 2026-12-21
 ---
@@ -18,7 +19,7 @@ leaves among the 112 real stored filters in `clio.tests/Command/Filters/Fixtures
 does, so nothing on the platform guards another shape. Agents that write filters by hand model
 `rightExpressions` on the group's `items` map.
 
-**What breaks if you ignore it** — relying on `EsqFilterReader` alone (it skips a leaf it cannot read) or
-loosening `EsqFilterShapeValidator` brings back pages that save with `success: true` and show a wrong number.
-Tightening a rule beyond what the designer writes blocks designer-saved pages: the corpus test
-`Validate_Should_Accept_Every_Stored_Filter_From_Product_Packages` is the guard, keep it green.
+**What breaks if you ignore it** — loosening the In rule (`TakesValueList` in `EsqFilterKinds`, checked by
+`EsqFilterReader`) or letting the reader skip a leaf without a shape error brings back pages that save with
+`success: true` and show a wrong number. Tightening a rule beyond what the designer writes blocks designer-saved
+pages: the corpus test `Read_Should_Accept_Every_Stored_Filter_From_Product_Packages` is the guard, keep it green.

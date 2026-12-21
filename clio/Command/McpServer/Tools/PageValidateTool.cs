@@ -79,9 +79,10 @@ public sealed class PageValidateTool(
 		if (!chartResult.IsValid) {
 			result = FoldInContentErrors(result, chartResult);
 		}
-		SchemaValidationResult filterShapeResult = EsqFilterShapeValidator.ValidatePageBody(body);
-		if (!filterShapeResult.IsValid) {
-			result = FoldInContentErrors(result, filterShapeResult);
+		IReadOnlyList<string> filterShapeErrors = EsqFilterShapeError.ToMessages((WidgetFilterLocator.Locate(body) ?? [])
+			.SelectMany(filter => EsqFilterReader.Read(filter.Group, filter.Path).ShapeErrors));
+		if (filterShapeErrors.Count > 0) {
+			result = FoldInContentErrors(result, new SchemaValidationResult { IsValid = false, Errors = [.. filterShapeErrors] });
 		}
 		// Same offline run-process structural gate on the web body — validate-page mirrors update-page (ENG-95822).
 		SchemaValidationResult runProcessResult =

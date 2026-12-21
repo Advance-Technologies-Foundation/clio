@@ -52,12 +52,12 @@ internal static class ExecuteEsqFilterValidator {
 	private const string FilterTypeMember = "filterType";
 	private const string ItemsMember = "items";
 	private const string IsEnabledMember = "isEnabled";
-	private const string LeftExpressionMember = "leftExpression";
-	private const string RightExpressionMember = "rightExpression";
-	private const string RightExpressionsMember = "rightExpressions";
+	private const string LeftExpressionMember = EsqFilterKinds.LeftExpression;
+	private const string RightExpressionMember = EsqFilterKinds.RightExpression;
+	private const string RightExpressionsMember = EsqFilterKinds.RightExpressions;
 	private const string SubFiltersMember = "subFilters";
-	private const string RightLessExpressionMember = "rightLessExpression";
-	private const string RightGreaterExpressionMember = "rightGreaterExpression";
+	private const string RightLessExpressionMember = EsqFilterKinds.RightLessExpression;
+	private const string RightGreaterExpressionMember = EsqFilterKinds.RightGreaterExpression;
 
 	/// <summary>
 	/// The most ignored-comparison warnings one query returns; the rest are counted in one closing line. Each
@@ -81,14 +81,10 @@ internal static class ExecuteEsqFilterValidator {
 		"1 (compare), 2 (is null), 3 (between), 4 (in), 5 (exists), 6 (group), 7 (segment)";
 
 	// Members each filter kind must carry, as the server's Create*Filter methods check them.
-	private static readonly Dictionary<int, string[]> RequiredMembers = new() {
-		[EsqFilterCodes.CompareFilter] = [LeftExpressionMember, RightExpressionMember],
-		[EsqFilterCodes.IsNullFilter] = [LeftExpressionMember],
-		[EsqFilterCodes.BetweenFilter] = [LeftExpressionMember, RightLessExpressionMember, RightGreaterExpressionMember],
-		[EsqFilterCodes.InFilter] = [LeftExpressionMember, RightExpressionsMember],
-		[EsqFilterCodes.ExistsFilter] = [LeftExpressionMember],
-		[SegmentFilter] = ["segmentFilterOptions"]
-	};
+	private static readonly Dictionary<int, IReadOnlyList<string>> RequiredMembers =
+		new(EsqFilterKinds.Leaves.Select(kind => KeyValuePair.Create(kind.Key, kind.Value.RequiredMembers))) {
+			[SegmentFilter] = ["segmentFilterOptions"]
+		};
 
 	private static readonly Dictionary<string, int> KindNames = new(StringComparer.OrdinalIgnoreCase) {
 		["CompareFilter"] = EsqFilterCodes.CompareFilter,
@@ -238,9 +234,12 @@ internal static class ExecuteEsqFilterValidator {
 		if (missing.Count > 0) {
 			return $"'{path}' is a filter of kind {kind} but has no {string.Join(", ", missing)}.";
 		}
-		if (kind == EsqFilterCodes.InFilter && TryGetMember(filter, RightExpressionsMember, out JsonElement right)
-			&& right.ValueKind != JsonValueKind.Array) {
-			return $"'{path}.rightExpressions' must be an array of expressions, not {Describe(right)}.";
+		if (EsqFilterKinds.Leaves.GetValueOrDefault(kind) is { TakesValueList: true }
+			&& TryGetMember(filter, RightExpressionsMember, out JsonElement right)
+			&& (right.ValueKind != JsonValueKind.Array || right.GetArrayLength() == 0)) {
+			// An empty list passes the server's null check but builds "column =" with no right side, which the
+			// database refuses (EntitySchemaQueryFilter.CreateQueryCondition, DBEngine.BuildCompareConditionSqlText).
+			return $"'{path}.{RightExpressionsMember}' must be a non-empty array of expressions, not {Describe(right)}.";
 		}
 		if ((kind is EsqFilterCodes.ExistsFilter or SegmentFilter) && TryGetMember(filter, SubFiltersMember, out JsonElement subFilters)
 			&& subFilters.ValueKind != JsonValueKind.Null) {
@@ -297,6 +296,7 @@ internal static class ExecuteEsqFilterValidator {
 	};
 
 	private static string Describe(JsonElement value) => value.ValueKind switch {
+		JsonValueKind.Array when value.GetArrayLength() == 0 => "an empty array",
 		JsonValueKind.Array => "an array",
 		JsonValueKind.String => "a string",
 		JsonValueKind.Number => "a number",

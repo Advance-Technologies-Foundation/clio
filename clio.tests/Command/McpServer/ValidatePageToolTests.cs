@@ -1112,13 +1112,19 @@ public sealed class ValidatePageToolTests {
 		response.Validation.JsSyntaxOk.Should().BeFalse(because: "the syntax error is what is wrong with it");
 	}
 
+	private static string IndicatorInsert(string name, string filterItems) =>
+		"{\"operation\":\"insert\",\"name\":\"" + name + "\","
+		+ "\"values\":{\"type\":\"crt.IndicatorWidget\",\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\","
+		+ "\"filters\":{\"filter\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{"
+		+ filterItems + "}}}}}}}}";
+
+	private static string BodyWithInserts(params string[] inserts) =>
+		ValidWebBody.Replace("[]/**SCHEMA_VIEW_CONFIG_DIFF*/", "[" + string.Join(",", inserts) + "]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+
 	private static string BodyWithIndicatorInFilter(string rightExpressions) =>
-		ValidWebBody.Replace("[]/**SCHEMA_VIEW_CONFIG_DIFF*/", "[{\"operation\":\"insert\",\"name\":\"OpenCritical\","
-			+ "\"values\":{\"type\":\"crt.IndicatorWidget\",\"config\":{\"data\":{\"providing\":{\"schemaName\":\"Case\","
-			+ "\"filters\":{\"filter\":{\"filterType\":6,\"logicalOperation\":0,\"rootSchemaName\":\"Case\",\"items\":{"
-			+ "\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
+		BodyWithInserts(IndicatorInsert("OpenCritical", "\"PriorityIsCritical\":{\"filterType\":4,\"comparisonType\":3,"
 			+ "\"leftExpression\":{\"expressionType\":0,\"columnPath\":\"Priority\"},"
-			+ "\"rightExpressions\":" + rightExpressions + "}}}}}}}}}]/**SCHEMA_VIEW_CONFIG_DIFF*/");
+			+ "\"rightExpressions\":" + rightExpressions + "}"));
 
 	private const string CriticalPriority =
 		"{\"expressionType\":2,\"parameter\":{\"dataValueType\":10,\"value\":\"ae6c95b8-0000-0000-0000-000000000001\"}}";
@@ -1143,5 +1149,23 @@ public sealed class ValidatePageToolTests {
 			because: "the error names the leaf and the shape that works");
 		(array.Validation.Errors ?? []).Should().NotContain(e => e.Contains("rightExpressions"),
 			because: "an array of values is the shape the runtime builds");
+	}
+
+	[Test]
+	[Description("Broken filter leaves across all widgets of a body are listed at most ten times, with one line counting the rest, so the response does not grow with the number of widgets.")]
+	public async System.Threading.Tasks.Task ValidatePage_ShouldListAtMostTenFilterShapeErrors_AcrossWidgets() {
+		// Arrange
+		PageValidateTool tool = CreateTool();
+		string brokenLeaves = string.Join(",", Enumerable.Range(1, 6).Select(index => $"\"L{index}\":{{\"filterType\":2}}"));
+		string body = BodyWithInserts(IndicatorInsert("First", brokenLeaves), IndicatorInsert("Second", brokenLeaves));
+
+		// Act
+		PageValidateResponse response = await tool.ValidatePage(new PageValidateArgs(Body: body));
+
+		// Assert
+		response.Validation.Errors.Should().ContainSingle(error => error == "2 more stored filter leaves with a broken shape are not listed.",
+			because: "twelve broken leaves in two widgets give ten listed errors and one count line");
+		response.Validation.Errors.Count(error => error.Contains("an is-null filter (filterType 2)")).Should().Be(10,
+			because: "only the first ten broken leaves of the whole body are listed");
 	}
 }
